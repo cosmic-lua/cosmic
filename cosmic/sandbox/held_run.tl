@@ -1,7 +1,7 @@
 --- Relays this process's standard streams to a held program when [`Child.start`] refuses to pass them directly:
 ---
 --- * A terminal goes through the pty relay ([`TermRelay.run`]). The program gets its own pty, never the caller's
----   terminal, so it cannot push input into it. This holds for every policy.
+---   terminal, because it could push input into that one. This holds for every policy.
 --- * A regular file open for appending (`>> log`) goes through a pipe that this process copies to the file while
 ---   waiting on the program. Passing the file directly would let the program empty it, or clear O_APPEND and
 ---   overwrite it. This holds for every policy.
@@ -25,9 +25,9 @@
 --- pipe's other end closes it. A descendant that leaves the program's process group while holding an output keeps the
 --- run from returning until `timeout_ns` expires.
 ---
---- A pipe has no file-size limit of its own, so the copy stops where the policy's `limits.file_bytes` would have
---- stopped it. A pipe keeps writes of up to 4,096 bytes whole among other processes' writes, and may split a longer
---- write that a file open for appending takes whole.
+--- The program writes to a pipe, which its own file-size limit does not cover, so the copy stops where the policy's
+--- `limits.file_bytes` would have stopped the program. A pipe keeps writes of up to 4,096 bytes whole
+--- among other processes' writes, and may split a longer write that a file open for appending takes whole.
 ---
 --- SIGHUP, SIGINT and SIGTERM sent to this process are passed on to the program, which decides how to handle them
 --- (for example, a session stops a tool and goes on). A second signal ends the program. Under a caller's guard, the
@@ -74,7 +74,8 @@ local LINUX <const> = names ~= nil and names.sysname == "Linux"
 --- true, it is also true for a regular file opened for less than reading and writing, which the child could reopen
 --- with more access through /proc/self/fd. On Linux, it is also true for a pipe, whose other end the child could open
 --- through /proc/self/fd; elsewhere a name in /dev/fd refers to the same end. TODO: relay a socket that
---- [`Child.start`] refuses a nested child too, once a run starts with one as a standard stream (such as from inetd).
+--- [`Child.start`] refuses a child that promises "nest" too, once a run starts with one as a standard stream (such
+--- as from inetd).
 --- A socket cannot be opened a second time, and waiting on it would hold up the rest of the run.
 local function copied(fd: integer, nests: boolean): boolean
   local st, _ = sys.fstat(fd)
@@ -99,7 +100,7 @@ end
 local CHUNK <const> = 65536
 local MOST_TURN <const> = 16 * CHUNK
 
---- The most bytes a pipe accepts in one write without blocking when ready: PIPE_BUF, one page.
+--- The most bytes a pipe takes in one piece, and without blocking when it is ready for writing: PIPE_BUF, one page.
 local PIPE_ROOM <const> = 4096
 
 --- One standard stream the program may not hold, copied through its own pipe. `ours` is this process's non-blocking

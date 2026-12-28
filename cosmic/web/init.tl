@@ -149,7 +149,7 @@ local record Web
   --- `opts` sets another.
   html: function(body: Html.SafeHtml, opts?: Types.ResponseOptions): Types.Response
   --- Returns `value` encoded with [`Json.encode`] as `application/json` with `X-Content-Type-Options: nosniff`. If
-  --- `value` cannot be encoded (such as a cycle or a function), this raises and the exception layer responds with 500.
+  --- `value` cannot be encoded (such as a cycle or a function), it raises and the exception layer responds with 500.
   --- Because `value` is a [`Json.Value`], literals like `{ id = 1, tags = { "a" } }` are type-checked inline. For a
   --- custom record, encode the body with [`Json.encode_any`] and set the headers manually with [`Web.text`], or build
   --- a map. The status is 200 unless `opts` sets another.
@@ -363,8 +363,8 @@ local record Web
   --- login middleware, on the app, a mount or a route.
   ---
   --- When nobody is logged in, a GET or HEAD that accepts HTML redirects to [`Web.oidc`]'s login path and returns to
-  --- the requested URL after login. Any other request gets 401. Requests also get 401 when only [`Web.passkeys`] runs
-  --- or `by` is "passkey", because passkey login runs as a script on the app's own page.
+  --- the requested URL after login. Any other request with nobody logged in gets 401. So does that GET or HEAD when
+  --- only [`Web.passkeys`] runs or `by` is "passkey", because passkey login runs as a script on the app's own page.
   ---
   --- Where both run, a passkey stays valid as long as [`Web.passkeys`] allows, even after the provider login that
   --- registered it is past [`Web.oidc`]'s `max_age_ns`. Pass "oidc" as `by` when only the provider may decide who

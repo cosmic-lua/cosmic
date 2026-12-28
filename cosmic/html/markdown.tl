@@ -9,23 +9,30 @@
 ---     -- Ask [the **shop**](https://example.com/shop).
 ---
 --- It is for a program or a model that reads pages. The whole page is written, menus and all. To write only the main
---- part, pass `HtmlTree.elements(page, "main")[1]` when present.\n\nThe output includes the text from
---- [`HtmlTree.text`] and image `alt` text. Words that look like Markdown are escaped, so a page cannot write a
---- heading, a link, or raw HTML that it does not have. (A reader that links bare URLs and addresses, as GitHub's
---- does, still links them.) Only `http`, `https`, `mailto`, and relative URLs become links. Other URLs and in-page
---- anchors (`#notes`) are written as plain text. The text itself is still untrusted.\n\nWhat Markdown cannot
---- represent is simplified:\n\n- A heading or a cell is one line, so the blocks in it run together separated by a
---- space.\n- A table is treated as layout, with its rows written one under another, if it has a single column, a
---- single row with no header, or a cell or caption containing a table, list, heading, `<pre>`, quote, or second
---- paragraph. A table whose first row is not a header gets an empty header row. A cell spanning several columns or
---- rows is written once.\n- Quotes and lists nest at most 10 deep, and deeper nesting stays at that depth.\n- A link
---- around several blocks applies to the first block only. Links in a `<pre>` and emphasis that Markdown cannot parse
---- back are omitted.
+--- part, pass `HtmlTree.elements(page, "main")[1]` when present.
+---
+--- The output includes the text from [`HtmlTree.text`] and image `alt` text. Words that look like Markdown are
+--- escaped, so a page cannot write a heading, a link, or raw HTML that it does not have. (A reader that links bare
+--- URLs and addresses, as GitHub's does, still links them.) Only `http`, `https`, `mailto`, and relative URLs become
+--- links. Other URLs and in-page anchors (`#notes`) are written as plain text. The text itself is still untrusted.
+---
+--- What Markdown cannot represent is simplified:
+---
+--- - A heading or a cell is one line, so the blocks in it run together separated by a space.
+--- - A table is treated as layout, with its rows written one under another, if it has a single column, a single row
+---   with no header, or a cell or caption containing a table, list, heading, `<pre>`, quote, or second paragraph. A
+---   table whose first row is not a header gets an empty header row. A cell spanning several columns or rows is
+---   written once.
+--- - Quotes and lists nest at most 10 deep, and deeper nesting stays at that depth.
+--- - A link around several blocks applies to the first block only. Links in a `<pre>` and emphasis that Markdown
+---   cannot parse back are omitted.
 ---
 --- Each line of a list or a quote repeats what opens it, so a crafted page can expand about 100 times in Markdown.
 --- Written URLs are capped at 10 MB in total (since a long `<base>` repeats across links), and at most 20 MB of the
---- base are read to resolve them. Links past either limit are written as plain text.\n\nThe dialect is CommonMark
---- with the tables and `~~` of GitHub Flavored Markdown (GFM), which [`cosmic.markdown`] also reads.
+--- base are read to resolve them. Links past either limit are written as plain text.
+---
+--- The dialect is CommonMark with the tables and `~~` of GitHub Flavored Markdown (GFM), which [`cosmic.markdown`]
+--- also reads.
 --- @public
 --- @computes
 

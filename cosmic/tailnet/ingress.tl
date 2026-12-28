@@ -34,7 +34,7 @@ local give_way = assert(Waits.give_way, "tailnet: cosmic.poll sets give_way as i
 local REQUEST_NS <const> = Clock.seconds(10)
 --- Default number of queued connections a listener holds before `accept` takes them.
 local BACKLOG <const> = 128
---- Maximum bytes in a request's head and body (the body carries nothing).
+--- Maximum bytes in a request's head, and in its body (the body carries nothing).
 local HEAD_MOST <const> = 16 * 1024
 local BODY_MOST <const> = 1024
 
@@ -47,7 +47,8 @@ local FUNNEL_PORTS <const> = "https://tailscale.com/cap/funnel-ports"
 --- A listener for connections from the public internet, returned by [`cosmic.tailnet.Node.listen_funnel`]. Each
 --- connection's peer is the client on the internet, as reported by the ingress server.
 local class FunnelListener is Net.Acceptor
-  --- `0.0.0.0` and the port. It is the `listener` of each accepted connection, not one of the node's own addresses.
+  --- `0.0.0.0` and the port. This table is the `listener` of each connection accepted here, and of no connection that
+  --- the node's other listeners accept.
   address: Net.Address
   --- Internal: the port.
   port: integer

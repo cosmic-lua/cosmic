@@ -275,7 +275,7 @@ local record PeerState
   mut call_ping_due?: integer
   --- When the current one-second window for counting [`Socket.ping_candidate`]'s pings began.
   mut candidate_since: integer
-  --- See `candidate_since`.
+  --- How many of those pings went in that window.
   mut candidate_pings: integer
 end
 
@@ -334,7 +334,7 @@ local record Pong
   derp_region?: integer
 end
 
---- A ping of [`Socket.ping`] out.
+--- A ping that [`Socket.ping`] sent, kept by its transaction id until the call ends.
 local record Asked
   --- The node key of the peer pinged.
   public: string
@@ -1146,10 +1146,11 @@ local class Socket
   end
 
   --- Internal: picks the home region from a round's `latency` (started at `started`), as netcheck's
-  --- addReportHistoryAndSetPreferredDERP does. Chooses the region from the round with the best latency over the last
-  --- 5 minutes, weighted by its score in the map's home params. Keeps the old home unless the new region is both a
-  --- third faster and 10 ms faster than the old home's latency in this round. If the old home did not answer, keeps
-  --- it when a DERP frame arrived from it since the round started or in the last 8 seconds.
+  --- addReportHistoryAndSetPreferredDERP does. Of the regions that answered in this round, it chooses the one with
+  --- the best latency of the last 5 minutes, each weighted by its score in the map's home params. Keeps the old home
+  --- unless the new region is both a third faster and 10 ms faster than the old home's latency in this round. If the
+  --- old home did not answer, keeps it when a DERP frame arrived from it since the round started or in the last 8
+  --- seconds.
   function pick_home(self, latency: mut {integer: integer}, started: integer, now: integer)
     local map = self.derp_map
     if map == nil then return end
@@ -1664,9 +1665,9 @@ local class Socket
     return c ~= nil and c.client ~= nil
   end
 
-  --- Returns how many oldest datagrams this socket dropped from full DERP queues since creation. Drops happen when a
-  --- sender keeps sending past [`room`] (with no netstack to hold its data), or when ACKs and disco traffic exceed
-  --- the space [`room`] reserves for them.
+  --- Returns how many datagrams this socket dropped from full DERP queues since creation. A full queue drops its
+  --- oldest datagram. Drops happen when a sender keeps sending past [`room`] (with no netstack to hold its data), or
+  --- when ACKs and disco traffic exceed the space [`room`] reserves for them.
   function queue_drops(self): integer
     return self.queue_dropped
   end

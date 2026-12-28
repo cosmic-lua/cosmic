@@ -438,7 +438,7 @@ local function scoped(sql: string, params: {Sqlite.Value}, subject?: string): st
   return sql .. " AND " .. is_subject(#out), out
 end
 
---- Revokes the session with public id `id` (from [`SessionSqlite.list`]), for "forget this device", and returns 0 or 1.
+--- Revokes the session with public id `id` (from [`SessionSqlite.list`]), for "forget this device". Returns 0 or 1.
 --- Because `id` is not secret, check that the user may end the session first. Alternatively, pass `subject` (any of
 --- that user's [`Info.subjects`]) to revoke it only if it belongs to that user.
 function SessionSqlite.destroy_id(store: Session.Store, id: string, subject?: string): (integer) | (nil, Failure)

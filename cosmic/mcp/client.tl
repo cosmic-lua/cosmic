@@ -231,8 +231,8 @@ local record State
   --- none kept.
   mut kept_tools?: {Mcp.Tool}
   mut kept_until: integer
-  --- Counts tool list requests and list_changed notices. A list caches its result only if no newer list or notice
-  --- arrived while it was in flight.
+  --- Counts tool list requests and list_changed notices. A list is cached only if no newer list request was made and
+  --- no notice arrived while it was in flight, so an older list never replaces a newer one.
   mut listing: integer
   --- Ends the transport.
   finish: function(): (true) | (nil, Failure)

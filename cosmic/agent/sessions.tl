@@ -1,8 +1,8 @@
 --- @public
---- sessions.db stores what `cosmic agent` keeps in its data directory ($XDG_DATA_HOME/cosmic/agent, or ~/.local/share/cosmic/agent).
---- Like pi's session file, each conversation has a row in `sessions` and one row in `messages` per message. Messages
---- are stored as JSON in the API's format, including the model's thinking and tool results, so later commands
---- (`--continue`, `--session`) can resume them.
+--- sessions.db stores what `cosmic agent` keeps, in its data directory ($XDG_DATA_HOME/cosmic/agent, or
+--- ~/.local/share/cosmic/agent). Like pi's session file, each conversation has a row in `sessions` and one row in
+--- `messages` per message. Messages are stored as JSON in the API's format, including the model's thinking and tool
+--- results, so later commands (`--continue`, `--session`) can resume them.
 ---
 --- Each tool's full output is also stored in `outputs` and indexed for full-text search (FTS5, trigram). The model
 --- reads a short excerpt first and fetches the rest with Host.output or Host.history in run when needed.
@@ -634,7 +634,7 @@ function Sessions.request(db: Sqlite.Handle, id: integer, r: Sessions.Request): 
   return assert(made)
 end
 
---- Records how many times session `id`'s last turn was restarted and whether it ended.
+--- Records how many times session `id`'s last turn was restarted and whether it ended for good.
 function Sessions.mark(db: Sqlite.Handle, id: integer, restarts: integer, ended: boolean): (true) | (nil, Failure)
   local answered, answer_why = db:run("UPDATE sessions SET restarts = ?2, ended = ?3 WHERE id = ?1",
     { { integer = id }, { integer = restarts }, { integer = if ended then 1 else 0 end } })

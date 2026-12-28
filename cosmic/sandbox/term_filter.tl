@@ -12,7 +12,7 @@
 --- - ESC 7 and ESC 8 (save and restore the cursor)
 --- - the CSI sequences of [`TermFilter.new`], each whole and byte for byte as written
 ---
---- WHAT DOES NOT: the filter drops every other byte and every sequence not named above whole:
+--- WHAT DOES NOT: the filter drops every other byte, and drops whole every sequence not named above:
 --- - OSC, DCS, APC, PM and SOS strings
 --- - every other ESC sequence, including 7-bit forms of C1 controls
 --- - a CSI with an intermediate byte, a private prefix other than `?` on a mode, an unlisted final byte, a parameter

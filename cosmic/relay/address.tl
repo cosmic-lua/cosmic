@@ -225,9 +225,9 @@ local function is_of(address: string, classes: {string: boolean}): boolean
   return false
 end
 
---- Returns whether numeric text `address` belongs to this machine or its link (no network beyond): a loopback,
---- unspecified or link-local address, in any form [`relay_address.is_local`] accepts. Returns false for text that is
---- not an address.
+--- Returns whether numeric text `address` belongs to this machine or its link, so that no network beyond has it: a
+--- loopback, unspecified or link-local address, in any form [`relay_address.is_local`] accepts. Returns false for
+--- text that is not an address.
 ---
 ---     print(relay_address.is_here("169.254.1.1")) -- true
 ---     print(relay_address.is_here("192.168.1.1")) -- false

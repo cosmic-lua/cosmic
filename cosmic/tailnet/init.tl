@@ -74,8 +74,9 @@
 --- node reaches, and carries what is sent. TLS keeps the contents from the exit node. Without an exit node, that dial
 --- fails and never uses the machine's own network.
 ---
---- One node hosts several: a listener for each goes in `listening`. One [`Node.certs`] with `domains` certifies each
---- name. [`Web.tailnet`] with the node gives a caller the capabilities granted at the service it reached.
+--- One node can host several services: a listener for each goes in `listening`. One [`Node.certs`] with `domains`
+--- certifies each name. [`Web.tailnet`] with the node gives a caller the capabilities granted at the service it
+--- reached.
 --- @public
 
 -- TODO: a self address that changes under a running node (control
@@ -799,7 +800,7 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: returns the services the node advertises to control. Returns an empty table until the map reports that
-  --- the node is tagged, because Go refuses advertised services before then.
+  --- the node is tagged. Go also refuses to host a service before then.
   function advertised(self): {string: {integer: boolean}}
     if #self.tags == 0 then return {} end
     return self.services
@@ -1280,7 +1281,7 @@ local class Node is WebTailnet.Node
     return nil, self.failure or Failure.new("tailnet: the node is closed")
   end
 
-  --- Internal: returns whether `client` has been replaced as the node's connection after a request failed with `why`.
+  --- Internal: returns whether `client`, on which a request failed with `why`, is no longer the node's connection.
   --- A request on a broken connection fails slightly before the map poll does. An HTTP status code (100 or above)
   --- came from control, so the connection held; HTTP/2 codes under 100 may indicate a dropped connection.
   function dropped(self, client: Control.Client, why: Failure): boolean

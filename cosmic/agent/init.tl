@@ -1705,8 +1705,8 @@ end
 --- Lowers `s`'s known context limit after request `r` (reading about `reads` tokens) is refused as too long. Uses the
 --- limit named in the refusal, or estimates `reads` plus half of `r`'s `max_tokens` when none is named. Estimates
 --- apply to summaries, and to replies only when no limit was known. The local count may be too low, so a summary
---- helps more than underestimating the context. A named limit persists for this model and is not lowered by an
---- estimate. An estimate lasts for the turn. Returns whether the limit was lowered.
+--- helps more than underestimating the context. A named limit lasts while the session keeps this model, unless a
+--- later estimate lowers it. An estimate lasts for the turn. Returns whether the limit was lowered.
 local function learn_refused(s: Agent.Session, r: Sessions.Request, reads: integer): boolean
   if not says_too_long(r) then return false end
   local named = context_named(r)

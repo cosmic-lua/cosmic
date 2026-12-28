@@ -406,7 +406,8 @@ local record McpServer
     --- Options:
     ---
     --- - `--http host:port`: serves Streamable HTTP instead ([`McpServer.Instance.handler`]). `host` must be numeric,
-    ---   and port 0 picks any free port. Prints the endpoint's URL to stderr once listening.
+    ---   and port 0 picks any free port. Prints the endpoint's URL to stderr once listening. Requires one of
+    ---   `--token-env` and `--anyone`.
     --- - `--token-env NAME`: requires each HTTP request to carry the bearer token in environment variable `NAME` (at
     ---   least 16 bytes).
     --- - `--anyone`: lets every HTTP request in instead of requiring a token; allowed only on a loopback host.
@@ -2643,8 +2644,8 @@ end
 
 --- Returns an [`OAuth.verify`] for RFC 9068 JWT access tokens. A valid token is signed by one of `spec.keys` and has
 --- `typ` "at+jwt", `iss` equal to `spec.issuer`, and `aud` holding the endpoint's resource. It must also have a `sub`
---- and an unexpired `exp`. The grant holds `iss`, `sub`, `exp`, and the scopes from `scope` or `scp`. Raises if
---- `spec.keys` is empty.
+--- and an `exp`, and be within its time: not expired, and not before its `nbf` if it has one. The grant holds `iss`,
+--- `sub`, `exp`, and the scopes from `scope` or `scp`. Raises if `spec.keys` is empty.
 ---
 ---     local keys = assert(Jose.keys(jwks))
 ---     local verify = McpServer.jwt{ issuer = "https://auth.example.com", keys = keys }

@@ -165,13 +165,15 @@ local record Http
   record Retry
     --- Maximum total requests sent, including the first. At least 1.
     attempts: integer
-    --- HTTP status codes that trigger a retry, `{429, 503}` by default. Must contain at least one integer from 100 to 599.
+    --- HTTP status codes that trigger a retry, `{429, 503}` by default. Must hold at least one status, each an
+    --- integer from 100 to 599.
     statuses?: {integer}
     --- How long to wait before the first retry, in nanoseconds; 1
     --- second by default. Each retry waits twice as long as the one
     --- before, up to `max_wait_ns`.
     backoff_ns?: integer
-    --- Maximum wait between retries, in nanoseconds; 60 seconds by default. Also caps any `Retry-After` delay.
+    --- Maximum wait between retries, in nanoseconds; 60 seconds by default. A response whose `Retry-After` is longer
+    --- is returned at once, with no retry.
     max_wait_ns?: integer
   end
 
@@ -1015,9 +1017,9 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
 end
 
 --- Returns `url` ready to send, or nil and a reason. Past the scheme and authority, each `%` not followed by two hex
---- digits becomes `%25`. Unlike requests, which escapes every `%` when it finds one, this keeps surrounding escapes.
---- Each byte in `escape_unsafe` is also escaped, so a URL without them is sent as written and an already-escaped URL
---- is not escaped again. A space or control byte in the authority is refused, naming it, because a host takes no
+--- digits becomes `%25`. (Python requests escapes every `%` when it finds one such; this keeps the escapes around
+--- it.) Each byte in `escape_unsafe` is also escaped, so a URL without them is sent as written and an already-escaped
+--- URL is not escaped again. A space or control byte in the authority is refused, naming it, because a host takes no
 --- escapes. The scheme is parsed as curl parses it, with any number of slashes after `:`. A URL without a scheme
 --- starts with its authority.
 local function sendable(url: string): string?, string

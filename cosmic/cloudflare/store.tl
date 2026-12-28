@@ -2,8 +2,8 @@
 --- [`cosmic.cloudflare.kv`].
 ---
 --- A program on Cloudflare finds the store's address in the variable its app names ([`cosmic.cloudflare`]).
---- core/wasm/worker_stores.mjs serves that address using Cloudflare's own API, so the same program runs on another
---- machine when the variable holds the API's address.
+--- core/wasm/worker_stores.mjs answers requests to that address in the same form as Cloudflare's own API, so the same
+--- program runs on another machine when the variable holds the API's address.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")

@@ -8,7 +8,7 @@
 ---   `API.Example.com.` and `api.example.com` are the same grant;
 --- - an IPv4 address of four decimal octets with no leading zero;
 --- - an IPv6 address in brackets (`[::1]`), in any spelling the strict grammar accepts, normalized to RFC 5952 form;
---- - `*`, which grants every name (never an address, private or numeric. Those need a grant that names them).
+--- - `*`, which grants every name (never an address, private or numeric: those need a grant that names them).
 ---
 --- The port is a decimal number from 1 to 65535 with no leading zero, or `*` for any port. A pattern such as
 --- `*.example.com` is refused because the relay matches whole names, so that grant would open nothing. Every host

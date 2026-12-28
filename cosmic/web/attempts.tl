@@ -163,8 +163,8 @@ local class Tracked is Attempts.Limiter
   --- Brings the key count below `max_keys`. First drops keys that have aged out. If none has, drops the eighth of
   --- unrefused keys whose newest failures are oldest, so a flood of new keys pays for a sweep once every
   --- `max_keys / 8` keys. Never drops a refused key. If fewer than an eighth are unrefused, drops none, sets
-  --- `full_until` to when the first refusal ends, and leaves the count at `max_keys`. Otherwise a guesser that filled
-  --- the rest with refused keys could push its own key out with each new key before it is refused.
+  --- `full_until` to when the first refusal ends, and leaves the count at `max_keys`. Without this rule, a guesser
+  --- that filled the rest with refused keys could push its own key out with each new key before it is refused.
   function make_room(self, now: integer)
     local keys: mut {string} = {}
     for key in pairs(self.times) do

@@ -258,7 +258,7 @@ local function random_token(): string
 end
 
 --- Returns whether `url` has a fragment. An authorization or token endpoint must not have one (RFC 6749 sections 3.1
---- and 3.2), because a query added after a fragment becomes part of the fragment.
+--- and 3.2). A query added to a URL with a fragment would become part of the fragment.
 local function has_fragment(url: string): boolean
   return url:find("#", 1, true) ~= nil
 end

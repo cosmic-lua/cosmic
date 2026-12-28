@@ -550,7 +550,8 @@ end
 
 --- Waits for `x`'s turn to queue `want` bytes of its reply (0 for a head). Returns how many bytes it may queue, or 0
 --- if the stream or the connection ended. The caller queues them without waiting. A wait for the queue alone has no
---- bound here. The write that empties the queue passes the turn on, has its own bound, and ends the connection.
+--- bound here. The write that empties the queue then passes the turn on. That write has its own time limit, and the
+--- connection ends when the write exceeds it.
 local function room_for(c: Link, x: Exchange, want: integer): integer
   if x.reset or c.core.failed ~= nil then return 0 end
   x.want = want

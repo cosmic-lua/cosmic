@@ -124,7 +124,8 @@ local record Host
 
   --- How [`Host.bash`] runs a command.
   record BashOptions
-    --- Maximum run time in seconds, from 1 to 24 days. When nil, only the snippet's own limit applies.
+    --- Maximum run time in seconds, from 1 second to about 24 days ([`Poll.MOST_SECONDS`]). When nil, only the
+    --- snippet's own limit applies.
     timeout?: integer
   end
 

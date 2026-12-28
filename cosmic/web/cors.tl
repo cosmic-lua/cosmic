@@ -19,11 +19,11 @@
 --- and 500 responses from the exception layer, still carry CORS headers, so the browser shows the real error instead
 --- of an opaque "CORS error".
 ---
---- Origins are matched exactly on scheme, lowercased host, and port (a default port matches no port). `Origin: null`
---- (from a sandboxed iframe or a `file:` page) is never allowed by `"*"` or a predicate. List `"null"` to allow it.
---- Combining `"*"` with credentials raises because browsers refuse it, and reflecting any origin would expose the
---- user's cookies to every site. Every response carries `Vary: Origin`, including refusals, errors, and responses to
---- requests without an `Origin` header, so caches keep them apart.
+--- Origins are matched exactly on scheme, lowercased host, and port (an origin with the default port equals the same
+--- origin with no port). `Origin: null` (from a sandboxed iframe or a `file:` page) is never allowed by `"*"` or a
+--- predicate. List `"null"` to allow it. Combining `"*"` with credentials raises because browsers refuse it, and
+--- reflecting any origin would expose the user's cookies to every site. Every response carries `Vary: Origin`,
+--- including refusals, errors, and responses to requests without an `Origin` header, so caches keep them apart.
 --- @public
 
 local Fields = require("cosmic.http.fields")

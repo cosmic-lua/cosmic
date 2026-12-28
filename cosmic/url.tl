@@ -232,8 +232,8 @@ function Url.query_all(query: Url.Query, name: string): {string}
 end
 
 --- Encodes `list` in order as a query string or URL-encoded body. Writes `name=value` pairs joined by `&`, with
---- spaces as `+` and all other non-unreserved bytes percent-escaped ([`Url.escape`]). [`Url.decode_query`] reads back
---- the same pairs.
+--- a space as `+` and every other byte except the unreserved ones percent-escaped ([`Url.escape`]).
+--- [`Url.decode_query`] reads back the same pairs.
 function Url.encode_query(list: {Url.Pair}): string
   local out: mut {string} = {}
   for i, pair in ipairs(list) do
@@ -499,9 +499,9 @@ function Url.loopback(host: string, opts?: Url.HostOptions): boolean
 end
 
 --- Parses an absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`, into its [`Parts`].
---- Lowercases the scheme and host, removes brackets from an IPv6 host, and parses the port as a number from 0 to 65535.
---- Leaves the user info, path, query and fragment as written, still escaped (use [`Url.segments`] for a path and
---- [`Url.unescape`] for a piece).
+--- Lowercases the scheme and host, removes brackets from an IPv6 host, and parses the port as a number from 0 to
+--- 65535. Leaves the user info, path, query and fragment as written, still escaped (use [`Url.segments`] for a path
+--- and [`Url.unescape`] for a piece).
 ---
 --- Returns `nil` and a failure for any other input:
 ---

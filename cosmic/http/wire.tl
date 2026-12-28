@@ -515,7 +515,7 @@ end
 
 --- Reads one request's head from `input` with a [`wire.parser`], leaving the body and anything after it in `input`.
 --- Returns the head, or nil and a refusal with a status and reason:
---- - 0: reading failed, or "" when the source ended before the request's first line.
+--- - 0: reading failed. The reason is "" when the source ended before the request's first line.
 --- - 400: malformed head, an unsupported target form, or a Host that is missing, repeated, or malformed.
 --- - 408: a read of the source timed out.
 --- - 413: Content-Length exceeds `body_bytes`.

@@ -1,7 +1,7 @@
 --- The always-on dialect for every template, with or without `{{use}}`. It refuses slots (with or without a `data-`
 --- prefix) in htmx attributes that run their value as script, read it as JSON that may run, or open a socket to a URL
---- no slot rule can follow. `{{use htmx}}` replaces the JSON attribute rules with a slot that takes a `SafeJson`, and
---- replaces `hx-trigger` with a slot that takes a `SafeTrigger`. All other refusals stay. Private to
+--- no slot rule can follow. With `{{use htmx}}`, a slot in the JSON attributes takes a `SafeJson`, and a slot in
+--- `hx-trigger` takes a `SafeTrigger`. All other refusals stay. Private to
 --- [`cosmic.template`].
 
 local types = require("cosmic.template.types")

@@ -14,11 +14,11 @@
 --- tool call whose arguments are not valid JSON is recorded in the message's `bad_calls`, so the model is told and
 --- sends it again.
 ---
---- Long conversations are summarized as [`cosmic.agent.compaction`] describes, up to 150k tokens, and the summary is
---- sent as a user message. OpenAI manages prompt caching automatically with no markers or warming. Each request
---- includes its session ID (`prompt_cache_key`) so the conversation routes to the server holding its cache. Replies
---- do not include cost, so cost is calculated from list prices ([`Agent.cost`]), which a project's faster service
---- tier exceeds.
+--- Long conversations are summarized as [`cosmic.agent.compaction`] describes, at 150k tokens at the latest, and the
+--- summary is sent as a user message. OpenAI manages prompt caching automatically with no markers or warming. Each
+--- request names its session with a key (`prompt_cache_key`) so the conversation routes to the server holding its
+--- cache. Replies do not include cost, so cost is calculated from list prices ([`Agent.cost`]), which a project's
+--- faster service tier exceeds.
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")

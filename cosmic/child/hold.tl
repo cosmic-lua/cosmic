@@ -50,8 +50,8 @@ local record Held
   --- core ([`layer_text`]). Under `isolate` file, paths use the names the root binds them at. Nil for a host program
   --- or under `nest`.
   layer?: mut {raw_process.Grant}
-  --- Whether the policy promises `nest`. A nested child cannot receive a descriptor for a directory or for a file
-  --- open for less than both ([`refused_descriptor`]).
+  --- Whether the policy promises `nest`. Under `nest`, the child cannot receive a descriptor for a directory,
+  --- or for a file that is not open for both reading and writing ([`refused_descriptor`]).
   nests: boolean
   --- The starting directory as a path inside the `isolate` file root, or nil to use the caller's directory.
   cwd?: string
@@ -209,10 +209,10 @@ function Hold.lettered(letters: string, letter: string): boolean
 end
 local lettered = Hold.lettered
 
---- Returns whether `copy` (the core a child starts with) is a copy of this process's own core ([`shared_core`]) that
---- a grant in `grants` other than `core_grant` gives `x` on. Resolves grant paths against `base` when given. Returns
---- false and a reason if this process's own core has no real path. Grants whose paths have no real path are skipped,
---- as spawn skips them.
+--- Returns whether `copy` (the core a child starts with) is a copy of this process's own core ([`shared_core`]), and
+--- a grant in `grants` other than `core_grant` gives `x` on that own core, the file the copy was made from. Resolves
+--- grant paths against `base` when given. Returns false and a reason if this process's own core has no real path.
+--- Grants whose paths have no real path are skipped, as spawn skips them.
 function Hold.copies_granted_core(copy: string, grants: {Rules.Path}, core_grant: Rules.Path?, base?: string): boolean, string
   local started, _ = Proc.relaunch()
   if started == nil then return false, "" end
@@ -859,8 +859,8 @@ function Hold.relaunch_from(start: Proc.Relaunch, user: MappedUser?, database?: 
     table.move(launched.argv, 2, #launched.argv, #argv + 1, argv)
     return { argv = argv, env = launched.env, fds = launched.fds, cwd = launched.cwd }, ""
   end
-  -- The copy may have been removed and recreated since it was opened (a cleared /run or a hand). The descriptor
-  -- handed on must be the file the child runs, which its startup enforces.
+  -- The copy may have been removed and recreated since it was opened (/run was cleared, or someone removed it by
+  -- hand). The descriptor handed on must be the file the child runs, which its startup enforces.
   local fd = shared_fds[copy]
   if fd ~= nil then
     local held, _ = sys.fstat(fd)

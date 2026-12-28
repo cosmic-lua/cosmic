@@ -1787,10 +1787,10 @@ end
 ---   events must not wait on a compressor).
 ---
 --- A HEAD reply with a body gets the same headers as its GET. A HEAD reply with only a size is sent as given. If a
---- reply would be compressed but the client refuses identity and every coding the server supports, the server sends 406.
---- A reply that mixes a secret with client-chosen input can leak the secret through its compressed length (BREACH):
---- mark such a reply `Cache-Control: no-transform` (see [`Server.ServeSpec.compress`]). A 304 carries the `Vary` and
---- weak `ETag` that its 200 would have when a coding would be chosen.
+--- reply would be compressed but the client refuses identity and every coding the server supports, the server sends
+--- 406. A reply that mixes a secret with client-chosen input can leak the secret through its compressed length
+--- (BREACH): mark such a reply `Cache-Control: no-transform` (see [`Server.ServeSpec.compress`]). A 304 carries the
+--- `Vary` and weak `ETag` that its 200 would have when a coding would be chosen.
 ---
 --- The server speaks HTTP/2 (RFC 9113) to a client that chooses `h2` by ALPN over [`Server.ServeSpec.tls`], and in
 --- the clear to one that sends the HTTP/2 preface first (prior knowledge). It does not accept HTTP/1.1
@@ -1906,25 +1906,20 @@ end
 ---         headers = { ["Content-Range"] = ("bytes %d-%d/%d"):format(first, last, #data) } }
 ---     end
 ---
---- One range is served, in each of its forms: `bytes=a-b` (`b` past
---- the end taken as the last byte), `bytes=a-` (from `a` on) and
---- `bytes=-n` (the last `n`, or every byte where there are fewer). The
---- unit is "bytes" in any case; a comma-separated list may hold empty
---- elements and spaces or tabs beside its commas, but none between
---- `=` and the range, nor within it. A server may ignore Range, and
---- this one does, returning "whole", for any other unit, a range the
---- RFC holds invalid (`b` before `a`) or that is none (a sign, a
---- space), and more than one range: it writes no
---- `multipart/byteranges`. A valid range holding none of the bytes --
---- `a` at or past `size`, or `-0` -- is "unsatisfiable". `bytes=-n`
---- of an empty representation is "whole": the RFC holds it
---- satisfiable, so no 416, yet a 206 would have no bytes to carry. A count past the largest integer is read as that integer,
---- which no size passes, so the result is what the count itself would get.
+--- Serves one range, in each of its forms: `bytes=a-b` (`b` past the end means the last byte), `bytes=a-` (from `a`
+--- on), and `bytes=-n` (the last `n` bytes, or all bytes if there are fewer). The unit is "bytes" in any case. A
+--- comma-separated list may hold empty elements, and spaces or tabs beside its commas. Spaces or tabs are not
+--- allowed between `=` and the range or within the range.
 ---
---- Range concerns only GET, and a server ignores it for every other
---- method; a handler that honors If-Range passes nil where its
---- validator does not match. A header past 1024 bytes is "whole". A
---- `size` below 0 raises.
+--- A server may ignore Range. This function returns "whole" for any other unit, a range the RFC holds invalid (`b`
+--- before `a`), a malformed range (a sign or a space), or more than one range. It writes no `multipart/byteranges`.
+--- A valid range that holds none of the bytes (`a` at or past `size`, or `-0`) returns "unsatisfiable". `bytes=-n`
+--- of an empty representation returns "whole": the RFC holds it satisfiable, so 416 does not apply, yet a 206 would
+--- have no bytes to carry. A count past the largest integer is read as that integer. No size exceeds it, so the
+--- result is the same as for the count itself.
+---
+--- Range applies only to GET, and a server ignores it for every other method. A handler that honors If-Range passes
+--- nil when its validator does not match. A header past 1024 bytes returns "whole". A `size` below 0 raises.
 function Server.range(header: string?, size: integer): Server.Range
   if size < 0 then
     error("http: Server.range's size must be from 0", 2)

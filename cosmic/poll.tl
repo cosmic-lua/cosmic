@@ -113,8 +113,8 @@ local record Poll
   --- [`Poll.Notifier`], it belongs to no run, so a value made before a run or outliving one holds one of these.
   interface Waiters
     --- Waits for a [`wake`], for at most `timeout_ns` nanoseconds (no limit when nil). Returns true when woken, or
-    --- nil and a Failure of kind "timeout" or "cancelled" as [`Notifier.wait`] does, returning "timeout" at once for 0.
-    --- Outside a task, it fails with the message given to [`Poll.waiters`]. As with a notifier, true does not
+    --- nil and a Failure of kind "timeout" or "cancelled" as [`Notifier.wait`] does, returning "timeout" at once for
+    --- 0. Outside a task, it fails with the message given to [`Poll.waiters`]. As with a notifier, true does not
     --- guarantee the condition holds: the caller checks again.
     wait: function(Waiters, timeout_ns?: integer): (true) | (nil, Failure)
     --- Wakes every task waiting now. It never waits, and does nothing when none waits.

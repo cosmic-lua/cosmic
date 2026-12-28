@@ -19,7 +19,7 @@ local class Abort
   detail?: string
   --- More members of a problem body.
   extra?: {string: Json.Value}
-  --- Headers set on the response, whichever page handles it.
+  --- Headers set on the response, whichever error page is sent.
   headers?: {string: string}
 end
 

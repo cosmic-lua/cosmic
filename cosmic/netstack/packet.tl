@@ -138,7 +138,8 @@ local function parse4(packet: string): (Packet.Header) | (nil, Failure)
     return nil, Failure.new("a bad IPv4 header checksum")
   end
   if (flags & 0x3fff) ~= 0 then return nil, Failure.new("an IPv4 fragment") end
-  -- Drop source routes (LSRR 131, SSRR 137) because this host does not route packets, matching Linux's default.
+  -- Drop a packet with a source route (LSRR 131, SSRR 137): the route names hops past this host, which does not route
+  -- packets. Linux does the same by default.
   local at = 21
   while at <= ihl do
     local kind = string.byte(packet, at)!
@@ -147,8 +148,8 @@ local function parse4(packet: string): (Packet.Header) | (nil, Failure)
       at = at + 1
     else
       if kind == 131 or kind == 137 then return nil, Failure.new("an IPv4 source route") end
-      -- Drop options that extend past the header because they can hide following options, including source routes,
-      -- matching Linux's ip_options_compile.
+      -- Drop a packet with an option that extends past the header, as Linux's ip_options_compile does: the option
+      -- hides what follows it, which may be a source route.
       if at + 1 > ihl then return nil, Failure.new("a malformed IPv4 option") end
       local len = string.byte(packet, at + 1)!
       if len < 2 or at + len - 1 > ihl then return nil, Failure.new("a malformed IPv4 option") end

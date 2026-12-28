@@ -249,14 +249,19 @@ local function check_page(commands: {string: Flags.Command}, name: string, typed
 end
 
 --- Checks each command in `commands` against the help rules and `checks`. Raises on the first failure, naming the
---- command as typed and what it lacks.\n\nEvery command and subcommand must follow these rules:\n\n- It has an
---- `about` line.\n- Each example says what it does (which [`Flags.Example`] leaves optional) and is accepted by
---- [`Flags.dispatch`] to run the command, a subcommand, or the help of either.\n- Each `see` entry names a sibling
---- command, a topic, "docs" (when the program is `documented`), or "help".\n\nErrors that [`Flags.dispatch`] raises
---- on every line, such as two commands typed alike, raise here too, except among the subcommands of a command that
---- reads its own line. No command's `run` is called, and a command without `run` passes. As `checks` asks, every
---- top-level command in `commands` that has not moved (not subcommands) must also have an example, an index section,
---- something to read next, and a page.
+--- command as typed and what it lacks.
+---
+--- Every command and subcommand must follow these rules:
+---
+--- - It has an `about` line.
+--- - Each example says what it does (which [`Flags.Example`] leaves optional) and is accepted by [`Flags.dispatch`]
+---   to run the command, a subcommand, or the help of either.
+--- - Each `see` entry names a sibling command, a topic, "docs" (when the program is `documented`), or "help".
+---
+--- Errors that [`Flags.dispatch`] raises on every line, such as two commands typed alike, raise here too, except
+--- among the subcommands of a command that reads its own line. No command's `run` is called, and a command without
+--- `run` passes. As `checks` asks, every top-level command in `commands` that has not moved (not subcommands) must
+--- also have an example, an index section, something to read next, and a page.
 function Testing.check(commands: {string: Flags.Command}, checks: Testing.Checks)
   local groups: mut {string: boolean} = {}
   for _, group in ipairs(checks.groups or {}) do

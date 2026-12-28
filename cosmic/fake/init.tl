@@ -129,10 +129,10 @@ function Fake.place(program: string, path: string, text?: string): (true) | (nil
 end
 
 --- Places a copy of the reply fake `program` (built with [`Fake.REPLY`] as its main) at `path`. The fake responds to
---- its first argument with `replies[that argument]`. The key "" matches no argument, and "*" matches any argument not
---- in `replies`. If no reply matches, or if a reply's code is outside 0 to 255, the fake reports that on stderr and
---- exits with status 127. Replies travel as JSON, so their text must be UTF-8. Returns nil and a Failure if a reply's
---- text is not UTF-8 or the copy cannot be written.
+--- its first argument with `replies[that argument]`. The key "" is for a call with no argument. The key "*" is for
+--- any key that `replies` lacks, "" included. If no reply matches, or if a reply's code is outside 0 to 255, the fake
+--- reports that on stderr and exits with status 127. Replies travel as JSON, so their text must be UTF-8. Returns nil
+--- and a Failure if a reply's text is not UTF-8 or the copy cannot be written.
 ---
 ---     local program = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
 ---     assert(Fake.reply(program, tmp .. "/bin/git", {

@@ -992,7 +992,8 @@ local class Builder
     end
   end
 
-  --- Closes the innermost `name` of a list item when no other block is open inside it.
+  --- Closes the innermost list item with one of `names`, unless another block is open inside it. An `<address>`, a
+  --- `<div>` or a `<p>` does not count as one.
   function close_item(self, names: {string: boolean})
     local stack = self.stack
     for i = #stack, 1, -1 do

@@ -25,8 +25,9 @@
 --- There is no cache warming; caching is the underlying provider's. OpenAI, DeepSeek, and similar providers cache
 --- automatically. Anthropic models cache marked points: each request marks the system prompt and the end of the
 --- conversation so the next request reads it from the cache. From Claude 4.6 on, summary requests read it from the
---- cache too. Google's Gemini models mark the system prompt and cache the rest automatically. Each request sends
---- `session_id` so OpenRouter routes the conversation to the server holding its cache.
+--- cache too. For Google's Gemini models, each request marks the system prompt, and the models cache the rest
+--- automatically. Each request sends `session_id` so OpenRouter routes the conversation to the server holding its
+--- cache.
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")

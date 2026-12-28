@@ -781,7 +781,8 @@ function wire.completion(c: Mcp.Completion): {string: Json.Value}
     values[i] = assert(c.values[i])
   end
   local fields: mut {string: Json.Value} = { values = McpJson.strings(values) }
-  -- Total is never below the given value count or 0. When omitted and the values are cut, the full count is known.
+  -- The total is never below the number of values given, nor below 0. If it is omitted and the values are cut, it is
+  -- the number of values given.
   local total = c.total
   local cut = #c.values > Mcp.MAX_COMPLETIONS
   if total ~= nil and total >= 0 then

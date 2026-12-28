@@ -24,8 +24,8 @@
 --- while the snippet runs, between the request's marks ([`Worker.mark`]). An `ok` response gains `bytes` (total bytes
 --- written) and `output`. If output is 64KB or less, `output` holds all of it as UTF-8. Otherwise `output` holds the
 --- first 16KB and last 48KB with a line between them showing how many bytes were cut, and the response also sets
---- `cut` to true along with `head_bytes` and `tail_bytes`. Only the start and end are held, so a snippet that prints
---- without end fills no file.
+--- `cut` to true, and `head_bytes` and `tail_bytes` to the length of each part. Only the start and end are held, so a
+--- snippet that prints without end fills no file.
 ---
 --- Before its response line, a snippet may call the agent ([`cosmic.agent.host`]) with
 --- `{"id":1,"call":"history","call_id":1,"args":{...}}`. [`Worker.Options.serve`] handles the call in the agent and
@@ -37,10 +37,11 @@
 ---
 --- Under a policy, the worker uses the same sandbox as Host.bash's programs, with these changes. When
 --- [`Worker.Options.commands`] is false, no grant keeps `x` and it has no fork promise, so no program can run (on
---- macOS, `r` still lets dyld map a library, as the profile allows). It also starts as this program with no grant on
---- its own file and no nest promise from the policy; because this program cannot be started again, Landlock holds its
---- files too. Its environment comes from the policy alone, so none of the user's keys reach it. With no policy
---- (`--sandbox off`), it inherits the agent's whole environment, including the API key, and so does anything it runs.
+--- macOS, `r` still lets dyld map a library, as the profile allows). It also starts as this program, with no grant on
+--- its own file. It does not get a nest promise that the policy holds, because this program cannot be started again
+--- under nest. Without nest, Landlock holds its files too. Its environment comes from the policy alone, so none of
+--- the user's keys reach it. With no policy (`--sandbox off`), it inherits the agent's whole environment, including
+--- the API key, and so does anything it runs.
 ---
 --- With commands enabled, under a policy whose HOME it may write and run in (cosmic.agent.policy's kept home), its
 --- TMPDIR is a private directory there, `agent-tmp.XXXXXX/tmp`, open to its user alone (0700). A test or build that
@@ -98,8 +99,8 @@ local record Worker
 --- grants the core `rx`, so the worker can still run its core there. A run whose
     --- commands differ from the running worker's starts a new worker. Defaults to false.
     commands?: boolean
-    --- Sources a snippet may load code from, beside Host and its MCP modules: "cosmic" for the standard library, or a
-    --- directory for the modules in that tree (for example, `require("util")` reads its `util.tl`, and "." is the
+    --- Sources a snippet may load code from, beside Host and its MCP modules: "cosmic" for the standard library, and
+    --- a directory for the modules in that tree (for example, `require("util")` reads its `util.tl`, and "." is the
     --- working directory). {} loads no modules and no other code, since a snippet never has `load`, `loadfile` or
     --- `dofile`. Defaults to [`Worker.MODULES`]. A run whose modules differ from the running worker's starts a new
     --- worker.
@@ -355,9 +356,9 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
       continue
     end
     -- Without commands, no grant may execute a file. The worker starts as this program's core regardless of the
-    -- policy, then reapplies its policy at boot without that `rx` (under `isolate` file, using the root-bound names).
-    -- With no `x` grant left, the exec filter also holds, so the worker cannot exec another program or itself. A
-    -- grant of `x` alone is dropped.
+    -- policy, then applies its policy again at boot, without the `rx` that its start had on the core (under `isolate`
+    -- file, using the root-bound names). With no `x` grant left, the exec filter also holds, so the worker cannot
+    -- exec another program or itself. A grant of `x` alone is dropped.
     local letters = if not strip then grant.letters else (grant.letters:gsub("x", "")) end
     if run ~= nil and letters:find("w", 1, true) ~= nil then
       -- Compare real paths, as the kernel does: a symlink from elsewhere into the grant resolves to the file it

@@ -813,7 +813,7 @@ local class ResponseReader is Stream.Reader
   --- (confirmed by a PING sent after it), unless the server resets the stream with NO_ERROR to ask for no more of it.
   --- If the connection ends before that reply, the read fails. If the server stops reading without saying so, the
   --- read waits as long as [`Request.low_speed_bytes`] allows. A cancelled wait leaves the response usable. A wait
-  --- that fails [`Request.low_speed_bytes`] ends the response.
+  --- that fails because of [`Request.low_speed_bytes`] ends the response.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
       error("h2: read's max_bytes must be at least 1, got " .. tostring(max_bytes), 2)

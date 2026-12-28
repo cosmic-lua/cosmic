@@ -160,7 +160,8 @@ local record Protobuf
   ---
   --- `bool(number, value)`: Writes a `bool` as varint 1 or 0.
   ---
-  --- `fixed32(number, value)`: Writes a 4-byte field (`fixed32` or `sfixed32`). `value` must be from -2147483648 to 4294967295.
+  --- `fixed32(number, value)`: Writes a 4-byte field (`fixed32` or `sfixed32`). `value` must be from -2147483648
+  --- to 4294967295.
   ---
   --- `fixed64(number, value)`: Writes an 8-byte field (`fixed64` or `sfixed64`).
   ---

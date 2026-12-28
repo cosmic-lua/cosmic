@@ -32,7 +32,7 @@
 --- (`</text{{"area>"}}`). An end tag, a comment or a script's escape states cut short in one run are completed by the
 --- run after.
 ---
---- A slot in a template's end must leave it in plain text: see `ending`.
+--- A template must end in plain text: see `ending`.
 ---
 --- The allowed slot places are:
 ---
@@ -423,8 +423,8 @@ local function alike(a: Place, b: Place): boolean
   return ATTRIBUTED[a.phase] ~= true or a.attr == b.attr
 end
 
---- Phases where a tag may stand after a block that adds a whole attribute. This includes attribute boundaries, names
---- that a space, `/` or `>` ends, and unquoted values that a space or `>` ends.
+--- Phases where a tag may stand after a block that adds a whole attribute: at a boundary between attributes, in a
+--- name that a space, `/` or `>` would end, or in an unquoted value that a space or `>` would end.
 local BOUNDARY <const>: {string: Phase} = {
   tag_name = "tag_name", before_attr = "before_attr", attr_name = "attr_name", after_attr = "after_attr",
   value_unq = "value_unq",
@@ -988,8 +988,9 @@ end
 
 --- Ends the tag just read at the `>` before `from`, and returns the offset where reading resumes. After an unquoted
 --- value, a trailing `/` does not self-close the tag. Reading enters a raw text element if the tag opens one, or
---- plain text otherwise. `<textarea>` and `<title>` are always RCDATA. Inside `<svg>`, the browser may read them as
---- ordinary elements instead, and `scan` marks the place murky if their content could tell the two apart.
+--- plain text otherwise. The tracker reads `<textarea>` and `<title>` as RCDATA wherever they stand. Inside `<svg>`,
+--- the browser may read them as ordinary elements instead, and `scan` marks the place murky if their content could
+--- tell the two apart.
 local function end_tag(p: Place, text: string, from: integer, unquoted: boolean): integer
   if p.attr == "http-equiv" and ATTRIBUTED[p.phase] == true then
     p.equiv = true

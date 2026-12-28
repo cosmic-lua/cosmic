@@ -63,10 +63,11 @@ function Check.budget(counts: {string: integer}): Agent.Before
   end
 end
 
---- Blocks a call if `policy` does not permit any path in the tool's `paths` ([`Sandbox.permits`], relative to the
---- call's directory). Each path is checked by its real path, and creating a file requires `c` on its directory. Tools
---- that report no paths pass, including run, whose snippets can still reach whatever the sandbox allows; restrict
---- those with the sandbox or [`Check.only`]. Snippet calls into the agent have no paths.
+--- Blocks a call if it touches a path (one of the tool's `paths`) that `policy` does not permit
+--- ([`Sandbox.permits`], relative to the call's directory). Each path is checked by its real path, and creating a
+--- file requires `c` on its directory. Tools that report no paths pass. That includes run, whose snippets can still
+--- reach whatever the sandbox allows; restrict those with the sandbox or [`Check.only`]. Snippet calls into the agent
+--- have no paths.
 ---
 ---     agent.before = Check.paths({ grants = { { path = cwd, letters = "rwc" }, { path = "/usr", letters = "r" } } })
 function Check.paths(policy: Sandbox.Policy): Agent.Before

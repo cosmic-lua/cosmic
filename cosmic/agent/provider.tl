@@ -105,8 +105,8 @@ local record Provider
   --- Returns the request body.
   body: function(input: Provider.Input): {string: Json.Value}
   --- Returns the message from a streamed reply, or nil and a failure. Calls `delta` with each piece as it arrives. If
-  --- the model fails after reporting usage, returns a message with only `failed`, the reason, and `usage` so its cost
-  --- is counted.
+  --- the model fails after reporting usage, returns a message with only `failed` (the reason) and `usage`, so its
+  --- cost is counted.
   message: function(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   --- Returns a readable error message for a request that failed with `status` and `body`.
   explain: function(status: integer, body: string): string

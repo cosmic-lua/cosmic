@@ -439,8 +439,8 @@ local function said(text: string): string
   local open: string? = nil
   -- The starting column of the current list item's text, or 0 if not in a list.
   local item = 0
-  -- Whether the previous line is part of a paragraph. Only a non-empty list item (or ordered item 1) can interrupt a
-  -- paragraph.
+  -- Whether the previous line is part of a paragraph. An empty list item, or an ordered item with a number other than
+  -- 1, does not end the paragraph.
   local para = false
   -- Whether the previous line starts an empty list item.
   local empty = false

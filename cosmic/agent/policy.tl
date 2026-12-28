@@ -53,10 +53,11 @@
 --- variables), so none of your keys reach a command. With --network, SSL_CERT_FILE is also passed and the file it
 --- names is granted read access. On Linux, USER and LOGNAME are set to agent.
 ---
---- Commands have their own home directory, kept across sessions ($XDG_CACHE_HOME/cosmic/agent/home, or ~/.cache/cosmic/agent/home).
---- It serves as HOME, and its .cache serves as XDG_CACHE_HOME, so tool state outlives a command (cosmic's binary,
---- pip, go, npm, and cargo caches and modules). The directory is mode 0700 for your user, and is read and execute
---- only under --sandbox read. The first download needs --network, and later runs reuse the cached files.
+--- Commands have their own home directory, kept across sessions ($XDG_CACHE_HOME/cosmic/agent/home, or
+--- ~/.cache/cosmic/agent/home). It serves as HOME, and its .cache serves as XDG_CACHE_HOME, so tool state outlives a
+--- command (cosmic's binary, pip, go, npm, and cargo caches and modules). The directory is mode 0700 for your user,
+--- and is read and execute only under --sandbox read. The first download needs --network, and later runs reuse the
+--- cached files.
 ---
 --- Every session in every directory shares this home. What one session's commands leave there, another session's
 --- commands may run, including dotfiles (a ~/.gitconfig alias, a .bashrc, an .npmrc), even under --sandbox read. Keep
@@ -185,8 +186,8 @@ end
 local MODES <const>: {string: boolean} = { write = true, read = true, off = true }
 --- The most processes and threads one snippet's worker may run at once.
 local PROCESSES <const> = 512
---- The most open file descriptors each worker may hold, up to this process's limit. The default policy limit of 1024
---- is too low for a cold zig build, including cosmic's own.
+--- The most open file descriptors each sandboxed process may hold, up to this process's limit. The default policy
+--- limit of 1024 is too low for a cold zig build, including cosmic's own.
 local OPEN_FILES <const> = 4096
 
 -- What most programs read beyond the system profile, where the host has it.
@@ -657,9 +658,9 @@ end
 
 --- Returns the Linux sandbox policy for the agent's own process, wrapping `tools`. It gives the agent its own root
 --- containing everything granted to `tools` and the MCP servers it starts (a child inherits its parent's
---- restrictions). It also grants what the agent keeps and reads, the calls they may make, and nest so it can build
---- child roots. It allows connections to the API and to what the tools and servers reach. It sets `COSMIC_AGENT_HELD`
---- so the agent does not sandbox itself again.
+--- restrictions). It also grants what the agent keeps and reads, the system calls that the tools and servers may
+--- make, and nest so it can build child roots. It allows connections to the API and to what the tools and servers
+--- reach. It sets `COSMIC_AGENT_HELD` so the agent does not sandbox itself again.
 ---
 ---     local tools = assert(Policy.of("/work", { mode = "write", network = false, grants = {} }))
 ---     local p = assert(Policy.session(tools, { keeps = {}, reads = {},

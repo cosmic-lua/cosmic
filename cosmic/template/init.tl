@@ -176,8 +176,8 @@ local dialect = require("cosmic.template.dialect")
 local parse = require("cosmic.template.parse")
 local types = require("cosmic.template.types")
 
--- Lowered `{{if}}` calls use the slots module. The caller's file does not require it, so requiring it here keeps it
--- in the closure.
+-- The code of a lowered call tests each `{{if}}` with the slots module. The caller's file does not require that
+-- module, so requiring it here keeps it in the closure.
 local _ = require("cosmic.template.slots")
 
 local record Template

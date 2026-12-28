@@ -264,8 +264,8 @@ end
 --- Returns the client address from `X-Forwarded-For`'s `value` behind `proxies`: the right-most entry that is not a
 --- proxy address. Each proxy appends the address that reached it, so anything left of the first non-proxy is
 --- untrusted. An IPv6 entry is lower-cased so one client has one spelling. Returns nil (so the client is the peer) if
---- an entry before that one is not a bare address (a port, brackets, a zone or junk). Also returns nil if every entry
---- is a proxy address, because the client could still have written the left-most entry.
+--- an entry to the right of that one is not a bare address (a port, brackets, a zone or junk). Also returns nil if
+--- every entry is a proxy address, because the client could still have written the left-most entry.
 local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   if value == nil then return nil end
   local entries: mut {string} = {}

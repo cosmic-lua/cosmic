@@ -535,8 +535,8 @@ function AgentGithub.push(forge: AgentGithub.Forge, reads: AgentGithub.Reads, br
   forge.pushed[key] = branches
   local keep = forge.keep
   if keep ~= nil then
-    -- Record after the push: if the run ends between the two, no later run can move the branch, instead of being able
-    -- to force it.
+    -- Record after the push. If the run ends between the two, no later run can move the branch. In the other order, a
+    -- later run could force it.
     local kept, keep_why = keep(key, branch, head)
     if kept == nil then
       return refuse("pushed " .. head .. " to " .. branch .. ", but a later session cannot move it forward: " ..

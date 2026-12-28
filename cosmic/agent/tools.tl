@@ -1,5 +1,5 @@
 --- @public
---- The tool of `cosmic agent` is run. It checks and runs a cosmic program (a snippet) in the session's worker
+--- `cosmic agent` has one tool, run. It checks and runs a cosmic program (a snippet) in the session's worker
 --- (`cosmic docs cosmic.agent.worker`) under the session's sandbox. The model has no other built-in tool. It reads,
 --- edits, and writes files, and runs programs where the session allows, through the snippet's Host
 --- (`cosmic docs cosmic.agent.host`). This provides one environment instead of a separate tool for each action.
@@ -891,7 +891,7 @@ local ALL <const>: {Tools.Tool} = {
   },
 }
 
---- Returns a fresh copy of every tool, in the order the system prompt lists them.
+--- Returns every tool in a new list that you may change, in the order the system prompt lists them.
 ---
 ---     for _, t in ipairs(Tools.all()) do print(t.name) end -- run
 function Tools.all(): mut {Tools.Tool}

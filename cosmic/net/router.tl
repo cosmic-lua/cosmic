@@ -9,8 +9,8 @@
 ---
 --- 1. A loopback, link-local, or unspecified address, or `localhost`, is outside. This machine and its link own
 ---    those, not any network.
---- 2. The first network that claims the host ([`Network.claims`]) by its domain or address ranges takes it.
----    Otherwise, the first network that knows an address for the name without querying a server takes it.
+--- 2. The first network that claims the host ([`Network.claims`]) by its domain or address ranges, or that knows an
+---    address for the name without querying a server, takes it.
 --- 3. The first network whose servers return an address for the name takes it ([`Network.lookup`]). No response
 ---    counts as no address.
 --- 4. A private address, a single-label name, or a name under `local` is outside.
@@ -40,7 +40,7 @@ local type Wireguard = require("cosmic.wireguard")
 
 --- A network that takes some hosts.
 local interface Network
-  --- The network's name when no network takes a host, such as "the tailnet".
+  --- What the network is called in the message for a host that no network takes, such as "the tailnet".
   name: string
   --- Whether finding an address asks a server, which then hears the name.
   asks: boolean
@@ -114,7 +114,7 @@ end
 
 --- Options for [`Router.wireguard`].
 local record WireguardOptions
-  --- The tunnel's config, or nil if it cannot be read and may apply to every host.
+  --- The tunnel's config, or nil if it cannot be read. A tunnel with no readable config may be for every host.
   config?: Wireguard.Config
   --- The tunnel, or nil while it is down.
   tunnel?: Tunnel
@@ -336,7 +336,7 @@ local class Router
       return { host = host, own = false }
     end
     local quiet = opts ~= nil and opts.quiet == true
-    -- Check local networks first so no server sees a name that a network already has.
+    -- First try every network without querying a server, so no server sees a name that a network already has.
     for _, asks in ipairs(if quiet then { false } else { false, true } end) do
       for _, network in ipairs(self.networks) do
         local address = if network.asks == asks then network:lookup(host) else nil end

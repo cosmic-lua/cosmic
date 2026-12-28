@@ -28,9 +28,9 @@
 --- - A scalar takes the last value sent for its name, so a hidden `0` before a checkbox's `1` works.
 ---   [`Input.Options.repeated`] = "error" refuses a repeat.
 --- - `integer` accepts an optional sign and digits (with spaces and tabs trimmed) that fit in an integer. Hex, `1e3`,
----   and `1.0` are refused. `number` accepts finite digits with an optional fraction and exponent. `boolean` accepts
----   `true on 1 yes` or `false off 0 no ""`, in any case. `one_of` compares text, or reads a listed number or boolean
----   as its own kind.
+---   and `1.0` are refused. `number` accepts digits with an optional fraction and exponent, and the number must be
+---   finite. `boolean` accepts `true on 1 yes` or `false off 0 no ""`, in any case. `one_of` compares text, or reads
+---   a listed number or boolean as its own kind.
 --- - An absent `boolean` is false because an unchecked box sends nothing. `optional(boolean)` makes it nil. A value
 ---   of `""` is nil for any optional field except `string`, and "required" for any required field except `string` and
 ---   `boolean`.
@@ -652,10 +652,10 @@ end
 --- `req`. Text parts become form pairs. Each file part is spooled to its own file as it arrives, so memory holds only
 --- the parser buffer and text parts, not the upload.
 ---
---- The app removes spooled files when the handler returns and closes the request's bodies, or when
---- [`Input.Multipart.discard`] is called. For a reply that streams a Reader body ([`Web.stream`]), the files stay
---- until the server writes and closes the reply, so a handler can stream an upload back. A handler that keeps a file
---- must move it first. Nothing the client sends names a file.
+--- When the handler returns, the app closes the request's bodies and removes the spooled files.
+--- [`Input.Multipart.discard`] removes them earlier. For a reply that streams a Reader body ([`Web.stream`]), the
+--- files stay until the server writes and closes the reply, so a handler can stream an upload back. A handler that
+--- keeps a file must move it first. Nothing the client sends names a file.
 ---
 --- Refused statuses:
 --- - 415 for another Content-Type.
@@ -1081,7 +1081,8 @@ end
 ---
 --- A file being written changes on each write, so it stays. A finished file held by a handler stays only for
 --- `older_than_ns` after its last write. Choose `older_than_ns` longer than any handler keeps an upload, or call this
---- once at startup before serving. Run it on a timer or for the app's lifespan.
+--- once at startup before serving. Call it in the app's lifespan, or in a task that the lifespan starts and that runs
+--- on a timer.
 ---
 --- Returns the number of files removed, or nil and a [`Failure`] if `dir` cannot be listed. Files that cannot be
 --- removed are skipped.

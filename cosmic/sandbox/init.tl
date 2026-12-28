@@ -1255,9 +1255,9 @@ end
 --- failure from the kernel calls, which run after these checks, can leave lowered limits in place, and the ruleset if
 --- the filter failed; its message then ends "the process is now partly restricted".
 ---
---- A cap is refused, as [`Child.start`] refuses it, if its real path does not exist, or if a grant reached through a
---- link (or `from`) lies beneath or above the cap by its real path but not by its name and gives a letter the cap
---- leaves out ([`Sandbox.caps_unreached`]).
+--- A cap is refused, as [`Child.start`] refuses it, if it does not name an existing path by its real path, or if a
+--- grant reached through a link (or `from`) lies beneath or above the cap by its real path but not by its name and
+--- gives a letter the cap leaves out ([`Sandbox.caps_unreached`]).
 ---
 --- Where the kernel has Landlock's signal scope (ABI 6), the ruleset sets it. The filter then lets a signal call take
 --- any pid, and the scope refuses targets outside the process's domain. A process it starts can signal itself and
@@ -1273,12 +1273,12 @@ end
 --- limits, and a refused path fails with EPERM. A profile holds every thread, so another thread does not refuse it. A
 --- child or a descriptor does, as above. Beside the policy's own grants, the profile grants what the runtime reaches
 --- by path: the store's files ([`Store.paths`]) to read, its shared-memory file to write, and this program's own file
---- to read and run. That last grant is the file the program was started by, so a portable start's core, unpacked into
---- a cache, is not granted. Because of that, this program cannot be started again from a process restricted this way.
---- On either platform, this call fails while a database of the store is in WAL mode, because SQLite keeps its log
---- open for writing. macOS applies one profile to a process. A second call fails, and a later [`Child.start`] with a
---- policy fails because its child's profile would be a second one. A child started without a policy is held by this
---- process's profile. On any other platform, this call fails and says so.
+--- to read and run. A portable start runs a core unpacked into a cache, and the profile grants that core to read and
+--- run too, so the process can start this program again. On either platform, this call fails while a database of the
+--- store is in WAL mode, because SQLite keeps its log open for writing. macOS applies one profile to a process. A
+--- second call fails, and a later [`Child.start`] with a policy fails because its child's profile would be a second
+--- one. A child started without a policy is held by this process's profile. On any other platform, this call fails
+--- and says so.
 function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions): (true) | (nil, Failure)
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end

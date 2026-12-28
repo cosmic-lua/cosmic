@@ -405,7 +405,7 @@ local class Socket
       local turn = self.turn
       if turn ~= nil then turn:notify_one() end
     end)
-    -- Compress here under the write lock so messages go out in the order they are compressed.
+    -- Compress only now, when this task has its turn to write, so messages go out in the order they are compressed.
     local codec = self.codec
     if codec ~= nil and (opcode == TEXT or opcode == BINARY) then
       local packed, why = codec:pack(data)
@@ -576,7 +576,7 @@ local class Socket
   --- task is cancelled (kind "cancelled"), the socket stays open: `ended` remains nil, and a later receive resumes
   --- from the partial message. In a cancelled task, every receive fails this way once no complete message remains, so
   --- receive loops must stop there. Writes made by receive (pong or close replies) are not cut short: a slow-reading
-  --- peer can delay receive past `timeout_ns` by up to the socket's `timeout_ns`, and a cancellation during such a
+  --- peer can delay receive past `timeout_ns` by about the socket's `timeout_ns`, and a cancellation during such a
   --- write closes the connection.
   ---
   ---     local message, why = ws:receive(Clock.seconds(5))
@@ -684,7 +684,9 @@ local class Socket
   ---
   --- Returns true if the connection is already closed. If another task is closing the connection, this call waits
   --- until that finishes. If cancelled first, it returns nil and a [`Failure`] of kind "cancelled", and the other
-  --- task continues. In a `<close>` handler of a task being killed, it returns true at once because nothing can wait.
+  --- task continues. If another task is closing and this call is in a `<close>` handler of a task being killed, it
+  --- returns true at once, because nothing can wait there.
+  ---
   --- Returns nil and a [`Failure`] if the close frame could not be sent or the peer did not reply in time. The
   --- connection closes anyway. Raises on a code no close frame may carry or a bad reason.
   function close(self, code?: integer, reason?: string): (true) | (nil, Failure)

@@ -1,7 +1,7 @@
 --- `cosmic sandbox` runs a program through this pty relay when any of the caller's standard streams is a terminal.
---- Each terminal stream gets its own pty instead of the caller's terminal, so the program cannot write raw control
---- sequences to the caller's terminal or push input into it. The relay loop copies bytes between the two.
---- Non-terminal streams (pipes or files) pass to the program untouched and unfiltered, so
+--- For each stream that is a terminal, the program gets a pty of its own, never the caller's terminal. The program
+--- therefore cannot write raw control sequences to the caller's terminal or push input into it. The relay loop copies
+--- bytes between the two. Non-terminal streams (pipes or files) pass to the program untouched and unfiltered, so
 --- `cosmic sandbox -- tar c . > x.tar`, `2> err` and `| grep` write the bytes the program wrote.
 ---
 --- When stdin is a terminal, the caller's keys go to the pty master unchanged as the user's input. That pty becomes
@@ -458,7 +458,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     if count ~= nil then
       relay.sent = relay.sent + count
     elseif errno ~= sys.EAGAIN and errno ~= sys.EINTR then
-      -- A write failure on the master means the program has exited; its exit status reports why.
+      -- A write failure on the master means the program has exited. The run ends by that exit, not by this failure.
       relay.pending = ""
       relay.sent = 0
       relay.master_open = false

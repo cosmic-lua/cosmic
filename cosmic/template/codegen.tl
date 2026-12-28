@@ -30,9 +30,9 @@
 --- userdata types, so a slot never accepts `SafeHtml | SafeAttr`.
 ---
 --- A stage returns one value. Each stage call is wrapped in `_one`, a one-parameter identity function. The checker
---- therefore refuses any stage declared to return more than one fixed value, whether used in a slot, a condition or
---- another stage. Teal treats a variadic result (`T...`) as one argument, so a variadic stage passes the checker and
---- `_one` drops any extra values at run time.
+--- therefore refuses any stage declared to return a fixed number of values above one, whether used in a slot, a
+--- condition or another stage. Teal treats a variadic result (`T...`) as one argument, so a variadic stage passes the
+--- checker and `_one` drops any extra values at run time.
 ---
 --- The record's module is required with `local type` unless a stage also reads it. That loads nothing at run time, so
 --- a `.d.tl` file can export the record and a module's body does not run just for its types. The module must return

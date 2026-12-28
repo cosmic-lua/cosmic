@@ -87,7 +87,7 @@ local record plan
   --- Binding name and Durable Object class name used by worker.mjs.
   mut PROGRAM: string
   mut CLASS: string
-  --- Environment variable name telling worker.mjs how many copies to run.
+  --- Environment variable name telling worker.mjs which copies of the program run: `one` or `near`.
   mut COPIES: string
 end
 
@@ -284,7 +284,8 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   local function leave(what: string)
     if used[what] == true then return end
     used[what] = true
-    -- External store names can contain arbitrary characters, so quote or omit them for shell commands.
+    -- External store names can contain arbitrary characters, and this line is for a shell. Quote the name, or give no
+    -- command when quotes cannot hold it.
     if what:find("[%c']") ~= nil then
       left[#left + 1] = (what:gsub("%c", "?")) .. ": delete it in Cloudflare's dashboard"
       return

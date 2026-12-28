@@ -127,7 +127,7 @@ local record rules
   --- `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE`. That file also holds the roots this program carries, the
   --- certificates named by this process's own `SSL_CERT_FILE`, and those named by any other of these variables that
   --- `env` passes on. Any of these variables that `set_env` sets stays as it is. A program that reads its trust from
-  --- elsewhere (such as one written in Go on macOS) can send `http://` instead.
+  --- elsewhere (such as one written in Go on macOS) can send only `http://`.
   record Credential
     --- The variable's name.
     credential: string
@@ -1530,10 +1530,10 @@ end
 --- FUSE mount's source when it names a path (bindfs) or `:`-separated branches; an ecryptfs or shiftfs directory; and
 --- a loop device's backing file. `written` lists the `sources` that a write to the mount changes in place: an
 --- overlay's upper directory (lower files are copied up first) and every source that is not an overlay's or a loop
---- device's. `beneath` holds the mounts hidden by this mount's file system (and what lies on it), plus for a hidden
---- mount, those beneath the mount that hides it; they were present when this mount was created, so its sources may
---- lie on them. `over` holds the devices of the file systems that hide this mount, or hide one that does; they may
---- not have been present yet, so a source may lie on what they hide as well.
+--- device's. `beneath` holds the mounts that only this mount's file system, with what lies on it, hides, plus for a
+--- hidden mount, those beneath the mount that hides it; they were present when this mount was created, so its sources
+--- may lie on them. `over` holds the devices of the file systems that hide this mount, or hide one that does; they
+--- may not have been present yet, so a source may lie on what they hide as well.
 local record Mount
   id: string
   parent: string
@@ -2125,8 +2125,9 @@ end
 --- Returns the other absolute paths by which the mounts in `shown` reach all or some of the files held by the cap at
 --- `at` (a real path):
 ---
---- - Each mount on the cap's device, or beneath the cap, whose root holds or lies beneath what the cap holds there
----   shows it at its mount point. This includes a bind of the cap, of a directory above it, or of what it holds.
+--- - Each mount of the device the cap is on, or of the device of a mount beneath the cap, shows the cap's files if
+---   its root holds or lies beneath what the cap holds on that device. It shows them at its mount point. This
+---   includes a bind of the cap, of a directory above it, or of what it holds.
 --- - A cap on a mount that shows host paths ([`Mount`]'s `sources`) holds what those sources hold at its place, such
 ---   as an overlay's directories or a loop device's file. Such a place is `behind` the cap.
 --- - A mount that shows a host path beneath or holding the cap shows the cap's files at its mount point (such as an
@@ -2886,8 +2887,8 @@ end
 --- reaches, not the name itself.
 ---
 --- The merge matches caps to grants by name ([`rules.live_caps`]), but a Landlock rule or a bind holds the file a
---- grant reaches, including through a link or `from`. A grant gives what a cap takes back if it grants a letter the
---- cap leaves out and reaches a capped file through any of these:
+--- grant reaches, including through a link or `from`. A grant would give back what a cap takes away if it grants a
+--- letter the cap leaves out and reaches a capped file through any of these:
 ---
 --- - A real path beneath or above a cap where the grant's name is not.
 --- - Another mount of a capped directory: a bind of it, of a directory above it, or of what it holds (read from the

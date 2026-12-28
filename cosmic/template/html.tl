@@ -29,8 +29,8 @@
 --- @computes
 
 local Html = require("cosmic.html")
--- What a lowered call's function requires. The build follows a module's requires as they are written, before it lowers
--- its templates, so this is what brings the escapers with every module that takes a template from this one.
+-- What a lowered call's function requires. The build follows a module's requires as they are written, before it
+-- lowers its templates, so this is what brings the escapers with every module that takes a template from this one.
 local _ = require("cosmic.template.slots")
 
 local record Markup

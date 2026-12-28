@@ -282,8 +282,8 @@ local record Options
   ends_with_parent?: boolean
   --- How long the child may run from its start before it is ended in the same way as an expired [`Handle.wait`]:
   --- SIGTERM, a grace period, then SIGKILL, including its process group. Its Result is marked `timed_out`. Every
-  --- start sets this so no child runs forever unseen. Use [`Child.FOREVER`] for a child meant to run until ended (a
-  --- session, a server), and never 0, which ends the child on the first wait.
+  --- start must set this, so that no child runs forever unseen. Use [`Child.FOREVER`] for a child meant to run until
+  --- ended (a session, a server), and never 0, which ends the child on the first wait.
   ---
   --- [`Child.run`]'s wait ends the child at the deadline. For a started child, any operation that waits on it after
   --- the deadline ends it: its handle's `wait` (with or without its own timeout), [`try_wait`], [`Child.wait_any`],
@@ -362,8 +362,8 @@ local record Options
   ---     file with wider access, which Landlock prevented. Sockets are also refused, except connected or listening
   ---     unix stream or seqpacket sockets, because a socket stays in the network namespace it was created in and
   ---     could reach host services (including abstract unix names). Devices not open for reading and writing are
-  ---     refused (except /dev/null, zero, full, random and urandom), as is any descriptor opened with O_PATH (such as
-  ---     a terminal). Pipes are allowed, as for every sandboxed program (`fds`).
+  ---     refused (except /dev/null, zero, full, random and urandom), as is any descriptor opened with O_PATH (as
+  ---     one for a terminal may be). Pipes are allowed, as for every sandboxed program (`fds`).
   ---   - Not enforced: the size of a tmpfs the program mounts itself (which counts against memory, not `tmp`), and a
   ---     procfs it mounts in its own pid namespace, which exposes host user-readable entries (cpuinfo, meminfo,
   ---     version and readable sysctls; writes are refused) rather than only the sandbox's processes.
@@ -463,10 +463,10 @@ local record Options
   ---
   --- A pool user owns no host files. A named user owns its own files and belongs only to its own group. If a grant's
   --- file mode denies that user (for example, another user's 0700 directory), the start fails and names the grant.
-  --- Under `isolate` "file", the grant is mounted idmapped when the kernel (Linux 5.12) and file system (ext4, xfs,
-  --- btrfs, tmpfs) support it and this process holds CAP_SYS_ADMIN. That user then acts as the file's owner with
-  --- owner rights, and files it creates belong to that owner on the host. Only files owned by the grant's own owner
-  --- map to that user; files of other users beneath the grant stay out of reach.
+  --- Under `isolate` "file", the grant is mounted idmapped instead when the kernel (Linux 5.12) and file system
+  --- (ext4, xfs, btrfs, tmpfs) support it and this process holds CAP_SYS_ADMIN. That user then acts as the file's
+  --- owner with owner rights, and files it creates belong to that owner on the host. Only files owned by the grant's
+  --- own owner map to that user; files of other users beneath the grant stay out of reach.
   ---
   --- Without `isolate` "file", every directory above a grant must be searchable by everyone. The same holds for the
   --- child's starting directory (`cwd`, or this process's directory) and the TMPDIR where `tmp` creates its
@@ -569,8 +569,8 @@ local record Options
   --- Tailscale Service name) fails the start unless `routes` has it. A node that is not running also fails the start.
   --- A `*` target uses only the host's network and never goes through the node. The node's keys stay in this process.
   --- A start that routes a target runs in a [`Poll.run`] task, which serves the relay until the relay ends. The
-  --- reason a dial fails stays in this process for [`route_failed`]: the program and `relay_log` see only that it timed
-  --- out, was refused, or was unreachable. Giving both `tailscale` and `tailnet` fails the start.
+  --- reason a dial fails stays in this process for [`route_failed`]: the program and `relay_log` see only that it
+  --- timed out, was refused, or was unreachable. Giving both `tailscale` and `tailnet` fails the start.
   tailnet?: TsStatus.Dialer
   --- The MagicDNS suffix the `tailnet` node must have, such as `tail1234.ts.net`. The node gets its suffix from the
   --- control server, so a lying server could claim `github.com` as the tailnet's and send a granted `api.github.com`
@@ -1052,8 +1052,8 @@ local services: {Kind:Service} = {
 }
 
 --- Returns the entries that a [`pump`] of `handles` waits on: each handle's open outputs (skipping any streamed
---- output holding `_limit` unread bytes), its pending input, and its exit while unsettled. When `feeding` is given,
---- also watches for room in that handle's stdin stream.
+--- output holding `_limit` unread bytes), its pending input, and its exit until the child is reaped. When `feeding`
+--- is given, also watches for room in that handle's stdin stream.
 local function watching(handles: {Handle}, feeding?: Handle): mut {Entry}
   local entries: mut {Entry} = {}
   local feed_fd = if feeding ~= nil then feeding._feed_fd else nil end
@@ -2475,9 +2475,9 @@ end
 --- Returns the links that `root` makes, mapping each link path to its target, matching core/spawn.c's [`host_links`].
 --- `resolved` maps each bind's path to its real path. Each link along a bind's path is made at its host path,
 --- pointing to its resolved target, so the path resolves as on the host. The walk stops at a link the root does not
---- mirror (its own places, procfs, or a path at or beneath a bind with `at`) or after 40 links. When it stops, the
---- path followed so far is linked to the bind's real path. Returns nil if a link along the way does not resolve,
---- which fails the start.
+--- mirror (one of the root's own places, one in procfs, or one that a bind's `at` is at or beneath) or after 40
+--- links. When it stops, the path followed so far is linked to the bind's real path. Returns nil if a link along the
+--- way does not resolve, which fails the start.
 local function host_links(root: raw_process.Unveil, resolved: {string:string}): {string:string}?
   local function holds_an_at(place: string): boolean
     for _, bind in ipairs(root.binds) do
@@ -3519,8 +3519,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local options, resolve_trouble = SeatbeltMod.resolve(policy, opts.cwd, core, sealed, terminal)
   if options == nil then return nil, Failure.within(resolve_trouble!, "sandbox") end
   options.serves_relay = serves_relay
-  -- A cosmic child holds itself to the profile at boot, granting its core and this program `r` only because it runs
-  -- neither again. The trampoline holds the relay, because its profile is the start's.
+  -- A cosmic child holds itself to the profile at boot. The profile grants only `r` on its core and on this program,
+  -- so the child runs neither again. The trampoline holds the relay, because its profile is the start's.
   local booted = relaunch ~= nil and serves_relay == nil and core ~= nil and
     startable(core, require("cosmic.sandbox").paths(merged), opts.cwd)
   for name in pairs(setup_of(merged).set_env or {}) do
@@ -4841,7 +4841,7 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
   return nil, (assert(start_trouble, "a run with no result did not start"))
 end
 
---- Runs one executable path to completion and returns its [`Result`]. A child that exits nonzero, or is ended by a
+--- Runs a program, named by one executable path, to completion and returns its [`Result`]. A child that exits nonzero, or is ended by a
 --- signal or timeout, still returns a [`Result`] with `ok` false. `argv[1]` is used as given without a PATH search;
 --- use [`Proc.find`] to find a program by name. A nil environment inherits this process's environment, and a table
 --- replaces it.
