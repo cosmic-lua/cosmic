@@ -13,7 +13,7 @@ Test.policy{}
 
 --- What opens or ends a construct, and what markup would need to get out of one.
 local TOKENS <const> = { "# ", "## ", "#", "`", "``", "```", "```js\n", "~~~", "*", "**", "_", "__", "~~", "[", "]", "](",
-  "](javascript:a)", "](http://a.b 't')", "](b 't\"x=y')", "[a](javascript:a)", "(", ")", "![", "<", ">", "</p>", "<script>", "<a href='", "<http://a.b/>", "<x@y.z>",
+  "](javascript:a)", "](http://a.b 't')", "](b 't\"x=y')", "[](a\\*\\*\0)", "[a](javascript:a)", "(", ")", "![", "<", ">", "</p>", "<script>", "<a href='", "<http://a.b/>", "<x@y.z>",
   "javascript:", "data:", "&", "&lt;", "&#106;", "\\", "\"", "'", "> ", "- ", "* ", "1. ", "7) ", "\n", "\n\n", "|", "| a | b |\n",
   "|---|:-:|\n", "\n<details>\n", "<details open><summary>", "</summary>\n", "\n</details>\n", "---", "===", "    ", "\t", " ", "  \n", "a", "b c", "=", "2026-12-25T18:11:05", "-08:00", ".5Z", "\0", "\r\n", "\xc3\xa9", "\xff", "\xc2\xa0" }
 
@@ -101,10 +101,7 @@ local function misplaced(source: string, node: Markdown.Node, from: integer): st
   end
   for _, kid in ipairs(node.kids) do
     if kid.offset < node.offset or kid.offset + kid.length > stop then
-      -- The tabs ahead of a line of code are in its first run.
-      if node.kind ~= "code_block" then
-        return kid.kind .. " is outside of its " .. node.kind, from
-      end
+      return kid.kind .. " is outside of its " .. node.kind, from
     end
     local why: string?
     why, from = misplaced(source, kid, from)

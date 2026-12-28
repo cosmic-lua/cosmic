@@ -343,7 +343,7 @@ local function test_a_run_of_text_says_its_bytes_in_the_source()
   assert(runs("\t\tx\ty") == "[    =\t\t][x\ty=x\ty][\n=]")
   assert(runs("| a\\|b |\n|--|\n| `c` |") == "[a=a][|b=|b][c=c]")
   assert(runs("<details><summary>a &lt;b</summary>\n\nc\n</details>") == "[a =a ][<=&lt;][b=b][c=c]")
-  assert(runs("[](a\\*b) [x](y) <http://z>") == "[a*b=a\\*b][ = ][x=x][ = ][http://z=http://z]")
+  assert(runs("[](a\\*b) [x](y) <http://z>") == "[a=a][*b=*b][ = ][x=x][ = ][http://z=http://z]")
   assert(runs("a\0b") == "[a=a][\u{FFFD}=\0][b=b]")
   assert(runs("`a\nb`") == "[a b=a\nb]")
 end
@@ -407,6 +407,23 @@ local function test_a_block_that_did_not_change_keeps_its_node()
   assert(kept("a\n\nb\n\nc\n\nd", "a\n\nlong b\n\nc\n\nd") == "1 3 4", "what stands after a change only moved")
   assert(kept("a\n\n<details>\n\nb\n\nc\n", "a\n\n<details>\n\nb\n\nc\n</details>\n") == "1", "an end that comes late folds what is there")
   assert(kept("a\n\n```\nb", "a\n\n```\nb\n```\nc") == "1")
+end
+
+--- The empty cells that the tables ahead of one leave to it are part of how it is read.
+local function test_a_table_with_other_empty_cells_is_not_the_same()
+  local wide = ("|a"):rep(101) .. "|\n" .. ("|-"):rep(101) .. "|\n" .. ("|x|\n"):rep(200)
+  local tail = "\n|a|b|\n|-|-|\n|x|\n"
+  local function cells(text: string, before: string): integer
+    local blocks = Markdown.read(text, Markdown.read(before)).blocks
+    return #blocks[#blocks]!.node.kids[2]!.kids
+  end
+  assert(cells("y\n" .. tail, wide .. tail) == 2)
+  assert(cells(wide .. tail, "y\n" .. tail) == 1)
+end
+
+local function test_emphasis_past_16_deep_shows_nothing()
+  local marks = ("*"):rep(40)
+  assert(render(marks .. "a" .. marks) == "<p>" .. ("<strong>"):rep(16) .. "a" .. ("</strong>"):rep(16) .. "</p>\n")
 end
 
 --- The work for a line at the end does not grow with the text ahead of it, but for a copy of the list of its blocks.

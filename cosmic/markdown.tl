@@ -116,7 +116,8 @@ local record Markdown
     language?: string
     --- All that stands behind the first marks of a fenced [`code_block`], such as `form task`.
     info?: string
-    --- Where a `link` leads, as it was written: what a page may hold is what [`Html.href`] makes of it.
+    --- Where a `link` leads, with its backslash escapes read. It may be any URL, `javascript:` too: a page may hold only
+    --- what [`Html.href`] makes of it.
     dest?: string
     --- The title of a `link`.
     title?: string
@@ -235,7 +236,7 @@ local record Joined
   text: string
   at: {integer}
   from: {integer}
-  size: {integer: integer}
+  size?: {integer: integer}
 end
 
 --- A [`Joined`] that is being made.
@@ -244,7 +245,7 @@ local record Joining
   mut length: integer
   at: mut {integer}
   from: mut {integer}
-  size: mut {integer: integer}
+  mut size?: mut {integer: integer}
 end
 
 --- What the blocks of one read share.
@@ -356,7 +357,7 @@ end
 local NONE <const>: {Node} = {}
 
 local function joining(): Joining
-  return { parts = {}, length = 0, at = {}, from = {}, size = {} }
+  return { parts = {}, length = 0, at = {}, from = {} }
 end
 
 --- Puts `text`, which stands at `from` in the source, at the end of `j`. With a `size`, it stands as a whole for so many
@@ -367,21 +368,26 @@ local function join(j: Joining, text: string, from: integer, size?: integer)
   local start = j.length + 1
   j.parts[#j.parts + 1] = text
   j.length = j.length + #text
-  if size == nil and n > 0 and j.size[n] == nil and from - (j.from[n] or 0) == start - (j.at[n] or 0) then
+  local sizes = j.size
+  if size == nil and n > 0 and (sizes == nil or sizes[n] == nil) and from - (j.from[n] or 0) == start - (j.at[n] or 0) then
     return
   end
   j.at[#j.at + 1] = start
   j.from[#j.from + 1] = from
-  if size ~= nil then j.size[n + 1] = size end
+  if size ~= nil then
+    if sizes == nil then j.size = { [n + 1] = size } else sizes[n + 1] = size end
+  end
 end
 
 local function joined(j: Joining): Joined
   return { text = table.concat(j.parts), at = j.at, from = j.from, size = j.size }
 end
 
+local ONE <const>: {integer} = { 1 }
+
 --- `text`, which stands at `from` in the source, by itself.
 local function alone(text: string, from: integer): Joined
-  return { text = text, at = { 1 }, from = { from }, size = {} }
+  return { text = text, at = ONE, from = { from } }
 end
 
 --- The part of `j` that byte `p` of its text is in; the first for a byte ahead of it.
@@ -394,10 +400,16 @@ local function part_of(j: Joined, p: integer): integer
   return lo
 end
 
+--- The bytes of the source that part `i` of `j` stands for as a whole, or nil.
+local function size_of(j: Joined, i: integer): integer?
+  local sizes = j.size
+  return if sizes ~= nil then sizes[i] else nil end
+end
+
 --- The first and the last byte of the source that byte `p` of `j`'s text stands for.
 local function place(j: Joined, p: integer): integer, integer
   local i = part_of(j, p)
-  local from, size = j.from[i] or 1, j.size[i]
+  local from, size = j.from[i] or 1, size_of(j, i)
   if size ~= nil then return from, from + size - 1 end
   local offset = from + p - (j.at[i] or 1)
   return offset, offset
@@ -409,7 +421,7 @@ local function join_part(j: Joining, from: Joined, first: integer, last: integer
   local pos = first
   while pos <= last do
     local stop = math.min(last, (from.at[i + 1] or (last + 1)) - 1)
-    join(j, from.text:sub(pos, stop), (from.from[i] or 1) + (if from.size[i] ~= nil then 0 else pos - (from.at[i] or 1) end), from.size[i])
+    join(j, from.text:sub(pos, stop), (from.from[i] or 1) + (if size_of(from, i) ~= nil then 0 else pos - (from.at[i] or 1) end), size_of(from, i))
     pos = stop + 1
     i = i + 1
   end
@@ -428,7 +440,7 @@ local function runs_to(kids: mut {Node}, j: Joined, first: integer, last: intege
   local pos = first
   while pos <= last do
     local stop = math.min(last, (j.at[i + 1] or (last + 1)) - 1)
-    local from, size = j.from[i] or 1, j.size[i]
+    local from, size = j.from[i] or 1, size_of(j, i)
     local text = j.text:sub(pos, stop)
     if code then text = text:gsub("\n", " ") end
     local offset = from + pos - (j.at[i] or 1)
@@ -803,8 +815,17 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
             end
           else
             if #kids == 0 and link.dest ~= "" then
-              local bare = span("text", j, base + link.dest_first, base + link.dest_last, NONE)
-              kids = { { kind = "text", offset = bare.offset, length = bare.length, kids = NONE, text = link.dest } }
+              -- The target as it reads, with no backslash of an escape.
+              local shows: mut {Node} = {}
+              local from, look, last = link.dest_first, link.dest_first, link.dest_last
+              while from <= last do
+                local escape = text:find("\\%p", look)
+                local stop = if escape ~= nil and escape < last then escape - 1 else last end
+                if from <= stop then runs_to(shows, j, base + from, base + stop, false) end
+                if stop == last then break end
+                from, look = stop + 2, stop + 3
+              end
+              kids = shows
             end
             local whole = span("link", j, base + hit, base + pos - 1, kids)
             add(hit, pos - 1, {
@@ -1158,10 +1179,13 @@ local function code_block(r: Reading, j: Joining, lines: Lines, last: integer, c
   local text = joined(j)
   local kids: mut {Node} = {}
   runs_to(kids, text, 1, #text.text, false)
+  -- Of an indented block, the spaces past the fourth are code.
+  local first_run = kids[1]
+  local start = if first_run ~= nil then math.min(offset, first_run.offset) else offset end
   return {
     kind = "code_block",
-    offset = offset,
-    length = reach(r, lines, offset, stop),
+    offset = start,
+    length = reach(r, lines, start, stop),
     kids = kids,
     text = shown(text.text),
     language = if info ~= nil then language_of(info) else nil end,
@@ -1481,6 +1505,7 @@ function Walk.block(r: Reading, lines: Lines, ends: {integer: integer}, first: i
   local text = joined(j)
   local a, b = bounds(text.text, 1, #text.text)
   local kids = inline(text, a, b, false, 0)
+  offset = place(text, a)
   local length = reach(r, lines, offset, i - 1)
   if setext > 0 then
     return { kind = "heading", offset = offset, length = length, kids = kids, level = setext }, i
@@ -1544,6 +1569,12 @@ local function is_same(one: string, a: Block, other: string, b: Block): boolean
     one:sub(a.offset, a.offset + size - 1) == other:sub(b.offset, b.offset + size - 1)
 end
 
+--- How many empty cells the tables of block `i` were given. `first` is what was left ahead of the first block.
+local function padded(marks: {Mark}, i: integer, first: integer): integer
+  local mark, ahead = marks[i], marks[i - 1]
+  return (if ahead ~= nil then ahead.padding else first end) - (if mark ~= nil then mark.padding else 0 end)
+end
+
 --- `text` read into blocks, each with its place in the text, for a program that writes them one by one
 --- ([`Markdown.write`]).
 ---
@@ -1581,6 +1612,7 @@ function Markdown.read(text: string, before?: Document): Document
     base = 0,
     padding = if last_kept ~= nil then last_kept.padding else MAX_PADDING end,
   }
+  local padding = r.padding
   local read: mut {Block} = {}
   local read_marks: mut {Mark} = {}
   local i = 1
@@ -1603,13 +1635,14 @@ function Markdown.read(text: string, before?: Document): Document
   -- What was read again and is as it was keeps its node: a block ahead of the change or, counted from the end, after it.
   local was = if before ~= nil then before.text else "" end
   local first, last = 1, #read
-  local function same(k: integer, other: Block?): boolean
-    local block = read[k]
-    return block ~= nil and other ~= nil and is_same(text, block, was, other)
+  local function same(k: integer, of: integer): boolean
+    local block, other = read[k], old[of]
+    return block ~= nil and other ~= nil and is_same(text, block, was, other) and
+      padded(read_marks, k, padding) == padded(old_marks, of, MAX_PADDING)
   end
-  while first <= last and same(first, old[keep + first]) do first = first + 1 end
+  while first <= last and same(first, keep + first) do first = first + 1 end
   local shift = #old - #read
-  while last >= first and last + shift >= keep + first and same(last, old[last + shift]) do
+  while last >= first and last + shift >= keep + first and same(last, last + shift) do
     last = last - 1
   end
   for k, block in ipairs(read) do
