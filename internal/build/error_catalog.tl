@@ -2,7 +2,7 @@
 ---
 --- A code is emitted by the lexer, the parser, the scope builder, the generator ([`lang.syntax_codes`] holds the rows of
 --- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`])
---- or the build's own refusals ([`internal.build.build_codes`]). Each module lists its codes, and
+--- or the build's own refusals ([`lang.build_codes`]). Each module lists its codes, and
 --- [`ErrorCatalog.problems`] says where a code has no row, a row names no code, or a row leaves a part of the rule out.
 ---
 --- [`ErrorCatalog.insert`] writes a row per code to the `catalog` table ([`internal.build.schema`]) with the kind `code`, the module
@@ -12,7 +12,7 @@
 ---
 --- [`internal.build.writer`] writes these rows into the projection after the extracted ones ([`internal.build.importer`]'s
 --- [`Result.catalog`]), for every compile: its keys hold the code that compiles, so the rows belong to that compile.
-local BuildCodes = require("internal.build.build_codes")
+local BuildCodes = require("lang.build_codes")
 local Codes = require("lang.check_codes")
 local Codegen = require("lang.codegen")
 local Declarations = require("lang.declarations")
@@ -22,7 +22,7 @@ local Scopes = require("lang.scopes")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxCodes = require("lang.syntax_codes")
 local bind = require("internal.build.bind")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local record ErrorCatalog
   --- What emits a code.
@@ -100,7 +100,7 @@ local function home_of(stage: ErrorCatalog.Stage): Home
   elseif stage == "checker" then
     return { module = "lang.check", file = "lang/check_codes.tl" }
   end
-  return { module = "internal.build.build_codes", file = "internal/build/build_codes.tl" }
+  return { module = "lang.build_codes", file = "lang/build_codes.tl" }
 end
 
 --- What emits a code, as a row says it.

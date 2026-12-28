@@ -127,7 +127,7 @@ local function fence_line(text: string, at: integer, fence: string,
 end
 
 --- Parses the record `text`, named `name` in what it says of it. What
---- it takes as a record decides the TODOs internal.build.todo_scan keeps of one,
+--- it takes as a record decides the TODOs lang.todo_scan keeps of one,
 --- so a change to that bumps internal/build/work.tl's `version`.
 function Patch.parse(text: string, name: string): Patch.Record?, string
   local at = 1

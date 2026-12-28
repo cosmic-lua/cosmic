@@ -2,7 +2,7 @@
 --- to a few files used by those alone, and every declaration's requires declared.
 
 local closure_store = require("internal.build.closure_store")
-local ContractRules = require("internal.build.contract_rules")
+local ContractRules = require("lang.contract_rules")
 local LibraryNames = require("internal.cosmic.library_names")
 local _ = require("internal.build.reads.all")
 local type build_schema = require("internal.build.schema")
@@ -11,7 +11,7 @@ local type Build = build_schema.Build
 local record tree_declares
 end
 
---- Each of `names` (by default [`internal.build.contract_rules`]' `quiet_entries`), as
+--- Each of `names` (by default [`lang.contract_rules`]' `quiet_entries`), as
 --- `<module> <symbol>`, that no module of `db` declares.
 function tree_declares.quieted(db: Build, names?: {string}): {string}
   local out: mut {string} = {}
@@ -24,7 +24,7 @@ function tree_declares.quieted(db: Build, names?: {string}): {string}
       return { "reading the docs: " .. tostring(trouble) }
     end
     if #rows == 0 then
-      out[#out + 1] = name .. " is quieted in internal/build/contract_rules.tl, but no module " ..
+      out[#out + 1] = name .. " is quieted in lang/contract_rules.tl, but no module " ..
         "declares it; remove it"
     end
   end

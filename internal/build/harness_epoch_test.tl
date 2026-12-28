@@ -200,12 +200,12 @@ end
 --- main starts a worker ahead of it (cmd/cosmic/main.tl); a worker
 --- requires cosmic.fuzz only for a `fuzz_*` function, whose file made its
 --- target with cosmic.fuzz, so the module is in that test's closure;
---- and it requires internal.build.warm only where the test's module loaded it,
+--- and it requires lang.warm only where the test's module loaded it,
 --- to do the work its closure keeps a process before it forks, so the
 --- module is in that test's closure too.
 local unfollowed: {string:{string:boolean}} = {
   ["cmd.cosmic.main"] = { ["cmd.cosmic.dispatch"] = true },
-  ["internal.build.test_worker"] = { ["cosmic.fuzz"] = true, ["internal.build.warm"] = true },
+  ["internal.build.test_worker"] = { ["cosmic.fuzz"] = true, ["lang.warm"] = true },
 }
 
 --- What each module of `db` requires by value: its `imports` rows but those [`test_key.type_only_imports`] names.

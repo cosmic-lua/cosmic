@@ -11,13 +11,13 @@
 --- open document's are those of its last check; every other module's are
 --- the stage's (the `requires` rows).
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Store = require("cosmic.store")
 local plans = require("internal.build.plans")
 local plan = require("internal.build.lsp.plan")
-local positions = require("internal.build.positions")
+local positions = require("lang.positions")
 local source = require("internal.build.lsp.source")
-local library_record = require("internal.build.library_record")
+local library_record = require("lang.library_record")
 local type build_module = require("internal.build.module")
 
 local record graph

@@ -4,7 +4,7 @@
 --- sources, found an earlier pass: here each verdict is keyed by the
 --- sources it reads, so a change to one runs it again on every leg.
 local Fs = require("cosmic.fs")
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")

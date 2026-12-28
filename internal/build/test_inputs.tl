@@ -38,9 +38,9 @@ local CodeWalk = require("internal.build.code_walk")
 local type PolicyRules = require("internal.build.policy_rules")
 local type TestPolicy = require("internal.cosmic.test_policy")
 local type inputs = require("internal.build.inputs")
-local type positions = require("internal.build.positions")
+local type staged = require("internal.build.module")
 
-local type Module = positions.Module
+local type Module = staged.Plan
 
 local record test_inputs
   --- Which store of its closure a worker is given ([`internal.build.closure_store`]): its module's own, without the
@@ -149,7 +149,7 @@ end
 --- `ask_errors`), which a child that could not load it would leave out, silently.
 test_inputs.lua_loads = {
   "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "internal.build.exit_status", "internal.build.help_source", "internal.build.paths",
-  "internal.build.logger", "cosmic.terminal_text", "internal.build.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
+  "internal.build.logger", "cosmic.terminal_text", "lang.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
   "cosmic.errors", "cosmic.errno", "internal.cosmic.source_run", "cosmic.removed",
 }
 
@@ -201,7 +201,7 @@ local corpora <const> = "testdata/fuzz/"
 --- module's whole closure comes with it, which the key over-approximates.
 ---
 --- The declarations of the globals and of the standard library -- `lang.prelude` and `lang.stdlib` -- are no module
---- of it, though [`internal.build.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
+--- of it, though [`lang.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
 --- them in the address of the closure store that carries them beside it ([`internal.build.closure_store`]'s `declared_beside`).
 local function closure(m: Module, by_path: {string:Module},
                        declarations: {string:string},

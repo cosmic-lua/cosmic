@@ -1,5 +1,5 @@
 --- A parse's rows as a test compares them: every row of every table a
---- parse fills ([`internal.build.analysis_schema`]'s `tables`), and the rows a
+--- parse fills ([`lang.analysis_schema`]'s `tables`), and the rows a
 --- query finds in a database on disk, a line each. Test support for
 --- internal/build/shared_parses_test.tl and internal/build/shared_parses_tool_test.tl,
 --- which compare what one build or boot parsed with another's, and for internal/build/shared_compiles_tool_test.tl.
@@ -13,7 +13,7 @@
 
 local Csv = require("cosmic.csv")
 local Sqlite = require("cosmic.sqlite")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 
 local record parses_fixture
 end

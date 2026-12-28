@@ -27,7 +27,7 @@
 ---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
---- ([`internal.build.markers`]) and builds it again, so such a mutant runs with the nil it let through; a project's
+--- ([`lang.markers`]) and builds it again, so such a mutant runs with the nil it let through; a project's
 --- tree holds no markers, and its mutant is told as not compiled.
 ---
 --- A comment line directly above a refusal that reads `-- mutation: redundant: <why>` or `-- mutation: race: <why>`
@@ -63,7 +63,7 @@ local refusals = require("internal.build.refusals")
 local identity = require("internal.build.identity")
 local logger = require("internal.build.logger")
 local log = logger.log
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local rebuild = require("internal.build.rebuild")
 local tree = require("internal.build.tree")
 -- Reads the source of each test module, for the policy it declares.

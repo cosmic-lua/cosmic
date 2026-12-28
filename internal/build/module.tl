@@ -2,11 +2,12 @@
 --- from the compiler so position checks and test-input readers depend on
 --- the shape without depending on code generation or contract checking.
 
+local type Positions = require("lang.positions")
 local type PolicyRules = require("internal.build.policy_rules")
 local type SyntaxStub = require("internal.build.syntax_stub")
 
 local record module
-  record Plan
+  record Plan is Positions.Module
     path: string
     file: string
     kind: string

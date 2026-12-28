@@ -38,7 +38,7 @@ local onecrl = require("internal.build.onecrl")
 local roots = require("internal.build.roots")
 local work = require("internal.build.work")
 
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local record refresh
   --- Whether `a` and `b` name the same file: never true when either is missing.

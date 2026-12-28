@@ -751,7 +751,7 @@ static const char internal_prefix[] = "internal.cosmic";
 /* The tool's modules that run a name, a text, a file or a store their
  * caller chose as chunks of the tree, which are served the raw tables:
  * one would hand them to a chunk that asks it. The checker refuses a
- * project the same (internal/build/project_refusals.tl's `loaders`,
+ * project the same (lang/project_refusals.tl's `loaders`,
  * which core/load_env_test.tl holds this list to). */
 static const char *const tree_loaders[] = {
   "internal.build.load_module", "internal.build.standalone",
@@ -818,7 +818,7 @@ static bool asked_by_tree (lua_State *L) {
 /* Lua's `require` (upvalue 1), except that a module kept to the tree
  * (tree_only) is served only where a tree chunk calls it (asked_by_tree).
  * The checker refuses a `require` of one in a project's code
- * (internal/build/project_refusals.tl), but no checker read the text a
+ * (lang/project_refusals.tl), but no checker read the text a
  * program hands to `load`, which may name any module through a `require`
  * its environment holds. A public module that requires its raw table on
  * such a chunk's behalf is its own caller, and is served. What counts is

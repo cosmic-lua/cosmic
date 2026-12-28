@@ -29,12 +29,12 @@ local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local logger = require("internal.build.logger")
 local paths = require("internal.build.paths")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local tree = require("internal.build.tree")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
 local Lexer = require("lang.lexer")
-local TestNames = require("internal.build.test_names")
+local TestNames = require("lang.test_names")
 local log = logger.log
 
 local record test_against

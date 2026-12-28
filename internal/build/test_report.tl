@@ -6,7 +6,7 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 --- A reason some tests gave for passing without checking, and how many gave it.
 local record Tally

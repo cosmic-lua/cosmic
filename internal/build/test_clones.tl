@@ -16,8 +16,8 @@
 --- `return ran.text, ran.code`, is no copy: what two of them share is in the fixture already, which can return no more
 --- than one result itself. The module it calls is required from a `*_fixture` file, and it passes names alone.
 local Ast = require("lang.ast")
-local TestNames = require("internal.build.test_names")
-local Node = require("internal.build.syntax_node")
+local TestNames = require("lang.test_names")
+local Node = require("lang.syntax_node")
 
 local record TestClones
   --- Where a helper begins and what it begins with.

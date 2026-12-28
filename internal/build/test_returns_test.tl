@@ -1,6 +1,6 @@
 --- Tests of [`internal.build.test_returns`]: a test that returns early from its own body is found, one that skips with
 --- [`Test.skip`], returns from a branch that also asserts, or returns from anything but a test is not.
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local Test = require("cosmic.test")
 local TestReturns = require("internal.build.test_returns")
 

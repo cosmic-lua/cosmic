@@ -17,7 +17,7 @@
 ---   read with any other.
 ---
 --- The order in which a source requires modules is not read: modules that require one another, as declaration files may, are
---- lowered in one order whichever is asked for first ([`internal.build.driver`]). The sources of all of them are read with
+--- lowered in one order whichever is asked for first ([`lang.driver`]). The sources of all of them are read with
 --- any part of one.
 ---
 --- A declaration file, a module of the program's own standard library and a source that did not parse are read whole, with
@@ -44,7 +44,7 @@ local record CompileReads
 end
 
 --- The modules whose `fill` the build writes into a call of a function that takes a template
---- ([`internal.build.template_lower`]), which the source with the call does not name. The type of the function's parameter is
+--- ([`lang.template_lower`]), which the source with the call does not name. The type of the function's parameter is
 --- a member of one of them, so what reads any member of one reads the whole of it.
 ---
 --- Each has the parts of other modules, as `module member` or `module *` between tabs, that the function written there may name
@@ -123,7 +123,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
   end
 
   --- The sources of the modules that the module `name` requires and that require it, and its own; "" for none. Such modules
-  --- are lowered together, in the order of their names ([`internal.build.driver`]), and an alias of one is lowered where the
+  --- are lowered together, in the order of their names ([`lang.driver`]), and an alias of one is lowered where the
   --- first of them names it, in a body too, which decides what an alias that is too deep or reaches itself is. So the whole
   --- of each is read with any part of one.
   local function circle_of(name: string): string
