@@ -185,9 +185,39 @@ async function agrees() {
     for (let i = 0; i < 60; i++) {
       change(pool, model);
       for (const [path, bytes] of model) assert.equal(pool.named.get(path).size, bytes.length);
+      const [path, bytes] = [...model][random(model.size)] ?? [];
+      if (path) assert.deepEqual(contents(pool.named.get(path)), bytes);
     }
     pool.close();
   }
+}
+
+/** A block that was written or read is not read from the storage again, of any file, and none is that of a file gone. */
+async function holds() {
+  const pool = await PrivateFiles.open('held', sealed), files = ['/a', '/b'].map(path => pool.create(path, 'file'));
+  const text = files.map((file, i) => new Uint8Array(3 * 4096 + 5).fill(i + 1));
+  files.forEach((file, i) => file.write(text[i], 0));
+  pool.commit();
+  const kept = files.map(file => file.handle.file.bytes);
+  for (const file of files) file.handle.file.bytes = new Uint8Array(kept[0].length);
+  files.forEach((file, i) => assert.deepEqual(contents(file), text[i]));
+  files.forEach((file, i) => { file.handle.file.bytes = kept[i]; });
+  pool.remove(files[0], '/a');
+  pool.release(files[0]);
+  const numbers = () => [...pool.held.keys()].map(key => key - files[1].number * 2 ** 32);
+  assert.deepEqual(numbers(), [0, 1, 2, 3]);
+  // The most that are held, and the one used last stays longest.
+  files[1].resize(2048 * 4096);
+  pool.commit();
+  files[1].load(0);
+  files[1].resize(2050 * 4096);
+  pool.commit();
+  assert.equal(pool.held.size, 2048);
+  assert(numbers().includes(0) && !numbers().includes(1) && !numbers().includes(2));
+  files[1].resize(5);
+  pool.commit();
+  assert.deepEqual(numbers(), [0]);
+  pool.close();
 }
 
 /** After a stop at any call, every file a sealed pool names can be read, and all it holds is what one commit kept. */
@@ -360,14 +390,14 @@ async function tampering() {
   const whole = a.handle.file.bytes, start = 8192, block = 4096 + 40;
   const refused = (what, bytes) => {
     a.handle.file.bytes = bytes;
-    a.last = null;
+    pool.forget(a);
     assert.throws(() => contents(a), {errno: 29}, what);
   };
   for (let at = start; at < a.kept; at += 97) refused(`byte ${at}`, whole.map((byte, i) => i === at ? byte ^ 1 : byte));
   refused('a block moved', written(whole, whole.subarray(start + block, start + 2 * block), start));
   refused('a block of another file', written(whole, b.handle.file.bytes.subarray(start, start + block), start));
   a.handle.file.bytes = whole;
-  a.last = null;
+  pool.forget(a);
   assert.deepEqual(contents(a), words);
   pool.close();
 }
@@ -1047,6 +1077,7 @@ await asks();
 await fills();
 await refusals();
 await tampering();
+await holds();
 mounts();
 marks();
 hides();

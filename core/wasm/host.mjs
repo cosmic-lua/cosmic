@@ -650,6 +650,9 @@ const FOR = {header: 0, block: 1, pool: 2, log: 3};
 const DIRTY_MOST = 1024, GROWTH_MOST = 2 ** 30;
 // How long the log is from the start: so many blocks, and the words that say where they go.
 const LOG = DIRTY_MOST * (BLOCK + SEAL) + 2 ** 18;
+// How many blocks a pool holds opened, the last that were used, as to open one takes longer than all else of a read. The machine's disk
+// is one file, of which the start of each program reads the same blocks. That is 8 MB at most.
+const HELD_MOST = 2048;
 
 function digest(bytes) {
   let sum = 0x811c9dc5;
@@ -757,7 +760,6 @@ class PooledBytes {
   about() { return {mode: this.mode, id: Array.from(this.id)}; }
   begin(entry) {
     this.id = Uint8Array.from(entry?.id ?? crypto.getRandomValues(new Uint8Array(16)));
-    this.last = null;
     this.length = this.handle.getSize();
     this.kept = this.written();
     this.granted = 0;
@@ -812,7 +814,7 @@ class PooledBytes {
     this.size = 0;
     this.length = this.kept = BYTES;
     this.granted = 0;
-    this.last = null;
+    this.pool.forget(this);
     this.dirty.clear();
     this.pool.dirty.delete(this);
     this.pool.logged = this.pool.logged.filter(one => one.bytes !== this);
@@ -822,18 +824,18 @@ class PooledBytes {
   load(number) {
     const dirty = this.dirty.get(number);
     if (dirty) return dirty;
-    if (this.last?.number === number) return this.last.bytes;
+    const held = this.pool.recent(this, number);
+    if (held) return held;
     const length = Math.min(BLOCK, this.size - number * BLOCK);
     if (length <= 0) return new Uint8Array();
     const sealed = new Uint8Array(length + SEAL);
     const got = this.handle.read(sealed, {at: BYTES + number * (BLOCK + SEAL)});
     const bytes = got === sealed.length ? this.pool.cipher.unseal(FOR.block, this.id, number, sealed) : null;
     if (!bytes) refuse(E.IO);
-    this.last = {number, bytes};
+    this.pool.hold(this, number, bytes);
     return bytes;
   }
   store(number, bytes) {
-    this.last = null;
     this.dirty.set(number, bytes);
     this.pool.dirty.add(this);
     this.size = Math.max(this.size, number * BLOCK + bytes.length);
@@ -872,7 +874,7 @@ class PooledBytes {
       this.granted = this.end(size);
       const number = Math.floor(size / BLOCK), kept = size % BLOCK > 0 ? this.load(number).slice(0, size % BLOCK) : null;
       for (const at of this.dirty.keys()) if (at >= number) this.dirty.delete(at);
-      this.last = null;
+      this.pool.forget(this, number);
       this.size = size;
       this.pool.dirty.add(this);
       if (kept) this.store(number, kept);
@@ -913,7 +915,7 @@ export class PrivateFiles {
    *  in its place, or a file cut short. */
   static async open(name, {key, module, spare = 32, wait = 0}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, ready: false, gathers: false, closed: false,
+    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], held: new Map(), logged: [], turn: 0, waiting: 0, ready: false, gathers: false, closed: false,
       cipher: await Cipher.open(key, module), dirty: new Set()});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
@@ -1036,6 +1038,24 @@ export class PrivateFiles {
     bytes.name({});
     if (this.named.get(path) === bytes) this.named.delete(path);
   }
+  /** The block `number` of `bytes`, where it is held opened. */
+  recent(bytes, number) {
+    const key = bytes.number * 2 ** 32 + number, block = this.held.get(key);
+    // The one used last is the last to go.
+    if (block) this.hold(bytes, number, block);
+    return block;
+  }
+  hold(bytes, number, block) {
+    const key = bytes.number * 2 ** 32 + number;
+    this.held.delete(key);
+    this.held.set(key, block);
+    if (this.held.size > HELD_MOST) this.held.delete(this.held.keys().next().value);
+  }
+  /** Lets go of the blocks of `bytes` from the one of `number` on. */
+  forget(bytes, number = 0) {
+    const first = bytes.number * 2 ** 32;
+    for (const key of this.held.keys()) if (key >= first + number && key < first + 2 ** 32) this.held.delete(key);
+  }
   /** Puts what was written to the files in place, all of it or none, whenever the machine stops: it is written to
    *  the file `log` first, and an opening that finds a whole log there writes it in place again. The log says where
    *  each block goes, and in a file of which id, so that one made since is left alone. */
@@ -1058,7 +1078,10 @@ export class PrivateFiles {
     this.log.flush();
     this.logged = files;
     this.settle();
-    for (const {bytes} of files) bytes.dirty.clear();
+    for (const {bytes} of files) {
+      for (const [number, block] of bytes.dirty) this.hold(bytes, number, block);
+      bytes.dirty.clear();
+    }
     this.dirty.clear();
     this.waiting = 0;
   }
