@@ -28,6 +28,7 @@ local Url = require("cosmic.url")
 local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 local type wire = require("cosmic.http.wire")
+local sys = require("cosmic.sys")
 local Connection = require("internal.cosmic.connection")
 
 --- The function of [`Http.Options.dial`].
@@ -589,7 +590,10 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   local host = parts.host
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
   if by_browser(hop, opts) then
-    return Pages.connect("tls:" .. Ip.authority(host, port), Clock.left(deadline))
+    local conn, why = Pages.connect("tls:" .. Ip.authority(host, port), Clock.left(deadline))
+    -- A host that is no browser, such as the native one, has no `tls:`, and leaves TLS to this program.
+    if conn ~= nil then return conn end
+    if why.errno ~= sys.ENOENT then return nil, why end
   end
   local client: Tls.Client? = nil
   if parts.scheme == "https" then
