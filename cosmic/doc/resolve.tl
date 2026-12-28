@@ -539,6 +539,16 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
         end
       end
     end
+    if #found == 0 and qualifier ~= nil and name ~= nil then
+      local offered, offered_trouble = across(view,
+        function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+          return scoped(db, public, qualifier, name, true)
+        end, entry_module)
+      if offered == nil then
+        return nil, offered_trouble
+      end
+      found = offered
+    end
     if #found == 0 then
       local near, near_trouble = across(view,
         function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)

@@ -1674,8 +1674,9 @@ local function test_a_qualified_name_that_nothing_has_finds_no_unrelated_words(_
   assert(#typed == 1 and support.nth(typed, 1).source_symbol == "Shop.open" and not typed.exact, tostring(#typed))
   local by_module = assert(Doc.lookup(view({ db }), "cosmic.shop.opne"))
   assert(#by_module == 1 and support.nth(by_module, 1).source_symbol == "Shop.open", tostring(#by_module))
-  local under = assert(Doc.answer(view({ db }), { "cosmic.shop.wander" }))
-  assert(not under.found and #under.lines == 0, answered(under))
+  -- A module's functions are the last resort.
+  local under = assert(Doc.lookup(view({ db }), "cosmic.shop.wander"))
+  assert(#under == 2 and under.respelled == nil, tostring(#under))
   local far = assert(Doc.lookup(view({ db }), "Shop.wander"))
   assert(#far == 2, tostring(#far))
   local other = assert(Doc.lookup(view({ db }), "Link.open"))

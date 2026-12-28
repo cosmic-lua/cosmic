@@ -386,10 +386,10 @@ end
 
 --- Returns fallback matches within `qualifier` when a qualified name (`Proc.which`) has no exact match. Searches
 --- the members of `qualifier`, a type or a module, for `name`'s words, best match first. If none matches, returns the functions `name` may be a
---- mistyping of ([`Distance.reach`]), or every exported function of a type `qualifier` if there are none. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
+--- mistyping of ([`Distance.reach`]), or every exported function of a type `qualifier` if there are none. With `last_resort`, a module `qualifier` lists its functions too. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
 --- matches elsewhere.
 function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
-                       name: string): ({Entry}) | (nil, Failure)
+                       name: string, last_resort?: boolean): ({Entry}) | (nil, Failure)
   -- The build keeps a member's own name in `symbol` (`find`) and the
   -- name it was written as in `source_symbol` ([`Proc.find`]).
   local member = qualifier .. "[.:]*"
@@ -427,8 +427,9 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
     if Distance.between(typed, last:lower(), reach) <= reach then near[#near + 1] = entry end
   end
   if #near > 0 then return near end
-  -- What a type offers may be what the reader meant. A module that is `qualifier` offers too much, and `name` may be a
-  -- mistyping of a module under it.
+  if last_resort == true then return all end
+  -- What a type offers may be what the reader meant. If `qualifier` is a module, `name` may be a mistyping of a module
+  -- under it, which is looked for first.
   local offered: mut {Entry} = {}
   for _, entry in ipairs(all) do
     if entry.source_symbol:sub(1, #qualifier) == qualifier then offered[#offered + 1] = entry end

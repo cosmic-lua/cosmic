@@ -510,8 +510,6 @@ function Host.docs(query: string): string
     if brief == nil then return "host: docs: " .. tostring(brief_why) end
     local listing = Docs.listing(brief)
     if listing ~= nil then return listing end
-    -- Several modules of the name, each a line: their pages together are past what a run prints.
-    if #brief.lines > 1 then return table.concat(brief.lines, "\n") end
   end
   local text, text_why = Docs.text(view, query)
   if text == nil then return "host: docs: " .. tostring(text_why) end
