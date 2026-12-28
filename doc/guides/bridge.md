@@ -67,9 +67,12 @@ answer without them is 401. Every other GET is for a file of the page.
 
 `--tools=` turns off the tools of Claude Code for files, commands and
 the web, and `--strict-mcp-config` leaves out the MCP servers of your
-settings. A message can still name a file of your computer as `@/path`,
-and the denied `Read` keeps Claude Code from reading it. The page can set
-only the four options in `OPTIONS`, so it cannot turn the tools on again.
+settings. `--disable-slash-commands` turns off its own commands, because
+`/config` in a message would change your settings. A message can still
+name a file of your computer as `@/path`, and the denied `Read` keeps
+Claude Code from reading it. The page can set only the four options in
+`OPTIONS`, so it cannot turn the tools on again. `resume` must be an id,
+because Claude Code would also take the path of a file.
 
 Claude Code also accepts lines that add an MCP server, and such a server
 is a program that starts on your computer. So the bridge passes on only
@@ -78,9 +81,7 @@ tools (`control_response`) and the interrupt.
 
 `--setting-sources=user` keeps your own settings, because they can hold
 how Claude Code signs in. The hooks in them run too, and Claude Code
-reads your `~/.claude/CLAUDE.md`. It also handles a line that starts with
-one of its own commands, such as `/clear`, and does not send it to the
-model.
+reads your `~/.claude/CLAUDE.md`.
 
 ## the sign-in
 
@@ -107,7 +108,7 @@ WORK = Path.home() / ".use-bridge" / "work"  # the empty folder that Claude Code
 CODE = secrets.token_urlsafe(16)  # lets the first sign-in choose the passkey
 MACHINE = {"mcpServers": {"machine": {"type": "sdk", "name": "machine"}}}
 CLAUDE = ["claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
-          "--include-partial-messages", "--setting-sources=user", "--tools=", "--strict-mcp-config",
+          "--include-partial-messages", "--setting-sources=user", "--tools=", "--disable-slash-commands", "--strict-mcp-config",
           "--allowedTools=mcp__machine__*", '--settings={"permissions": {"deny": ["Read"]}}',
           f"--mcp-config={json.dumps(MACHINE)}"]
 OPTIONS = {"model": "model", "effort": "effort", "resume": "resume", "system": "system-prompt"}
@@ -118,6 +119,8 @@ class Agent:
     """One process of Claude Code, and the lines that the page has not seen. `before` is the number of lines before them."""
 
     def __init__(self, options):
+        if options.get("resume", "").strip("0123456789abcdef-"):  # Claude Code would also take the path of a file
+            options["resume"] = ""
         words = [f"--{name}={options[field]}" for field, name in OPTIONS.items() if options.get(field)]
         self.lines, self.before, self.ended, self.asked = [], 0, False, time.monotonic()
         self.process = subprocess.Popen(CLAUDE + words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=WORK)
