@@ -30,7 +30,7 @@ local command: Flags.Command = {
   usage = "'<chunk>' [args]",
   examples = {
     { line = "'print(1 + 2)'", about = "run a line of Teal" },
-    { line = "'print(...)' a b", about = "give it words" },
+    { line = "'print(...)' a b", about = "pass arguments to it" },
     { line = "'return { n = 1 }'", about = "print what it returns as JSON" },
   },
 }

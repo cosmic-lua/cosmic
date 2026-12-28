@@ -285,7 +285,7 @@ local function test_against_a_checkout_runs_each_side_in_its_own_checkout(tmp: s
   assert(Fs.mkdirs(empty))
   out, code = run(root, { "--bench", "--against", empty })
   assert(code == 2, out)
-  assert(out:find("/empty is a directory but no checkout of cosmic: it has no bin/cosmic", 1, true), out)
+  assert(out:find("/empty is a directory but not a checkout of cosmic: it has no bin/cosmic", 1, true), out)
   out, code = run(root, { "--bench", "--against", checkout, "plain_test.tl" })
   assert(code == 2, out)
   assert(out:find("plain_test.tl is not in the old side", 1, true), out)
@@ -331,7 +331,7 @@ local function test_against_a_commit_runs_it_written_into_the_build_directory(tm
   assert(Fs.read(dir .. "/against/tally_test.tl")!:find("-- changed", 1, true), out)
   out, code = run(root, { "--bench", "--against", "nosuch" })
   assert(code == 2, out)
-  assert(out:find("--against nosuch is not on PATH", 1, true) and out:find("as a commit, it names no commit", 1, true), out)
+  assert(out:find("--against nosuch is not on PATH", 1, true) and out:find("as a commit, it does not name a commit", 1, true), out)
   -- A commit with no bin/cosmic to run is no checkout of cosmic.
   assert(repo:add({ "plain_test.tl" }))
   assert(Fs.mkdirs(root .. "/bin"))
@@ -340,7 +340,7 @@ local function test_against_a_commit_runs_it_written_into_the_build_directory(tm
   local bare = assert(repo:commit({ message = "not runnable", author = WHO, committer = WHO }))
   out, code = run(root, { "--bench", "--against", bare })
   assert(code == 2, out)
-  assert(out:find(bare .. " is no checkout of cosmic: it has no bin/cosmic to run", 1, true), out)
+  assert(out:find(bare .. " is not a checkout of cosmic: it has no bin/cosmic to run", 1, true), out)
 end
 
 -- A commit's link is written as a link, after every file, and its submodule is left out: a submodule's commit is

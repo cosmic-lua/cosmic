@@ -192,13 +192,13 @@ local function test_a_reply_of_another_shape_is_refused()
   local opening = function() local _ = Host.github_pr({ branch = "agent/x", title = "X" }) end
   local reading = function() local _ = Host.output(1) end
   for _, case in ipairs({
-      { answers = { { branch = "agent/x" } }, call = pushing, says = "git_push: the agent answered no branch" },
-      { answers = { { oid = "1f" } }, call = pushing, says = "git_push: the agent answered no branch" },
+      { answers = { { branch = "agent/x" } }, call = pushing, says = "git_push: the agent returned no branch" },
+      { answers = { { oid = "1f" } }, call = pushing, says = "git_push: the agent returned no branch" },
       { answers = { { number = "7", url = "https://x.test" } }, call = opening, says = "github_pr: " },
       { answers = { { number = 7 } }, call = opening, says = "github_pr: " },
       { answers = { Json.array({ { n = 3 } }), Json.array({ { part = 3 } }) }, call = reading,
           says = "output 1 changed as it was read" },
-      { answers = { 7 }, call = function() local _ = Host.use("stamp") end, says = "use: the agent's reply is no text" },
+      { answers = { 7 }, call = function() local _ = Host.use("stamp") end, says = "use: the agent's reply is not text" },
   }) do
     local why = raised(case.answers, case.call)
     assert(why:find("host: ", 1, true) ~= nil and why:find(case.says, 1, true) ~= nil, why)

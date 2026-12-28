@@ -429,7 +429,7 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
   elseif major == 6 then
     local after, n, big = argument(text, at, ai)
     if n == nil then
-      stop(if big ~= "" then "a tag number past the 64-bit signed range is not taken" else "a tag cannot be indefinite" end)
+      stop(if big ~= "" then "a tag number past the 64-bit signed range is not supported" else "a tag cannot be indefinite" end)
     end
     local of, next_at = read(text, after, depth + 1, max_depth, spelled_keys)
     return { kind = "tag", tag = n, of = of }, next_at
@@ -439,7 +439,7 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
   local after, n = argument(text, at, ai)
   if ai == 24 then
     local v = assert(n)
-    if v < 32 then stop("a simple value under 32 is spelled in one byte") end
+    if v < 32 then stop("a simple value under 32 must be encoded in one byte") end
     return { kind = "simple", simple = v }, after
   end
   local x: number
@@ -461,10 +461,10 @@ end
 ---     assert(first.item.integer == 1 and first.next == 2)
 function Cbor.decode_first(text: Codec.Bytes, at?: integer, opts?: Cbor.DecodeOptions): (Cbor.Decoded) | (nil, Failure)
   local start = at or 1
-  if start < 1 then return nil, Failure.new("cbor: at is from 1") end
+  if start < 1 then return nil, Failure.new("cbor: at must be at least 1") end
   local depth = (opts or {}).max_depth or DEFAULT_DEPTH
   if math.type(depth) ~= "integer" or depth < 1 or depth > MAX_DEPTH then
-    error(("cbor: max_depth is from 1 to %d"):format(MAX_DEPTH), 2)
+    error(("cbor: max_depth must be from 1 to %d"):format(MAX_DEPTH), 2)
   end
   failure = nil
   local ok, item, after = pcall(read, text, start, 1, depth)
@@ -484,7 +484,7 @@ function Cbor.decode(text: Codec.Bytes, opts?: Cbor.DecodeOptions): (Cbor.Item) 
   local first, why = Cbor.decode_first(text, 1, opts)
   if first == nil then return nil, why end
   if first.next <= #text then
-    return nil, Failure.new(("cbor: more follows the item, from byte %d"):format(first.next))
+    return nil, Failure.new(("cbor: extra bytes follow the item, from byte %d"):format(first.next))
   end
   return first.item
 end

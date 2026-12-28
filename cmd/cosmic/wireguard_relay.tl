@@ -71,7 +71,7 @@ function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: str
     handle = if public ~= nil then public.auto:handler(relay) else relay end,
     on_listen = function(_: {Net.Address}, _: Net.Server)
       if public ~= nil then
-        say("loads the certificate of " .. public.domain .. "; a new one is asked for, and checked at port 80, where none is kept")
+        say("loads the certificate of " .. public.domain .. "; requests a new one and verifies it on port 80 if none is stored")
       end
     end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
@@ -173,7 +173,7 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
   for _, word in ipairs(parsed.words) do
     local endpoint = Relay.endpoint(word)
     if endpoint == nil then
-      return refuse(bare.shown(word) .. " is no host:port of a WireGuard endpoint, such as 192.0.2.1:51820")
+      return refuse(bare.shown(word) .. " is not a WireGuard endpoint host:port, such as 192.0.2.1:51820")
     end
     endpoints[#endpoints + 1] = endpoint
   end

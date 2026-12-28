@@ -289,7 +289,7 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
   for number, fd in pairs(relaunch.fds) do
     if merged_fds[number] ~= nil then
       error("proc: relaunch_command: descriptor " .. tostring(number) ..
-          " is the one the relaunch hands the program its artifact, core or database as", 2)
+          " is used by the relaunch to pass the artifact, core or database", 2)
     end
     merged_fds[number] = fd
   end

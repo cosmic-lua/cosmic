@@ -20,7 +20,7 @@ local function test_two_anchors_sharing_a_name_are_flagged(dir: string)
   })
   local found = tree_docs.anchors(db, { "cosmic.verbs Verbs", "cosmic.shapes Shapes" })
   assert(#found == 1 and found[1]:find(
-    "cosmic.shapes Shapes.test and cosmic.verbs Verbs.test: `cosmic docs test` answers both",
+    "cosmic.shapes Shapes.test and cosmic.verbs Verbs.test: `cosmic docs test` returns both",
     1, true) ~= nil, table.concat(found, "\n"))
 end
 

@@ -196,11 +196,11 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
     if #x ~= 32 then return nil, "jose: an Ed25519 key is 32 bytes" end
     alg, public = "EdDSA", x
   else
-    return nil, ("jose: a key of type %s is not taken"):format(quoted.line(kty))
+    return nil, ("jose: key type %s is not supported"):format(quoted.line(kty))
   end
   for _, name in ipairs({ "alg", "kid", "use" }) do
     if jwk[name] ~= nil and text(jwk, name) == nil then
-      return nil, ("jose: the key's %s is no string"):format(name)
+      return nil, ("jose: the key's %s is not a string"):format(name)
     end
   end
   local named = text(jwk, "alg")
@@ -267,16 +267,16 @@ local function decode_text(token: string): Jose.Jws?, string
   if #token > MAX_TOKEN then return nil, "jose: the token is too long" end
   local head, body, tail = token:match("^([%w_%-]*)%.([%w_%-]*)%.([%w_%-]*)$")
   if head == nil or body == nil or tail == nil then
-    return nil, "jose: a token is three base64url parts apart by dots"
+    return nil, "jose: a token must be three base64url parts separated by dots"
   end
   local header_text, why = Codec.unbase64url(head)
   if header_text == nil then return nil, "jose: the token's header: " .. tostring(why) end
   local header, bad = Json.decode_object(header_text)
   if header == nil then return nil, "jose: the token's header: " .. tostring(bad) end
   local alg = text(header, "alg")
-  if alg == nil then return nil, "jose: the token's header names no alg" end
+  if alg == nil then return nil, "jose: the token's header has no alg" end
   if header["kid"] ~= nil and text(header, "kid") == nil then
-    return nil, "jose: the token's kid is no string"
+    return nil, "jose: the token's kid is not a string"
   end
   local payload, trouble = Codec.unbase64url(body)
   if payload == nil then return nil, "jose: the token's payload: " .. tostring(trouble) end
@@ -339,7 +339,7 @@ local function verify_text(token: string, keys: {Jose.Jwk}, opts?: Jose.VerifyOp
     end
     return nil, ("jose: no key signs with %s"):format(alg)
   end
-  return nil, "jose: the signature does not check"
+  return nil, "jose: the signature is not valid"
 end
 
 --- The token `token`, decoded, when one of `keys` signed it with an
@@ -406,7 +406,7 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
     local items, _ = Json.to_array(said)
     for _, item in ipairs(items or {}) do
       if not item is string then
-        return nil, "jose: the token's aud holds a value that is no string"
+        return nil, "jose: the token's aud holds a value that is not a string"
       end
       aud[#aud + 1] = item
     end
@@ -417,12 +417,12 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
   end
   if not for_us then return nil, "jose: the token is not for the audience " .. opts.audience end
   local sub = claims["sub"]
-  if not sub is string or sub == "" then return nil, "jose: the token names no sub" end
+  if not sub is string or sub == "" then return nil, "jose: the token has no sub" end
   local now = opts.now or (Clock.now_ns() // 1000000000)
   local leeway = opts.leeway_seconds or 60
   local exp, nbf, iat = date(claims, "exp"), date(claims, "nbf"), date(claims, "iat")
   if exp == false or nbf == false or iat == false then
-    return nil, "jose: a date claim of the token is no number"
+    return nil, "jose: a date claim of the token is not a number"
   end
   if exp is integer then
     if now - leeway >= exp then return nil, "jose: the token has expired" end
@@ -464,8 +464,8 @@ end
 
 --- The JOSE algorithm of a key of [`cosmic.key`]'s algorithm `alg`.
 local function jose_alg(alg: Key.Algorithm): Jose.Algorithm
-  if alg == "x25519" then error("jose: an X25519 key signs nothing", 3) end
-  if alg == "ml-kem-768" then error("jose: an ML-KEM key signs nothing", 3) end
+  if alg == "x25519" then error("jose: an X25519 key cannot sign", 3) end
+  if alg == "ml-kem-768" then error("jose: an ML-KEM key cannot sign", 3) end
   if alg ~= "p256" and alg ~= "rsa" and alg ~= "ed25519" then
     error(("jose: an %s key has no JWS algorithm here: its JOSE names are a draft"):format(alg), 3)
   end
@@ -506,7 +506,7 @@ function Jose.sign(key: Key.Secret, payload: {string: Json.Value}, header?: {str
   local named = head["alg"]
   local pss = own == "RS256" and named == "PS256"
   if named ~= nil and named ~= own and not pss then
-    error(("jose: a %s key signs %s, not %s"):format(key.alg, own, tostring(named)), 2)
+    error(("jose: a %s key signs with %s, not %s"):format(key.alg, own, tostring(named)), 2)
   end
   head["alg"] = if pss then "PS256" else own end
   local input = Codec.base64url((assert(Json.encode(head)))) .. "." .. Codec.base64url((assert(Json.encode(payload))))

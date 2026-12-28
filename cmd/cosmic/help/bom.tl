@@ -18,21 +18,21 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "third-party components in a binary",
+  about = "list third-party components in a binary",
   usage = "[list | licenses | cyclonedx] [file|-]",
   examples = {
-    { line = "", about = "the components this binary carries" },
-    { line = "--json", about = "the same, a JSON object a line" },
-    { line = "./app", about = "the components of the program in a file" },
-    { line = "licenses", about = "their license notices" },
-    { line = "cyclonedx -o bom.json", about = "a CycloneDX document of them" },
+    { line = "", about = "list the components this binary carries" },
+    { line = "--json", about = "list the components as JSON, one object per line" },
+    { line = "./app", about = "list the components of the program in a file" },
+    { line = "licenses", about = "print their license notices" },
+    { line = "cyclonedx -o bom.json", about = "write a CycloneDX document of them" },
   },
   subcommands = {
-    list = { about = "one line per component (what `cosmic bom` alone prints)", usage = "[--json] [file|-]",
+    list = { about = "print one line per component (what `cosmic bom` alone prints)", usage = "[--json] [file|-]",
       spec = { ["--json"] = { about = "print a JSON object per component, one a line" } } },
-    licenses = { about = "the notices the components' licenses ask a copy to travel with", usage = "[file|-]" },
+    licenses = { about = "print the notices the components' licenses require with a copy", usage = "[file|-]" },
     cyclonedx = {
-      about = "the components as a CycloneDX document",
+      about = "print the components as a CycloneDX document",
       usage = "[-o path] [file|-]",
       spec = { ["-o"] = { value = "path", about = "write it to path rather than to stdout", dash = "output" } },
     },

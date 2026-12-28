@@ -115,7 +115,7 @@ patching file o1
 patching file o1
 patching file o1
 patch: o1: hunk 1 does not match the text near line 1
-patch: o1 is as it was
+patch: o1 is unchanged
 1
 $ dd if=a of=o1 bs=4 count=2 2>/dev/null; cat o1; echo; dd if=a bs=2 skip=2 count=3 2>/dev/null; echo; printf 1234567890 > o2; printf AB | dd of=o2 bs=1 seek=3 conv=notrunc 2>/dev/null; cat o2; echo; printf AB | dd of=o2 bs=1 seek=3 2>/dev/null; cat o2; echo; echo abc | dd conv=ucase 2>/dev/null; dd if=nofile; echo $?
 one two
@@ -242,9 +242,9 @@ n
 s
 z.zip
 Archive:  z.zip
-unzip: a: there is one already, and it was left; -o writes over what is there, -n leaves it and says nothing
+unzip: a: already exists; use -o to overwrite or -n to skip quietly
 1
-zip: z.zip: there is one already, and this zip adds to none; remove it first
+zip: z.zip: already exists, and this zip cannot update archives; remove it first
 1
 tar: nope.tar: No such file or directory
 2
@@ -299,7 +299,7 @@ o/d
 o/d/f
 a
 $ ln -s a l; gzip l; echo $?; gzip -S .q a; ls a*; gunzip -S .q a.q; ls a; zip -qr q.zip d; mkdir o; unzip -qj q.zip -d o; ls o; zstd -q -19 s; zstd -dc s.zst | tail -1
-gzip: l: it is a link, and is left; -f takes what it leads to
+gzip: l: is a symbolic link; use -f to follow it
 1
 a.q
 a
@@ -311,7 +311,7 @@ patching file f
 1
 X
 3
-patch: the patch names `out/l`, and `out/l` is a link; name the file to patch it all the same
+patch: the patch names `out/l`, and `out/l` is a link; name the file explicitly to patch it
 one two
 ]==], Transcript.FILES)
 end
@@ -349,7 +349,7 @@ s
 one two
 -rw-r--r--
 $ printf 'diff --git a/a b/c\nrename from a\nrename to c\n' > p; patch -p1 < p; echo $?; ls
-patch: c: the patch makes this file, and it is there already
+patch: c: patch creates this file, but it already exists
 1
 a
 c
@@ -358,9 +358,9 @@ n
 p
 s
 $ printf 'diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+a\n' > p; patch -p1 < p; echo $?; printf -- '--- /dev/null\n+++ b/.GIT/hooks/x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; printf -- '--- /dev/null\n+++ b//../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; ls -A
-patch: l: the patch makes a link or a submodule, and only files are patched
+patch: l: patch creates a link or submodule; patch only modifies files
 1
-patch: the patch names `.GIT/hooks/x`, which is git's own; name the file to patch it all the same
+patch: the patch names `.GIT/hooks/x`, which is git's own; name the file explicitly to patch it
 2
 patch: the patch names `../x`, which is outside of this directory
 2
@@ -416,7 +416,7 @@ s
 one two
 patching file a
 patch: a: hunk 1 does not match the text near line 1
-patch: a is as it was
+patch: a is unchanged
 patch: no file `z` to patch
 1
 a
@@ -428,14 +428,14 @@ s
 one two
 $ cp n m; echo more >> m; printf 'diff --git a/n b/m\ncopy from n\ncopy to m\n' | patch -R -p1; echo $?; tail -1 m; printf 'diff --git a/n b/a\nrename from n\nrename to a\ndiff --git a/a b/z\nrename from a\nrename to z\n--- a/a\n+++ b/z\n@@ -1 +1 @@\n-no\n+yes\n' | patch -p1; echo $?; head -1 a n
 patching file m
-patch: m is no longer a copy of n, and is kept
+patch: m is not a copy of n; keeping it
 1
 more
 patching file a (renamed from n)
 patching file z (renamed from a)
 patch: a: hunk 1 does not match the text near line 1
-patch: a is as it was
-patch: the patch writes over `a` and did not move it; no file is changed
+patch: a is unchanged
+patch: the patch overwrites `a` without moving it; no file is changed
 1
 ==> a <==
 one two
@@ -497,7 +497,7 @@ f
 g.txt
 x
 patching file n
-patch: n has more in it than the patch deletes, and is kept
+patch: n has more content than the patch deletes; keeping it
 1
 a 10
 $ printf -- '--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-one two\n+X\n three four five\n--- a/../x\n+++ b/../x\n@@ -0,0 +1 @@\n+a\n' | patch -p1; echo $?; head -1 a; printf 'diff --git a/a b/d/../../q\nrename from a\nrename to d/../../q\n' | patch -p1; ln -s d l; printf 'diff --git a/a b/l/q\ncopy from a\ncopy to l/q\n' | patch -p1; printf 'diff --git a/d b/e\nrename from d\nrename to e\n' | patch -p1; echo $?; printf 'diff --git a/a b/a\ndeleted file mode 100644\n' | patch -p1; echo $?; ls d; head -1 a
@@ -506,11 +506,11 @@ patch: the patch names `../x`, which is outside of this directory
 2
 one two
 patch: the patch names `d/../../q`, which is outside of this directory
-patch: the patch names `l/q`, and `l` is a link; name the file to patch it all the same
-patch: d: it is a dir, and only files are patched
+patch: the patch names `l/q`, and `l` is a link; name the file explicitly to patch it
+patch: d: is a dir; patch only modifies files
 1
 patching file a
-patch: a has more in it than the patch deletes, and is kept
+patch: a has more content than the patch deletes; keeping it
 1
 f
 g.txt
@@ -521,7 +521,7 @@ end
 local function test_refusals_and_line_ends()
   Transcript.holds([==[
 $ gzip -f -S '' a; echo $?; head -1 a; ln -s l l; readlink -f l; echo $?; timeout infinity echo b
-gzip: `` is no ending of a name
+gzip: `` is not a valid suffix
 usage: gzip [-cdfkv] [-1 to -9] [FILE]...
 2
 one two

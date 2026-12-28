@@ -422,8 +422,8 @@ Declarations.catalog = {
     why = "a type conforms to an interface by having its fields, and one that lists it with `is` is checked once, where " ..
       "the type is declared: so each field it declares has exactly the interface's type " ..
       "(the receiver of a function field is the implementing type) and is `mut` exactly where the interface is, " ..
-      "or a value of the type could not stand for the interface; a field it leaves out it has from the interfaces " ..
-      "it lists, which must declare it alike, except that a class writes a method for each function field that is neither `mut` nor omittable",
+      "or a value of the type could not stand for the interface. A field it leaves out comes from the interfaces it lists, which must declare it alike. " ..
+      "A class still writes a method for each function field that is neither `mut` nor omittable",
     fix = "declare <field> in <type> as <interface> declares it: <type of the field>",
   },
   {
@@ -465,9 +465,9 @@ Declarations.catalog = {
   },
   {
     code = "key_type", rule = "what a map is keyed by",
-    why = "a key is an `integer`, a `string`, a `boolean`, an enum or a record, class, interface or userdata by " ..
-      "identity: a union or an optional has more than one way to be equal, and `any` and a function none the " ..
-      "program can name; a type parameter is one of those only where `Key` or an interface bounds it",
+    why = "a key is an `integer`, `string`, `boolean`, enum, or a record, class, interface or userdata by " ..
+      "identity. A union or optional has more than one way to be equal, and `any` or a function has none the " ..
+      "program can name. A type parameter is a valid key only where `Key` or an interface bounds it",
     fix = "key by one of those types, or by an enum that names the keys; bound a type parameter by `Key` (`<K is Key>`)",
   },
   {
@@ -523,7 +523,7 @@ Declarations.catalog = {
   },
   {
     code = "lists_overlap", rule = "multiple returns are bound and tested",
-    why = "a call that answers one of several lists of values is told apart by " ..
+    why = "a call that returns one of several lists of values is told apart by " ..
       "a position that is `true` in one and `false` in the other, or `nil` in one and " ..
       "never nil in the other; lists that no position tells apart would be told apart by nothing",
     fix = "make a position `true` in one list and `false` in the other, as `(true, R) | (false, E)` does, or `nil` in " ..
@@ -557,7 +557,7 @@ Declarations.catalog = {
     code = "metamethod_signature", rule = "compiler-written classes",
     why = "Lua runs `__close` with the value at the end of its block, `tostring` calls `__tostring` with the " ..
       "value and takes a string, and `<` and `<=` call `__lt` and `__le` with two values and take a boolean, so a class " ..
-      "that writes one with other parameters, or answering another type, breaks at the call",
+      "that writes one with other parameters, or returning another type, breaks at the call",
     fix = "write `function __close(self)` (or `function __close(self, err: any)`), `function __tostring(self): string`, " ..
       "or `function __lt(self, other: C): boolean` and `__le` alike",
   },
@@ -583,7 +583,7 @@ Declarations.catalog = {
   },
   {
     code = "unused_type_parameter", rule = "generic inference is local to the call",
-    why = "a type parameter is fixed by the arguments of a call or by the type the call is expected to answer, so one that no " ..
+    why = "a type parameter is fixed by the arguments of a call or by the type the call is expected to return, so one that no " ..
       "parameter and no result names can never be fixed: every call of the function is `cannot_infer`",
     fix = "remove <name> from the type parameters, or use it in a parameter or a result (`x: <name>`)",
   },
@@ -1047,7 +1047,7 @@ end
 
 --- What to write for a type the library no longer declares, by `<module> <name>`.
 local MOVED_TYPES <const>: {string:string} = {
-  ["cosmic.http Body"] = "it is `Http.Reply` now",
+  ["cosmic.http Body"] = "write `Http.Reply`",
 }
 
 --- The entry `rest` names under `base`, reporting the module or record that does not declare it.
@@ -1640,7 +1640,7 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
       report_at(ctx, "array_of_optional", t.value, "the values of " .. quoted(Types.display(store:map(key, value, mutable), binder_names(ctx.frames))) ..
           " may be nil, and `m[k] = nil` deletes the key",
         "write `{" .. show(ctx, key) .. ": " .. show(ctx, store:non_nil(value)) ..
-          "}`: a missing key already answers nil to a read", { show(ctx, value) })
+          "}`: reading a missing key already returns nil", { show(ctx, value) })
       return store.invalid
     end
     if math.max(key.height, value.height) >= MAX_DEPTH then
@@ -2138,14 +2138,14 @@ local function check_metamethod(ctx: Ctx, build: Build, m: Ast.Method, made: Typ
     local alt = made.rets[1]
     if #made.params ~= 1 or made.rest ~= nil or #made.rets ~= 1 or alt == nil or #alt.items ~= 0 or alt.tail ~= nil then
       report_at(ctx, "metamethod_signature", m.name, "the method `__gc` of " .. class .. " takes more than the value " ..
-          "or answers a value: Lua calls it with the value alone and drops what it answers",
-        "write `function __gc(self)`, and answer nothing")
+          "or returns a value: Lua calls it with the value alone and drops what it returns",
+        "write `function __gc(self)`, and return nothing")
     end
   elseif name == "__close" then
     if not Declarations.close_is_callable(made) then
       report_at(ctx, "metamethod_signature", m.name, "the method `__close` of " .. class .. " takes more than the value " ..
-          "and the error object (`err: any`) Lua passes it, or answers a value, which Lua drops",
-        "write `function __close(self)` or `function __close(self, err: any)`, and answer nothing")
+          "and the error object (`err: any`) Lua passes it, or returns a value, which Lua drops",
+        "write `function __close(self)` or `function __close(self, err: any)`, and return nothing")
     end
   elseif #made.params ~= 1 or made.rest ~= nil then
     report_at(ctx, "metamethod_signature", m.name, "the method `__tostring` of " .. class .. " takes more than " ..
@@ -2154,7 +2154,7 @@ local function check_metamethod(ctx: Ctx, build: Build, m: Ast.Method, made: Typ
   else
     local alt = made.rets[1]
     if alt == nil or #made.rets ~= 1 or alt.tail ~= nil or #alt.items ~= 1 or alt.items[1] ~= ctx.store.string then
-      report_at(ctx, "metamethod_signature", m.name, "the method `__tostring` of " .. class .. " does not answer a " ..
+      report_at(ctx, "metamethod_signature", m.name, "the method `__tostring` of " .. class .. " does not return a " ..
           "`string`, which `tostring` needs",
         "write `function __tostring(self): string`")
     end
@@ -3524,7 +3524,7 @@ local function check_use(ctx: Ctx, use: Use): boolean
         report_at(ctx, "array_of_optional", use.node, quoted(name) .. " holds its type parameter " .. tostring(i) ..
             " in an array or as the value of a map, so " .. quoted(shown) .. " would make elements that may be nil",
           "pass " .. quoted(Types.display(ctx.store:non_nil(argument), use.names)) .. ", which is not optional; an array is dense, " ..
-            "and a map's missing key already answers nil", { shown })
+            "and a map's missing key already returns nil", { shown })
       end
     end
   end

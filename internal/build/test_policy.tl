@@ -221,7 +221,7 @@ function test_policy.held_merged(merged: Sandbox.Policy): string
   if setup.database ~= nil then held = held + 2 end
   local most = confine.unveil_max - (if file then 1 else 0 end)
   if held <= most then return "" end
-  return "past the most a start takes: " .. plural.count(held, "path") .. " held, the most is " ..
+  return "too many paths for a start: " .. plural.count(held, "path") .. " held, limit is " ..
     tostring(most) .. (if file then " (the sandbox's /proc is one more)" else "" end) ..
     "; grant a directory above them instead"
 end

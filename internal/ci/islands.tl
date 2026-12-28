@@ -205,7 +205,7 @@ function Islands.library(root: string, env: {string:string}): string?
   local text, trouble = Fs.read(root .. "/internal/build/seed.txt")
   if text == nil then return "internal/build/seed.txt: " .. tostring(trouble) end
   local made, made_why = Fs.mkdtemp("cosmic-islands-")
-  if made == nil then return "no directory to compile to: " .. tostring(made_why) end
+  if made == nil then return "could not create compile directory: " .. tostring(made_why) end
   local words: mut {string} = { "compile", "-o", made }
   for _, path in ipairs(Islands.paths(text)) do
     if String.starts_with(path, "cosmic/") or String.starts_with(path, "internal/cosmic/") then

@@ -282,7 +282,7 @@ local function test_a_host_path_that_is_the_trees_is_refused_in_either_mode(tmp:
   for _, mode in ipairs({ "0", "" }) do
     if mode ~= "" then env["COSMIC_TEST_SANDBOX"] = mode else env["COSMIC_TEST_SANDBOX"] = nil end
     local inside, inside_ok = run(root, tmp .. "/inside" .. mode, env)
-    assert(not inside_ok and inside:find(root .. "/suite/given.txt is the tree's", 1, true) ~= nil and
+    assert(not inside_ok and inside:find(root .. "/suite/given.txt is in the tree", 1, true) ~= nil and
         not inside:find("read|", 1, true), inside)
     assert(not inside:find("could not be supervised", 1, true), inside)
   end

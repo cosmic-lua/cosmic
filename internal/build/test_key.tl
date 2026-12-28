@@ -688,7 +688,7 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
     for _, name in ipairs(list) do
       if carried[name] ~= true then
         return nil, name .. ", which a worker runs or which makes or reads a key, " ..
-          "is no module the binary carries"
+          "is not a module the binary carries"
       end
       if name ~= epoch_module then names[#names + 1] = name end
     end
@@ -698,7 +698,7 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
     for _, name in ipairs(list) do
       if stripped[name] == nil then
         if carried[name] ~= true then
-          return nil, name .. ", which writes a closure store, is no module the binary carries"
+          return nil, name .. ", which writes a closure store, is not a module the binary carries"
         end
         local digest, why = stripped_digest(code_of(name) or "", name)
         if code_trouble ~= "" then return nil, code_trouble end
@@ -727,14 +727,14 @@ local function stamped_harness(binary: Sqlite.Handle, spelled: string): Harness?
   end
   local digest, salt = lines[1], lines[2]
   if digest == nil or salt == nil then
-    return nil, "the binary's stamp of its harness names no digest"
+    return nil, "the binary's harness stamp has no digest"
   end
   local names: mut {string} = {}
   local each: mut {string:string} = {}
   for i = 3, #lines do
     local name, module_digest = lines[i]!:match("^([^\t]+)\t(%x+)$")
     if name == nil or module_digest == nil then
-      return nil, "the binary's stamp of its harness holds a line that names no module"
+      return nil, "the binary's harness stamp has a line with no module name"
     end
     names[#names + 1] = name
     each[name] = module_digest
@@ -786,8 +786,8 @@ function test_key.epoch_of(): string?, string
   local named = Env.read("COSMIC_TEST_HARNESS_EPOCH") or ""
   if named == "" then return harness_epoch.epoch, "" end
   if not named:match("^[%w%-]+$") then
-    return nil, string.format("COSMIC_TEST_HARNESS_EPOCH is %q, not letters, digits and " ..
-        "dashes, as internal/build/harness_epoch.tl's `epoch` is", named)
+    return nil, string.format("COSMIC_TEST_HARNESS_EPOCH is %q; use only letters, digits, and " ..
+        "dashes, as in internal/build/harness_epoch.tl's `epoch`", named)
   end
   return named, ""
 end
@@ -2019,7 +2019,7 @@ local function sealing_for(rec: Recording): Sealing?, string
   local launched, _ = Proc.relaunch()
   local file = if launched ~= nil and launched.argv[2] == "--artifact" then launched.argv[3] else nil end
   if file == nil then
-    return refuse("this program is no portable artifact to take its database from")
+    return refuse("this program is not a portable artifact to take a database from")
   end
   local carried: artifact.Carried? = nil
   local split_trouble = ""
@@ -2871,7 +2871,7 @@ end
 function test_key.runtime_of(): Runtime?, string
   local identity = Store.meta("runtime") or ""
   if identity == "" then
-    return nil, "the running binary names no runtime identity"
+    return nil, "the running binary has no runtime identity"
   end
   local tables, tables_trouble = binary_tables()
   if tables == nil then
@@ -3320,7 +3320,7 @@ local function place_sandboxed(s: Starting): Prepared?
   if sealed == nil and effective.lua == true and not effective.store and not effective.tool then
     local launched, _ = Proc.relaunch()
     local why = if (launched == nil or launched.argv[2] ~= "--artifact" or launched.argv[3] == nil) then
-      "this program is no portable artifact to take its database from" else
+      "this program is not a portable artifact to take a database from" else
       "it is given no closure store to seal" end
     return cannot("its module declares lua, so what its tests start runs a sealed " ..
         "database of its closure, which cannot be made: " .. why, false, nil)
@@ -3335,7 +3335,7 @@ local function place_sandboxed(s: Starting): Prepared?
   end
   if plan.over > 0 then
     return cannot("its sandbox would give it " .. plural.count(plan.over, "path") ..
-        " more than the most one holds", false, nil)
+        " more than the limit", false, nil)
   end
   if plan.trouble ~= "" then
     return cannot(plan.trouble, true, nil)

@@ -207,9 +207,9 @@ local function proxy_of(io: sandbox_connect.Io): Proxy?, string
   local port = port_of(text or "")
   if port == nil then
     -- A value with an "@" may hold the token, wherever the pattern failed.
-    local shown = if value:find("@", 1, true) then "not shown, as it holds a userinfo" else bare.escape(value) end
+    local shown = if value:find("@", 1, true) then "not shown, as it contains userinfo" else bare.escape(value) end
     return nil, "ALL_PROXY is " .. shown .. ", not a socks5h://127.0.0.1:PORT like " .. PROXY ..
-      " (or socks5h://user:token@127.0.0.1:PORT), the sandbox relay's; no other proxy is served"
+      " (or socks5h://user:token@127.0.0.1:PORT); no other proxy is supported"
   end
   if userinfo == nil then return { port = port }, "" end
   local user, password = userinfo:match("^([^:]*):(.*)$")

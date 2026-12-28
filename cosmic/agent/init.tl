@@ -1365,7 +1365,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   local provider = s.provider
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
   if not provider.takes_audio and s.holds_audio then
-    return failed(Failure.new("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
+    return failed(Failure.new("this session holds audio, which the " .. provider.name .. " provider does not take: " ..
         "go on with a model of --provider gemini or openrouter, or start a fresh session with cosmic agent ask"))
   end
   local input = input_of(s, warming, cut)
@@ -2236,7 +2236,7 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   local items = attachments or {}
   for _, item in ipairs(items) do
     if item.kind == "audio" and not s.provider.takes_audio then
-      return nil, Failure.new("the " .. s.provider.name .. " provider takes no audio: use --provider gemini, or " ..
+      return nil, Failure.new("the " .. s.provider.name .. " provider does not support audio; use --provider gemini, or " ..
           "openrouter with a model that hears (https://openrouter.ai/models?input_modalities=audio), or send the prompt without audio")
     end
   end

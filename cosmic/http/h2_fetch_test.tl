@@ -192,7 +192,7 @@ end
 local function test_open_outside_a_run_says_where_it_runs()
   local got, why = Http.open("http://127.0.0.1:9/", { timeout_ns = TIMEOUT, version = "2" })
   assert(got == nil)
-  assert(why.message:find("in a task of Poll.run", 1, true) ~= nil, why.message)
+  assert(why.message:find("in a Poll.run task", 1, true) ~= nil, why.message)
   assert(not Poll.in_task())
 end
 

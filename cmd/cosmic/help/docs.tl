@@ -87,19 +87,19 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a symbol's or module's docs, or a search",
+  about = "show or search symbol and module docs",
   usage = "[options] [words...]",
   examples = {
-    { line = "Fs.read", about = "one symbol's docs and examples" },
+    { line = "Fs.read", about = "show one symbol's docs and examples" },
     { line = "cosmic.fs", about = "a module" },
     { line = "command-line", about = "a guide" },
     { line = "read a file", about = "search by words" },
-    { line = "--book", about = "every page, as JSON" },
-    { line = "skill", about = "a SKILL.md for an agent that writes cosmic programs" },
+    { line = "--book", about = "print every page as JSON" },
+    { line = "skill", about = "print a SKILL.md for an agent that writes cosmic programs" },
   },
   spec = {
-    ["--brief"] = { about = "print a line a function (its signature and first sentence), or a line a module with no q, not the page" },
-    ["--book"] = { about = "print all of it, for every name, as one JSON object that a website can be made of" },
+    ["--brief"] = { about = "print one line per function (its signature and first sentence), or per module with no query, not the page" },
+    ["--book"] = { about = "print all docs, for every name, as one JSON object for building a website" },
     ["--json"] = { about = "print one JSON object per entry found (ndjson), not the page" },
   },
 }

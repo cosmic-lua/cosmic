@@ -30,7 +30,7 @@ local record AgentGrant
   WRITTEN: string
 end
 
-AgentGrant.WRITTEN = "it would be written"
+AgentGrant.WRITTEN = "it grants write access"
 
 --- What each letter lets the tools do.
 local WORDS <const>: {{string}} = { { "r", "read" }, { "w", "write" }, { "x", "run programs of" }, { "c", "create and remove files in" } }
@@ -41,7 +41,7 @@ local MOST_PATH <const> = 500
 --- Why the judge may not open `path` with `letters`; nil where it may.
 local function left_of(path: string, letters: string, home?: string): string?
   if home == nil or path == home or not Fs.within(path, home) then
-    return "it is not in your home"
+    return "it is outside your home directory"
   end
   local under = path:sub(#home + 1)
   if under:find("/.", 1, true) ~= nil then return "it is hidden" end
@@ -57,18 +57,18 @@ function AgentGrant.wanted(path: string, letters: string, cwd: string, home?: st
   local real, why = Fs.absolute(path)
   if real == nil then return nil, why end
   if #real > MOST_PATH or real:find("%c") ~= nil or utf8.len(real) == nil then
-    return nil, Failure.new("a path of more than " .. tostring(MOST_PATH) .. " bytes, with a control character or not in UTF-8, is not opened")
+    return nil, Failure.new("cannot open a path longer than " .. tostring(MOST_PATH) .. " bytes, containing control characters, or not valid UTF-8")
   end
   if letters == "" or letters:find("[^rwxc]") ~= nil then
-    return nil, Failure.new("the letters are of rwxc")
+    return nil, Failure.new("letters must be from rwxc")
   end
   local work, work_why = Fs.absolute(cwd)
   if work == nil then return nil, work_why end
   if Fs.within(real, work) then
-    return nil, Failure.new("it is in the working directory, where what is closed stays closed")
+    return nil, Failure.new("cannot grant a path in the working directory, where closed paths stay closed")
   end
   if Fs.within(work, real) then
-    return nil, Failure.new("it holds the working directory: ask for less")
+    return nil, Failure.new("path contains the working directory; ask for a narrower path")
   end
   local status, status_why = Fs.status(real)
   if status == nil then return nil, status_why end
@@ -86,7 +86,7 @@ function AgentGrant.wanted(path: string, letters: string, cwd: string, home?: st
   if has("x") and not has("r") then return nil, Failure.new("x needs r too") end
   if has("c") and not has("w") then return nil, Failure.new("c needs w too") end
   if status.is_dir and has("w") and not has("c") then
-    return nil, Failure.new("a directory that is written needs c too: ask for rwc")
+    return nil, Failure.new("writing to a directory needs c too: ask for rwc")
   end
   local home_real: string? = if home ~= nil then Fs.absolute(home) else nil end
   local kind = if status.is_dir then "the directory " else "the file " end

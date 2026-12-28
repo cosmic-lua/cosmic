@@ -42,7 +42,7 @@ verb_list.tree_paths = {
 verb_list.removed = {
   refresh = "`cosmic pack [<file>] -o <copy> --refresh all` writes a copy with newer certificates and time zones; " ..
     "--refresh cacert,tzdata chooses datasets, and --cacert, --onecrl and --tzdata read one from a file",
-  db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
+  db = "`cosmic cache` lists the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
     "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
   run = "`cosmic <file.tl> [args]` runs a file, `cosmic -` runs standard input, and `cosmic --standalone <file.tl>` runs a file " ..
     "with no tree",
@@ -54,7 +54,7 @@ verb_list.removed = {
   tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
 }
 
-local FIX <const> = "`cosmic fix` formats files, and `cosmic check` says which are not"
+local FIX <const> = "`cosmic fix` formats files, and `cosmic check` lists unformatted ones"
 local CHECK <const> = "`cosmic check` checks format, links and types"
 local CODEC <const> = "`cosmic codec` encodes and decodes hex and base64"
 local ARCHIVE <const> = "`cosmic archive` creates, extracts and lists tar and zip files"
@@ -81,7 +81,7 @@ verb_list.hints = {
   clean = "`cosmic cache clean` removes the build directory and the shared caches",
   status = desktop("status"), lock = desktop("lock"), unlock = desktop("unlock"), erase = desktop("erase"), download = desktop("download"),
   hosts = desktop("hosts"), store = desktop("store"), feedback = desktop("feedback"), desktops = desktop("list"),
-  key = "`cosmic agent key` keeps the key of a provider of models, or signs in to GitHub",
+  key = "`cosmic agent key` keeps a model provider's key, or signs in to GitHub",
   ["-v"] = VERSION, ["-V"] = VERSION,
 }
 

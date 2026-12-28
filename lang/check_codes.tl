@@ -295,21 +295,21 @@ Codes.catalog = {
   },
   {
     code = "nil_not_allowed", rule = "nil is its own type",
-    why = "a type admits nil only as `T?` or a `name?: T` field, so a value that may be nil is no operand, argument, " ..
-      "index base or callee of a type that is not",
+    why = "a type admits nil only as `T?` or a `name?: T` field, so a value that may be nil cannot be an operand, argument, " ..
+      "index base or callee of a type that does not",
     fix = "test it (`if <value> == nil then return nil, why end`), take it with `<value>!`, or declare " ..
       "what receives it `T?`",
   },
   {
     code = "index_may_be_nil", rule = "an index read may be nil",
-    why = "Lua answers nil for an index out of range. Only a test of the length against a literal shows an element " ..
+    why = "Lua returns nil for an index out of range. Only a test of the length against a literal shows an element " ..
       "(`#<xs> ~= 0` for `<xs>[1]`, until code runs that may shorten an array) and the index of a loop `for <i> = 1, " ..
       "#<xs> do` or `for <i> = #<xs>, 1, -1 do` (between a literal of 1 or more and the length, by a literal step, over a " ..
       "local that the body does not shorten), with the keys beside it " ..
       "that the bounds of the loop hold inside the array (`<xs>[<i> - 1]` and `<xs>[<i> + 1]` in `for <i> = 2, #<xs> - 1 " ..
       "do`), and an integer local `<i>` in the block of `if <i> >= 1 and <i> <= #<xs> then`, held to the rule of the " ..
-      "loop's body; no other refinement " ..
-      "answers it, since any other reference to the collection may change it between a test and the read",
+      "loop's body. No other refinement " ..
+      "proves it, since any other reference to the collection may change it between a test and the read",
     fix = "iterate with `for _, row in ipairs(<xs>)`, count the keys (`for <i> = 1, #<xs> do`, whose body reads " ..
       "`<xs>[<i>]` as a value while it calls nothing, shortens nothing and assigns neither `<xs>` nor `<i>`), test the " ..
       "index (`if <i> >= 1 and <i> <= #<xs> then`, a block held to the same), read it " ..
@@ -338,11 +338,11 @@ Codes.catalog = {
   {
     code = "declaration_value", rule = "compiler-written classes",
     why = "a declaration used as a value is the table of its functions, and a record or class value is made by a " ..
-      "table literal typed as it or by a function that makes one: the table of a class is its metatable, so no " ..
-      "program passes it for a value of the class. A module is no value of its record, so a place typed with the " ..
+      "table literal typed as it or by a function that makes one. The table of a class is its metatable, so no " ..
+      "program passes it for a value of the class. A module is not a value of its record, so a place typed with the " ..
       "record (a field `Seatbelt: Seatbelt`, an array `{Child}`, an assignment `Headers.Csp = Csp`) does not hold the " ..
-      "module: a program requires the module where it uses it",
-    fix = "make a value with a literal typed as <type>, or call a function of <type> that makes one; for a module, " ..
+      "module. A program requires the module where it uses it",
+    fix = "make a value with a literal typed as <type>, or call a function of <type> that makes one. For a module, " ..
       "require it where it is used",
   },
   {
@@ -364,7 +364,7 @@ Codes.catalog = {
   },
   {
     code = "array_hole", rule = "index writes append, or overwrite what is there",
-    why = "`t[#t + 1] = v` and `table.insert` grow an array, `t[#t] = nil` and `table.remove` shorten it, and a value that " ..
+    why = "`t[#t + 1] = v` and `table.insert` grow an array, and `t[#t] = nil` and `table.remove` shorten it. A value that " ..
       "is not nil written at `1`, or at the index of a `for i = 1, #t do` or `for i = #t, 1, -1 do` that leaves the length of `t` alone, overwrites " ..
       "an element or appends to an empty array, as does the write of `a[i]` in every pass of a loop that counts " ..
       "`i` from 1 by 1 (`for i = 1, n` or `for i in ipairs(t)`) over a list `a` made from `{}` before the loop that " ..
@@ -407,11 +407,11 @@ Codes.catalog = {
     code = "not_indexable", rule = "a record has the fields it declares",
     why = "only a record, a class, an interface, a userdata record, a collection or a string has fields or " ..
       "elements to read",
-    fix = "read a field of a record, class, interface or userdata, an element of a collection `{T}` or `{K: V}`, or a function of a string (`s:upper()`); test a union down to the member that has the field first",
+    fix = "read a field of a record, class, interface or userdata, an element of a collection `{T}` or `{K: V}`, or a function of a string (`s:upper()`). Narrow a union to the member that has the field first",
   },
   {
     code = "not_callable", rule = "calls take functions",
-    why = "a call runs the function its callee holds, which has to be a function type: a value that is not, or is " ..
+    why = "a call runs the function its callee holds, which must be a function type. A value that is not, or is " ..
       "one of several, is not called. A method called through a union of records is one function when every member " ..
       "declares it the same once the receiver is the union, and one of several otherwise",
     fix = "call a function, or narrow the value to one function type first",
@@ -426,14 +426,14 @@ Codes.catalog = {
     code = "interface_method_value", rule = "compiler-written classes",
     why = "a type that lists an interface declares each method with itself as the receiver, so a method read through " ..
       "the interface is the one function of the value's own class, and calling that with another implementer would run " ..
-      "one class's code on another's fields: a method of an interface is called on its receiver, `v:m(...)`",
+      "one class's code on another's fields. A method of an interface is called on its receiver, `v:m(...)`",
     fix = "call it as `<value>:<method>(...)`",
   },
   {
     code = "static_before_definition", rule = "compiler-written classes",
     why = "a `function R.m(...)` statement gives the table of R its function when it runs, in the order of the module, so a " ..
-      "read of `R.m` or a call `v:m(...)` of a class that runs while the module loads, above that statement, finds nil: " ..
-      "so does a function that reads it when the module calls that function, or hands it to code that may, as it loads",
+      "read of `R.m` or a call `v:m(...)` of a class that runs while the module loads, above that statement, finds nil. " ..
+      "So does a function that reads it when the module calls that function, or hands it to code that may, as it loads",
     fix = "move the statement above the use, or use the function in a function that runs after the module has loaded",
   },
   {
@@ -449,7 +449,7 @@ Codes.catalog = {
   },
   {
     code = "cannot_infer", rule = "generic inference is local to the call",
-    why = "a type parameter is solved at the call from the arguments and the type the call is expected to answer, and " ..
+    why = "a type parameter is solved at the call from the arguments and the type the call is expected to return, and " ..
       "nothing outlives it, so a parameter neither gives has no type and the call cannot be checked",
     fix = "type the result (`local v: T = <f>(...)`), or pass an argument that has the type",
   },
@@ -471,9 +471,9 @@ Codes.catalog = {
   },
   {
     code = "return_arity", rule = "returns are checked against the declared list",
-    why = "a function answers the values its return list declares, so a `return` of another number of values is " ..
+    why = "a function returns the values its return list declares, so a `return` of another number of values is " ..
       "refused at the `return`",
-    fix = "return <count> values, or declare the return list the function answers",
+    fix = "return <count> values, or declare the return list the function returns",
   },
   {
     code = "return_unexpected", rule = "a function with no return list returns nothing",
@@ -483,13 +483,13 @@ Codes.catalog = {
   },
   {
     code = "no_value", rule = "varargs end in nil",
-    why = "a call that answers nothing has no value to give where one is wanted",
-    fix = "use the call as a statement, or call a function that answers a value",
+    why = "a call that returns nothing has no value to give where one is wanted",
+    fix = "use the call as a statement, or call a function that returns a value",
   },
   {
     code = "alternatives_as_value", rule = "multiple returns are bound and tested",
-    why = "a function that answers one of several value lists is told apart by a test of one of its values; used as a value it would " ..
-      "answer none of them, except where a nil first value tells them apart: then its first value alone is optional",
+    why = "a function that returns one of several value lists is told apart by a test of one of its values; used as a value it would " ..
+      "return none of them, except where a nil first value tells them apart: then its first value alone is optional",
     fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`)",
   },
   {
@@ -501,7 +501,7 @@ Codes.catalog = {
   },
   {
     code = "value_unused", rule = "a statement does something",
-    why = "a function of the library that only computes a value changes nothing it is given (`s:upper()` answers a new " ..
+    why = "a function of the library that only computes a value changes nothing it is given (`s:upper()` returns a new " ..
       "string and leaves `s` as it was), so a call of it as a statement does nothing, and its value was meant to be used",
     fix = "use the value (`s = s:upper()`, `local up = s:upper()`), delete the statement, or drop the value on purpose where the call " ..
       "is made to raise (`local _ = s:rep(n)`)",
@@ -538,7 +538,7 @@ Codes.catalog = {
   },
   {
     code = "or_mix", rule = "honest `or` and `and`",
-    why = "`or` replaces false as well as nil, and `and` answers its left operand when that is false or nil, so " ..
+    why = "`or` replaces false as well as nil, and `and` returns its left operand when that is false or nil, so " ..
       "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean nor a type parameter. " ..
       "The default is another `T`. It is of another type only where the variable, field, argument, item or result it " ..
       "is written to is declared to take both, as an item of a list of bound values takes `Sqlite.NULL`",
@@ -546,7 +546,7 @@ Codes.catalog = {
   },
   {
     code = "and_ternary", rule = "honest `or` and `and`",
-    why = "`c and x or y` answers `y` when `x` is false or nil, so it is not a choice between `x` and `y`",
+    why = "`c and x or y` returns `y` when `x` is false or nil, so it is not a choice between `x` and `y`",
     fix = "use the `if` expression: `if <c> then <x> else <y> end`",
   },
   {
@@ -578,7 +578,7 @@ Codes.catalog = {
   },
   {
     code = "condition_repeated", rule = "a condition is asked once",
-    why = "a test that calls nothing answers the same the second time, so in one `if` chain, `and` or `or` it decides nothing and " ..
+    why = "a test that calls nothing gives the same result the second time, so in one `if` chain, `and` or `or` it decides nothing and " ..
       "most often stands where another test was meant",
     fix = "write the test you mean, or remove the second one",
   },
@@ -704,7 +704,7 @@ Codes.catalog = {
   },
   {
     code = "missing_return", rule = "returns are checked against the declared list",
-    why = "a function answers the values its return list declares, so a path that reaches its end answers none: " ..
+    why = "a function returns the values its return list declares, so a path that reaches its end returns none: " ..
       "its caller would read nil where a value was declared. A function declared `never` returns on no path",
     fix = "end every path with a `return` of <list> (or `error(...)`), or declare the function without a return list",
   },
@@ -738,14 +738,14 @@ Codes.catalog = {
   {
     code = "iterator_extra", rule = "calls take the arguments the function declares",
     why = "a generic `for` calls its iterator with a state and a control value; a fourth value after `in`, whether it is a " ..
-      "fourth expression or one a call answers (any number of them, when it answers `T...`), is the value Lua closes when " ..
+      "fourth expression or one a call returns (any number of them, when it returns `T...`), is the value Lua closes when " ..
       "the loop ends, and it raises when that value has no `__close`",
-    fix = "write at most three expressions after `in`, and name the values a call answers before the loop if it answers more",
+    fix = "write at most three expressions after `in`, and name the values a call returns before the loop if it returns more",
   },
   {
     code = "iterator_variables", rule = "calls take the arguments the function declares",
-    why = "a generic `for` binds the values its iterator answers, so a variable past them is always nil",
-    fix = "name no more variables than the iterator answers values",
+    why = "a generic `for` binds the values its iterator returns, so a variable past them is always nil",
+    fix = "write no more variables than the iterator returns",
   },
   {
     code = "list_loop", rule = "calls take the arguments the function declares",
@@ -772,8 +772,8 @@ Codes.catalog = {
   },
   {
     code = "pack_malformed", rule = "literals of the string library are read",
-    why = "`string.pack`, `unpack` and `packsize` raise on an option or a size they do not know, on an alignment that is " ..
-      "not a power of 2 and on a missing value, and `packsize` on an option whose size depends on the value",
+    why = "`string.pack`, `unpack` and `packsize` raise on an unknown option or size, an alignment that is not a " ..
+      "power of 2, or a missing value. `packsize` also raises on an option whose size depends on the value",
     fix = "write the options Lua reads (`b B h H i<n> I<n> l L j J T f d n s<n> z c<n> x X < > = !`), and a value for each " ..
       "that takes one",
   },
@@ -791,9 +791,9 @@ Codes.catalog = {
   },
   {
     code = "sql_refused", rule = "SQL on a handle of a schema is read",
-    why = "a handle of a `local schema` (what `Sqlite.open` and `Sqlite.memory` give for `{ schema = S }`) holds its " ..
-      "tables, so SQL that SQLite cannot prepare against them (a table or " ..
-      "column the schema does not create, a typo) fails when it runs, and is found where it is written",
+    why = "a handle of a `local schema` (what `Sqlite.open` and `Sqlite.memory` return for `{ schema = S }`) holds its " ..
+      "tables. SQL that SQLite cannot prepare against them (a table or " ..
+      "column the schema does not create, or a typo) fails when it runs, so it is reported where it is written",
     fix = "name only the tables and columns the schema creates, in SQL that SQLite reads",
   },
   {
@@ -804,10 +804,10 @@ Codes.catalog = {
   },
   {
     code = "sql_column", rule = "SQL on a handle of a schema is read",
-    why = "a row read from SQL on a handle of a schema has the columns the SQL gives, each of the type its table " ..
-      "declares, so a read past the last column, or a read that raises on every cell of the declared type (`text` of an " ..
-      "`INTEGER` column), fails when it runs, and is found where it is written. So is a read of a column that may be NULL, " ..
-      "on which every read raises, in a program that tests nowhere if it is",
+    why = "a row read from SQL on a schema handle has the columns the SQL gives, each of the type its table declares. " ..
+      "Reading past the last column, or using a read that raises on every cell of the declared type (`text` of an " ..
+      "`INTEGER` column), fails when it runs and is reported where it is written. Every read raises on NULL, so " ..
+      "reading a column that may be NULL without testing for NULL anywhere is reported too",
     fix = "read a column the SQL gives with the read of its declared type: <what>, after `row:null(<n>)` where it may be NULL",
   },
   {

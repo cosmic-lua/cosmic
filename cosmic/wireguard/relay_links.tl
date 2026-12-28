@@ -79,7 +79,7 @@ local function connected(through: Through, endpoint: string): (Link) | (nil, Fai
   if dial ~= nil then
     local stream, why = dial(url, protocols, ANSWER_NS)
     if stream == nil then
-      return nil, Failure.within(why, "the relay at " .. through.url .. " took no WebSocket for " .. endpoint)
+      return nil, Failure.within(why, "the relay at " .. through.url .. " did not open a WebSocket for " .. endpoint)
     end
     stream:set_timeout(ANSWER_NS)
     return {
@@ -214,7 +214,7 @@ local class Links
       if bytes == false then return Failure.closed("the relay closed the WebSocket") end
       line.unanswered_at = nil
       if not frames:feed(bytes, function(datagram: string) self.take(datagram, line.endpoint) end) then
-        return Failure.new("it sent what is no datagram")
+        return Failure.new("it sent an invalid datagram")
       end
     end
   end
@@ -306,7 +306,7 @@ function RelayLinks.new(through: Through, take: function(datagram: string, endpo
   local parts = Url.parse(through.url)
   if parts == nil or (parts.scheme ~= "wss" and parts.scheme ~= "ws") or parts.query ~= nil or parts.fragment ~= nil or
       parts.userinfo ~= nil then
-    return nil, Failure.new("wireguard: the relay's URL is a wss:// or ws:// one, with no query")
+    return nil, Failure.new("wireguard: the relay's URL uses wss:// or ws://, with no query")
   end
   if not Relay.is_token(through.token) then
     return nil, Failure.new("wireguard: the relay's token is at least " .. tostring(Relay.TOKEN_LEAST) ..

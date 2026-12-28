@@ -107,7 +107,7 @@ end
 local CHUNK <const> = 16384
 
 --- Why a program that ended its side early is refused.
-local CLOSED <const> = "the program closed before its request was whole"
+local CLOSED <const> = "the program closed before its request was complete"
 
 --- `ns` in words: whole seconds, or milliseconds below one.
 function Front.span(ns: integer): string

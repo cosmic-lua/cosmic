@@ -118,7 +118,7 @@ local function test_what_the_relay_refuses_fails_the_start_and_shows_no_token()
   local config = config_of(key, "10.0.0.2", other, "10.0.0.1", "Endpoint = 192.0.2.1:1\n")
   for _, url in ipairs({ "https://relay.example/", "wss://relay.example/?endpoint=x", "wss://a:b@relay.example/", "relay" }) do
     local tunnel, why = Wireguard.new(config, { relay = { url = url, token = TOKEN } })
-    assert(tunnel == nil and tostring(why):find("the relay's URL is a wss://", 1, true) ~= nil, tostring(why))
+    assert(tunnel == nil and tostring(why):find("the relay's URL uses wss://", 1, true) ~= nil, tostring(why))
   end
   local tunnel, why = Wireguard.new(config, { relay = { url = "wss://relay.example/", token = "short" } })
   assert(tunnel == nil and tostring(why):find("at least 32", 1, true) ~= nil, tostring(why))

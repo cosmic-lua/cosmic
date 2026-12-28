@@ -221,7 +221,7 @@ local function test_a_policy_of_too_many_grants_fails_before_it_makes_anything(t
     local none, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = { grants = grants, setup = { tmp = true } } })
     assert(none == nil, "a start over the most was made")
     assert(why.message:find("^child: start: sandbox: policy: grants: "), why)
-    assert(why.message:find("takes, " .. tostring(most) .. ";", 1, true), why)
+    assert(why.message:find("past the limit of " .. tostring(most) .. ";", 1, true), why)
     assert(#sandbox_directories() == before, tostring(count) .. " grants left a directory behind")
   end
 end

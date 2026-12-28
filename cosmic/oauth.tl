@@ -174,7 +174,7 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   }
   local id, secret = opts.client_id, opts.client_secret
   if secret ~= nil then
-    if id == nil then error("oauth: client_secret needs a client_id", 2) end
+    if id == nil then error("oauth: client_secret requires client_id", 2) end
   end
   if secret ~= nil and id ~= nil and opts.secret_in_form ~= true then
     -- RFC 6749 section 2.3.1: each half form-encoded before it is joined.
@@ -210,19 +210,21 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   local err = if object ~= nil then Json.string_of(object["error"]) else nil end
   if object ~= nil and (got.status ~= 200 or err ~= nil) then
     if err == nil then
-      return refuse("the token endpoint answered HTTP " .. tostring(got.status))
+      return refuse("the token endpoint returned HTTP " .. tostring(got.status))
     end
     return refuse("the token endpoint refused: " .. Oauth.refusal(err, Json.string_of(object["error_description"])))
   end
   if object == nil then
-    return refuse("the token endpoint answered HTTP " .. tostring(got.status) .. " with no JSON object: " ..
+    return refuse("the token endpoint returned HTTP " .. tostring(got.status) .. " with no JSON object: " ..
         bad.message)
   end
   local access = Json.string_of(object["access_token"])
-  if access == nil or access == "" then return refuse("the token endpoint gave no access_token") end
+  if access == nil or access == "" then
+    return refuse("the token endpoint returned no access_token")
+  end
   local kind = Json.string_of(object["token_type"])
   if object["token_type"] ~= nil and (kind == nil or kind:lower() ~= "bearer") then
-    return refuse("the token endpoint gave a token_type that is not Bearer")
+    return refuse("the token endpoint returned a token_type that is not Bearer")
   end
   local function positive(name: string): integer?
     local n = Json.integer_of(object[name])

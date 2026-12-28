@@ -92,7 +92,7 @@ function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restric
   end
   local skip = said.lines["skip"]
   if skip ~= nil then Test.skip(skip, ChildPolicy.need(skip)) end
-  assert(ran.code == 0, "the child ended " .. tostring(ran.code) .. ": " .. said.raw)
+  assert(ran.code == 0, "the child exited with code " .. tostring(ran.code) .. ": " .. said.raw)
   return said
 end
 

@@ -280,15 +280,15 @@ local function test_an_address_past_the_loopback_is_said()
   local refused = { "/bin/sh", "-c", "exit 2" }
   assert(Serve.main(refused, 8765, say, nil, "0.0.0.0") == 2)
   local text = table.concat(said, "\n")
-  assert(text:find("serve: listening at 0.0.0.0, not the loopback: any machine that reaches this address", 1, true) ~=
+  assert(text:find("serve: listening at 0.0.0.0, not loopback. Any machine that can reach this address", 1, true) ~=
       nil and text:find("(container run -p 127.0.0.1:8765:8765)", 1, true) ~= nil, text)
   said = {}
   assert(Serve.main(refused, 8765, say, nil, "::") == 2)
-  assert(table.concat(said, "\n"):find("listening at ::, not the loopback", 1, true) ~= nil, table.concat(said, "\n"))
+  assert(table.concat(said, "\n"):find("listening at ::, not loopback", 1, true) ~= nil, table.concat(said, "\n"))
   said = {}
   assert(Serve.main(refused, 8765, say, nil, "127.0.0.2") == 2)
   text = table.concat(said, "\n")
-  assert(text:find("not the loopback", 1, true) == nil, text)
+  assert(text:find("not loopback", 1, true) == nil, text)
 end
 
 --- A session that writes no first line in time is ended, and no URL is printed.

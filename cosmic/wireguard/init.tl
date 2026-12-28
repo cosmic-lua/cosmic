@@ -284,7 +284,7 @@ local class Tunnel
   function unreachable(self, address: string): Failure?
     local bytes = Packet.address(address)
     if bytes == nil then
-      return Failure.new("wireguard: " .. address .. " is no numeric address")
+      return Failure.new("wireguard: " .. address .. " is not a numeric address")
     end
     if self.device:route(bytes) == nil then
       return Failure.new("wireguard: no peer's AllowedIPs holds " .. address)
@@ -479,7 +479,7 @@ function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (ni
   end
   for _, peer in ipairs(config.peers) do
     if peer.endpoint ~= nil and WireguardConfig.endpoint(peer.endpoint) == nil then
-      return nil, Failure.new("wireguard: a peer's endpoint is no host:port")
+      return nil, Failure.new("wireguard: a peer's endpoint is not host:port")
     end
     local ok, why = device:set_peer(peer.public, { allowed_ips = peer.allowed_ips, psk = peer.psk })
     if ok == nil then return nil, why end

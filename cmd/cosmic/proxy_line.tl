@@ -31,7 +31,7 @@ function ProxyLine.secret(path: string): string?, string
   local st, trouble = Fs.stat(path)
   if st == nil then return nil, tostring(trouble) end
   if (st.mode & 0x3f) ~= 0 then
-    return nil, path .. ": its group or others may read it (chmod 600 it)"
+    return nil, path .. ": group or others can read it (run chmod 600)"
   end
   local text, why = Fs.read(path, SECRET_MOST)
   if text == nil then return nil, tostring(why) end

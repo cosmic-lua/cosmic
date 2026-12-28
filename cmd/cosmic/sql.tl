@@ -524,7 +524,7 @@ local function dot_hint(statement: string, build_directory: boolean): string
   end
   if rest:sub(1, 1) ~= "." then return "" end
   return "; a statement opening with `.` is the sqlite3 shell's, not SQL: " ..
-    "`SELECT name FROM sqlite_schema WHERE type='table'` names the tables" ..
+    "`SELECT name FROM sqlite_schema WHERE type='table'` lists the tables" ..
     (if build_directory then ", and `cosmic cache` lists the databases" else "" end)
 end
 

@@ -997,7 +997,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
       (if #told > 0 then ", " .. String.counted(#told, "line") .. " left"
-        else "; the build below names any place left" end) .. ", " .. clock.took(started))
+        else "; the build below lists any place left" end) .. ", " .. clock.took(started))
   return { module = entry.module, written = written, left = told, places = count }
 end
 

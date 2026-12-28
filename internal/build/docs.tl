@@ -85,8 +85,8 @@ local function tell_other_code(path: string, other: string, root: string?)
     remedy = "`cd " .. root .. " && cosmic test` writes it again"
     whose = root .. "'s build, " .. path
   end
-  log:complain(whose .. " was written by " .. other .. "; reading none of it, which this " ..
-      "tool's code may misread, and answering from this tool's own databases: " .. remedy)
+  log:complain(whose .. " was written by " .. other .. "; skipping it, because this " ..
+      "tool's code may misread it, and using this tool's own databases: " .. remedy)
 end
 
 --- Says once a process, on stderr, that the projection at `path` is read
@@ -95,8 +95,8 @@ local function tell_unread_code(path: string, trouble: string)
   if not require("internal.build.work").first_time("projection other_code unread", path) then
     return
   end
-  log:complain(path .. ": reading which code wrote it: " .. trouble .. "; reading none of it, " ..
-      "and answering from this tool's own databases")
+  log:complain(path .. ": reading which code wrote it: " .. trouble .. "; skipping it " ..
+      "and using this tool's own databases")
 end
 
 --- The database of a project's documentation at `path`, open, or nil where it cannot be read or other code than this

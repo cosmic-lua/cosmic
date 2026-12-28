@@ -202,7 +202,7 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
       for key, score in pairs(scores) do
         local id = region_id(key)
         if id == nil then
-          return nil, Failure.new("derp_map: a RegionScore key is no region id: " .. key)
+          return nil, Failure.new("derp_map: a RegionScore key is not a region id: " .. key)
         end
         by_id[id] = score
       end
@@ -218,7 +218,7 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
     for key, r in pairs(wire_regions) do
       local id = region_id(key)
       if id == nil then
-        return nil, Failure.new("derp_map: a key of Regions is no region id: " .. key)
+        return nil, Failure.new("derp_map: a key of Regions is not a region id: " .. key)
       end
       local nodes: mut {DerpMap.Node} = {}
       for _, n in ipairs(r.Nodes or {}) do

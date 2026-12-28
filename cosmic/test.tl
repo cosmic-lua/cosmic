@@ -840,7 +840,7 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     for number in pairs(given.fds or {}) do
       if relaunch.fds[number] ~= nil then
         error("test: cosmic: descriptor " .. tostring(number) ..
-            " is the one the relaunch hands the program its artifact, core or database as", 2)
+            " is reserved by relaunch for the program's artifact, core or database", 2)
       end
     end
   end

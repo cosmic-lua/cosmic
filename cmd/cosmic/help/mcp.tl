@@ -20,9 +20,9 @@ local Flags = require("cosmic.flags")
 
 --- The options every action takes, which name the server and bound the wait.
 local options: {string: boolean | Flags.Option} = {
-  ["--url"] = { value = "url", about = "the server's Streamable HTTP endpoint, not a program" },
-  ["--token-env"] = { value = "name", about = "url: the variable that holds the bearer token" },
-  ["--timeout"] = { value = "seconds", about = "the most a request over --url, or a program's run, may take (default 30)" },
+  ["--url"] = { value = "url", about = "connect to a Streamable HTTP endpoint instead of a program" },
+  ["--token-env"] = { value = "name", about = "with --url, read the bearer token from this environment variable" },
+  ["--timeout"] = { value = "seconds", about = "limit how long a --url request or a program run may take (default 30)" },
 }
 
 --- The slot after the first `--` from `from` on: the server's program, whose words are its own.
@@ -48,29 +48,29 @@ local command: Flags.Command = {
   about = "ask an MCP server, or run its tools",
   usage = "<call|discover|prompt|prompts|read|resources|templates|tools> ...",
   subcommands = {
-    discover = action("What the server is: its name, version, instructions and what it offers.", "",
-      { { line = "-- server.tl", about = "ask a server this program runs from server.tl" } }),
-    tools = action("The tools of the server, with the arguments each takes.", "", {
-      { line = "-- server.tl", about = "list the tools of a server this program runs from server.tl" },
-      { line = "--url https://example.com/mcp --token-env MCP_TOKEN", about = "ask a server over HTTP, its token in $MCP_TOKEN" },
+    discover = action("show the server's name, version, instructions and what it offers", "",
+      { { line = "-- server.tl", about = "ask a server started from server.tl" } }),
+    tools = action("list the server's tools and the arguments each takes", "", {
+      { line = "-- server.tl", about = "list the tools of a server started from server.tl" },
+      { line = "--url https://example.com/mcp --token-env MCP_TOKEN", about = "ask a server over HTTP, using the token in $MCP_TOKEN" },
     }),
-    resources = action("The resources of the server, each with its URI.", "",
+    resources = action("list the server's resources and their URIs", "",
       { { line = "-- server.tl", about = "list what `read` can read" } }),
-    templates = action("The templates of the server's resource URIs.", "",
+    templates = action("list the server's resource URI templates", "",
       { { line = "-- server.tl", about = "list the URI templates" } }),
-    prompts = action("The prompts of the server, with the arguments each takes.", "",
+    prompts = action("list the server's prompts and the arguments each takes", "",
       { { line = "-- server.tl", about = "list what `prompt` can fill" } }),
-    call = action("Runs a tool, its arguments a JSON object, and prints its result.", "<tool> [json]",
+    call = action("run a tool with a JSON object of arguments and print its result", "<tool> [json]",
       { { line = "add '{\"a\":2,\"b\":5}' -- server.tl", about = "call the tool add" } }),
-    read = action("Reads a resource by its URI.", "<uri>",
+    read = action("read a resource by its URI", "<uri>",
       { { line = "note://one -- server.tl", about = "read the resource note://one" } }),
-    prompt = action("Fills a prompt, its arguments a JSON object of strings.", "<name> [json]",
+    prompt = action("fill a prompt with a JSON object of string arguments", "<name> [json]",
       { { line = "greet '{\"who\":\"you\"}' -- server.tl", about = "fill the prompt greet" } }),
   },
   examples = {
-    { line = "tools -- server.tl", about = "list the tools of a server this program runs from server.tl" },
+    { line = "tools -- server.tl", about = "list the tools of a server started from server.tl" },
     { line = "call add '{\"a\":2,\"b\":5}' -- server.tl", about = "call its tool add" },
-    { line = "tools --url https://example.com/mcp --token-env MCP_TOKEN", about = "ask a server over HTTP, its token in $MCP_TOKEN" },
+    { line = "tools --url https://example.com/mcp --token-env MCP_TOKEN", about = "ask a server over HTTP, using the token in $MCP_TOKEN" },
   },
 }
 

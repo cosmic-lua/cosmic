@@ -203,7 +203,7 @@ local class Database
         last_insert_rowid = Json.integer_of(meta and meta["last_row_id"]) or 0 }
     end
     if #out ~= #statements then
-      return nil, Failure.new("d1: the answer is of another count of statements, which may have run")
+      return nil, Failure.new("d1: the answer has a different count of statements, and they may have run")
     end
     return out
   end

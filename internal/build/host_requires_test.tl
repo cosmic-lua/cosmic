@@ -707,7 +707,7 @@ local function test_a_program_outside_the_systems_paths_is_absent(tmp: string)
   assert(Fs.chmod(tmp .. "/bin/elsewhere-tool", tonumber("755", 8) as integer)) -- checked: cast_refused
   local answer = ask(host_with({ ok = true, why = "", broken = false }, tmp .. "/bin", { "/nonexistent-system" }),
     "program:elsewhere-tool")
-  assert(answer.kind == "skipped" and answer.why:find("outside the system's paths", 1, true) ~= nil, answer.why)
+  assert(answer.kind == "skipped" and answer.why:find("outside the system paths", 1, true) ~= nil, answer.why)
   if assert(Fs.status("/bin/sh")).exists then
     assert(ask(host_with({ ok = true, why = "", broken = false }, "/bin"), "program:sh").kind == "present")
   end
@@ -768,7 +768,7 @@ local function test_pinned_zig_follows_the_runners_probe_of_the_zig()
   end }), "pinned_zig")
   assert(missing.kind == "skipped" and missing.key == "", missing.kind)
   assert(missing.why == "not installed; run bin/zig version", missing.why)
-  Test.raises(function() ask(host_requires.new(), "pinned_zig") end, "needs the runner's probe of the zig")
+  Test.raises(function() ask(host_requires.new(), "pinned_zig") end, "needs the runner's zig probe")
 end
 
 --- `checked` is present on the checked core the runner says it is, and not

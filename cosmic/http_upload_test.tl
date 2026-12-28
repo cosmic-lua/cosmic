@@ -193,7 +193,7 @@ local function test_a_redirect_that_would_send_the_body_again_fails()
       local base = "http://127.0.0.1:" .. tostring(assert(address.port)) .. "/"
       local got, why = Http.request("POST", base, { timeout_ns = WAIT, version = version, body = made(1, 10) })
       assert(got == nil, "the redirect was followed")
-      assert(tostring(why):find("a redirect would send the request's body again", 1, true) ~= nil, tostring(why))
+      assert(tostring(why):find("a redirect cannot resend a streamed opts.body", 1, true) ~= nil, tostring(why))
     end))
     assert(#troubles == 0, table.concat(troubles, "\n"))
     assert(seen == 1, tostring(seen))
@@ -287,10 +287,10 @@ end
 
 local function test_a_streamed_body_refuses_what_would_send_it_twice_or_nowhere()
   local outside = raised({ timeout_ns = WAIT, body = made(1, 1) })
-  assert(outside:find("sent from a task of Poll.run", 1, true) ~= nil, outside)
+  assert(outside:find("needs a task of Poll.run", 1, true) ~= nil, outside)
   Poll.run(function()
     local retried = raised({ timeout_ns = WAIT, body = made(1, 1), retry = { attempts = 2 } })
-    assert(retried:find("opts.retry would send the body again", 1, true) ~= nil, retried)
+    assert(retried:find("opts.retry cannot resend", 1, true) ~= nil, retried)
     local headed: string = ""
     local ok, why = pcall(function()
       local _, _ = Http.open("http://127.0.0.1:9/", { timeout_ns = WAIT, method = "HEAD", body = made(1, 1) })
@@ -298,7 +298,7 @@ local function test_a_streamed_body_refuses_what_would_send_it_twice_or_nowhere(
     if not ok then headed = tostring(why) end
     assert(headed:find("a HEAD request sends no body", 1, true) ~= nil, headed)
     local lengthed = raised({ timeout_ns = WAIT, body = "abc", body_length = 3 })
-    assert(lengthed:find("opts.body_length is for a body that is a Stream.Reader", 1, true) ~= nil, lengthed)
+    assert(lengthed:find("opts.body_length is for a Stream.Reader body", 1, true) ~= nil, lengthed)
   end)
 end
 

@@ -383,7 +383,7 @@ local function ran_cosmic(context: Tools.Context, _: string, given: {string: Jso
   local words: mut {string} = { verb }
   local listed, _ = Json.to_array(given["args"])
   for _, word in ipairs(listed or {}) do
-    if not (word is string) then return nil, Failure.new("an argument is no string") end
+    if not (word is string) then return nil, Failure.new("an argument is not a string") end
     if verb == "build" then return nil, Failure.new("cosmic build takes no arguments here") end
     -- A word is a name or a path in the tree, not a flag nor a path out of it.
     -- uses takes --json and --unused before its words, fix --rename alone.
@@ -393,7 +393,7 @@ local function ran_cosmic(context: Tools.Context, _: string, given: {string: Jso
       (verb == "fix" and #words == 1 and word == "--rename"))
     if (not flag and word:sub(1, 1) == "-") or word:sub(1, 1) == "/" or word == ".." or word:find("^%.%./") ~= nil or
         word:find("/%.%./") ~= nil or word:find("/%.%.$") ~= nil then
-      return nil, Failure.new("cosmic " .. verb .. ": " .. word .. " is no name or path in the tree")
+      return nil, Failure.new("cosmic " .. verb .. ": " .. word .. " is not a name or path in the tree")
     end
     words[#words + 1] = word
   end
@@ -418,7 +418,7 @@ local function read_alone(context: Tools.Context, name: string): Failure?
   local policy = context.policy
   if policy == nil then return nil end
   if Sandbox.allows(policy, context.cwd, "w").ok then return nil end
-  return Failure.new(name .. ": the sandbox lets this session read the working directory alone")
+  return Failure.new(name .. ": the sandbox allows only reading the working directory")
 end
 
 --- Reads the repository around `cwd` for a push, in a process of this program that is held to `policy`, as the snippets
@@ -441,7 +441,7 @@ function Tools.reads(set: Worker.Set?, cwd: string, policy: Sandbox.Policy?, tim
     local stop = out:find("\n", 1, true)
     local answer, answer_why = Json.decode_object(out:sub(1, (stop or 1) - 1))
     if answer == nil or stop == nil then
-      return nil, Failure.new("the repository's reader answered no JSON: " .. tostring(answer_why))
+      return nil, Failure.new("the repository's reader did not return JSON: " .. tostring(answer_why))
     end
     local head = Json.string_of(answer["head"])
     if head == nil then return nil, Failure.new("the repository's reader named no commit") end
@@ -473,13 +473,13 @@ local function served_github(context: Tools.Context, name: string, given: Tools.
   local title, body, base, draft = given["title"], given["body"], given["base"], given["draft"]
   if not (title is string) then return nil, Failure.new("github.pr: the call has no title") end
   if body ~= nil and not (body is string) then
-    return nil, Failure.new("github.pr: the body is no string")
+    return nil, Failure.new("github.pr: the body is not a string")
   end
   if base ~= nil and not (base is string) then
-    return nil, Failure.new("github.pr: the base is no string")
+    return nil, Failure.new("github.pr: the base is not a string")
   end
   if draft ~= nil and not (draft is boolean) then
-    return nil, Failure.new("github.pr: draft is no boolean")
+    return nil, Failure.new("github.pr: draft is not a boolean")
   end
   local pull, why = AgentGithub.pull(forge, reads, { branch = branch, title = title,
     body = if body is string then body else nil end, base = if base is string then base else nil end,
@@ -536,14 +536,14 @@ local function served_mcp(context: Tools.Context, name: string, given: Tools.Obj
     local stated = given["arguments"]
     local none: {string: Json.Value} = {}
     local arguments, _ = Json.to_object(if stated == nil then none else stated end)
-    if arguments == nil then return nil, Failure.new("the call's arguments are no object") end
+    if arguments == nil then return nil, Failure.new("the call's arguments are not an object") end
     local result, why = AgentMcp.call(set, server, tool, arguments)
     if result == nil then return nil, why end
     answer = result
   end
   local text, encode_why = Json.encode(answer)
   if text == nil then
-    return nil, Failure.new("the answer is no JSON: " .. tostring(encode_why))
+    return nil, Failure.new("the answer is not JSON: " .. tostring(encode_why))
   end
   if #text > MAX_REPLY then return nil, too_long(#text) end
   return answer
@@ -593,7 +593,7 @@ local function amended(context: Tools.Context, name: string, given: Tools.Object
   end
   local text = made.text
   if not (text is string) then
-    return nil, Failure.new((if amend ~= nil then "the agent's after hook" else name end) .. " answered no text")
+    return nil, Failure.new((if amend ~= nil then "the agent's after hook" else name end) .. " did not return text")
   end
   if made.is_error then return nil, Failure.new(text) end
   if #text > MAX_REPLY then return nil, too_long(#text) end
@@ -624,7 +624,7 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   local none: {string: Json.Value} = {}
   local stated = given["input"]
   local input, _ = Json.to_object(if stated == nil then none else stated end)
-  if input == nil then return nil, Failure.new("the call's input is no object") end
+  if input == nil then return nil, Failure.new("the call's input is not an object") end
   local refused = blocked(context, named, input)
   if refused ~= nil then return nil, refused end
   -- The tool runs in the agent, outside the snippet's sandbox, held to the snippet's time, with no worker: the
@@ -709,7 +709,7 @@ local function served(context: Tools.Context): Worker.Serve
     if answer ~= nil then
       local encoded, encode_why = Json.encode(answer)
       if encoded == nil then
-        return nil, Failure.new("the answer is no JSON: " .. tostring(encode_why))
+        return nil, Failure.new("the answer is not JSON: " .. tostring(encode_why))
       end
       result = { text = encoded, is_error = false }
     end
@@ -783,7 +783,7 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
     end
     if #rewrites > 0 then
       return fail("The checker refused the snippet, so it did not run. It made these rewrites, which keep what it " ..
-          "meant; write them so in the next one:\n" .. table.concat(rewrites, "\n") .. "\nThe errors left, with columns " ..
+          "meant; write them this way in the next one:\n" .. table.concat(rewrites, "\n") .. "\nThe errors left, with columns " ..
           "of the rewritten lines:\n" .. table.concat(told, "\n"))
     end
     return fail("The checker refused the snippet, so it did not run:\n" .. table.concat(told, "\n"))

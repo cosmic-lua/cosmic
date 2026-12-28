@@ -690,7 +690,7 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
           op = "add"
           want_new = want_new - 1
         else
-          return nil, Failure.at("a hunk line starts with neither a space, `-` nor `+`", at)
+          return nil, Failure.at("a hunk line must start with a space, `-` or `+`", at)
         end
         if want_old < 0 or want_new < 0 then
           return nil, Failure.at("the hunk holds more lines than its counts", at)

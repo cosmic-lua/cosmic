@@ -380,13 +380,13 @@ end
 local function test_a_train_that_may_not_land_is_built_again()
   local checks = "commits/" .. TRAIN_SHA .. "/check-runs?check_name=ci&filter=latest&per_page=100"
   local cases: {string:function(World)} = {
-    ["no passed ci check"] = function(w: World)
+    ["no passing ci check"] = function(w: World)
       w.get[checks] = CHECK:format("failure", "github-actions")
     end,
     ["#1 was closed"] = function(w: World)
       w.get["pulls/1"] = pull(1):gsub('"open"', '"closed"')
     end,
-    ["#1 no longer holds"] = function(w: World)
+    ["#1 does not hold"] = function(w: World)
       w.get["pulls/1"] = pull(1):gsub("aa1", "bb1")
       w.git["merge-base --is-ancestor aa1 bb1"] = "!"
     end,
@@ -588,7 +588,7 @@ local function test_a_refused_rerun_is_a_second_failure()
   assert(step(w):find("suspects (2)", 1, true) ~= nil)
   -- One GitHub failed to answer is asked again.
   w.status["POST actions/runs/3/rerun-failed-jobs"] = 502
-  Test.raises(function() step(w) end, "answered 502")
+  Test.raises(function() step(w) end, "returned 502")
 end
 
 --- The second makes the train's pull requests suspects, and the next trains
@@ -1267,7 +1267,7 @@ local function test_a_list_that_is_cut_short_blames_nobody_for_the_rest()
     failed_job(w, 4, 9, "linux-x86_64", ten)
     local said = step(w)
     assert(assert(w.api[1]):find(if shared then "<!-- held aa1 " .. ALONE else "<!-- off aa1 -->" end, 1, true) ~= nil, said)
-    assert((assert(w.api[1]):find("could not be tested whole", 1, true) ~= nil) == (not shared), w.api[1])
+    assert((assert(w.api[1]):find("could not be fully tested", 1, true) ~= nil) == (not shared), w.api[1])
   end
 end
 
@@ -1337,7 +1337,7 @@ local function test_main_alone_that_gives_no_answer_runs_again_once()
       else
         local told = assert(w.api[1], where)
         assert(told:find("<!-- " .. mark .. " aa1 ", 1, true) ~= nil, where)
-        assert((told:find("Main alone could not be tested whole", 1, true) ~= nil) == case.note, where)
+        assert((told:find("Main alone could not be fully tested", 1, true) ~= nil) == case.note, where)
       end
     end
   end
@@ -1395,7 +1395,7 @@ local function test_a_stale_head_asks_nothing_of_main()
   w.git["log -1 --format=%P%n%B c1"] = "0a 0de\nFix (#1)\n\nLanded-from: #1 at 0de\n"
   failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
   local said = step(w)
-  assert(said:find("changed since: #1", 1, true) ~= nil and at(w.ran, MAIN_ALONE) == nil, said)
+  assert(said:find("changed: #1", 1, true) ~= nil and at(w.ran, MAIN_ALONE) == nil, said)
 end
 
 --- A train that names no share is halved as before; a wide one that fails
@@ -1662,11 +1662,11 @@ local function test_a_train_lands_by_hand()
     ["main moved"] = function(w: World)
       w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
     end,
-    ["#2 no longer holds"] = function(w: World)
+    ["#2 does not hold"] = function(w: World)
       w.get["pulls/2"] = pull(2):gsub("aa2", "newer")
       w.git["merge-base --is-ancestor aa2 newer"] = "!"
     end,
-    ["no passed ci check"] = function(w: World)
+    ["no passing ci check"] = function(w: World)
       w.get["commits/" .. TRAIN_SHA .. "/check-runs?check_name=ci&filter=latest&per_page=100"] = '{"check_runs":[]}'
     end,
   }
@@ -2044,7 +2044,7 @@ local function test_two_trains_are_left_alone()
   second(w, { 1 }, { 2 }, true, "completed", "failure")
   w.get["commits/aa3/check-runs?check_name=gate&filter=latest&per_page=100"] = nil
   local said = step(w)
-  assert(said == "train/run-5-1 is in its run 3: in_progress\ntrain/run-5-1-2 stands on train/run-5-1, which goes on", said)
+  assert(said == "train/run-5-1 is in its run 3: in_progress\ntrain/run-5-1-2 stands on train/run-5-1, which is still running", said)
   assert(#w.api == 0 and #w.pushes == 0)
 end
 
@@ -2230,7 +2230,7 @@ local function test_others_board_beside_one_that_failed()
     if attempt == 1 then w.git["checkout --quiet --detach --force " .. NEXT_SHA] = "" end
     stands(w, 4, "suspect", "2 run-4-1")
     local said = step(w)
-    assert((said:find("\nwaits for the train that goes: #3\n", 1, true) ~= nil) == (attempt == 2) and said:find("\ntrain/run-77-1 holds 1: #4", 1, true) ~= nil, said)
+    assert((said:find("\nwaits for the running train: #3\n", 1, true) ~= nil) == (attempt == 2) and said:find("\ntrain/run-77-1 holds 1: #4", 1, true) ~= nil, said)
     assert((said:find("#4, on train/run-5-1-2", 1, true) ~= nil) == (attempt == 1) and #w.pushes == 1, said)
   end
 end
@@ -2263,7 +2263,7 @@ local function test_what_stands_on_a_failed_train_ends_with_it()
     train(w, numbers, "in_progress", "", 1)
     failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
     local said = step(w)
-    assert(said:find("waits for the train that goes: #3", 1, true) ~= nil and #w.pushes == 0, said)
+    assert(said:find("waits for the running train: #3", 1, true) ~= nil and #w.pushes == 0, said)
   end
 end
 
@@ -2424,7 +2424,7 @@ local function test_one_that_was_fixed_since_is_not_blamed()
   -- What the trains said of the older head goes.
   w.get["issues/1/comments?per_page=100"] = "[" .. own(8, "<!-- suspect 0de 2 run-4-1 -->\\nx") .. "]"
   local said = step(w)
-  assert(at(w.api, "DELETE issues/comments/8") == 1 and said:find("changed since: #1", 1, true) ~= nil, said)
+  assert(at(w.api, "DELETE issues/comments/8") == 1 and said:find("changed: #1", 1, true) ~= nil, said)
 end
 
 --- A step that stopped after it put one off leaves what it said: the pull
@@ -2481,7 +2481,7 @@ local function test_a_conflict_no_check_tells_of_is_put_off()
     assert(said:find("not ready, " .. why .. ": #1", 1, true) == 1, case .. ": " .. said)
     local calls = table.concat(w.api, "|")
     if case:find("^a conflict") ~= nil then
-      local files = if case == "a conflict in no file" then "(git names no file" else "a.tl\\n    b.tl" end
+      local files = if case == "a conflict in no file" then "(git lists no file" else "a.tl\\n    b.tl" end
       assert(#w.api == 1 and calls:find("POST issues/1/comments", 1, true) == 1 and calls:find("<!-- off aa1 -->", 1, true) ~= nil and
           calls:find("conflicts with main, in:\\n\\n    " .. files, 1, true) ~= nil, case .. ": " .. calls)
     else

@@ -82,7 +82,7 @@ local function count(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value}): i
   local rows, why = db:rows(sql, values)
   if rows == nil then return nil, tostring(why) end
   local row = rows[1]
-  if row == nil then return nil, "the query answered no row" end
+  if row == nil then return nil, "the query returned no row" end
   return row:integer(1), ""
 end
 

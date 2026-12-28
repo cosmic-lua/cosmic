@@ -11,7 +11,7 @@ local function test_a_refusal_of_the_policy_itself_is_not_the_host_giving_no_san
   local layers, why = Child.layers({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = { grants = { { calls = "nest" } } } })
   assert(layers == nil, "a nest with no isolate file was planned")
   local said = tostring(why)
-  assert(said:find("sandbox: policy: calls \"nest\" needs isolate \"file\"", 1, true), said)
+  assert(said:find("sandbox: policy: calls \"nest\" requires isolate \"file\"", 1, true), said)
   assert(said:find("Landlock", 1, true), said)
   assert(not ChildPolicy.unsandboxable(said), said)
 end

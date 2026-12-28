@@ -714,8 +714,8 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
       end
       if reserved_status.is_dir then
         if outcome ~= nil then outcome.refused = true end
-        return nil, "the '" .. dir .. "' directory is reserved to cosmic's own tree, which only the tool built from " ..
-          "it reads; run bin/cosmic, which runs that tool"
+        return nil, "the '" .. dir .. "' directory is reserved for cosmic's own tree, and only the tool built from " ..
+          "it reads it; run bin/cosmic, which runs that tool"
       end
     end
     local claimed, trouble = db:rows(
@@ -727,8 +727,8 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
     if first ~= nil then
       local dir = if first:text(1):sub(1, 7) == "cosmic/" then "cosmic" else "internal/cosmic" end
       if outcome ~= nil then outcome.refused = true end
-      return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved to " ..
-        "cosmic's own tree, which only the tool built from it reads; run bin/cosmic, which runs that tool"
+      return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved for " ..
+        "cosmic's own tree, and only the tool built from it reads it; run bin/cosmic, which runs that tool"
     end
   end
 

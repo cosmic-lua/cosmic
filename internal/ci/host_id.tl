@@ -197,7 +197,7 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
   end
   local system_os, system_version = env["ImageOS"] or "", env["ImageVersion"] or ""
   if image == "" then
-    if runner == "" then return refuse("a leg with no image names no RUNNER", 2) end
+    if runner == "" then return refuse("a leg with no image needs a RUNNER", 2) end
     if system_os == "" or system_version == "" then
       return refuse("a leg with no image needs ImageOS and ImageVersion", 2)
     end

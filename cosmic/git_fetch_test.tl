@@ -511,7 +511,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
       packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)) },
   })
   assert(#sent == 3, "requests sent: " .. tostring(#sent))
-  assert(tostring(lacking):find("uncut " .. THIRD .. " but sent no parents", 1, true) ~= nil, tostring(lacking))
+  assert(tostring(lacking):find("uncut " .. THIRD .. " but did not send its parents", 1, true) ~= nil, tostring(lacking))
   assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
   -- Its pack was never kept.
   local empty_pack = root .. "/.git/objects/pack/pack-" .. Codec.hex(seal({}, 0):sub(-20))
@@ -559,7 +559,7 @@ local function test_a_refused_fetch_leaves_the_pack_another_process_keeps(tmp: s
   local cases: {{ref: string, lines: string, locked: boolean, says: string}} = {
     { ref = THIRD, lines = cut, locked = true, says = "another git process holds the lock" },
     { ref = SECOND, lines = cut, locked = false, says = "sent a pack without " .. SECOND },
-    { ref = THIRD, lines = cut .. pkt("shallow " .. blob .. "\n"), locked = false, says = blob .. ", which is no commit" },
+    { ref = THIRD, lines = cut .. pkt("shallow " .. blob .. "\n"), locked = false, says = blob .. ", which is not a commit" },
     { ref = THIRD, lines = cut .. pkt("unshallow " .. FIRST .. "\n"), locked = false, says = "uncut " .. FIRST },
     { ref = THIRD, lines = pkt("unshallow " .. THIRD .. "\n") .. cut, locked = false, says = "uncut " .. THIRD },
   }
@@ -722,7 +722,7 @@ local function test_a_fetch_keeps_what_another_deepened_meanwhile(tmp: string)
     local none, why = fetch_beside(root, { refs, packed_after(lines .. "0000", cut) }, 1, function()
       assert(fetch(5, pkt("unshallow " .. THIRD .. "\n"), (assert(source:pack({ SECOND }, {})))))
     end)
-    assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " went while the fetch ran", 1, true) ~= nil,
+    assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " was removed while the fetch ran", 1, true) ~= nil,
       tostring(why))
     local repo = assert(Git.open(root))
     assert(not repo:shallow() and #assert(repo:log({ from = THIRD })) == 3)

@@ -166,9 +166,9 @@ local class Judged
       elseif unread ~= nil then
         verdict = { answer = "ask", why = unread, ns = 0 }
       elseif self.in_a_row >= REFUSED_IN_A_ROW or self.in_all >= REFUSED_IN_ALL then
-        verdict = { answer = "ask", why = "the judge refused too often to be asked again before the user writes", ns = 0 }
+        verdict = { answer = "ask", why = "the judge refused too many times without a new user message", ns = 0 }
       elseif code == nil then
-        verdict = { answer = "ask", why = "no tool call runs, so nothing shows what does it", ns = 0 }
+        verdict = { answer = "ask", why = "no tool call is running, so nothing shows what triggered this", ns = 0 }
       elseif self.asked >= ASKED_AT_ONCE then
         verdict = { answer = "ask", why = "these tool calls asked for too much at once", ns = 0 }
       else
@@ -237,7 +237,7 @@ local class Judged
     if over ~= self.over then self.done = {} end
     self.over = over
     if #self.done >= MOST_DONE then
-      unread = "it allowed too much in this session to weigh one act more"
+      unread = "this session reached the limit of allowed actions"
     end
     local found = self:judge(does, given, true, unread)
     if found == nil then return "stopped" end
@@ -254,7 +254,7 @@ local class Judged
       local kept = String.as_utf8(String.cut(given or "", MOST_DONE_GIVEN))
       if #(given or "") > MOST_DONE_GIVEN then kept = kept .. " (cut)" end
       local written, why = self.keep(does, kept)
-      if written == nil then return "auto mode cannot keep what it allowed: " .. tostring(why) end
+      if written == nil then return "auto mode cannot record what it allowed: " .. tostring(why) end
       for _, each in ipairs(self.done) do
         if each.does == does and each.given == kept then
           each.times = each.times + 1
@@ -272,9 +272,9 @@ local class Judged
       return "auto mode cannot judge whether you may " .. does .. ": " .. unread .. ". Do not try it again: tell the user, who can " ..
         "do it themselves, or let you do it without auto mode."
     end
-    return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
-      "end your turn, and ask the user whether you may, with the target and what you would send in the question: auto mode reads " ..
-      "their answer together with it."
+    return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try again now. " ..
+      "End your turn and ask the user, including the target and what you would send. Auto mode reads " ..
+      "their answer with your question."
   end
 end
 
@@ -436,7 +436,7 @@ function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note
   if own ~= nil then now = (talk()) end
   return { talk = talk, note = note, person = person, asks_elsewhere = asks_elsewhere == true, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0,
     confirm = if own ~= nil then own.confirm else nil end,
-    unsure_said = if own ~= nil then "not sure, so the agent is to ask you: " else "not sure, and nobody to ask: " end,
+    unsure_said = if own ~= nil then "not sure; the agent will ask you: " else "not sure, and nobody to ask: " end,
     done = if own ~= nil then own.done else {} end, over = if now ~= nil then Judge.over(now.messages) else 0 end, one = Poll.lock("auto mode judges in a task"),
     keep = if own ~= nil then own.keep else function(_: string, _: string): (true) | (nil, Failure) return true end end }
 end
@@ -608,7 +608,7 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
     local now, why = talk()
     if now == nil then return nil, why end
     local messages, missing = persons(now.messages, kept_before, if tells then said else nil end)
-    return { ...now, messages = messages, left_out = if missing then "words of the person, from before this session was taken up again or in an answer to a question of the agent" else nil end }
+    return { ...now, messages = messages, left_out = if missing then "user messages from before this session resumed or in reply to the agent's questions" else nil end }
   end, note, nil, nil, true)
   local writing = Poll.lock("auto mode answers in a task")
   local running: mut {integer: Poll.Task} = {}
@@ -643,7 +643,7 @@ function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function():
     running[n] = Poll.spawn(function()
       local now, _ = judged.talk()
       local found: Kept? = if now ~= nil and Judge.said(now.messages) == 0 then
-        { answer = "ask", why = "it has no words of yours at hand that it can go by", told = Poll.notifier() }
+        { answer = "ask", why = "it has no messages from you to judge by", told = Poll.notifier() }
         else judged:judge(does) end
       if found ~= nil then
         local taken = writing:acquire()

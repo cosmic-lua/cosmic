@@ -76,12 +76,12 @@ local function choice_trouble(with: {string}, without: {string}, arch?: string):
   local named: mut {string:boolean} = {}
   for _, name in ipairs(with) do
     if name ~= "launcher" then
-      return "--with takes launcher alone: a core left out has no bytes to come back from"
+      return "--with takes only launcher: a removed core has no bytes to restore"
     end
     named[name] = true
   end
   for _, name in ipairs(without) do
-    if named[name] == true then return name .. " is both in --with and --without" end
+    if named[name] == true then return name .. " is in both --with and --without" end
   end
   if arch ~= nil and named["launcher"] == true then
     return "--arch names the core a host program runs, and this copy keeps its launcher"
@@ -211,7 +211,7 @@ function pack.page(bytes: string, dir: string, first: {string}): string?, string
   local split, split_trouble = artifact.split(bytes)
   if split == nil then return nil, split_trouble end
   if split.host then
-    return nil, "it is a host program, and a page takes a portable one: `cosmic pack FILE -o OUT --with launcher` writes that where the file keeps its launcher, and `cosmic build` without --host does"
+    return nil, "a page requires a portable program, not a host program: use `cosmic pack FILE -o OUT --with launcher` if the file keeps its launcher, or `cosmic build` without --host"
   end
   local core, coreless = artifact.core_of(split.head, artifact.wasm_system, decode)
   if core == nil then return nil, coreless end

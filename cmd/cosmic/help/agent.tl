@@ -239,7 +239,7 @@ local continue_: Flags.Option = { about = "go on with the newest session in this
 local new: Flags.Option = { moved = "a run starts a fresh session by itself, and --continue goes on with the newest one here" }
 local fork: Flags.Option = { about = "copy the newest session here, or --session's, " ..
     "and go on in the copy" }
-local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
+local session: Flags.Option = { value = "id", about = "continue the session with this id" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
 local network: Flags.Option = { about = "let snippets (cosmic.http) and their programs reach the network" }
@@ -306,42 +306,42 @@ ask_spec["--run-text"] = run_text
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
 local command: Flags.Command = {
-  about = "a coding agent, Claude, held to a sandbox",
+  about = "run Claude, a coding agent, in a sandbox",
   usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
-    { line = "chat", about = "a conversation, a prompt a line" },
+    { line = "chat", about = "start a conversation, one prompt per line" },
     { line = "model haiku", about = "ask Haiku from now on, in fresh sessions" },
     { line = "sessions", about = "list the kept sessions" },
     { line = "show --session 3", about = "print a kept session as Markdown" },
   },
   subcommands = {
-    ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
+    ask = { about = "run one prompt to the end from the given words, or standard input if none or `-`",
       usage = "[options] [prompt...]", spec = ask_spec },
-    chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
+    chat = { about = "start a conversation, one prompt per line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
-    rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
-    serve = { about = "one session as a web page on this machine", spec = serve_spec() },
-    sessions = { about = "the newest sessions in this directory",
+    rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
+    serve = { about = "serve one session as a web page on this machine", spec = serve_spec() },
+    sessions = { about = "list the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
-    show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
+    show = { about = "print a kept session as Markdown: the newest in this directory, or --session",
       spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" },
-        ["--follow"] = { about = "go on, and show each message as it comes, until Ctrl-C" },
+        ["--follow"] = { about = "keep running and show each message as it arrives, until Ctrl-C" },
         ["--json"] = { about = "print each message as a line of JSON, as ask --json does, with nothing cut" } } },
-    prompt = { about = "what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
+    prompt = { about = "print what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
       spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp, ["--run-text"] = run_text } },
-    policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
+    policy = { about = "show the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
     key = { about = "keep a provider's API key (anthropic, openai, gemini, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
       usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
-        ["--app"] = { value = "id", about = "the client id of a GitHub App to sign in by in place of cosmic's" } } },
-    model = { about = "choose the model of fresh sessions, by a name that --model takes; with none, list those there are a key for",
+        ["--app"] = { value = "id", about = "sign in with this GitHub App client id instead of cosmic's" } } },
+    model = { about = "choose the model for fresh sessions, using a name --model accepts; with none, list models that have a key",
       usage = "[--clear | --json | name]", spec = { ["--clear"] = { about = "forget the choice" },
         ["--json"] = { about = "print a JSON object per model, one a line" } } },
-    outgoing = { about = "reads the repository for a push; the agent starts it", hidden = true },
-    worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
+    outgoing = { about = "read the repository for a push; the agent starts it", hidden = true },
+    worker = { about = "run the snippet worker process; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },
 }

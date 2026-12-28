@@ -99,7 +99,7 @@ local function arguments(command: string, parsed: Flags.Parsed): Request?, strin
     end
   end
   if request.color and request.invert then
-    return nil, "--invert is for a drawing without --color, which paints its own ground"
+    return nil, "--invert is for a drawing without --color, which paints its own background"
   end
   if #parsed.words > 0 then request.text = table.concat(parsed.words, " ") end
   return request, ""
@@ -206,7 +206,7 @@ verb.spec = {
   tests = { "cmd.cosmic.qr_test", "cmd.cosmic.qr_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`qr` prints the code, its SVG or the text it read, and nothing after; it exits 0 when it printed or wrote, 1 when the text is too large for a code or a drawing holds no code it can read, 2 when it refuses its command line, 5 when it cannot read its input or a write fails.",
+  exits = "`qr` prints the code, its SVG or the text it read, and nothing after; it exits 0 when it prints or writes, 1 when the text is too large for a code or a drawing holds no readable code, 2 when it refuses its command line, and 5 when it cannot read its input or a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/qr_test.tl)",
 }
 

@@ -543,7 +543,7 @@ local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil then return nil, "" end
   local host = hop.parts.host
   if Ip.partial(host) then
-    return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
+    return nil, ("http: the URL's host %q is neither a name nor a full address like 127.0.0.1"):format(host)
   end
   local proxy, unread = Proxy.of(hop.parts.scheme, hop.parts.host)
   if proxy == nil then return nil, unread end
@@ -1078,8 +1078,8 @@ end
 function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.Options): (Fetch.Opened) | (nil, Failure)
   local h1 = opts.version ~= "2"
   if not h1 and not Poll.in_task() then
-    return nil, Failure.new("http: opts.version \"2\" opens a response in a task of Poll.run; " ..
-        "Http.get, Http.request and Http.download start one where they are called outside one")
+    return nil, Failure.new("http: opts.version \"2\" opens a response only in a Poll.run task; " ..
+        "Http.get, Http.request and Http.download start a task when called outside one")
   end
   -- A URL that names no scheme is http's, and one to three slashes
   -- follow one that is named, as curl reads them.
@@ -1112,7 +1112,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   end
   if names["content-length"] ~= nil or names["transfer-encoding"] ~= nil then
     return nil, Failure.new("http: the request writes Content-Length and Transfer-Encoding itself; " ..
-        "opts.body_length says how long a Stream.Reader opts.body is")
+        "use opts.body_length to set the length of a Stream.Reader opts.body")
   end
   local unsigned = sign(parts, fields, names)
   if unsigned ~= nil then return nil, unsigned end
@@ -1170,11 +1170,11 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       fields["content-length"] = nil
     elseif body ~= nil and body ~= "" then
       if not (body is string) then
-        return nil, Failure.new("http: a redirect would send the request's body again, which a streamed opts.body cannot be")
+        return nil, Failure.new("http: a redirect cannot resend a streamed opts.body")
       end
       if crossed then
         return nil, Failure.new(("http: a redirect to another origin would send the request's body there, to %s; " ..
-          "follow = false and follow Location yourself"):format(origin))
+          "set follow = false and follow Location yourself"):format(origin))
       end
     end
     if crossed then

@@ -231,7 +231,7 @@ local function test_load_failures_leave_nothing(tmp: string)
   end
   assert(quoted(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'fresh'") == "0")
   assert(quoted(db, "SELECT count(*) FROM sqlite_temp_schema") == "0")
-  Test.raises(function() local _, _ = CsvFile.load(db, "t", {}) end, "one of them")
+  Test.raises(function() local _, _ = CsvFile.load(db, "t", {}) end, "not both")
   assert(db:close())
 end
 

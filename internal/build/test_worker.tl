@@ -1612,7 +1612,7 @@ function worker.decode(text: string): worker.Report?, string
   if first then return nil, "not a test report" end
   if not finished then return nil, "the report was cut short" end
   if named > most_lines then
-    return nil, "its hits name " .. tostring(named) .. " lines, more than the " .. tostring(most_lines) .. " a report may"
+    return nil, "its hits list " .. tostring(named) .. " lines, more than the " .. tostring(most_lines) .. " a report allows"
   end
   return report, ""
 end
@@ -1946,9 +1946,11 @@ function worker.keep_relayed(relayed: string, dir: string): string
         local profile = table.concat(so_far)
         local pid = profile:match("^cosmic%-profile 1\nprocess (%d+) ")
         if pid == nil or #pid > 10 then
-          if trouble == "" then trouble = "a relayed profile is not one: " .. profile:sub(1, 40) end
+          if trouble == "" then
+            trouble = "a relayed profile is malformed: " .. profile:sub(1, 40)
+          end
         elseif kept >= relay_files_max then
-          return "a worker relayed more profiles than a worker may (" .. tostring(relay_files_max) .. "); the rest are dropped"
+          return "a worker relayed more profiles than allowed (" .. tostring(relay_files_max) .. "); the rest are dropped"
         else
           while true do
             relayed_kept = relayed_kept + 1
@@ -2163,10 +2165,10 @@ function worker.judge(judging: worker.Judging): worker.Judgement
     if #names > 0 then
       judgement.passed = false
       judgement.message = "its worker ran " .. table.concat(names, ", ") .. ", which the " ..
-        "tool carries and neither its module's import closure nor the modules every " ..
-        "worker loads hold, so no key of its test does: require " ..
-        (if #names == 1 then "it" else "each" end) .. " at the top level of its module, or, where " ..
-        "every worker loads it, name it in internal/build/test_worker.tl's `worker.loads`"
+        "tool carries, but neither the module's import closure nor `worker.loads` " ..
+        "holds, so the test key does not either: require " ..
+        (if #names == 1 then "it" else "each" end) .. " at the top level of its module, or, if " ..
+        "every worker loads it, add it to `worker.loads` in internal/build/test_worker.tl"
     end
   end
   local remains = result.remains
@@ -2298,7 +2300,7 @@ function worker.forks_here(): boolean, string
     if abi == nil then
       known = "no Landlock: " .. trouble
     elseif abi < 6 then
-      known = "this kernel's Landlock scopes no signal (ABI " .. tostring(abi) .. ")"
+      known = "this kernel's Landlock does not scope signals (ABI " .. tostring(abi) .. ")"
     else
       known = ""
     end
@@ -2608,14 +2610,14 @@ local function fork_tests(names: {string}, tested: function(string): string, chi
   local why = ""
   local now = carried()
   if preface == nil then
-    why = "what its load printed could not be kept for its tests"
+    why = "could not keep what loading printed for its tests"
   elseif before == "" or now == "" then
-    why = "its /proc could not be read, to say what its load left"
+    why = "could not read /proc to check what loading left"
   elseif now .. "\n" .. written(root) ~= before then
-    why = "its load left a descriptor, a file, a filter or a signal's handling changed: " ..
+    why = "loading changed a descriptor, a file, a filter or a signal handler: " ..
       differing(before, now .. "\n" .. written(root))
   elseif others_run() then
-    why = "a process beside it runs in its namespace"
+    why = "another process runs in its namespace"
   else
     -- A worker is the second process of a pid namespace of its own, so the first it starts is the third: any other
     -- number says its load started one, which has ended since. A copy would not be what a worker that started it
@@ -2623,7 +2625,7 @@ local function fork_tests(names: {string}, tested: function(string): string, chi
     local probe, _ = process.fork(false)
     if probe == 0 then sys.exit(0) end
     if probe ~= nil then local _, _ = process.waitpid(probe, false) end
-    if probe ~= 3 or sys.getpid() ~= 2 then why = "its load started a process" end
+    if probe ~= 3 or sys.getpid() ~= 2 then why = "loading started a process" end
     -- What the probe wrote of its own coverage, as a process a test starts does, is no test's.
     if children ~= nil then
       local reports, _ = sys.readdir(children)
@@ -2776,11 +2778,11 @@ local function fork_tests(names: {string}, tested: function(string): string, chi
     elseif index < #names then
       local restored, restore_trouble = restore(root, children, kept)
       if not restored then
-        retire = "its test's directory could not be emptied: " .. restore_trouble
+        retire = "could not empty the test directory: " .. restore_trouble
       else
         local left = written(root)
         if left ~= clean then
-          retire = "its test left what was there before it changed: " .. differing(clean, left)
+          retire = "its test changed files that were already there: " .. differing(clean, left)
         end
       end
     end
@@ -2891,7 +2893,7 @@ function worker.run(argv: {string}): integer
   end
   local holding = argv[2]
   if holding == "--worker-no-tool" and hold_text == nil then
-    complain("test --worker-no-tool: a sandboxed worker held so needs --hold")
+    complain("test --worker-no-tool: a sandboxed worker needs --hold")
     return 2
   end
   if sandboxed then
@@ -3102,8 +3104,8 @@ function worker.run(argv: {string}): integer
   local needs = if loaded then test_inputs.canonical(handed_over.handed) else "" end
   if loaded and needs ~= expected_needs then
     loaded = false
-    load_trouble = "its cosmic.test policy call stands for what the build did not read " ..
-      "from its source -- the build reads only a top-level Test.policy { ... } " ..
+    load_trouble = "its cosmic.test policy does not match what the build read " ..
+      "from its source. The build reads only a top-level Test.policy { ... } " ..
       "on a local bound to require(\"cosmic.test\") (see cosmic.test):\n" ..
       "  handed:\n    " .. (if needs == "" then "nothing" else needs:gsub("\n", "\n    ") end) ..
       "\n  read:\n    " .. (if expected_needs == "" then "nothing" else

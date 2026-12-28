@@ -87,8 +87,8 @@ local CASES <const>: {Case} = {
   },
   {
     name = "a global in a declaration file", file = "g.d.tl", kind = "decl",
-    refused = "1:1: a global is not allowed in a cosmic build: it reaches other modules by no `require`, which is " ..
-      "all a build's cache and its order see -- put the value in a module and `require` it",
+    refused = "1:1: a global is not allowed in a cosmic build: it reaches other modules without `require`, which is " ..
+      "all a build's cache and its order see; put the value in a module and `require` it",
     required = "", text = "global record G\nend\nreturn G\n",
   },
   {

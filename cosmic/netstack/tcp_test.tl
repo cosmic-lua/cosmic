@@ -1267,13 +1267,13 @@ local function test_a_packet_from_no_peers_address_is_dropped()
     local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2 })
     assert(b:listen(80))
     b:input(raw(from, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-    assert(#NetstackFixture.sent(b) == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
+    assert(#NetstackFixture.sent(b) == 0 and b.counts.why == "not from a peer address", from .. ": " .. b.counts.why)
   end
   for _, from in ipairs({ "::1", "::", "::ffff:127.0.0.1", "ff02::1", B6 }) do
     local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2 })
     assert(b:listen(80))
     b:input(raw(from, B6, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
-    assert(#NetstackFixture.sent(b) == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
+    assert(#NetstackFixture.sent(b) == 0 and b.counts.why == "not from a peer address", from .. ": " .. b.counts.why)
   end
   -- A peer's address is taken.
   local b = NetstackFixture.held({ addresses = { B4, B6 }, seed = 2 })

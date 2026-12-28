@@ -206,9 +206,9 @@ local function test_a_format_says_which_conversion_is_wrong_and_how_many_values_
   local function problem_of(format: string): string
     return message(Literals.format(format).problem)
   end
-  assert(has(problem_of("%"), "`%` is no conversion"))
-  assert(has(problem_of("%y"), "`%y` is no conversion"))
-  assert(has(problem_of("%F"), "`%F` is no conversion"))
+  assert(has(problem_of("%"), "`%` is not a valid conversion"))
+  assert(has(problem_of("%y"), "`%y` is not a valid conversion"))
+  assert(has(problem_of("%F"), "`%F` is not a valid conversion"))
   assert(has(problem_of("%10q"), "cannot have modifiers"))
   assert(has(problem_of("%5.1c"), "flag, width or precision that `%c` does not take"))
   assert(has(problem_of("%123d"), "a flag, width or precision"))

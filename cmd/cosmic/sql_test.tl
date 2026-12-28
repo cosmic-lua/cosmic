@@ -279,7 +279,7 @@ local function test_a_shell_dot_command_is_answered_with_the_query_that_lists_th
   assert(code == 5 and #written.out == 0, table.concat(written.out, "|"))
   local said = support.nth(written.err, 1)
   assert(said:find("syntax error", 1, true) ~= nil, said)
-  assert(said:find("`SELECT name FROM sqlite_schema WHERE type='table'` names the tables, and `cosmic cache` lists the databases",
+  assert(said:find("`SELECT name FROM sqlite_schema WHERE type='table'` lists the tables, and `cosmic cache` lists the databases",
     1, true) ~= nil, said)
   local listed, listed_written = run(root, { "SELECT name FROM sqlite_schema WHERE type='table' AND name = 't'" })
   assert(listed == 0 and table.concat(listed_written.out, "|") == "name|t", table.concat(listed_written.out, "|"))
@@ -287,18 +287,18 @@ local function test_a_shell_dot_command_is_answered_with_the_query_that_lists_th
   -- and for no other
   code, written = run(root, { "/* first */ -- then\n.schema" })
   said = support.nth(written.err, 1)
-  assert(code == 5 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
+  assert(code == 5 and said:find("lists the tables, and `cosmic cache`", 1, true) ~= nil, said)
   code, written = run(root, { ".tables", support.build_dir(root) .. "/cosmic.db" })
   said = support.nth(written.err, 1)
-  assert(code == 5 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
+  assert(code == 5 and said:find("lists the tables, and `cosmic cache`", 1, true) ~= nil, said)
   assert(Fs.write(root .. "/other.db", (assert(Fs.read(support.build_dir(root) .. "/cosmic.db")))))
   code, written = run(root, { ".tables", root .. "/other.db" })
   said = support.nth(written.err, 1)
-  assert(code == 5 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
+  assert(code == 5 and said:find("lists the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
   -- a file has no `cosmic cache`; a syntax error of any other statement gets no hint
   code, written = run(root, { ".schema", "-", "--as", "csv" }, "a\n1\n")
   said = support.nth(written.err, 1)
-  assert(code == 5 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
+  assert(code == 5 and said:find("lists the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
   code, written = run(root, { "SELEC 1" })
   said = support.nth(written.err, 1)
   assert(code == 5 and said:find("sqlite3 shell", 1, true) == nil, said)

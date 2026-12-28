@@ -230,8 +230,8 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
   local refused: mut {SourceParse.Refused} = {}
   for _, e in ipairs(loose) do
     local at = e.first
-    refused[#refused + 1] = { message = "an html template is a string literal written where the call stands, which " ..
-        "the build checks: this one is not", y = Lexer.y(tokens, at), x = Lexer.x(tokens, at),
+    refused[#refused + 1] = { message = "an html template must be a string literal at the call site so " ..
+        "the build can check it", y = Lexer.y(tokens, at), x = Lexer.x(tokens, at),
       offset = Lexer.offset(tokens, at), length = Lexer.length(tokens, at) }
   end
   for _, call in ipairs(calls) do

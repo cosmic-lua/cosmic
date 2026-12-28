@@ -56,7 +56,7 @@ local function test_the_text_is_json_whatever_a_name_holds()
   local paths = Json.array_of(got["paths"])!
   assert(Json.string_of(Json.object_of(paths[1])!["path"]) == name and Json.array_of(got["connect"])![1] == name, text)
   local none, why = Page.text({ paths = {}, caps = {}, calls = {}, connect = { "a\255" } })
-  assert(none == nil and why.message:find("not UTF-8", 1, true) ~= nil)
+  assert(none == nil and why.message:find("not valid UTF-8", 1, true) ~= nil)
 end
 
 local function test_a_link_that_leads_out_of_a_grant_is_refused(tmp: string)
@@ -67,5 +67,5 @@ local function test_a_link_that_leads_out_of_a_grant_is_refused(tmp: string)
   local _, why = Page.plan({ grants = { { path = "tree", letters = "rwc" }, { path = "tree/link", letters = "r" } } }, dir)
   assert(why!.message:find("leads out", 1, true) ~= nil, why!.message)
   local _, gone = Page.plan({ grants = { { path = "nothing", letters = "r" } } }, dir)
-  assert(gone!.message:find("it is not there", 1, true) ~= nil, gone!.message)
+  assert(gone!.message:find("does not exist", 1, true) ~= nil, gone!.message)
 end

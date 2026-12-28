@@ -690,7 +690,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       local answered = ready[5 + number] or 0
       if answered ~= 0 then watch.ready(answered) end
     end
-    local master_ready = assert(ready[2], "poll answers a slot for each descriptor given")
+    local master_ready = assert(ready[2], "poll returns a slot for each descriptor given")
     if master_ready ~= 0 then
       if (master_ready & sys.POLLOUT) ~= 0 and unsent() > 0 then
         local _ = flush_pending()

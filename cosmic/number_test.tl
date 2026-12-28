@@ -32,9 +32,9 @@ local function test_integer_reads_the_ends_of_the_range()
 end
 
 local function test_integer_refuses_one_past_each_end_of_the_range()
-  assert(refused("9223372036854775808"):find("outside what an integer holds", 1, true))
-  assert(refused("-9223372036854775809"):find("outside what an integer holds", 1, true))
-  assert(refused("99999999999999999999"):find("outside what an integer holds", 1, true))
+  assert(refused("9223372036854775808"):find("out of range", 1, true))
+  assert(refused("-9223372036854775809"):find("out of range", 1, true))
+  assert(refused("99999999999999999999"):find("out of range", 1, true))
 end
 
 local function test_integer_reads_other_bases_in_either_case()
@@ -49,23 +49,23 @@ end
 
 local function test_integer_does_not_wrap_in_another_base()
   -- tonumber("ffffffffffffffff", 16) is -1.
-  assert(refused("ffffffffffffffff", 16):find("outside what an integer holds", 1, true))
-  assert(refused("8000000000000000", 16):find("outside what an integer holds", 1, true))
-  assert(refused("10000000000000000", 16):find("outside what an integer holds", 1, true))
+  assert(refused("ffffffffffffffff", 16):find("out of range", 1, true))
+  assert(refused("8000000000000000", 16):find("out of range", 1, true))
+  assert(refused("10000000000000000", 16):find("out of range", 1, true))
 end
 
 local function test_integer_refuses_text_that_is_not_digits()
   assert(refused(""):find("has no digits", 1, true))
   assert(refused("-"):find("has no digits", 1, true))
   for _, text in ipairs({ "+1", " 1", "1 ", "1_000", "0x10", "1.0", "1e3", "--1", "1-", "\0", "12a" }) do
-    assert(refused(text):find("is no base 10 digit", 1, true), text)
+    assert(refused(text):find("is not a base 10 digit", 1, true), text)
   end
 end
 
 local function test_integer_refuses_a_digit_past_the_base()
-  assert(refused("8", 8):find("no base 8 digit", 1, true))
-  assert(refused("2", 2):find("no base 2 digit", 1, true))
-  assert(refused("g", 16):find("no base 16 digit", 1, true))
+  assert(refused("8", 8):find("not a base 8 digit", 1, true))
+  assert(refused("2", 2):find("not a base 2 digit", 1, true))
+  assert(refused("g", 16):find("not a base 16 digit", 1, true))
 end
 
 local function test_integer_names_the_text_and_the_place_in_its_error()
@@ -74,10 +74,10 @@ local function test_integer_names_the_text_and_the_place_in_its_error()
 end
 
 local function test_integer_refuses_a_base_outside_2_to_36()
-  assert(raised("1", 1):find("base 1 is not 2 to 36", 1, true))
-  assert(raised("1", 37):find("base 37 is not 2 to 36", 1, true))
-  assert(raised("1", 0):find("base 0 is not 2 to 36", 1, true))
-  assert(raised("1", -10):find("base -10 is not 2 to 36", 1, true))
+  assert(raised("1", 1):find("base 1 must be 2 to 36", 1, true))
+  assert(raised("1", 37):find("base 37 must be 2 to 36", 1, true))
+  assert(raised("1", 0):find("base 0 must be 2 to 36", 1, true))
+  assert(raised("1", -10):find("base -10 must be 2 to 36", 1, true))
   assert(raised("1", 37):find("^cosmic%.number_test:%d+: "))
 end
 
@@ -90,7 +90,7 @@ local function test_integer_agrees_across_the_length_that_tonumber_reads_and_the
   assert(assert(Number.integer("0000000000000000000000fF", 16)) == 255)
   assert(assert(Number.integer("fffffffffffffff", 16)) == 0xfffffffffffffff)
   assert(refused("0000000000000000000000x1", 16):find('"x" at 23', 1, true))
-  assert(refused("999999999999999999 "):find("is no base 10 digit", 1, true))
+  assert(refused("999999999999999999 "):find("is not a base 10 digit", 1, true))
 end
 
 --- `value` (not negative) written in `base`, by repeated division.

@@ -139,7 +139,7 @@ end
     set = { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_SLOWDOWN = "1", TMPDIR = tmp, FUZZ_ITERS = "500" },
     timeout_ns = Clock.seconds(150) }).text
   assert(said:find("2 of 2 tests failed", 1, true), said)
-  local _, hints = said:gsub("FUZZ_ITERS=500 lengthens no deadline: give a longer %-%-timeout SECONDS; with neither that nor COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N", "")
+  local _, hints = said:gsub("FUZZ_ITERS=500 does not extend the deadline: pass a longer %-%-timeout SECONDS; without that or COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N", "")
   assert(hints == 1, said)
 end
 

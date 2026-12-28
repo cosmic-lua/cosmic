@@ -87,7 +87,7 @@ local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest(
     local none, refused = Route.ask(relay:fd(), "other.example", 22, Clock.seconds(5))
     assert(none == nil and refused == "the starter made no connection", refused)
     local spaced, spaced_why = Route.ask(relay:fd(), "a b", 1, Clock.seconds(5))
-    assert(spaced == nil and spaced_why:find("no single word", 1, true) ~= nil, spaced_why)
+    assert(spaced == nil and spaced_why:find("must be a single word", 1, true) ~= nil, spaced_why)
     assert(table.concat(asked, ",") == "db.tail1234.ts.net 5432,other.example 22", table.concat(asked, ","))
     assert(relay:close())
     local joined, _ = serving:join()

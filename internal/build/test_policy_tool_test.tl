@@ -233,7 +233,7 @@ end
   assert(names_policy_path(text), text)
   assert(text:find("1 of 2 tests failed", 1, true), text)
   assert(text:find("failed on purpose", 1, true), text)
-  assert(text:find("its directory was a tmpfs of its worker's own, gone with it", 1, true), text)
+  assert(text:find("its directory was a worker tmpfs and was removed with the worker", 1, true), text)
   assert(not text:find("its directory is kept:", 1, true), text)
   -- Run unsandboxed, the host keeps it.
   env["COSMIC_TEST_SANDBOX"] = "0"
@@ -329,7 +329,7 @@ local function test_a_broken_probe_fails_the_run_rather_than_going_unsandboxed(t
   env["TMPDIR"] = tmp .. "/no/such/directory"
   local text, ok = run(root, tmp .. "/broken", env, { "--all", "suite/plain_test.tl" })
   assert(not ok, text)
-  assert(text:find("the probe of whether workers can be sandboxed failed: " ..
-      "a directory to try it in", 1, true), text)
+  assert(text:find("the sandbox probe failed: " ..
+      "could not create a probe directory", 1, true), text)
   assert(not text:find("unsandboxed", 1, true), text)
 end

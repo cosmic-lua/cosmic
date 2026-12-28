@@ -85,10 +85,10 @@ local function test_each_failure_is_said_once_with_mains_state()
   has(text, "test: FAIL  a.b_test test_c: took 12 ms\n  failed on: linux-x86_64, alpine-x86_64\n  main: failed too, on macos-aarch64\n")
   has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
   has(text, "a.tl:1:2: no (unused)\n  failed on: check\n\na.tl:9:2: no (unused)\n  failed on: check\n\n")
-  has(text, "\ncancelled, out of time, or failed with no line that says why (read the log): product\n")
-  has(text, "\nin main's run, cancelled, out of time, or failed with no line that says why: alpine-x86_64\n")
+  has(text, "\ncancelled, timed out, or failed with no line that says why (read the log): product\n")
+  has(text, "\nin main's run, cancelled, timed out, or failed with no line that says why: alpine-x86_64\n")
   answers["repos/o/r/actions/runs/5/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":51,"name":"macos-aarch64","conclusion":"cancelled"}]}'
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\nin main's run, cancelled, out of time, or failed with no line that says why: macos-aarch64\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\nin main's run, cancelled, timed out, or failed with no line that says why: macos-aarch64\n")
   has(text, "4 failures, 2 tests among them; main's run shows 1 of those failed too\n")
   assert(text:find("took 15 ms", 1, true) == nil and text:find("exited with code", 1, true) == nil, text)
 end
@@ -123,13 +123,13 @@ local function test_a_full_list_is_said_to_be_cut()
   has(text, "so more may have failed on: linux-x86_64\n")
   jobs(answers, 5, { { id = 51, name = "macos-aarch64", said = lines } })
   main_runs(answers, { run_json(5, "schedule", "failure", 6) }, {})
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "so main's run may have failed more on: macos-aarch64\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "so main's run may have more failures on: macos-aarch64\n")
 end
 
 local function test_a_run_that_failed_nothing_asks_no_more()
   local answers: mut {string:string} = { ["repos/o/r/actions/runs/7"] = run_json(7, "push", "success", 9) }
   jobs(answers, 7, { { id = 71, name = "linux-x86_64" } })
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "no job of it failed\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "no job failed\n")
 end
 
 --- The job that chooses the others is no join: where it fails and says
@@ -139,7 +139,7 @@ local function test_a_silent_first_job_is_named()
   jobs(answers, 7, { { id = 71, name = "jobs", said = {} },
     { id = 72, name = "github.event_name == 'push' && 'ci' || 'gate'", said = {} } })
   main_runs(answers, {}, {})
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\ncancelled, out of time, or failed with no line that says why (read the log): jobs\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\ncancelled, timed out, or failed with no line that says why (read the log): jobs\n")
   jobs(answers, 7, { { id = 71, name = "jobs" }, { id = 72, name = "ci", said = {} } })
   has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "(read the log): ci\n")
 end
@@ -150,13 +150,13 @@ local function test_a_run_that_did_not_end_well_is_not_said_to_be_clean()
       '{"id":7,"event":"push","path":".github/workflows/ci.yml","status":"in_progress","conclusion":null,"created_at":"2026-12-22T09:00:00Z"}' }
   main_runs(answers, {}, {})
   answers["repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"check","conclusion":null}]}'
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\nstill running, cancelled, out of time, or failed with no line that says why (read the log): check\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\nstill running, cancelled, timed out, or failed with no line that says why (read the log): check\n")
   answers["repos/o/r/actions/runs/7"] = run_json(7, "push", "startup_failure", 9)
   jobs(answers, 7, {})
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "no job of it says why it did not pass\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "no job reported why it failed\n")
   answers["repos/o/r/actions/runs/7"] = run_json(7, "push", "cancelled", 9)
   answers["repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"check","conclusion":"cancelled"}]}'
-  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\ncancelled, out of time, or failed with no line that says why (read the log): check\n")
+  has(Failed.report(GithubApiFake.of(answers).client, "o/r", 7), "\ncancelled, timed out, or failed with no line that says why (read the log): check\n")
 end
 
 --- Main's full runs are ci.yml's, so another workflow's run is compared with none.
@@ -164,7 +164,7 @@ local function test_a_run_of_another_workflow_is_not_compared()
   local answers = failed_run()
   answers["repos/o/r/actions/runs/7"] = (assert(answers["repos/o/r/actions/runs/7"]):gsub("ci%.yml", "find.yml"))
   local text = Failed.report(GithubApiFake.of(answers).client, "o/r", 7)
-  has(text, "it is no run of ci.yml")
+  has(text, "this is not a ci.yml run")
   has(text, "4 failures\n")
 end
 
