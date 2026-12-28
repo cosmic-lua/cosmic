@@ -59,3 +59,21 @@ local function test_a_call_the_build_cannot_complete_is_refused()
   refuses(HEAD .. "do\n  local record Parts\n  end\n  local V = Load.file_of(\"Parts\")\n  print(V)\nend\nreturn 1\n",
     "Parts has no name in another file")
 end
+
+--- Another way to the function could give it a type and the text of another.
+local function test_a_module_that_takes_it_another_way_is_refused()
+  for _, line in ipairs({
+      "local Other = Load\nprint(Other)",
+      "print(Load)",
+      "local make = Load.file_of\nprint(make)",
+      'print((require("cosmic.load")))',
+      'local make = require("cosmic.load").file_of\nprint(make)',
+      'print(pcall(require, "cosmic.load"))',
+      'do\n  local Inner = require("cosmic.load")\n  print(Inner)\nend',
+  }) do
+    refuses(HEAD .. line .. "\nreturn Parts\n", "cosmic.load is taken other than by a call")
+  end
+  -- A name of its own is another thing, and a type is no way to the function.
+  assert(completed(HEAD .. "local function f(Load: string): string return Load end\nprint(f(\"\"), Parts)\nreturn 1\n"))
+  assert(completed('local type Load = require("cosmic.load")\nreturn 1\n'))
+end

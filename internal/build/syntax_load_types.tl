@@ -25,7 +25,7 @@ end
 local LOAD <const> = "cosmic.load"
 
 function LoadTypes.mentions(source: string): boolean
-  return source:find("file_of", 1, true) ~= nil and source:find(LOAD, 1, true) ~= nil
+  return source:find(LOAD, 1, true) ~= nil
 end
 
 --- The names that `text`, a type, begins with: `Parts` of `{string: Parts.View}`. A name before a `:` is that of a
@@ -39,7 +39,8 @@ local function names_of(text: string): {string}
     if Lexer.kind(tokens, i) == "identifier" then
       local name = Lexer.text(tokens, i)
       local before = if i > 1 then Lexer.text(tokens, i - 1) else "" end
-      local after = if i < count then Lexer.text(tokens, i + 1) else "" end
+      local next_at = if i + 1 < count and Lexer.text(tokens, i + 1) == "?" then i + 2 else i + 1 end
+      local after = if next_at <= count then Lexer.text(tokens, next_at) else "" end
       local names_a_value = after == ":" and before ~= "{"
       if before ~= "." and not names_a_value and seen[name] == nil then
         seen[name] = true
@@ -50,14 +51,83 @@ local function names_of(text: string): {string}
   return out
 end
 
+--- Whether the name `node` of the module `outcome` is bound to the module of this call.
+local function bound_to_it(outcome: Driver.Outcome, node: Ast.Name): boolean
+  -- The bindings are looked at only where the name is one that some binding of the module has.
+  local named = false
+  for _, statement in ipairs(outcome.chunk.body.stats) do
+    if statement.kind == "Local" and assert(statement.bindings[1]).name == node.text then
+      named = true
+    end
+  end
+  if not named then return false end
+  local binding = Scopes.in_scope(outcome.scoped, node.first)[node.text]
+  return binding ~= nil and binding.module == LOAD
+end
+
+--- Whether `e` is `require("cosmic.load")` or a probe of it.
+local function requires_it(e: Ast.Node): boolean
+  if e.kind ~= "Call" then return false end
+  local first = e.args[1]
+  local probed = first ~= nil and first.kind == "Name" and first.text == "require"
+  if not probed and not (e.callee.kind == "Name" and e.callee.text == "require") then
+    return false
+  end
+  for _, given in ipairs(e.args) do
+    if given.kind == "String" and given.value == LOAD then return true end
+  end
+  return false
+end
+
+--- Whether `chunk` requires the module of this call for its value.
+local function names_it(chunk: Ast.Chunk): boolean
+  local found = false
+  Node.walk(chunk, function(node: Ast.Node)
+    if requires_it(node) then found = true end
+  end)
+  return found
+end
+
+--- The first place in the module `outcome` that takes the module of this call another way than the calls the build
+--- completes, or nil: bound to another name, handed on, or read through a `require` in place. A program could give such a
+--- call a type and the text of another.
+local function stray_use(outcome: Driver.Outcome): Ast.Node?
+  local good: mut {integer: boolean} = {}
+  for _, statement in ipairs(outcome.chunk.body.stats) do
+    if statement.kind == "Local" and #statement.bindings == 1 and #statement.values == 1 then
+      local value = assert(statement.values[1])
+      if requires_it(value) then good[value.first] = true end
+    end
+  end
+  local stray: Ast.Node? = nil
+  Node.walk(outcome.chunk, function(node: Ast.Node)
+    if stray ~= nil then return end
+    if node.kind == "Call" and node.callee.kind == "Field" and node.callee.name == "file_of" then
+      good[node.callee.object.first] = node.callee.object.kind == "Name"
+    end
+    if (node.kind == "Name" and bound_to_it(outcome, node) and good[node.first] ~= true) or
+        (requires_it(node) and good[node.first] ~= true) then
+      stray = node
+    end
+  end)
+  return stray
+end
+
 function LoadTypes.splices(build: Driver.Build, module: string, source: string, recovered?: boolean): RecordCalls.Found
   if not LoadTypes.mentions(source) then return { splices = {} } end
   local read = build:parsed(module)
-  if read == nil or RecordCalls.required(read.chunk)[LOAD] == nil then return { splices = {} } end
+  if read == nil or not names_it(read.chunk) then return { splices = {} } end
   build:lower({ module })
   local outcome = build:result(module, false)
   if outcome == nil or (outcome.broken and recovered ~= true) then return { splices = {} } end
   local chunk = outcome.chunk
+  if recovered ~= true then
+    local stray = stray_use(outcome)
+    if stray ~= nil then
+      return RecordCalls.refused(outcome, stray, "cosmic.load is taken other than by a call that the build completes",
+        "bind it at the top level, as `local Load = require(\"cosmic.load\")`, and call Load.file_of(\"Name\") on that name")
+    end
+  end
   local loader = RecordCalls.required(chunk)[LOAD]
   if loader == nil then return { splices = {} } end
   local quoted = "write the type out in the call: `" .. loader .. ".file_of(\"Name\")`"
@@ -66,7 +136,7 @@ function LoadTypes.splices(build: Driver.Build, module: string, source: string, 
   for _, hit in ipairs(Match.find_all(pattern, chunk, chunk)) do
     local on = hit.caps["_S"]
     local head: Ast.Node? = if on ~= nil then on.nodes[1] else nil end
-    if head == nil or head.kind ~= "Name" or head.text ~= loader then continue end
+    if head == nil or head.kind ~= "Name" or not bound_to_it(outcome, head) then continue end
     --- The refusal of this call for `why`.
     local function refused(why: string, fix: string): RecordCalls.Found
       return RecordCalls.refused(outcome, hit.node, loader .. ".file_of" .. why, fix)

@@ -1,6 +1,8 @@
 --- Internal: how [`cosmic.load`] reaches the checker, which a program does not hold: `cosmic` sets `load` where it runs a
 --- file ([`internal.build.loading`]), and it is nil in any other program.
 
+local type Failure = require("cosmic.failure")
+
 local record Loading
   --- A file to load, and the type that what it returns must have.
   record Asked
@@ -12,9 +14,9 @@ local record Loading
     names: string
   end
 
-  --- What came of it: `value`, or why there is none where `why` is not "".
+  --- What came of it: `value`, or why there is none.
   record Loaded
-    why: string
+    why?: Failure
     value?: any
   end
 

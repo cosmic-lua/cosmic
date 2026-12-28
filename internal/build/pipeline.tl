@@ -1412,18 +1412,24 @@ local function past_syntax(made: Pipeline.Alone, file: string, text: string,
 end
 
 --- Resolves the calls the build completes ([`TreeProgram.splice`]) in each module of `nearby` that `module` of `build`
---- requires, directly or through another, those a module requires before it. The first refusal, or nil.
+--- requires, directly or through another, those a module requires before it. The first refusal, or nil. Modules that
+--- require one another in a circle are refused, as a tree's are: one of them would run before the other has a value.
 local function splice_nearby(build: Driver.Build, module: string, nearby: {string: Pipeline.Nearby}): Driver.Told?
-  local seen: mut {string: boolean} = {}
+  local state: mut {string: string} = {}
   local function visit(name: string): Driver.Told?
     local read = build:parsed(name)
-    if seen[name] == true or read == nil then return nil end
-    seen[name] = true
+    if read == nil or state[name] == "done" then return nil end
+    if state[name] == "open" then
+      local file = read.source.filename
+      return { file = file, text = file .. ": a cycle of imports reaches it: move what both files need to a third" }
+    end
+    state[name] = "open"
     for _, required in ipairs(read.chunk.requires) do
       -- The build asks its provider for the module, which fills `nearby`.
       local inner = visit(required.module)
       if inner ~= nil then return inner end
     end
+    state[name] = "done"
     local near = nearby[name]
     if near == nil then return nil end
     local spliced, refusal = TreeProgram.splice(build, name, near.file)
