@@ -62,7 +62,7 @@ function Store.named(module: string, name: string, env?: {string:string}): (Stor
   if parts == nil then return nil, Failure.new(module .. ": " .. name .. ": " .. tostring(why)) end
   local key = if parts.host == WORKER then WORKER_KEY elseif parts.host == API then API_TOKEN else nil end
   if key == nil or parts.scheme ~= "https" or parts.userinfo ~= nil or parts.port ~= nil then
-    return nil, Failure.new(module .. ": " .. name .. " is no https address at " .. API)
+    return nil, Failure.new(module .. ": " .. name .. " is not an https address at " .. API)
   end
   local token = from[key] or ""
   if token == "" then return nil, Failure.new(module .. ": " .. key .. " is not set") end

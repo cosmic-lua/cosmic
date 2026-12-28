@@ -486,7 +486,7 @@ function relay_config.upstream_problem(up: relay_config.Upstream): string?
   end
   local authorization = up.authorization
   if authorization ~= nil and authorization:find("%c") ~= nil then
-    return "authorization is not a header value with no control bytes"
+    return "authorization must not contain control bytes"
   end
   if authorization ~= nil and #authorization > AUTHORIZATION_MOST then
     return "authorization is longer than " .. tostring(AUTHORIZATION_MOST) .. " bytes"
@@ -574,7 +574,7 @@ function relay_config.decode(text: string): relay_config.Config?, string
   local asks = one_of(query, "asks")
   if asks ~= nil and asks ~= "1" then return nil, "asks is not 1" end
   if (routed == nil and asks == nil) ~= (route_fd_text == nil) then
-    return nil, "route_fd is given with routed or asks, and only with one of them"
+    return nil, "route_fd must be given if and only if routed or asks is given"
   end
   if route_fd_text ~= nil then
     local route_fd = integer_of(route_fd_text, 3, 64)
@@ -585,7 +585,7 @@ function relay_config.decode(text: string): relay_config.Config?, string
   local held, trust = query.by_name["credentials"], one_of(query, "trust")
   local cert, cert_key = one_of(query, "cert"), one_of(query, "cert_key")
   if (held == nil) ~= (trust == nil) or (held == nil) ~= (cert == nil) or (held == nil) ~= (cert_key == nil) then
-    return nil, "credentials, trust, cert and cert_key are given together"
+    return nil, "credentials, trust, cert and cert_key must be given together"
   end
   if held ~= nil then
     local credentials: mut {relay_config.Credential} = {}
@@ -595,7 +595,7 @@ function relay_config.decode(text: string): relay_config.Config?, string
       -- The text itself is a secret: say which one, and none of it.
       if name == nil or host == nil or placeholder == nil or value == nil or #placeholder ~= #value or
           Grant.name(host) ~= host then
-        return nil, "credentials[" .. tostring(i) .. "] is not a name, a host, a placeholder and a value as long"
+        return nil, "credentials[" .. tostring(i) .. "] must be a name, a host, a placeholder and a value of the same length"
       end
       credentials[i] = { name = name, host = host, placeholder = placeholder, value = value }
     end

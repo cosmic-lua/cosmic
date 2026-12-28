@@ -136,7 +136,7 @@ local function test_a_pure_stores_instruction_ordinals_are_placed_at_this_runs_l
   local function lines_of(path: string): {integer}?, string
     asked = asked + 1
     local known = lines[path]
-    if known == nil then return nil, "no module of the projection" end
+    if known == nil then return nil, "module not in the projection" end
     return known, ""
   end
   local run = run_of({ ["internal.build.lib"] = "0123abcd", ["internal.build.lib_test"] = "4567cdef", ["internal.build.gone"] = "89abcdef" })
@@ -158,11 +158,11 @@ local function test_a_pure_stores_instruction_ordinals_are_placed_at_this_runs_l
   assert(lines_in(run.hits, "internal.build.lib") == "4+1,9", "an ordinal past the instructions was put on a line")
   assert(run.unplaced["internal.build.lib"] ~= nil, "an ordinal past the instructions was dropped unsaid")
   local gone = TestHits.take(run, read({ ["internal.build.gone"] = tostring(base + 1) }), lines_of, {})
-  assert(lines_in(run.hits, "internal.build.gone") == "" and run.unplaced["internal.build.gone"] == "no module of the projection")
+  assert(lines_in(run.hits, "internal.build.gone") == "" and run.unplaced["internal.build.gone"] == "module not in the projection")
   assert(not gone.whole)
   -- The run says so, a line each, with why, and that no verdict of a test that reached them is kept.
   local said = TestHits.unplaced_errors(run.unplaced)
-  assert(#said == 2 and said[1] == "coverage: the hits of internal.build.gone are not placed at its lines: no module of " ..
+  assert(#said == 2 and said[1] == "coverage: the hits of internal.build.gone are not placed at its lines: module not in " ..
       "the projection; no verdict of a test that reached them is kept", table.concat(said, "\n"))
   assert(said[2] == "coverage: the hits of internal.build.lib are not placed at its lines: instruction 4 is past the " ..
       "module's 3; no verdict of a test that reached them is kept", table.concat(said, "\n"))
@@ -299,7 +299,7 @@ local function test_a_standing_rows_ordinals_are_placed_at_the_lines_of_this_run
   local now = { ["internal.build.lib"] = string.rep("e", 16) }
   local function lines_of(path: string): {integer}?, string
     if path == "internal.build.lib" then return { 5, 5, 10 }, "" end
-    return nil, "no module of the projection"
+    return nil, "module not in the projection"
   end
   local credited: mut {string:mut {integer:boolean}} = {}
   local stale: mut {string:string} = {}
@@ -332,9 +332,9 @@ local function test_a_standing_rows_ordinals_are_placed_at_the_lines_of_this_run
   local gone: mut {string:mut {integer:boolean}} = {}
   local gone_stale: mut {string:string} = {}
   local _ = TestHits.decode_hits(row, {}, gone, now, gone_stale, nil, function(_: string): {integer}?, string
-    return nil, "no module of the projection"
+    return nil, "module not in the projection"
   end, codes)
-  assert(gone["internal.build.lib"] == nil and gone_stale["internal.build.lib"] == "were not placed at its lines: no module of the " ..
+  assert(gone["internal.build.lib"] == nil and gone_stale["internal.build.lib"] == "were not placed at its lines: module not in the " ..
       "projection", gone_stale["internal.build.lib"])
 end
 

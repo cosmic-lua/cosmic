@@ -245,14 +245,14 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?, width: integer): 
   if exits ~= nil then
     paragraphs[#paragraphs + 1] = reflow.wrapped(exits, wide)
   elseif verb == "test" then
-    paragraphs[#paragraphs + 1] = reflow.wrapped("Once its tests ran, ends its stdout in their summary, " ..
+    paragraphs[#paragraphs + 1] = reflow.wrapped("After running tests, ends stdout with their summary, " ..
         "`test: 9 tests passed in 2 modules; ...` or `test: 2 of 9 tests failed, ...` (on stderr with `--json`), and exits " ..
         "as `cosmic help exit` says.", wide)
   elseif spec.summarizes_failure == true then
     paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run with a summary on stderr, `" .. verb ..
         ": ...`, whether it passed or failed, and exits as `cosmic help exit` says.", wide)
   else
-    paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run that passed with a summary on stderr, `" ..
+    paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run that passes with a summary on stderr, `" ..
         verb .. ": ...`, and exits as `cosmic help exit` says.", wide)
   end
   return table.concat(paragraphs, "\n\n")
@@ -336,7 +336,7 @@ local function index_help(width: integer): string
       "  - for a file             standard input or output, where help says so",
       "",
       "Lua's io, os and debug are absent (print stays): `cosmic docs",
-      "cosmic.removed` names what replaces each.",
+      "cosmic.removed` lists what replaces each.",
     }, "\n"), width),
   }))
   return index.help .. "\n"
@@ -487,8 +487,8 @@ help.spec = {
   end,
   -- Its output is the text asked for, and nothing after it: a summary would be one more line to read past.
   bare = true,
-  exits = "`help` prints the text asked for and nothing after; it exits 0 when it did, 2 when it refuses its " ..
-    "command line or does not know the verb or topic, and 3 when the tool is older than the tree and did not " ..
+  exits = "`help` prints only the requested text. It exits 0 on success, 2 when it refuses its " ..
+    "command line or does not know the verb or topic, and 3 when the tool is older than the tree and does not " ..
     "rebuild itself.",
   reads = true,
   recheck_on_refusal = false,

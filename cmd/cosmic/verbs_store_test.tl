@@ -94,7 +94,7 @@ local function test_help_lists_each_option_a_verb_parses(tmp: string)
       local row = "[\n ,] " .. shown:gsub("%p", "%%%0") .. "[ \n]"
       if entry.moved ~= nil then
         -- An old spelling is refused, so help leaves it out.
-        assert(entry.moved ~= "", verb .. " " .. name .. " says nothing of where it went")
+        assert(entry.moved ~= "", verb .. " " .. name .. " does not say where it moved")
         assert(out:find(row) == nil, verb .. ": " .. name .. " is shown: " .. out)
       else
         assert(entry.about ~= nil and entry.about ~= "", verb .. " " .. name .. " says nothing of what it does")

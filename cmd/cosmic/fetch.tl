@@ -518,7 +518,7 @@ verb.spec = {
   tests = { "cmd.cosmic.fetch_test", "cmd.cosmic.fetch_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`fetch` prints the body and nothing after, and exits 0 when it was delivered, 1 when the server answered outside 2xx or a digest did not match, 2 for a command line or URL it refused, 5 when the fetch could not be done (no connection, a body cut off, a write that failed).",
+  exits = "`fetch` prints only the body. It exits 0 on delivery, 1 if the server returns a status outside 2xx or a digest does not match, 2 if it refuses the command line or URL, and 5 if the fetch fails (no connection, cut-off body, or failed write).",
   passthrough = "its output is the body for a pipe, so its exit status is the verdict (cmd/cosmic/fetch_test.tl)",
 }
 

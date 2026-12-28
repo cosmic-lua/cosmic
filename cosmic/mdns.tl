@@ -956,8 +956,8 @@ local function service_of(service: string): (Service) | (nil, Failure)
   if kind == nil or application == nil or (count ~= 2 and count ~= 4) or
       application:sub(1, 1) ~= "_" or (kind:lower() ~= "_tcp" and kind:lower() ~= "_udp") or
       (count == 4 and (sub == nil or sub:lower() ~= "_sub")) then
-    return nil, Failure.new(("mdns: '%s' is no service type: one is written as _http._tcp or, for a " ..
-      "sub-type, _printer._sub._http._tcp, with .local after it or not"):format(service))
+    return nil, Failure.new(("mdns: '%s' is not a service type: write _http._tcp or, for a " ..
+      "sub-type, _printer._sub._http._tcp, with or without .local"):format(service))
   end
   labels[#labels + 1] = "local"
   local name, trouble = Dns.name(labels)
@@ -996,9 +996,9 @@ end
 function Mdns.browse(service: string | {string}, opts?: Mdns.Options): ({Mdns.Instance}) | (nil, Failure)
   local written: {string}
   if service is string then written = { service } else written = service end
-  if #written == 0 then return nil, Failure.new("mdns: no service type was asked for") end
+  if #written == 0 then return nil, Failure.new("mdns: no service type was given") end
   if #written > MAX_SERVICES then
-    return nil, Failure.new(("mdns: the list of service types holds %d, more than the %d one search asks for"):format(
+    return nil, Failure.new(("mdns: %d service types given, at most %d allowed per search"):format(
       #written, MAX_SERVICES))
   end
   local services: mut {string: Service} = {}
@@ -1048,7 +1048,7 @@ local function local_host(name: string): (string) | (nil, Failure)
   if labels == nil then return nil, why end
   local last = labels[#labels]
   if #labels < 2 or last == nil or last:lower() ~= "local" then
-    return nil, Failure.new(("mdns: '%s' is no host of the local domain, as printer.local is"):format(name))
+    return nil, Failure.new(("mdns: '%s' is not a host in the .local domain, such as printer.local"):format(name))
   end
   return Dns.name(labels)
 end
@@ -1138,7 +1138,7 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
   end
   local strings = given.txt or {}
   if not txt_fits(strings) then
-    return nil, Failure.new(("mdns: the TXT record of '%s' is past what a search keeps of one"):format(given.name))
+    return nil, Failure.new(("mdns: the TXT record of '%s' is larger than a search keeps"):format(given.name))
   end
   local addresses: mut {Dns.Record} = hosts[host:lower()] or {}
   hosts[host:lower()] = addresses
@@ -1188,7 +1188,7 @@ local function unanswerable(held: Publication, name: string): string
   local bytes, unwritten = Dns.encode({ ...Dns.query(".", Dns.PTR, 0), questions = {}, answers = records })
   if bytes == nil then return ("mdns: the instance '%s': %s"):format(name, unwritten) end
   if #bytes > MAX_MESSAGE - QUESTION_BYTES then
-    return ("mdns: the records of '%s' are longer than one answer of a responder holds"):format(name)
+    return ("mdns: the records of '%s' are too large for one responder reply"):format(name)
   end
   return ""
 end
@@ -1354,10 +1354,10 @@ function Mdns.responder(instances: {Mdns.Published}, opts?: Mdns.ResponderOption
   local address = options.address or GROUP
   if not is_group(address) then error("mdns: address must be an IPv4 multicast group", 2) end
   if #instances == 0 then
-    return nil, Failure.new("mdns: a responder publishes one instance at least")
+    return nil, Failure.new("mdns: a responder must publish at least one instance")
   end
   if #instances > MAX_PUBLISHED then
-    return nil, Failure.new(("mdns: the list of instances holds %d, more than the %d a responder publishes"):format(
+    return nil, Failure.new(("mdns: %d instances given, more than the %d a responder publishes"):format(
       #instances, MAX_PUBLISHED))
   end
   local published: mut {Publication} = {}

@@ -62,7 +62,7 @@ end
 local function test_hide_refuses_a_name_that_names_no_variable()
   for _, name in ipairs({ "", "A=B" }) do
     local ok, raised = pcall(Env.hide, name)
-    assert(not ok and tostring(raised):find("names no variable", 1, true) ~= nil, tostring(raised))
+    assert(not ok and tostring(raised):find("variable name cannot be empty", 1, true) ~= nil, tostring(raised))
   end
 end
 

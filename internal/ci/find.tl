@@ -236,7 +236,7 @@ function Find.choose(step: StepEnv.Step, git: ChangedPaths.Git): integer
   local message = git({ "log", "-1", "--format=%B", "HEAD" }, 60)
   local asked = if message.ok then Find.named(message.output) else nil end
   if asked == nil then
-    step.print("find-jobs: HEAD's message names no leg, test and commit to look at (internal/ci/find.tl)")
+    step.print("find-jobs: HEAD's commit message does not name a leg, a test and a commit to check (internal/ci/find.tl)")
     return 1
   end
   local modules: mut {string} = {}

@@ -327,7 +327,7 @@ local function test_a_marker_on_another_line_holds_nothing_and_is_stale(dir: str
   local moved = writes(""):gsub('(  local words: {string} = {})', "%1 -- checked: view_written")
   local told = table.concat(found_in(dir, moved), "\n")
   assert(told:find("1 error of view_written on line 4 of the text shown, marked 0", 1, true) ~= nil, told)
-  assert(told:find("line 2 of the text shown: its marker holds 1 finding of view_written that the line no longer has; " ..
+  assert(told:find("line 2 of the text shown: its marker holds 1 finding of view_written that the line does not have; " ..
       "remove the marker", 1, true) ~= nil, told)
 end
 
@@ -342,13 +342,13 @@ local function test_a_marker_with_no_finding_is_stale(dir: string)
     "return Example")
   local found = found_in(dir, clean)
   assert(#found == 1 and found[1]:find("line 2 of the text shown: its marker holds 1 finding of map_field that the line " ..
-      "no longer has", 1, true) ~= nil, table.concat(found, "\n"))
+      "does not have", 1, true) ~= nil, table.concat(found, "\n"))
 end
 
 --- A marker holds as many findings as it counts: `view_written*2` over one finding is stale by one.
 local function test_a_marker_holds_no_more_than_it_counts(dir: string)
   local found = found_in(dir, writes(" -- checked: view_written*2"))
-  assert(#found == 1 and found[1]:find("its marker holds 1 finding of view_written that the line no longer has", 1, true) ~= nil,
+  assert(#found == 1 and found[1]:find("its marker holds 1 finding of view_written that the line does not have", 1, true) ~= nil,
     table.concat(found, "\n"))
 end
 
@@ -395,7 +395,7 @@ local function test_a_marker_of_another_stage_holds_nothing(dir: string)
   assert(#held == 0, table.concat(held, "\\n"))
   local told = table.concat(found_in(dir, float_key(" -- declared: float_key")), "\\n")
   assert(told:find("1 error of float_key on line 4 of the text shown, marked 0", 1, true) ~= nil, told)
-  assert(told:find("line 4 of the text shown: its marker holds 1 finding of float_key that the line no longer has", 1, true) ~=
+  assert(told:find("line 4 of the text shown: its marker holds 1 finding of float_key that the line does not have", 1, true) ~=
       nil, told)
 end
 

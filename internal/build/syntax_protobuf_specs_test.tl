@@ -112,7 +112,7 @@ local function test_an_enum_is_refused_by_what_its_numbers_lack()
   refused(declared, 'Schema.enum_of("Kind", { a = 1, b = 2, c = 3 })', "c: the enum has no such value")
   refused(declared, 'Schema.enum_of("Kind", { a = 1, b = 1 })', "number 1 is a's too")
   refused(declared, 'Schema.enum_of("Kind", { a = 1, b = "x" })', "each value is written `Name = number`")
-  refused("local record Kind\nend", 'Schema.enum_of("Kind", {})', "it is no enum (call_not_completed): name an enum this module")
+  refused("local record Kind\nend", 'Schema.enum_of("Kind", {})', "it is not of kind enum (call_not_completed): name an enum this module")
 end
 
 local function test_a_call_with_fewer_than_two_arguments_is_refused()
@@ -135,8 +135,8 @@ local function test_a_message_is_refused_by_field()
   refused(one, 'Schema.message_of("R", { id = 1 })', "name: the field has no number")
   refused(one, 'Schema.message_of("R", { id = 1, name = 2, extra = 3 })', "extra: the record has no such field")
   refused(one, 'Schema.message_of("R", { id = 1, name = 1 })', "number 1 is id's too")
-  refused(one, 'Schema.message_of("R", { id = 0, name = 2 })', "id: 0 is no field number")
-  refused(one, 'Schema.message_of("R", { id = 536870912, name = 2 })', "id: 536870912 is no field number")
+  refused(one, 'Schema.message_of("R", { id = 0, name = 2 })', "id: 0 is not a valid field number")
+  refused(one, 'Schema.message_of("R", { id = 536870912, name = 2 })', "id: 536870912 is not a valid field number")
   refused(one, 'Schema.message_of("R", { id = Schema.float(1), name = 2 })', "id: Schema.float does not encode an integer")
   refused(one, 'Schema.message_of("R", { id = 1, name = Schema.sint(2) })', "name: Schema.sint does not encode a string")
   refused(one, 'Schema.message_of("R", { id = id_number, name = 2 })', "id: its entry must be a number")
@@ -144,10 +144,10 @@ local function test_a_message_is_refused_by_field()
     "id: `packed` is for a repeated field")
   refused(one, 'Schema.message_of("R", { id = 1, name = Schema.field(2, { implicit = true }) })',
     "name: `implicit` is for a field declared `f: T`")
-  refused(one, 'Schema.message_of("R", { id = Schema.field(1, { loud = true }), name = 2 })', '"loud" is no option')
+  refused(one, 'Schema.message_of("R", { id = Schema.field(1, { loud = true }), name = 2 })', '"loud" is not an option')
   refused(one, 'Schema.message_of("R", fields)', "its second argument must be a table written in the call " ..
       '(call_not_completed): write the table out in the call: `Schema.message_of("R", { ... })`')
-  refused('local enum R "a" end', 'Schema.message_of("R", {})', "it is no record (call_not_completed): name a record this module")
+  refused('local enum R "a" end', 'Schema.message_of("R", {})', "it is not of kind record (call_not_completed): name a record this module")
   refused(one, 'Schema.message_of("Missing", {})', "(call_not_completed): name a record this module declares above the call")
 end
 
@@ -217,18 +217,18 @@ local function test_a_default_is_refused_where_it_does_not_fit()
   refused(DEFAULTED, defaulted("type", "Schema.field(1, { default = ZERO })"), "type: the default must be an integer")
   refused(DEFAULTED, defaulted("type", "Schema.fixed32(1, { default = -1 })"), "type: the default -1 is outside 0 to")
   refused(DEFAULTED, defaulted("on", "Schema.field(5, { default = 1 })"), "on: the default must be a boolean")
-  refused(DEFAULTED, defaulted("name", "Schema.string(6, { default = '\\255' })"), "name: the default is no UTF-8")
+  refused(DEFAULTED, defaulted("name", "Schema.string(6, { default = '\\255' })"), "name: the default is not valid UTF-8")
   refused(DEFAULTED, defaulted("scale", "Schema.field(4, { default = 1e999 })"),
-    "scale: the default is no finite number")
+    "scale: the default is not a finite number")
   refused(DEFAULTED, defaulted("type", "Schema.field(1, { implicit = 1 })"), "`implicit` is written `implicit = true`")
-  refused(DEFAULTED, defaulted("type", "Schema.field(1, { dflt = 1 })"), '"dflt" is no option')
+  refused(DEFAULTED, defaulted("type", "Schema.field(1, { dflt = 1 })"), '"dflt" is not an option')
   refused(DEFAULTED, defaulted("type", "Schema.fixed32(1, { default = 4294967296 })"),
     "type: the default 4294967296 is outside 0 to 4294967295")
   refused(DEFAULTED, defaulted("type", "Schema.sfixed32(1, { default = 2147483648 })"),
     "type: the default 2147483648 is outside -2147483648 to 2147483647")
   refused(DEFAULTED, defaulted("ratio", "Schema.float(3, { default = 0.1 })"),
-    "ratio: the default 0.10000000000000001 is no float's value")
-  refused(DEFAULTED, defaulted("ratio", "Schema.float(3, { default = 1e300 })"), "is no float's value")
+    "ratio: the default 0.10000000000000001 is not an exact float")
+  refused(DEFAULTED, defaulted("ratio", "Schema.float(3, { default = 1e300 })"), "is not an exact float")
 end
 
 local function test_a_default_at_the_edges_is_written_as_the_same_value()
@@ -253,7 +253,7 @@ end
 
 local function test_a_record_that_is_more_than_its_fields_is_refused_with_a_fix_of_the_record()
   refused("local interface Named\n  name: string\nend\nlocal record R is Named\nend", 'Schema.message_of("R", { name = 1 })',
-    "implements an interface is no message (call_not_completed): declare the message as a record of fields alone")
+    "implements an interface cannot be a message (call_not_completed): declare the message as a record of fields alone")
 end
 
 local function test_an_enum_or_a_record_field_names_its_codec()
@@ -269,7 +269,7 @@ end
 
 local function test_a_record_that_keeps_takes_no_number_for_it_and_no_repeated_enum()
   local keeps = 'local enum Kind "a" end\nlocal record R\n  kinds: {Kind}\n  rest?: Schema.Unknown\nend'
-  refused(keeps, 'Schema.message_of("R", { kinds = Schema.enum(1, K) })', "kinds: a repeated enum cannot keep the place")
+  refused(keeps, 'Schema.message_of("R", { kinds = Schema.enum(1, K) })', "kinds: a repeated enum cannot preserve the position")
   local numbered = "local record R\n  rest?: Schema.Unknown\nend"
   refused(numbered, 'Schema.message_of("R", { rest = 1 })', "rest: a field of Unknown takes no number")
   refused("local record R\n  rest: Schema.Unknown\nend", 'Schema.message_of("R", {})',
@@ -298,7 +298,7 @@ end
 
 local function test_a_field_the_written_code_cannot_name_is_refused()
   refused('local record R\n  ["end"]: integer\nend', 'Schema.message_of("R", { ["end"] = 1 })',
-    "end: a field of this name cannot be named in the code the build writes")
+    "end: this field name cannot be used in generated code")
 end
 
 local function test_a_codec_is_named_and_not_made_in_the_entry()
@@ -356,7 +356,7 @@ local function test_a_use_the_build_does_not_complete_is_refused_where_it_stands
     local found = ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = text }, STANDARD), "main", "main.tl", text)
     local why = Fixture.said(found)
     assert(#found.splices == 0 and why:find("main.tl:" .. tostring(line) .. ":", 1, true) == 1 and
-        why:find("read other than as a call written Schema.", 1, true) ~= nil, why .. " for " .. text)
+        why:find("must be called as Schema.", 1, true) ~= nil, why .. " for " .. text)
   end
   -- on purpose, marked on its line; a direct call is the build's to complete, and a guide is not refused
   local marked = head .. "local f = Schema.message_of -- protobuf: unresolved on purpose\nreturn f\n"

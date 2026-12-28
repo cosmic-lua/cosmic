@@ -48,7 +48,7 @@ local function test_a_test_run_removes_the_cores_no_start_used(tmp: string)
     stderr = "stdout", timeout_ns = Clock.seconds(60) }))
   local text = ran.stdout or ""
   assert(ran.ok, text)
-  assert(text:find("test: removed 1 cached core no start used for thirty days", 1, true) ~= nil, text)
+  assert(text:find("test: removed 1 cached core unused for thirty days", 1, true) ~= nil, text)
   assert(not assert(Fs.status(old)).exists, "a core no start used stayed")
   assert(assert(Fs.status(launcher_cache_fixture.entry_of(cores))).exists, "the run's own core went")
 end

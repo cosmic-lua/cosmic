@@ -114,7 +114,7 @@ local function wget(command: Command): integer
       name = path:match("/([^/]+)$") or "index.html"
       if options.values["P"] ~= nil then name = command:join(options.values["P"]!, name) end
       if command:stat(name) ~= nil then
-        command:stop(name .. ": there is one already; -O NAME gives another name")
+        command:stop(name .. ": file already exists; use -O NAME for another name")
       end
     end
     local status = command.host:start({ "cosmic", "fetch", "-o", name, url }, {})

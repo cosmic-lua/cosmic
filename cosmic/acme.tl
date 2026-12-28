@@ -643,7 +643,7 @@ local function leaf_of(chain: string): (Leaf) | (nil, Failure)
   local at = if first.tag == 0xa0 then 7 else 6 end
   local spki = fields[at]
   if spki == nil or spki.tag ~= 0x30 then
-    return nil, Failure.new("acme: the issued certificate names no public key")
+    return nil, Failure.new("acme: the issued certificate has no public key")
   end
   local names: mut {string} = {}
   for i = at + 1, #fields do
@@ -663,7 +663,7 @@ local function leaf_of(chain: string): (Leaf) | (nil, Failure)
         end
         for _, name in ipairs(general) do
           if name.tag ~= 0x82 then
-            return nil, Failure.new("acme: the issued certificate names more than DNS names")
+            return nil, Failure.new("acme: the issued certificate contains non-DNS names")
           end
           names[#names + 1] = name.content
         end
@@ -697,7 +697,7 @@ local function leaf_matches(chain: string, key: Key.Secret, names: {string}): (t
   end
   local got, asked = table.concat(set_of(leaf.names), " "), table.concat(set_of(names), " ")
   if got ~= asked then
-    return nil, Failure.new(("acme: the issued certificate names %s, not the names asked for, %s"):format(quoted.line(got),
+    return nil, Failure.new(("acme: the issued certificate lists %s, not the requested names %s"):format(quoted.line(got),
       quoted.line(asked)))
   end
   return true
@@ -820,7 +820,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     if body == nil then return nil, trouble end
     local got = body.headers["replay-nonce"]
     if got == nil or got == "" then
-      return nil, Failure.new("acme: newNonce answered no Replay-Nonce")
+      return nil, Failure.new("acme: newNonce returned no Replay-Nonce")
     end
     return got
   end
@@ -934,7 +934,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       if body.status // 100 ~= 2 then return nil, problem(body, "newAccount") end
       local location = body.headers["location"]
       if location == nil or location == "" then
-        return nil, Failure.new("acme: newAccount answered no Location")
+        return nil, Failure.new("acme: newAccount returned no Location")
       end
       if not is_https(location) then return nil, not_https("newAccount", location) end
       account_url = location
@@ -959,7 +959,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       end
       local location = body.headers["location"]
       if location == nil or location == "" then
-        return nil, Failure.new("acme: newOrder answered no Location")
+        return nil, Failure.new("acme: newOrder returned no Location")
       end
       if not is_https(location) then return nil, not_https("newOrder", location) end
       return read_order(location, object)
@@ -1058,7 +1058,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         local prefix = if authorization.wildcard then "*." else "" end
         local named = prefix .. authorization.domain
         if asked[named:lower()] ~= true then
-          return nil, Failure.new(("acme: the server asks to authorize %s, which was not asked for"):format(named))
+          return nil, Failure.new(("acme: the server asks to authorize %s, which was not requested"):format(named))
         end
         if authorization.status ~= "valid" and authorization.status ~= "pending" then
           return nil, Failure.new(("acme: the authorization of %s is %s"):format(authorization.domain,

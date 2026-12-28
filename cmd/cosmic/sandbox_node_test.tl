@@ -148,7 +148,7 @@ local function test_a_connection_not_made_is_said(tmp: string)
   assert(#lines == 100 + 21 + 1, tostring(#lines))
   assert(lines[101] == "the tailnet node made no connection to db?[2J port 5432: no peer", lines[101])
   assert(lines[102] == "the tailnet node made no connection to db port 1: no peer", lines[102])
-  assert(lines[121]!:find("left out here", 1, true) ~= nil, lines[121])
+  assert(lines[121]!:find("are omitted", 1, true) ~= nil, lines[121])
 end
 
 local function test_a_node_that_does_not_join_starts_nothing(tmp: string)

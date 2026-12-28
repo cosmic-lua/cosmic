@@ -462,7 +462,7 @@ local function test_own_tool_is_a_binary_under_the_trees_outputs(tmp: string)
   -- The name /proc/self/exe reads once the running file is removed is refused, not rebuilt over; a file that has that
   -- name is a name like any.
   local removed, why = tree.own_tool(root, layout.tool .. " (deleted)")
-  assert(removed == nil and why:find("this tool's file " .. layout.tool .. " was removed while it runs", 1, true) ~= nil,
+  assert(removed == nil and why:find("this tool's file " .. layout.tool .. " was removed while running", 1, true) ~= nil,
     tostring(removed) .. " " .. why)
   local release, release_why = tree.own_tool(root, tmp .. "/elsewhere/cosmic (deleted)")
   assert(release == false, "a removed tool outside the build directory runs on: " .. tostring(release) .. release_why)
@@ -1046,7 +1046,7 @@ local function test_a_fresh_tool_that_carries_no_stamps_builds_its_database_agai
   local _, said = complaints(function(): string
     return tostring(reboot.recheck({ "x.tl" }, project, own))
   end)
-  assert(not said:find("building it again", 1, true), said)
+  assert(not said:find("rebuilding it", 1, true), said)
   local meta: mut {string:string} = {}
   for key, value in pairs(own.meta) do
     meta[key] = value
@@ -1056,6 +1056,6 @@ local function test_a_fresh_tool_that_carries_no_stamps_builds_its_database_agai
   local _, rebuilt = complaints(function(): string
     return tostring(reboot.recheck({ "x.tl" }, project, other))
   end)
-  assert(rebuilt:find("the tool's database was built by other code than its own; building it again", 1, true),
+  assert(rebuilt:find("the tool's database was built by code other than its own; rebuilding it", 1, true),
     rebuilt)
 end

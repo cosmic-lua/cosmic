@@ -259,7 +259,7 @@ local function test_registration_refuses_conflicts_and_bad_routes()
     end },
     { expect = "no parameter", build = function() Web.router({ Web.mount("/u/:id", {}) }) end },
     { expect = "reserved", build = function() Web.router({ Web.mount("/_web", {}) }) end },
-    { expect = "holds no ':'", build = function()
+    { expect = "cannot contain ':'", build = function()
       Web.router({ Web.mount("/m", {}, { name = "a:b" }) })
     end },
     { expect = "under the mount at /api", build = function()
@@ -268,10 +268,10 @@ local function test_registration_refuses_conflicts_and_bad_routes()
     { expect = "under the mount at /api", build = function()
       Web.router({ Web.mount("/api", {}), Web.get("/api", ok) })
     end },
-    { expect = "routes already stand", build = function()
+    { expect = "routes already exist", build = function()
       Web.router({ Web.get("/api/x", ok), Web.mount("/api", {}) })
     end },
-    { expect = "routes already stand", build = function()
+    { expect = "routes already exist", build = function()
       Web.router({ Web.get("/", ok), Web.mount("/", {}) })
     end },
     { expect = "under the mount at /api", build = function()

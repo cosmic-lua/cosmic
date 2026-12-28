@@ -875,7 +875,7 @@ local function decoded(response: Response, deadline: integer?): Response?, strin
       end
       if coding ~= "" then
         local _, _ = response:close()
-        return nil, ("http: the response's Content-Encoding names more than one coding, %s and %s; without " ..
+        return nil, ("http: the response's Content-Encoding lists more than one coding, %s and %s; without " ..
           "opts.decompress the body comes as sent"):format(coding, one)
       end
       coding = one
@@ -1104,7 +1104,7 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
   local length = sent and sent.length
   if length ~= nil then
     if not streamed then
-      error("http: opts.body_length is for a body that is a Stream.Reader; a string's is its own", CALLER - 1)
+      error("http: opts.body_length is for a Stream.Reader body; a string already has a length", CALLER - 1)
     end
     if math.type(length) ~= "integer" or length < 0 then
       error("http: opts.body_length must be an integer, 0 or more", CALLER - 1)
@@ -1112,13 +1112,13 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
   end
   if streamed then
     if not Poll.in_task() then
-      error("http: a Stream.Reader opts.body is sent from a task of Poll.run", CALLER - 1)
+      error("http: a Stream.Reader opts.body needs a task of Poll.run", CALLER - 1)
     end
     if sent!.method == "HEAD" then
       error("http: a HEAD request sends no body", CALLER - 1)
     end
     if opts.retry ~= nil then
-      error("http: opts.retry would send the body again, which a Stream.Reader opts.body cannot be", CALLER - 1)
+      error("http: opts.retry cannot resend a Stream.Reader opts.body", CALLER - 1)
     end
   end
   local dial = opts.dial
@@ -1199,9 +1199,9 @@ local function sendable(url: string): string?, string
     local user_end = url:find("@", at, true)
     if user_end ~= nil and user_end < rest then
       return nil, ("http: the URL holds %s at byte %d, in its user info; " ..
-        "a user name or password goes in through Url.escape"):format(what, at)
+        "escape the user name or password with Url.escape"):format(what, at)
     end
-    return nil, ("http: the URL holds %s at byte %d, in its host, which holds none"):format(what, at)
+    return nil, ("http: the URL holds %s at byte %d, in its host, where none is allowed"):format(what, at)
   end
   return url:sub(1, rest - 1) .. Fields.escaped(url:sub(rest)), ""
 end
@@ -1665,7 +1665,7 @@ end
 function Http.request(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   stated(opts)
   if method == "" then
-    error("http: Http.request's method is empty; name one, as \"GET\" or \"PUT\"", 2)
+    error("http: Http.request's method is empty; pass one such as \"GET\" or \"PUT\"", 2)
   end
   if opts.body ~= nil and method == "HEAD" then
     error(("http: Http.request sends no body with %s"):format(method), 2)
@@ -1752,7 +1752,7 @@ local function wanted_digests(opts: Http.DownloadOptions): {Given}
   local by: mut {Hash.Algorithm:string} = {}
   for algorithm, hex in pairs(opts.digests or {}) do
     if DIGEST_RANKS[algorithm] == nil then
-      error(("http: opts.digests names %s, which is no Hash.Algorithm"):format(tostring(algorithm)), DIGESTS_CALLER)
+      error(("http: opts.digests names %s, which is not a Hash.Algorithm"):format(tostring(algorithm)), DIGESTS_CALLER)
     end
     if hex == "" then
       error(("http: opts.digests[%q] must be a digest in hex, not empty"):format(algorithm), DIGESTS_CALLER)

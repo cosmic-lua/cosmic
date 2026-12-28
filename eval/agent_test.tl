@@ -708,8 +708,8 @@ INSERT INTO requests VALUES (1, 1, 1, 1, 1, 1, 0.1, 100, 200);
 INSERT INTO outputs (session, tool, input, text) VALUES
   (1, 'run', '{"code":"local a = Json.string_of(x)"}', 'The checker refused the snippet, so it did not run:
 run.tl:2:11: `Json` has no field `string_of` (field_unknown): `Json` has: array, decode
-run.tl:3:5: `Json.decode("1")` answers one of 2 lists of values, and `assert` tells none of them apart from the others: it passes one list (alternatives_as_value): bind its values
-run.tl:4:1: `Json.get(v)` answers one of 2 lists of values, which is no value (alternatives_as_value): bind them
+run.tl:3:5: `Json.decode("1")` returns one of 2 lists of values, and `assert` tells none of them apart from the others: it passes one list (alternatives_as_value): bind its values
+run.tl:4:1: `Json.get(v)` returns one of 2 lists of values, which is not a value (alternatives_as_value): bind them
 run.tl: 3 errors in its bodies on line 2; follow the fix above'),
   (1, 'run', '{"code":"local a = Json.string_of(x)"}', 'The checker refused the snippet, so it did not run:
 run.tl:1:11: cosmic has no module `cosmic.nothere` (require_unknown): `cosmic docs` lists them

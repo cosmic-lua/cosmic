@@ -395,7 +395,7 @@ local function field(text: string): (wire.Field) | (nil, Failure)
   if colon == nil then return nil, Failure.new("a header line holds no ':'") end
   local name = text:sub(1, colon - 1)
   if not Fields.token(name) then
-    return nil, Failure.new("a header's name is no token (space before ':'?)")
+    return nil, Failure.new("a header's name is not a token (space before ':'?)")
   end
   local start = text:find("[^ \t]", colon + 1)
   local value = ""
@@ -508,7 +508,7 @@ end
 --- 9113 8.3.1).
 function wire.origin_target(method: string, target: string): (string, string) | (nil, Failure)
   if target ~= "*" and target:sub(1, 1) ~= "/" then
-    return nil, Failure.new("the path is neither from / nor * for OPTIONS")
+    return nil, Failure.new("the path must start with / or be * for OPTIONS")
   end
   local parts, why = target_parts(method, target)
   if parts == nil then return nil, why end
@@ -595,7 +595,7 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   end
   local host = headers["host"]
   if host ~= nil and host ~= input.host then
-    if not wire.host(host) then return refused(400, "the Host is no host and port") end
+    if not wire.host(host) then return refused(400, "the Host is not a host and port") end
     input.host = host
   end
   local close = version == "HTTP/1.0"
@@ -619,7 +619,7 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   -- (RFC 9112 3.2.2).
   if authority ~= nil then
     if not wire.host(authority) then
-      return refused(400, "the target's host is no host and port")
+      return refused(400, "the target's host is not a host and port")
     end
     headers["host"] = authority
   end
@@ -786,7 +786,7 @@ end
 --- no token, a `target` with a byte outside visible ASCII, or a line
 --- [`Fields.sendable`] refuses.
 function wire.request_head(method: string, target: string, lines: {wire.Line}): (string) | (nil, Failure)
-  if not Fields.token(method) then return nil, Failure.new("the method is no token") end
+  if not Fields.token(method) then return nil, Failure.new("the method is not a token") end
   if not wire.target(target) then
     return nil, Failure.new("the target holds a byte outside visible ASCII, or a '#'")
   end
@@ -1137,7 +1137,7 @@ local function spend(p: StepParser, bytes: integer): boolean
 end
 
 local function over_head(p: StepParser): wire.Event
-  return refuse(p, 413, "a chunked body's extensions and trailers pass " .. String.counted(p.g.head_bytes, "byte"))
+  return refuse(p, 413, "a chunked body's extensions and trailers exceed " .. String.counted(p.g.head_bytes, "byte"))
 end
 
 local function over_body(p: StepParser): wire.Event
@@ -1174,7 +1174,7 @@ local function first_line(p: StepParser, text: string): wire.Event?
     if method == nil or target == nil or name == nil then
       return refuse(p, 400, "the request line is not method, target and protocol")
     end
-    if not Fields.token(method) then return refuse(p, 400, "the method is no token") end
+    if not Fields.token(method) then return refuse(p, 400, "the method is not a token") end
     if not target:find(TARGET) then
       return refuse(p, 400, "the target holds a byte outside visible ASCII, or a '#'")
     end

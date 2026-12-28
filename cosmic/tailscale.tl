@@ -1434,7 +1434,7 @@ local class Client is Types.Source
     local files: mut {WaitingFile} = {}
     for _, file in ipairs(wire) do
       if not file_name_ok(file.Name) then
-        return nil, Failure.new("tailscale: files: the daemon names a file " .. string.format("%q", file.Name))
+        return nil, Failure.new("tailscale: files: invalid file name from daemon: " .. string.format("%q", file.Name))
       end
       files[#files + 1] = { name = file.Name, size = file.Size }
     end
@@ -1462,12 +1462,12 @@ local class Client is Types.Source
     local length = headers["content-length"]
     if headers["transfer-encoding"] ~= nil or length == nil then
       local _, _ = reply:close()
-      return nil, Failure.new("tailscale: files: the daemon names no length for " .. name)
+      return nil, Failure.new("tailscale: files: the daemon sent no length for " .. name)
     end
     local size = Fields.length(length)
     if size == nil then
       local _, _ = reply:close()
-      return nil, Failure.new("tailscale: files: the daemon names a length that is no size for " .. name .. ": " .. length)
+      return nil, Failure.new("tailscale: files: invalid length from daemon for " .. name .. ": " .. length)
     end
     local reader: FileReader = { size = size, reply = reply, skip = nil }
     return reader
@@ -1545,7 +1545,7 @@ local class Client is Types.Source
     if first == false then return failed("tailscale: serve: the daemon ended the stream") end
     local session = first.session
     if session == nil then
-      return failed("tailscale: serve: the daemon names no session: it predates foreground serving")
+      return failed("tailscale: serve: the daemon sent no session: it predates foreground serving")
     end
     for _ = 1, SERVE_TRIES do
       local got = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/serve-config")

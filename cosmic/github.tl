@@ -773,7 +773,7 @@ end
 --- info is refused: its host is not plain to see.
 local function uploads_root(root: string): (string) | (nil, Failure)
   local parts, bad = Url.parse(root)
-  if parts == nil then return refuse("the API's root is no URL: " .. tostring(bad)) end
+  if parts == nil then return refuse("the API's root is not a URL: " .. tostring(bad)) end
   if parts.userinfo ~= nil or parts.query ~= nil or parts.fragment ~= nil then
     return refuse("the API's root holds user info, a query or a fragment")
   end

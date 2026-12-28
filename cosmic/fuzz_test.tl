@@ -463,7 +463,7 @@ local function test_a_report_whose_directory_goes_shows_the_input_it_kept(tmp: s
     return text
   end
   local err = failing(1000, gone)
-  assert(err:find("kept at " .. gone .. "/goes.input, which went when the test ended", 1, true), err)
+  assert(err:find("kept at " .. gone .. "/goes.input, which was removed when the test ended", 1, true), err)
   assert(err:find(string.rep("61", 1000) .. "00", 1, true), err)
   assert(err:find("write the input above to testdata/fuzz/goes/", 1, true), err)
   assert(not err:find("mkdir -p", 1, true), err)
@@ -473,7 +473,7 @@ local function test_a_report_whose_directory_goes_shows_the_input_it_kept(tmp: s
   assert(long:find("COSMIC_TEST_SANDBOX=0", 1, true), long)
   -- A directory beside it stays: the report names its path to copy.
   local beside = failing(10, stays)
-  assert(not beside:find("went when", 1, true), beside)
+  assert(not beside:find("was removed when", 1, true), beside)
   assert(beside:find("mkdir -p testdata/fuzz/goes && cp " .. stays .. "/goes.input", 1, true), beside)
 end
 

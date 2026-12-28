@@ -198,7 +198,7 @@ function Fuzz.slow_summary(scanned: Fuzz.Scanned): string
       " asked:\n\n~~~~\n" .. stopped .. "\n~~~~\n"
   end
   if #scanned.slow == 0 then return out end
-  return out .. "\nTests that ran five minutes or more, each said as it ended:\n\n~~~~\n" ..
+  return out .. "\nTests that ran five minutes or more, as each ended:\n\n~~~~\n" ..
     joined(scanned.slow, slow_lines) .. "~~~~\n"
 end
 
@@ -257,7 +257,7 @@ function Fuzz.execute(r: Fuzz.Run): integer
   end)
   if result.ok then return 0 end
   if result.timed_out then
-    r.summarize("\nEnded at its limit of " .. tostring(limit_ns // Clock.minutes(1)) .. " min. How far it was:\n\n~~~~\n" .. running .. "\n~~~~\n")
+    r.summarize("\nEnded at its limit of " .. tostring(limit_ns // Clock.minutes(1)) .. " min. Progress when stopped:\n\n~~~~\n" .. running .. "\n~~~~\n")
   end
   reading(out, function(next_chunk: Next) r.summarize(Fuzz.failure(next_chunk, seed)) end)
   return if result.timed_out then 124 else Child.shell_status(result) end

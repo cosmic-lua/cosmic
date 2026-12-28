@@ -19,11 +19,11 @@ local function test_whole_defaults_and_refuses()
   value, why = StepEnv.whole({ N = "12" }, "N", 7)
   assert(value == 12 and why == "")
   value, why = StepEnv.whole({ N = "-1" }, "N", 7)
-  assert(value == nil and why == "N is no whole number: -1")
+  assert(value == nil and why == "N is not a whole number: -1")
   value, why = StepEnv.whole({ N = "1.5" }, "N", 7)
-  assert(value == nil and why == "N is no whole number: 1.5")
+  assert(value == nil and why == "N is not a whole number: 1.5")
   value, why = StepEnv.whole({ N = "x" }, "N", 7)
-  assert(value == nil and why == "N is no whole number: x")
+  assert(value == nil and why == "N is not a whole number: x")
 end
 
 --- Each writer appends to the file its own variable names, as given and after what is there.

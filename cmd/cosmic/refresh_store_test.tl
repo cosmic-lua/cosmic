@@ -231,8 +231,8 @@ local function test_a_zoneinfo_directory_replaces_the_zones(tmp: string)
   local out = tmp .. "/refreshed"
   local lines = assert(refresh.binary(path, out, { tzdata }, { ["tzdata"] = dir }))
   assert(support.nth(lines, 1):find("-> 2099b", 1, true), lines[1])
-  assert(support.nth(lines, 1):find("left out README: no TZif file", 1, true), lines[1])
-  assert(support.nth(lines, 1):find("left out Outside: a link out of the directory", 1, true), lines[1])
+  assert(support.nth(lines, 1):find("left out README: not a TZif file", 1, true), lines[1])
+  assert(support.nth(lines, 1):find("left out Outside: links outside the directory", 1, true), lines[1])
   assert(support.nth(lines, 1):find("left out 1 zone the binary carried, which this release lacks: Factory", 1, true),
     lines[1])
   local before = carried(path)
@@ -603,7 +603,7 @@ local function test_an_onecrl_changeset_older_than_the_binarys_is_refused(tmp: s
   local unnumbered = tmp .. "/unnumbered.json"
   assert(Fs.write(unnumbered, revoking_at("", '"x"')))
   local _, unnumbered_why = refresh.binary(path, out, { assert(datasets["onecrl"]) }, { onecrl = unnumbered })
-  assert(unnumbered_why:find("is no number", 1, true) ~= nil, unnumbered_why)
+  assert(unnumbered_why:find("is not a number", 1, true) ~= nil, unnumbered_why)
   local same = tmp .. "/same.json"
   assert(Fs.write(same, revoking_at("", carried_version)))
   assert(refresh.binary(path, tmp .. "/same", { assert(datasets["onecrl"]) }, { onecrl = same }))

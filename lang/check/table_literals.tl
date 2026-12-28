@@ -751,7 +751,7 @@ function TableLiterals.out_of_reach(ctx: Ctx, decl: Decl): string
     return "a class of the module " .. quoted(decl.module) .. ", whose metatable only that module reaches"
   elseif decl.module:find("@", 1, true) ~= nil then
     return "a class declared in a block, whose table is made again each time the block runs, so values of one run " ..
-      "are no values of the next"
+      "are not values of the next"
   elseif ctx.declared[decl] ~= true then
     return "a class declared further down the module, whose table is not made yet where this stands"
   elseif #decl.names > 1 then
@@ -910,7 +910,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     local add = "add " .. listed(missing, "and") .. " to the literal"
     local fix: string
     if is_class then
-      fix = add .. ": a class literal names every field, a field not yet known as its empty value (`fd = -1`)" ..
+      fix = add .. ": a class literal lists every field, a field not yet known as its empty value (`fd = -1`)" ..
         (if optional_field ~= nil then " and a `?` field as `" .. optional_field.name .. " = nil`" else "" end)
     elseif Naming.fixed(ctx, n.decl.module) then
       -- The program cannot make the field one that may be left out: it is told what the field takes.
@@ -1132,7 +1132,7 @@ local function any_key(ctx: Ctx, e: Ast.Exp)
     local parameter = if scope ~= nil and member.tag == "var" then scope[member.index + 1] else nil end
     local bound = if parameter ~= nil then parameter.bound else nil end
     if member.tag == "number" then
-      report(ctx, "float_key", e, subject(ctx, e) .. " is " .. tq(ctx, key) .. ", so it may be NaN, which is no key",
+      report(ctx, "float_key", e, subject(ctx, e) .. " is " .. tq(ctx, key) .. ", so it may be NaN, which is not a key",
         "key by `integer`, and convert a float with `math.tointeger(n)` or `math.floor(n)`")
       return
     elseif member.tag == "var" and (bound == nil or (bound.tag ~= "Key" and bound.tag ~= "named")) then

@@ -46,7 +46,7 @@ local class Reader
 
   function number(self, text: string): integer
     local n = Arithmetic.decimal(text)
-    if n == nil then self.command:stop("`" .. text .. "` is no number", 2) end
+    if n == nil then self.command:stop("`" .. text .. "` is not a number", 2) end
     return n
   end
 
@@ -205,7 +205,7 @@ local class Double
       self.at = at + 2
       if not live then return false end
       local value = self.tests:unary(mark, self.shell:text(after))
-      if value == nil then self.tests.command:stop("`" .. mark .. "` is no test", 2) end
+      if value == nil then self.tests.command:stop("`" .. mark .. "` is not a valid test", 2) end
       return value
     end
     self.at = at + 1
@@ -258,7 +258,7 @@ function Test.double(command: Command, words: {Syntax.Word}, shell: Expands): in
   local value = reader:either(true)
   local left = inner[reader.at]
   if left ~= nil then
-    command:stop("`" .. (mark_of(left) or shell:text(left)) .. "` is not wanted here", 2)
+    command:stop("`" .. (mark_of(left) or shell:text(left)) .. "` is not expected here", 2)
   end
   return if value then 0 else 1 end
 end
@@ -277,7 +277,7 @@ function Test.run(command: Command): integer
   local reader: Reader = { command = command, words = words, at = 1 }
   local value = reader:either()
   local left = words[reader.at]
-  if left ~= nil then command:stop("`" .. left .. "` is not wanted here", 2) end
+  if left ~= nil then command:stop("`" .. left .. "` is not expected here", 2) end
   return if value then 0 else 1 end
 end
 

@@ -55,17 +55,17 @@ local function read(text: string, radix: integer): (integer) | (nil, Failure)
   for at = first, #text do
     local digit = digit_value(text:sub(at, at), radix)
     if digit == nil then
-      return nil, Failure.at(("number: integer of %q has %q at %d, which is no base %d digit"):format(
+      return nil, Failure.at(("number: integer of %q has %q at %d, which is not a base %d digit"):format(
         text, text:sub(at, at), at, radix), 1, at)
     end
     if value < (math.mininteger + digit + radix - 1) // radix then
-      return nil, Failure.at(("number: integer of %q is outside what an integer holds"):format(text), 1)
+      return nil, Failure.at(("number: integer of %q is out of range"):format(text), 1)
     end
     value = value * radix - digit
   end
   if negative then return value end
   if value == math.mininteger then
-    return nil, Failure.at(("number: integer of %q is outside what an integer holds"):format(text), 1)
+    return nil, Failure.at(("number: integer of %q is out of range"):format(text), 1)
   end
   return -value
 end
@@ -75,7 +75,7 @@ end
 local function radix_of(base?: integer): integer
   local radix = base or 10
   if radix < 2 or radix > 36 then
-    error(("number: integer base %d is not 2 to 36"):format(radix), 3)
+    error(("number: integer base %d must be 2 to 36"):format(radix), 3)
   end
   return radix
 end

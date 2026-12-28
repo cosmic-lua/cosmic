@@ -370,7 +370,7 @@ local function test_a_token_from_a_key_the_provider_does_not_publish_is_refused(
   local state = start(client, p)
   p.signer = signer_of("k1")
   local res = callback(client, state)
-  assert(res.status == 401 and res.body:find("does not check", 1, true) ~= nil, res.body)
+  assert(res.status == 401 and res.body:find("the signature is not valid", 1, true) ~= nil, res.body)
 end
 
 --- A provider that rolls its key signs with one the app has not fetched:

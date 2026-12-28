@@ -640,7 +640,7 @@ end
 --- @entry an agent's snippet calls it by name
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   if symbol:sub(1, 1) == "-" then
-    error("host: uses: " .. symbol .. " is no symbol nor file: name one", 2)
+    error("host: uses: " .. symbol .. " is not a symbol or file: name one", 2)
   end
   local ran, places = cosmic_json("uses", symbol, paths)
   if ran.cut then error("host: uses: its answer was cut; name paths to narrow it", 2) end
@@ -759,7 +759,7 @@ function Host.git_push(branch: string): Host.Pushed
   local fields, _ = Json.to_object(got)
   local name, oid = if fields ~= nil then fields["branch"] else nil end, if fields ~= nil then fields["oid"] else nil end
   if not (name is string) or not (oid is string) then
-    error("host: git_push: " .. (if why ~= nil then tostring(why) else "the agent answered no branch" end), 2)
+    error("host: git_push: " .. (if why ~= nil then tostring(why) else "the agent returned no branch" end), 2)
   end
   return { branch = name, oid = oid }
 end
@@ -776,7 +776,7 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
   local fields, _ = Json.to_object(got)
   local number, url = if fields ~= nil then fields["number"] else nil end, if fields ~= nil then fields["url"] else nil end
   if not (number is integer) or not (url is string) then
-    error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent answered no pull request" end), 2)
+    error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent returned no pull request" end), 2)
   end
   return { number = number, url = url }
 end
@@ -878,7 +878,7 @@ end
 function Host.use(name: string, input?: {string: Json.Value}): string
   local none: {string: Json.Value} = {}
   local answer = Host.call("use", { name = name, input = input or none })!
-  if not (answer is string) then error("host: use: the agent's reply is no text", 2) end
+  if not (answer is string) then error("host: use: the agent's reply is not text", 2) end
   return answer
 end
 
@@ -899,7 +899,7 @@ end
 function Host.structured(server: string, tool: string, arguments?: {string: Json.Value}): Json.Value
   local structured = tool_of(server, tool, arguments)!.structured
   if structured == nil then
-    error("mcp: " .. server .. "." .. tool .. ": the tool answered no structuredContent", 2)
+    error("mcp: " .. server .. "." .. tool .. ": the tool returned no structuredContent", 2)
   end
   return structured
 end

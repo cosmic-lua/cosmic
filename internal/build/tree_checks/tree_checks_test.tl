@@ -215,7 +215,7 @@ local function test_anchors_sharing_a_name_are_refused(dir: string)
     ["cosmic/shapes.tl"] = anchor("Shapes", "test"),
   })
   local found = tree_docs.anchors(shared, expected)
-  assert(#found == 1 and found[1]:find("`cosmic docs test` answers both", 1, true) ~= nil,
+  assert(#found == 1 and found[1]:find("`cosmic docs test` returns both", 1, true) ~= nil,
     table.concat(found, "\n"))
   local apart = fixture.database(dir, {
     ["cosmic/verbs.tl"] = anchor("Verbs", "test"),
@@ -224,7 +224,7 @@ local function test_anchors_sharing_a_name_are_refused(dir: string)
   found = tree_docs.anchors(apart, expected)
   assert(#found == 0, table.concat(found, "\n"))
   found = tree_docs.anchors(apart, { "cosmic.verbs Verbs", "cosmic.gone Gone" })
-  assert(#found == 1 and found[1] == "cosmic.gone Gone is no longer taken for a doc anchor",
+  assert(#found == 1 and found[1] == "cosmic.gone Gone is not recognized as a doc anchor",
     table.concat(found, "\n"))
 end
 
@@ -365,7 +365,7 @@ local function test_a_query_no_example_answers_is_refused(dir: string)
   local found = tree_docs.queries(db, { "records_and_their_fields" })
   assert(#found == 0, table.concat(found, "\n"))
   found = tree_docs.queries(db, { "records_and_their_fields", "unions_and_their_members" })
-  assert(#found == 1 and found[1]:find("^`cosmic docs unions_and_their_members` answers nothing") ~=
+  assert(#found == 1 and found[1]:find("^`cosmic docs unions_and_their_members` returns nothing") ~=
       nil, table.concat(found, "\n"))
 end
 
@@ -462,8 +462,8 @@ local function test_a_public_failure_in_words_is_refused(dir: string)
   })
   local found = tree_failures.worded(db)
   assert(#found == 2, table.concat(found, "\n"))
-  assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes answers a failure") ~= nil, found[1])
-  assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes returns a failure") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read returns a failure") ~= nil, found[2])
 end
 
 --- A length of time names its unit, as a field or a parameter.

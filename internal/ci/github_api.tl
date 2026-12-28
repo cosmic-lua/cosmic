@@ -225,7 +225,7 @@ function GithubApi.pages(client: GithubApi.Client, path: string, seconds?: integ
     local label = path
     if number ~= 1 then label = path .. " (page " .. tostring(number) .. ")" end
     local left = deadline - now()
-    if left <= 0 then return nil, "GET " .. label .. ": the listing's time ran out" end
+    if left <= 0 then return nil, "GET " .. label .. ": the listing timed out" end
     local reply, why = client.send({ method = "GET", url = url, headers = {}, timeout_ns = left })
     if reply == nil then return nil, "GET " .. label .. ": " .. why end
     if not succeeded(reply) then return nil, GithubApi.refused("GET", label, reply) end
@@ -275,7 +275,7 @@ function GithubApi.object(client: GithubApi.Client, method: string, path: string
   if not succeeded(reply) then return nil, GithubApi.refused(method, path, reply) end
   local object, trouble = Json.decode_object(reply.body)
   if object == nil then
-    return nil, method .. " " .. path .. ": no JSON object: " .. tostring(trouble)
+    return nil, method .. " " .. path .. ": expected a JSON object: " .. tostring(trouble)
   end
   return reply.body, ""
 end

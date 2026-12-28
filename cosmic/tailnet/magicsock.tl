@@ -1773,7 +1773,9 @@ local class Socket
     if peer.disco == "" then
       return nil, Failure.new("magicsock: ping: the peer has no disco key")
     end
-    if not self.running then return nil, Failure.new("magicsock: ping: the socket does not run") end
+    if not self.running then
+      return nil, Failure.new("magicsock: ping: the socket is not running")
+    end
     local now = self.clock()
     local region = peer.home_derp
     if region == 0 then
@@ -1949,7 +1951,7 @@ local class Socket
     self.next_stun = now
     local on = self.opts.on_rebind
     local said = why or "asked"
-    if bound ~= nil then said = said .. " (" .. bound.message .. "; tried again every 5 s)" end
+    if bound ~= nil then said = said .. " (" .. bound.message .. "; retrying every 5 s)" end
     if on ~= nil then on(said) end
     local on_room = self.opts.on_room
     if on_room ~= nil and queued then on_room() end
@@ -1978,7 +1980,7 @@ local class Socket
       t:cancel()
     end
     if self.running then self:start_readers() end
-    if udp == nil then return Failure.within(why!, "magicsock: no UDP socket binds") end
+    if udp == nil then return Failure.within(why!, "magicsock: cannot bind a UDP socket") end
     return nil
   end
 
@@ -2044,7 +2046,7 @@ local class Socket
   --- closes it). Called in a task of [`Poll.run`]; raises where the
   --- socket runs already.
   function run(self)
-    if self.running then error("magicsock: the socket runs already", 2) end
+    if self.running then error("magicsock: the socket is already running", 2) end
     self.running = true
     local wake = Poll.notifier()
     self.wake = wake
@@ -2132,7 +2134,7 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   local udp: {UdpPair.Udp} = {}
   if not relayed then
     local bound, last = UdpPair.bind(opts.port or 0, opts.host)
-    if bound == nil then return nil, Failure.within(last, "magicsock: no UDP socket binds") end
+    if bound == nil then return nil, Failure.within(last, "magicsock: cannot bind a UDP socket") end
     udp = bound
   end
   local interfaces = opts.interfaces or (if relayed then function(): {Net.Interface} return {} end else Net.interfaces end)

@@ -322,7 +322,7 @@ local function signature_of(text: string): {string: string}?, string
   end
   local x5u, encoded = Json.string_of(signature["x5u"]), Json.string_of(signature["signature"])
   if x5u == nil or encoded == nil then
-    return nil, "metadata.signature names no x5u and signature"
+    return nil, "metadata.signature is missing x5u or signature"
   end
   local raw, _ = Codec.unbase64url((encoded:gsub("=+$", "")))
   if raw == nil or #raw ~= 96 then
@@ -378,7 +378,7 @@ function onecrl.check(text: string, chain_pem: string, opts?: onecrl.CheckOption
     return nil, Failure.new("onecrl: the signer's chain: " .. tostring(chain_why))
   end
   if #chain > 16 then
-    return nil, Failure.new(("onecrl: the signer's chain is longer than 16: the count of its certificates is %d"):format(#chain))
+    return nil, Failure.new(("onecrl: the signer's chain is longer than 16: it has %d certificates"):format(#chain))
   end
   local verified, verify_why = X509.verify(chain, { anchors = { assert(roots[1]) }, at_ns = o.at_ns,
     host = onecrl.signer, code_signing = true })

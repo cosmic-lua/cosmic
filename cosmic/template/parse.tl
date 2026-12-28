@@ -63,7 +63,7 @@ local record Parser
 end
 
 --- What a template given to [`Template.text`] says in place of a header or a `{{define}}`.
-local INLINE_HEADER <const> = "a template given to Template.text takes the value it is given, as dot, and makes text: " ..
+local INLINE_HEADER <const> = "a template for Template.text takes one value as dot and makes text: " ..
   "it has no {{type}}, {{mode}}, {{use}} or {{define}}"
 
 --- Whether `s` is a dotted run of identifiers, `min` names at least.
@@ -226,8 +226,8 @@ local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boo
     if stage.kind == "word" and dotted(stage.value, 1) and not dotted(stage.value, 2) then
       -- One name is a `{{define}}` of this template, which the parse checks once it has read them all.
       if after ~= nil and after.kind ~= "pipe" then
-        return nil, Failure.at("'" .. stage.value .. "' is one name, as only a {{define}} is " ..
-            "called, and a {{define}} takes no arguments: a function that takes them is written module.path.func",
+        return nil, Failure.at("'" .. stage.value .. "' is a single name, so it calls a {{define}}, " ..
+            "and a {{define}} takes no arguments: write a function with arguments as module.path.func",
           stage.line, stage.col, p.name)
       end
     else
@@ -527,7 +527,7 @@ local function definitions(p: Parser): ({types.Define}) | (nil, Failure)
     if not name.value:find("^[%a_][%w_]*$") or types.keywords[name.value] == true or name.value == "render" or
         name.value:sub(1, 2) == "__" then
       return nil, Failure.at("'" .. name.value .. "' is not a name for a {{define}}: write an " ..
-          "identifier other than render, which the module exports for the body, that starts with no __",
+          "identifier that does not start with __, and not render (which the module exports for the body)",
         name.line, name.col, p.name)
     end
     if seen[name.value] == true then

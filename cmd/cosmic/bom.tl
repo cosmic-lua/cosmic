@@ -107,7 +107,7 @@ local function of_file(path: string, command: string, ask: Ask, started: integer
     local read_from, _ = Fs.stat(path)
     local written, _ = Fs.stat(out)
     if read_from ~= nil and written ~= nil and read_from.dev == written.dev and read_from.ino == written.ino then
-      return fail(out .. " is the file it reads, which is never written")
+      return fail(out .. " is the same as the input file; write to a different file")
     end
   end
   local bytes, read_trouble = Flags.read(path)
@@ -127,7 +127,7 @@ local function of_file(path: string, command: string, ask: Ask, started: integer
   local _ <close> = Defer.new(function() local _, _ = db:close() end)
   local binary, hold_trouble = Sqlite.hold(db, build_schema.Build)
   if binary == nil then
-    return fail(path .. ": its database is not of this cosmic's schema, so its bill of materials is not read (" ..
+    return fail(path .. ": its database schema does not match this cosmic binary, so its bill of materials cannot be read (" ..
         tostring(hold_trouble) .. ")")
   end
   local version = ""
@@ -162,7 +162,7 @@ local function run(argv: {string}): integer
   local parsed, parse_trouble = Flags.parse(argv, if named then 3 else 2 end, described.spec or none)
   if parsed == nil then return refuse(tostring(parse_trouble)) end
   for _, word in ipairs(parsed.words) do
-    if word == "" then return refuse("an empty word names no file") end
+    if word == "" then return refuse("an empty argument is not a file name") end
   end
   if #parsed.words > 1 then return refuse("takes one file, not " .. parsed.words[2] .. " too") end
   local file = parsed.words[1]
@@ -180,8 +180,8 @@ local function run(argv: {string}): integer
   end
   local binary, hold_trouble = Sqlite.hold(carried, build_schema.Build)
   if binary == nil then
-    log:complain("bom: the running artifact's database is not of this code's schema, so its rows are not read; " ..
-        "run bin/zig build boot to build the tool again (" .. tostring(hold_trouble) .. ")")
+    log:complain("bom: the running artifact's database schema does not match this code; " ..
+        "run bin/zig build boot to rebuild the tool (" .. tostring(hold_trouble) .. ")")
     return 5
   end
   return report(binary, command, ask, Store.meta("boot_hash") or "", "cosmic", started)

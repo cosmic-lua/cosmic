@@ -82,15 +82,15 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
       return "remove the test: " .. (if line ~= nil then "the test on line " .. tostring(line) else "the code above it" end) ..
         " already shows that " .. quoted(text_of(ctx, subject_node)) .. " is not nil here"
     end
-    return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that admits nil (`" ..
+    return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that allows nil (`" ..
       show(ctx, ctx.store:optional(shown)) .. "`) where it is made"
   end
   local texty, numbery = all_text(left) or all_text(right), below(ctx, left, ctx.store.number) or
     below(ctx, right, ctx.store.number)
   if texty and numbery then
-    return "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`"
+    return "convert one side so both have the same type: `tostring(n) == s`, or `tonumber(s) == n`"
   end
-  return "compare values of one type, or remove the test"
+  return "compare values of the same type, or remove the test"
 end
 
 --- The integer an integer literal or its negation (`-1`) writes, else nil, as for the negation of the least integer.
@@ -217,7 +217,7 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
     return (t.tag == "named") and t.decl.kind == "class" and not t.value
   end
   if class_of(l) or class_of(r) then
-    local fix = "compare two values of one class, which " .. quoted(node.op) .. " gives to its `" ..
+    local fix = "compare two values of the same class, which " .. quoted(node.op) .. " gives to its `" ..
       (if node.op == "<" or node.op == ">" then "__lt" else "__le" end) .. "`: it converts nothing"
     if class_of(l) then
       Operands.bad_operand(ctx, node.right, r, node.op, "a value of " .. tq(ctx, l) .. ", as its left operand is", fix)
@@ -313,7 +313,7 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
           full_text(ctx, node.right) .. " ~= nil" }
     end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is a boolean and " .. subject(ctx, node.right) .. " is " ..
-        tq(ctx, right) .. ": `or` of a boolean and another type answers either",
+        tq(ctx, right) .. ": `or` of a boolean and another type returns either",
       "write the test: `if " .. text_of(ctx, node.left) .. " then ... else ... end`, or make both operands booleans",
       { show(ctx, left), show(ctx, right) }, nil, rewrite)
     ctx.refused_logic[node.id] = true
@@ -399,7 +399,7 @@ function Operators.conjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
     end
     local parent = ctx.ternaries[node.id]
     if parent ~= nil then
-      report(ctx, "and_ternary", parent, subject(ctx, parent) .. " is a ternary: it answers " .. subject(ctx, parent.right) ..
+      report(ctx, "and_ternary", parent, subject(ctx, parent) .. " is a ternary: it returns " .. subject(ctx, parent.right) ..
           " when " .. subject(ctx, node.right) .. " is false or nil",
         "use the `if` expression: `if " .. text_of(ctx, node.left) .. " then " .. text_of(ctx, node.right) .. " else " ..
           text_of(ctx, parent.right) .. " end`, which ends with `end`",
@@ -408,7 +408,7 @@ function Operators.conjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
       return Context.kept(ctx, parent, one_of(ctx, { store:atom("false"), right }))
     end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is a boolean and " .. subject(ctx, node.right) .. " is " ..
-        tq(ctx, right) .. ": `and` answers the left operand when it is false",
+        tq(ctx, right) .. ": `and` returns the left operand when it is false",
       "write the test: `if " .. text_of(ctx, node.left) .. " then ... end`, or make both operands booleans",
       { show(ctx, left), show(ctx, right) })
     ctx.refused_logic[node.id] = true
@@ -587,14 +587,14 @@ function Operators.arm_repeats(ctx: Ctx, cond: Ast.Exp, failed: mut {string: boo
       if failed[full_text(ctx, peel(part))] == true and not told then
         said = true
         report(ctx, "condition_repeated", part, quoted(text_of(ctx, part)) .. " is a condition of this `if` already, and this one " ..
-            "is asked only where that is false", "remove this branch, or write the test you mean in its place")
+            "is checked only when that is false", "remove this branch, or write the test you mean in its place")
       end
     end
     found[#found + 1] = full_text(ctx, peel(test))
   end
   if not reached and not said then
     report(ctx, "condition_repeated", cond, "the branches before this one take every value there is, so " .. subject(ctx, cond) ..
-        " is never asked", "remove this branch, or write the test you mean in its place")
+        " is never checked", "remove this branch, or write the test you mean in its place")
   end
   for _, text in ipairs(found) do
     failed[text] = true
@@ -775,8 +775,8 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     -- The record is the one table the value may be, or the one its tag says.
     ctx.tags[type_node.id] = tag
   elseif untold ~= nil then
-    refuse("an alias of a union is tested for each member, and the record " .. tq(ctx, untold) .. " among them is not",
-      "test each record apart (`v is A or v is B`), which reads its tag")
+    refuse("an alias of a union is tested for each member, and the record " .. tq(ctx, untold) .. " among them cannot be",
+      "test each record separately (`v is A or v is B`), which reads its tag")
   elseif (tested.tag == "named") and tested.decl.kind ~= "enum" and tested.decl.kind ~= "class" then
     local word = KIND_WORDS[tested.decl.kind] or "type"
     local tables = Tests.table_members(ctx, value)
@@ -883,7 +883,7 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       return ctx.store:union(types)
     end
     report(ctx, "arms_differ", node, "the arms of this `if` have no common type: " .. listed(type_names(ctx, types)),
-      "type the result: `local name: " .. show(ctx, types[1]!) .. " = if ... end`, or make the arms one type")
+      "type the result: `local name: " .. show(ctx, types[1]!) .. " = if ... end`, or make the arms the same type")
     return Context.kept(ctx, node, ctx.store:union(types))
   end
   return both

@@ -481,7 +481,7 @@ local function test_a_name_fails_the_run_of_a_tree_that_did_not_all_compile(tmp:
   for _, words in ipairs({ { "test_nowhere" }, { "--bench", "test_selected" } }) do
     code, out, err = streams(root, words)
     assert(code == 4, out .. err)
-    assert(err:find("a test in one of them is not found by its name", 1, true), err)
+    assert(err:find("so tests in them are not found by name", 1, true), err)
   end
   -- The same test named by its file does not rest on the broken one.
   code, out, err = streams(root, { "suite/selected_test.tl:test_selected" })

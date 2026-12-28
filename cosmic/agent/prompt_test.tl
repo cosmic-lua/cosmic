@@ -72,8 +72,8 @@ local function test_an_instructions_file_reaches_no_other_file()
     assert(Fs.symlink(target, dir .. "/" .. name))
   end
   local refused: {string: string} = { [outside .. "/key.md"] = "links out of its directory",
-    ["/dev/zero"] = "links out of its directory", [".env"] = "no .md file", ["sub/key"] = "no .md file",
-    ["dir.md"] = "no regular file" }
+    ["/dev/zero"] = "links out of its directory", [".env"] = "not a .md file", ["sub/key"] = "not a .md file",
+    ["dir.md"] = "not a regular file" }
   assert(Fs.write(dir .. "/sub/key", "SECRET"))
   assert(Fs.mkdirs(dir .. "/dir.md"))
   for target, because in pairs(refused) do

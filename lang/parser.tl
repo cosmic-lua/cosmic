@@ -1396,7 +1396,7 @@ local function parse_primary(): Ast.Exp
     advance()
   elseif k == "keyword" and RESERVED_NAME[t] == true then
     report("reserved_word", first, "`" .. t .. "` is a reserved word and cannot name a variable or a function",
-      "rename what is called `" .. t .. "`, for example `" .. t .. "_" ..
+      "rename `" .. t .. "`, for example `" .. t .. "_" ..
         "`; `" .. t .. "` stays legal as a field name: `t." .. t .. "`, `s:" .. t .. "(x)`")
     advance()
     return { kind = "Name", id = 0, first = first, last = first, text = t }
@@ -1448,9 +1448,9 @@ local function report_computed_require(args: {Ast.Exp}, i: integer, how: string)
   local call = if how == "pcall" then "pcall(require, " .. text .. ")" else "require(" .. text .. ")" end
   local literal = if how == "pcall" then "pcall(require, \"cosmic.fs\")" else "require(\"cosmic.fs\")" end
   report("computed_require", base.first,
-    "`" .. call .. "` names its module by an expression, and the build follows a require by a literal name alone, so " ..
-      "it cannot tell which module this one needs: a change to that module would not run this one's tests again, " ..
-      "a program sealed or built from this one would not carry it, and `cosmic test` refuses the call when it runs",
+    "`" .. call .. "` names its module by an expression, so the build cannot tell which module it needs. " ..
+      "The build only tracks literal `require` names: a change to that module would not rerun this module's tests, " ..
+      "a sealed or built program would not include it, and `cosmic test` refuses the call",
     "write the module's name as a string: `" .. literal .. "`; to choose between modules, require each by its " ..
       "literal name and pick from a table: `local by_name = { csv = require(\"cosmic.csv\"), json = " ..
       "require(\"cosmic.json\") }`, then `by_name[" .. text .. "]`")
@@ -2173,7 +2173,7 @@ function Parse.typedecl(first: integer, scope: Ast.Scope?): Decl
   local at = S.pos
   advance()
   if S.text == "mut" then
-    report("reserved_word", S.pos, "`mut` begins a type (`mut {T}`) and cannot name one", "name the type otherwise")
+    report("reserved_word", S.pos, "`mut` begins a type (`mut {T}`) and cannot name one", "use another name for the type")
   end
   local name = binding("a type")
   name.doc = doc_of(first)
@@ -2313,7 +2313,7 @@ local function parse_schema(first: integer): Ast.Class
     local text = constant_text(given, true)
     -- An expression the parser refused is reported once, as what it is.
     if text == nil and #S.errors == errors then
-      report("schema_not_constant", at, "the DDL of the schema `" .. name.name .. "` is no constant text, which the checker " ..
+      report("schema_not_constant", at, "the DDL of the schema `" .. name.name .. "` is not constant text, which the checker " ..
           "reads where it is written")
     end
     ddl = text or ""
@@ -2938,7 +2938,7 @@ function Parse.statement(): Ast.Stat
   elseif handler ~= nil and not named_as_a_variable() then
     stat = handler()
   elseif S.kind == "identifier" and DECL_WORD[S.text] == true and peek_kind(1) == "identifier" then
-    report("bare_declaration", first, "`" .. S.text .. " " .. peek_text(1) .. "` declares a type that nothing scopes",
+    report("bare_declaration", first, "`" .. S.text .. " " .. peek_text(1) .. "` declares a type with no scope",
       "write `local " .. S.text .. " " .. peek_text(1) .. "`; a module shares a type by returning it for others to `require`")
     stat = Parse.typedecl(first, nil)
   elseif S.kind == "identifier" or S.text == "(" then
@@ -3148,7 +3148,7 @@ local function ended_one_early(tokens: Lexer.Tokens, name: string, errors: {Pars
           -- `t[[[key]]]`: a plain word, where an index or a table's key may stand.
           return {
             filename = name, code = "long_string_ended",
-            msg = "the string that begins here begins at the first `[[` of the `[[[`, and the last `]` is read as code",
+            msg = "the string begins at the first `[[` of the `[[[`, and the last `]` is read as code",
             fix = "for a long string within brackets, put a space after the first `[`: `[ " .. token:sub(2) .. " ]`",
             y = place.y, x = place.x, offset = place.offset, length = 2, other = Lexer.place(tokens, i + 1),
           }

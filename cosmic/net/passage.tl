@@ -243,7 +243,7 @@ local class Listener is Net.Acceptor
         local checked, why = raw.unix_stream(socket:fd())
         if not checked then
           local _, _ = socket:close()
-          return nil, Failure.new("passage: the starter sent no unix stream socket: " .. why)
+          return nil, Failure.new("passage: the starter did not send a unix stream socket: " .. why)
         end
         return self:opened(socket)
       end
@@ -258,7 +258,7 @@ local class Listener is Net.Acceptor
           return nil, Failure.closed("passage: the starter closed the passage")
         end
         return nil, Failure.new("passage: the starter sent what this process could not take: no descriptor was free, or " ..
-            (if taken then "it is no connection" else "it is one this process keeps" end))
+            (if taken then "it is not a connection" else "it is one this process keeps" end))
       end
       if errno ~= raw.EAGAIN then return nil, Failure.new("passage: " .. tostring(errno)) end
       local left: integer? = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
@@ -300,7 +300,7 @@ local class Listener is Net.Acceptor
     if peer_host == nil or peer_number == nil or at_number == nil or at_host == nil or peer_number > 65535 or
         at_number > 65535 then
       local _, _ = reading:close()
-      return nil, Failure.new("passage: a connection opened with no line naming its peer")
+      return nil, Failure.new("passage: connection opening line has no valid peer address")
     end
     -- The bytes after the line are the connection's: none was read past it.
     local conn = Connection.passed(socket, address_of(peer_host, peer_number), address_of(at_host, at_number), self.limit,
@@ -709,7 +709,7 @@ passage.opening = opening
 --- a [`Failure`] where no socket pair can be made.
 function passage.open(): (Gate) | (nil, Failure)
   local pair, why = raw.pair()
-  if pair == nil then return nil, Failure.new("passage: a socket pair: " .. why) end
+  if pair == nil then return nil, Failure.new("passage: cannot create socket pair: " .. why) end
   local mine, theirs = pair[1]!, pair[2]!
   local made: Gate = { child_fd = theirs:fd(), mine = mine, theirs = theirs, closed = false, serving = {}, held = {}, hearing = nil, gone = false }
   return made
@@ -724,7 +724,7 @@ end
 function passage.listen(fd: integer, opts?: Net.ListenOptions): (Listener) | (nil, Failure)
   local adopted, why = raw.adopt_unix(fd)
   if adopted == nil then
-    return nil, Failure.new("passage: descriptor " .. tostring(fd) .. " is no unix stream socket: " .. why)
+    return nil, Failure.new("passage: descriptor " .. tostring(fd) .. " is not a unix stream socket: " .. why)
   end
   -- The listener holds the channel alone, closed on exec, so that its
   -- `close`, or this process's end, ends the starter's serving: a copy

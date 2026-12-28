@@ -300,7 +300,7 @@ local function test_a_daemon_that_names_no_session_fails_the_serve(tmp: string)
   local served, why = ts:serve({ domain = "box.tail1234.ts.net", proxy = "unix:/tmp/app.sock" })
   say(tostring(served) .. " " .. tostring(why))
 ]], { sessionless = true })
-  assert(said == "nil tailscale: serve: the daemon names no session: it predates foreground serving\n", said)
+  assert(said == "nil tailscale: serve: the daemon sent no session: it predates foreground serving\n", said)
   assert(table.concat(d.lines, "; ") == "ended s1", table.concat(d.lines, "; "))
 end
 

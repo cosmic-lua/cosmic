@@ -168,7 +168,7 @@ local function docker(env: {string:string}, words: {string},
   local result, trouble = Child.run(argv, options)
   if result == nil then return 1, label .. ": " .. tostring(trouble), "" end
   if result.ok then return 0, "", result.stdout or "" end
-  if result.timed_out then return 1, label .. ": out of time", "" end
+  if result.timed_out then return 1, label .. ": timed out", "" end
   if result.signal then
     return Child.shell_status(result), label .. ": signal " .. tostring(result.signal), ""
   end
@@ -237,7 +237,7 @@ function Images.build(env: {string:string}, pace?: Images.Pace): Images.Outcome
     while code ~= 0 and code ~= 127 do
       local wait = Images.wait_ns(made, clock.now_ns() - began)
       if wait == nil then break end
-      local _, _ = Seams.calls().fs_put(Descriptor.stderr, "images: " .. trouble .. "; made again in " ..
+      local _, _ = Seams.calls().fs_put(Descriptor.stderr, "images: " .. trouble .. "; trying again in " ..
           tostring(wait // Clock.seconds(1)) .. " s\n")
       clock.sleep(wait)
       made = made + 1

@@ -53,7 +53,7 @@ function Unentered.join(shares: {Unentered.Share}): {string}?, string
   local seen: mut {integer: boolean} = {}
   for _, share in ipairs(shares) do
     if share.count ~= count then
-      return nil, string.format("shares of %d and of %d", count, share.count)
+      return nil, string.format("mismatched share counts: %d and %d", count, share.count)
     end
     if share.index < 1 or share.index > count then
       return nil, string.format("a share %d of %d", share.index, count)

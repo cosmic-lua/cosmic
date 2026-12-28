@@ -64,7 +64,7 @@ local function walk(node: Ast.Node, parent: Ast.Node, state: Walk)
   Ast.children(node, function(child: Ast.Node)
     local c = base_of(child)
     if c.first <= previous_end and state.problem == "" then
-      state.problem = at .. " has a child, " .. child.kind .. " at tokens " .. tostring(c.first) .. " to " .. tostring(c.last) .. ", that begins before its elder sibling ends"
+      state.problem = at .. " has a child, " .. child.kind .. " at tokens " .. tostring(c.first) .. " to " .. tostring(c.last) .. ", that begins before its previous sibling ends"
     end
     walk(child, node, state)
     previous_end = math.max(previous_end, c.last)

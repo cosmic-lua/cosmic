@@ -264,7 +264,7 @@ end
 --- Why `number` is no field's, or "".
 local function number_trouble(number: integer): string
   if math.type(number) == "integer" and number >= 1 and number <= MAX_NUMBER then return "" end
-  return ("protobuf: %s is no field number (1 to %d)"):format(tostring(number), MAX_NUMBER)
+  return ("protobuf: %s is not a field number (1 to %d)"):format(tostring(number), MAX_NUMBER)
 end
 
 --- A writer of a message with no fields yet.
@@ -300,7 +300,7 @@ function Protobuf.encode(fields: {Protobuf.Field}): (Codec.Bytes) | (nil, Failur
     elseif wire == LEN then
       return nil, Failure.new(("protobuf: field %d: a length-delimited field holds bytes, not an integer"):format(number))
     else
-      return nil, Failure.new(("protobuf: field %d: %s is no wire type"):format(number, tostring(wire)))
+      return nil, Failure.new(("protobuf: field %d: %s is not a wire type"):format(number, tostring(wire)))
     end
   end
   local bytes, trouble = writer:encode()

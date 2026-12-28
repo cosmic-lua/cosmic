@@ -110,7 +110,7 @@ local function test_a_rename_across_mounts_says_what_to_do()
   local other = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   local p = assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = other, letters = "rwc" } } }))
   local away = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"" .. other .. "/b.tl\")!\n", { cwd = dir, policy = p, seconds = 60 }))
-  assert(away["ok"] == false and tostring(away["error"]):find("write the file at its new path", 1, true) ~= nil, shown(away))
+  assert(away["ok"] == false and tostring(away["error"]):find("write the file at the new path", 1, true) ~= nil, shown(away))
   local copied = assert(Worker.run(w, "Fs.write(\"" .. other .. "/b.tl\", Fs.read(\"free.tl\")!)!\nFs.remove(\"free.tl\")!\n",
     { cwd = dir, policy = p, seconds = 60 }))
   assert(copied["ok"] == true and Fs.read(other .. "/b.tl") == "x", shown(copied))

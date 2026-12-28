@@ -932,6 +932,30 @@ local class Handle
     return out
   end
 
+  --- Internal: writes to the file `fd` what each row of a query says: the bytes of its second column, at the place in the
+  --- file that its first gives. No string is made of the bytes, so this is several times faster than to read the rows and
+  --- write them. Returns `true`, or nil and why, a Failure of kind "system" where a write failed.
+  function write_rows(self, fd: integer, sql: string, values?: {raw_sqlite.Param}): (true) | (nil, Failure)
+    local statement, trouble = prepared(self.connection, sql, values, false, true)
+    if statement == nil then return nil, trouble end
+    local failure: Failure? = nil
+    while failure == nil do
+      local state = stepped(statement)
+      if state is raw_sqlite.ExecResult then
+        failure = failed(state)
+      elseif state ~= "row" then
+        break
+      else
+        local put, _, errno = statement:pwrite_bytes(1, fd, statement:integer(0))
+        if not put then failure = Failure.system(errno!, nil) end
+      end
+    end
+    if Measured.tell ~= nil then has_run(statement, failure ~= nil) end
+    statement:release()
+    if failure ~= nil then return nil, failure end
+    return true
+  end
+
   --- Every row a query yields as `project` makes it: the list of what
   --- `project` returned for each row in turn, or `nil` and why.
   --- `project` reads the row's columns (`r:text(1)`) and returns one
@@ -971,7 +995,7 @@ local class Handle
       end
       if made == nil then
         statement:release()
-        error("sqlite: map: project answered nil for a row; answer a value", 2)
+        error("sqlite: map: project returned nil for a row; return a value", 2)
       end
       out[#out + 1] = made
     end
@@ -1236,7 +1260,7 @@ local class Handle
     end
     if not ok then
       undo()
-      return nil, why or Failure.new("sqlite: transact: the work failed and said no why")
+      return nil, why or Failure.new("sqlite: transact: the work failed and gave no reason")
     end
     if not open then
       return nil, Failure.new("sqlite: transact: the work ended its transaction with a COMMIT or ROLLBACK of its own")

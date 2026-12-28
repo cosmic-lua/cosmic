@@ -138,7 +138,7 @@ function ReleasePromote.promote(c: ReleasePromote.Context): string
   local tagged = Prerelease.tagged(c.client, c.repository, tag, c.sleep)
   assert(tagged == commit, "release " .. tag .. ": its tag points at " .. tagged .. ", another commit")
   if not release.prerelease then
-    return tag .. " is the newest release and no prerelease: nothing to do"
+    return tag .. " is the newest release and not a prerelease: nothing to do"
   end
   if c.dry_run then
     return tag .. " is the newest prerelease: a run without DRY_RUN would promote it"

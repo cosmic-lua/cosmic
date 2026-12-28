@@ -32,7 +32,7 @@ local function test_a_bare_name_not_found_points_at_proc_find(tmp: string)
   local _, found = Child.run({ "cosmic-on-path" }, { timeout_ns = Child.FOREVER, cwd = tmp .. "/work" })
   assert(Env.set("PATH", kept))
   assert(assert(found).message:find("with no PATH search; Proc.find(\"cosmic-on-path\") " ..
-      "answers where a shell would find it: " .. tmp .. "/bin/cosmic-on-path", 1, true) ~= nil, found)
+      "returns where a shell would find it: " .. tmp .. "/bin/cosmic-on-path", 1, true) ~= nil, found)
   local _, pathed = Child.run({ tmp .. "/cosmic-no-such-program" }, { timeout_ns = Child.FOREVER })
   assert(assert(pathed).message:find("Proc.find(", 1, true) == nil, pathed)
   -- The spawn's errno is the cause a caller tests, not the words.

@@ -66,7 +66,7 @@ local function complaint(verb: string, why: string): string
   return "cosmic: " .. verb .. ": " .. why .. "\n"
 end
 
-local ASKED <const> = "ask hidden Paste the API key of openai, which is not shown, then Enter:\n"
+local ASKED <const> = "ask hidden Paste the API key for openai, which is not shown, then Enter:\n"
 
 local function test_a_key_is_asked_for_and_kept()
   local kept: mut {string: string} = {}
@@ -74,7 +74,7 @@ local function test_a_key_is_asked_for_and_kept()
   assert(table.concat(did, "|") == 'hush {"on":true}|' .. ASKED and said == complaint("agent", "stopped"), table.concat(did, "|"))
   local right = { anthropic = "sk-ant-0123456789", openai = "sk-0123456789abcd", openrouter = "sk-or-v1-0123456789", gemini = "AIza0123456789ab" }
   for id, key in pairs(right) do
-    assert(run(kept, { "agent", "key", id }, key) == "Kept in this browser. It goes to " .. id .. " alone. The agent's sandboxed tools cannot read it.\n", id)
+    assert(run(kept, { "agent", "key", id }, key) == "Kept in this browser. It is sent only to " .. id .. ". The agent's sandboxed tools cannot read it.\n", id)
     assert(kept["secret." .. id] == key)
   end
   assert(run(kept, { "agent", "key" }) == "anthropic: kept in this browser\nopenai: kept in this browser\ngemini: kept in this browser\nopenrouter: kept in this browser\ngithub: none\n")
@@ -86,7 +86,7 @@ local function test_a_key_is_asked_for_and_kept()
   end
   assert(kept["secret.openai"] == right["openai"], "one that is no key leaves what was kept")
   assert(run(kept, { "agent", "key", "openai", "--clear" }) == "Forgotten.\n" and kept["secret.openai"] == "")
-  assert(run(kept, { "agent", "key", "--clear" }):find("want one of anthropic, openai, gemini, openrouter, github; the key itself is asked for", 1, true) ~= nil)
+  assert(run(kept, { "agent", "key", "--clear" }):find("expected one of anthropic, openai, gemini, openrouter, github; cosmic prompts for the key", 1, true) ~= nil)
   assert(run(kept, { "agent", "key", "openai", "sk-0123456789" }):find("key takes one word; usage: cosmic agent key", 1, true) ~= nil)
   assert(run(kept, { "agent", "key", "github", "--app", "Iv1" }):find("--app is not for the desktop", 1, true) ~= nil)
 end
@@ -123,7 +123,7 @@ end
 local function test_openrouter_takes_a_code_of_its_page()
   local kept: mut {string: string} = {}
   local _, did = run(kept, { "agent", "key", "openrouter" })
-  assert(did[3] == 'link {"url":"https://openrouter.ai/auth?x"}' and did[4] == "ask hidden \n\nWhat you paste is not shown. Then Enter:\n", table.concat(did, "|"))
+  assert(did[3] == 'link {"url":"https://openrouter.ai/auth?x"}' and did[4] == "ask hidden \n\nWhat you paste is hidden. Then press Enter:\n", table.concat(did, "|"))
   assert(run(kept, { "agent", "key", "openrouter" }, "no-code") == complaint("agent", "key: status 400; nothing is kept") and kept["secret.openrouter"] == nil)
   assert(run(kept, { "agent", "key", "openrouter" }, "a-code"):find("^Kept in this browser") ~= nil and kept["secret.openrouter"] == "sk-or-v1-9876543210")
 end

@@ -63,7 +63,7 @@ function Jobs.at(name: string, job: string, sha: string): string
         job, sha, leg.name, name, leg.runner, leg.target, leg.image)
     end
   end
-  error("no Linux leg " .. name)
+  error("unknown Linux leg: " .. name)
 end
 
 --- The platform job's matrix on a run of `kind`: a pull request's (`pr`), whose
@@ -79,7 +79,7 @@ function Jobs.platform(kind: string): string
     end
     if kind == "full" then jobs[#jobs + 1] = part_of(MACOS, "all", "") end
   else
-    assert(kind == "pr" or kind == "train" or kind == "push", "no kind of run " .. kind)
+    assert(kind == "pr" or kind == "train" or kind == "push", "unknown run kind: " .. kind)
     local shares: {string} = if kind == "push" then { "" } else { "1/2", "2/2" } end
     for _, shard in ipairs(shares) do
       jobs[#jobs + 1] = part_of(X86_64, "suite", shard)

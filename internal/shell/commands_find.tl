@@ -54,7 +54,7 @@ local class Reader
   function number(self, name: string, text: string): function(integer): boolean
     local sign, digits = text:match("^([-+]?)(%d+)$")
     local n = math.tointeger(tonumber(digits or ""))
-    if n == nil then self.command:stop(name .. ": `" .. text .. "` is no number") end
+    if n == nil then self.command:stop(name .. ": `" .. text .. "` is not a number") end
     if sign == "+" then return function(value: integer): boolean return value > n end end
     if sign == "-" then return function(value: integer): boolean return value < n end end
     return function(value: integer): boolean return value == n end
@@ -279,7 +279,9 @@ local class Reader
       local digits, unit = text:match("^([-+]?%d+)([bcwkMG]?)$")
       local units: {string: integer} = { [""] = 512, b = 512, c = 1, w = 2, k = 1024, M = 1048576, G = 1073741824 }
       local by = units[unit or "?"]
-      if digits == nil or by == nil then command:stop("-size: `" .. text .. "` is no size") end
+      if digits == nil or by == nil then
+        command:stop("-size: `" .. text .. "` is not a valid size")
+      end
       local holds = self:number(word, digits)
       return function(visit: Visit): boolean return holds((visit.at.size + by - 1) // by) end
     end
@@ -318,7 +320,7 @@ local class Reader
       local text = self:next_word(word)
       local how, digits = text:match("^([-/+]?)([0-7]+)$")
       local bits = math.tointeger(tonumber(digits or "", 8))
-      if bits == nil then command:stop("-perm takes a mode in octal, as 644, -100 or /111") end
+      if bits == nil then command:stop("-perm takes an octal mode, such as 644, -100 or /111") end
       return function(visit: Visit): boolean
         local mode = visit.at.mode & 0xfff
         if how == "-" then return (mode & bits) == bits end
@@ -428,7 +430,7 @@ local function find(command: Command): integer
   if #words > 0 then
     test = reader:either()
     if reader.at <= #words then
-      command:stop("`" .. Array.at(words, reader.at) .. "` is not wanted here")
+      command:stop("`" .. Array.at(words, reader.at) .. "` is not expected here")
     end
   end
   local function visit(path: string, name: string, start: string, depth: integer, above: {sys.Stat})
