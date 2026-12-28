@@ -829,6 +829,15 @@ local record Net
     --- their tasks killed, as is a load of `tls` still under way. Stopping a server that is stopping does
     --- nothing.
     stop: function(Server)
+    --- Closes every listener and connection at once, and goes on without one, as a machine does whose network is gone:
+    --- a client is refused until [`resume`]. A test sees so what its program does without the server. The server's
+    --- run goes on, and so do the tasks of its connections, whose reads and writes fail. It returns once nothing
+    --- accepts any more, and does nothing to a server that is suspended or stopping. It raises for a server with
+    --- [`Net.ServeSpec.listening`], which cannot listen there again.
+    suspend: function(Server)
+    --- Listens again where the server listened before [`suspend`], at the same ports. Nil and a [`Failure`] where one
+    --- cannot be listened at, as when another program has taken the port: the server stays suspended.
+    resume: function(Server): (true) | (nil, Failure)
   end
 end
 
@@ -2070,10 +2079,10 @@ end
 --- A listener a server accepts at, and the task accepting there while
 --- there is one: none at the server's limit, or once it stops.
 local record Accepting
-  listener: Net.Acceptor
+  mut listener: Net.Acceptor
   --- The socket's descriptor; -1 for one of [`Net.ServeSpec.listening`],
   --- which is accepted at with its own `accept`.
-  fd: integer
+  mut fd: integer
   --- Whether it serves in the clear: one of [`Net.ServeSpec.clear`].
   clear: boolean
   mut task?: Poll.Task
@@ -2095,6 +2104,8 @@ local class Serving
   most: integer
   mut open: integer
   mut stopping: boolean
+  --- Set from [`Server.suspend`] to [`Server.resume`]: every listener is closed.
+  mut suspended: boolean
   accepts: mut {Accepting}
   --- Each connection open, by the task serving it.
   conns: mut {Poll.Task: Net.Conn}
@@ -2206,7 +2217,7 @@ end
 --- The limit is checked before each accept with no wait between, so a
 --- connection past it is never taken, only left in the backlog.
 local function accepting(s: Serving, a: Accepting)
-  while not s.stopping and s.open < s.most do
+  while not s.stopping and not s.suspended and s.open < s.most do
     local socket, why, errno = raw.accept(a.fd)
     if socket ~= nil then
       a.failing = 0
@@ -2267,11 +2278,11 @@ end
 --- Accepts at `a`, one of [`Net.ServeSpec.listening`] or a page's listener, with its own
 --- `accept`, while the server is under its limit and not stopping.
 local function accepting_from(s: Serving, a: Accepting)
-  while not s.stopping and s.open < s.most do
+  while not s.stopping and not s.suspended and s.open < s.most do
     local conn, why = a.listener:accept()
     if conn ~= nil then
       a.failing = 0
-      if s.stopping then
+      if s.stopping or s.suspended then
         local _, _ = conn:close()
         return
       end
@@ -2297,7 +2308,7 @@ local function accepting_from(s: Serving, a: Accepting)
         Accepts.serve(s, conn)
       end
     else
-      if s.stopping or why.kind == "cancelled" then return end
+      if s.stopping or s.suspended or why.kind == "cancelled" then return end
       if why.kind == "closed" then
         report(s, "accepting at " .. named(a.listener.address) .. ": " .. why.message)
         a.shut = why.message
@@ -2334,11 +2345,11 @@ local function accept_loop(s: Serving, a: Accepting)
   while true do
     if own then accepting_from(s, a) else accepting(s, a) end
     local on_full = s.spec.on_full
-    if s.stopping or a.shut ~= nil or a.fd < 0 or on_full == nil then break end
+    if s.stopping or s.suspended or a.shut ~= nil or a.fd < 0 or on_full == nil then break end
     -- Full: once a connection comes, the protocol may close one idle.
     -- One that closes meanwhile leaves room, and accepting goes on.
     local _, _ = Poll.readable(a.fd)
-    if s.stopping then break end
+    if s.stopping or s.suspended then break end
     if s.open >= s.most then
       local ok, trouble = xpcall(on_full, traced)
       if not ok then report(s, trouble) end
@@ -2349,12 +2360,60 @@ local function accept_loop(s: Serving, a: Accepting)
 end
 
 function Accepts.resume(s: Serving)
-  if s.stopping or s.open >= s.most then return end
+  if s.stopping or s.suspended or s.open >= s.most then return end
   for _, a in ipairs(s.accepts) do
     if a.task == nil and a.shut == nil and (a.clear or not s.loading) then
       a.task = Poll.spawn(function() accept_loop(s, a) end)
     end
   end
+end
+
+--- Does what [`Server.suspend`] says.
+local function suspend(s: Serving)
+  if s.stopping or s.suspended then return end
+  if #(s.spec.listening or {}) > 0 then
+    error("net: a server that accepts at `listening` cannot be suspended: it could not listen there again", 3)
+  end
+  s.suspended = true
+  local tasks: mut {Poll.Task} = {}
+  for _, a in ipairs(s.accepts) do
+    local closed, why = a.listener:close()
+    if not closed then report(s, why.message) end
+    local task = a.task
+    if task ~= nil then
+      task:cancel()
+      tasks[#tasks + 1] = task
+    end
+  end
+  for _, conn in pairs(s.conns) do
+    local _, _ = conn:close()
+  end
+  for _, task in ipairs(tasks) do
+    local _, _ = task:join()
+  end
+end
+
+--- Does what [`Server.resume`] says.
+local function resume(s: Serving): (true) | (nil, Failure)
+  if s.stopping or not s.suspended then return true end
+  local opened: mut {Opened} = {}
+  for i, a in ipairs(s.accepts) do
+    local one, why = listening(a.listener.address, s.spec.listen or {}, 1)
+    if one == nil then
+      for _, other in ipairs(opened) do
+        local _, _ = other.listener:close()
+      end
+      return nil, why
+    end
+    opened[i] = one
+  end
+  for i, one in ipairs(opened) do
+    local a = s.accepts[i]!
+    a.listener, a.fd, a.failing = one.listener, one.fd, 0
+  end
+  s.suspended = false
+  Accepts.resume(s)
+  return true
 end
 
 --- Kills `task` where it waits; what a `<close>` handler of it raises is
@@ -2440,7 +2499,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local limits = spec.limits
   local s <close>: Serving = {
     spec = spec, most = (limits and limits.connections) or math.maxinteger,
-    open = 0, stopping = false, accepts = {}, conns = {}, hurried = false,
+    open = 0, stopping = false, suspended = false, accepts = {}, conns = {}, hurried = false,
     signalled = false, loading = false, shut = nil, waiter = nil, guard = nil, watcher = nil, stopper = nil,
     grace = nil, renewer = nil, unloaded = nil, loaded = Poll.notifier(),
   }
@@ -2465,6 +2524,8 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local server: Net.Server = {
     addresses = addresses,
     stop = function(_self: Net.Server) stop(s) end,
+    suspend = function(_self: Net.Server) suspend(s) end,
+    resume = function(_self: Net.Server): (true) | (nil, Failure) return resume(s) end,
   }
   -- Nothing notifies it: `stop` cancels the wait. It has no end, so that a server nobody asks sets no timer.
   local never = Poll.notifier()

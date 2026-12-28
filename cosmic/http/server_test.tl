@@ -160,7 +160,7 @@ local function troubles_of(handle: function(Server.Request): Server.Reply,
     on_stop = chosen.on_stop,
     body_limit = chosen.body_limit, refuse = chosen.refuse,
     on_start = chosen.on_start,
-  }, client))
+  }, function(address: Net.Address) client(address) end))
 end
 
 --- Serves as [`troubles_of`] does, and fails the test where anything went to on_error: a raise after a correct reply
@@ -2381,4 +2381,32 @@ local function bench_a_reply_compressed_as_zstd(b: Bench.B)
       assert(reply(p).headers["content-encoding"] == "zstd")
     end
   end))
+end
+
+--- A server that is suspended refuses its clients and closes those it had, and one that resumes serves at the same port.
+local function test_a_server_is_suspended_and_resumes()
+  local served = 0
+  local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    served = served + 1
+    return { status = 200, body = "hi" }
+  end }, function(address: Net.Address, server: Net.Server)
+    local url = "http://127.0.0.1:" .. tostring(address.port) .. "/"
+    local kept <close> = assert(Net.connect(address))
+    for round = 1, 3 do
+      assert(assert(Http.get(url, { timeout_ns = Clock.seconds(5) })).body == "hi")
+      assert(served == round)
+      server:suspend()
+      server:suspend()
+      local refused, why = Net.connect(address)
+      assert(refused == nil and why.errno == sys.ECONNREFUSED, tostring(why))
+      assert(server:resume())
+      assert(server:resume())
+    end
+    assert(kept:read() == false, "a connection from before is closed")
+    server:suspend()
+    local _taken <close> = assert(Net.listen(address))
+    local again, busy = server:resume()
+    assert(again == nil and tostring(busy):find("Address in use", 1, true) ~= nil, tostring(busy))
+  end))
+  assert(#said == 0, said[1])
 end
