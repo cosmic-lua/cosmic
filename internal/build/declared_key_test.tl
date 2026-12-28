@@ -15,7 +15,7 @@ local key_parts = require("internal.build.key_parts")
 local fixture = require("internal.build.core_image_fixture")
 local test_inputs = require("internal.build.test_inputs")
 local Test = require("cosmic.test")
-local type positions = require("internal.build.positions")
+local type staged = require("internal.build.module")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
 local Untyped = require("internal.build.untyped_fixture")
@@ -179,7 +179,7 @@ end
 --- internal.build.standalone is: an edit to the standalone runner moves both keys.
 local function test_a_chunk_module_is_keyed_with_what_dash_e_loads(tmp: string)
   tree(tmp)
-  local by_path: mut {string:positions.Module} = {}
+  local by_path: mut {string:staged.Plan} = {}
   for _, list in ipairs({ test_inputs.lua_loads, test_inputs.standalone_loads }) do
     for _, name in ipairs(list) do
       local file = name:gsub("%.", "/") .. ".tl"
@@ -198,7 +198,7 @@ local function test_a_chunk_module_is_keyed_with_what_dash_e_loads(tmp: string)
     local declared: PolicyRules.Declared = { reads = {}, host = {}, env = {},
       network = {}, tool = false, lua = true, nests = false, noexec = false,
       store = false, system = false, caches = {}, requires = {} }
-    local m: positions.Module = { path = "suite.t_test", file = "suite/t_test.tl",
+    local m: staged.Plan = { path = "suite.t_test", file = "suite/t_test.tl",
       kind = "test", source = "", source_hash = "",
       requires = if standalone then { "suite.lib", "internal.build.standalone" } else { "suite.lib" } end,
       tests = { "test_t" }, inputs = declared }
@@ -227,15 +227,15 @@ local function test_a_type_only_module_is_no_part_of_the_key(tmp: string)
     assert(Fs.write(tmp .. "/suite/" .. name .. ".tl", "return {} -- " .. name .. "\n"))
   end
   local function key_with(type_only: {string:{string:boolean}}): string
-    local lib: positions.Module = { path = "suite.lib", file = "suite/lib.tl", kind = "module",
+    local lib: staged.Plan = { path = "suite.lib", file = "suite/lib.tl", kind = "module",
       source = "", source_hash = "", requires = { "suite.typed", "suite.valued" }, tests = {}, inputs = nil }
-    local by_path: mut {string:positions.Module} = { ["suite.lib"] = lib }
+    local by_path: mut {string:staged.Plan} = { ["suite.lib"] = lib }
     for _, name in ipairs({ "typed", "valued", "named" }) do
       local path = "suite." .. name
       by_path[path] = { path = path, file = "suite/" .. name .. ".tl", kind = "module",
         source = "", source_hash = "", requires = {}, tests = {}, inputs = nil }
     end
-    local m: positions.Module = { path = "suite.t_test", file = "suite/t_test.tl",
+    local m: staged.Plan = { path = "suite.t_test", file = "suite/t_test.tl",
       kind = "test", source = "", source_hash = "", requires = { "suite.lib", "suite.named" },
       tests = { "test_t" }, inputs = nil }
     by_path[m.path] = m

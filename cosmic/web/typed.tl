@@ -1,7 +1,6 @@
---- Typed routes: a route whose path parameters, query and body are named by
---- [`cosmic.shape`] specs, so its handler is given checked records and
---- input that fails them is refused before it runs. The route is erased to
---- the plain [`Web.Route`]: its handler closes over the binding.
+--- Typed routes define their path parameters, query and body with [`cosmic.shape`] specs. The handler receives
+--- checked records, and input that fails a spec is refused before the handler runs. Each route is erased to a plain
+--- [`Web.Route`] whose handler closes over the binding.
 
 local Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
@@ -24,8 +23,7 @@ local NO_BODY <const>: Types.Body<Types.None> = { kind = "none", typed = NONE }
 Typed.NONE = NONE
 Typed.no_body = NO_BODY
 
---- What a handler is given for a slot the route does not read: the empty
---- [`Web.None`] its spec builds from no fields.
+--- Returns the empty [`Web.None`] that `spec` builds from no fields, for a slot the route does not read.
 local function absent<T is Some>(spec: Shape.Typed<T>): T
   local empty: {string: string} = {}
   return (must(spec:into(empty)))
@@ -45,10 +43,8 @@ function Typed.form_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
 end
 
 --- See [`Web.multipart_body`].
--- TODO: bind a file part into the record, as `Input.upload` in input.md
--- section 4 has it, once cosmic.shape can carry a marker kind a
--- `record_of` field may name; until then a handler reads the files from
--- `Input.multipart(req)`.
+-- TODO: bind a file part into the record, as `Input.upload` in input.md section 4 has it, once cosmic.shape can carry
+-- a marker kind a `record_of` field may name. Until then, a handler reads the files from `Input.multipart(req)`.
 function Typed.multipart_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "multipart", typed = t }
 end
@@ -58,7 +54,7 @@ function Typed.input<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, quer
   return { path = path, query = query, body = body }
 end
 
---- The names of the parameters in `pattern`, in order.
+--- Returns the parameter names in `pattern`, in order.
 local function param_names(pattern: string): {string}
   local names: mut {string} = {}
   for segment in pattern:gmatch("[^/]+") do
@@ -92,7 +88,7 @@ local function check_path(pattern: string, spec: Shape.Node?)
   end
 end
 
---- The errors of `inv` as the `errors` member of a problem body.
+--- Returns the errors of `inv` as the `errors` member of a problem body.
 local function problem_errors(inv: Types.Invalid): Json.Value
   local list: mut {Json.Value} = {}
   for _, e in ipairs(inv.errors) do
@@ -103,9 +99,8 @@ local function problem_errors(inv: Types.Invalid): Json.Value
   return Json.array(list)
 end
 
---- The default response for `inv`: a problem body for a client that prefers
---- JSON (a route with a JSON body offers it first, so a client that asks
---- for nothing in particular is given JSON), else the app's error page.
+--- Returns the default response for `inv`: a problem body if the client prefers JSON, or the app's error page
+--- otherwise. A route with a JSON body offers JSON first, so a client with no preference receives JSON.
 local function answer(req: Types.Request, inv: Types.Invalid, json_first: boolean): Types.Response
   local offers: {string} = if json_first then { "application/json", "text/html" } else { "text/html", "application/json" } end
   if req:accepts(offers) == "application/json" then

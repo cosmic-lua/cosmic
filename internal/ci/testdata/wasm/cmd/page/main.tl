@@ -3,6 +3,8 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
@@ -16,6 +18,7 @@ local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
 local Volume = require("cosmic.volume")
+local Watch = require("cosmic.watch")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 
@@ -34,6 +37,14 @@ local function in_child(word: string): integer
   elseif word == "get" then
     local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
     print("child got " .. reply.body)
+  elseif word:sub(1, 1) == "/" then
+    assert(Fs.write(word, "by a child"))
+  elseif word == "becomes safe" then
+    local argv, env, _, _ = Proc.relaunch_command({ "safe" })
+    if argv == nil then error(tostring(env)) end
+    error(tostring(Proc.exec(argv, { env = env! })))
+  elseif word == "safe" then
+    print("child read " .. assert(Fs.read("/safe/word")))
   elseif word == "long" then
     for _ = 1, 6 do
       print(string.rep("y", 49999))
@@ -112,6 +123,12 @@ local function family(): integer
   print("unlinked " .. tostring(gone == true) .. ", a terminal " .. tostring(sys.isatty(null)))
   assert(sys.close(null))
   print("mode " .. string.format("%o", assert(sys.stat("/tmp/held")).mode) .. " through " .. assert(sys.readlink("/tmp/link")))
+  -- A child has the volumes of its parent, and is given the key of one that is encrypted. So is a program that it becomes.
+  local safe <close> = assert(Volume.open("/tmp/safe.db", { key = string.rep("k", 32) }))
+  assert(safe:mount("/safe"))
+  assert(Fs.write("/safe/word", "of its parent"))
+  local _ = child("safe", { timeout_ns = Clock.seconds(20) })
+  local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
   return 0
 end
 
@@ -402,6 +419,132 @@ local function offered(): integer
   return 0
 end
 
+--- What a watch tells of files, in the page's own directory and in a volume: of the changes of this program and of a child, and of
+--- one that no program of this host makes.
+local function watches(): integer
+  local volume <close> = assert(Volume.open("/tmp/watched.db"))
+  assert(volume:mount("/tmp/volume"))
+  Poll.run(function()
+    for _, at in ipairs({ "/tmp/watched", "/tmp/volume" }) do
+      assert(Fs.mkdirs(at .. "/dir"))
+      assert(Fs.write(at .. "/file", "one"))
+      local watch <close> = assert(Watch.open({ at .. "/file", at .. "/dir", at .. "/none" }))
+      local function told(after: string)
+        local names: mut {string} = {}
+        local changed = watch:wait(Clock.seconds(20))
+        while changed ~= nil do
+          for _, name in ipairs(changed) do
+            if not table.concat(names, " "):find(name, 1, true) then
+              names[#names + 1] = name:sub(#at + 2)
+            end
+          end
+          changed = watch:wait(Clock.ms(50))
+        end
+        table.sort(names)
+        print(after .. ": " .. table.concat(names, " "))
+      end
+      assert(Fs.append(at .. "/file", "two"))
+      told("an append")
+      assert(Fs.write(at .. "/file", "three"))
+      told("another file in its place")
+      local _ = child(at .. "/file", { timeout_ns = Clock.seconds(20) })
+      told("a child's")
+      local _ = child(at .. "/dir/new", { timeout_ns = Clock.seconds(20) })
+      told("a child's in the directory")
+      assert(Fs.append(at .. "/dir/new", "more"))
+      told("an append there")
+      assert(Fs.write(at .. "/none", "some"))
+      told("a new file")
+      assert(sys.chmod(at .. "/file", 0x180))
+      told("a mode")
+      assert(Fs.rename(at .. "/dir", at .. "/moved"))
+      told("a move")
+      assert(Fs.write(at .. "/beside", "x"))
+      local _, quiet = watch:wait(Clock.ms(50))
+      print("beside them " .. tostring(quiet))
+    end
+    local watch <close> = assert(Watch.open({ "/shared/shared.db" }))
+    print("the page writes")
+    print("told of " .. assert(watch:wait(Clock.seconds(20)))[1]!)
+  end)
+  return 0
+end
+
+--- What a child does with the files that its parent serves.
+local function uses_directory(): integer
+  print("has " .. table.concat(assert(Fs.list("/windows")), " ") .. ", " .. assert(Fs.read("/windows/body")))
+  assert(Fs.write("/windows/body", "by a child"))
+  assert(Fs.append("/windows/body", ", twice"))
+  local _, why = Fs.write("/windows/ctl", "bad")
+  print(tostring(why))
+  local file <close> = assert(Fs.open_read("/windows/event"))
+  local said = Stream.lines(Stream.from_fd(file.fd))
+  print("follows")
+  print("told " .. tostring(said:next()!))
+  return 0
+end
+
+--- Serves a directory to a child, and to one that a signal ends as it follows a stream.
+local function serves_directory(): integer
+  Poll.run(function()
+    local body, readers = "first", 0
+    local asked = Poll.notifier()
+    local _ <close> = assert(Directory.serve("/windows", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "body", "ctl", "event" } end }
+      elseif path == "body" then
+        return {
+          read = function(): string return body end,
+          write = function(data: string): true
+            body = data
+            return true
+          end,
+          append = function(data: string): true
+            body = body .. data
+            return true
+          end,
+        }
+      elseif path == "ctl" then
+        return { write = function(_: string): nil, Failure
+          return nil, Failure.new("no such command")
+        end }
+      elseif path == "event" then
+        return {
+          follow = function(reader: Stream.Writer)
+            readers = readers + 1
+            if asked:wait() ~= nil then local _, _ = reader:write("an event\n") end
+            readers = readers - 1
+          end,
+        }
+      end
+      return nil
+    end))
+    local argv, env, fds, cwd = Proc.relaunch_command({ "directory" })
+    if argv == nil then error(tostring(env)) end
+    local options: Child.Options = { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }
+    for _, ends in ipairs({ "event", "signal" }) do
+      local started <close> = assert(Child.start(argv, options))
+      local said = Stream.lines(assert(started.stdout_stream))
+      while true do
+        local line = said:next()!
+        print(tostring(line))
+        if line == "follows" then break end
+      end
+      while readers == 0 do assert(Clock.sleep(Clock.ms(1))) end
+      if ends == "event" then
+        asked:notify_all()
+        print(tostring(said:next()!))
+      else
+        assert(started:stop(sys.SIGINT))
+      end
+      print(ends .. " " .. tostring(Child.shell_status(assert(started:wait()))))
+      while readers > 0 do assert(Clock.sleep(Clock.ms(1))) end
+    end
+    print("holds " .. body .. ", and itself reads " .. assert(Fs.read("/windows/body")))
+  end)
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "files" then return files() end
@@ -413,6 +556,9 @@ local function main(words: {string}): integer
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
   if word == "pipes" then return pipes() end
+  if word == "watches" then return watches() end
+  if word == "directories" then return serves_directory() end
+  if word == "directory" then return uses_directory() end
   if word == "turns" then return two_writers() end
   if word == "turn" then
     local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))
@@ -507,6 +653,14 @@ local function main(words: {string}): integer
   assert(Fs.append("/home/notes/visits", "x"))
   assert(sys.chdir("/home/notes"))
   print("in a volume " .. assert(Fs.read("visits")) .. " in " .. assert(sys.getcwd()))
+  -- An encrypted one, which only its key opens.
+  local key = string.rep("k", 32)
+  local safe <close> = assert(Volume.open("/data/safe.db", { key = key }))
+  assert(safe:mount("/safe"))
+  assert(Fs.append("/safe/visits", "y"))
+  print("encrypted " .. assert(Fs.read("/safe/visits")))
+  local _, locked = Volume.open("/data/safe.db")
+  print(locked!.message)
   return 7
 end
 

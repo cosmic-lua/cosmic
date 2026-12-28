@@ -1,16 +1,16 @@
---- What the tests of the readers that need the checker's types ([`internal.build.syntax_receivers`], [`internal.build.syntax_contracts`]) read
+--- What the tests of the readers that need the checker's types ([`internal.build.syntax_receivers`], [`lang.syntax_contracts`]) read
 --- a program with: the program read by the checker, with a small prelude of functions that fail and a stand-in
 --- [`cosmic.log`]. The checker reads it against the real standard library's declarations. A test that uses this module
 --- grants [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] for reading.
-local ErrorRender = require("internal.build.error_render")
-local AnalysisSchema = require("internal.build.analysis_schema")
-local Rules = require("internal.build.contract_rules")
+local ErrorRender = require("lang.error_render")
+local AnalysisSchema = require("lang.analysis_schema")
+local Rules = require("lang.contract_rules")
 local Fs = require("cosmic.fs")
 local GenSyscalls = require("internal.build.gen_syscalls")
 local Programs = require("lang.check_programs")
 local Receivers = require("internal.build.syntax_receivers")
-local Report = require("internal.build.syntax_report")
-local SyntaxContracts = require("internal.build.syntax_contracts")
+local Report = require("lang.syntax_report")
+local SyntaxContracts = require("lang.syntax_contracts")
 local SyntaxCodes = require("lang.syntax_codes")
 local Types = require("lang.types")
 

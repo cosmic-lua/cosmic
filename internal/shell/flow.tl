@@ -199,8 +199,11 @@ local class Open
   output?: Output
   --- The descriptor of the system it stands for, for a program that is given it as it is.
   fd?: integer
-  release?: function()
+  --- Closes it, and says why what was written there may not all be kept.
+  release?: function(): Failure?
   mut users: integer
+  --- What `release` said.
+  mut lost?: Failure
 
   function hold(self): Open
     self.users = self.users + 1
@@ -210,7 +213,7 @@ local class Open
   function drop(self)
     self.users = self.users - 1
     if self.users > 0 or self.release == nil then return end
-    self.release()
+    self.lost = self.release()
     -- What was read ahead of it is of no use to anyone.
     if self.input ~= nil then self.input.held, self.input.at = "", 1 end
     -- What a command that failed had still to write is not written by the next one, when its descriptor may be another's.
@@ -293,21 +296,21 @@ function Flow.output(put: function(string): (true) | (nil, Failure)): Flow.Outpu
   return { put = put, held = {}, size = 0 }
 end
 
-function Flow.reader(input: Flow.Input, fd?: integer, release?: function()): Flow.Open
-  return { input = input, output = nil, fd = fd, release = release, users = 1 }
+function Flow.reader(input: Flow.Input, fd?: integer, release?: function(): Failure?): Flow.Open
+  return { input = input, output = nil, fd = fd, release = release, users = 1, lost = nil }
 end
 
-function Flow.writer(output: Flow.Output, fd?: integer, release?: function()): Flow.Open
-  return { input = nil, output = output, fd = fd, release = release, users = 1 }
+function Flow.writer(output: Flow.Output, fd?: integer, release?: function(): Failure?): Flow.Open
+  return { input = nil, output = output, fd = fd, release = release, users = 1, lost = nil }
 end
 
 --- One read and written both ways.
-function Flow.both(input: Flow.Input, output: Flow.Output, fd?: integer, release?: function()): Flow.Open
-  return { input = input, output = output, fd = fd, release = release, users = 1 }
+function Flow.both(input: Flow.Input, output: Flow.Output, fd?: integer, release?: function(): Failure?): Flow.Open
+  return { input = input, output = output, fd = fd, release = release, users = 1, lost = nil }
 end
 
 --- An open file for reading, closed when it is let go.
-function Flow.read_file(read: function(integer): (string | false) | (nil, Failure), fd?: integer, release?: function()): Flow.Open
+function Flow.read_file(read: function(integer): (string | false) | (nil, Failure), fd?: integer, release?: function(): Failure?): Flow.Open
   return Flow.reader(Flow.input(function(): (string | false) | (nil, Failure) return read(ROOM) end), fd, release)
 end
 
@@ -348,13 +351,15 @@ function Flow.pipe(): Flow.Pipe
     come:notify_all()
     return true
   end
-  local from = Flow.reader(Flow.input(fill), nil, function()
+  local from = Flow.reader(Flow.input(fill), nil, function(): Failure?
     unread = true
     gone:notify_all()
+    return nil
   end)
-  local to = Flow.writer(Flow.output(put), nil, function()
+  local to = Flow.writer(Flow.output(put), nil, function(): Failure?
     unwritten = true
     come:notify_all()
+    return nil
   end)
   return { from = from, to = to }
 end

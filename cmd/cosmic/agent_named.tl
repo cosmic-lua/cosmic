@@ -1,21 +1,20 @@
---- The pictures a line typed at `cosmic agent chat` names, by the file names a terminal puts there when a file is
---- dropped on it: as they are, in quotes, or with a backslash before what a shell would read otherwise.
+--- Finds picture paths in a line typed at `cosmic agent chat`. Handles the forms a terminal inserts when you drop a
+--- file on it: plain, quoted, or backslash-escaped for a shell.
 
 --- See the module's comment.
 local record Named end
 
 local ENDS <const>: {string: boolean} = { png = true, jpg = true, jpeg = true, gif = true, webp = true }
 
---- `word` where it ends as a picture's name does, else nil.
+--- Returns `word` if it has a picture file extension, or nil otherwise.
 local function picture(word: string): string?
   local ending = word:match("[^/]%.(%w+)$")
   if ending ~= nil and ENDS[ending:lower()] == true then return word end
   return nil
 end
 
---- The names of pictures in `line`, each once, in the order they come: words, and what stands between two quotes, that
---- end in .png, .jpg, .jpeg, .gif or .webp. A sentence's marks around a name are not of it. Whether a file has the name
---- is for the caller to see.
+--- Returns the picture names in `line`, each once, in order: plain words and quoted strings ending in .png, .jpg,
+--- .jpeg, .gif or .webp. Surrounding punctuation is stripped. The caller checks whether each file exists.
 function Named.pictures(line: string): {string}
   local found: mut {string} = {}
   local seen: mut {string: boolean} = {}

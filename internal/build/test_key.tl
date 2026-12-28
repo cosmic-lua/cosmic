@@ -36,11 +36,11 @@ local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local importer = require("internal.build.importer")
 local type Module = importer.Module
 local GrammarMode = require("internal.build.grammar_mode")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local schema = require("internal.build.schema")
 local closure_store = require("internal.build.closure_store")
@@ -496,7 +496,8 @@ end
 --- ([`internal.build.test_inputs`]'s `closure`): an importer that requires a
 --- module only to name its types runs without loading it, so an edit to
 --- it that leaves the importer's bytecode as it was moves no key, and a
---- test importing the importer is not run again for it.
+--- test importing the importer is not run again for it. The closure of a test
+--- that checks Teal ([`cosmic.load`], [`cosmic.teal`]) follows them.
 function test_key.type_only_imports(db: Sqlite.Handle): {string:{string:boolean}}?, string
   local code, code_trouble = module_code(db)
   if code == nil then return nil, code_trouble end
@@ -1074,10 +1075,24 @@ end
 -- standing the verdict of a test that read it. In cosmic's own tree they move with every edit, so the fix is to hold
 -- the parts each worker tells it read ([`declared_key.program_parts`]). It waits on nothing.
 
+--- Whether the tests of `m` check Teal by a module of the library ([`LibraryByName.CHECKING`]) that the tree lacks, as a
+--- project's does: the checker then reads any module of the library, and the declarations beside them.
+local function checks_teal(rec: Recording, m: Module): boolean
+  local roots = rec.required_elsewhere or {}
+  for _, name in ipairs(rec.closures[m.path] or {}) do
+    for _, required in ipairs(roots[name] or {}) do
+      for _, checking in ipairs(LibraryByName.CHECKING) do
+        if required == checking then return true end
+      end
+    end
+  end
+  return false
+end
+
 --- The digest of what the program's own database carries that the tree lacks -- the standard library, in a project's
 --- tree -- by the rows [`test_key.extras_rows`] returns: its modules, which a worker loads from the program or from its
 --- sealed database ([`base_fill`]), and, unless the worker is `sealed`, its declarations, which a sealed database holds
---- none of but the closure's. Every key holds it ([`declared_of`]). Worked out once a run needs it, from the program's
+--- none of but the closure's, where its tests check no Teal ([`checks_teal`]). Every key holds it ([`declared_of`]). Worked out once a run needs it, from the program's
 --- own database, which sealing nothing reads, or from the rows the build that wrote it kept
 --- ([`internal.build.stamps`]). Nil and why where they cannot be read.
 local function library_digest(rec: Recording, sealed: boolean): string?, string
@@ -1172,7 +1187,7 @@ local function declared_of(rec: Recording, m: Module, id: string,
   local effective = assert(rec.effective[m.path])
   local runs_tool = tool_use(rec, m) == "allowed"
   local sealed = seals(rec, m)
-  local library, library_trouble = library_digest(rec, sealed)
+  local library, library_trouble = library_digest(rec, sealed and not checks_teal(rec, m))
   if library == nil then
     rec.unkeyed[m.path] = library_trouble
     return nil
@@ -1944,14 +1959,16 @@ end
 ---
 --- Nil where it holds every one the tree lacks. A module that declares `lua` or `nests`, or whose worker is not
 --- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
---- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name. Cosmic's own
+--- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name, and one that
+--- checks Teal ([`checks_teal`]) reads those that the checked text requires. Cosmic's own
 --- tree lacks none. And where the program's `imports` cannot be read, what the library requires is not known.
 ---
 --- A test that has [`cosmic.fake.build`] seal a module it does not require, which that function's contract refuses,
 --- may find it, or part of its closure, missing.
 local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
   local roots, effective = rec.required_elsewhere, rec.effective[m.path]
-  if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true then
+  if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true or
+      checks_teal(rec, m) then
     return nil
   end
   local requires = sealing.library_requires
@@ -2315,10 +2332,11 @@ end
 --- rows the core on a database reads ([`test_key.sealed_meta`]), and the
 --- stamps of the program it holds the code of ([`test_key.sealed_stamps`]),
 --- bound to its rows ([`internal.build.stamp`]'s `of`). `library`, where given, names the modules of the program it
---- holds of those the tree lacks ([`library_of`]). Written aside and moved
+--- holds of those the tree lacks ([`library_of`]), and with `declarations` it holds the program's declarations too. Written aside and moved
 --- into place, so one at `out` is whole.
 local function write_sealed(sealing: Sealing, store: string, whole: string, out: string,
-                            with_compiler: boolean, with_image: boolean, library?: {string}): boolean, string
+                            with_compiler: boolean, with_image: boolean, library?: {string},
+                            declarations?: boolean): boolean, string
   local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
   if meta == nil then return false, meta_trouble end
   local kind = base_kind(sealing.program, library ~= nil)
@@ -2362,6 +2380,10 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       local left_out = #carried == 0
       local closed, closed_trouble = run_fill(db, closure_fill, left_out)
       if not closed then return nil, closed_trouble end
+      if declarations == true then
+        local ok, why = db:exec("INSERT OR IGNORE INTO main.decls SELECT path, source FROM program.decls ORDER BY path")
+        if not ok then return nil, Failure.new(tostring(why)) end
+      end
       local data, data_trouble = run_fill(db, data_fill)
       if not data then return nil, data_trouble end
       if left_out then
@@ -2475,7 +2497,8 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   local path = sealing.directory .. "/" .. name .. ".db"
   local with_image = reads_image(rec, m)
   local library = library_of(rec, sealing, m)
-  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image, library)
+  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image, library,
+    checks_teal(rec, m))
   if not written then return nil, "its sealed database: " .. trouble end
   local wrote, stat_trouble = sys.stat(path)
   if wrote == nil then

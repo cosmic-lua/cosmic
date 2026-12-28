@@ -2,7 +2,7 @@
 --- may load. Such a run compiles apart from the build, so the first over cosmic's tree compiled two thousand modules
 --- again to run the tests of one, which load a few dozen.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local type importer = require("internal.build.importer")
 local type Sqlite = require("cosmic.sqlite")
 local test_inputs = require("internal.build.test_inputs")

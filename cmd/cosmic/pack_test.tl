@@ -390,6 +390,32 @@ local function test_a_page_gets_what_it_runs_the_program_from(tmp: string)
   assert(ran.code == 0 and Fs.read(tmp .. "/again/launcher.bin") == split.head, ran.stderr)
   assert((parts_of(tmp .. "/again")):find("<wide><wide>", 1, true) ~= nil, "a module of --first is not in a start")
   assert(assert(Fs.read(tmp .. "/again/worker_http.mjs")):find("export class Incoming", 1, true) ~= nil)
+  assert(assert(Fs.read(tmp .. "/again/passkey.mjs")):find("export async function askPasskey", 1, true) ~= nil)
+  assert(assert(Fs.read(tmp .. "/again/keys.mjs")):find("export class Keys", 1, true) ~= nil)
+  -- An app has the site's own files beside those of cosmic, and lists what a server gives.
+  assert(Fs.mkdirs(tmp .. "/app/css"))
+  assert(Fs.write(tmp .. "/app/css/a b.css", "p {}"))
+  assert(Fs.write(tmp .. "/app/worker.js", "// the site's own"))
+  assert(Fs.write(tmp .. "/app/_headers", "of the web host"))
+  assert(Fs.write(tmp .. "/a<b", portable))
+  for _ = 1, 2 do
+    local made = invoke.run({ "pack", tmp .. "/a<b", "--page", tmp .. "/app", "--app" }, { cwd = tmp })
+    assert(made.code == 0, made.stderr)
+    local listed = assert(Json.decode_object(assert(Fs.read(tmp .. "/app/files.json"))))
+    for _, name in ipairs({ "app.webmanifest", "core.wasm", "css/a b.css", "host.mjs", "icon.svg", "index.html", "program/0.wasm", "program/index.json",
+        "worker.js" }) do
+      assert(listed[name] == Hash.hex_sha256(assert(Fs.read(tmp .. "/app/" .. name))), name)
+    end
+    for _, name in ipairs({ "files.json", "offline.js", "launcher.bin", "_headers" }) do
+      assert(listed[name] == nil, name)
+    end
+  end
+  assert(Fs.read(tmp .. "/app/worker.js") == "// the site's own")
+  assert(assert(Fs.read(tmp .. "/app/offline.js")):find("addEventListener('fetch'", 1, true) ~= nil)
+  assert(assert(Fs.read(tmp .. "/app/index.html")):find("<title>a&lt;b</title>", 1, true) ~= nil)
+  assert(assert(Json.decode_object(assert(Fs.read(tmp .. "/app/app.webmanifest"))))["name"] == "a<b")
+  local pageless = invoke.run({ "pack", tmp .. "/p", "--app" }, { cwd = tmp })
+  assert(pageless.code == 2 and pageless.stderr:find("goes with --page", 1, true) ~= nil, pageless.stderr)
   local unknown = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/again", "--first", "none" }, { cwd = tmp })
   assert(unknown.code == 5 and unknown.stderr:find("no module none", 1, true) ~= nil, unknown.stderr)
   local alone = invoke.run({ "pack", tmp .. "/p", "--first", "wide" }, { cwd = tmp })

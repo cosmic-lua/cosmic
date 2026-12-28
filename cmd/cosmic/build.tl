@@ -1,5 +1,5 @@
---- The `build` verb: its command line, parsed once, and the run that answers it. The library it calls is
---- [`internal.build.embed`], which boot, the store and the tests share.
+--- The `build` verb: parses its command line once and runs the build. It calls [`internal.build.embed`], which boot,
+--- the store and the tests share.
 
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
@@ -14,7 +14,7 @@ local type importer = require("internal.build.importer")
 local logger = require("internal.build.logger")
 local log = logger.log
 local narrow = require("internal.build.narrow")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local tree = require("internal.build.tree")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -25,7 +25,7 @@ local record verb
   run: function(read: verb_spec.Read, at?: string, carried?: string): integer
   --- What a build is of.
   record Asked
-    --- The line that asked, which is run again where the tool needs a boot with every core.
+    --- The command line, re-run if the tool needs a boot with every core.
     argv: {string}
     --- The tree's root, as an absolute path.
     root: string
@@ -42,18 +42,18 @@ local record verb
   record Made
     --- The programs written, by name; nil where it failed whole.
     names?: {string}
-    --- 0, or the exit code of what went wrong, which it has said on standard error.
+    --- 0, or the failure exit code already reported on standard error.
     code: integer
     --- How many programs it held back.
     unbuilt: integer
   end
-  --- Builds the programs of a tree that is not cosmic's own, and names on standard error what did not go.
+  --- Builds the programs of a tree other than cosmic's own, and reports failures on standard error.
   make: function(asked: verb.Asked): verb.Made
 end
 
---- The directory `-o` names, as an absolute path under `root` when it is relative; or nil and why it will not do: a
---- path that is a file, or one below a file, so that it could never be made. It is not made here: the build makes it
---- when it first writes an executable to it, so that a build that writes none leaves no empty directory.
+--- Returns the directory `-o` names as an absolute path, resolved under `root` if relative. Returns nil and a reason
+--- if the path is a file or lies below a file and cannot be created. The build creates the directory only when it
+--- writes the first executable, so a build that writes none leaves no empty directory.
 local function out_directory(root: string, given: string): string?, string
   local path = if given:sub(1, 1) == "/" then given else root .. "/" .. given end
   path = path:gsub("/+$", "")
@@ -80,10 +80,10 @@ local function out_directory(root: string, given: string): string?, string
   return path, ""
 end
 
---- `cosmic build [-o dir]` in cosmic's own tree, whose one program is the tool itself: prints the tool's path
---- once the tool is as new as the tree, a stale one having rebuilt itself and run the line again
---- ([`reboot.stale_exit`]). A boot chose which cores the tool carries, so `--host`, `--roots` and paths, which
---- choose among a project's programs and how each is made, are refused.
+--- Runs `cosmic build [-o dir]` in cosmic's own tree, where the only program is the tool itself. A stale tool
+--- rebuilds itself and re-runs the command ([`reboot.stale_exit`]). Once up to date, it prints the tool's path. It
+--- refuses `--host`, `--roots` and paths because a boot chose which cores the tool carries, and those options choose
+--- among a project's programs and how each is made.
 local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: string?, started: integer): integer
   if parsed.set["--host"] == true or parsed.values["--arch"] ~= nil or parsed.values["--roots"] ~= nil or
       parsed.set["--stamp"] == true or #parsed.words > 0 then
@@ -113,8 +113,8 @@ function verb.make(asked: verb.Asked): verb.Made
   local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
   local names, trouble = embed.tree(asked.root, asked.host, narrow.paths(asked.root, asked.under), asked.roots,
     asked.carried, outcome, asked.out, report, asked.arch, asked.stamp)
-  -- The refusals are named whatever else happens; a failure to read, stage or write is 5 and outranks them
-  -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
+  -- Refusals are always reported. A failure to read, stage or write exits 5 and outranks them.
+  -- [`exit_status.uncompiled`] is only for a run that failed because a file did not compile.
   local refused = report.refusal ~= ""
   if names == nil and report.host_only == true then
     -- Nothing is held here: the build has let go of the tree's lock and its database, and what it compiled is kept
@@ -146,16 +146,15 @@ function verb.make(asked: verb.Asked): verb.Made
   return { names = names, code = if refused then exit_status.uncompiled else 0 end, unbuilt = #report.unbuilt }
 end
 
---- `cosmic build [--host] [--roots minimal|mozilla] [-o dir] [--stamp] [path...]`: the tree in the working directory,
---- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
---- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
---- wrote on stdout, a path per line, for a caller to run; its summary on
---- stderr names them again, or says why nothing was written. A file the checker refuses, a test
---- among them, does not keep the programs that do not need it from being written: they are, the
---- refusals and the programs not made are named, the earlier executable of each such program is removed
---- (it would run old code), and the exit status is [`exit_status.uncompiled`]. In cosmic's own tree it prints
---- the tool ([`run_own`]). `asked` is the line, as Flags.dispatch read it. `at` is the tree's root, the working
---- directory by default. `carried` is the `built_from` the tool carries, as [`tree.standing`] takes it.
+--- Runs `cosmic build [--host] [--roots minimal|mozilla] [-o dir] [--stamp] [path...]` on the tree in the working
+--- directory. Writes executables to the build directory's `bin/` (and to `dir` if given). When paths are given,
+--- builds only programs whose `main.tl` is under one of them. Prints each written executable on stdout, one path per
+--- line, for a caller to run. The summary on stderr lists them again, or explains why nothing was written. A file the
+--- checker refuses, including a test, does not block programs that do not depend on it. Those programs are still
+--- written, the refusals and unbuilt programs are listed, any earlier executable for an unbuilt program is removed
+--- (it would run old code), and the exit status is [`exit_status.uncompiled`]. In cosmic's own tree, prints the tool
+--- ([`run_own`]). `asked` is the command line from Flags.dispatch, `at` is the tree's root (defaulting to the working
+--- directory), and `carried` is the tool's `built_from` for [`tree.standing`].
 local function run(asked: verb_spec.Read, at?: string, carried?: string): integer
   local started = Clock.monotonic_ns()
   local parsed, argv = asked.line, asked.argv

@@ -38,9 +38,9 @@ local CodeWalk = require("internal.build.code_walk")
 local type PolicyRules = require("internal.build.policy_rules")
 local type TestPolicy = require("internal.cosmic.test_policy")
 local type inputs = require("internal.build.inputs")
-local type positions = require("internal.build.positions")
+local type staged = require("internal.build.module")
 
-local type Module = positions.Module
+local type Module = staged.Plan
 
 local record test_inputs
   --- Which store of its closure a worker is given ([`internal.build.closure_store`]): its module's own, without the
@@ -149,7 +149,7 @@ end
 --- `ask_errors`), which a child that could not load it would leave out, silently.
 test_inputs.lua_loads = {
   "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "internal.build.exit_status", "internal.build.help_source", "internal.build.paths",
-  "internal.build.logger", "cosmic.terminal_text", "internal.build.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
+  "internal.build.logger", "cosmic.terminal_text", "lang.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
   "cosmic.errors", "cosmic.errno", "internal.cosmic.source_run", "cosmic.removed",
 }
 
@@ -169,6 +169,24 @@ test_inputs.standalone_loads = {
 --- Where [`cosmic.fuzz`] keeps the corpus of every property.
 local corpora <const> = "testdata/fuzz/"
 
+--- Whether `m`, or a module it loads, requires one of the library's modules that check Teal ([`CodeWalk.markers`]).
+local function checks_teal(m: Module, by_path: {string:Module}, loads_none?: {string:{string:boolean}}): boolean
+  local seen: mut {string:boolean} = { [m.path] = true }
+  local stack: mut {Module} = { m }
+  while #stack > 0 do
+    local here = assert(table.remove(stack))
+    local erased = (if loads_none ~= nil then loads_none[here.path] else nil end) or {}
+    for _, name in ipairs(here.requires) do
+      if erased[name] == true or seen[name] == true then continue end
+      if CodeWalk.markers[name] == "all" and name:sub(1, 7) == "cosmic." then return true end
+      seen[name] = true
+      local other = by_path[name]
+      if other ~= nil then stack[#stack + 1] = other end
+    end
+  end
+  return false
+end
+
 --- Every module `m` requires, directly or not, and itself, that `by_path`
 --- holds -- a module the binary carries rather than the tree is no file
 --- of it -- as the files they are read from, sorted; and the declaration
@@ -176,7 +194,7 @@ local corpora <const> = "testdata/fuzz/"
 --- declaration files by import path, covers. Whether [`cosmic.fuzz`]
 --- is among them rides along, and so do the modules' names, sorted.
 ---
---- `type_only` names the edges not followed (importer path, then required
+--- `loads_none` names the edges not followed (importer path, then required
 --- name): the `local type` requires of a module, which Teal erases, so
 --- that nothing of what the required module is loads when the importer
 --- runs ([`internal.build.test_key`]'s `type_only_imports`). What the imported type
@@ -201,17 +219,21 @@ local corpora <const> = "testdata/fuzz/"
 --- module's whole closure comes with it, which the key over-approximates.
 ---
 --- The declarations of the globals and of the standard library -- `lang.prelude` and `lang.stdlib` -- are no module
---- of it, though [`internal.build.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
+--- of it, though [`lang.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
 --- them in the address of the closure store that carries them beside it ([`internal.build.closure_store`]'s `declared_beside`).
+---
+--- Where a module of it checks Teal ([`checks_teal`]), it holds what each module requires for its types alone too, since
+--- the checker reads the types that a type is made of.
 local function closure(m: Module, by_path: {string:Module},
                        declarations: {string:string},
-                       type_only?: {string:{string:boolean}},
+                       loads_none?: {string:{string:boolean}},
                        own_file_only?: boolean,
                        declared_modules?: {string:{string}}): {string}, boolean, {string}
   local seen: mut {string:boolean} = {}
   local files: mut {string} = {}
   local names: mut {string} = {}
   local fuzzes = false
+  local type_only = if checks_teal(m, by_path, loads_none) then nil else loads_none end
   local stack: mut {Module} = { m }
   -- `cosmic -e` checks and compiles its chunk, so a module that declares `lua` holds the checker as one that requires
   -- internal.build.standalone does.
@@ -320,6 +342,12 @@ function test_inputs.store_kind(m: Module, by_path: {string:Module},
   -- store with its text.
   for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only, declared_modules)) do
     if CodeWalk.markers[name] == "all" then return "text" end
+    -- The closure of a project's test holds no module of the library, but names those that its own require.
+    local module = by_path[name]
+    if module == nil then continue end
+    for _, required in ipairs(module.requires) do
+      if CodeWalk.markers[required] == "all" then return "text" end
+    end
   end
   -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
   return if is_pure(declares, sandboxed) then "pure" else "bare" end

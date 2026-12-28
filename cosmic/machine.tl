@@ -19,9 +19,22 @@
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
 ---
+--- A client can also give the machine a key of a person, which the programs use and are not told ([`Machine.Key`]):
+---
+---     {"id": "", "key": {"host": "api.example.com", "value": "sk-..."}}
+---
 --- Bytes are base64-encoded, because a program may write any byte. Programs run in the machine's directory and with
 --- its environment. The machine ends when its request stream ends. All running programs end with the machine, except
 --- processes left in the background by a shell on this computer.
+---
+--- The streams may cross a network: `cosmic tailscale machine` serves one to a tailnet, a machine for each connection.
+--- [`Machine.call`] is a client that runs one program, at the other end of a [`cosmic.net.Conn`] say:
+---
+---     local conn <close> = assert(node:dial("hub", Machine.PORT))
+---     local status = assert(Machine.call(conn, conn, {
+---       start = { words = { "sh", "-c", "uname" } },
+---       output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.to_fd(1):write(bytes) end,
+---     }))
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
@@ -30,10 +43,12 @@ local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local type MachineKeys = require("internal.cosmic.machine_keys")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 
 local record Machine
   --- A program to start.
@@ -46,6 +61,24 @@ local record Machine
     env?: {string: string}
     --- Whether a person reads what it writes: its two outputs are then one, in the order that they were written, with `fd` 1.
     terminal?: boolean
+  end
+
+  --- A key of a person for one host. The machine keeps it in its memory, for as long as it runs. A program sends
+  --- `key:HOST` in its place, over https, in an `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header: as the whole
+  --- value, after a scheme (`Bearer`), or as the user or password of a `Basic` header (for a password, the user is at most
+  --- 16 bytes). The machine puts the key in. A reply that shows the key has `*` for each byte of it.
+  ---
+  --- Programs that start after the first of these requests reach https hosts through the machine, by the variables that
+  --- name a proxy and trusted certificates. The machine reads and makes again all of their requests to a host with a key: they
+  --- are HTTP/1.1, with no WebSocket and no part of a body (a range), and a compressed reply is refused.
+  ---
+  --- The key is in no file and no environment, and on Linux other processes of the same user cannot read the machine's memory
+  --- or input. What runs as root can, and the client, which had the key first, has to look after itself.
+  record Key
+    --- The host's name, at port 443.
+    host: string
+    --- The key; nil to forget the one that is there.
+    value?: string
   end
 
   --- What a client asks of the program `id`; one of the other fields is set. Requests for a program that has ended
@@ -61,11 +94,13 @@ local record Machine
     eof?: boolean
     --- The number of a signal to send to the program and its foreground process, such as 2 for Ctrl-C.
     signal?: integer
+    --- A key for the machine to keep. It is of no program, and `id` only names the request in an `error`.
+    key?: Machine.Key
   end
 
   --- What happened to the program `id`: one of `output`, `exit` and `error` is there.
   record Event
-    --- The client's name for the program; "" for a request that could not be read.
+    --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
     --- Bytes that it wrote, in base64.
     output?: string
@@ -77,7 +112,29 @@ local record Machine
     --- program with that `id` is already running.
     error?: string
   end
+
+  --- What [`Machine.call`] runs, and where its bytes go.
+  record Call
+    --- The program.
+    start: Machine.Start
+    --- What the program reads; nil for nothing. A read must wait as one of [`Machine.serve`] does.
+    input?: Stream.Reader
+    --- Takes what the program writes to `fd`, and why the machine refused a request, as a line of `fd` 2. A failure ends the call.
+    output: function(fd: integer, bytes: string): (true) | (nil, Failure)
+    --- Signals to send the program, by number.
+    signals?: Channel.Queue<integer>
+  end
+
+  --- The port of a tailnet node that `cosmic tailscale machine` serves at, where it is given none.
+  PORT: integer
+  --- The capability that the tailnet's policy must grant whoever runs programs there.
+  CAPABILITY: string
 end
+
+Machine.PORT = 2676
+Machine.CAPABILITY = "cosmic.as/cap/machine"
+
+local EVENT <const> = Shape.record_of("Machine.Event")
 
 local REQUEST <const> = Shape.record_of("Machine.Request")
 
@@ -117,6 +174,8 @@ local class Kernel
   --- Held while writing an output line.
   turn: Poll.Lock
   running: mut {string: Running}
+  --- The keys, once the client has named one.
+  mut keys?: MachineKeys.Keys
   --- The task that reports the last refused request, after earlier ones.
   mut refusing?: Poll.Task
 
@@ -148,6 +207,12 @@ local class Kernel
   function start(self, id: string, start: Machine.Start): (true) | (nil, Failure)
     if #start.words == 0 then return nil, Failure.new("start names no program") end
     local env = Env.all()
+    local keys = self.keys
+    if keys ~= nil then
+      for name, value in pairs(keys.env) do
+        env[name] = value
+      end
+    end
     for name, value in pairs(start.env or {}) do
       env[name] = value
     end
@@ -197,15 +262,26 @@ local class Kernel
     end
   end
 
+  function keep(self, key: Machine.Key): (true) | (nil, Failure)
+    local keys = self.keys
+    if keys == nil then
+      local opened, why = require("internal.cosmic.machine_keys").open()
+      if opened == nil then return nil, why end
+      keys = opened
+      self.keys = opened
+    end
+    return keys:keep(key.host, key.value)
+  end
+
   function take(self, request: Machine.Request): (true) | (nil, Failure)
-    local start, input, signal, eof = request.start, request.input, request.signal, request.eof
+    local start, input, signal, eof, key = request.start, request.input, request.signal, request.eof, request.key
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal and eof")
+      return nil, Failure.new("a request has one of start, input, signal, eof and key")
     end
     if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
@@ -225,6 +301,10 @@ local class Kernel
           return true
         end)
       end
+    elseif key ~= nil then
+      return tried(function(): (true) | (nil, Failure)
+        return self:keep(key)
+      end)
     elseif one ~= nil then
       one.input:close()
     end
@@ -245,10 +325,14 @@ end
 ---
 --- A read from `input` with no data ready must wait with [`Poll.wait`], as a non-blocking descriptor does, so running
 --- programs are read meanwhile. A write to `output` with no room must wait the same way.
+--- On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
 function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
+  -- Before any program starts: on Linux one of the same user could otherwise open this process's memory or its input by
+  -- /proc, and take a key that the client sends.
+  local _, _ = sys.dumpable(0)
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
-    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, refusing = nil }
+    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, refusing = nil }
     for line in lines:each() do
       local request, unread = Shape.decode_into(line, REQUEST.spec)
       if request == nil then
@@ -264,11 +348,105 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
         ended(one.telling)
       end
       ended(kernel.refusing)
+      local keys = kernel.keys
+      if keys ~= nil then keys:close() end
     end)
   end)
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Runs one program on the machine whose requests go to `requests` and whose events come from `events`, and returns its
+--- status, as a shell has it. Nil and a [`Failure`] where the machine refuses the caller, the events end or fail before the program does, or `call.output`
+--- or `call.input` fails; the program ends once the caller closes the streams.
+function Machine.call(events: Stream.Reader, requests: Stream.Writer, call: Machine.Call): (integer) | (nil, Failure)
+  local ID <const> = "1"
+  local status: integer? = nil
+  local trouble: Failure? = nil
+  local function hear()
+    local lines = Stream.lines(events, math.maxinteger)
+    while status == nil and trouble == nil do
+      local line, lost = lines:next()
+      if line == nil then
+        trouble = trouble or lost
+        break
+      end
+      if line == false then
+        trouble = Failure.new("the machine ended before the program did")
+        break
+      end
+      local event, unread = Shape.decode_into(line, EVENT.spec)
+      if event == nil then
+        trouble = Failure.within(unread, "no machine answers there")
+        break
+      end
+      local output, refused = event.output, event.error
+      if event.id ~= ID and refused ~= nil then
+        trouble = Failure.new(refused)
+        break
+      end
+      local put, unput: true?, Failure? = true, nil
+      if output ~= nil then
+        local bytes, garbled = Codec.unbase64(output)
+        if bytes == nil then
+          trouble = garbled
+          break
+        end
+        put, unput = call.output(event.fd or 1, bytes)
+      elseif refused ~= nil then
+        put, unput = call.output(2, "cosmic: machine: " .. refused .. "\n")
+      end
+      if put == nil then trouble = trouble or unput end
+      status = event.exit
+    end
+  end
+  Poll.within(function()
+    local hearing = Poll.spawn(hear)
+    local turn = Poll.lock("machine: outside a task")
+    -- One that cannot be sent has a stream that is over, and the events say so.
+    local function ask(request: Machine.Request): boolean
+      local text = assert(Json.encode_any(request))
+      if turn:acquire() == nil then return false end
+      local _ <close> = Defer.new(function() turn:release() end)
+      return requests:write(text .. "\n") ~= nil
+    end
+    local asking = Poll.spawn(function()
+      if not ask({ id = ID, start = call.start }) then return end
+      local input = call.input
+      while input ~= nil do
+        local bytes, why = input:read()
+        if bytes == nil then
+          -- As its end, the program would take what came for the whole. After the program, this is the read's own cancel.
+          if status == nil and trouble == nil then
+            trouble = Failure.within(why, "the program's input")
+            hearing:cancel()
+          end
+          return
+        end
+        if bytes == false then break end
+        if not ask({ id = ID, input = Codec.base64(bytes) }) then return end
+      end
+      local _ = ask({ id = ID, eof = true })
+    end)
+    local signalling = Poll.spawn(function()
+      local signals = call.signals
+      while signals ~= nil do
+        local signal = signals:receive()
+        if signal == nil or signal == false or not ask({ id = ID, signal = signal }) then return end
+      end
+    end)
+    local _, _ = hearing:join()
+    Poll.shielded(function()
+      for _, task in ipairs({ hearing, asking, signalling }) do
+        task:cancel()
+        ended(task)
+      end
+    end)
+  end)
+  local why = trouble
+  if why ~= nil then return nil, why end
+  return assert(status)
 end
 
 return Machine

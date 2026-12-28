@@ -61,7 +61,7 @@ local link_files = require("internal.build.link_files")
 local rules = require("internal.build.c.rules")
 local tree = require("internal.build.c.tree")
 local Zig = require("internal.build.zig")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local check_memo = require("internal.build.check_memo")
@@ -924,7 +924,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   end
   if store ~= nil and stored then
     local salt = check_memo.salt(root, { "internal/build/c/init.tl", "internal/build/c/rules.tl", "internal/build/c/tree.tl", "internal/build/c/inputs.tl",
-      "internal/build/check_memo.tl", "internal/build/gen_syscalls.tl", "internal/build/plural.tl" }, "c 2")
+      "internal/build/check_memo.tl", "internal/build/gen_syscalls.tl", "lang/plural.tl" }, "c 2")
     -- Run from the root, the compiler is given only names under it, so what it makes of a file is the same in a checkout
     -- at any path, and the checkouts of a host share it.
     local place = if cwd == root then "." else root .. "\0" .. cwd end

@@ -106,7 +106,7 @@ local record SyntaxCodes
     "require_value"
     -- `local schema Name = <exp>` whose expression is no constant text
     "schema_not_constant"
-    -- a template literal of [`Template.text`] the template compiler refuses (internal/build/template_lower.tl)
+    -- a template literal of [`Template.text`] the template compiler refuses (lang/template_lower.tl)
     "template_refused"
   end
 

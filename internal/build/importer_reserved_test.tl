@@ -1,5 +1,6 @@
 --- A project tree may hold neither of the standard library's directories: `cosmic/` nor `internal/cosmic/`, whose
---- module names the binary resolves ahead of a project's ([`internal.cosmic.library_names`]).
+--- module names the binary resolves ahead of a project's ([`internal.cosmic.library_names`]). Nor may a module of `lang/` have
+--- the name of one of the checker's.
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -32,6 +33,22 @@ end
 local function test_a_project_may_not_hold_the_library_directory(tmp: string)
   local why = refusal(tmp, "cosmic/shadow.tl")
   assert(why:find("the 'cosmic' directory is reserved for cosmic's own tree", 1, true) ~= nil, why)
+end
+
+local function test_a_project_may_not_name_a_module_as_the_checker_does(tmp: string)
+  local why = refusal(tmp, "lang/ast.tl")
+  assert(why == "lang/ast.tl: cosmic has a module `lang.ast` of its own, and would run it in place of this one: give the " ..
+      "file another name", why)
+end
+
+local function test_a_project_may_have_a_lang_directory(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/lang"))
+  assert(Fs.write(tmp .. "/lang/french.tl", "return {}\n"))
+  local handle = assert(work.open(tmp))
+  assert(work.stage(handle, { own = false }))
+  local parses, why = importer.derive(handle)
+  work.close(handle)
+  assert(parses ~= nil, why)
 end
 
 local function test_a_project_keeps_its_own_root_internal_directory(tmp: string)

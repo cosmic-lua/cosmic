@@ -14,6 +14,9 @@ local Verb = require("cmd.cosmic.help.pack")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
+local Html = require("cosmic.html")
+local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local Defer = require("cosmic.defer")
 local artifact = require("internal.build.artifact")
@@ -24,7 +27,7 @@ local type raw_store = require("internal.cosmic.store")
 local clock = require("internal.build.clock")
 local Array = require("cosmic.array")
 local Store = require("cosmic.store")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local logger = require("internal.build.logger")
 local log = logger.log
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -50,7 +53,7 @@ local function size(n: integer): string
   return string.format("%.1f MiB", n / (1024 * 1024))
 end
 
---- The lines `cosmic pack <file>` prints for `bytes`.
+--- Returns the lines `cosmic pack <file>` prints for `bytes`.
 function pack.describe(bytes: string): {string}?, string
   local parts, trouble = artifact.parts(bytes)
   if parts == nil then return nil, trouble end
@@ -71,7 +74,7 @@ local function split_list(text?: string): {string}
   return out
 end
 
---- What is wrong with `with`, `without` and `arch` whatever the file is, or "".
+--- Returns what is wrong with `with`, `without` and `arch` regardless of the file, or "".
 local function choice_trouble(with: {string}, without: {string}, arch?: string): string
   local named: mut {string:boolean} = {}
   for _, name in ipairs(with) do
@@ -89,11 +92,9 @@ local function choice_trouble(with: {string}, without: {string}, arch?: string):
   return ""
 end
 
---- `bytes` with the parts of `with` added and those of `without` left out
---- ([`cmd.cosmic.help.pack`]). A host program written from a portable one
---- runs the core of `arch`, else of `here` (this cosmic's system); one
---- written from a host program runs that program's own core unless `arch`
---- names another.
+--- Returns `bytes` with the parts of `with` added and those of `without` left out ([`cmd.cosmic.help.pack`]). A host
+--- program written from a portable program runs the core of `arch`, or of `here` (this cosmic's system) if `arch` is
+--- nil. A host program written from a host program runs that program's own core unless `arch` names another.
 function pack.repack(bytes: string, with: {string}, without: {string}, here: string?,
                      arch?: string): pack.Written?, string
   local parts, trouble = artifact.parts(bytes)
@@ -162,7 +163,7 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   if not portable or not same then
     local source = bytes
     if portable then
-      -- Through a host program of the first core kept: portable_of chooses cores.
+      -- Convert through a host program of the first kept core because portable_of chooses the cores.
       local host, host_trouble = artifact.host_of(bytes, cores[1], decode)
       if host == nil then return nil, host_trouble end
       source = host
@@ -202,12 +203,75 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   return { bytes = host, said = "a host program for " .. system .. " that keeps the launcher" .. more }, ""
 end
 
---- The scripts that run a wasm program in a page, which this cosmic carries.
-local SCRIPTS <const>: {string} = { "host.mjs", "worker_http.mjs" }
+--- The scripts this cosmic carries to run a wasm program in a page.
+local SCRIPTS <const>: {string} = { "host.mjs", "keys.mjs", "passkey.mjs", "worker_http.mjs" }
 
---- Writes in the folder `dir` what a page of the web needs to run the program `bytes`, whose start loads the modules
---- `first` beside its main one ([`internal.build.page_parts`]): a line for a person, or nil and why not.
-function pack.page(bytes: string, dir: string, first: {string}): string?, string
+--- Returns the file `path` that this cosmic carries for a page, or nil and an error.
+local function carried(path: string): string?, string
+  local databases = Store.databases()
+  local rows, why = Array.at(databases, #databases):rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1",
+    { { text = path } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "this cosmic carries no " .. path end
+  return row:bytes(1), ""
+end
+
+--- The files of an app's folder that its list leaves out.
+local UNLISTED <const>: {string:boolean} = {
+  ["files.json"] = true, ["offline.js"] = true, ["launcher.bin"] = true,
+  ["_headers"] = true, ["_redirects"] = true, ["_routes.json"] = true, ["_worker.js"] = true,
+}
+
+--- Adds to `dir`, which holds a page, what makes it an app named `name` that starts without a network
+--- (core/wasm/app/offline.js): the files it starts from where it has none, the service worker, and the list of all
+--- files there. Returns how many files the list has, or nil and an error.
+local function make_app(dir: string, name: string): integer?, string
+  local files: mut {string:string} = {}
+  local starters: mut {string} = { "index.html", "worker.js" }
+  -- A manifest of the site's own names its own icons.
+  if not Fs.status(dir .. "/app.webmanifest")!.exists then
+    starters[#starters + 1] = "icon.svg"
+    files["app.webmanifest"] = Json.encode({ name = name, id = "./", start_url = "./", scope = "./", display = "standalone",
+      icons = { { src = "icon.svg", sizes = "any", type = "image/svg+xml" } } })! .. "\n"
+  end
+  for _, starter in ipairs(starters) do
+    local data, why = carried("page/" .. starter)
+    if data == nil then return nil, why end
+    files[starter] = data
+  end
+  local titled = (files["index.html"] or ""):gsub("@NAME@", { ["@NAME@"] = Html.raw(Html.escape(name)) })
+  files["index.html"] = titled
+  for path, data in pairs(files) do
+    if not Fs.status(dir .. "/" .. path)!.exists then
+      local wrote, why = Fs.write(dir .. "/" .. path, data)
+      if wrote == nil then return nil, tostring(why) end
+    end
+  end
+  local offline, none = carried("page/offline.js")
+  if offline == nil then return nil, none end
+  local wrote, unwritten = Fs.write(dir .. "/offline.js", offline)
+  if wrote == nil then return nil, tostring(unwritten) end
+  -- Web hosts serve no hidden file, and take the others for their settings.
+  local there, unlisted = Fs.walk(dir, { follow = true, skip = function(path: string, base: string): boolean
+    return base:sub(1, 1) == "." or UNLISTED[path] == true
+  end })
+  if there == nil then return nil, tostring(unlisted) end
+  local digests: mut {string:string} = {}
+  for _, path in ipairs(there) do
+    local data, unread = Fs.read(dir .. "/" .. path)
+    if data == nil then return nil, tostring(unread) end
+    digests[path] = Hash.hex_sha256(data)
+  end
+  local listed, why = Fs.write(dir .. "/files.json", Json.encode(digests)! .. "\n")
+  if listed == nil then return nil, tostring(why) end
+  return #there, ""
+end
+
+--- Writes to `dir` what a web page needs to run `bytes`, loading the modules `first` alongside its main module at
+--- startup ([`internal.build.page_parts`]). With `app`, a name, the page is an app that starts without a network. Returns a
+--- summary line for a person, or nil and an error.
+function pack.page(bytes: string, dir: string, first: {string}, app?: string): string?, string
   local split, split_trouble = artifact.split(bytes)
   if split == nil then return nil, split_trouble end
   if split.host then
@@ -221,14 +285,10 @@ function pack.page(bytes: string, dir: string, first: {string}): string?, string
   for name, data in pairs(laid.files) do
     files["program/" .. name] = data
   end
-  local databases = Store.databases()
-  local own = Array.at(databases, #databases)
   for _, name in ipairs(SCRIPTS) do
-    local rows, why = own:rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = "worker/" .. name } })
-    if rows == nil then return nil, tostring(why) end
-    local row = rows[1]
-    if row == nil then return nil, "this cosmic carries no " .. name end
-    files[name] = row:bytes(1)
+    local data, why = carried("worker/" .. name)
+    if data == nil then return nil, why end
+    files[name] = data
   end
   local made, unmade = Fs.mkdirs(dir .. "/program")
   if made == nil then return nil, tostring(unmade) end
@@ -236,7 +296,7 @@ function pack.page(bytes: string, dir: string, first: {string}): string?, string
     local wrote, why = Fs.write(dir .. "/" .. name, data)
     if wrote == nil then return nil, tostring(why) end
   end
-  -- The parts that an earlier, longer program left there are none of this one.
+  -- Remove stale parts left by an earlier, longer program.
   local there, unlisted = Fs.list(dir .. "/program")
   if there == nil then return nil, tostring(unlisted) end
   for _, name in ipairs(there) do
@@ -246,21 +306,23 @@ function pack.page(bytes: string, dir: string, first: {string}): string?, string
       if gone == nil then return nil, tostring(kept) end
     end
   end
-  return ("the program in %s, of which a start waits for %d"):format(plural.count(laid.parts, "part"), laid.start), ""
+  local said = ("the program in %s, of which a start waits for %d"):format(plural.count(laid.parts, "part"), laid.start)
+  if app == nil then return said, "" end
+  local count, unmade_app = make_app(dir, app)
+  if count == nil then return nil, unmade_app end
+  return ("%s, and an app that keeps %s"):format(said, plural.count(count, "file")), ""
 end
 
---- The system this cosmic runs on, by its own core's identity, as the
---- launcher of the portable program `bytes` names it; nil for a host
---- program, or where its launcher has no arm for this core.
+--- Returns the system this cosmic runs on, as named by the launcher of the portable program `bytes` for this cosmic's
+--- core identity. Returns nil for a host program or when the launcher has no arm for this core.
 local function here_in(bytes: string): string?
   local core, _ = artifact.trusted_core()
   if core == nil then return nil end
   return artifact.system_of(bytes, core.target_id, core.configuration_id)
 end
 
---- The datasets `--refresh` names ("all", or a comma list), and the files
---- the dataset options give, as [`refresh.binary`] takes them; nil and why
---- for a name it has no dataset of.
+--- The datasets `--refresh` lists ("all" or a comma-separated list) and the files from the dataset options, as
+--- [`refresh.binary`] takes them. Returns nil and an error for an unknown dataset name.
 local record Refreshing
   chosen: {refresh.Dataset}
   sources: {string:string}
@@ -355,6 +417,10 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if page == nil and parsed.values["--first"] ~= nil then
     return refuse("--first names what a page waits for, and goes with --page")
   end
+  local app = parsed.set["--app"] == true
+  if app and page == nil then
+    return refuse("--app makes an app of the page, and goes with --page")
+  end
   if out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
@@ -365,7 +431,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
     if spool ~= nil then spool:close() end
   end)
   if wants == nil and wants_trouble ~= "" then return refuse(wants_trouble) end
-  -- The running binary is the file startup retained a descriptor on, where one is.
+  -- The running binary uses the file descriptor retained at startup, when available.
   local path = parsed.words[1]
   local bytes: string
   local held: raw_store.ArtifactFile? = nil
@@ -387,12 +453,12 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if out ~= nil and out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
     return fail(out .. " is the file it reads, which is never written")
   end
-  -- A start checks the one core it runs, so a copy is where damage to the
-  -- rest of the file would spread.
+  -- Startup checks only the core it runs, so copying could spread damage in the rest of the file.
   local whole, damage = artifact.intact(bytes)
   if whole == nil then return fail(path .. ": " .. damage) end
   if page ~= nil then
-    local said, trouble = pack.page(bytes, page, split_list(parsed.values["--first"]))
+    local said, trouble = pack.page(bytes, page, split_list(parsed.values["--first"]),
+      if app then (if path == "-" then "app" else Fs.basename(path) end) else nil end)
     if said == nil then return fail(path .. ": " .. trouble) end
     log:say(page)
     local _, _ = logger.summary("pack", said .. ", " .. clock.took(started))
@@ -408,9 +474,8 @@ local function run_parsed(parsed: Flags.Parsed): integer
     return 0
   end
   local said: mut {string} = {}
-  -- Newer data first: refresh.binary reads a path and writes one, so a
-  -- binary from standard input, or one going to standard output, goes
-  -- through a directory of its own.
+  -- Refresh data first. Because refresh.binary reads and writes paths, a binary from standard input or going to
+  -- standard output uses a temporary directory.
   local refreshed_with = wants
   if refreshed_with ~= nil then
     local dir, dir_trouble = Fs.mkdtemp("cosmic-pack-")
@@ -426,7 +491,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
     local lines, trouble = refresh.binary(source, target, refreshed_with.chosen, refreshed_with.sources,
       refreshed_with.every, held)
     if lines == nil then return fail(trouble) end
-    -- Standard output holds the binary where -o is "-".
+    -- Standard output holds the binary when -o is "-".
     for _, line in ipairs(lines) do
       if out == "-" then
         local _, _ = Fs.stderr:write(line .. "\n")
@@ -441,8 +506,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   -- This cosmic's launcher and cores, with the file's database.
   if rebase then
-    -- Its launcher is under no digest but the whole file's, so damage to it
-    -- would be copied under a digest written anew.
+    -- The launcher is covered only by the whole-file digest, so damage to it would be copied under a new digest.
     local own, _ = artifact.trusted_file(true)
     if own ~= nil then
       local sound, own_damage = artifact.intact(own.bytes!)
@@ -457,8 +521,8 @@ local function run_parsed(parsed: Flags.Parsed): integer
       if name == "launcher" then leaves_launcher = true end
     end
     if found ~= nil and prefix == nil then
-      -- Booted for its host alone: a host program of it runs that core,
-      -- and keeps the rest (placeholders) as any host program pack writes.
+      -- Booted for its host alone: a host program built from it runs that core and keeps the rest as placeholders,
+      -- like any host program pack writes.
       if not leaves_launcher then
         return fail("this cosmic was booted for its host alone, so a portable copy would run nowhere else; " ..
             "add --without launcher, or run bin/zig build boot -Dboot-cores=all, which carries every core")

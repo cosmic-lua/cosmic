@@ -1,19 +1,22 @@
---- `cosmic mcp <action> ... [--url URL | -- program args...]`: asks a
---- Model Context Protocol server, revision 2026-07-28, and prints its
---- reply as one line of JSON. The server is a program it starts and
---- speaks to over stdio, the words after `--` (a `.tl` file first is
---- run by this program, and a name with no slash is found on the PATH),
---- or one at `--url` over Streamable HTTP, with
---- the bearer token in the variable `--token-env NAME` names. The
---- actions: `discover`, `tools`, `resources`, `templates`, `prompts`,
---- `call <tool> [json]`, `read <uri>` and `prompt <name> [json]`.
---- `--timeout` bounds each request over HTTP, and a program's whole
---- run (30 seconds). A plain `http://` URL takes a token only to a
---- loopback host. An option comes after the action, and a word of the
---- action that starts with `-` is read as one. Examples: `cosmic mcp tools
---- -- server.tl`, `cosmic mcp call add '{"a":1,"b":2}' -- server.tl`.
---- A program serves with [`cosmic.mcp.server`] and asks with
---- [`cosmic.mcp.client`].
+--- `cosmic mcp <action> ... [--url URL | -- program args...]`: asks a Model Context Protocol server (revision
+--- 2026-07-28) and prints its reply as one line of JSON.
+---
+--- The server is either a program or an HTTP endpoint:
+---
+--- - The words after `--` name a program to start and speak to over stdio. If the first word is a `.tl` file, cosmic
+---   runs it. A name with no slash is found on the PATH.
+--- - `--url` connects over Streamable HTTP, with the bearer token from the environment variable named by
+---   `--token-env NAME`. A plain `http://` URL allows a token only for a loopback host.
+---
+--- The actions are `discover`, `tools`, `resources`, `templates`, `prompts`, `call <tool> [json]`, `read <uri>` and
+--- `prompt <name> [json]`.
+---
+--- `--timeout` bounds each HTTP request or a program's whole run (default 30 seconds). Options come after the action,
+--- and a word of the action that starts with `-` is read as an option.
+---
+--- Examples: `cosmic mcp tools -- server.tl`, `cosmic mcp call add '{"a":1,"b":2}' -- server.tl`.
+---
+--- A program serves with [`cosmic.mcp.server`] and asks with [`cosmic.mcp.client`].
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -25,7 +28,8 @@ local options: {string: boolean | Flags.Option} = {
   ["--timeout"] = { value = "seconds", about = "limit how long a --url request or a program run may take (default 30)" },
 }
 
---- The slot after the first `--` from `from` on: the server's program, whose words are its own.
+--- Returns the index after the first `--` from `from` on, where the server's program and its own arguments begin, or
+--- nil if none follows.
 local function program(argv: {string}, from: integer): integer?
   for slot = from, #argv - 1 do
     if argv[slot] == "--" then return slot + 1 end
@@ -33,7 +37,7 @@ local function program(argv: {string}, from: integer): integer?
   return nil
 end
 
---- The action `about`, which takes `words` after its name.
+--- Returns a command for an action described by `about`, taking `words` after its name.
 local function action(about: string, words: string, examples: {Flags.Example}): Flags.Command
   return {
     about = about,

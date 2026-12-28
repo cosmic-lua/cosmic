@@ -10,7 +10,7 @@ local Ast = require("lang.ast")
 local Lexical = require("internal.build.syntax_scopes")
 local LinkText = require("internal.cosmic.link_text")
 local Lexer = require("lang.lexer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Scopes = require("lang.scopes")
 
 local record SyntaxLinkText

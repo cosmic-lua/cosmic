@@ -6,6 +6,7 @@
 --- [`cosmic.sys`]: why, and an errno.
 
 local Failure = require("cosmic.failure")
+local MountedFiles = require("internal.cosmic.mounted_files")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
@@ -129,16 +130,7 @@ local S_IFDIR <const> = 0x4000
 local S_IFLNK <const> = 0xa000
 
 --- A row of the table `file`.
-local record Node
-  id: integer
-  path: string?
-  kind: sys.Kind
-  mode: integer
-  size: integer
-  modified: integer
-  changed: integer
-  target: string
-end
+local type Node = MountedFiles.Node
 
 local function node_of(row: Sqlite.Row): Node
   local kind = row:text(3)
@@ -164,7 +156,8 @@ local function broken(why: Failure?): string, integer
   return sys.errno_message(errno) .. (if why ~= nil then ": " .. why.message else "" end), errno
 end
 
---- The time now, in nanoseconds since the epoch.
+--- The time now, in nanoseconds since the epoch. The column `changed` moves on with each change even where the clock does
+--- not, so that a watch can tell by it.
 local function now(): integer
   return (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
 end
@@ -196,13 +189,9 @@ local RESERVED <const> = 2
 local PENDING <const> = 3
 local EXCLUSIVE <const> = 4
 
---- An open file, as the owner of a lock.
-local record Holder
-  --- The file beside the database whose lock is this one's; -1 where it took none yet.
-  mut lock: integer
-end
+local type Holder = MountedFiles.Holder
 
-local class VolumeFiles
+local class VolumeFiles is MountedFiles.Files
   db: Files
   --- The number every [`sys.Stat`] of a file here has as its device.
   device: integer
@@ -213,8 +202,15 @@ local class VolumeFiles
   log: string?
   --- The database's own file, absolute and with no link on the way; nil for one in memory.
   source: string?
+  --- Whether it only stands for a directory that leads to a volume ([`VolumeCalls.lead`]).
+  mut placeholder: boolean
   --- The snapshot this is the volume of, which nothing changes; nil for the volume of today.
   snapshot: integer?
+  --- The key that its database is encrypted with, for a program or a volume that opens it again.
+  mut key: string?
+  --- Whether it stands for an encrypted volume whose key this program was not given: nothing in it is found, and EACCES
+  --- says so.
+  mut locked: boolean
   --- Who holds a lock of each file, where `locks` is nil: true for an exclusive one.
   held_locks: mut {integer: mut {Holder: boolean}}
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
@@ -234,13 +230,42 @@ local class VolumeFiles
       refusal = { why = said, errno = errno }
       return nil, Failure.new(said)
     end)
-    if done then return true end
+    if done then
+      local told = self.told
+      if told ~= nil then told() end
+      return true
+    end
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
     return false, broken(why)
   end
 
+  function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
+    local marks: mut {integer: MountedFiles.Mark} = {}
+    -- What wakes a watch of a volume is a write to its log, which comes before the commit is there to read. So this takes
+    -- the lock of who writes, and waits until that one is through.
+    local done, why = self.db:transact(function(): (true) | (nil, Failure)
+      for id, whole in pairs(ids) do
+        -- Each name that comes to a directory or goes changes its own time; a write to a file there changes the file's.
+        local row, row_why = self.db:one(
+          "SELECT path, changed, (SELECT coalesce(sum(f.changed & 0xffffffff), 0) FROM file f WHERE ?2 AND f.kind <> 'dir' " ..
+            "AND f.directory = CASE d.path WHEN '/' THEN '/' ELSE d.path || '/' END) FROM file d WHERE id = ?1", { id, if whole then 1 else 0 end })
+        if row == nil and row_why ~= nil then return nil, row_why end
+        local name = if row ~= nil then row:as_text(1) else nil end
+        if row == nil or name == nil then
+          marks[id] = { name = "", state = "" }
+          continue
+        end
+        marks[id] = { name = name, state = ("%d %d"):format(row:integer(2), row:integer(3)) }
+      end
+      return true
+    end, if self.snapshot ~= nil then "deferred" else "immediate" end)
+    if not done then return nil, broken(why) end
+    return marks
+  end
+
   --- What is at `path`, or nil and ENOENT.
   function find(self, path: string): (Node) | (nil, string, integer)
+    if self.locked then return nil, refused(sys.EACCES) end
     local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE path = ?1", { path })
     if row ~= nil then return node_of(row) end
     if why ~= nil then return nil, broken(why) end
@@ -289,10 +314,30 @@ local class VolumeFiles
     return names
   end
 
+  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
+    return self:make(path, "file", mode)
+  end
+
+  function open(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)
+    if how.empties then
+      local cut, why, errno = self:resize(node.id, 0)
+      if not cut then return nil, why, errno end
+    end
+    return node.id
+  end
+
+  function connect(self, _: Node, _: MountedFiles.Opening): (integer) | (nil, string, integer)
+    return nil, refused(sys.EPERM)
+  end
+
+  function settle(self, _: integer): (true) | (false, string, integer)
+    return true
+  end
+
   --- Marks the directory that holds `path` changed at `at`. Nothing where it is one; else why there can be nothing at `path`.
   function touch(self, path: string, at: integer): (string, integer) | (nil)
     local directory = path:match("^(.+)/[^/]*$") or "/"
-    local done, why = self.db:run("UPDATE file SET modified = ?2, changed = ?2 WHERE path = ?1 AND kind = 'dir'", { directory, at })
+    local done, why = self.db:run("UPDATE file SET modified = ?2, changed = max(?2, changed + 1) WHERE path = ?1 AND kind = 'dir'", { directory, at })
     if not done then return broken(why) end
     if self.db:changes() == 1 then return nil end
     local there, said, errno = self:find(directory)
@@ -334,10 +379,10 @@ local class VolumeFiles
   --- Takes the name off every file that `where` names, for `path` and `past`, and deletes those that nobody can have open.
   function unname(self, path: string, tree: boolean, at: integer): (string, integer) | (nil)
     local db = self.db
-    local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?2 WHERE path = ?1", { path, at })
+    local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = max(?2, changed + 1) WHERE path = ?1", { path, at })
     if not done then return broken(why) end
     if tree then
-      local under, under_why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?3 WHERE path > ?1 AND path < ?2",
+      local under, under_why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = max(?3, changed + 1) WHERE path > ?1 AND path < ?2",
         { joined(path, ""), past(path), at })
       if not under then return broken(under_why) end
     end
@@ -387,7 +432,7 @@ local class VolumeFiles
   --- Deletes the files that lost their name long enough ago, but for those that a program has open.
   function sweep(self, at: integer): (string, integer) | (nil)
     local db = self.db
-    local before = if self.locks == nil then at + 1 else at - UNNAMED_FOR end
+    local before = if self.locks == nil then math.maxinteger else at - UNNAMED_FOR end
     local rows, why = db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
     if rows == nil then return broken(why) end
     for _, row in ipairs(rows) do
@@ -489,7 +534,7 @@ local class VolumeFiles
         local lost, lost_errno = self:touch(path, at)
         if lost ~= nil then return lost, lost_errno end
       end
-      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = ?3 WHERE path = ?1", { from, to, at, directory_of(to) })
+      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = max(?3, changed + 1) WHERE path = ?1", { from, to, at, directory_of(to) })
       if not done then return broken(run_why) end
       if node.kind == "dir" then
         -- `substr` counts characters, and a path may hold bytes that are no UTF-8.
@@ -508,7 +553,7 @@ local class VolumeFiles
     return self:change(function(db: Files): (string, integer) | (nil)
       local values: {Sqlite.Param} = { id, mode or Sqlite.NULL, modified or Sqlite.NULL, now() }
       local done, why = db:run(
-        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = ?4 WHERE id = ?1", values)
+        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = max(?4, changed + 1) WHERE id = ?1", values)
       if not done then return broken(why) end
       if db:changes() == 0 then return refused(sys.ENOENT) end
       return nil
@@ -555,6 +600,19 @@ local class VolumeFiles
     return table.concat(parts)
   end
 
+  --- Writes all of the file `id` to the empty file `fd` of the system.
+  function copy(self, id: integer, fd: integer): (true) | (nil, string, integer)
+    local base = id << PIECE_BITS
+    -- One statement, so what it reads is of one moment. A zero as the last byte comes first, as SQLite runs the parts of a
+    -- UNION ALL in order, and gives the file its size: the pieces go over it, and one that is missing is a hole.
+    local put, why = self.db:write_rows(fd,
+      "SELECT size - 1, x'00' FROM file WHERE id = ?1 AND size > 0 UNION ALL SELECT (id - ?2) * ?4, bytes FROM piece WHERE id BETWEEN ?2 AND ?3",
+      { id, base, base + (1 << PIECE_BITS) - 1, PIECE })
+    if put then return true end
+    if why.kind == "system" then return nil, refused(why.errno) end
+    return nil, broken(why)
+  end
+
   --- Writes `data` in the file `id`, at `at` or at its end where that is nil, and returns the place after it.
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
     local ends = 0
@@ -586,7 +644,7 @@ local class VolumeFiles
         if not put then return broken(put_why) end
         place = place + count
       end
-      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = ?3 WHERE id = ?1",
+      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = max(?3, changed + 1) WHERE id = ?1",
         { id, math.max(node.size, ends), now() })
       if not set then return broken(set_why) end
       return nil
@@ -612,7 +670,7 @@ local class VolumeFiles
           if not short then return broken(short_why) end
         end
       end
-      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = ?3 WHERE id = ?1", { id, size, now() })
+      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = max(?3, changed + 1) WHERE id = ?1", { id, size, now() })
       if not set then return broken(set_why) end
       return nil
     end)
@@ -687,13 +745,30 @@ local record Module
   type Files = Files
   type VolumeFiles = VolumeFiles
   EBUSY: integer
+  EIO: integer
 end
 
 Module.EBUSY = EBUSY
+Module.EIO = EIO
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
-function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer): VolumeFiles
-  return { db = db, device = device, source = source, snapshot = snapshot, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+end
+
+--- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.
+function Module.locked(source: string, snapshot?: integer): VolumeFiles
+  local db = assert(Sqlite.memory({ schema = Files }))
+  local files = Module.new(db, 1 << 61, source, nil, snapshot)
+  files.locked = true
+  return files
+end
+
+--- A directory that nothing is in, of `db`, which has no files: it refuses a change, as what is written there would be lost.
+function Module.placeholder(db: Files, device: integer): VolumeFiles
+  local files = Module.new(db, device, nil, nil, 0)
+  files.placeholder = true
+  return files
 end
 
 --- Makes the root of a new volume.

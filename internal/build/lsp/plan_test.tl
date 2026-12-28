@@ -1,7 +1,7 @@
 --- What a build refuses of a document before it checks it, and the plan it compiles it by ([`internal.build.lsp.plan`]), as the new
 --- checker's reading finds it: the refusals in a build's words, at their places.
 local Test = require("cosmic.test")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local plan = require("internal.build.lsp.plan")
 local syntax_read = require("internal.build.lsp.syntax_read")
 

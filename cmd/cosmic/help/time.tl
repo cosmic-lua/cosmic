@@ -1,31 +1,20 @@
---- `cosmic time <now|convert|between|add> ...`: the clock and calendar
---- the same on every host, where GNU and BSD `date` differ. Zones are
---- the IANA names of the tz database the binary carries. `now` prints
---- the time (RFC 3339 in the host's zone, or `--zone`; `--format`
---- rfc3339, date, http or epoch); `convert <time>` writes a time in
---- `--zone`'s zone; `between <a> <b>` is `1y2mo3d4h5m6s` from a to b, or
---- with `--days`, `--months` or `--seconds` one number; `add <time>
+--- `cosmic time <now|convert|between|add> ...`: the clock and calendar the same on every host, where GNU and BSD
+--- `date` differ. Zones are the IANA names of the tz database the binary carries. `now` prints the time as RFC 3339
+--- in the host's zone or `--zone` (`--format` chooses rfc3339, date, http or epoch). `convert <time>` writes a time
+--- in `--zone`'s zone. `between <a> <b>` prints `1y2mo3d4h5m6s` from a to b, or one number with `--days`, `--months`
+--- or `--seconds`. `add <time>
 --- <duration>` moves a time by `1y2mo3d4h5m6s` (negative with a leading
---- `-`, which follows the time: `add 2026-03-31 -1d`). A time is RFC 3339
---- (`2026-09-25T04:09:21Z`, with an optional `[Zone]` suffix), a date,
---- a local `2026-09-25T04:09[:21]`, `@<epoch seconds>`, or `now` (`add
---- now 3d`). `add` and
---- `between` read a local time in `--zone`; `convert` reads it in
---- `--local-zone` and writes it in `--zone`. A local time a zone
---- skipped (a spring-forward gap) or has twice (an overlap) is read as
---- `--disambiguate` says:
---- "compatible" by default, a gap landing after the gap and an overlap
---- taking the earlier moment; "earlier", "later" or "reject" (which fails)
---- choose otherwise. `add` moves years and months first, keeping the
---- day of the month, then days on the calendar, then hours, minutes and
---- seconds exactly; a day the month lacks (January 31 plus 1mo) is an
---- error, exit 1, unless `--clamp` takes the month's last day. A date
---- plus years, months or days prints as a date (`add 2024-01-30 3d` is
---- 2024-02-02), unless `--json` or another `--format` is given. `between`'s
---- duration reads months as `--clamp` does, on `--zone`'s calendar or the
---- first time's own; `--seconds` is elapsed time.
---- `--json` prints one record: epoch, rfc3339, zone, offset and the
---- civil fields.
+--- `-`, which follows the time: `add 2026-03-31 -1d`). A time is RFC 3339 (`2026-09-25T04:09:21Z`, with an optional
+--- `[Zone]` suffix), a date, a local `2026-09-25T04:09[:21]`, `@<epoch seconds>`, or `now` (`add now 3d`). `add` and
+--- `between` read a local time in `--zone`. `convert` reads it in `--local-zone` and writes it in `--zone`.
+--- `--disambiguate` controls how a local time that a zone skipped (a spring-forward gap) or has twice (an overlap) is
+--- read. The default is "compatible": a gap lands after the gap, and an overlap takes the earlier moment. "earlier",
+--- "later" or "reject" (which fails) choose otherwise. `add` moves years and months first, keeping the day of the
+--- month, then days on the calendar, then hours, minutes and seconds exactly. A day the month lacks (January 31 plus
+--- 1mo) is an error (exit 1), unless `--clamp` takes the month's last day. A date plus years, months or days prints
+--- as a date (`add 2024-01-30 3d` is 2024-02-02), unless `--json` or another `--format` is given. `between`'s
+--- duration reads months as `--clamp` does, on `--zone`'s calendar or the first time's own. `--seconds` is elapsed
+--- time. `--json` prints one record: epoch, rfc3339, zone, offset and the civil fields.
 --- @public
 
 local Flags = require("cosmic.flags")

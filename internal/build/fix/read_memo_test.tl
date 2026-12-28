@@ -2,7 +2,7 @@
 --- comment blocks, what each line of a block sees declared (its own names, the names every comment sees, its aliases),
 --- the top-level names and the candidates; and a text that is no memo of a read is a miss.
 local LinkText = require("internal.cosmic.link_text")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local ReadMemo = require("internal.build.fix.read_memo")
 local SyntaxLinks = require("internal.build.syntax_links")
 local Store = require("cosmic.store")

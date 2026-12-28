@@ -1,29 +1,27 @@
---- `cosmic todos [--overlay DIR] [[--oldest] [--json] | <command> ...]`: the TODOs of the tree, and
---- optionally a folder of JSON items beside them. `list [path | words...]`
---- shows every `TODO:` comment in the tree, as file:line, with the date and commit git blames its
---- first line on -- in a git repository only: elsewhere git is not
---- started, and each is listed with none -- indexed into its build.db so
---- only a file that moved is blamed again. A TODO is a comment on a line
---- of its own whose text opens with `TODO:`, and the lines that carry on
---- its paragraph: not one after code on its line. In Markdown a line
---- opening with `#`, `##` or `*` is read as such a comment, and a line of
---- prose or an HTML comment is none. A
---- comment that opens with a near miss (`TODO(tag):`, `FIXME:`, a `TODO`
---- with no colon, a `TODO:` after code) is not listed, and the summary counts those, naming
---- the spelling that is. An argument that names a path narrows it to that
---- path; the rest are words to search the TODOs' text for, best match
---- first, in FTS5's own syntax ("a phrase", OR, prefix*) when they
---- parse as that: `^perf` finds those whose text opens with `perf`, the tag
---- of a `TODO: perf: ...`, and `data:` searches for a word that also names
---- a path. Listing nothing is no failure, but a search that matches
---- nothing exits 1, unless an overlay is shown too; `list --oldest` puts the oldest first. With an overlay
---- (`--overlay DIR`, or `$TODO_DIR`; an empty value turns it off) `list`
---- also shows the items there (not with `--json`), one JSON file each for an idea, a
---- friction or a flaky test, and the other commands read and write them
---- (`add`, `search`, `show`, `done`, `promote` for a TODO ... : `cosmic
---- todos <command> --help`). `cosmic todos` alone is `cosmic todos list`,
---- and takes its `--oldest` and `--json` (a JSON object a line for each TODO).
---- The tree is found as `test` finds it.
+--- `cosmic todos [--overlay DIR] [[--oldest] [--json] | <command> ...]`: the TODOs of the tree, and optionally a
+--- folder of JSON items beside them. `list [path | words...]` lists every `TODO:` comment in the tree as file:line,
+--- with the date and commit that git blames its first line on. In a git repository, results are indexed in build.db
+--- so only a changed file is blamed again. Outside a git repository, git is not started and each TODO is listed with
+--- no date or commit.
+---
+--- A TODO is a comment on its own line whose text starts with `TODO:`, plus the lines that continue its paragraph. A
+--- comment after code on the same line is not a TODO. In Markdown, a line starting with `#`, `##` or `*` counts as
+--- such a comment, while a line of prose or an HTML comment does not. A comment starting with a near miss
+--- (`TODO(tag):`, `FIXME:`, a `TODO` with no colon, or a `TODO:` after code) is not listed. The summary counts those
+--- and shows the spelling that is listed.
+---
+--- An argument that names a path narrows the list to that path. The remaining arguments search the TODOs' text, best
+--- match first, using FTS5 syntax ("a phrase", OR, prefix*) when they parse as FTS5. `^perf` finds TODOs whose text
+--- starts with `perf`, the tag of a `TODO: perf: ...`, and `data:` searches for a word that also names a path.
+--- Listing no TODOs is not a failure, but a search that matches nothing exits 1 unless an overlay is shown too.
+--- `list --oldest` puts the oldest first.
+---
+--- With an overlay (`--overlay DIR`, or `$TODO_DIR`; an empty value turns it off), `list` also shows the items in
+--- that folder (not with `--json`). Each item is a JSON file for an idea, a friction or a flaky test. The other
+--- commands (`add`, `search`, `show`, `done`, `promote` for a TODO) read and write those items. Run
+--- `cosmic todos <command> --help` for each command. `cosmic todos` alone runs `cosmic todos list` and takes its
+--- `--oldest` and `--json` options (`--json` prints one JSON object per line for each TODO). The tree is found as
+--- `test` finds it.
 --- @public
 
 local Flags = require("cosmic.flags")

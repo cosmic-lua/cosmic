@@ -1,5 +1,5 @@
---- The `uses` verb: its command line, and what it prints of where the tree's symbols are used, from the databases
---- [`internal.build.docs`] opens.
+--- The `uses` verb: its command line and its output showing where the tree's symbols are used, read from the
+--- databases [`internal.build.docs`] opens.
 
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
@@ -20,8 +20,8 @@ local record uses_verb
   spec: verb_spec.Spec
 end
 
---- `object` as one line of JSON, for `--json`: each string in it as UTF-8 ([`String.as_utf8`]), so a path of other
---- bytes is still a line.
+--- Prints `object` as one line of JSON for `--json`. Converts each string in `object` to UTF-8 ([`String.as_utf8`]),
+--- so a path with other bytes still prints as one line.
 local function json_line(object: {string: Json.Value})
   local text: mut {string: Json.Value} = {}
   for key, value in pairs(object) do
@@ -30,10 +30,11 @@ local function json_line(object: {string: Json.Value})
   log:say(Json.encode(text)!)
 end
 
---- `cosmic uses --unused [path...]`: each exported function of the tree's own modules -- in a file under the paths,
---- when given -- that no code outside its own file uses, tests left out ([`Doc.unused`]), as `file:line: Module.name`
---- and where it is used: `(used nowhere)`, `(used by its own file)`, `(used by tests)` or `(used by its own file and
---- tests)`. With `--json` each is a line of JSON instead: `path`, `line`, `module`, `symbol`, `own_file` and `tests`.
+--- Runs `cosmic uses --unused [path...]`. Lists each exported function of the tree's own modules that no code outside
+--- its own file uses, excluding tests ([`Doc.unused`]). When paths are given, limits the results to files under those
+--- paths. Prints each as `file:line: Module.name` followed by where it is used: `(used nowhere)`,
+--- `(used by its own file)`, `(used by tests)` or `(used by its own file and tests)`. With `--json`, prints one JSON
+--- line per function with `path`, `line`, `module`, `symbol`, `own_file` and `tests`.
 local function run_unused(words: {string}, json: boolean): integer
   local built, build_trouble = require("internal.build.rebuild").here_built("uses")
   local started = Clock.monotonic_ns()
@@ -77,14 +78,11 @@ local function run_unused(words: {string}, json: boolean): integer
   return 0
 end
 
---- `cosmic uses <symbol> [path...]`: every place that refers to the
---- symbol, one `file:line` per line -- only those in a file under one
---- of the paths, when there are any -- then its summary on stderr. A link is
---- marked `link`; the symbol may be a file instead, which only links
---- name ([`doc/writing.md`], `doc/writing.md#every-example-runs`). With
---- `--json` each place is a line of JSON instead: `path`, `line`, `link`,
---- and what it refers to, `module` and `symbol`, or a link's `file` and
---- `anchor`.
+--- Runs `cosmic uses <symbol> [path...]`. Prints every place that refers to the symbol as one `file:line` per line,
+--- followed by a summary on stderr. When paths are given, includes only places in files under those paths. Marks a
+--- link with `link`. The symbol may be a file instead, which only links name ([`doc/writing.md`],
+--- `doc/writing.md#every-example-runs`). With `--json`, prints one JSON line per place with `path`, `line`, `link`,
+--- and what it refers to (`module` and `symbol`, or a link's `file` and `anchor`).
 local function run_uses(read: verb_spec.Read): integer
   local parsed, argv = read.line, read.argv
   if parsed.set["--unused"] == true then

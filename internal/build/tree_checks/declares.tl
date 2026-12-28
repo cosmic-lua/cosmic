@@ -2,7 +2,7 @@
 --- to a few files used by those alone, and every declaration's requires declared.
 
 local closure_store = require("internal.build.closure_store")
-local ContractRules = require("internal.build.contract_rules")
+local ContractRules = require("lang.contract_rules")
 local LibraryNames = require("internal.cosmic.library_names")
 local _ = require("internal.build.reads.all")
 local type build_schema = require("internal.build.schema")
@@ -11,7 +11,7 @@ local type Build = build_schema.Build
 local record tree_declares
 end
 
---- Each of `names` (by default [`internal.build.contract_rules`]' `quiet_entries`), as
+--- Each of `names` (by default [`lang.contract_rules`]' `quiet_entries`), as
 --- `<module> <symbol>`, that no module of `db` declares.
 function tree_declares.quieted(db: Build, names?: {string}): {string}
   local out: mut {string} = {}
@@ -24,7 +24,7 @@ function tree_declares.quieted(db: Build, names?: {string}): {string}
       return { "reading the docs: " .. tostring(trouble) }
     end
     if #rows == 0 then
-      out[#out + 1] = name .. " is quieted in internal/build/contract_rules.tl, but no module " ..
+      out[#out + 1] = name .. " is quieted in lang/contract_rules.tl, but no module " ..
         "declares it; remove it"
     end
   end
@@ -112,7 +112,7 @@ local requirers: {string: Restriction} = {
   },
   ["internal.cosmic.compiled"] = {
     files = { "internal.build.lua_tail", "cmd.cosmic.sandbox", "internal.build.repl", "internal.build.standalone", "internal.build.test_worker", "internal.build.fact_hook_test",
-      "core.class_form_test", "core.surface_test", "lang.check_programs", "lang.codegen_test", "internal.build.lua_tail_test", "internal.build.pipeline_test",
+      "core.class_form_test", "core.surface_test", "lang.check_programs", "lang.codegen_test", "internal.build.lua_tail_test", "internal.build.pipeline_test", "internal.cosmic.own_require",
       "cosmic.coverage_test", "internal.build.load_module", "internal.build.child_policy_database_fixture", "internal.build.coverage.syntax_lines_test",
       "test.coverage_cache_test", "test.coverage_name_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
@@ -124,7 +124,7 @@ local requirers: {string: Restriction} = {
     files = { "cosmic.fuzz", "internal.build.load_module",
       "cmd.cosmic.sandbox", "internal.build.link_resolve", "internal.build.repl", "internal.build.sealed_worker_test", "internal.build.standalone",
       "internal.build.test_closure_diagnostic_test", "internal.build.test_closure_test", "internal.build.test_worker_test", "core.load_env_test", "core.surface_test",
-      "cosmic.coverage_test", "cosmic.flags_test", "lang.stdlib_test", "test.coverage_cache_test" },
+      "cosmic.coverage_test", "cosmic.flags_test", "internal.cosmic.own_require", "lang.stdlib_test", "test.coverage_cache_test" },
     why = "only the modules that run a program or a hook as a chunk of Lua text take the globals whole, as its " ..
       "environment: it holds `require`, which lets a chunk load modules the build does not see; any other module " ..
       "passes the chunk the few names it needs. The links read them for the names Lua has",
@@ -158,14 +158,14 @@ end
 
 --- Each module of the standard library a program can load that requires a module of `db` outside it, for its types too, as
 --- `<module>: requires <name>: <why>`. The tool holds both, so a test of the module passes, and a program
---- that `cosmic build` writes holds the library alone ([`LibraryNames`]): it cannot load the module, nor
+--- that `cosmic build` writes holds the library and its checker alone ([`LibraryNames.carried`]): it cannot load the module, nor
 --- a check of it find the types.
 function tree_declares.library(db: Build): {string}
   local rows, trouble = db:rows(
     "WITH RECURSIVE reached(path) AS (SELECT path FROM public_modules " ..
       "UNION SELECT i.requires FROM imports i JOIN reached r ON i.path = r.path) " ..
       "SELECT i.path, i.requires FROM imports i WHERE i.path IN (SELECT path FROM reached) AND " ..
-      LibraryNames.where("i.path") .. " AND NOT " .. LibraryNames.where("i.requires") ..
+      LibraryNames.carried("i.path") .. " AND NOT " .. LibraryNames.carried("i.requires") ..
       " AND i.requires IN (SELECT path FROM modules) ORDER BY i.path, i.requires")
   if rows == nil then
     return { "reading the imports: " .. tostring(trouble) }
@@ -173,7 +173,7 @@ function tree_declares.library(db: Build): {string}
   local out: mut {string} = {}
   for _, row in ipairs(rows) do
     out[#out + 1] = row:text(1) .. ": requires " .. row:text(2) .. ", which no program that `cosmic build` writes holds: " ..
-      "a module of the standard library requires only `cosmic.*` and `internal.cosmic.*`, so move what it needs there"
+      "a module of the standard library requires only `cosmic.*`, `internal.cosmic.*` and `lang.*`, so move what it needs there"
   end
   return out
 end

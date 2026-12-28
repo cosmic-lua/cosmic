@@ -9,7 +9,7 @@ local Proc = require("cosmic.proc")
 local fanout = require("internal.build.compile_fanout")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local fixture = require("internal.build.docs_fixture")
 local rebuild = require("internal.build.rebuild")
 local symbols = require("internal.cosmic.symbols")
@@ -576,23 +576,26 @@ local function test_a_restricted_member_used_outside_its_files_is_refused(dir: s
   assert(#found == 0, table.concat(found, "\n"))
 end
 
---- A module of the library that a program can load requires the library alone: the tool holds more, a program does not.
+--- A module of the library that a program can load requires the library and the checker (`lang.*`) alone, and the checker
+--- requires no more: the tool holds more, a program does not.
 local function test_a_library_module_requiring_one_outside_the_library_is_refused(dir: string)
   local function plain(name: string): string
     return source("local record " .. name, "end", "return " .. name)
   end
   local db = fixture.database(dir, {
-    ["lang/words.tl"] = plain("words"),
-    ["lang/kinds.tl"] = plain("kinds"),
-    ["internal/cosmic/held.tl"] = source('local _ = require("lang.words")', "local record held", "end", "return held"),
-    ["internal/cosmic/apart.tl"] = source('local _ = require("lang.words")', "local record apart", "end", "return apart"),
+    ["internal/build/words.tl"] = plain("words"),
+    ["internal/build/kinds.tl"] = plain("kinds"),
+    ["lang/checks.tl"] = source('local _ = require("internal.build.words")', "local record checks", "end", "return checks"),
+    ["internal/cosmic/held.tl"] = source('local _ = require("internal.build.words")', "local record held", "end", "return held"),
+    ["internal/cosmic/apart.tl"] = source('local _ = require("internal.build.words")', "local record apart", "end", "return apart"),
     ["cosmic/shown.tl"] = source("--- Shows.", "--- @public", 'local _ = require("internal.cosmic.held")',
-      'local type _kinds = require("lang.kinds")', "local record shown", "end", "return shown"),
+      'local _ = require("lang.checks")', 'local type _kinds = require("internal.build.kinds")', "local record shown", "end", "return shown"),
   })
   local found = tree_declares.library(db)
-  assert(#found == 2, table.concat(found, "\n"))
-  assert(support.nth(found, 1):find("cosmic.shown: requires lang.kinds, which no program", 1, true) == 1, found[1])
-  assert(support.nth(found, 2):find("internal.cosmic.held: requires lang.words, which no program", 1, true) == 1, found[2])
+  assert(#found == 3, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("cosmic.shown: requires internal.build.kinds, which no program", 1, true) == 1, found[1])
+  assert(support.nth(found, 3):find("lang.checks: requires internal.build.words, which no program", 1, true) == 1, found[3])
+  assert(support.nth(found, 2):find("internal.cosmic.held: requires internal.build.words, which no program", 1, true) == 1, found[2])
 end
 
 --- The loader of a module by a name computed at run time is kept to the tool's entry and the test worker by who may

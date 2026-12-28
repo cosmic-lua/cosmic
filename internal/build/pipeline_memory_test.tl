@@ -2,8 +2,9 @@
 --- a module is the declarations the next module reads, and not the module's tokens, syntax tree and scopes, which are most
 --- of what a build holds while it is read. A tree of a thousand modules is checked in a few of them at a time.
 local ShapeStub = require("internal.build.shape_stub")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local Programs = require("lang.check_programs")
 local Scopes = require("lang.scopes")
 local Test = require("cosmic.test")
@@ -23,7 +24,7 @@ local BUDGET <const> = 1000
 --- The [`cosmic.shape`] of the cases that resolve a record: the calls of `record_of` are given what the build knows of the record.
 local SHAPE <const>: {string: string} = ShapeStub.standard()
 
-local function options(): Pipeline.Options
+local function options(): Alone.Options
   return {
     globals = {
       sources = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },

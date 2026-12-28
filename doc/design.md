@@ -237,9 +237,40 @@ a volume, with SQLite's locks taken on a system file beside the volume's
 own. A program started by [`cosmic.child`] mounts its parent's volumes
 from an environment variable before its main module runs.
 
+A program can also serve the files of a directory itself
+([`cosmic.directory`]). They are mounted as a volume's are
+([`internal/cosmic/mounted_files.tl`]). Each call asks the serving
+program on a connection of its own
+([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a
+loopback port. A stream is that connection's own descriptor, so waiting
+on it is a wait of the system, and its server notices when a reader
+ends.
+
+A client can give `cosmic machine` a person's API keys
+([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
+https hosts through its proxy on the loopback. The program sends
+`key:HOST` in an authorization header, and the machine makes that
+request again with the key, as a sandbox's relay does for a `credential`
+grant.
+
+[`cosmic.watch`] waits for files to change, with one queue of the system
+([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
+stream that the host fills. A mounted volume adds its files to the same
+queue. The system tells of a write to the volume's log, whoever makes
+it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
+file's time of change, which moves on with every change.
+
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
-the log and the journal, as it goes to disk, bound to its place.
+the log and the journal, as it goes to disk, bound to its place. A
+volume passes its key on and knows no more of it. A child gets the keys
+of its parent's volumes through a pipe, because others can read an
+environment. In a page, [`core/wasm/passkey.mjs`] makes such a key from
+a passkey, and the page gives it to the program.
+
+A page keeps a person's API keys outside of its host
+([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
+header, and the page puts in the key as `fetched` makes the request.
 
 A large program does not need to download in full before it starts.
 `cosmic pack --page` splits its database into parts, placing what
@@ -247,6 +278,15 @@ startup loads first ([`internal/build/page_parts.tl`]), and
 `PartedBytes` loads each part when SQLite reads a page from it. The
 order comes from the program's import graph rather than a profiling run,
 so packing never runs the program.
+
+With `--app`, the page also gets a service worker
+([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file.
+Each load asks the network for that list and the page, and takes each
+file from what the browser keeps under its digest, so it also works
+without a network. The program's index names the digest of each part, and
+a part is asked for with it, so the service worker never mixes parts of
+two versions. Over a slow network this is also
+the fastest reload, because no kept file is asked about.
 
 A page can also offer a virtual file whose bytes it generates on demand
 (`Host.offer`). Opening it opens a stream. An open, read, or write
@@ -318,7 +358,12 @@ failure message says the call is absent.
 `PrivateFiles` keeps a pool of files open from startup because the
 browser only opens files asynchronously and SQLite cannot wait. A log
 makes multi-file changes atomic, so a closed tab or power loss leaves
-either the old state or the new. Each block is sealed with
+either the old state or the new. A write reserves its space in the
+browser's quota before it is accepted and is refused when the quota is
+full, so accepted bytes can be committed, and files can still be read,
+changed, and removed. Reserved space that no commit used is zeros at the
+end of a file. A database in shared memory (`SharedFiles`) reserves only
+at the commit. Each block is sealed with
 XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
 not hide or detect file counts, file lengths, rollback to an older copy
 of a file or block, or file truncation. Other code in the same origin is
@@ -326,7 +371,8 @@ trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
 random points and verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
-persist across a reload.
+persist across a reload, and where the app starts with its server
+stopped.
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
@@ -421,8 +467,8 @@ build. Because it is unstripped, every runner builds it at one fixed
 path so no runner's path appears in its bytes.
 
 The C layer is POSIX plus a declared platform seam. There is no
-signalfd, inotify, epoll, or procfs outside modules guarded as
-Linux-only.
+signalfd, epoll, or procfs outside modules guarded as Linux-only, and
+inotify has a kqueue beside it in one file ([`core/watch.c`]).
 
 ### the line between C and Teal
 
@@ -696,7 +742,7 @@ of `cosmic.*`, but they are undocumented and are not part of the public
 API. Each export must still be used. Only cosmic's own `cosmic/`,
 `internal/build/`, `cmd/`, `test/`, and tests may require one. A project
 tree's module that requires an internal Teal module is refused
-([`internal.build.positions`]).
+([`lang.positions`]).
 
 A caller that queries `package.searchers` for a raw wrapper by hand
 receives its raw table too. That is not an escalation, because the raw
@@ -853,7 +899,7 @@ input to the build, never to the runtime. One database holds:
   requires. Two rows are not modules: `lang.prelude` and `lang.stdlib`.
   They hold the text of [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`],
   the globals the checker types a project against
-  ([`internal/build/checker_declarations.tl`]).
+  ([`lang/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. There is one row per
   literal `return nil, ...` or `return false, ...` message under a
   top-level function or a function it returns, naming the documented
@@ -1180,7 +1226,7 @@ Semantic identities keep different kinds of reuse separate:
   tree readers, and the statements that write their rows. It is not the
   whole compiler identity and holds nothing of the checker, which no
   module in that walk requires. An edit that only a compile runs
-  (internal.build.plans, lang/check/, [`internal.build.driver`])
+  (internal.build.plans, lang/check/, [`lang.driver`])
   triggers no re-parsing. An edit to the lexer or parser parses every
   source again.
 - The writer identity holds the code and core image that determine a
@@ -1622,11 +1668,11 @@ it:
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the tree
   and what the checker concludes. [`lang/fact_wraps.tl`] adds the checks
   of a checked run (below).
-- [`internal/build/pipeline.tl`] and [`internal/build/driver.tl`] drive
+- [`internal/build/pipeline.tl`] and [`lang/driver.tl`] drive
   them over a tree. Each module's declarations come first, in the order
   its requires give. Then comes its body, with its errors judged against
   the markers (above), and then its Lua and bytecode.
-  [`internal/build/compile_grammar.tl`] does the same for
+  [`lang/compile_grammar.tl`] does the same for
   `cosmic compile` and a lone file.
 
 The Lua standard library's declarations are not in the checker. They are
@@ -1636,7 +1682,7 @@ in [`lang/stdlib.d.tl`], the typing the checker takes without proof.
 declarations. The tl license travels in the bill of materials, as
 [`internal/build/bom/tl.pin`]. Auditing or changing one is an edit of
 that file and touches no checker logic. The binary carries both as rows
-of `decls` ([`internal/build/checker_declarations.tl`]), so a project is
+of `decls` ([`lang/checker_declarations.tl`]), so a project is
 typed against the declarations of the tool that builds it. `cosmic docs`
 does not show them. It indexes the tree's modules, and neither file is a
 module.
@@ -1792,7 +1838,7 @@ The rules the checker holds, each with its own codes, are these.
 - There is no implicit conversion. `integer` is not concatenated without
   `tostring`, and a number does not compare with a string.
 - The error-slot discipline of the third principle
-  ([`internal/build/syntax_contracts.tl`]) holds the tree's functions
+  ([`lang/syntax_contracts.tl`]) holds the tree's functions
   that return `T?, string`, or a failure record as one of their lists
   (`(T) | (nil, Failure)`), to the checks on their callers. A statement
   may not drop a `Failure?` that a function returns alone.
@@ -1802,14 +1848,14 @@ message is written from them. Each code has a row in the catalog
 ([`internal/build/error_catalog.tl`]) with the rule, why the language
 holds it and the fix, which `cosmic docs <code>` shows. A refusal of a
 form the old grammar wrote carries the fix that says how to write it now
-([`internal/build/removed_fix.tl`]). A rule that refuses more lands with
+([`lang/removed_fix.tl`]). A rule that refuses more lands with
 its code and its row together.
 
 The tree is held to the rules by markers. A stage of the checker may
 still make a finding in the tree. The stages are `scoped`, `declared`,
 `checked`, and `untyped` (for the calls whose callee the checker could
 not type). Such a finding is held where it occurs, by a trailing comment
-such as `-- checked: map_field` ([`internal/build/markers.tl`]). The
+such as `-- checked: map_field` ([`lang/markers.tl`]). The
 tests hold any, where they pass a wrong value on purpose, and a few
 files hold the codes [`internal/build/marked_files.tl`] lists, with the
 reason. A marker in any other file is refused. A module is refused for a
@@ -1844,6 +1890,16 @@ C modules as well as a project's modules. A literal name that no
 database holds is no edge, and a probe of it returns false when it runs.
 A `.d.tl` file imports only with `local type T = require("m")`, whose
 name is a literal already.
+
+[`cosmic.load`] is the one way for a program to run a Teal file that the
+build does not see. It is no `require`: the program names the type that
+the file must return, the checker checks the file, and the program gets
+a value of that type or a failure ([`internal.cosmic.loading`]).
+[`cosmic.teal`] only checks. The checker is modules of `lang/`, which
+the library requires as any other, so a built program that requires one
+of the two carries it, with the whole standard library for the file to
+require, and no other program does. Nothing that a build carries, keys
+or lists depends on a file loaded so.
 
 `require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
@@ -2239,7 +2295,7 @@ reaches. [`cosmic.html`], [`cosmic.url`], [`cosmic.cbor`],
 The claim is about code. A function that a caller passes in does what
 the caller's code does, and a memory fault in the C below is not
 contained. Only a sandbox limits what a process may do. The rule is in
-[`internal.build.computes`].
+[`lang.computes`].
 
 Test support is a file in the top-level `test/` directory. In cosmic's
 own tree, a test or test support may be required only by a test or test
@@ -2247,7 +2303,7 @@ support, since the tool carries neither. A module of the library
 (`cosmic/` and `lang/`) requires only the library, so the library never
 requires the tool. One place does not fit the directory rule. It is a
 stated exception, with a `TODO:` in
-[`internal/build/positions.tl`]: `internal/cosmic/` is internal to the tree
+[`lang/positions.tl`]: `internal/cosmic/` is internal to the tree
 root, since the tool and its tests are the library's implementation too.
 
 That is the position rule again, rather than a list to maintain. It
@@ -2286,7 +2342,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
+  [`cosmic.volume`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
@@ -2313,14 +2370,14 @@ with the status `proposed`.
 [`internal/build/compile_fanout.tl`]: ../internal/build/compile_fanout.tl
 [`internal/build/seeded_boot.tl`]: ../internal/build/seeded_boot.tl
 [`internal.build.boot`]: ../internal/build/boot.tl
-[`internal.build.driver`]: ../internal/build/driver.tl
+[`lang.driver`]: ../lang/driver.tl
 [`internal.build.parse_derive`]: ../internal/build/parse_derive.tl
 [`internal.build.derivation`]: ../internal/build/derivation.tl
 [`internal.build.code_identity`]: ../internal/build/code_identity.tl
 [`internal.build.identity`]: ../internal/build/identity.tl
 [`internal.build.importer.analyzer_identity`]: ../internal/build/importer.tl
 [`internal.build.importer`]: ../internal/build/importer.tl
-[`internal.build.positions`]: ../internal/build/positions.tl
+[`lang.positions`]: ../lang/positions.tl
 [`internal.build.reboot.own_tool`]: ../internal/build/reboot.tl
 [`internal.build.reboot.checkout_exit`]: ../internal/build/reboot.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
@@ -2329,12 +2386,12 @@ with the status `proposed`.
 [`internal.build.writer`]: ../internal/build/writer.tl
 [`internal/build/bom.tl`]: ../internal/build/bom.tl
 [`internal/build/bom/tl.pin`]: ../internal/build/bom/tl.pin
-[`internal/build/checker_declarations.tl`]: ../internal/build/checker_declarations.tl
+[`lang/checker_declarations.tl`]: ../lang/checker_declarations.tl
 [`internal/build/closure_store.tl`]: ../internal/build/closure_store.tl
-[`internal/build/compile_grammar.tl`]: ../internal/build/compile_grammar.tl
+[`lang/compile_grammar.tl`]: ../lang/compile_grammar.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
 [`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
-[`internal/build/driver.tl`]: ../internal/build/driver.tl
+[`lang/driver.tl`]: ../lang/driver.tl
 [`internal/build/error_catalog.tl`]: ../internal/build/error_catalog.tl
 [`internal/build/identity.tl`]: ../internal/build/identity.tl
 [`internal/build/importer.tl`]: ../internal/build/importer.tl
@@ -2346,10 +2403,10 @@ with the status `proposed`.
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
 [`cmd/cosmic/refresh.tl`]: ../cmd/cosmic/refresh.tl
-[`internal/build/removed_fix.tl`]: ../internal/build/removed_fix.tl
+[`lang/removed_fix.tl`]: ../lang/removed_fix.tl
 [`internal/build/seed.txt`]: ../internal/build/seed.txt
 [`internal/build/shared_compiles.tl`]: ../internal/build/shared_compiles.tl
-[`internal/build/syntax_contracts.tl`]: ../internal/build/syntax_contracts.tl
+[`lang/syntax_contracts.tl`]: ../lang/syntax_contracts.tl
 [`internal/build/test.tl`]: ../internal/build/test.tl
 [`internal/build/test_key.tl`]: ../internal/build/test_key.tl
 [`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
@@ -2447,16 +2504,20 @@ with the status `proposed`.
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
+[`core/wasm/app/offline.js`]: ../core/wasm/app/offline.js
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
+[`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
+[`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
 [`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
+[`core/watch.c`]: ../core/watch.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2467,6 +2528,7 @@ with the status `proposed`.
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
+[`cosmic.directory`]: ../cosmic/directory.tl
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
@@ -2479,6 +2541,7 @@ with the status `proposed`.
 [`cosmic.http.server`]: ../cosmic/http/server.tl
 [`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
+[`cosmic.load`]: ../cosmic/load.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.password`]: ../cosmic/password.tl
@@ -2493,11 +2556,13 @@ with the status `proposed`.
 [`cosmic.stream`]: ../cosmic/stream.tl
 [`cosmic.string`]: ../cosmic/string.tl
 [`cosmic.tar`]: ../cosmic/tar.tl
+[`cosmic.teal`]: ../cosmic/teal.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
 [`cosmic.volume`]: ../cosmic/volume.tl
+[`cosmic.watch`]: ../cosmic/watch.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
@@ -2515,28 +2580,32 @@ with the status `proposed`.
 [`Fs.status`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
-[`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
 [`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
+[`internal.cosmic.loading`]: ../internal/cosmic/loading.tl
 [`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
 [`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/marked_files.tl`]: ../internal/build/marked_files.tl
-[`internal/build/markers.tl`]: ../internal/build/markers.tl
-[`internal/build/positions.tl`]: ../internal/build/positions.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
+[`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
+[`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
+[`lang.computes`]: ../lang/computes.tl
 [`lang.lexer`]: ../lang/lexer.tl
+[`lang/markers.tl`]: ../lang/markers.tl
+[`lang/positions.tl`]: ../lang/positions.tl
 [`Net.listen`]: ../cosmic/net.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl

@@ -1,4 +1,4 @@
---- Windowed programs for `cosmic desktop`, written in Teal. A program describes what its window shows as data and
+--- Windowed programs for the desktop of use.cosmic.as, written in Teal. A program describes what its window shows as data and
 --- what each part does. The desktop draws the window in the style of all its windows.
 ---
 ---     local Ui = require("cosmic.ui")

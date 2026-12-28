@@ -7,7 +7,7 @@ local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Url = require("cosmic.url")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local record protocol
   --- A reader of framed messages.

@@ -14,11 +14,11 @@
 ---     print(session:enter("local x = 20").text)         -- ""
 ---     print(session:enter("x + 1").text)                -- "21"
 
-local type Driver = require("internal.build.driver")
+local type Driver = require("lang.driver")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
-local Pipeline = require("internal.build.pipeline")
-local Nearby = require("internal.build.chunk_requires")
+local Alone = require("lang.alone")
+local Nearby = require("lang.chunk_requires")
 local Compiled = require("internal.cosmic.compiled")
 local Globals = require("internal.cosmic.globals")
 
@@ -377,15 +377,15 @@ end
 --- One session: what its entries declared, and the values.
 local class Session
   --- The entries kept so far, each ending in a newline, under a first line left empty, on which the checker writes the
-  --- `require` of a module named but not required ([`Pipeline.implied`]).
+  --- `require` of a module named but not required ([`Alone.implied`]).
   mut text: string
   --- Its lines.
   mut lines: integer
   --- The cell of each name ([`SCOPE`]).
   mut cells: {string: any}
-  checker: Pipeline.Kept
+  checker: Alone.Kept
   --- The modules of the working directory the checker read, and those that ran.
-  found: mut {string: Pipeline.Nearby}
+  found: mut {string: Alone.Nearby}
   loaded: mut {string: any}
   --- The names it has only from a module that an entry named and nothing required.
   modules: mut {string: boolean}
@@ -500,10 +500,10 @@ end
 
 --- A new session, or nil and why where this tool holds no declarations.
 function Repl.new(): Session?, string
-  local options, trouble = Pipeline.alone()
+  local options, trouble = Alone.options()
   if options == nil then return nil, trouble end
-  local found: mut {string: Pipeline.Nearby} = {}
-  local carried = Pipeline.carried()
+  local found: mut {string: Alone.Nearby} = {}
+  local carried = Alone.carried()
   local near = Nearby.provider({ "." }, found)
   options = { globals = options.globals, types = options.types, project = options.project, nearby = found, lax = true,
     throwaway = true, goes_on = true,
@@ -514,7 +514,7 @@ function Repl.new(): Session?, string
   local loaded: mut {string: any} = {}
   local modules: mut {string: boolean} = {}
   local session: Session = { modules = modules, text = "\n", lines = 1, cells = cells, found = found, loaded = loaded,
-    checker = Pipeline.kept_alone("repl", options, nil, false, false) }
+    checker = Alone.keeping("repl", options, nil, false, false) }
   return session, ""
 end
 

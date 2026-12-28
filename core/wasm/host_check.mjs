@@ -17,7 +17,8 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
-import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
+import {Keys} from './keys.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -30,8 +31,9 @@ const random = below => {
 };
 
 // The storage. A call after the stop fails, as nothing runs then. `room` is
-// what the disk still takes.
-const pools = new Map(), storage = {stopped: false, calls: Infinity, room: Infinity};
+// what the disk still takes. As in Chrome, an open file takes twice what it had when it needs more, or is
+// refused, and gives that back only as it is closed; with `exact` it takes what it is long.
+const pools = new Map(), storage = {stopped: false, calls: Infinity, room: Infinity, exact: false};
 class Stop extends Error {}
 const resized = (bytes, size) => {
   const copy = new Uint8Array(size);
@@ -53,7 +55,17 @@ class Handle {
   constructor(file) {
     if (file.held) throw new DOMException('held', 'NoModificationAllowedError');
     this.file = file;
+    this.taken = file.bytes.length;
     file.held = true;
+  }
+  /** Takes the place of `size` bytes, and says whether the disk has it. */
+  takes(size) {
+    let next = storage.exact ? size : this.taken;
+    if (!storage.exact && size > next) for (next = 65536; next < size;) next *= 2;
+    if (next - this.taken > storage.room) return false;
+    storage.room -= next - this.taken;
+    this.taken = next;
+    return true;
   }
   getSize() { return this.file.bytes.length; }
   read(into, {at}) {
@@ -63,19 +75,19 @@ class Handle {
   }
   write(from, {at}) {
     step();
-    const more = Math.max(0, at + from.length - this.file.bytes.length);
-    if (more > storage.room) {
+    if (!this.takes(Math.max(this.file.bytes.length, at + from.length))) {
       if (random(2)) throw new DOMException('full', 'QuotaExceededError');
-      from = from.subarray(0, Math.max(0, from.length - (more - storage.room)));
+      from = from.subarray(0, Math.max(0, this.file.bytes.length - at));
     }
-    storage.room -= Math.max(0, at + from.length - this.file.bytes.length);
     this.file.waiting.push({from: from.slice(), at});
-    this.file.bytes = written(this.file.bytes, from, at);
+    // In place, where no flush has these bytes too: a commit writes one block after another.
+    if (this.file.bytes !== this.file.kept && at + from.length <= this.file.bytes.length) this.file.bytes.set(from, at);
+    else this.file.bytes = written(this.file.bytes, from, at);
     return from.length;
   }
   truncate(size) {
     step();
-    storage.room += this.file.bytes.length - size;
+    if (!this.takes(size)) throw new DOMException('full', 'QuotaExceededError');
     this.file.waiting.push({size});
     this.file.bytes = resized(this.file.bytes, size);
   }
@@ -84,7 +96,10 @@ class Handle {
     this.file.kept = this.file.bytes;
     this.file.waiting = [];
   }
-  close() { this.file.held = false; }
+  close() {
+    this.file.held = false;
+    storage.room += this.taken - this.file.bytes.length;
+  }
 }
 const fileHandle = file => ({kind: 'file', createSyncAccessHandle: async () => new Handle(file)});
 const directory = files => ({
@@ -94,11 +109,17 @@ const directory = files => ({
   },
   async *entries() { for (const [name, file] of [...files]) yield [name, fileHandle(file)]; },
 });
-const root = {getDirectoryHandle: async name => {
+const turns = {}, single = new Map(), root = {getDirectoryHandle: async name => {
   if (!pools.has(name)) pools.set(name, new Map());
   return directory(pools.get(name));
+}, getFileHandle: async name => {
+  if (!single.has(name)) single.set(name, new Blob());
+  return {getFile: async () => single.get(name), createWritable: async () => {
+    const parts = [];
+    return {write: async part => { parts.push(part); }, close: async () => { single.set(name, new Blob(parts)); }};
+  }};
 }};
-Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}}, configurable: true});
+Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}, locks: {request: (name, body) => (turns[name] = (turns[name] ?? Promise.resolve()).catch(() => {}).then(body))}}, configurable: true});
 
 /** What is there after a stop: all that the calls did, or, after a loss of power, what each file had at its last flush
  *  and any of the calls since, whole, cut short at a sector, or with zeros for its bytes. */
@@ -127,6 +148,8 @@ const contents = file => {
 };
 const isFull = error => error.errno === 51 || error.name === 'QuotaExceededError';
 
+/** `n`, and now and then so much more that a commit comes in the middle of a write. */
+const large = n => random(40) ? n : n * (50 + random(600));
 /** One change of a file of `pool`, as a program makes them, and the same of `model`, name to bytes. */
 function change(pool, model) {
   const path = '/f' + random(5), named = pool.named, before = model.get(path) ?? new Uint8Array();
@@ -134,11 +157,11 @@ function change(pool, model) {
   model.set(path, before);
   const kind = random(12);
   if (kind < 6) {
-    const at = random(4) ? random(before.length + 1) : random(20000), from = new Uint8Array(1 + random(random(3) ? 300 : 12000)).fill(1 + random(255));
+    const at = random(4) ? random(before.length + 1) : random(large(20000)), from = new Uint8Array(1 + random(large(random(3) ? 300 : 12000))).fill(1 + random(255));
     file.write(from, at);
     model.set(path, written(before, from, at));
   } else if (kind < 8) {
-    const size = random(15000);
+    const size = random(large(15000));
     file.resize(size);
     model.set(path, resized(before, size));
   } else if (kind < 9) {
@@ -169,9 +192,39 @@ async function agrees() {
     for (let i = 0; i < 60; i++) {
       change(pool, model);
       for (const [path, bytes] of model) assert.equal(pool.named.get(path).size, bytes.length);
+      const [path, bytes] = [...model][random(model.size)] ?? [];
+      if (path) assert.deepEqual(contents(pool.named.get(path)), bytes);
     }
     pool.close();
   }
+}
+
+/** A block that was written or read is not read from the storage again, of any file, and none is that of a file gone. */
+async function holds() {
+  const pool = await PrivateFiles.open('held', sealed), files = ['/a', '/b'].map(path => pool.create(path, 'file'));
+  const text = files.map((file, i) => new Uint8Array(3 * 4096 + 5).fill(i + 1));
+  files.forEach((file, i) => file.write(text[i], 0));
+  pool.commit();
+  const kept = files.map(file => file.handle.file.bytes);
+  for (const file of files) file.handle.file.bytes = new Uint8Array(kept[0].length);
+  files.forEach((file, i) => assert.deepEqual(contents(file), text[i]));
+  files.forEach((file, i) => { file.handle.file.bytes = kept[i]; });
+  pool.remove(files[0], '/a');
+  pool.release(files[0]);
+  const numbers = () => [...pool.held.keys()].map(key => key - files[1].number * 2 ** 32);
+  assert.deepEqual(numbers(), [0, 1, 2, 3]);
+  // The most that are held, and the one used last stays longest.
+  files[1].resize(2048 * 4096);
+  pool.commit();
+  files[1].load(0);
+  files[1].resize(2050 * 4096);
+  pool.commit();
+  assert.equal(pool.held.size, 2048);
+  assert(numbers().includes(0) && !numbers().includes(1) && !numbers().includes(2));
+  files[1].resize(5);
+  pool.commit();
+  assert.deepEqual(numbers(), [0]);
+  pool.close();
 }
 
 /** After a stop at any call, every file a sealed pool names can be read, and all it holds is what one commit kept. */
@@ -179,22 +232,24 @@ async function stops(seed) {
   state = seed;
   pools.clear();
   const power = seed % 3 > 0, full = seed % 4 === 0;
+  storage.exact = seed % 8 === 0;
   let last = [new Map()];
   for (let opening = 0; opening < 4; opening++) {
     const pool = await PrivateFiles.open('p', sealed);
     const found = new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)]));
     // Names change at once and bytes at a commit, so bytes are held to what some commit had under any name.
-    if (!full) for (const bytes of found.values()) {
+    for (const bytes of found.values()) {
       assert(last.some(kept => [...kept.values(), new Uint8Array()].some(one => Buffer.compare(one, bytes) === 0)), 'a file holds what no commit kept');
     }
     const model = new Map(found), commit = pool.commit;
     last = [new Map(found)];
     pool.commit = function () {
       last.push(new Map([...this.named].map(([path, file]) => [path, contents(file)])));
-      commit.call(this);
+      try { commit.call(this); } catch (error) { throw isFull(error) ? new Error('a commit was refused') : error; }
+      for (const file of this.named.values()) assert.equal(file.length, file.handle.getSize());
     };
     storage.calls = random(200);
-    if (full) storage.room = random(100000);
+    if (full) storage.room = random(random(2) ? 100_000 : 10_000_000);
     try {
       for (let i = 0; i < 100; i++) {
         try { change(pool, model); } catch (error) { if (!isFull(error)) throw error; }
@@ -203,6 +258,113 @@ async function stops(seed) {
     } catch (error) { if (!(error instanceof Stop)) throw error; }
     afterStop(power);
   }
+}
+
+/** A full storage refuses a write that needs more of it, and nothing else: what was accepted is kept, at a commit or by the
+ *  opening after a stop, and can be changed and made less. */
+async function fills() {
+  for (const exact of [false, true]) for (const [room, piece] of [[2 ** 20, 65536], [6 * 2 ** 20, 65536], [20 * 2 ** 20, 300_001], [20 * 2 ** 20, 7 * 2 ** 20]]) {
+    storage.exact = exact;
+    let pool = await PrivateFiles.open('full', sealed), size = 0;
+    const model = new Map(), write = (path, from, at) => {
+      pool.named.get(path).write(from, at);
+      model.set(path, written(model.get(path), from, at));
+    };
+    const holds = async stops => {
+      const left = storage.room;
+      if (stops) afterStop(stops === 'power'); else pool.close();
+      if (stops) storage.room = left;
+      pool = await PrivateFiles.open('full', sealed);
+      assert.deepEqual(new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)])), model);
+    };
+    for (const path of ['/a.db', '/a.db-journal', '/b', '/empty']) { pool.create(path, 'file'); model.set(path, new Uint8Array()); }
+    write('/b', new Uint8Array(50_000).fill(9), 0);
+    storage.room = room;
+    const fill = () => assert.throws(() => { for (;; size += piece) write('/a.db', new Uint8Array(piece).fill(1 + size % 250), size); }, isFull);
+    fill();
+    const grown = size;
+    // Each of these is refused or done, whole, and holds up nothing that comes after it.
+    const tries = work => { try { work(); } catch (error) { assert(isFull(error), error); } };
+    tries(() => write('/a.db-journal', new Uint8Array(8 * 2 ** 20).fill(3), 0));
+    assert.throws(() => pool.named.get('/b').resize(2 ** 29), isFull);
+    write('/b', new Uint8Array(50_000).fill(8), 0);
+    if (grown) write('/a.db', new Uint8Array(grown).fill(2), 0);
+    pool.commit();
+    const kept = new Map(model);
+    // Room for what the next opening does not know of.
+    storage.room += 200_000;
+    tries(() => write('/b', new Uint8Array(3000).fill(7), 50_000));
+    model.clear();
+    for (const [path, bytes] of kept) model.set(path, bytes);
+    await holds('stop');
+    await holds('power');
+    pool.remove(pool.named.get('/empty'), '/empty');
+    model.delete('/empty');
+    for (const path of ['/a.db', '/a.db-journal']) {
+      pool.named.get(path).resize(100);
+      model.set(path, resized(model.get(path), 100));
+      pool.commit();
+    }
+    await holds();
+    write('/a.db', new Uint8Array(50_000).fill(4), 100);
+    await holds();
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
+    // A commit comes in the middle of a write to a file that was cut before.
+    pool = await PrivateFiles.open('full', sealed);
+    model.clear();
+    pool.create('/c', 'file');
+    model.set('/c', new Uint8Array());
+    write('/c', new Uint8Array(8 * 2 ** 20).fill(1), 0);
+    pool.commit();
+    const c = pool.named.get('/c');
+    c.resize(0);
+    model.set('/c', new Uint8Array());
+    storage.room = 0;
+    write('/c', new Uint8Array(7 * 2 ** 20).fill(2), 0);
+    pool.commit();
+    write('/c', new Uint8Array(100).fill(3), 4_500_000);
+    pool.commit();
+    assert.equal(c.length, c.handle.getSize());
+    // One far away is refused, and takes nothing.
+    storage.room = Infinity;
+    assert.throws(() => c.write(new Uint8Array(1), 3 * 2 ** 30), isFull);
+    assert.equal(c.length, c.handle.getSize());
+    assert(c.length < 9 * 2 ** 20);
+    await holds();
+    pool.close();
+    pools.delete('full');
+    // A pool that is made where there is little: what it accepts it keeps.
+    model.clear();
+    storage.room = 3 * 2 ** 20;
+    pool = await PrivateFiles.open('full', sealed);
+    pool.create('/d', 'file');
+    model.set('/d', new Uint8Array());
+    size = 0;
+    tries(() => { for (; size < 2 ** 24; size += 65536) write('/d', new Uint8Array(65536).fill(1), size); });
+    await holds();
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
+  }
+  // A shared database that has no place is not kept in part, whatever else is.
+  const shared = new SharedFiles(await PrivateFiles.open('full', sealed), {databases: ['/s.db'], most: 2 ** 26}), db = shared.create('/s.db', 'file');
+  db.write(new Uint8Array(2 ** 20).fill(1), 0);
+  shared.commit();
+  const other = shared.create('/other', 'file');
+  storage.room = 100_000;
+  db.write(new Uint8Array(4 * 2 ** 20).fill(2), 0);
+  assert.throws(() => db.flush(), isFull);
+  other.write(new Uint8Array(10), 0);
+  other.flush();
+  shared.store.close();
+  storage.room = Infinity;
+  const pool = await PrivateFiles.open('full', sealed);
+  assert.deepEqual(contents(pool.named.get('/s.db')), new Uint8Array(2 ** 20).fill(1));
+  pool.close();
+  pools.delete('full');
+  storage.exact = false;
 }
 
 async function refusals() {
@@ -235,14 +397,14 @@ async function tampering() {
   const whole = a.handle.file.bytes, start = 8192, block = 4096 + 40;
   const refused = (what, bytes) => {
     a.handle.file.bytes = bytes;
-    a.last = null;
+    pool.forget(a);
     assert.throws(() => contents(a), {errno: 29}, what);
   };
-  for (let at = start; at < whole.length; at += 97) refused(`byte ${at}`, whole.map((byte, i) => i === at ? byte ^ 1 : byte));
+  for (let at = start; at < a.kept; at += 97) refused(`byte ${at}`, whole.map((byte, i) => i === at ? byte ^ 1 : byte));
   refused('a block moved', written(whole, whole.subarray(start + block, start + 2 * block), start));
   refused('a block of another file', written(whole, b.handle.file.bytes.subarray(start, start + block), start));
   a.handle.file.bytes = whole;
-  a.last = null;
+  pool.forget(a);
   assert.deepEqual(contents(a), words);
   pool.close();
 }
@@ -357,7 +519,7 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
   'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["/bin/page","agent","worker","--modules","none"] false,false,false  print(${i})\n`).join('') +
   `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\nvisits ${visit}\n` +
-  `in a volume ${'x'.repeat(visit)} in /home/notes\n`;
+  `in a volume ${'x'.repeat(visit)} in /home/notes\nencrypted ${'y'.repeat(visit)}\nthe database is encrypted, and no key was given\n`;
 
 /** The program in `folder` loads from an address, whole but for a part that is cut short there, which is left to be loaded again. */
 async function loads(folder, database) {
@@ -427,6 +589,8 @@ child's lock false
 child's lock true
 unlinked false, a terminal false
 mode 100750 through held
+child read of its parent
+child read of its parent
 `]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
 a long name ENAMETOOLONG
@@ -439,7 +603,18 @@ made in the directory that moved true
 in one that is gone ENOENT
 run without its mode EACCES
 `]);
+    // A program is told of the files that change, whoever writes them: at last the page, as another host's worker does.
+    const files = new SharedFiles(await PrivateFiles.open('watched', sealed), {databases: ['/shared.db']});
+    files.create('/shared.db', 'file');
+    const writes = (host, said) => Buffer.concat(said).includes('the page writes') ? SharedBytes.from(host.shared.nodes.get('/shared/shared.db').bytes.message, () => true).write(Buffer.from('x'), 0) : setTimeout(writes, 50, host, said);
+    const told = "an append: file\nanother file in its place: file\na child's: file\na child's in the directory: dir\nan append there: dir\na new file: none\na mode: file\na move: dir\nbeside them timed out\n";
+    assert.deepEqual(await run({PWD: '/tmp'}, undefined, ['watches'], (host, said) => { host.mount('/shared', files); writes(host, said); }), [0, `${told}${told}the page writes\ntold of /shared/shared.db\n`]);
+    files.remove(files.list()[0].bytes, '/shared.db');
+    files.close();
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
+    // A program serves files, which another uses.
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['directories']), [0, 'has body ctl event, first\n/windows/ctl: no such command\nfollows\ntold an event\nevent 0\n' +
+      'has body ctl event, by a child, twice\n/windows/ctl: no such command\nfollows\nsignal 130\nholds by a child, twice, and itself reads by a child, twice\n']);
     if (Host.PAUSES || workers) assert.deepEqual(await run({PWD: '/data'}, undefined, ['turns']), [0, "the child's turn true 0\nstopped 130\n"]);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
@@ -903,6 +1078,48 @@ async function asks() {
   } finally { server.close(); }
 }
 
+/** The keys that the page puts into requests: where one goes, and the file that has them. */
+async function keysOfHosts() {
+  const HOST = 'api.example.com', KEY = 'sk-secret', reached = [];
+  const keys = await Keys.open('keys');
+  await assert.rejects(keys.keep(HOST, 'a key\n'), error => /visible ASCII/.test(error.message) && !error.message.includes('a key\n'));
+  for (const wrong of [`https://${HOST}`, `${HOST}/v1`, '']) await assert.rejects(keys.keep(wrong, KEY));
+  await assert.rejects(keys.keep(HOST, undefined), /visible ASCII/);
+  await keys.keep(`${HOST.toUpperCase()}:443`, KEY);
+  const signed = keys.signed(async (url, how) => { reached.push([url, Object.fromEntries(how.headers)]); return new Response('fine'); });
+  const sent = async (headers, url = `https://${HOST}:443/v1`) => { reached.length = 0; await signed(url, {method: 'GET', headers: new Headers(headers)}); return reached[0][1]; };
+  const name = `key:${HOST}`, basic = password => `Basic ${btoa(`me:${password}`)}`;
+  for (const [header, given, wanted] of [['authorization', `Bearer ${name}`, `Bearer ${KEY}`], ['authorization', name, KEY], ['x-api-key', name, KEY], ['x-goog-api-key', name, KEY],
+    ['authorization', basic(name), basic(KEY)], ['authorization', `Basic ${btoa(name + ':')}`, `Basic ${btoa(KEY + ':')}`], ['authorization', `Bearer ${name.toUpperCase()}`, `Bearer ${KEY}`], ['authorization', `Bearer ${name}x`, null], ['authorization', `Bearer a ${name}`, null], ['authorization', 'Bearer key:other.example', null],
+    ['authorization', 'Basic !', null], ['user-agent', name, null], ['x-other', name, null]]) assert.equal((await sent({[header]: given}))[header], wanted ?? given, `${header}: ${given}`);
+  assert.deepEqual(await sent({authorization: `Bearer ${name}`}, 'https://other.example/'), {authorization: `Bearer ${name}`}, 'a key goes to its own host alone');
+  await assert.rejects(sent({authorization: 'Bearer key:none.example'}, 'https://none.example/'), /there is no key for none\.example/);
+  // A program's own request, through the host, which is told why there is no answer.
+  const tls = fetching(signed), ask = async words => {
+    const said = [], stream = new Host({schemes: {tls}, out: (_, bytes) => said.push(bytes)}).openUrl(`tls:${words}:443`);
+    reached.length = 0;
+    stream.write(Buffer.from(`GET /v1 HTTP/1.1\r\nAuthorization: Bearer key:${words}\r\n\r\n`));
+    for (let i = 0; !stream.ended; i++) { assert(i < 10000, 'no answer'); await new Promise(done => setTimeout(done, 1)); }
+    return stream.failed ? Buffer.concat(said).toString() : reached[0];
+  };
+  assert.deepEqual(await ask(HOST), [`https://${HOST}:443/v1`, {authorization: `Bearer ${KEY}`}]);
+  assert.match(await ask('none.example'), /there is no key for none\.example/);
+
+  const text = async () => single.get('keys').text(), lock = new Uint8Array(32).fill(5);
+  assert.equal(await text(), JSON.stringify({[HOST]: KEY}));
+  const locked = await Keys.open('keys', {key: lock});
+  assert(!(await text()).includes('secret') && lock.every(byte => byte === 5), 'a plain file is encrypted as it is opened with a key');
+  await assert.rejects(keys.keep('a.example', 'k'), /encrypted, and no key was given/, 'one opened before that writes no plain file over it');
+  const beside = await Keys.open('keys', {key: lock});
+  await Promise.all([locked.keep('a.example', 'k'), beside.keep('b.example', 'k')]);
+  await locked.keep('a.example', null);
+  assert.deepEqual((await Keys.open('keys', {key: lock})).hosts(), [HOST, 'b.example']);
+  await assert.rejects(Keys.open('keys'), /encrypted, and no key was given/);
+  await assert.rejects(Keys.open('keys', {key: new Uint8Array(32)}), /encrypted with another key/);
+  single.set('other', new Blob([KEY]));
+  await assert.rejects(Keys.open('other'), error => error.message === 'other is no file of keys');
+}
+
 /** A program that a page starts by itself, as js/core.js does, has its sleep in C done when the call returns. */
 function sleeps() {
   const host = new Host(), memory = host.memory = new WebAssembly.Memory({initial: 1}), view = new DataView(memory.buffer), began = performance.now();
@@ -914,8 +1131,11 @@ function sleeps() {
 sleeps();
 await agrees();
 await asks();
+await keysOfHosts();
+await fills();
 await refusals();
 await tampering();
+await holds();
 mounts();
 marks();
 hides();

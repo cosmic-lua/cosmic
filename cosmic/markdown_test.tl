@@ -184,7 +184,7 @@ end
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
       "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* ", "[`", "[a `", "![![", "[`x``x```x````x`````x", "<details>\n",
-      "<details>\n</details>\n", "</details>\n" }) do
+      "<details>\n</details>\n", "</details>\n", "[](a)\\b " }) do
     local seen = {}
     local ok = false
     for _ = 1, ATTEMPTS do
@@ -315,6 +315,133 @@ local function test_list_from_zero()
   assert(render("0. a\n1. b") == '<ol start="0">\n<li>a</li>\n<li>b</li>\n</ol>\n')
 end
 
+--- The runs of text in `text` that is one block: each as what shows, and what of the source it stands for.
+local function runs(text: string): string
+  local out: mut {string} = {}
+  local function walk(node: Markdown.Node, offset: integer)
+    if node.kind == "text" then
+      local from = offset + node.offset - 1
+      table.insert(out, ("[%s=%s]"):format(node.text or "", text:sub(from, from + node.length - 1)))
+    end
+    for _, kid in ipairs(node.kids) do
+      walk(kid, offset)
+    end
+  end
+  for _, block in ipairs(Markdown.read(text).blocks) do
+    walk(block.node, block.offset)
+  end
+  return table.concat(out)
+end
+
+local function test_a_run_of_text_says_its_bytes_in_the_source()
+  assert(runs("a **b** \\*c") == "[a =a ][b=b][ = ][*c=*c]")
+  assert(runs("a_b_c ~d") == "[a_b_c ~d=a_b_c ~d]", "text with no mark in it is one run")
+  assert(runs("> one\n> two") == "[one\n=one\n][two=two]")
+  assert(runs("one\r\ntwo") == "[one=one][\n=\r\n][two=two]")
+  assert(runs("- a\n  ```lua\n  x\n   y\n  ```") == "[a=a][x\n=x\n][ y\n= y\n]")
+  assert(runs("```\nx\ny\n```") == "[x\ny\n=x\ny\n]")
+  assert(runs("\t\tx\ty") == "[    =\t\t][x\ty=x\ty][\n=]")
+  assert(runs("| a\\|b |\n|--|\n| `c` |") == "[a=a][|b=|b][c=c]")
+  assert(runs("<details><summary>a &lt;b</summary>\n\nc\n</details>") == "[a =a ][<=&lt;][b=b][c=c]")
+  assert(runs("[](a\\*b) [x](y) <http://z>") == "[a=a][*b=*b][ = ][x=x][ = ][http://z=http://z]")
+  assert(runs("a\0b") == "[a=a][\u{FFFD}=\0][b=b]")
+  assert(runs("`a\nb`") == "[a b=a\nb]")
+end
+
+local function test_a_node_says_what_it_is()
+  local blocks = Markdown.read("# T\n\n```form task\nname: words\n```\n\n3. a\n").blocks
+  assert(#blocks == 3)
+  local title, form, list = blocks[1]!, blocks[2]!, blocks[3]!
+  assert(title.node.kind == "heading" and title.node.level == 1)
+  assert(form.offset == 6 and form.node.language == "form" and form.node.info == "form task")
+  assert(form.node.text == "name: words\n" and form.node.length == #"```form task\nname: words\n```")
+  assert(list.node.start == 3 and list.node.kids[1]!.kids[1]!.tight == true)
+end
+
+--- What `draw` does not write is as usual, down to what is in it.
+local function test_a_function_writes_a_node_in_its_own_way()
+  local inside = 0
+  local function draw(node: Markdown.Node, usual: function(node: Markdown.Node): Html.SafeHtml): Html.SafeHtml
+    if node.kind == "text" and inside == 0 then
+      return Html.escape("<" .. tostring(node.offset) .. ">")
+    end
+    if node.language == "chart" then return Html.escape("chart " .. (node.text or "")) end
+    if node.kind ~= "link" then return usual(node) end
+    inside = inside + 1
+    local out = usual(node)
+    inside = inside - 1
+    return out
+  end
+  local function drawn(text: string): string
+    local out: mut {string} = {}
+    for _, block in ipairs(Markdown.read(text).blocks) do
+      out[#out + 1] = Html.raw(Markdown.write(block.node, draw))
+    end
+    return table.concat(out)
+  end
+  assert(drawn("- *a* [b](/c)") ==
+      '<ul>\n<li><em>&lt;4&gt;</em>&lt;6&gt;<a href="/c" rel="noopener noreferrer">b</a></li>\n</ul>\n')
+  assert(drawn("```chart\n1 2\n```") == "chart 1 2\n")
+end
+
+--- The numbers of the blocks of `after` whose node is one of `before`.
+local function same_nodes(before: Markdown.Document, after: Markdown.Document): string
+  local old: mut {Markdown.Node: boolean} = {}
+  for _, block in ipairs(before.blocks) do
+    old[block.node] = true
+  end
+  local out: mut {string} = {}
+  for i, block in ipairs(after.blocks) do
+    if old[block.node] ~= nil then out[#out + 1] = tostring(i) end
+  end
+  return table.concat(out, " ")
+end
+
+local function test_a_block_that_did_not_change_keeps_its_node()
+  local function kept(old: string, new: string): string
+    local before = Markdown.read(old)
+    return same_nodes(before, Markdown.read(new, before))
+  end
+  assert(kept("a\n\nb\n\nc", "a\n\nb\n\nc d") == "1 2")
+  assert(kept("a\n\nb\n", "a\n\nb\n\nc") == "1 2")
+  assert(kept("a\n\nb\n\nc\n\nd", "a\n\nlong b\n\nc\n\nd") == "1 3 4", "what stands after a change only moved")
+  assert(kept("a\n\n<details>\n\nb\n\nc\n", "a\n\n<details>\n\nb\n\nc\n</details>\n") == "1", "an end that comes late folds what is there")
+  assert(kept("a\n\n```\nb", "a\n\n```\nb\n```\nc") == "1")
+end
+
+--- The empty cells that the tables ahead of one leave to it are part of how it is read.
+local function test_a_table_with_other_empty_cells_is_not_the_same()
+  local wide = ("|a"):rep(101) .. "|\n" .. ("|-"):rep(101) .. "|\n" .. ("|x|\n"):rep(200)
+  local tail = "\n|a|b|\n|-|-|\n|x|\n"
+  local function cells(text: string, before: string): integer
+    local blocks = Markdown.read(text, Markdown.read(before)).blocks
+    return #blocks[#blocks]!.node.kids[2]!.kids
+  end
+  assert(cells("y\n" .. tail, wide .. tail) == 2)
+  assert(cells(wide .. tail, "y\n" .. tail) == 1)
+end
+
+local function test_emphasis_past_16_deep_shows_nothing()
+  local marks = ("*"):rep(40)
+  assert(render(marks .. "a" .. marks) == "<p>" .. ("<strong>"):rep(16) .. "a" .. ("</strong>"):rep(16) .. "</p>\n")
+end
+
+--- The work for a line at the end does not grow with the text ahead of it, but for a copy of the list of its blocks.
+local function test_a_line_at_the_end_of_a_long_text_is_cheap()
+  local text = ("A line with `code` and *more*, and [a link](/x).\n\n"):rep(20000)
+  local before = Markdown.read(text)
+  local whole = Clock.now_ns()
+  local _ = Markdown.read(text .. "x")
+  whole = Clock.now_ns() - whole
+  local best = whole
+  for _ = 1, 5 do
+    local began = Clock.now_ns()
+    local _ = Markdown.read(text .. "x", before)
+    best = math.min(best, Clock.now_ns() - began)
+  end
+  assert(best * 10 < whole, ("read on in %d ns, whole in %d ns"):format(best, whole))
+end
+
 --- A page of prose as the guides are written: short runs of text between code spans, links and emphasis.
 local BENCH_PAGE <const> = string.rep("## A heading\n\nA line of prose with `code`, a [link](/a?b=c&d) and *some* " ..
     "emphasis, that\ngoes on to a second line, isn't **long**, and ends.\n\n- an item\n- another, with `more`\n\n", 100)
@@ -323,5 +450,24 @@ local function bench_html_prose_17_kb(b: Bench.B)
   b.bytes = #BENCH_PAGE
   for _ = 1, b.n do
     local _ = Markdown.html(BENCH_PAGE)
+  end
+end
+
+local function bench_html_prose_170_kb(b: Bench.B)
+  local text = BENCH_PAGE:rep(10)
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Markdown.html(text)
+  end
+end
+
+local function bench_read_a_line_more_of_170_kb(b: Bench.B)
+  local text = BENCH_PAGE:rep(10)
+  local before = Markdown.read(text)
+  local more = text .. "- a line\n"
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Markdown.read(more, before)
   end
 end

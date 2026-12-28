@@ -1,40 +1,27 @@
---- `cosmic sql`: one SQL statement against a database, read-only. The
---- column names print as a first line (none for a statement without
---- columns, such as most PRAGMAs that set), then the rows, one per line,
---- cells tab-separated. This is how the build's own databases get asked
---- a question without a throwaway script: a script must be built as a
---- tree, and the tree it would build is whatever directory it was run
---- from.
+--- `cosmic sql` runs one read-only SQL statement against a database. It prints the column names on the first line
+--- (none for a statement without columns, such as most PRAGMAs that set), then one tab-separated row per line. This
+--- lets you query the build's own databases without a throwaway script. A script must be built as a tree, and the
+--- tree it would build is whichever directory it runs from.
 ---
---- The verb opens the database read-only and holds the handle to
---- queries before running the statement ([`Sqlite.Handle.reads_only`]),
---- so SQLite itself refuses anything but a query or a PRAGMA that reads
---- as it prepares it; nothing here reads the statement's text to decide
---- what it may do. What the database holds is
---- never changed, though SQLite may leave files beside it (see
---- [`sql.open`]). Nothing is built, staged or scanned: the only directory
---- looked in is the working directory's build directory, never a
---- project's above it.
+--- The verb opens the database read-only and restricts the handle to queries before running the statement
+--- ([`Sqlite.Handle.reads_only`]). When SQLite prepares the statement, it refuses anything but a query or a PRAGMA
+--- that reads. Nothing here inspects the statement's text to decide what it may do. The database contents never
+--- change, though SQLite may leave files beside it (see [`sql.open`]). Nothing is built, staged or scanned. The verb
+--- looks only in the working directory's build directory, never a project's above it.
 ---
---- A cell, and a column's name, is written as text. NULL is `\N` and a
---- blob is `X'<hex>'`. Inside text, a backslash is `\\`, a tab, newline
---- or carriage return is `\t`, `\n` or `\r`, and any other control byte
---- is `\xHH`. So one row is always one line, no stored escape sequence
---- reaches the terminal, and undoing those escapes gives the stored
---- bytes back. Stdout holds the header line and the rows alone, so a
---- pipe that wants only the rows drops the first line. Complaints and the
---- summary go to stderr.
+--- Each cell and column name is written as text. NULL is `\N` and a blob is `X'<hex>'`. Inside text, a backslash is
+--- `\\`, a tab, newline or carriage return is `\t`, `\n` or `\r`, and any other control byte is `\xHH`. One row is
+--- always one line, no stored escape sequence reaches the terminal, and undoing those escapes gives the stored bytes
+--- back. Stdout holds only the header line and the rows, so a pipe that wants only the rows drops the first line.
+--- Errors and the summary go to stderr.
 ---
---- Files after the statement are asked instead of the build's database. A
---- SQLite database is read as itself, alone. Any other file is loaded as a
---- table of an in-memory database ([`internal.build.dataset`] says how: the
---- columns, how a value is stored, a JSON row's `_json` column), and the
---- statement runs on that, under the same read-only guard, with the same
---- rows and summary. `--as <format>`, `--at '<path>'` and `--raw` belong to
---- the file they follow, or to the only one. Files with no statement are
---- described: each table's name, row count, columns with the SQLite types
---- seen, and a sample row. `no such column` and `no such table` list the
---- names that exist. No build directory is read for a file.
+--- Files after the statement are queried instead of the build's database. A SQLite database is read on its own. Any
+--- other file is loaded as a table in an in-memory database; [`internal.build.dataset`] defines the columns, value
+--- storage, and a JSON row's `_json` column. The statement runs on that database under the same read-only guard, with
+--- the same row format and summary. `--as <format>`, `--at '<path>'` and `--raw` apply to the file they follow, or to
+--- the only file. With no statement, the files are described: each table's name, row count, columns with the SQLite
+--- types seen, and a sample row. `no such column` and `no such table` list the names that exist. No build directory
+--- is read when files are given.
 
 local build_paths = require("internal.build.paths")
 local Verb = require("cmd.cosmic.help.sql")
@@ -51,21 +38,20 @@ local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local work = require("internal.build.work")
 local TerminalText = require("cosmic.terminal_text")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
 
 local log = logger.log
 
---- The `cosmic sql` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls;
---- `source`, `open` and `query` are its steps, each testable on its
---- own.
+--- The `cosmic sql` verb. [`cmd/cosmic/dispatch.tl`] calls `run`. `source`, `open` and `query` are its steps, each
+--- testable on its own.
 local record sql
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where a statement runs.
   record Source
-    --- What the summary and a complaint call it.
+    --- What the summary and errors call the database.
     name: string
     --- The database file.
     path: string
@@ -73,27 +59,26 @@ local record sql
     hint?: string
   end
 
-  --- Where `run` writes: a row line, a complaint, and the summary.
-  --- `out` and `err` take a line without its newline. `out` returns
-  --- false and why when it could not write the line (a closed pipe),
-  --- and the statement is stepped no further.
+  --- Where `run` writes rows, errors, and the summary. `out` and `err` take a line without its trailing newline.
+  --- `out` returns false and a reason when it cannot write the line (such as a closed pipe), which stops stepping the
+  --- statement.
   record Output
     out: function(line: string): boolean, string
     err: function(line: string)
-    --- How a run that passed went: the rows it wrote and where from. A
-    --- failure's complaint says why, and it gets no summary.
+    --- Reports how a passing run went: the rows written and their source. A failed run reports why it failed and gets
+    --- no summary.
     summary: function(detail: string)
   end
 
-  --- One file the line names, to load as a table.
+  --- One file named on the command line, to load as a table.
   record Input
     --- The file; nil for standard input.
     mut path?: string
     --- What standard input held, once read.
     mut text?: string
-    --- Whether the line named the table: `<name>=<file>`.
+    --- Whether the command line named the table with `<name>=<file>`.
     named: boolean
-    --- What a complaint calls it: the path, or "standard input".
+    --- The name shown in errors: the path, or "standard input".
     mut label: string
     --- The table's name.
     mut table: string
@@ -108,10 +93,9 @@ local record sql
 
 end
 
---- The database under `root`, the working directory, that a line with no
---- file asks: its build directory's build.db where `build` is true, and
---- else its cosmic.db. Nil and why where there is no cosmic.db; a
---- build.db is named whether it is there or not.
+--- Returns the database under `root` (the working directory) used when no file is given: build.db in its build
+--- directory when `build` is true, otherwise cosmic.db. Returns nil and a reason when cosmic.db is missing. A
+--- build.db source is returned whether the file exists or not.
 function sql.source(root: string, build: boolean): sql.Source?, string
   if build then
     local directory, trouble = build_paths.directory(root)
@@ -135,11 +119,9 @@ function sql.source(root: string, build: boolean): sql.Source?, string
   return nil, "name a file to ask, `cosmic sql '<statement>' <file>`: this directory has no build to ask instead"
 end
 
---- A handle on the source's database that SQLite will not let write: the
---- file is opened read-only and held to queries
---- ([`Sqlite.Handle.reads_only`]). Nil and why when the file is missing, is
---- not a regular file (after following symbolic links: SQLite would wait
---- forever on a FIFO), or will not open.
+--- Opens `source`'s database read-only and restricts the handle to queries ([`Sqlite.Handle.reads_only`]) so SQLite
+--- refuses writes. Returns nil and a reason if the file is missing, is not a regular file (after following symbolic
+--- links, since SQLite would wait forever on a FIFO), or fails to open.
 function sql.open(source: sql.Source, between?: function()): Sqlite.Handle?, string
   local path = source.path
   local present_status, trouble = Fs.status(path)
@@ -157,20 +139,14 @@ function sql.open(source: sql.Source, between?: function()): Sqlite.Handle?, str
   if st.kind ~= "file" then
     return nil, "not a regular file (its kind is " .. st.kind .. "), so not a database"
   end
-  -- Immutable where nothing lives outside the file: no lock is taken,
-  -- and no -wal or -shm is made beside a WAL-mode database whose -wal
-  -- file is missing. SQLite never reads the -wal of an immutable
-  -- database, so one that holds frames (commits not yet checkpointed, as
-  -- a build's database has while it runs) is opened the ordinary
-  -- read-only way instead. That open reads the frames and takes the
-  -- shared lock while a statement runs. The -wal is looked at again once
-  -- the immutable open is made, and a frame that has come since sends
-  -- the open the ordinary way after all; what is committed after that
-  -- look is concurrent with the query.
-  -- Decided limit: a database with no -wal that a build checkpoints or
-  -- rewrites during the query may be read torn, which a one-shot query
-  -- accepts. Only holding its lock would prevent that, and avoiding that
-  -- lock is what an immutable open is for.
+  -- Open as immutable when nothing lives outside the file: SQLite takes no lock and creates no -wal or -shm beside a
+  -- WAL-mode database whose -wal file is missing. SQLite never reads the -wal of an immutable database. When the -wal
+  -- holds frames (commits not yet checkpointed, as a build's database has while it runs), open it the ordinary
+  -- read-only way instead. That open reads the frames and takes the shared lock while a statement runs. After the
+  -- immutable open, check the -wal again. If frames arrived in between, reopen the ordinary way; commits after that
+  -- check are concurrent with the query. Decided limit: a database with no -wal that a build checkpoints or rewrites
+  -- during the query may be read torn, which a one-shot query accepts. Only holding its lock would prevent that, and
+  -- avoiding that lock is what an immutable open is for.
   local wal = path .. "-wal"
   local function has_frames(): boolean?, string
     local there_status, exists_trouble = Fs.status(wal)
@@ -222,14 +198,13 @@ function sql.open(source: sql.Source, between?: function()): Sqlite.Handle?, str
   return db, ""
 end
 
---- Said after a refused ATTACH ([`Sqlite.Handle.reads_only`] names one it
---- refuses), or SQLite's "too many attached databases", which is what the
---- attach limit of 0 makes of a VACUUM INTO.
+--- Appended after a refused ATTACH ([`Sqlite.Handle.reads_only`] names the refusal) or SQLite's "too many attached
+--- databases", which an attach limit of 0 produces for VACUUM INTO.
 local attach_hint <const> = "\n`cosmic sql` runs one read-only statement on one database, so it cannot " ..
   "attach. Work across files with a short program: open the destination with " ..
   "`Sqlite.open(path, { writable = true })` and run `db:exec(\"ATTACH ...\")`."
 
---- `reason`, SQLite's, with how to work across files appended where it is the refusal of an ATTACH.
+--- Returns SQLite's `reason`, appending a hint on working across files when it refuses an ATTACH.
 local function attach_hinted(reason: string): string
   if reason:find("too many attached databases", 1, true) ~= nil or reason:find("refuses an ATTACH", 1, true) ~= nil then
     return reason .. attach_hint
@@ -237,9 +212,8 @@ local function attach_hinted(reason: string): string
   return reason
 end
 
---- The shortest `%g` form that reads back as `x`, marked as a real
---- number with ".0" when it would otherwise read as an integer, as
---- SQLite writes one.
+--- Returns the shortest `%g` form that parses back as `x`. Appends ".0" when it would otherwise read as an integer,
+--- matching SQLite's format for real numbers.
 local function real(x: number): string
   local text = string.format("%.17g", x)
   for digits = 15, 16 do
@@ -255,13 +229,12 @@ local function real(x: number): string
   return text
 end
 
---- A backslash or control byte inside a cell or a column name, as
---- [`bare.escape`] writes it with `named`.
+--- Escapes backslashes and control bytes in a cell or column name using [`bare.escape`] with `named`.
 local function escape(text: string): string
   return bare.escape(text, { named = true })
 end
 
---- Column `index` of `row`, from 1, as the text a row line carries.
+--- Returns column `index` (1-based) of `row` formatted as row-line text.
 local function cell_text(row: Sqlite.Row, index: integer): string
   local kind = row:kind(index)
   if kind == "integer" then
@@ -278,15 +251,14 @@ local function cell_text(row: Sqlite.Row, index: integer): string
   return "\\N"
 end
 
---- How a statement's rows are written: its column names' line, if any,
---- and a row's line, or nil and why when the row has no line in it.
+--- Formats a statement's output: `header` formats the column names (if any), and `row` formats one row or returns nil
+--- and a reason when the row cannot be formatted.
 local record Writer
   header: function(names: {string}): string?
   row: function(row: Sqlite.Row, width: integer): string?, string
 end
 
---- The default: a tab-separated line of names, then of each row's cells
---- as [`cell_text`] writes them.
+--- The default writer: a tab-separated header of column names, then tab-separated cells formatted by [`cell_text`].
 local row_lines: Writer = {
   header = function(names: {string}): string?
     local cells: mut {string} = {}
@@ -305,13 +277,12 @@ local row_lines: Writer = {
   end,
 }
 
---- A field written `""` when empty, so '' is told from NULL's empty field.
+--- Quotes empty fields as `""` to distinguish '' from NULL's empty field.
 local QUOTE_EMPTY <const>: Csv.FieldOptions = { quote_empty = true }
 
---- `--to csv`: RFC 4180, a header of the column names, then a record per
---- row: NULL an empty field, '' a quoted empty one (so it is told from
---- NULL), a number as a row line writes it, and text and a blob's bytes as
---- [`Csv.encode_field`] writes them.
+--- `--to csv`: RFC 4180 output with a header of column names and one record per row. NULL is an empty field and '' is
+--- a quoted empty field to keep them distinct. Numbers use the row-line format, and text and blob bytes use
+--- [`Csv.encode_field`].
 local csv_writer: Writer = {
   header = function(names: {string}): string?
     local fields: mut {string} = {}
@@ -338,8 +309,7 @@ local csv_writer: Writer = {
   end,
 }
 
---- Names made unique as JSON keys, which tell case apart: a name an
---- earlier one already is gets `_2` after it, then `_3` and on.
+--- Makes `names` unique as case-sensitive JSON keys. Duplicate names get `_2`, `_3`, and so on appended.
 local function unique(names: {string}): {string}
   local taken: mut {string:boolean} = {}
   local out: mut {string} = {}
@@ -355,9 +325,9 @@ local function unique(names: {string}): {string}
   return out
 end
 
---- `row`'s columns as a JSON object, its members under `keys`, each already
---- JSON text, in order: an integer or a real a number, text a string, NULL
---- null. Nil and why for a blob, an infinity, or text that is not UTF-8.
+--- Encodes `row`'s columns as a JSON object using `keys` (each already JSON-encoded) in order. Integers and reals
+--- become numbers, text becomes a string, and NULL becomes null. Returns nil and a reason for a blob, an infinity, or
+--- non-UTF-8 text.
 local function object_of(row: Sqlite.Row, keys: {string}): string?, string
   local members: mut {string} = {}
   for index, key in ipairs(keys) do
@@ -382,13 +352,11 @@ local function object_of(row: Sqlite.Row, keys: {string}): string?, string
   return "{" .. table.concat(members, ",") .. "}", ""
 end
 
---- `--to ndjson`: a JSON object per row, its members the columns in
---- order, names made unique; an integer or a real a number, text a
---- string, NULL null. A result of one column named `_json`, as a JSON
---- file's rows have, writes that column's text, a JSON object, as it is,
---- unless `whole` is false: a CSV's own `_json` column is a cell like any other.
---- Nil and why for a blob, an infinity, text or a column name that is not
---- UTF-8, and a `_json` that is not a JSON object's text on one line.
+--- Returns the `--to ndjson` writer: one JSON object per row with columns in order and deduplicated names. Integers
+--- and reals become numbers, text becomes a string, and NULL becomes null. When `whole` is true and the result has a
+--- single `_json` column (as JSON file rows do), its text is written as a JSON object directly; when `whole` is
+--- false, a CSV's `_json` column is a normal cell. Returns nil and a reason for a blob, an infinity, non-UTF-8 text
+--- or column names, or a `_json` value that is not a single-line JSON object.
 local function ndjson_writer(whole: boolean): Writer
   local keys: {string} = {}
   local unnamable_key: string = ""
@@ -424,23 +392,22 @@ local function ndjson_writer(whole: boolean): Writer
   }
 end
 
---- The writers `--to` names, each made with whether a result of `_json`
---- alone is whole rows ([`ndjson_writer`]).
+--- The writers selectable with `--to`. Each factory takes whether a sole `_json` column represents whole rows
+--- ([`ndjson_writer`]).
 local writers: {string: function(whole: boolean): Writer} = {
   csv = function(_whole: boolean): Writer return csv_writer end,
   ndjson = ndjson_writer,
 }
 
---- Runs one statement on `db`, giving `emit` its column names as one
---- line (none for a statement without columns), then each row it yields
---- as one line, the moment it is stepped, each as `writer` writes it
---- (row lines by default). Returns how many rows it
---- yielded, or nil and why when the statement takes a parameter, or
---- SQLite's own reason when it will not prepare or run (a write among
---- them), or `writer`'s reason, after the row's number, when it could not
---- write a row. The lines before a failure have been
---- given by then. `emit` returns false and why when it could not write the line; the
---- statement is stepped no further, and that is the failure returned.
+--- Runs one statement on `db` and passes formatted lines to `emit` using `writer` (row lines by default). Sends the
+--- column names as one line (none for a statement without columns), then each row as it is stepped. Lines before a
+--- failure have already been passed to `emit`.
+---
+--- Returns the row count, or nil and a reason if:
+--- - the statement takes a parameter
+--- - SQLite refuses to prepare or run it (including writes)
+--- - `writer` cannot format a row (with the row number prefixed)
+--- - `emit` returns false and a reason (stepping stops immediately)
 local function stream(db: Sqlite.Handle, statement: string,
                       emit: function(string): boolean, string, writer?: Writer): integer?, string
   local write = writer or row_lines
@@ -495,8 +462,8 @@ local function stream(db: Sqlite.Handle, statement: string,
   return rows, ""
 end
 
---- `stream`'s lines held: the column names' line, if any, then a line
---- per row; nil and why when it failed.
+--- Returns the lines from `stream`: the column names line, if any, then one line per row. Returns nil and a reason on
+--- failure.
 function sql.query(db: Sqlite.Handle, statement: string): {string}?, string
   local lines: mut {string} = {}
   local rows, trouble = stream(db, statement, function(line: string): boolean, string
@@ -509,12 +476,10 @@ function sql.query(db: Sqlite.Handle, statement: string): {string}?, string
   return lines, ""
 end
 
---- Said after a statement that opens with `.`, which SQLite refuses as a
---- syntax error: it is the sqlite3 shell's command (`.tables`, `.schema`), which
---- is no SQL, whatever space or SQL comments come before it (a statement
---- that opens with `--` is read as an option unless `--` ends the options before it); a query of
---- `sqlite_schema` lists what it would, and, where `build_directory` says the
---- database is one of the build directory's, `cosmic cache` the databases.
+--- Returns a hint when `statement` starts with `.` after any leading spaces or SQL comments. SQLite refuses sqlite3
+--- shell commands (`.tables`, `.schema`) as syntax errors because they are not SQL. (A statement starting with `--`
+--- is read as an option unless `--` ends the options before it.) The hint suggests querying `sqlite_schema` to list
+--- the tables, and mentions `cosmic cache` to list the databases when `build_directory` is true.
 local function dot_hint(statement: string, build_directory: boolean): string
   local rest = statement
   while true do
@@ -528,9 +493,8 @@ local function dot_hint(statement: string, build_directory: boolean): string
     (if build_directory then ", and `cosmic cache` lists the databases" else "" end)
 end
 
---- Whether `path`, a database `cosmic sql` reads, is one of the build
---- directory of `root`'s, which `cosmic cache` lists, however it was named:
---- by default, by `--build`, or as a file.
+--- Returns whether `path`, a database `cosmic sql` reads, is in `root`'s build directory, which `cosmic cache` lists.
+--- This holds however `path` was named: by default, by `--build`, or as a file.
 local function in_build_directory(root: string, path: string): boolean
   local directory, _ = build_paths.optional(root)
   local absolute, _ = Fs.absolute(path)
@@ -552,10 +516,9 @@ local standard: sql.Output = {
   end,
 }
 
---- A table name from a file name: its stem (without the last
---- extension), each run of anything but a letter, digit or underscore
---- an underscore, and a leading underscore when it would begin with a
---- digit. `data` when nothing is left.
+--- Builds a table name from `path`'s file name: strips the last extension, replaces each run of characters other than
+--- letters, digits and underscores with `_`, and prefixes `_` if it starts with a digit. Returns `data` when nothing
+--- is left.
 local function stem_of(path: string): string
   local base = assert(path:match("[^/]*$"), "the pattern matches an empty tail at worst")
   local stem = base:match("^(.+)%.[^.]*$") or base
@@ -575,9 +538,8 @@ local DATABASE_EXTENSIONS <const>: {string:boolean} = { db = true, db3 = true, s
 --- What a complaint and the summary call a file `-`.
 local STDIN <const> = "standard input"
 
---- A file word's table name, "" for none, and its path: `<name>=<file>`
---- where letters, digits and underscores come before the first `=`, so a
---- file with an `=` in its name is written `./x=y.json`.
+--- Splits `word` into its table name ("" for none) and path. A `<name>=<file>` prefix matches when only letters,
+--- digits and underscores come before the first `=`, so a file with `=` in its name is written `./x=y.json`.
 local function named_file(word: string): string, string
   local name, path = word:match("^([%w_]+)=(.*)$")
   if name ~= nil and path ~= nil then
@@ -594,15 +556,14 @@ local OPENERS <const>: {string:boolean} = {
   vacuum = true, values = true, with = true,
 }
 
---- Whether `word` opens as a statement and goes on: "select" alone is the
---- first word of an unquoted one.
+--- Returns whether `word` starts with a SQL opener and continues: "select" alone is the first word of an unquoted
+--- statement.
 local function opens_a_statement(word: string): boolean
   local opener = word:match("^%s*(%a+)[%s;(]")
   return opener ~= nil and OPENERS[opener:lower()] == true
 end
 
---- Whether a file of the name is there. A statement can be too long to be
---- a path, which is no file either.
+--- Returns whether `path` exists. A statement can be too long to be a valid path, which also returns false.
 local function is_there(path: string): boolean
   local status, _ = Fs.status(path)
   return status ~= nil and status.exists
@@ -615,11 +576,9 @@ local function has_known_extension(path: string): boolean
   return format ~= nil or (extension ~= nil and DATABASE_EXTENSIONS[extension:lower()] == true)
 end
 
---- Whether `word`, a line's first, is its statement rather than a file. It
---- is a file when it names one that is there; and a statement when it
---- opens as SQL, an SQL comment or a sqlite3 shell command (`.tables`)
---- does, or holds what SQL has and few file names do, a space, `;` or `(`,
---- and no extension of a file's at its end.
+--- Returns whether the first argument `word` is a statement rather than a file. It is a file if it names an existing
+--- file. It is a statement if it starts like SQL, an SQL comment, or a sqlite3 shell command (`.tables`), or if it
+--- contains a space, `;` or `(` without a known file extension at the end.
 local function is_statement(word: string): boolean
   local _, path = named_file(word)
   if path == "-" then return false end
@@ -629,10 +588,9 @@ local function is_statement(word: string): boolean
     (word:find("[%s;(]") ~= nil and not has_known_extension(word))
 end
 
---- The statement a line's words hold, "" for none, and the files after
---- it, which are all of the words where the first is a file. Nil and why
---- when a word after the first is a statement, or a line without one names
---- first a file that is not there, as an unquoted statement does.
+--- Splits `words` into the statement ("" for none) and the files after it; when the first word is a file, all words
+--- are files. Returns nil and a reason if a later word is a statement, or if a command without a statement starts
+--- with a missing file (as an unquoted statement does).
 local function split_words(words: {string}): string?, {string}, string
   local first = words[1]
   if first == nil then return "", {}, "" end
@@ -655,12 +613,11 @@ local function split_words(words: {string}): string?, {string}, string
   return statement, files, ""
 end
 
---- The files a line names, each with the `--as`, `--at` and `--raw` that
---- follow it and come before the next: `a.json --at '$.rows' b.jsonl` reads
---- a's rows from `$.rows` and b whole. A line's only file has those
---- anywhere on the line. `lead` is how many words come before the files.
---- Nil and why for an option before the first of several files or given
---- twice for one, an unknown format, a bad path, or standard input twice.
+--- Parses the file arguments, pairing each file with the `--as`, `--at` and `--raw` options that follow it before the
+--- next file: `a.json --at '$.rows' b.jsonl` reads a's rows from `$.rows` and b whole. When there is only one file,
+--- those options may appear anywhere on the line. `lead` is the number of arguments before the files. Returns nil and
+--- a reason for an option before the first of several files, a duplicate option for one file, an unknown format, a
+--- bad path, or standard input given twice.
 local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer): {sql.Input}?, string
   local inputs: mut {sql.Input} = {}
   local stdin_seen = false
@@ -722,8 +679,8 @@ local function read_inputs(files: {string}, parsed: Flags.Parsed, lead: integer)
   return inputs, ""
 end
 
---- Why two of `inputs` would load as tables of the same name, case aside;
---- "" when none would.
+--- Returns an error if two of `inputs` would load as tables with the same name (ignoring case), or "" if all names
+--- are distinct.
 local function clash_of(inputs: {sql.Input}): string
   local seen: mut {string:string} = {}
   for _, input in ipairs(inputs) do
@@ -737,8 +694,8 @@ local function clash_of(inputs: {sql.Input}): string
   return ""
 end
 
---- Gives each input with no `--as` the format its file's extension names;
---- "" or why when standard input has none, or a file no format reads.
+--- Assigns each input without `--as` the format for its file extension. Returns "", or an error when standard input
+--- has no `--as` or a file has no recognized format.
 local function find_formats(inputs: {sql.Input}): string
   for _, input in ipairs(inputs) do
     if input.format == "" then
@@ -751,9 +708,8 @@ local function find_formats(inputs: {sql.Input}): string
       if format ~= nil then
         input.format = format
       else
-        -- A file that cannot be read (missing, not readable, or a
-        -- directory) keeps no format: its read fails first and names why, as a missing
-        -- `.json`'s does, rather than its extension.
+        -- A file that cannot be read (missing, unreadable, or a directory) keeps no format, so reading it fails with
+        -- the I/O error (like a missing `.json`) instead of an extension error.
         local st, _ = Fs.stat(input_path)
         local readable = if st ~= nil and st.kind ~= "dir" then Fs.open_read(input_path) else nil end
         if readable ~= nil then
@@ -770,14 +726,12 @@ local function find_formats(inputs: {sql.Input}): string
   return ""
 end
 
---- `text` with a control byte as `\xHH`, so a name or a sample never
---- moves the terminal.
+--- Returns `text` with control bytes escaped as `\xHH`, so a name or sample cannot affect the terminal.
 local function plain(text: string): string
   return bare.escape(text)
 end
 
---- Loaded tables' names of columns, for a hint: one table's columns as
---- "a, b, c", several as "t: a, b; u: c".
+--- Formats the column names of loaded tables for a hint: "a, b, c" for one table, or "t: a, b; u: c" for several.
 local function column_lists(tables: {dataset.Table}): string
   if #tables == 1 then
     return plain(table.concat(tables[1].columns, ", "))
@@ -789,9 +743,8 @@ local function column_lists(tables: {dataset.Table}): string
   return table.concat(parts, "; ")
 end
 
---- SQLite's `trouble` with what would have helped appended: the columns
---- there are after `no such column`, the tables after `no such table`.
---- Anything else as it was.
+--- Appends a hint to SQLite's `trouble`: available columns after `no such column`, and available tables after
+--- `no such table`. Returns any other error unchanged.
 local function hinted(trouble: string, tables: {dataset.Table}): string
   if trouble:find("^no such column") then
     return trouble .. "; columns: " .. column_lists(tables)
@@ -805,11 +758,9 @@ local function hinted(trouble: string, tables: {dataset.Table}): string
   return trouble
 end
 
---- The lines that describe the loaded tables, for data files with no
---- statement: per table its name and row count, each column with the
---- SQLite types stored in it (`integer`, `real`, `text`, `null`, joined
---- by `|`; none for a table without rows), and the first row as JSON,
---- cut at 200 bytes. Nil and why when SQLite fails.
+--- Returns lines describing the loaded tables for data files given without a statement. For each table, lists its
+--- name and row count, each column with its stored SQLite types (`integer`, `real`, `text`, `null`, joined by `|`;
+--- none for an empty table), and the first row as JSON cut at 200 bytes. Returns nil and a reason if SQLite fails.
 local function describe(db: Sqlite.Handle, tables: {dataset.Table}): {string}?, string
   local lines: mut {string} = {}
   for _, each in ipairs(tables) do
@@ -868,9 +819,8 @@ end
 --- The bytes every SQLite database file opens with.
 local SQLITE_HEADER <const> = "SQLite format 3\0"
 
---- Whether `path` is a regular file that opens with the SQLite header:
---- a database, whatever its extension (`.db`, `.sqlite`, none). A FIFO is
---- never read, so the look cannot wait.
+--- Returns whether `path` is a regular file that starts with the SQLite header, regardless of its extension (`.db`,
+--- `.sqlite`, or none). A FIFO is never read, so the check cannot block.
 local function is_database(path: string): boolean
   local st, _ = Fs.stat(path)
   if st == nil or st.kind ~= "file" or st.size < #SQLITE_HEADER then return false end
@@ -881,9 +831,8 @@ local function is_database(path: string): boolean
   return head == SQLITE_HEADER
 end
 
---- The one of `inputs` that is a SQLite database, read as itself rather than
---- loaded as data; nil and "" when none is, and nil and why when it is given
---- with another file or with what only a data file takes.
+--- Returns the input in `inputs` that is a SQLite database, read directly rather than loaded as data. Returns nil and
+--- "" when none is, or nil and a reason when it is given with another file or with anything only a data file takes.
 local function database_of(inputs: {sql.Input}): sql.Input?, string
   local found: sql.Input? = nil
   for _, input in ipairs(inputs) do
@@ -916,10 +865,9 @@ local record Described
   views: integer
 end
 
---- The lines that describe a database's tables and views, for a
---- line with no statement, as [`describe`] does for data files: per table its name and row count, then each column
---- with its declared type (`-` for none); one that cannot be read says
---- why in its line. Nil and why when the schema cannot be read.
+--- Describes a database's tables and views when no statement is given, as [`describe`] does for data files. For each
+--- table or view, lists its name and row count, then each column with its declared type (`-` for none); an unreadable
+--- entry says why in its line. Returns nil and a reason if the schema cannot be read.
 local function describe_database(db: Sqlite.Handle): Described?, string
   local names, trouble = db:rows("SELECT name, type FROM sqlite_schema " ..
       "WHERE type IN ('table', 'view') AND substr(name, 1, 7) <> 'sqlite_' ORDER BY name")
@@ -929,8 +877,8 @@ local function describe_database(db: Sqlite.Handle): Described?, string
   for _, row in ipairs(names) do
     local name = row:text(1)
     if row:text(2) == "view" then views = views + 1 else tables = tables + 1 end
-    -- One that cannot be read (a view over a dropped table, a virtual
-    -- table of a module not built in) says why, and the rest still list.
+    -- An unreadable table or view (such as a view over a dropped table or a virtual table whose module is not built
+    -- in) reports why, and the rest still list.
     local counted, count_trouble = db:rows("SELECT count(*) FROM " .. Sqlite.identifier(name))
     local first = if counted ~= nil then counted[1] else nil end
     if first == nil then
@@ -953,9 +901,8 @@ local function describe_database(db: Sqlite.Handle): Described?, string
   return { lines = lines, tables = tables, views = views }, ""
 end
 
---- Loads each data file into an in-memory database, then runs `statement`,
---- or prints the schema when it is "". 5 for a file it cannot read or load,
---- or a statement that fails.
+--- Loads each data file into an in-memory database and runs `statement`, or prints the schema when `statement` is "".
+--- Returns 5 if a file cannot be read or loaded, or if the statement fails.
 local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
                          summarize: function(detail: string),
                          complain: function(line: string),
@@ -993,8 +940,8 @@ local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
     end
     tables[#tables + 1] = loaded
   end
-  -- The tables are the data's own, and the statement may not change them,
-  -- nor attach a file (which VACUUM INTO does too, creating it).
+  -- Prevent the statement from modifying the loaded tables or attaching a file (including via VACUUM INTO, which
+  -- creates one).
   local guarded, guard_trouble = db:reads_only()
   if not guarded then
     return fail(tostring(guard_trouble))
@@ -1033,16 +980,15 @@ local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
   return 0
 end
 
---- Said after SQLite's `reason` where it is a table that is not there: the
---- line that lists the database's, `named` as the line names it.
+--- Returns a hint when SQLite's `reason` is a missing table, showing the command to list the tables of `named`.
 local function table_hint(reason: string, named: string): string
   if reason:find("^no such table") == nil then return "" end
   return "; `cosmic sql " .. named .. "` lists the tables"
 end
 
---- Runs `statement` on the database `source` names, or describes its tables
---- when it is "", as [`sql.run`] says. `build` is whether that is the build's
---- working database, `root` the directory whose build directory it may be in.
+--- Runs `statement` on the database `source` names, or describes its tables when `statement` is "", as [`sql.run`]
+--- says. `build` is whether `source` is the build's working database, and `root` is the directory whose build
+--- directory it may be in.
 local function run_database(source: sql.Source, statement: string, root: string, build: boolean, to: sql.Output,
                             summarize: function(detail: string),
                             complain: function(line: string),
@@ -1053,8 +999,8 @@ local function run_database(source: sql.Source, statement: string, root: string,
     return 5
   end
   local db: Sqlite.Handle = opened
-  -- A debugging read: another tool's working database is read as it
-  -- is, unlike every other verb ([`work.tell_other_schema`]), but said.
+  -- A debugging read: unlike every other verb ([`work.tell_other_schema`]), this reads another tool's working
+  -- database as it is, with a warning.
   if build then
     local other, _ = work.other_schema(db)
     if other ~= nil then
@@ -1095,7 +1041,7 @@ local function run_database(source: sql.Source, statement: string, root: string,
   return 0
 end
 
---- Runs the line Flags.dispatch read (`read`), as [`sql.run`] says; `from` is its `root`.
+--- Runs the parsed command line `read` from Flags.dispatch, as [`sql.run`] says. `from` is its `root`.
 local function run_read(read: verb_spec.Read, from: string?, to: sql.Output, stdin: bare.Stdin): integer
   local started = Clock.monotonic_ns()
   local function complain(line: string)
@@ -1121,7 +1067,7 @@ local function run_read(read: verb_spec.Read, from: string?, to: sql.Output, std
     if statement == "" then
       return refuse((if as_json then "--json" else "--to" end) .. " writes a statement's rows: give one")
     end
-    -- Flags.dispatch held --to to its choices, the writers' names.
+    -- Flags.dispatch already restricted --to to the writer names.
     make = assert(writers[format])
   end
   local build = parsed.set["--build"] == true
@@ -1197,15 +1143,12 @@ local function run_read(read: verb_spec.Read, from: string?, to: sql.Output, std
   return run_database({ name = database.label, path = spool.path }, statement, root, false, to, summarize, complain, make)
 end
 
---- `cosmic sql ['<statement>'] [<file>...]`, or with `--build`: runs the
---- statement read-only against the files, or the database [`sql.source`]
---- names where there is none, prints its rows, and returns the exit code: 0
---- when it ran (no rows is not a failure), 5 when a file, the database or
---- the statement failed, 2 for a command line it cannot read. `argv` is the command line,
---- `sql` at slot 1. `root` is the directory whose build directory holds the databases; the
---- working directory when nil. `output` is where rows, complaints and the summary go;
---- stdout and stderr when nil. `stdin`: standard input for a file `-`; the process's own
---- ([`bare.stdin`]) when nil.
+--- Implements `cosmic sql ['<statement>'] [<file>...]` (or with `--build`). Runs the statement read-only against the
+--- files, or against the database [`sql.source`] names when no files are given, and prints its rows. Returns 0 on
+--- success (no rows is not a failure), 5 if a file, the database or the statement fails, or 2 for an invalid command
+--- line. `argv` is the command line with `sql` at slot 1. `root` is the directory whose build directory holds the
+--- databases (the working directory when nil). `output` receives rows, errors and the summary (stdout and stderr when
+--- nil). `stdin` supplies standard input for `-` (the process's own [`bare.stdin`] when nil).
 function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bare.Stdin): integer
   local to = output or standard
   return verb_spec.run("sql", Verb, argv, function(read: verb_spec.Read): integer
@@ -1215,11 +1158,9 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
     function(line: string) to.err(TerminalText.lines(line)) end)
 end
 
---- The `sql` verb as [`cmd/cosmic/verb_list.tl`] lists it. Never stale-checked,
---- not even after a refused command line: a staleness check
---- stages the tree, and this verb reads the build directory's databases
---- and nothing of the tree (cmd/cosmic/verbs_store_test.tl's
---- test_sql_never_stages_the_tree).
+--- The `sql` verb as [`cmd/cosmic/verb_list.tl`] lists it. It is never stale-checked, even after a refused command
+--- line: a staleness check stages the tree, while this verb reads only the build directory's databases (see
+--- cmd/cosmic/verbs_store_test.tl's test_sql_never_stages_the_tree).
 sql.spec = {
   name = "sql",
   guide = "questions about a data file",

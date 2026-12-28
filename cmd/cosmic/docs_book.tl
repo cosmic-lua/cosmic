@@ -1,7 +1,8 @@
---- What cosmic says of itself, as one value for a program that shows it, such as a website: each public module, code of the checker,
---- guide and verb is a page of Markdown at an address (`docs/cosmic.csv`, `errors/nil_not_allowed`, `guides/sql`, `help/test`), with a list
---- of each kind (`docs`). They hold what `cosmic docs` and `cosmic help` say of the same name, read from the database that
---- a cosmic carries. `cosmic docs --book` prints it as JSON.
+--- Builds cosmic's self-documentation as one value for a program that displays it, such as a website. Each public
+--- module, checker code, guide, and verb is a Markdown page at an address (`docs/cosmic.csv`,
+--- `errors/nil_not_allowed`, `guides/sql`, `help/test`), with a list page for each kind (`docs`). The pages hold what
+--- `cosmic docs` and `cosmic help` show for the same name, read from the database that cosmic carries.
+--- `cosmic docs --book` prints the result as JSON.
 
 local Array = require("cosmic.array")
 local Cli = require("cmd.cosmic.cli")
@@ -26,33 +27,32 @@ local record DocsBook
   --- Every page of one cosmic, by its address without the first `/`.
   record Book
     pages: {string: Page}
-    --- Where each name is: a symbol, a module, a code, a guide or a verb, and the address of it.
+    --- Maps each symbol, module, code, guide, or verb name to its page address.
     names: {string: string}
-    --- The programs of the examples that run in the desktop, by the module and the name of each, as in
-    --- cosmic.csv.decode.
+    --- Example programs that run in the desktop, keyed by module and name (for example, cosmic.csv.decode).
     programs: {string: string}
-    --- Which cosmic it is of, in words.
+    --- The cosmic version, as text.
     version: string
   end
 end
 
---- What a stage of the compiler is called where a person reads of its errors.
+--- Names for compiler stages shown to the reader.
 local STAGES <const>: {string: string} = {
   build = "the build", declaration = "declarations", generator = "the code generator", lexer = "the lexer",
   scope = "scopes", syntax = "the syntax", type = "types",
 }
 
---- Where the source of cosmic is to be read.
+--- Base URL for cosmic source files.
 local SOURCE <const> = "https://github.com/cosmic-lua/cosmic/blob/main/"
 
---- The columns of a command's help, which a page shows whole on a desk.
+--- Column width for command help text, sized to fit whole on a desktop.
 local WIDTH <const> = 92
 
---- The words of a guide's name that are not written as they are said.
+--- Acronyms in guide names that stay uppercase.
 local WRITTEN <const>: {string: string} = { api = "API", http = "HTTP", mcp = "MCP", sql = "SQL" }
 
---- The examples that need what a tab of a browser has not, such as a FIFO, a signal, a UDP socket or a file of cosmic's own
---- tree. desktop/tests/try.cjs runs every other one there.
+--- Examples that need features a browser tab lacks, such as a FIFO, a signal, a UDP socket or a file from cosmic's
+--- own tree.
 local HOST <const>: {string: boolean} = {
   ["cosmic.child.run"] = true,
   ["cosmic.child.supervisor"] = true,
@@ -95,12 +95,12 @@ local record Row
   file: string
 end
 
---- `text` with its first letter large.
+--- Returns `text` with its first letter capitalized.
 local function capital(text: string): string
   return (text:gsub("^%l", string.upper))
 end
 
---- `line` up to its first `mark` with a space after it, or none. A mark in code ends nothing.
+--- Returns `line` up to its first `mark` followed by a space, or nil. A `mark` inside backticks does not match.
 local function up_to(line: string, mark: string): string?
   local stop = line:find(mark .. " ", 1, true)
   while stop ~= nil do
@@ -112,10 +112,10 @@ local function up_to(line: string, mark: string): string?
   return nil
 end
 
---- The longest that a page's one sentence may be in bytes, before it ends at a colon.
+--- Maximum length in bytes of a page's summary sentence before it is cut at a colon.
 local LONG <const> = 160
 
---- The first sentence of `text`, on one line.
+--- Returns the first sentence of `text`, on one line.
 local function sentence(text: string): string
   local first = link_text.unlinked(text):match("^%s*(.-)\n%s*\n") or link_text.unlinked(text)
   local line = String.trim((first:gsub("%s+", " ")))
@@ -124,22 +124,22 @@ local function sentence(text: string): string
   return (said:gsub(":$", "."))
 end
 
---- What a list says of `text`: its first sentence, as Markdown.
+--- Returns the first sentence of `text` formatted as a Markdown list description.
 local function brief(text: string): string
   local said = sentence(text)
   return if said == "" then "" else ": " .. said end
 end
 
---- `text` in a fence that nothing in it closes.
+--- Wraps `text` in a code fence long enough that nothing inside `text` closes it.
 local function fenced(text: string, language: string): string
   local fence = "```"
   while text:find(fence, 1, true) ~= nil do fence = fence .. "`" end
   return fence .. language .. "\n" .. text:gsub("\n+$", "") .. "\n" .. fence
 end
 
---- `text` with each link to a name (`` [`Fs.read`] ``) as one to its address in `to`, or as the name alone where it has none.
---- A link to a file, which a text of the file `file` names from its own folder, goes to the guide that it is, or to the source.
---- Code is left as it is.
+--- Rewrites links in `text`. Each link to a name (`` [`Fs.read`] ``) points to its address in `to`, or keeps the name
+--- alone if it has none. A link to a file, resolved from the folder of `file`, points to its guide or to the source.
+--- Code is left unchanged.
 local function linked(text: string, to: {string: string}, file: string): string
   local folder = file:match("^(.*/)") or ""
   local function placed(path: string, part: string): string
@@ -182,12 +182,12 @@ local function linked(text: string, to: {string: string}, file: string): string
   return table.concat(out, "\n")
 end
 
---- The program of an example: what its function holds, after the requires above it.
+--- Returns an example's program: the body of its function, after the leading requires.
 local function program(source: string): string
   local out: mut {string} = {}
   local inside = false
   local at = 1
-  -- Where the string or comment that holds the start of a line ends: it is what the program reads, so it stays as it is.
+  -- Track where a string or comment spanning the start of a line ends, so its contents stay unchanged.
   local spans, next_span, held_to = Highlight.spans(source, "teal"), 1, 0
   for line in String.lines(source) do
     while next_span <= #spans and spans[next_span]!.offset < at do
@@ -209,27 +209,27 @@ local function program(source: string): string
   return String.trim(table.concat(out, "\n"))
 end
 
---- What a book is made of, while it is made.
+--- State held while building a book.
 local record Making
   db: Sqlite.Handle
   pages: mut {string: DocsBook.Page}
   names: mut {string: string}
   programs: mut {string: string}
-  --- Where the names that the texts of a module link to are, by module.
+  --- Link targets for each module's texts, keyed by module.
   links: mut {string: mut {string: string}}
 end
 
---- Gives `name` to `address`, unless another has it.
+--- Maps `name` to `address` if `name` is not already taken.
 local function called(making: Making, name: string, address: string)
   if making.names[name] == nil then making.names[name] = address end
 end
 
---- Whether a declaration of `kind` holds others, which are listed under it.
+--- Returns true if a declaration of `kind` contains members listed under it.
 local function holds(kind: string): boolean
   return kind == "record" or kind == "interface" or kind == "enum"
 end
 
---- The name of what holds `row`, or none for a row that stands alone. The value of an enum may have a dot in it.
+--- Returns the name of the parent holding `row`, or nil for a top-level row. An enum value may contain a dot.
 local function parent_of(row: Row): string?
   if row.kind == "value" then
     local value = row.signature:match('^"(.*)"$')
@@ -240,7 +240,7 @@ local function parent_of(row: Row): string?
   return row.name:match("^(.*)%.[^.]*$")
 end
 
---- The rows of the module `module` that a caller of it can name, each name once: the one that has a text.
+--- Returns the rows of `module` that a caller can name, keeping each name once and preferring the row with text.
 local function rows_of(db: Sqlite.Handle, module: string): ({Row}) | (nil, Failure)
   local found, why = db:rows("SELECT symbol, source_symbol, kind, signature, text, file FROM docs WHERE module = ?1 AND (exported = 1 OR symbol = '') ORDER BY id",
     { { text = module } })
@@ -249,7 +249,7 @@ local function rows_of(db: Sqlite.Handle, module: string): ({Row}) | (nil, Failu
   local at: mut {string: integer} = {}
   for _, row in ipairs(found) do
     local one: Row = { symbol = row:text(1), name = row:text(2), kind = row:text(3), signature = (row:text(4):gsub("^local ", "")), text = row:text(5), file = row:text(6) }
-    -- The values of an enum may share a name: each is its own signature.
+    -- Enum values may share a name, so distinguish them by signature.
     local key = if one.kind == "value" then one.name .. " " .. one.signature else one.name end
     local before = at[key]
     if before == nil then
@@ -262,7 +262,7 @@ local function rows_of(db: Sqlite.Handle, module: string): ({Row}) | (nil, Failu
   return out
 end
 
---- The examples of `module`, as sections by the name each has.
+--- Returns the examples of `module` as sections keyed by name.
 local function examples_of(making: Making, module: string): (mut {string: string}, {string}) | (nil, Failure)
   local found, why = making.db:rows("SELECT name, text, source FROM examples WHERE module = ?1 ORDER BY id", { { text = module } })
   if found == nil then return nil, why end
@@ -281,7 +281,7 @@ local function examples_of(making: Making, module: string): (mut {string: string
   return out, order
 end
 
---- The page of the module `module`: its text, then its functions with their examples, then its types.
+--- Builds the page for `module`: its text, then its functions with their examples, then its types.
 local function module_page(making: Making, module: string, rows: {Row}): (DocsBook.Page) | (nil, Failure)
   local to = making.links[module] or {}
   local examples, order = examples_of(making, module)
@@ -311,7 +311,7 @@ local function module_page(making: Making, module: string, rows: {Row}): (DocsBo
     if row.symbol ~= "" and holds(row.kind) then
       local lines: mut {string} = {}
       for _, member in ipairs(under[row.name] or {}) do
-        -- A call has a section of its own, and so has a type.
+        -- Functions and types each have their own section.
         if not holds(member.kind) and member.kind ~= "function" then
           local said = String.trim(linked(member.text, to, file)):gsub("\n", "\n  ")
           lines[#lines + 1] = "- `" .. member.signature:gsub("%s+", " ") .. "`" .. (if said ~= "" then ": " .. said else "" end)
@@ -343,7 +343,7 @@ local function module_page(making: Making, module: string, rows: {Row}): (DocsBo
   return { title = module, about = sentence(text), markdown = table.concat(parts, "\n\n") .. "\n" }
 end
 
---- The links of the texts to the names that have a page, for each module that has some.
+--- Records each module's links to names that have a page.
 local function read_links(making: Making, homes: {string: {string: string}}): (true) | (nil, Failure)
   local found, why = making.db:rows("SELECT DISTINCT from_module, module, symbol, text FROM links WHERE kind = 'symbol'")
   if found == nil then return nil, why end
@@ -360,7 +360,7 @@ local function read_links(making: Making, homes: {string: {string: string}}): (t
   return true
 end
 
---- A page that lists others: each section a title and its lines.
+--- Builds a page that lists other pages. Each section holds a title followed by its lines.
 local function list_page(title: string, about: string, sections: {{string}}): DocsBook.Page
   local parts: mut {string} = { "# " .. title, about }
   for _, section in ipairs(sections) do
@@ -372,7 +372,7 @@ local function list_page(title: string, about: string, sections: {{string}}): Do
   return { title = title, about = about, markdown = table.concat(parts, "\n\n") .. "\n" }
 end
 
---- The modules, and the list of them.
+--- Adds the module pages and the page that lists them.
 local function add_modules(making: Making, modules: {string}, rows: {string: {Row}}): (true) | (nil, Failure)
   local lines: mut {string} = { "" }
   for _, module in ipairs(modules) do
@@ -384,7 +384,7 @@ local function add_modules(making: Making, modules: {string}, rows: {string: {Ro
     called(making, module, address)
     called(making, module:gsub("^cosmic%.", ""), address)
   end
-  -- What has a section of its own takes its name before a field does.
+  -- Entries with their own section claim their name before fields do.
   for _, fields in ipairs({ false, true }) do
     for _, module in ipairs(modules) do
       local address = "docs/" .. module
@@ -395,8 +395,8 @@ local function add_modules(making: Making, modules: {string}, rows: {string: {Ro
       for _, row in ipairs(rows[module]!) do
         local whole = holds(row.kind) or row.kind == "function"
         if row.symbol ~= "" and row.kind ~= "value" and whole ~= fields then
-          -- A field stands in the section of what holds it, but another name of a type in that type's. A record that stands
-          -- for its module has no section where there is nothing to say of it.
+          -- A field links to its parent's section, and a type alias links to that type's section. A record that
+          -- stands for its module has no section when there is nothing to say about it.
           local alias = row.signature:match("^type [%w_]+ = ([%w_]+)$")
           local home = if whole then row.name elseif alias ~= nil and told(alias) then alias else parent_of(row) or row.name end
           called(making, row.name, address .. (if told(home) then "#" .. home else "" end))
@@ -408,7 +408,7 @@ local function add_modules(making: Making, modules: {string}, rows: {string: {Ro
   return true
 end
 
---- The codes of the checker, and the list of them by what finds each.
+--- Adds the checker error pages and a list grouped by stage.
 local function add_errors(making: Making): (true) | (nil, Failure)
   local found, why = making.db:rows("SELECT symbol, text FROM catalog WHERE kind = 'code' ORDER BY symbol")
   if found == nil then return nil, why end
@@ -441,7 +441,7 @@ local function add_errors(making: Making): (true) | (nil, Failure)
   return true
 end
 
---- The guides, and the list of them.
+--- Adds the guide pages and the page that lists them.
 local function add_guides(making: Making): (true) | (nil, Failure)
   local found, why = making.db:rows("SELECT module, text, file FROM docs WHERE module GLOB 'doc.guides.*' AND module NOT GLOB 'doc.guides.internal.*' AND symbol = '' ORDER BY module")
   if found == nil then return nil, why end
@@ -449,7 +449,7 @@ local function add_guides(making: Making): (true) | (nil, Failure)
   for _, row in ipairs(found) do
     local module, text = row:text(1), row:text(2)
     local name = module:sub(#"doc.guides." + 1)
-    -- A skill is a file for an agent, which begins with lines for it.
+    -- A skill file for an agent starts with a front-matter block; strip it.
     local body = text:gsub("^%-%-%-\n.-\n%-%-%-\n", "")
     local after = body:gsub("^%s*#[^\n]*\n", "")
     local about = sentence(after)
@@ -463,7 +463,7 @@ local function add_guides(making: Making): (true) | (nil, Failure)
   return true
 end
 
---- The verbs, and the list of them in the order of `cosmic help`.
+--- Adds the verb pages and lists them in `cosmic help` order.
 local function add_verbs(making: Making): (true) | (nil, Failure)
   local sections: mut {{string}} = {}
   for _, group in ipairs(Cli.groups) do
@@ -492,7 +492,7 @@ local function add_verbs(making: Making): (true) | (nil, Failure)
   return true
 end
 
---- Every page of the cosmic whose own database is `db`, or nil and why it cannot be read.
+--- Returns the book of pages built from `db`, or nil and a failure.
 function DocsBook.read(db: Sqlite.Handle): (DocsBook.Book) | (nil, Failure)
   local making: Making = { db = db, pages = {}, names = {}, programs = {}, links = {} }
   local public, why = db:rows("SELECT path FROM public_modules WHERE path GLOB 'cosmic.*' ORDER BY path")
@@ -509,7 +509,7 @@ function DocsBook.read(db: Sqlite.Handle): (DocsBook.Book) | (nil, Failure)
       rows[module] = read
       local home: mut {string: string} = {}
       for _, one in ipairs(read) do
-        -- A field stands in the section of what holds it.
+        -- A field belongs to its parent's section.
         local parent = parent_of(one)
         home[one.symbol] = if holds(one.kind) or one.kind == "function" or parent == nil then one.name else parent end
       end
@@ -518,7 +518,7 @@ function DocsBook.read(db: Sqlite.Handle): (DocsBook.Book) | (nil, Failure)
   end
   local ok, trouble = read_links(making, homes)
   if ok == nil then return nil, trouble end
-  -- The first that takes a name keeps it, as the first is what `cosmic docs` shows of it.
+  -- The first entry to claim a name keeps it, matching what `cosmic docs` shows.
   local made, unmade = add_modules(making, modules, rows)
   if made == nil then return nil, unmade end
   for _, add in ipairs({ add_errors, add_guides, add_verbs }) do
@@ -529,7 +529,7 @@ function DocsBook.read(db: Sqlite.Handle): (DocsBook.Book) | (nil, Failure)
   return { pages = making.pages, names = making.names, programs = making.programs, version = if name ~= nil then "cosmic " .. name else "cosmic, built from its source" end }
 end
 
---- [`DocsBook.read`] of the cosmic that runs this.
+--- Calls [`DocsBook.read`] on the running binary's own database.
 function DocsBook.own(): (DocsBook.Book) | (nil, Failure)
   local databases = Store.databases()
   -- The binary's own database is always the last of them.

@@ -674,7 +674,7 @@ end
 
 --- Returns each exported function under `paths` (or the whole tree if omitted) that no non-test code outside its own
 --- file uses, as `cosmic uses --unused` finds them. Excludes `main`. Results are formatted as `Module.name`
---- (`Text.center`) in file and line order, showing what could be local or removed. Raises if `cosmic uses` fails.
+--- (`Words.center`) in file and line order, showing what could be local or removed. Raises if `cosmic uses` fails.
 --- @entry an agent's snippet calls it by name
 function Host.unused(paths?: {string}): mut {string}
   local ran, found = cosmic_json("uses", "--unused", paths)

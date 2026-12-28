@@ -519,7 +519,7 @@ local function api_of(calls: integer, code: string, go: function(address: Net.Ad
         input = { code = code } } }, stop_reason = "tool_use" }
       return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(
         assert(Json.encode(if bodies <= calls then call else agent_fixture.text_reply("ok") end))) }
-    end }, go))
+    end }, function(address: Net.Address) go(address) end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   return bodies
 end

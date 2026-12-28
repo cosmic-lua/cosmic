@@ -1,19 +1,17 @@
---- `cosmic archive`: list, unpack and pack the archives a file turns out
---- to be, for the question ("what is in this release tarball?") that a
---- script costs more than. It is [`cosmic.archive`] (which detects a zip
---- or a plain, gzip, xz, bzip2 or zstd tar from the file's first bytes, not
---- its name, and refuses a member that would land outside the target,
---- and writes the format a file's name asks for) behind a command
---- line.
+--- `cosmic archive` lists, unpacks, and packs archives from the command line, wrapping [`cosmic.archive`]. It detects
+--- zip and plain, gzip, xz, bzip2, or zstd tar archives from their first bytes rather than the file name. It refuses
+--- any member that would land outside the target directory, and writes the format that the output file name asks for.
 ---
---- Like `cosmic json` it prints no summary: its standard output is data
---- (a listing, the paths written) for a pipe or a `$(...)`, and its exit
---- status says how it went: 0 done, 1 a member that is not in the
---- archive, or files that `extract` or `create` would overwrite without
---- `--force`, 2 a command line it refuses, 5 an archive, an input or an
---- output it cannot use, a name `--json` cannot write, or an archive it will not unpack. Complaints go
---- to standard error. Its spec's
---- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
+--- Like `cosmic json`, it prints no summary. Standard output carries only data (a listing or the paths written) for a
+--- pipe or `$(...)`. Errors go to standard error.
+---
+--- Exit status:
+--- - 0: done.
+--- - 1: a member is not in the archive, or `extract` or `create` would overwrite files without `--force`.
+--- - 2: invalid command line.
+--- - 5: an unusable archive, input, or output, a name `--json` cannot write, or an archive it will not unpack.
+---
+--- Its spec sets `bare = true`, making it one of the bare verbs (internal/build/bare.tl).
 
 local Archive = require("cosmic.archive")
 local type Failure = require("cosmic.failure")
@@ -25,14 +23,14 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local String = require("cosmic.string")
 
 --- The `cosmic archive` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
-  --- Where `run` reads and writes: what a test stands in for.
+  --- Where `run` reads and writes; tests can replace it.
   record Io is bare.Io
     --- Standard input ([`bare.stdin`]). Read as it comes, never whole: an archive of any size passes
     --- through.
@@ -40,8 +38,7 @@ local record verb
   end
 end
 
---- What a run ends with: an exit code and the complaint that goes
---- with it (none for 0).
+--- Result of a run: an exit code and its error message (none for 0).
 local record Outcome
   code: integer
   why: string
@@ -51,20 +48,18 @@ local function fail(code: integer, why: string): Outcome
   return { code = code, why = why }
 end
 
---- An archive module's message, less the "archive: " it starts with,
---- since the complaint names the verb already.
+--- Strips a leading "archive: " from an archive module error, since the command's error already names the verb.
 local function bare_message(message: string): string
   return (message:gsub("^archive: ", ""))
 end
 
---- How `file` is named in a message: standard input by that name,
---- not by its `-`.
+--- Returns how `file` is named in messages: "standard input" for `-`, otherwise `file`.
 local function named(file: string): string
   return if file == "-" then "standard input" else file end
 end
 
---- What went wrong reading `path` -- which is `file`, or a temporary
---- copy of standard input -- as one message naming the input once.
+--- Formats the error `why` from reading `path` (either `file` or a temporary copy of standard input) as a single
+--- message that names the input once.
 local function trouble_of(file: string, path: string, why: string): string
   local message = bare_message(why)
   if path ~= file then
@@ -80,8 +75,7 @@ local function trouble_of(file: string, path: string, why: string): string
   return message
 end
 
---- `path` without its `.` and empty components, so `./a//b/` and `a/b`
---- are one name.
+--- Returns `path` without `.` or empty components, so `./a//b/` and `a/b` match.
 local function normal(path: string): string
   local parts: mut {string} = {}
   for part in path:gmatch("[^/]+") do
@@ -97,9 +91,8 @@ local function has_dotdot(path: string): boolean
   return false
 end
 
---- The first `n` bytes of `source` (fewer at its end), read and not yet
---- put back ([`Stream.prepend`] does that), or nil and why when a read
---- failed, which closes `source`.
+--- Reads up to the first `n` bytes from `source` without putting them back ([`Stream.prepend`] does that). On a read
+--- error, closes `source` and returns nil and the error message.
 local function peek(source: Stream.Reader, n: integer): string?, string
   local parts: mut {string} = {}
   local have = 0
@@ -116,9 +109,8 @@ local function peek(source: Stream.Reader, n: integer): string?, string
   return table.concat(parts), ""
 end
 
---- Writes `source` to a file in a temporary directory, a chunk at a
---- time, and closes `source`: the directory and the path, or nil and
---- why. The caller removes the directory.
+--- Writes `source` to a file in a temporary directory, a chunk at a time, and closes `source`. Returns the directory
+--- and the path, or nil and a reason. The caller removes the directory.
 local function spool(source: Stream.Reader): string?, string
   local dir, dir_why = Fs.mkdtemp("cosmic-archive-")
   if dir == nil then
@@ -149,12 +141,9 @@ local function spool(source: Stream.Reader): string?, string
   return dir, ""
 end
 
---- Runs `on_path` on a file holding the archive to read: `file` itself,
---- or, for a zip on standard input, that written out to a temporary
---- file (removed after): a zip's central directory is at its end, so it
---- is read by seeking, not in one pass. Any other archive on standard
---- input is handed to `on_stream` as it arrives, with the bytes sniffed
---- for the format put back.
+--- Runs `on_path` on `file`, or for a zip on standard input, on a temporary file that is removed afterward. A zip's
+--- central directory is at its end, so it is read by seeking, not in one pass. Passes any other archive on standard
+--- input to `on_stream` as it arrives, with the bytes sniffed for the format put back.
 local function with_archive(file: string, to: verb.Io, on_path: function(string): Outcome,
                             on_stream: function(Stream.Reader): Outcome): Outcome
   if file ~= "-" then return on_path(file) end
@@ -171,9 +160,8 @@ local function with_archive(file: string, to: verb.Io, on_path: function(string)
   return outcome
 end
 
---- The entries of `file`, for `body`. A tar on standard input is read as
---- it arrives, with no file and memory that stays bounded; a zip there
---- is spooled to a temporary file first, since it is read by seeking.
+--- Calls `body` with the entries of `file`. A tar on standard input is read as it arrives, using no file and bounded
+--- memory. A zip on standard input is spooled to a temporary file first, since it is read by seeking.
 local function with_entries(file: string, to: verb.Io,
                             body: function({Archive.Entry}): Outcome): Outcome
   if file ~= "-" then
@@ -203,11 +191,10 @@ local function with_entries(file: string, to: verb.Io,
   return body(entries)
 end
 
---- A name written as [`bare.escape`] does with `named`: a backslash, tab,
---- newline or return as \\, \t, \n or \r and any other control byte as
---- \xHH, so a name never breaks a line or a column (`cosmic sql` escapes a
---- cell the same way). A byte that is no UTF-8 and a character that hides or
---- reorders text are \xHH too: the archive's maker chose the name.
+--- Escapes `text` with [`bare.escape`] using `named`: backslash, tab, newline and return become \\, \t, \n and \r,
+--- and other control bytes become \xHH. This keeps a name from breaking a line or column (`cosmic sql` escapes cells
+--- the same way). Invalid UTF-8 bytes and characters that hide or reorder text also become \xHH, because the
+--- archive's maker chose the name.
 local function escaped(text: string): string
   return bare.escape(text, { named = true, strict_utf8 = true })
 end
@@ -307,8 +294,8 @@ local class Watched is Archive.Reader
   end
 end
 
---- The path under `dest` that writing `entry` would replace, if any: not
---- a directory it would only be put into.
+--- Returns the path under `dest` that writing `entry` would replace, or nil. A directory that `entry` would only be
+--- put into is not a clash.
 local function clash_of(entry: Archive.Entry, dest: string, selected: function(string): boolean): string?
   local name = normal(entry.path)
   -- A path that escapes is for [`Archive.extract`] to refuse, by
@@ -333,7 +320,7 @@ local function overwrite_refusal(dest: string, clashes: Clashes): Outcome
       "); nothing written, use --force to replace")
 end
 
---- `text` with each `from` in it read as `to`.
+--- Returns `text` with each `from` replaced by `to`.
 local function replaced(text: string, from: string, to: string): string
   local out: mut {string} = {}
   local at = 1
@@ -363,10 +350,9 @@ end
 -- a staged extraction: a stream, all or nothing
 ------------------------------------------------------------------
 
---- One change to `dest` that moving a staged tree into it makes: a
---- path moved in (`rel`), replacing what a forced extraction finds
---- there (`replace`), or a directory the destination already holds
---- (`keep`) that takes the archive's time once what is in it has moved.
+--- One change made when moving a staged tree into `dest`. A step either moves a path in (`rel`), replacing an
+--- existing target when forced (`replace`), or keeps an existing directory (`keep`) and applies the archive's time
+--- once its contents have moved.
 local record Step
   rel: string
   replace: boolean
@@ -376,8 +362,7 @@ local record Step
   mut backup: string
 end
 
---- The names in the directory `path`, sorted, and nil and why when it
---- cannot be read.
+--- Returns the sorted names in directory `path`, or nil and a reason when it cannot be read.
 local function names_in(path: string): {string}?, string
   local entries, why = sys.readdir(path)
   if entries == nil then return nil, path .. ": " .. why end
@@ -389,19 +374,16 @@ local function names_in(path: string): {string}?, string
   return names, ""
 end
 
---- Looks the staged tree `tree` over against `dest` -- what is there
---- now -- for everything a move into place would meet, and appends what
---- the move is to do to `steps`; nothing is moved. Returns nil, or a
---- refusal at that path: through a symlink the destination holds, onto
---- a directory, over a file, or over a device, a FIFO or a socket. The
---- stage refused each of those already, as a direct extraction would
---- ([`Archive.ExtractOptions`]' `resolve_in`): these are for a
---- destination that changed since, in their own words.
---- `rel` is the path in `tree` looked at, with all under it, "" for the top.
---- Checked, then moved: a file that appears at a path between this look
---- and [`apply_steps`]' rename of it is replaced without a refusal. That
---- stays -- only another process racing the extraction reaches it, and
---- holding the destination still would need a lock no reader honours.
+--- Checks the staged tree `tree` against what is now in `dest` and appends the planned moves to `steps` without
+--- moving anything. `rel` is the path in `tree` to check along with everything under it, or "" for the top. Returns
+--- nil, or a refusal at a conflicting path: through a symlink in `dest`, onto a directory, over a file, or over a
+--- device, FIFO or socket. The stage refused each of those already, as a direct extraction would
+--- ([`Archive.ExtractOptions`]' `resolve_in`). These checks catch a destination that changed since, using the same
+--- wording.
+---
+--- A file that appears at a path between this check and [`apply_steps`]' rename is replaced without refusal. This
+--- limit stays because only another process racing the extraction reaches it, and holding `dest` still would need a
+--- lock no reader honours.
 local function plan_move(tree: string, dest: string, force: boolean, rel: string,
                          steps: mut {Step}, why_of: function(string): string): Outcome?
   local target = dest .. "/" .. rel
@@ -449,21 +431,20 @@ local function plan_move(tree: string, dest: string, force: boolean, rel: string
   return nil
 end
 
---- How a move ended: `outcome` holds a complaint when it failed, and
---- `whole` is false when a failed move could not be entirely undone.
+--- How a move ended. `outcome` holds the failure when the move failed, and `whole` is false when a failed move could
+--- not be fully undone.
 local record Moved
   outcome: Outcome
   whole: boolean
 end
 
---- Takes what a failed move put in place at new paths (`moved`) out of
---- `dest`: the paths of `written` at or under one of them, and their
---- directories. A directory that also holds what another extraction put
---- there stays, with that; an empty one goes, though another may count on
---- it. Returns whether all else went.
+--- Removes from `dest` the paths that a failed move placed at new locations (`moved`): any path in `written` at or
+--- under a moved path, along with its directories. A directory that also holds files from another extraction stays
+--- with those files. An empty directory is removed even if another extraction may rely on it. Returns whether
+--- everything else was removed.
 ---
---- `written` has the archive's spellings. Where the disk takes two for one directory (`a/x` and `A/y`), `moved` has the
---- stage's alone, so the others are known by the directory they lead to.
+--- `written` uses the archive's spellings. On a file system where two spellings refer to one directory (`a/x` and
+--- `A/y`), `moved` holds only the stage's spelling, so the other paths are matched by the directory they lead to.
 local function take_out(dest: string, moved: {string: boolean}, written: {string}): boolean
   local ours: mut {string: boolean} = {}
   -- What each path leads to, "" for no directory.
@@ -519,12 +500,10 @@ local function take_out(dest: string, moved: {string: boolean}, written: {string
   return whole
 end
 
---- Does `steps`, moving each staged path from `tree` to `dest`, an
---- existing file or link it replaces going aside under `aside` first.
---- A directory that appeared at a target since it was planned, as from
---- another extraction, is moved into: `plan` appends the steps for that
---- path anew. On a failure every step done is undone: `written` names
---- what was unpacked, for [`take_out`].
+--- Runs `steps`, moving each staged path from `tree` to `dest`. Any existing file or link being replaced is moved
+--- under `aside` first. If a directory appeared at a target after planning, as from another extraction, `plan`
+--- appends new steps to move into it. On failure, every completed step is undone, using `written` (the unpacked
+--- paths) for [`take_out`].
 local function apply_steps(tree: string, dest: string, aside: string, steps: mut {Step}, written: {string},
                            plan: function(string, mut {Step}): Outcome?, why_of: function(string): string): Moved
   local done = 0
@@ -546,7 +525,7 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
         step.backup = aside .. "/" .. tostring(slot)
         local moved, why = Fs.rename(target, step.backup)
         if not moved then
-          -- A rename names the staged path it moved from: read as `dest`'s.
+          -- A rename error names the staged path it moved from, so rewrite it for `dest`.
           trouble = fail(bare.undone, why_of(tostring(why)))
           break
         end
@@ -592,8 +571,8 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
       whole = whole and restored == true
     end
   end
-  -- Last, since each path put back or taken out changes its directory's time. A directory whose own step was not reached
-  -- may hold some that were.
+  -- Restore directory times last, since putting paths back or taking them out changes those times. A directory whose
+  -- own step was not reached may still hold steps that were.
   for slot, step in ipairs(steps) do
     if step.keep and (slot <= done or touched[step.rel] == true) then
       local _, _ = Fs.set_mtime(dest .. "/" .. step.rel, step.before)
@@ -609,10 +588,9 @@ local record Limits
   max_entry_bytes?: integer
 end
 
---- Makes the directory `dest` and says whether this process did: it did not
---- where something is there, or where it cannot be made, which is for the
---- caller to meet and say. The directories above it may be made even so:
---- all of `n/.` is, as mkdir takes no name that ends in a dot.
+--- Creates the directory `dest` and returns whether this process created it. Returns false if something already
+--- exists there or if `dest` cannot be created, leaving that error for the caller. Parent directories may still be
+--- created, including all of `n/.`, because mkdir refuses names ending in a dot.
 local function made_new(dest: string): boolean
   local there, _, errno = sys.lstat(dest)
   if there ~= nil or errno ~= sys.ENOENT then return false end
@@ -622,22 +600,16 @@ local function made_new(dest: string): boolean
   return made == true
 end
 
---- An archive read once, as it arrives: unpacked into a staging
---- directory inside `dest`, with every check `extract` makes of a file
---- made as the members go by, and moved into place only when the stream
---- has ended cleanly and every check passed. A failure removes the
---- staging directory, and `dest` too where [`made_new`] made it and
---- nothing else is in it, and leaves what `dest` held as it was. The
---- directories above a `dest` made here stay, since another extraction may
---- be about to use them.
+--- Extracts an archive in one pass as it arrives. Unpacks into a staging directory inside `dest`, runs every check
+--- `extract` makes on a file as members pass, and moves files into place only after the stream ends cleanly and all
+--- checks pass. On failure, removes the staging directory and leaves existing files in `dest` unchanged. If
+--- [`made_new`] created `dest` and it is empty, removes `dest` as well. Parent directories created for `dest` stay,
+--- since another extraction may use them.
 ---
---- What stays non-atomic: the move is one rename per path, and
---- a move that fails partway is undone (where that fails too, the staging
---- directory stays, with the replaced files), but a process killed in the
---- middle of one leaves the paths moved so far, and a staging directory
---- named `.cosmic-extract-*` to remove. The kernel has no rename of many
---- paths at once, and journalling the move would cost more than a kill
---- at that instant is worth. A kill before the move leaves only the
+--- The move is not atomic because it uses one rename per path. A move that fails partway is undone. If undoing also
+--- fails, the staging directory stays with the replaced files. A process killed during the move leaves the paths
+--- already moved and a `.cosmic-extract-*` staging directory to remove. The kernel has no multi-path rename, and
+--- journalling the move would cost more than a kill at that instant is worth. A kill before the move leaves only the
 --- staging directory.
 local function extract_streamed(file: string, source: Stream.Reader, dest: string, force: boolean,
                                 wanted: {string}, selected: function(string): boolean, limits: Limits,
@@ -662,9 +634,9 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
       return fail(bare.undone, trouble_of(file, file, tostring(dest_why)))
     end
     local made_stage, stage_why, errno = sys.mkdtemp(dest .. "/.cosmic-extract-XXXXXX")
-    -- Gone again: the extraction that made it failed, and removed it. It
-    -- is made anew. The tries end, for a directory that is there and takes
-    -- nothing says ENOENT too (/proc, a working directory that was removed).
+    -- If the extraction that created `dest` failed and removed it, retry and create it again. Cap the retries,
+    -- because an existing directory that refuses new entries also returns ENOENT (such as /proc or a removed working
+    -- directory).
     if made_stage == nil and (errno ~= sys.ENOENT or tries == 100) then
       local _, _ = inner:close()
       undo_made()
@@ -679,7 +651,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     undo_made()
     return outcome
   end
-  --- A message from the staged tree, as it would read of `dest`.
+  --- Rewrites a message from the staged tree to refer to `dest`.
   local function why_of(message: string): string
     return trouble_of(file, file, replaced(message, tree, dest))
   end
@@ -722,8 +694,8 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     max_bytes = limits.max_bytes,
     max_entry_bytes = limits.max_entry_bytes,
   })
-  -- The rest of the stream, as [`Archive.list`] would have read it whole
-  -- before anything was written: its trouble comes first.
+  -- Drain the rest of the stream, as [`Archive.list`] would have before writing anything. Any error from the stream
+  -- is reported first.
   while advance() ~= nil do end
   local _, _ = inner:close()
   local finish_why = reading.finish_why
@@ -776,10 +748,8 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     return false
   end
   return with_archive(file, to, function(path: string): Outcome
-    -- A directory made here holds nothing to replace, so where no member
-    -- is named there is nothing to look for, and a compressed tar is
-    -- decompressed once. Opened first, so that a file that is no archive
-    -- makes no directory.
+    -- A newly created directory has nothing to overwrite. When no member is named, skip the pre-scan so a compressed
+    -- tar is decompressed only once. Open the archive first so a non-archive file creates no directory.
     if #wanted == 0 then
       local reader, open_why = Archive.open(path)
       if reader == nil then return fail(bare.undone, trouble_of(file, path, tostring(open_why))) end
@@ -790,8 +760,8 @@ local function extract(file: string, dest: string, force: boolean, members: {str
           max_entry_bytes = limits.max_entry_bytes,
         })
         if written ~= nil then return print_written(written, to) end
-        -- Only a directory nothing was written in goes. Those made above
-        -- it stay, since another extraction may be about to use them.
+        -- Removes `dest` only if nothing was written in it. Parent directories created above it stay, since another
+        -- extraction may use them.
         local _, _ = sys.rmdir(dest)
         return fail(bare.undone, trouble_of(file, path, tostring(new_why)))
       end
@@ -823,15 +793,13 @@ local function extract(file: string, dest: string, force: boolean, members: {str
       end
       if clashes.count > 0 then return overwrite_refusal(dest, clashes) end
     end
-    -- No rollback: [`Archive.extract`] streams entries out as it reads
-    -- them, so a refusal partway (an escaping link, a path through a
-    -- symlink, a corrupt body) leaves the entries before it written.
-    -- A file is read twice here (the look above, then this), and an
-    -- archive that arrives as a stream is staged instead
-    -- ([`extract_streamed`]); a file, which is the caller's own, keeps
-    -- `tar -x`'s way of extracting into a directory that already holds
-    -- files, with only what a look at the listing can settle first (a
-    -- missing member, an overwrite) checked before anything is written.
+    -- No rollback: [`Archive.extract`] writes entries as it reads them. A refusal partway (an escaping link, a path
+    -- through a symlink, or a corrupt body) leaves earlier entries written.
+    --
+    -- A file is read twice here (listed above, then extracted), while a streamed archive is staged instead
+    -- ([`extract_streamed`]). Because the file belongs to the caller, it keeps `tar -x`'s behavior for extracting
+    -- into a non-empty directory. Only checks the listing can settle (a missing member or an overwrite) run before
+    -- anything is written.
     local written, extract_why = Archive.extract(path, dest, {
       links = "create",
       filter = selected,
@@ -862,8 +830,7 @@ local record Item
   mut target: string
 end
 
---- The items for the paths given, by name, sorted, and nil and an
---- outcome when one cannot be archived.
+--- Returns the items for `paths`, sorted by name, or nil and an outcome when a path cannot be archived.
 local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   local by_name: mut {string:Item} = {}
   local skip_name = if skip_file ~= nil then Fs.basename(skip_file):lower() else "" end
@@ -876,9 +843,9 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
     local item: Item = { name = name, full = full, kind = st.kind, mode = st.mode & 0x1ff,
       mtime = st.mtime, size = st.size, target = "" }
     if st.kind == "file" then
-      -- Resolving costs some four system calls, so a path is resolved only where its last name can be the output's.
-      -- A file system may ignore the case and the Unicode form of a name: lower() settles the first for ASCII, and
-      -- where the output's name has other bytes every path is resolved.
+      -- Resolving costs about four system calls, so resolve a path only when its base name can match the output's. A
+      -- file system may ignore case and Unicode form. Calling lower() handles case for ASCII, and when the output
+      -- name has non-ASCII bytes, every path is resolved.
       if skip_file ~= nil and (skip_any or Fs.basename(full):lower() == skip_name) then
         local same, _ = Fs.absolute(full)
         if same == skip_file then
@@ -956,14 +923,13 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   return items, fail(bare.ok, "")
 end
 
---- `item`, a file, added to `writer` as the one body it was when its size was read.
+--- Adds the file `item` to `writer`, failing if the file changed size since that size was read.
 local function add_file(writer: Stream.ArchiveWriter, item: Item): boolean, string
   local body, why = Stream.open(item.full)
   if body == nil then return false, tostring(why) end
   local ok, added = writer:add_file(item.name, body, { mode = item.mode, mtime = item.mtime, size = item.size })
-  -- A tar reads only the size it was given, so a file that grew since
-  -- it was stat'd has bytes past it that would be silently dropped; a
-  -- zip has read to the end and refused it already.
+  -- Tar reads only the given size, so bytes added after stat would be silently dropped. Zip reads to the end and
+  -- already refuses a file that grew.
   local more: string | false = false
   local more_why = ""
   if ok then
@@ -993,7 +959,7 @@ local function create(out: string, paths: {string}, reproducible: boolean, force
           "directory; run from the directory it is under")
     end
   end
-  -- Looked for, then written: a file that appears between the two is replaced, as `extract`'s own look leaves it.
+  -- Checked before writing: a file that appears in between is replaced, as in `extract`.
   local there, _ = sys.lstat(out)
   if there ~= nil and not force then
     return fail(bare.failed, "would overwrite " .. out .. "; nothing written, use --force to replace")
@@ -1050,9 +1016,9 @@ local standard: verb.Io = {
   stdin = bare.stdin,
 }
 
---- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`: returns the exit code: 0
---- done, 1 a member that is not there or files that would be overwritten, 2 a command line it refuses, 5 a name JSON cannot hold or a file it
---- cannot read, pack, unpack or write.
+--- Runs the subcommand in `read` (from Flags.dispatch), reading and writing through `to`. Returns the exit code: 0 on
+--- success, 1 for a missing member or files that would be overwritten, and 2 for a refused command line. Returns 5
+--- for a name JSON cannot hold, or a file it cannot read, pack, unpack or write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("archive", to.err)
   local action = read.path[1] or ""

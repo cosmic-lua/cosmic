@@ -1,15 +1,12 @@
---- What the binary's main does with its command line, as a module
---- rather than the main itself, so a test can run a verb in-process
---- ([`cmd.cosmic.invoke`]): [`cmd/cosmic/main.tl`] hands [`Dispatch.main`] every
---- command line but a test's worker's (`cosmic test --worker`) and the
---- sandbox probe's (`cosmic test --sandbox-probe`), which it runs itself,
---- so neither loads anything of this module's. So `cosmic test --worker`
---- here is `test` refusing an option it does not know.
+--- What the binary's main does with its command line, as a module rather than main itself so tests can run a verb
+--- in-process ([`cmd.cosmic.invoke`]). [`cmd/cosmic/main.tl`] hands [`Dispatch.main`] every command line except a
+--- test worker (`cosmic test --worker`) and the sandbox probe (`cosmic test --sandbox-probe`). It runs those two
+--- itself so neither loads anything from this module. Here, `cosmic test --worker` is `test` refusing an option it
+--- does not know.
 ---
---- A bare path runs a file: cosmic builds the tree that file sits in,
---- into that tree's own database, and then requires the module. The
---- database is the only module source at run time, so running a file
---- and building a project are one path.
+--- A bare path runs a file. cosmic builds the tree that file sits in into that tree's own database, and then requires
+--- the module. The database is the only module source at run time, so running a file and building a project are one
+--- path.
 
 local exit_status = require("internal.build.exit_status")
 local help_source = require("internal.build.help_source")
@@ -19,11 +16,10 @@ local type tree_type = require("internal.build.tree")
 
 local log = logger.log
 
--- Require modules lazily inside what needs them, so a verb's command line
--- loads that verb's module alone ([`verb_list.find`]), and `-e`,
--- `--version` and `--standalone`, which a test's child runs most, load
--- none of what the verbs and their help read (internal/build/dispatch_tool_test.tl
--- holds `-e` to that). Only `cosmic help` of a verb loads its spec.
+-- Require modules lazily inside the code that needs them. A verb's command line then loads only that verb's module
+-- ([`verb_list.find`]). `-e`, `--version` and `--standalone`, which a test's child runs most, load nothing that the
+-- verbs or their help read. internal/build/dispatch_tool_test.tl holds `-e` to that. Only `cosmic help` of a verb
+-- loads its spec.
 
 --- The tree a file run builds, and why it is that one.
 local record Root
@@ -35,13 +31,11 @@ local record Root
   file: string
 end
 
---- The tree a file run builds: the working directory when the file
---- sits under it, so `cosmic cmd/notes/main.tl` from a project's root
---- builds the project as `test` and `build` do and the file reaches
---- the rest of it; the file's own directory otherwise, so a file
---- anywhere else runs on its own. `/` holds every file and is no
---- project's root, so a run from there (cron, a service) takes the
---- file's own directory too.
+--- Returns the tree a file run builds. When the file sits under the working directory, it chooses the working
+--- directory. That way, `cosmic cmd/notes/main.tl` from a project's root builds the project as `test` and `build` do,
+--- and the file reaches the rest of the project. Otherwise it chooses the file's own directory, so a file anywhere
+--- else runs on its own. `/` holds every file and is no project's root, so a run from `/` (cron, a service) also uses
+--- the file's own directory.
 local function root_of(file: string): Root?, string
   local Fs = require("cosmic.fs")
   local resolved, trouble = Fs.absolute(file)
@@ -60,16 +54,16 @@ local function root_of(file: string): Root?, string
   }, ""
 end
 
---- Why a file run of the tree `tree_root` is refused before anything is staged: a tree of `/` would stage the whole
---- file system. Nil for any other tree. Only a file in `/` itself has it.
+--- Returns the refusal message when `tree_root` is `/`, or nil for any other tree. A tree of `/` would stage the
+--- whole file system, so the run refuses it before anything is staged. Only a file in `/` itself has a tree of `/`.
 local function refused_root(file: string, tree_root: Root): string?
   if tree_root.dir ~= "/" then return nil end
   return file .. ": this run would build the tree of `/`, " .. tree_root.chosen .. ", and cosmic does not build `/`; " ..
     "move the file into a directory of its own"
 end
 
---- The ending of a refusal of `word`, given where a file to run goes, that names the program it most likely meant: the
---- `main.tl` of the directory `word`, or of `cmd/<word>/` here. "" where neither is there.
+--- Returns a hint suffix for a refusal of `word` when `word` (given where a file to run goes) likely names a program.
+--- It checks for `main.tl` in the directory `word` or in `cmd/<word>/` here, and returns "" if neither exists.
 local function program_meant(word: string): string
   local Fs = require("cosmic.fs")
   local named = word:gsub("/+$", "")
@@ -82,9 +76,8 @@ local function program_meant(word: string): string
   return ""
 end
 
---- The module a file is, as its path relative to the root says: a
---- directory's `init.tl` is the directory's, as the build's `inputs`
---- view (internal/build/work.tl) names it.
+--- Returns the module name for `file` from its path relative to `root`. A directory's `init.tl` is the directory's
+--- module, as the build's `inputs` view (internal/build/work.tl) names it.
 local function module_of(root: string, file: string): string?, string
   local Fs = require("cosmic.fs")
   local String = require("cosmic.string")
@@ -92,8 +85,8 @@ local function module_of(root: string, file: string): string?, string
   if resolved == nil then
     return nil, tostring(trouble)
   end
-  -- A tree of `/` would stage the whole file system, and every path under it starts `//` by `root .. "/"`: a file run
-  -- refuses it first, by the rule that chose it ([`refused_root`]).
+  -- A tree of `/` would stage the whole file system, and `root .. "/"` would check for `//`. A file run refuses `/`
+  -- first, by the rule that chose it ([`refused_root`]).
   if root == "/" then
     return nil, file .. ": cosmic does not build the tree of `/`"
   end
@@ -112,11 +105,10 @@ local function module_of(root: string, file: string): string?, string
   return (name:gsub("/", ".")), ""
 end
 
---- `trouble`, the reason a file run's build failed, with a line saying `--standalone` where the file it names is not the
---- file run and the file run requires no module of the project: `--standalone` finds only `cosmic.*` modules, so
---- it is the way to run such a file past a refused file beside it, and no way for one that requires a project module,
---- directly or through another. A file that does not parse gets no hint. `file` is the path named on the command
---- line.
+--- Returns `trouble` (the reason a file run's build failed), appending a `--standalone` hint when the failing file is
+--- not the file run and the file run requires no project module. `--standalone` finds only `cosmic.*` modules. It can
+--- run such a file past a refused file beside it, but cannot run a file that requires a project module directly or
+--- through another. A file that does not parse gets no hint. `file` is the path named on the command line.
 local function with_standalone_hint(trouble: string, file: string, name: string): string
   local culprit = trouble:match("^([^:\n]+):")
   if culprit == nil or not (culprit:match("%.tl$") ~= nil or culprit:match("%.tmpl$") ~= nil) then
@@ -145,27 +137,27 @@ local function with_standalone_hint(trouble: string, file: string, name: string)
     "`cosmic --standalone " .. file .. "` (or COSMIC_STANDALONE=1) runs the file alone"
 end
 
---- `trouble`, the reason a file run's build failed, with a line naming the tree the run built and the rule that chose
---- it where the checker found a `require` of a module the tree does not hold (`require_unknown`): a file run from
---- below its project's root, or from outside it, builds a smaller tree, which holds no module the file names from the
---- project's root. The line says only what the run knows; which project the file belongs to, it cannot tell.
+--- Returns `trouble` (the reason a file run's build failed). When the checker reports a `require` of a module the
+--- tree does not hold (`require_unknown`), it appends the tree the run built and the rule that chose it. A file run
+--- from below or outside its project's root builds a smaller tree that lacks modules named from the project's root.
+--- The line states only what the run knows. It cannot tell which project the file belongs to.
 local function with_tree_hint(trouble: string, root: Root): string
   if trouble:find("(require_unknown)", 1, true) == nil then
     return trouble
   end
-  -- The build's "did you mean `proj.m`" stays beside this line: it is the fix where the tree is the right one, and a
-  -- run from a directory above the project cannot tell that it is not.
+  -- The build's "did you mean `proj.m`" stays beside this line. It is the fix when the tree is the right one, and a
+  -- run from a directory above the project cannot tell when the tree is not.
   return trouble .. "\n" .. "cosmic: this run built the tree " .. root.dir .. ", " .. root.chosen ..
     "; a module is named from the tree's root, so if the file belongs to a project elsewhere, run it from that " ..
     "project's root"
 end
 
---- Runs the module `name`, the file `file` of the tree `tree_root`, from the projection `database` a build of the tree
---- wrote, with `argv` as the run's command line, the file at slot 1.
+--- Runs module `name` (file `file` in `tree_root`) from the projection `database` written by a build of the tree.
+--- `argv` is the run's command line, with the file at slot 1.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
   local Store = require("cosmic.store")
-  -- Another build of the tree may have replaced it since this run wrote it: the run then stands on that build.
-  -- The projection is the tool's own output of this run, not a file it was handed.
+  -- Another build of the tree may have replaced `database` since this run wrote it. In that case, this run uses that
+  -- build. The projection is the tool's own output of this run, not a file it was handed.
   local attached, attach_trouble = Store.attach(database, { unchecked_bytecode = true })
   if not attached then
     log:complain(tostring(attach_trouble))
@@ -202,13 +194,16 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   return 0
 end
 
---- Runs `file`, the module `name` of the tree `tree_root`, as `run` does where its last good run stands
---- ([`internal.build.run_stamp`]), but without the working database's write lock, which another run holds: the database read
---- without writing ([`work.settled_read`]) stands as the tree does, the tool is as new as cosmic's own tree
---- ([`reboot.settled`]), and the projection that run left is the one a build would write again. Nil where any of
---- that does not hold, or cannot be read: the run then waits for the lock, as ever. The projection is attached as
---- [`run_projected`] attaches it, so a build that publishes another meanwhile is one the locked run meets too.
---- `standing` is what the tree is to the running tool ([`tree.standing`]).
+--- Runs `file` (module `name` of `tree_root`) like `run` does, without taking the working database's write lock held
+--- by another run. It runs only when the last good run still holds ([`internal.build.run_stamp`]):
+---
+--- - the database read without writing ([`work.settled_read`]) matches the tree
+--- - the tool is as new as cosmic's own tree ([`reboot.settled`])
+--- - the projection that run left is the one a build would write again
+---
+--- Returns nil if any condition does not hold or cannot be read. The caller then waits for the lock. It attaches the
+--- projection as [`run_projected`] does, so a build publishing another projection meanwhile is one a locked run meets
+--- too. `standing` is what the tree is to the running tool ([`tree.standing`]).
 local function run_unlocked(file: string, argv: {string}, tree_root: Root, name: string,
                             standing: tree_type.Standing): integer?
   local build_paths = require("internal.build.paths")
@@ -222,32 +217,31 @@ local function run_unlocked(file: string, argv: {string}, tree_root: Root, name:
     return nil
   end
   local run_stamp = require("internal.build.run_stamp")
-  local key = run_stamp.key(db, standing.own, run_stamp.own_tool(), name)
+  local key = run_stamp.key(db, standing.own, run_stamp.tool_as_written(), name)
   local _, _ = db:close()
   local database = build_paths.under(dir).projection
   if key == nil or not run_stamp.holds(dir, key, name, database) then return nil end
   return run_projected(file, argv, tree_root, name, database)
 end
 
--- TODO: hold a module of the tree that a run calls as an entry point ([`Declarations.Input.entry`]); the checker holds
--- only a program's cmd/<name>/main.tl and a file run alone so, since any module of a tree may be run.
+-- TODO: treat a module of the tree that a run calls as an entry point ([`Declarations.Input.entry`]). The checker
+-- treats only a program's cmd/<name>/main.tl and a file run alone as entry points, since any module of a tree may be
+-- run.
 
---- Runs a file. The file is a module: it is loaded once its tree is
---- built. Its top level finds its arguments (below) in the global `arg`
---- and in its `...`. If what it returns is a function, that function is
---- called with one argument: an array of the arguments after the
---- file's own path on the command line, indexed from 1 like any
---- ordinary Lua array, so `#argv` and `ipairs(argv)` see exactly
---- those and nothing before them. The file's own path is there too,
---- at `argv[0]`, the way C, Lua and every shell give a program its
---- own name -- but nothing ordinary reaches it, since no length or
---- loop starts before 1; a caller that wants its own name reads
---- `argv[0]` directly. A record whose `main` field is a function is
---- called the same way, through that field. What the function returns
---- is the exit code as a built program's is -- see internal/build/exit_status.tl: nil
---- is 0, and anything but a whole number from 0 to 255, or text naming
---- one, exits 2. No function at all is 0. `argv` is the whole command line, `file` at
---- slot 1; the file sees only what follows it, as its own `argv`.
+--- Runs a file as a module, loading it once its tree is built. The file's top level finds its arguments in the global
+--- `arg` and in its `...`.
+---
+--- If the file returns a function, cosmic calls it with one argument: an array of the arguments after the file's own
+--- path on the command line. The array is indexed from 1 like any ordinary Lua array, so `#argv` and `ipairs(argv)`
+--- see only those arguments and nothing before them. The file's own path is at `argv[0]`, as in C, Lua and shells. No
+--- length or loop starts before 1, so a caller that wants its own name reads `argv[0]` directly. If the file returns
+--- a record whose `main` field is a function, cosmic calls that field the same way.
+---
+--- The function's return value sets the exit code, as in a built program (see internal/build/exit_status.tl). Nil
+--- exits 0. Anything other than a whole number from 0 to 255, or text naming one, exits 2. If the file returns no
+--- function, the exit code is 0.
+---
+--- `argv` is the whole command line with `file` at slot 1. The file sees only what follows `file` as its own `argv`.
 local function run(file: string, argv: {string}): integer
   local Clock = require("cosmic.clock")
   local clock = require("internal.build.clock")
@@ -279,17 +273,17 @@ local function run(file: string, argv: {string}): integer
     log:complain(standing_trouble)
     return 5
   end
-  -- In a project, a tool older than the checkout it was built from
-  -- rebuilds from that checkout and re-enters this command line first
-  -- ([`reboot.checkout_exit`]); cosmic's own tree is checked below. A release is built from none.
+  -- In a project, a tool older than the checkout it was built from rebuilds from that checkout and re-enters this
+  -- command line first ([`reboot.checkout_exit`]). cosmic's own tree is checked below. A release is not built from a
+  -- checkout.
   if not standing.own and Store.meta("built_from") ~= nil then
     local code = require("cmd.cosmic.stale").checkout_exit(argv, root)
     if code ~= nil then
       return code
     end
   end
-  -- Where another run holds the write lock, a module whose last good run stands as the tree does runs without waiting
-  -- for it ([`run_unlocked`]).
+  -- When another run holds the write lock, a module whose last good run still matches the tree runs without waiting
+  -- for the lock ([`run_unlocked`]).
   local doing = "running " .. file
   local opening, try_trouble = work.try_open(root, doing)
   if opening == nil then
@@ -328,20 +322,19 @@ local function run(file: string, argv: {string}): integer
     end
   end
 
-  -- The compiler this binary is, as the build that made it recorded ([`run_stamp.own_tool`]).
   local run_stamp = require("internal.build.run_stamp")
-  local tool = run_stamp.own_tool()
-
   local database = build_paths.under(handle.dir).projection
 
-  -- Nothing the build reads has moved since the last good run of this module: the projection that run left is the
-  -- one a build would write again ([`internal.build.run_stamp`]).
-  local stamp_key = run_stamp.key(handle.db, standing.own, tool, name)
+  -- If nothing the build reads has changed since the last good run of this module, the projection that run left is
+  -- the one a build would write again ([`internal.build.run_stamp`]).
+  local stamp_key = run_stamp.key(handle.db, standing.own, run_stamp.tool_as_written(), name)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, name, database) then
     local _, _ = work.close(handle)
     return run_projected(file, argv, tree_root, name, database)
   end
 
+  -- The compiler this binary is, as the build that made it recorded.
+  local tool = run_stamp.own_tool()
   local outcome: importer.Outcome = { refused = false }
   local result, compile_trouble = require("internal.build.importer").compile_for(handle, tool, name,
     require("internal.build.shared_compiles").for_build(), outcome)
@@ -349,7 +342,7 @@ local function run(file: string, argv: {string}): integer
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local hinted = with_tree_hint(with_standalone_hint(compile_trouble, file, name), tree_root)
     local _, _ = work.close(handle)
-    log:complain(require("internal.build.error_render").annotated(hinted, function(named: string): string?
+    log:complain(require("lang.error_render").annotated(hinted, function(named: string): string?
       local text, _ = require("cosmic.fs").read(root .. "/" .. named)
       return text
     end))
@@ -371,28 +364,28 @@ local function run(file: string, argv: {string}): integer
     run_stamp.mark(handle.dir, made_key, name, signed.signature)
   end
 
-  -- A file [`importer.compile`] refused (one whose top-level `return`
-  -- collides with the tail generated for its tests) is left out of the
-  -- database. The file asked for compiled, so this only warns.
+  -- A file [`importer.compile`] refused (one whose top-level `return` collides with the tail generated for its tests)
+  -- is left out of the database. The requested file compiled, so this only warns.
   for _, line in ipairs(result.refused) do
     log:complain("warning: " .. line)
   end
-  -- A broken file the file run does not reach is left out of the database
-  -- too, the run going on without it ([`importer.compile_for`]); `cosmic docs` and
-  -- `uses` answer of it from its last good rows ([`internal.build.left_rows`]).
+  -- A broken file that the run does not reach is also left out of the database, and the run continues without it
+  -- ([`importer.compile_for`]). `cosmic docs` and `uses` still read it from its last good rows
+  -- ([`internal.build.left_rows`]).
   for _, line in ipairs(result.left_out) do
     log:complain("warning: " .. line)
   end
   return run_projected(file, argv, tree_root, name, database)
 end
 
---- Runs `file` as `--standalone` does where a tree run of it would build nothing the file needs
---- ([`standalone.runs_alone`]) and the tree is not cosmic's own, whose `cosmic.*` modules are its sources: so it
---- stages nothing and writes no build directory. nil where the file runs in its tree, which then reads, checks and
---- reports it as ever. The run is still a source run of the module the file is: [`Proc.relaunch`] names the file as
---- its `script`. A tool built from a checkout holds itself
---- to it first, as the tree run does ([`reboot.checkout_exit`]); a release is built from none. `argv` is the whole
---- command line, the file at slot 1.
+--- Runs `file` like `--standalone` when a tree run would build nothing the file needs ([`standalone.runs_alone`]) and
+--- the tree is not cosmic's own (whose `cosmic.*` modules are its sources). In that case, it stages nothing and
+--- writes no build directory.
+---
+--- Returns nil when the file must run in its tree, which then reads, checks and reports it as usual. The run is still
+--- a source run of the file's module, so [`Proc.relaunch`] names the file as its `script`. A tool built from a
+--- checkout checks itself against that checkout first, as a tree run does ([`reboot.checkout_exit`]). A release is
+--- not built from a checkout. `argv` is the whole command line, with the file at slot 1.
 local function run_alone(file: string, argv: {string}): integer?
   local Fs = require("cosmic.fs")
   local standalone = require("internal.build.standalone")
@@ -429,10 +422,8 @@ local function run_alone(file: string, argv: {string}): integer?
   return standalone.run(shifted, nil, name)
 end
 
---- The spec of the verb a command line's first word names, loading the
---- module of that verb alone, or nil for a word that names none. A bare
---- verb ([`Spec.bare`]) prints no summary, its output being data:
---- cmd/cosmic/json.tl says why.
+--- Returns the spec for the verb named by `word`, loading only that verb's module, or nil if `word` names no verb. A
+--- bare verb ([`Spec.bare`]) prints no summary because its output is data. cmd/cosmic/json.tl says why.
 local function spec_of(word: string): verb_spec.Spec?
   if word == "help" then return require("cmd.cosmic.help").spec end
   return require("cmd.cosmic.verb_list").find(word)
@@ -447,18 +438,18 @@ help_source.provide_verbs(function(): help_source.Verbs
   return require("cmd.cosmic.help").verbs()
 end)
 
---- Loads [`cosmic.removed`], which [`internal.build.removed_fix`] reads from `package.loaded` and requires by no name: the catalog
---- decides only what an error says, so it is no part of the compiler's identity, and this module is outside it. Where the
---- module is not in the store the tool is given, the load fails and no fix is offered.
+--- Loads [`cosmic.removed`] into `package.loaded` for [`lang.removed_fix`], which reads it there without
+--- requiring it. The catalog only affects error text, so it stays outside the compiler's identity, as this module
+--- does. If the tool's store does not carry the module, the load fails and no fix is offered.
 local function load_removed_catalog()
   local _, _ = pcall(require, "cosmic.removed")
 end
 
---- `cosmic --profile <dir> <command...>`: runs the command with `COSMIC_PROFILE=<dir>`, so each cosmic process
---- of it writes `<dir>/<pid>.prof` (`cosmic help profile`). The core reads the variable as it starts, before any
---- Lua runs, so this process starts the tool again with it set, and exits as that child does (128 plus the signal
---- that ended it); one that has it set already runs the command. 2 for a line it refuses, 5 where it cannot start
---- the child. `argv` is the command line, `--profile` at slot 1.
+--- Runs `cosmic --profile <dir> <command...>` with `COSMIC_PROFILE=<dir>`, so each cosmic process writes
+--- `<dir>/<pid>.prof` (`cosmic help profile`). The core reads `COSMIC_PROFILE` at startup before any Lua runs. If
+--- `COSMIC_PROFILE` is already set, this process runs the command directly. Otherwise it starts the tool again with
+--- `COSMIC_PROFILE` set and returns the child's exit code (or 128 plus the signal that ended it). Returns 2 if it
+--- refuses the command line, or 5 if the child cannot start. `argv` is the command line, with `--profile` at slot 1.
 local function profiled(argv: {string}, main: function({string}): integer): integer
   local dir = argv[2]
   if dir == nil or dir == "" or dir:sub(1, 1) == "-" or argv[3] == nil then
@@ -475,7 +466,7 @@ local function profiled(argv: {string}, main: function({string}): integer): inte
   if Env.get("COSMIC_PROFILE") == dir then
     return main(rest)
   end
-  -- Made with its parents, as `cosmic test --profile` makes it: the core makes the last name alone.
+  -- Creates parent directories as `cosmic test --profile` does. The core creates only the final directory.
   local made, made_trouble = require("cosmic.fs").mkdirs(dir)
   if not made then
     log:complain("--profile: " .. tostring(made_trouble))
@@ -526,19 +517,19 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- Read as `help eval` before a lean tool is built again below, which this call does itself.
+  -- Handled as `help eval` before the lean-tool rebuild below, which the recursive call runs itself.
   local second_word = argv[2]
   if word == "-e" and (second_word == "--help" or second_word == "-h") then
     return Dispatch.main({ "help", "eval" })
   end
-  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
-  -- session it was handed, runs on it. Where it cannot be built, it still says what its commands are.
+  -- A lean tool (internal.build.writer's `lean_key`) rebuilds itself before running anything except `--version` or an
+  -- editor session handed to it. If the rebuild fails, it still shows help.
   if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
     if lean ~= nil and not asks_help(argv) then return lean end
   end
-  -- Before `-e` and `-` too, which check their chunk as a file is checked: a withheld global's refusal there says what
-  -- to use instead, as a file's does.
+  -- Load before `-e` and `-` as well. Both check their chunk like a file, so an error for a withheld global can say
+  -- what to use instead.
   load_removed_catalog()
   if word == "-e" then
     -- The one-liner: a checked chunk of Teal, like --standalone with no tree and no staleness.
@@ -566,22 +557,19 @@ function Dispatch.main(argv: {string}): integer
     return require("cmd.cosmic.eval").run(spelled, "stdin")
   end
   if word == "--version" then
-    -- Which build this is, with no tree and no staleness: the digest
-    -- the release that published it records.
+    -- Prints which build this is (the digest recorded by its release), with no tree and no staleness check.
     return logger.verdict("--version", require("cmd.cosmic.version").run(argv))
   end
   if word == "--standalone" then
-    -- One file against this binary's own standard library: no tree is
-    -- staged or built and no staleness is checked -- see
-    -- internal.build.standalone. What bin/zig and bin/vendor run, so a stale
-    -- core never stops the tool that rebuilds it.
+    -- Runs one file against this binary's own standard library, with no tree staging, build, or staleness check (see
+    -- internal.build.standalone). bin/zig and bin/vendor use this so a stale core never blocks the tool that rebuilds
+    -- it.
     local standalone = require("internal.build.standalone")
     return standalone.run(argv)
   end
-  -- COSMIC_STANDALONE=1 runs a file (a first word ending .tl, which no
-  -- verb does) as `--standalone` does, writing no build directory: what a
-  -- policy's run of this program is given (cosmic.child), whose user may
-  -- have no build directory to write.
+  -- COSMIC_STANDALONE=1 runs a file (a first word ending in .tl, which no verb does) like `--standalone`, without
+  -- writing a build directory. cosmic.child sets this for policy-controlled runs, where the user may have no writable
+  -- build directory.
   if word ~= nil and word:sub(-3) == ".tl" and require("cosmic.env").get("COSMIC_STANDALONE") == "1" then
     local shifted: mut {string} = { "--standalone" }
     for _, given in ipairs(argv) do
@@ -602,18 +590,19 @@ function Dispatch.main(argv: {string}): integer
   local sys = require("cosmic.sys")
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
-  -- A verb runs the line Flags.dispatch read (its spec's `parsed`). `sandbox`, `bom` and `todos` read their own, and a
-  -- line that names a program (`mcp`, `tailscale run`) is read again, whole: the words before the program are all that
-  -- is read here.
-  -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
-  -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
+  -- A verb normally runs the command line parsed by Flags.dispatch (via its spec's `parsed`). `sandbox`, `bom` and
+  -- `todos` parse their own lines. A command line that names a program (`mcp`, `tailscale run`) is parsed again in
+  -- full; here only the words before the program are parsed. `-e`, `--standalone` and `--version` stay outside
+  -- Flags.dispatch on purpose because they must run when the tree cannot build. They load neither cosmic.flags nor
+  -- cmd.cosmic.cli, which internal/build/dispatch_tool_test.tl enforces for `-e`.
 
-  -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
+  -- Load only this verb's CLI module; [`cmd.cosmic.cli`] loads every verb's.
   local load_command = require("cmd.cosmic.verb_help").commands[verb]
   local command = if chosen ~= nil and load_command ~= nil then load_command() else nil end
   local options: {string: boolean | Flags.Option} = {}
   if chosen ~= nil and command ~= nil and command.spec ~= nil then options = command.spec end
-  -- A subcommand typed by no word (`fetch`'s `get`) runs for a line that names none, so its options are the verb's.
+  -- A default subcommand with no typed name (like `fetch`'s `get`) runs when none is named, so its options apply to
+  -- the verb.
   local default_sub: string? = nil
   local listed_subs = if command ~= nil then command.subcommands else nil end
   if listed_subs ~= nil then
@@ -636,8 +625,8 @@ function Dispatch.main(argv: {string}): integer
       own = before
     end
   end
-  -- Whether the verb is typed by its name, and so is a command Flags.dispatch reads the line of: `help`, a file
-  -- run and the verbs spelled as options read their own.
+  -- True when the verb is typed by name and parsed by Flags.dispatch. `help`, file runs, and verbs spelled as options
+  -- parse their own lines.
   local typed_by_name = chosen ~= nil and verb ~= "help" and verb:sub(1, 1) ~= "-"
   local verb_subcommands = if command ~= nil then command.subcommands else nil end
   local asks_sub_help = verb_subcommands ~= nil and own[2] == "help"
@@ -645,8 +634,8 @@ function Dispatch.main(argv: {string}): integer
     -- `cosmic <verb> --help` is `cosmic help <verb>`, and `cosmic <verb> <sub> --help` and
     -- `cosmic <verb> help <sub>` are `cosmic help <verb> <sub>`.
     local asked = verb
-    -- The words that name subcommands, down from the verb, and the first one that names none. A word no
-    -- subcommand is named by is a default subcommand's, where a level has one (`cosmic fetch <url> --help`).
+    -- Collects subcommand names after the verb, plus the first word that names none. If the first level has a default
+    -- subcommand, an unmatched word belongs to it instead (`cosmic fetch <url> --help`).
     local asked_subs: mut {string} = {}
     local level = verb_subcommands
     local first = if asks_sub_help then 3 else 2 end
@@ -697,7 +686,8 @@ function Dispatch.main(argv: {string}): integer
       log:complain(verb .. " runs in " .. moved.root ..
           ", the tree this directory is in;\n  paths below are relative to " .. moved.root)
       argv = moved.argv
-      -- No verb that is moved and takes the line read (`parsed`) runs a program, so the whole line is the verb's.
+      -- No verb that moves to the tree root and uses `parsed` runs a program, so the whole command line belongs to
+      -- the verb.
       own = argv
     end
   end
@@ -707,10 +697,9 @@ function Dispatch.main(argv: {string}): integer
       local stale = require("cmd.cosmic.stale").exit(argv, chosen.reads == true)
       if stale ~= nil then return stale end
     end
-    -- A verb that writes and checks the tool as it goes holds it to
-    -- cosmic's own tree alone; in a project it is held to its checkout
-    -- here ([`reboot.checkout_exit`]). A fresh verb and one that only
-    -- reads make that check in [`reboot.stale_exit`].
+    -- A writing verb that checks the tool as it runs only checks against cosmic's own tree. In a project, check it
+    -- against the checkout here ([`reboot.checkout_exit`]). Fresh verbs and read-only verbs do this in
+    -- [`reboot.stale_exit`].
     if not chosen.bare and chosen.fresh ~= true and chosen.reads ~= true then
       local here, here_trouble = Fs.absolute(".")
       if here == nil then
@@ -722,8 +711,9 @@ function Dispatch.main(argv: {string}): integer
         return stale
       end
     end
-    -- The verb's line is read by Flags.dispatch first, as a program's command is, so every verb refuses a
-    -- mistyped option alike, naming the one meant and its usage; the verb then runs the line it read (its spec's `parsed`), or reads the line it was given.
+    -- Flags.dispatch reads the verb's line first, as for a program's command. Because of that, every verb refuses a
+    -- mistyped option the same way, naming the intended option and its usage. The verb then runs the line
+    -- Flags.dispatch read (its spec's `parsed`), or reads the line it was given.
     local code: integer
     local vetted = command ~= nil and typed_by_name and chosen.own_line ~= true
     local refusal, help = "", ""
@@ -731,36 +721,38 @@ function Dispatch.main(argv: {string}): integer
     if command ~= nil and vetted then
       refusal, read, help = require("cmd.cosmic.verb_spec").read(verb, command, own)
     end
-    -- Whether a refusal (exit 2) may be a stale tool's, of an option the tree added: such a tool rebuilds, and runs
-    -- the line again, here.
+    -- Whether a refusal (exit 2) might come from a stale tool rejecting an option the tree added. If so, the tool
+    -- rebuilds and runs the command again here.
     local rechecks = not chosen.bare and chosen.fresh ~= true and chosen.recheck_on_refusal ~= false
     local function rebuilt(): integer?
       return require("internal.build.reboot").stale_exit(argv, chosen.reads == true)
     end
     local parsed = chosen.parsed
     if refusal ~= "" then
-      -- Asked before the refusal is said, so the rebuilt tool alone says whether the line is refused.
+      -- Check for staleness before reporting the refusal, so only the rebuilt tool decides whether the line is
+      -- refused.
       local stale = if rechecks then rebuilt() else nil end
       if stale ~= nil then return stale end
       log:complain(refusal)
       return logger.verdict(verb, 2)
     end
     if help ~= "" then
-      -- `help` after a group of subcommands (`cache trim help`): Flags.dispatch answered it, so there is no line to run.
+      -- `help` after a group of subcommands (`cache trim help`): Flags.dispatch already handled it, so there is
+      -- nothing to run.
       local bare = require("internal.build.bare")
       return bare.written(bare.complainer(verb, bare.err), bare.out(help .. "\n"))
     end
     if parsed ~= nil and read ~= nil and own == argv then
-      -- The verb runs the line Flags.dispatch read, not a parse of its own. One a program's words were cut from is a
-      -- new table, and the verb reads that itself.
+      -- The verb runs the line Flags.dispatch parsed instead of parsing again. If a program's arguments were trimmed,
+      -- `own` is a new table, so the verb parses `argv` itself.
       code = parsed(read)
     else
       code = assert(chosen.run, verb .. " runs its own line, or the one read")(argv)
     end
     if code == 2 and rechecks then
-      -- TODO: hold what a verb says itself of a line Flags.dispatch took (two options that exclude each other) until
-      -- this check has run: a stale tool's refusal shows above the rebuild, and again where the rebuilt tool refuses
-      -- the line too. It waits on a logger that holds a verb's refusal back until main flushes it.
+      -- TODO: delay errors a verb reports on a line Flags.dispatch accepted (such as mutually exclusive options)
+      -- until this check runs. Otherwise a stale tool prints its refusal before rebuilding, and again if the rebuilt
+      -- tool also refuses the line. Waits on a logger that buffers a verb's refusal until main flushes it.
       code = rebuilt() or code
     end
     return logger.verdict(verb, code)
@@ -788,7 +780,8 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
   end
-  -- A directory of the name is no file to run, so it hides no hint: `cosmic bench` in a project with a bench/.
+  -- A directory with that name is not a runnable file, so it does not hide the hint (for example, `cosmic bench` in a
+  -- project with a bench/).
   local hint = require("cmd.cosmic.verb_list").hints[verb]
   if hint ~= nil then
     local there, _ = Fs.status(verb)
@@ -797,13 +790,12 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
   end
-  -- A word that could not be a file to run is a mistyped verb, told as
-  -- one rather than as a file that is not there.
+  -- A word that cannot be a runnable file is reported as a mistyped verb rather than a missing file.
   if not verb:find("/", 1, true) and not String.ends_with(verb, ".tl") then
     local exists_status, _ = Fs.status(verb)
     local exists = exists_status ~= nil and exists_status.exists
     if exists ~= true then
-      -- The verbs typed by their names: all but those `cosmic help` names a page of and a file or an option runs.
+      -- Verbs typed by name: all `cosmic help` pages except those invoked by a file or an option.
       local untyped: {string:boolean} = { run = true, standalone = true, eval = true, version = true }
       local typed: mut {string} = {}
       for _, known in ipairs(require("cmd.cosmic.cli").order) do

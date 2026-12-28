@@ -26,22 +26,23 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local CodeHash = require("internal.build.code_hash")
 local CodeWalk = require("internal.build.code_walk")
-local type Markers = require("internal.build.markers")
+local type Markers = require("lang.markers")
 local Stamp = require("internal.build.stamp")
 local identities = require("internal.build.identity")
 -- The pipeline is required where a build in cosmic's grammar asks for it: `cosmic boot` compiles what the tool requires at load
 -- with the bootstrap release, which reads the checker's closure otherwise than the tree's checker does.
 local type Pipeline = require("internal.build.pipeline")
-local Warm = require("internal.build.warm")
--- A test worker loads it ahead of its fork all the same ([`internal.build.warm`]): each copy whose test compiles from source
+local type Alone = require("lang.alone")
+local Warm = require("lang.warm")
+-- A test worker loads it ahead of its fork all the same ([`lang.warm`]): each copy whose test compiles from source
 -- would load it again, and parse what the pipeline names to do once a process.
 Warm.add(function() local _ = require("internal.build.pipeline") end)
 -- Required where a parse runs, for the same reason: it is a root of the analyzer's identity ([`CodeWalk.analyzer_roots`]),
 -- which is walked from the roots and not from this module.
 local type ParseDerive = require("internal.build.parse_derive")
-local analysis_schema = require("internal.build.analysis_schema")
-local positions = require("internal.build.positions")
-local library_record = require("internal.build.library_record")
+local analysis_schema = require("lang.analysis_schema")
+local positions = require("lang.positions")
+local library_record = require("lang.library_record")
 local type SyntaxReceivers = require("internal.build.syntax_receivers")
 local work = require("internal.build.work")
 local log = require("internal.build.logger").log
@@ -360,7 +361,7 @@ end
 
 local text = bind.text
 
---- The tables a parse or a generator fills ([`internal.build.analysis_schema`]).
+--- The tables a parse or a generator fills ([`lang.analysis_schema`]).
 local analysis_tables = analysis_schema.tables
 
 --- The code that analyzes as the tree holds it, staged in the working
@@ -390,7 +391,7 @@ end
 --- modules and the Lua and declarations of the basis, and nothing else of
 --- the compiler's identity or of the code that checks ([`internal.build.code_identity`]'s
 --- `coded`): an edit to internal.build.plans, internal.build.tree or the checker (lang/check/,
---- internal.build.driver, internal.build.pipeline) compiles again and parses nothing again. An
+--- lang.driver, internal.build.pipeline) compiles again and parses nothing again. An
 --- edit to the lexer, the parser or a reader of the syntax tree parses
 --- everything again.
 local function analyzer_named(code?: importer.Code): string?, string
@@ -700,7 +701,7 @@ end
 --- must finish it. `broken` is where a source that does not parse is listed, rather than stopping the derive, or nil
 --- to stop. `outcome`: set to `refused` where the derive stops on what the tree holds, not on the host: a template
 --- that does not compile, two files of one import path, a source that does not parse (where `broken` is nil), a
---- directory reserved to cosmic's own tree. Returns what it parsed and took, or nil and why it could not.
+--- directory reserved to cosmic's own tree, a module by the name of one of the checker's. Returns what it parsed and took, or nil and why it could not.
 function importer.derive(handle: work.Handle, shared?: importer.Shared,
                          broken?: mut {derivation.Broken}, outcome?: importer.Outcome): importer.Parses?, string
   local db = handle.db
@@ -729,6 +730,24 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
       if outcome ~= nil then outcome.refused = true end
       return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved for " ..
         "cosmic's own tree, and only the tool built from it reads it; run bin/cosmic, which runs that tool"
+    end
+    -- The checker's modules are `lang.*`, and a program that this one runs shares its loaded modules: a module of the
+    -- project by the name of one of those would be given the checker's instead.
+    local near, near_trouble = db:rows(
+      "SELECT path FROM files WHERE path GLOB 'lang/*.tl' OR path GLOB 'lang/*.tmpl' ORDER BY path")
+    if near == nil then
+      return nil, tostring(near_trouble)
+    end
+    for _, row in ipairs(near) do
+      local file = row:text(1)
+      local name = file:gsub("%.%w+$", ""):gsub("/init$", ""):gsub("/", ".")
+      local held, unheld = Store.holds(name)
+      if held == nil then return nil, tostring(unheld) end
+      if held then
+        if outcome ~= nil then outcome.refused = true end
+        return nil, file .. ": cosmic has a module `" .. name .. "` of its own, and would run it in place of this one: " ..
+          "give the file another name"
+      end
     end
   end
 
@@ -763,7 +782,7 @@ end
 
 local function prepare_cache(handle: work.Handle): Cache?, string
   local db = handle.db
-  -- A compile internal.build.syntax_contracts refused, kept anyway by an unjudged run,
+  -- A compile lang.syntax_contracts refused, kept anyway by an unjudged run,
   -- is marked seen -1 and never reused: the next run compiles and
   -- judges the module again. Changing which verdict may stand is a
   -- semantic change: invalidate the stored keys or the cache schema,
@@ -867,14 +886,14 @@ end
 local record Reading
   root: string
   own: boolean
-  mut options: Pipeline.Options?
+  mut options: Alone.Options?
   mut built: Pipeline.Built?
 end
 
 --- The options `reading` is made over, made when the first module that no cache holds needs them. Nil and why where
 --- they cannot be. The checker ([`internal.build.pipeline`]) is required where it is called, never at this module's top level: a
 --- compile whose every module a cache holds loads none of its hundred modules.
-local function options_of(reading: Reading): Pipeline.Options?, string
+local function options_of(reading: Reading): Alone.Options?, string
   local options = reading.options
   if options ~= nil then return options, "" end
   local made, trouble = require("internal.build.pipeline").options(reading.root, reading.own)
@@ -1108,7 +1127,7 @@ local function told_repaired(c: Compiling, one: Mended, stands: function(name: s
       examined = made_built
     end
   end
-  local required, _ = require("internal.build.pipeline").requires(one.file, one.text)
+  local required, _ = require("lang.alone").requires(one.file, one.text)
   if examined == nil or required == nil then return "" end
   for _, name in ipairs(required) do
     if not stands(name, examined) then return "" end
@@ -1123,7 +1142,7 @@ local function told_repaired(c: Compiling, one: Mended, stands: function(name: s
     more = more:sub(#head + 1)
   end
   if more == "" then return "" end
-  return "\n" .. require("internal.build.source_parse").repaired_heading(one.file) .. "\n" .. more
+  return "\n" .. require("lang.source_parse").repaired_heading(one.file) .. "\n" .. more
 end
 
 --- The file of `one`, a source that does not parse, that `row` names (its path, file, kind and origin), with its repaired text;
@@ -1310,7 +1329,7 @@ local function fan_out(c: Compiling, shared: importer.Shared)
   end
   -- The tree is read before the copies are made, so each holds it: the first module [`compile_all`] compiles would read
   -- it anyway. One that cannot be read is [`compile_all`]'s to say, and nothing is made at once.
-  local due_options: Pipeline.Options? = nil
+  local due_options: Alone.Options? = nil
   if #due > 0 then
     local made_options, _ = options_of(reading)
     due_options = made_options
@@ -2097,7 +2116,7 @@ end
 --- The tree is read, checked and written by the checker ([`internal.build.pipeline`]) in this process, by the code `tool`
 --- names ([`code_identity.coded`]). `handle` is the working database the tree is staged in. `tool` is the identity of
 --- the code doing the compiling, which every key carries. `unjudged` is whether a module
---- internal.build.syntax_contracts refuses is kept rather than refused: a stale tool rebuilding itself
+--- lang.syntax_contracts refuses is kept rather than refused: a stale tool rebuilding itself
 --- ([`internal.build.reboot`]) judges the tree by its own, older rules and exemptions, so it leaves the last word to
 --- the tool it builds, which re-enters the command. A compile the old rules refuse is kept only for this run's
 --- database, never reused, so the next run compiles and judges the module again; one they pass is cached as any

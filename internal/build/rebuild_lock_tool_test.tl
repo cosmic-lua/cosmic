@@ -523,7 +523,7 @@ local function own_tree(root: string): identity.Fingerprint
   assert(Fs.mkdirs(root .. "/core"))
   assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.write(root .. "/internal/build/importer.tl", "local record importer\nend\nlocal i: importer = {}\nreturn i\n"))
-  -- The declarations a tree of cosmic's own is checked against ([`internal.build.checker_declarations`]).
+  -- The declarations a tree of cosmic's own is checked against ([`lang.checker_declarations`]).
   assert(Fs.mkdirs(root .. "/lang"))
   local prelude = assert(Fs.read("lang/prelude.d.tl"))
   local stdlib = assert(Fs.read("lang/stdlib.d.tl"))

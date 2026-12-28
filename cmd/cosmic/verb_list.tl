@@ -1,12 +1,12 @@
---- What runs each verb of `cosmic` that has a module of its own: how to load its `spec` (cmd/cosmic/verb_spec.tl), only when
---- asked, so a command line loads the one verb it runs. The pages of a file run and of the options (`run`, `standalone`, `eval`,
---- `version`) have none, and `help`'s is [`cmd.cosmic.help`]'s own, which reads this module. The help of each verb, and its
---- place, is in [`cmd.cosmic.verb_help`]. This module also names the verbs that run at the root of their tree
---- (`tree_paths`), so a verb not among them loads no [`cmd.cosmic.tree_root`].
+--- Loads the `spec` (cmd/cosmic/verb_spec.tl) for each `cosmic` verb that has its own module. Each spec loads on
+--- demand, so a command line loads only the verb it runs. The file-run and option verbs (`run`, `standalone`, `eval`,
+--- `version`) have no spec, and `help` uses its own module [`cmd.cosmic.help`], which reads this module. Each verb's
+--- help and order live in [`cmd.cosmic.verb_help`]. This module also lists the verbs that run at the root of their
+--- tree (`tree_paths`), so other verbs do not load [`cmd.cosmic.tree_root`].
 ---
---- Adding a verb takes a module with a `spec` and its line in `loads`, and a module cmd/cosmic/help/<verb>.tl with its line
---- and its place in [`cmd.cosmic.verb_help`]. The spec also names a `guide` and `tests`; cmd/cosmic/verb_list_test.tl holds them
---- to doc/guides/quickstart.md and the tree's tests.
+--- To add a verb, create a module with a `spec` and add it to `loads`, then add cmd/cosmic/help/<verb>.tl and
+--- register it in [`cmd.cosmic.verb_help`]. The spec also sets `guide` and `tests`. cmd/cosmic/verb_list_test.tl
+--- checks them against doc/guides/quickstart.md and the tree's tests.
 
 local verb_help = require("cmd.cosmic.verb_help")
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -15,22 +15,23 @@ local record verb_list
   --- How to load a verb's spec.
   type Load = function(): verb_spec.Spec
 
-  --- What loads the spec of each verb with a module of its own, by the verb.
+  --- Loaders for verbs with their own module, keyed by verb name.
   loads: {string: Load}
 
-  --- The verbs of earlier releases, each with what does its job now: a line that gives one, or `help` of one, is
-  --- refused with it.
+  --- Removed verbs, each mapped to its replacement message. A command line or `help` call that uses a removed verb is
+  --- refused with that message.
   removed: {string: string}
 
-  --- Words other tools name a job by, and options that ask for one, each with what does it here: a line that gives one,
-  --- or `help` of a word, is refused with it, as [`Flags.nearest`] cannot find it. None is a verb.
+  --- Command names from other tools and option flags, each mapped to the `cosmic` equivalent. A command line that
+  --- uses one, or `help` for a word, is refused with that hint because [`Flags.nearest`] cannot match it. None of
+  --- these keys is a verb.
   hints: {string: string}
 
-  --- The verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]), each by which of its
-  --- words are paths to read from where it was started: all of them ("all"), all but the first ("rest"), only those
-  --- naming something that exists ("named"), or none that matter ("none": `docs`). `sql` looks in the working
-  --- directory only, by its documentation. Kept here, which every verb's command line loads, so a verb not among them
-  --- loads no [`cmd.cosmic.tree_root`].
+  --- Verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]). Each value states which
+  --- arguments are paths read from the starting directory: all of them ("all"), all but the first ("rest"), only
+  --- those naming something that exists ("named"), or none that matter ("none": `docs`). `sql` looks only in the
+  --- working directory, per its documentation. This table lives here, where every command line loads it, so other
+  --- verbs do not load [`cmd.cosmic.tree_root`].
   tree_paths: {string: string}
 end
 
@@ -62,10 +63,6 @@ local FETCH <const> = "`cosmic fetch <url>` prints what a URL holds"
 local PROJECT <const> = "`cosmic docs project` builds a project, step by step"
 local RELEASE <const> = "`cosmic release get -o <file>` downloads the latest release"
 local VERSION <const> = "`cosmic --version` names this build"
---- The hint for a word that is a command of the desktop.
-local function desktop(word: string): string
-  return "`cosmic desktop " .. word .. "` does this in the desktop"
-end
 
 verb_list.hints = {
   fmt = FIX, format = FIX,
@@ -76,18 +73,15 @@ verb_list.hints = {
   uuid = "`cosmic -e 'print(Rand.uuid())'` prints one",
   curl = FETCH, get = FETCH,
   init = PROJECT, new = PROJECT,
-  update = RELEASE .. "; in the desktop, `cosmic desktop update` loads the newest version", upgrade = RELEASE,
+  update = RELEASE, upgrade = RELEASE,
   licenses = "`cosmic bom licenses` prints the notices of this binary's components",
   clean = "`cosmic cache clean` removes the build directory and the shared caches",
-  status = desktop("status"), lock = desktop("lock"), unlock = desktop("unlock"), erase = desktop("erase"), download = desktop("download"),
-  hosts = desktop("hosts"), store = desktop("store"), feedback = desktop("feedback"), desktops = desktop("list"),
   key = "`cosmic agent key` keeps a model provider's key, or signs in to GitHub",
   ["-v"] = VERSION, ["-V"] = VERSION,
 }
 
 verb_list.loads = {
   repl = function(): verb_spec.Spec return require("cmd.cosmic.repl").spec end,
-  desktop = function(): verb_spec.Spec return require("cmd.cosmic.desktop").spec end,
   sh = function(): verb_spec.Spec return require("cmd.cosmic.sh").spec end,
   sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,
@@ -121,7 +115,7 @@ verb_list.loads = {
   cache = function(): verb_spec.Spec return require("cmd.cosmic.cache").spec end,
 }
 
---- Every verb's spec, in help's order ([`cmd.cosmic.verb_help.order`]).
+--- Returns every verb's spec, in help order ([`cmd.cosmic.verb_help.order`]).
 function verb_list.specs(): mut {verb_spec.Spec}
   local specs: mut {verb_spec.Spec} = {}
   for _, name in ipairs(verb_help.order) do
@@ -131,8 +125,8 @@ function verb_list.specs(): mut {verb_spec.Spec}
   return specs
 end
 
---- The spec of the verb `name`, loading that verb's module alone, or nil
---- when no listed verb with a spec has that name.
+--- Returns the spec of the verb `name`, loading only that verb's module, or nil when no listed verb with a spec has
+--- that name.
 function verb_list.find(name: string): verb_spec.Spec?
   local load_spec = verb_list.loads[name]
   return if load_spec ~= nil then load_spec() else nil end

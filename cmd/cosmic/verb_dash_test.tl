@@ -40,7 +40,6 @@ local no_dash <const>: {string:string} = {
 
 --- Each command whose usage names a file word with no `|-` beside it, as "<verb> [<subcommand>...]", with why.
 local no_dash_word <const>: {string:string} = {
-  ["wireguard up"] = "the desktop reads the file by its name in the tab, where a pipe does not reach",
   ["release launcher"] = "it writes its pin beside the launcher, as <file>.pin",
   ["standalone"] = "`cosmic -` runs standard input, with no tree, as --standalone runs a file",
   ["json"] = "its path is a JSONPath into the value, not a file",
@@ -57,6 +56,7 @@ local no_dash_word <const>: {string:string} = {
   ["git add"] = "paths of the repository, staged",
   ["git diff"] = "paths of the repository, compared",
   ["archive create"] = "the archive's kind is read from its name, and its paths are packed as a tree",
+  ["machine"] = "a SQLite database, changed in place, and standard input holds the requests",
 }
 
 --- Whether an option's value names a file or a path.

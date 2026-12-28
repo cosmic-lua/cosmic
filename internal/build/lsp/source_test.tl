@@ -5,7 +5,7 @@
 --- file changed on disk, and only then; which roots are staged; and the
 --- files a build reads no module from.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Clock = require("cosmic.clock")
 local Derivation = require("internal.build.syntax_derivation")
 local Fs = require("cosmic.fs")
@@ -1639,7 +1639,7 @@ local function test_a_text_a_quiet_ask_could_not_derive_is_derived_for_the_place
 end
 
 --- The names the rows of a text give as its requires are the names the check reads of its syntax tree, for the forms of a
---- `require` the tree knows: both are [`internal.build.syntax_node.require_sites`] of one parse of the text, so they cannot differ.
+--- `require` the tree knows: both are [`lang.syntax_node.require_sites`] of one parse of the text, so they cannot differ.
 local function test_the_requires_rows_of_a_text_are_the_names_the_check_reads_of_its_tree()
   local root = project()
   assert(Fs.mkdirs(root .. "/lib"))

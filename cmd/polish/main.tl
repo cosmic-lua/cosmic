@@ -23,6 +23,7 @@ local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
+local Signal = require("cosmic.signal")
 local String = require("cosmic.string")
 local Text = require("internal.polish.text")
 
@@ -65,10 +66,11 @@ local TIMEOUT_NS <const> = Clock.seconds(900)
 local WAIT_NS <const> = Clock.seconds(60)
 local MOST_WAITS <const> = 180
 
---- What part of each limit of the subscription `--via agy` leaves to the person, and how often it looks again while
---- the five-hour limit is below that.
+--- What part of each limit of the subscription `--via agy` leaves to the person. While the five-hour limit is below
+--- that, a request looks again after so many sleeps.
 local LEFT_OVER <const> = 0.1
-local LOOK_NS <const> = Clock.minutes(5)
+local LOOKS <const> = 150
+local LOOK_NS <const> = Clock.seconds(2)
 
 --- What is not this tree's own prose, or is tested as it stands.
 local SKIPPED <const> = { "^vendor/", "^testdata/", "/testdata/", "^internal/ci/fixtures/", "^eval/task/" }
@@ -158,7 +160,7 @@ local record Used
   mut output: integer
   --- Whether requests wait at a limit now.
   mut waiting: boolean
-  --- Whether a limit ended the run: then no other request is sent.
+  --- Whether a limit or a signal ended the run: then no other request is sent.
   mut limited: boolean
 end
 
@@ -289,8 +291,8 @@ local function result_of(output: string): {string: Json.Value}
 end
 
 --- Asks through the Antigravity CLI. Each batch is a process of its own, since the prompts of one process share a
---- conversation. `dir` is an empty directory for it to run in.
-local function by_agy(model: string, effort: string, rules: string, used: Used, dir: string): (Send) | (nil, string)
+--- conversation. `dir` is an empty directory for it to run in, and `guard` catches the signal that ends the run.
+local function by_agy(model: string, effort: string, rules: string, used: Used, dir: string, guard: Signal.Guard): (Send) | (nil, string)
   local agy, missing = Proc.find("agy")
   if agy == nil then return nil, "the Antigravity CLI is not on PATH: " .. tostring(missing) end
   assert(Fs.mkdirs(dir .. "/.agents/agents"))
@@ -301,44 +303,63 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
     return Child.run(argv, { cwd = dir, input = input, stdout = "capture", stderr = "capture", timeout_ns = TIMEOUT_NS })
   end
 
-  --- What is left of the limit `name` of the Gemini models, from 0 to 1.
-  local function left(name: string): number
+  --- What is left of the five-hour and the weekly limit of the Gemini models, from 0 to 1.
+  local function left(): number, number
     local ran = assert(run({ agy, "usage", "--json" }, ""))
-    -- Google's quota service often fails with an internal error, and then `agy` prints no result.
+    -- Google's service of the limits often fails with an internal error, and then `agy` prints no result.
     for _ = 1, 10 do
-      if ran.ok then break end
+      if ran.ok or guard:cancelled() ~= 0 then break end
       local _, _ = Clock.sleep(Clock.seconds(5))
       ran = assert(run({ agy, "usage", "--json" }, ""))
     end
-    if not ran.ok then error("agy usage: " .. (ran.stderr or ""):sub(1, 400)) end
-    local data = Json.object_of((Json.object_of(result_of(ran.stdout or "")["command"]) or {})["data"]) or {}
-    for _, group in ipairs(Json.array_of(data["groups"]) or {}) do
+    if not ran.ok then error("agy usage: " .. (ran.stderr or ""):sub(1, 400), 0) end
+    local command = Json.object_of(assert(Json.decode_object(ran.stdout or ""))["command"]) or {}
+    local five_hours, week: number?, number?
+    for _, group in ipairs(Json.array_of((Json.object_of(command["data"]) or {})["groups"]) or {}) do
       for _, one in ipairs(Json.array_of((Json.object_of(group) or {})["buckets"]) or {}) do
         local bucket = Json.object_of(one) or {}
         local fraction = bucket["remaining_fraction"]
-        if bucket["id"] == name and fraction is number then return fraction end
+        if fraction is number then
+          if bucket["id"] == "gemini-5h" then five_hours = fraction end
+          if bucket["id"] == "gemini-weekly" then week = fraction end
+        end
       end
     end
-    error("agy usage does not name the limit " .. name)
+    return assert(five_hours, "agy usage names no five-hour limit"), (assert(week, "agy usage names no weekly limit"))
+  end
+
+  --- Ends the run, for `why`.
+  local function stop(why: string): (nil, string)
+    used.limited = true
+    return nil, why
   end
 
   return function(batch: {Found}): ({Rewrite}) | (nil, string)
-    while left("gemini-5h") < LEFT_OVER do
+    while true do
+      if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
+      if used.limited then return nil, "the run ended" end
+      local five_hours, week = left()
+      if week < LEFT_OVER then return stop("a tenth of the weekly limit is left") end
+      if five_hours >= LEFT_OVER then break end
       if not used.waiting then
         complain("a tenth of the five-hour limit is left; waiting for the next five hours")
       end
       used.waiting = true
-      local _, _ = Clock.sleep(LOOK_NS)
+      -- In short sleeps, so that a signal ends the wait.
+      for _ = 1, LOOKS do
+        if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
+        local _, _ = Clock.sleep(LOOK_NS)
+      end
     end
     used.waiting = false
-    if left("gemini-weekly") < LEFT_OVER then
-      used.limited = true
-      return nil, "a tenth of the weekly limit is left"
-    end
+    if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
     local prompt = assert(Json.encode({ event = "user", message = { content = texts_of(batch) } })) .. "\n"
     local ran, why = run({ agy, "--agent", "polish", "--model", id, "--input-format", "stream-json", "--output-format",
       "stream-json", "--json-schema", ANSWER }, prompt)
+    -- A signal ends every run, and the batches that they had are lost.
+    if guard:cancelled() ~= 0 then used.limited = true end
     if ran == nil then return nil, tostring(why) end
+    if ran.timed_out then return nil, "agy: no answer in time" end
     local printed = ran.stdout or ""
     if printed == "" then return nil, "agy: " .. (ran.stderr or ""):sub(1, 400) end
     local result = result_of(printed)
@@ -372,15 +393,15 @@ local function batches_of(all: {Found}): {{Found}}
   return batches
 end
 
---- Rewrites the files that `got` names. `dir` is an empty directory, for `--via agy`.
-local function ask_in(got: Flags.Parsed, dir: string): integer
+--- Rewrites the files that `got` names: through the Antigravity CLI where `dir` and `guard` are given ([`by_agy`]).
+local function ask_with(got: Flags.Parsed, dir?: string, guard?: Signal.Guard): integer
   local model, effort = got.values["--model"] or "neon", got.values["--effort"] or "medium"
   local rules = assert(Fs.read(RULES))
   local output = assert(got.values["-o"])
   local used: Used = { input = 0, output = 0, waiting = false, limited = false }
   local send, unable: Send?, string?
-  if got.values["--via"] == "agy" then
-    send, unable = by_agy(model, effort, rules, used, dir)
+  if dir ~= nil and guard ~= nil then
+    send, unable = by_agy(model, effort, rules, used, dir, guard)
   else
     send, unable = by_api(model, effort, rules, used)
   end
@@ -437,7 +458,7 @@ local function ask_in(got: Flags.Parsed, dir: string): integer
   end
 
   Poll.run(function()
-    for _ = 1, if got.values["--via"] == "agy" then AGY_AT_ONCE else AT_ONCE end do
+    for _ = 1, if dir ~= nil then AGY_AT_ONCE else AT_ONCE end do
       Poll.spawn(function()
         while next_batch <= #batches and not used.limited do
           local index = next_batch
@@ -465,9 +486,13 @@ local function ask_in(got: Flags.Parsed, dir: string): integer
 end
 
 local function ask(got: Flags.Parsed): integer
+  if got.values["--via"] ~= "agy" then return ask_with(got) end
+  -- The guard closes last, and the signal it caught then ends this process: after the directory is gone.
+  local guard <close> = assert(Signal.guard())
   local dir = assert(Fs.mkdtemp("polish-"))
-  local ok, code = pcall(ask_in, got, dir)
-  assert(Fs.remove_tree(dir))
+  local ok, code = pcall(ask_with, got, dir, guard)
+  local gone, why = Fs.remove_tree(dir)
+  if gone == nil then complain(tostring(why)) end
   if not ok then error(code, 0) end
   return code
 end

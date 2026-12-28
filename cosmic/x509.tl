@@ -1,30 +1,25 @@
---- X.509 certificate chains checked against anchors the caller names,
---- and signatures checked under a certificate's key: what a protocol
---- that signs with certificates outside TLS needs, such as a WebAuthn
---- attestation or a signed feed. A TLS connection checks its own peer
---- against the trust store; this module does not touch that store.
+--- Verifies X.509 certificate chains against anchors the caller names, and checks signatures under a certificate's
+--- key. Use this for protocols that sign with certificates outside TLS, such as a WebAuthn attestation or a signed
+--- feed. A TLS connection checks its own peer against the trust store. This module does not touch that store.
 ---
 ---     local ok, why = X509.verify(chain, { anchors = { root }, host = "signer.example" })
 ---     assert(ok, why)
 ---     assert(X509.check_signature(chain[1], "sha384", message, signature))
 ---
---- - [`X509.verify`] checks a chain: every signature, validity period
----   and CA and name constraint, as RFC 5280 has them, through AWS-LC.
+--- - [`X509.verify`] checks a chain through AWS-LC: every signature, validity period, and CA and name constraint as
+---   RFC 5280 defines them.
 --- - [`X509.check_signature`] checks a signature under a leaf's key.
---- - [`X509.ecdsa_der`] turns a raw ECDSA signature (R then S, as JWS
----   and content signatures carry one) into the DER that X.509 takes.
+--- - [`X509.ecdsa_der`] converts a raw ECDSA signature (R then S, as in JWS and content signatures) into the DER that
+---   X.509 takes.
 --- - [`X509.pem_chain`] reads the certificates of a PEM file as DER.
---- - [`X509.decode`] reads a certificate's version, subject and
----   extensions, for a protocol that asks what one says.
+--- - [`X509.decode`] reads a certificate's version, subject and extensions, for protocols that inspect a certificate.
 ---
---- A chain is only as good as its anchors: pass the one root the
---- protocol names (pinned by its hash where it says so), not a whole
---- bundle, so that no other CA can vouch for a signer. An anchor is a
---- self-issued root: an intermediate passed as one ends no path.
+--- A chain is only as good as its anchors. Pass only the root the protocol names (pinned by its hash where the
+--- protocol requires it), not a whole bundle, so no other CA can vouch for a signer. An anchor must be a self-issued
+--- root. An intermediate passed as an anchor does not end a path.
 ---
---- Nothing here asks whether a certificate is revoked (no CRL, OCSP or
---- OneCRL), and only the leaf's extended key usage is checked, never an
---- intermediate's: a protocol that needs either checks it itself.
+--- This module does not check whether a certificate is revoked (no CRL, OCSP or OneCRL). It checks extended key usage
+--- only on the leaf, never on an intermediate. A protocol that needs either check must do it itself.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -45,8 +40,7 @@ local record X509
     "none"
   end
 
-  --- One attribute of a Name, its value a string of any ASN.1 string
-  --- type, read as is.
+  --- One attribute of a Name. Its value is a string of any ASN.1 string type, read as is.
   record Attribute
     --- Its object identifier, dotted: "2.5.4.3" for a common name.
     oid: string
@@ -81,8 +75,7 @@ local record X509
 
   --- What [`X509.verify`] takes.
   record VerifyOptions
-    --- The certificates, as DER, a chain must end at: one of them is the
-    --- trust anchor. At least one.
+    --- Trust anchor certificates as DER. A chain must end at one of them. Must contain at least one.
     anchors: {Codec.Bytes}
     --- When the chain must be valid, in nanoseconds since the epoch, as
     --- [`Clock.now_ns`] reads it; now when nil.
@@ -98,20 +91,18 @@ end
 
 local NS <const> = 1000000000
 
---- True when `chain`, certificates as DER with the leaf first and then
---- any intermediates in any order, chains to one of `opts.anchors` at
---- `opts.at_ns`: every signature verifies, every certificate is within
---- its validity period, each issuer is a CA whose constraints allow the
---- path, and the leaf holds `opts.host` and is for code signing where
---- asked. A path-length limit in an anchor itself is not applied: the
---- caller vouches for it. Nil and a [`Failure`] naming the first
---- certificate (1 the leaf) and what is wrong with it otherwise, a certificate AWS-LC
---- cannot read included, and for a host with an empty label, such as
---- ".example". What a certificate is for beyond that (a key
---- usage, a policy) is the caller's to check. Raises on no anchors, an
---- empty chain, a chain of more than 16 certificates or more than 4096
---- anchors, an empty host or one holding a NUL, and when there was no
---- memory to check it.
+--- Returns true when `chain` verifies against one of `opts.anchors` at `opts.at_ns`. `chain` holds DER certificates
+--- with the leaf first and any intermediates in any order. Verification checks that every signature is valid, every
+--- certificate is within its validity period, and each issuer is a CA whose constraints allow the path. Where asked,
+--- it also checks that the leaf matches `opts.host` and allows code signing. A path-length limit in an anchor itself
+--- is not applied, because the caller vouches for it.
+---
+--- Otherwise returns nil and a [`Failure`] naming the first bad certificate (1 is the leaf) and what is wrong with
+--- it. This includes a certificate AWS-LC cannot read, and a host with an empty label such as ".example". Any further
+--- check on what a certificate is for (such as a key usage or a policy) is up to the caller.
+---
+--- Raises if `opts.anchors` is empty, `chain` is empty, `chain` has more than 16 certificates, `opts.anchors` has
+--- more than 4096 anchors, `opts.host` is empty or contains a NUL, or there is not enough memory.
 ---
 ---     local ok, why = X509.verify(chain, { anchors = { root } })
 function X509.verify(chain: {Codec.Bytes}, opts: X509.VerifyOptions): (true) | (nil, Failure)
@@ -129,24 +120,21 @@ function X509.verify(chain: {Codec.Bytes}, opts: X509.VerifyOptions): (true) | (
   return true
 end
 
---- Whether `signature` is one of `message` under the public key of
---- `cert`, one certificate as DER: an ECDSA signature as DER (P-256,
---- P-384 or P-521; see [`X509.ecdsa_der`] for a raw one) or an RSA PKCS
+--- Returns whether `signature` signs `message` under the public key of `cert` (a DER certificate). Supports a DER
+--- ECDSA signature (P-256, P-384 or P-521; see [`X509.ecdsa_der`] for a raw one) or an RSA PKCS
 --- #1 v1.5 signature, over `message`'s `digest`, or an Ed25519 one with
---- `digest` "none". False for a certificate that cannot be read, a key
---- that does not take `digest`, and a signature that does not verify.
---- It checks the key alone: verify the certificate's chain first.
---- Raises when there was no memory to check it.
+--- `digest` "none". Returns false if the certificate cannot be read, if the key does not take `digest`, or if the
+--- signature does not verify. This checks the key alone. Verify the certificate's chain first. Raises if there is not
+--- enough memory.
 ---
 ---     assert(X509.check_signature(leaf, "sha256", message, signature))
 function X509.check_signature(cert: Codec.Bytes, digest: X509.Digest, message: Codec.Bytes, signature: Codec.Bytes): boolean
   return raw_x509.verify_signature(cert, digest, message, signature)
 end
 
---- The DER ECDSA-Sig-Value (RFC 3279) of `raw`, R then S as big-endian
---- integers of one size each, the form JWS (RFC 7518) and Mozilla's
---- content signatures carry. Nil and a [`Failure`] for bytes of an odd
---- or zero length.
+--- Returns the DER ECDSA-Sig-Value (RFC 3279) of `raw`, where `raw` is R then S as equal-size big-endian integers
+--- (the form used by JWS, RFC 7518, and Mozilla's content signatures). Returns nil and a [`Failure`] if `raw` has
+--- zero or odd length.
 ---
 ---     local der = assert(X509.ecdsa_der(raw))
 function X509.ecdsa_der(raw: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
@@ -158,10 +146,9 @@ function X509.ecdsa_der(raw: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   return Der.sequence(Der.unsigned(raw:sub(1, half)), Der.unsigned(raw:sub(half + 1)))
 end
 
---- The certificates of the PEM `text`, as DER, in the order they come:
---- each CERTIFICATE block, other blocks and text around them skipped.
---- Nil and a [`Failure`] for text with no such block, or a block that is
---- not base64. It reads no certificate: [`X509.verify`] does.
+--- Returns the DER certificates from the PEM `text` in order, reading each CERTIFICATE block and skipping other
+--- blocks and surrounding text. Returns nil and a [`Failure`] if `text` has no CERTIFICATE block or a block is not
+--- valid base64. Does not parse the certificates; [`X509.verify`] does.
 ---
 ---     local chain = assert(X509.pem_chain(assert(Fs.read("chain.pem"))))
 function X509.pem_chain(text: string): ({Codec.Bytes}) | (nil, Failure)
@@ -177,10 +164,9 @@ function X509.pem_chain(text: string): ({Codec.Bytes}) | (nil, Failure)
   return found
 end
 
---- The dotted form of the OBJECT IDENTIFIER whose content is `content`,
---- or nil where it is not one. An identifier with an arc past 2^56
---- (a 2.25 UUID, say) is spelled "x" and its content's hex instead,
---- which no dotted form equals: such a one is never one asked about.
+--- Returns the dotted form of the OBJECT IDENTIFIER in `content`, or nil if `content` is invalid. An identifier with
+--- an arc past 2^56 (such as a 2.25 UUID) is formatted as "x" followed by its hex content. No dotted form
+--- equals that text, so it never matches an identifier that a caller looks for.
 local function dotted(content: string): string?
   if #content == 0 then return nil end
   local valid = ((content:byte(#content) or 0x80) & 0x80) == 0 and content:find("[\0-\127]\128") == nil and
@@ -209,8 +195,7 @@ local function dotted(content: string): string?
   return table.concat(arcs, ".")
 end
 
---- The attributes of the Name whose content (a SEQUENCE of SETs) is
---- `content`, or nil where it is not one.
+--- Returns the attributes of the Name (a SEQUENCE of SETs) in `content`, or nil if `content` is invalid.
 local function attributes(content: string): {X509.Attribute}?
   local sets = Der.elements(content)
   if sets == nil then return nil end
@@ -230,8 +215,7 @@ local function attributes(content: string): {X509.Attribute}?
   return found
 end
 
---- The extensions whose content (a SEQUENCE of Extension) is `content`,
---- or nil where it is not one.
+--- Returns the extensions (a SEQUENCE of Extension) in `content`, or nil if `content` is invalid.
 local function extensions_of(content: string): {X509.Extension}?
   local items = Der.elements(content)
   if items == nil then return nil end
@@ -250,8 +234,7 @@ local function extensions_of(content: string): {X509.Extension}?
   return found
 end
 
---- The kind of key, as [`X509.Certificate`]'s `key` names it, of the
---- SubjectPublicKeyInfo whose content is `content`.
+--- Returns the key kind (as in [`X509.Certificate`]'s `key`) for the SubjectPublicKeyInfo in `content`.
 local CURVES <const>: {string: string} = {
   ["1.2.840.10045.3.1.7"] = "p256", ["1.3.132.0.34"] = "p384", ["1.3.132.0.35"] = "p521",
 }
@@ -277,11 +260,9 @@ local function says_ca(value: string): boolean
   return first ~= nil and first.tag == 0x01 and first.content ~= "\0"
 end
 
---- What the certificate `der` says: its version, its subject's
---- attributes and its extensions, as [`X509.Certificate`] names them.
---- Nil and a [`Failure`] where AWS-LC cannot read it as one certificate
---- or its parts are not where RFC 5280 puts them. It checks no
---- signature: [`X509.verify`] does.
+--- Returns what the DER certificate `der` says as an [`X509.Certificate`]: its version, subject attributes and
+--- extensions. Returns nil and a [`Failure`] if AWS-LC cannot read `der` as a certificate or its parts are not where
+--- RFC 5280 puts them. Does not check any signature; [`X509.verify`] does.
 ---
 ---     local cert = assert(X509.decode(chain[1]))
 ---     assert(cert.version == 3 and not cert.ca)

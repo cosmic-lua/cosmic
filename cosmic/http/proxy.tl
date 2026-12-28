@@ -2,6 +2,7 @@
 --- curl's rules: `http_proxy` (lower case only, because a CGI server sets HTTP_PROXY from a request header) or
 --- `https_proxy`, then `all_proxy`. `no_proxy` lists hosts that connect directly. An http or https proxy tunnels with
 --- CONNECT, and a SOCKS5 proxy uses its own request.
+--- @tree
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")

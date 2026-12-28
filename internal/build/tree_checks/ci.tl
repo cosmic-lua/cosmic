@@ -4,11 +4,11 @@
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local String = require("cosmic.string")
-local SourceParse = require("internal.build.source_parse")
+local SourceParse = require("lang.source_parse")
 local identity = require("internal.build.identity")
 local tree_common = require("internal.build.tree_checks.common")
-local Pipeline = require("internal.build.pipeline")
-local Ceilings = require("internal.build.ceilings")
+local Alone = require("lang.alone")
+local Ceilings = require("lang.ceilings")
 local _ = require("internal.build.reads.all")
 local record tree_ci
 end
@@ -52,14 +52,14 @@ end
 --- No leg runs these with `--standalone`: they are copied into fixture directories and run there, `cmd/*/main.tl` as
 --- modules of a project the candidate builds, `retained_probe.tl` and `work_db_integrity.tl` as files, and
 --- `runtime_test.tl` by `cosmic test`. Each requires `cosmic.*` modules alone and is held to a build's own strictness,
---- which a file alone is checked under ([`Pipeline.alone`]: the declarations the tool carries, and no marker), so a
+--- which a file alone is checked under ([`Alone.options`]: the declarations the tool carries, and no marker), so a
 --- refusal that would otherwise be met only when a leg runs it is met here; `cosmic check` in `internal/ci/` only parses
 --- them. Each is read as written, and every finding of the checker is told: no marker or count holds one. A test module's
 --- unused functions are no complaint (a test runner calls them); any other file's unused locals are. `files` are those of
 --- `root` where the caller has read them ([`tree_ci.testdata_of`]).
 function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
   local out: mut {string} = {}
-  local options, options_trouble = Pipeline.alone()
+  local options, options_trouble = Alone.options()
   if options == nil then return { options_trouble } end
   for _, given in ipairs(files or tree_ci.testdata_of(root)) do
     local name = given.name
@@ -71,7 +71,7 @@ function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
       -- Checked under its path below `internal/ci/testdata`, which the build leaves out of a tree as no module of it (any
       -- `testdata/` directory), and told under its own.
       local testy = name:match("_test%.tl$") ~= nil
-      local made = Pipeline.checked_alone(name, source, options, testy)
+      local made = Alone.checked(name, source, options, testy)
       local findings: mut {Ceilings.Finding} = {}
       local codes: mut {string} = {}
       local seen: mut {string: boolean} = {}

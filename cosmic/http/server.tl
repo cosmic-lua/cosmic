@@ -1825,7 +1825,8 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
 end
 
 --- Serves `spec` on loopback at a kernel-chosen port while `fn` runs with the listening address, and stops when `fn`
---- returns. Use this for tests or programs that serve their own requests.
+--- returns. Use this for tests or programs that serve their own requests. `fn` is given the server too, so that a test
+--- can take it away from its clients ([`Net.Server.suspend`]) and bring it back.
 ---
 --- This call owns `spec`'s `listeners`, [`on_ready`], and `on_error`: passing any of them in `spec` raises, as does
 --- calling this inside a [`Poll.run`] task. If `fn` raises, the server stops at once (as when [`on_ready`] raises)
@@ -1843,7 +1844,7 @@ end
 ---
 --- `spec` configures the server as in [`Server.serve`], except for those three fields. Returns the messages passed to
 --- `on_error` in order, or nil and a failure if it could not serve.
-function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
+function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address, server: Net.Server)): ({string}) | (nil, Failure)
   checked_spec(spec, true)
   local troubles: mut {string} = {}
   local served, trouble = serve_with(spec, {
@@ -1851,7 +1852,7 @@ function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Addres
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local address = assert(addresses[1], "the server listens")
-      local ok, why: boolean, any = pcall(fn, address)
+      local ok, why: boolean, any = pcall(fn, address, server)
       if ok then
         server:stop()
       elseif why is string and #troubles > 0 then

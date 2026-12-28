@@ -1,84 +1,60 @@
---- `cosmic fetch`: one GET, a small curl over [`cosmic.http`], for the
---- ten-second question ("what does this URL send?") and for a download
---- checked against a digest. With no `-o` the body goes to standard
---- output, so `cosmic fetch <url> | cosmic json '$.items'` reads it; with
---- `-o` it goes to a file that is renamed into place only once the
---- whole body is in and matches every digest asked for. The digests are
---- computed while the file is written, and a mismatch leaves no target
---- and no `.part`. A device, a FIFO or one of the process's own
---- descriptors (`-o /dev/null`, `-o /dev/stdout`) is written in place, as
---- standard output is, never replaced by a regular file ([`Fs.output`]).
+--- `cosmic fetch`: a single GET over [`cosmic.http`] for quick inspection or digest-verified downloads. Without `-o`,
+--- the body goes to standard output so `cosmic fetch <url> | cosmic json '$.items'` can read it. With `-o`, the body
+--- goes to a temporary file, renamed into place only after the full body arrives and matches every requested
+--- digest. Digests are computed while writing, and a mismatch leaves no target file and no `.part`. A device, FIFO or
+--- process descriptor (`-o /dev/null`, `-o /dev/stdout`) is written in place like standard output, never replaced by
+--- a regular file ([`Fs.output`]).
 ---
---- A digest comes from `--sha256` or `--sha512`, or from the URL's
---- fragment: `<url>#sha256=<hex>` (`#sha256sum=`, `#sha512=` and
---- `#sha512sum=` too, several joined by `&`), the form pip reads, so one
---- string names what to fetch and what it must be. The fragment is taken
---- off before anything is sent and never printed. One that names none of
---- these is dropped, unless a parameter reads as a checksum this verb
---- does not check (`sha1=`, `SHA256=`, `sha-256=`, `sha256:`, `md5=`),
---- which is exit 2: a body left unverified by a typo is the failure this
---- exists to stop. A digest that is not hex of the right length is exit 2
---- before any request. A flag and a fragment for the same algorithm must
---- agree, or that is exit 2 too. For different algorithms both are
---- checked, and every one must match; a mismatch names the algorithm, the
---- digest wanted and the one got.
+--- A digest comes from `--sha256`, `--sha512` or the URL fragment (`<url>#sha256=<hex>`). The fragment also accepts
+--- `#sha256sum=`, `#sha512=` and `#sha512sum=`, with multiple entries joined by `&`, matching pip's format so one
+--- string specifies both URL and digest. The fragment is stripped before sending the request and is never printed. An
+--- unrelated fragment is dropped, unless a parameter looks like an unsupported checksum (`sha1=`, `SHA256=`,
+--- `sha-256=`, `sha256:`, `md5=`). That exits 2, so a typo cannot leave a body unverified. A digest that is not hex
+--- of the required length exits 2 before any request. If a flag and a fragment specify the same algorithm, they must
+--- match or the command exits 2. If they specify different algorithms, both are checked and all must match. A
+--- mismatch prints the algorithm, the expected digest and the actual digest.
 ---
---- Like `cosmic json` it prints no summary -- its standard output
---- is the body -- and its exit status is the verdict: 0 the body was
---- delivered, 1 the server said no (a status outside 2xx) or a digest
---- does not match, 2 a command line or a URL it refused, 5 the fetch could
---- not be done (no connection, a body that broke off, an `-o` write or a
---- write to standard output that failed). Its `spec`
---- (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Like `cosmic json`, it prints no summary; standard output is the body. Its `spec` (cmd/cosmic/verb_spec.tl) is
+--- `bare`. Exit statuses:
 ---
---- Three decisions, each a plain comment and not a TODO, since each
---- stays:
+--- * 0: the body was delivered.
+--- * 1: the server returned a status outside 2xx, or a digest did not match.
+--- * 2: the command line or URL was refused.
+--- * 5: the fetch failed (no connection, truncated body, or a failed write to `-o` or standard output).
 ---
---- * GET only. It fetches; it does not post, put or send headers. A
----   caller that needs more writes the script with [`cosmic.http`].
---- * A status outside 2xx fails by default, as `curl -f` does, and there
----   is no flag to turn that off: an error page piped into `cosmic json`
----   or saved as a download is the trap this verb exists to avoid. To
----   read what an error says, `fetch head` prints the status and headers,
----   and then fails on a non-2xx as well.
---- * A digest with no `-o` buffers the whole body in memory, with no
----   cap, and writes it only once the digest matches, rather than
----   refusing the pair: bytes already on a pipe cannot be taken back, and
----   `cosmic fetch --sha256 <hex> <url> | cosmic json` is the useful
----   line. The cost is the body's size in memory; `-o` streams.
+--- Three fixed decisions (not TODOs):
 ---
---- Redirects are followed as [`cosmic.http`] follows them: up to 10 hops
---- ([`Http.Options.max_redirects`]), a longer chain failing the fetch. A
---- fetch that starts at an https URL refuses a redirect to http by
---- default (exit 5, saying so), and `--allow-downgrade` follows it. That
---- is the safe default, like the verb's others (a failing status, every
---- certificate verified): a plaintext hop hands the request, and any
---- body, to whoever is on the path, who can also swap the body, and
---- nobody chose it who typed https. It differs from curl's default, which
---- follows the downgrade, on purpose; for a mirror that still bounces to
---- http, `--allow-downgrade` with a digest names what the script accepts.
---- An http start URL may redirect to either.
+--- * GET only. It does not post, put or send headers. Callers that need more use [`cosmic.http`].
+--- * A status outside 2xx always fails, like `curl -f`, with no flag to disable it. This prevents piping an error
+---   page into `cosmic json` or saving it as a download. To inspect an error, `fetch head` prints the status and
+---   headers before failing on a non-2xx.
+--- * A digest without `-o` buffers the whole body in memory with no cap and writes it only if the digest matches.
+---   Bytes already written to a pipe cannot be recalled, and `cosmic fetch --sha256 <hex> <url> | cosmic json` is
+---   useful. The cost is buffering the body in memory; `-o` streams instead.
 ---
---- A body that breaks off after some bytes went to standard output
---- leaves those bytes sent (exit 5), since a pipe cannot take them back.
+--- The fetch follows redirects as [`cosmic.http`] does, up to 10 hops ([`Http.Options.max_redirects`]). A longer
+--- chain fails the fetch. A fetch starting at an https URL refuses a redirect to http by default (exit 5, with a
+--- message). Pass `--allow-downgrade` to follow it. Like the verb's other defaults (a failing status, every
+--- certificate verified), this is the safe default. A plaintext hop exposes the request and any body to anyone on the
+--- path, who can also swap the body. Nobody who typed https chose that. This differs from curl's default, which
+--- follows the downgrade, on purpose. For a mirror that redirects to http, `--allow-downgrade` with a digest says
+--- what the script accepts. An http start URL may redirect to http or https.
 ---
---- An interrupt (SIGHUP, SIGINT or SIGTERM) during an `-o` download removes the
---- temporary file, never creates the target, and exits by that signal:
---- the verb holds a [`Signal.guard`] for the download, [`Http.download`]
---- asks it between chunks and a wait for data ends when it catches one,
---- and closing the guard delivers the signal again. A kill nothing can
---- catch (SIGKILL) leaves the `.part` file beside the target: a plain
---- limit of the platform, not a gap.
+--- If a body breaks off after some bytes go to standard output, those bytes stay sent (exit 5). A pipe cannot take
+--- them back.
 ---
---- Certificates are always verified; there is no option that turns that
---- off, and none will be added. What they are verified against is
---- [`Http.Options`]'s to choose: `--roots` names the CA roots (`minimal`, the default, `mozilla`,
---- `none`, or root digests joined by commas), `--cacert` trusts a file's
---- certificates besides them, and `--pin` holds the server's key to a
---- public key pin, once for each pin it may match. A value of the wrong
---- shape is exit 2 before any request, and a `--cacert` file that cannot
---- be read is exit 5; a choice that leaves nothing to trust, or a
---- `--cacert` that holds no certificate, fails the fetch (exit 5).
+--- If SIGHUP, SIGINT or SIGTERM interrupts an `-o` download, the verb removes the temporary file, never creates the
+--- target, and exits with that signal. The verb holds a [`Signal.guard`] for the download. [`Http.download`] checks
+--- the guard between chunks, and any wait for data ends when the guard catches a signal. Closing the guard delivers
+--- the signal again. Nothing can catch SIGKILL, so it leaves the `.part` file beside the target. This is a platform
+--- limit, not a gap.
+---
+--- Certificates are always verified. There is no option to turn that off, and none will be added. [`Http.Options`]
+--- selects what they are verified against. `--roots` sets the CA roots (`minimal`, the default, `mozilla`, `none`, or
+--- root digests joined by commas). `--cacert` trusts a file's certificates in addition to them. `--pin` holds the
+--- server's key to a public key pin, passed once for each pin it may match. A value of the wrong shape exits 2 before
+--- any request. A `--cacert` file that cannot be read exits 5. A choice that leaves nothing to trust, or a `--cacert`
+--- that holds no certificate, fails the fetch (exit 5).
 
 local bare = require("internal.build.bare")
 local Signal = require("cosmic.signal")
@@ -87,7 +63,7 @@ local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Stream = require("cosmic.stream")
@@ -104,18 +80,16 @@ local record verb
     --- connection.
     script?: {string}
   end
-  --- The schemes a redirect of `url` may lead to, for
-  --- `Http.Options.redirect_protocols`: for an https `url`, https only,
-  --- or both where `allow_downgrade` is given; nil (both) for any other.
+  --- Returns the schemes a redirect of `url` may lead to, for [`Http.Options.redirect_protocols`]. For an https
+  --- `url`, returns https only, or both when `allow_downgrade` is true. Returns nil (both) for any other.
   redirect_protocols: function(url: string, allow_downgrade: boolean): {string}?
-  --- What to print for `why`, an `Http` failure, when the fetch was
-  --- limited to https redirects: a plain sentence where it says that a
-  --- redirect to http is not allowed; `why` as given
-  --- otherwise, or when `protocols` is nil.
+  --- Returns the message to print for an `Http` failure `why` when the fetch was limited to https redirects. Returns
+  --- a plain sentence when `why` says a redirect to http is not allowed, and `why` as given otherwise or when
+  --- `protocols` is nil.
   refusal: function(why: string, protocols: {string}?): string
 end
 
---- `fetch`'s two commands: `get`, typed by no word, and `head`.
+--- `fetch`'s two commands: `get` (with no subcommand word) and `head`.
 local commands = assert(Verb.subcommands, "fetch names its commands")
 local get_command = assert(commands["get"], "fetch has a get")
 local head_command = assert(commands["head"], "fetch has a head")
@@ -136,8 +110,7 @@ local algorithms: {Algorithm} = {
 function verb.redirect_protocols(url: string, allow_downgrade: boolean): {string}?
   local scheme = assert(url:match("^(%a+)://"), "is_url refused a URL without a scheme")
   if scheme:lower() ~= "https" then return nil end
-  -- An https start's own default is https alone, so a downgrade allowed
-  -- must be asked for by name.
+  -- An https URL defaults to https redirects only, so an allowed downgrade must be requested explicitly.
   if allow_downgrade then return { "http", "https" } end
   return { "https" }
 end
@@ -159,11 +132,9 @@ local function recognized(key: string?): boolean
   return false
 end
 
---- Whether a fragment parameter reads as an attempt at a checksum: a name
---- (up to its `=` or `:`) that, ignoring case and any `-` or `_`, begins
---- like a hash's (`sha1`, `md5`) or is one of the words for a digest.
---- Dropping such a parameter as an ordinary fragment would fetch unverified
---- what the user believes is checked.
+--- Returns whether a fragment parameter looks like an attempt at a checksum. It checks the name up to `=` or `:`
+--- (ignoring case, `-` and `_`) for a hash prefix (`sha1`, `md5`) or a digest word. Dropping such a parameter as an
+--- ordinary fragment would fetch unverified what the user believes is checked.
 local function looks_like_a_checksum(parameter: string): boolean
   local head = assert(parameter:match("^[^=:]*"), "the pattern matches an empty name at worst")
   local name = (head:lower():gsub("[-_ ]", ""))
@@ -175,9 +146,8 @@ local function looks_like_a_checksum(parameter: string): boolean
   return false
 end
 
---- `--roots`'s value as [`Http.Options`]'s `roots`, or nil and why: a
---- set's name, or root digests joined by commas, each 64 hex digits
---- with or without a `:` between bytes.
+--- Parses a `--roots` value into [`Http.Options`]'s `roots`, or returns nil and an error message. Accepts a set name,
+--- or comma-separated root digests of 64 hex digits (with or without `:` between bytes).
 local function roots_of(value: string): ((string | {string})?, string)
   if value == "mozilla" or value == "minimal" or value == "none" then
     return value, ""
@@ -216,14 +186,11 @@ local function is_url(url: string): boolean
   return host:match("^[^:]*") ~= ""
 end
 
---- `text` with every byte a terminal would act on -- below 0x20 but a
---- tab and a newline, and 0x7f -- written `\xNN`, so a hostile server's
---- header cannot inject an escape sequence or a line of its own. A
---- newline passes because it is harmless here: header lines are split
---- at it, and `fetch head` splits a joined Set-Cookie value at it and
---- prefixes each piece with the header name, so a newline never starts a
---- line the server chose. A byte that is no UTF-8 and a character that hides
---- or reorders text are written so too.
+--- Returns `text` with terminal control bytes (below 0x20 except tab and newline, plus 0x7f) escaped as `\xNN`, so a
+--- hostile server's header cannot inject an escape sequence or a line of its own. Invalid UTF-8 bytes and characters
+--- that hide or reorder text are escaped too. Newlines pass because header lines are split on them, and `fetch head`
+--- splits a joined Set-Cookie value on them and prefixes each piece with the header name. A newline therefore never
+--- starts a line the server chose.
 local function escaped(text: string): string
   return bare.escape(text, { keep_tab_newline = true, strict_utf8 = true })
 end
@@ -235,10 +202,11 @@ local function done(response: Http.Response)
   local _, _ = response:close()
 end
 
---- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+--- Runs the command that Flags.dispatch parsed into `read`, reading and writing through `to`, as [`verb.run`]
+--- describes.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
-  -- `shown` is the URL as it may be printed; a complaint that carries
-  -- the URL as given in a transport diagnostic is rewritten to it.
+  -- `shown` is the URL as it may be printed. Any complaint carrying the original URL from a transport diagnostic is
+  -- rewritten to use `shown`.
   local shown = ""
   local given = ""
   local say = bare.complainer("fetch", to.err)
@@ -357,11 +325,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     return bare.written(complain, ok, why)
   end
 
-  -- A device, a FIFO or one of the process's own descriptors (`-o
-  -- /dev/null`, a named pipe, `-o /dev/stdout`) takes the body as standard
-  -- output does, in place ([`Fs.output`]): the rename an `-o` file takes
-  -- would put a regular file where it was. A digest still holds the body
-  -- back until it matches.
+  -- A device, a FIFO or one of the process's own descriptors (`-o /dev/null`, a named pipe, `-o /dev/stdout`)
+  -- receives the body in place like standard output ([`Fs.output`]). The rename used for a regular `-o` file would
+  -- replace it with a regular file. A digest still holds the body back until it matches.
   local out = to.out
   local device: Fs.Staged? = nil
   local _ <close> = Defer.new(function()
@@ -407,11 +373,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       complain(verb.refusal(tostring(why), redirect_protocols))
       return if why.kind == "mismatch" then bare.failed else bare.undone end
     end
-    -- Held for the download and closed however it leaves, a raise of
-    -- `complain` included: closing delivers a caught signal again, so the
-    -- process still dies of it. A guard that cannot be had (no
-    -- descriptor left for its pipe) leaves the download uninterruptible
-    -- as it was.
+    -- Held for the download and closed on any exit, including if `complain` raises. Closing re-delivers a caught
+    -- signal so the process still dies from it. If no guard can be created (no descriptor left for its pipe), the
+    -- download stays uninterruptible.
     local held, _ = Signal.guard()
     if held == nil then return download() end
     local _guard <close> = held

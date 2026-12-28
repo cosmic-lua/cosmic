@@ -20,6 +20,21 @@
 --- changed since. `volume:restore(id)` reverts to that snapshot (and can itself be undone). `volume:at(id)` returns
 --- the volume as it was at that snapshot, to mount and read.
 ---
+--- A volume can be encrypted. `Volume.open(path, { key = key })` takes 32 random bytes. Without them, nothing in the
+--- file can be read: no name, no byte of a file, no history. The volume does not know where the key comes from. A
+--- program may keep it in a keychain, seal it with a passphrase ([`cosmic.cipher`]), or get it from a passkey in a web
+--- page. Closing the volume locks it. `volume:copy(path, { key = key })` makes an encrypted copy of a volume that is not
+--- encrypted, history included, or a copy with a new key. [`Sqlite.open`] says what the encryption protects and what it
+--- does not.
+---
+---     local key = assert(Rand.entropy(32))
+---     do
+---       local safe <close> = assert(Volume.open("safe.db", { key = key }))
+---       assert(safe:mount("/safe"))
+---       assert(Fs.write("/safe/plan.txt", "secret"))
+---     end
+---     print(Volume.open("safe.db"))  -- nil, and that it is encrypted
+---
 --- A file in a volume can be a SQLite database. [`cosmic.sqlite`] opens it by path from several programs at a time,
 --- including in write-ahead mode (except for an in-memory volume). Close the database before unmounting the volume.
 --- If a database is open when the volume restores a snapshot, it still reads as it was; reopen it to read the
@@ -28,11 +43,18 @@
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see a volume. A cosmic program started by [`cosmic.child`] inherits its parent's volumes at
----   the same mount points and the same current directory. A program stored in a volume runs from a copy beside it
----   and receives that copy's path. An in-memory volume belongs only to its process. A system program, such as an
----   editor, does not see a volume's files, though it can receive one as a standard stream. If started in a volume's
----   directory, it runs in a directory where it cannot create files. A program under a policy has no volumes and does
----   not start in a volume's directory.
+---   the same mount points and the same current directory. A program stored in a volume runs from a copy on the disk
+---   and receives that copy's path. The copy is not encrypted, also where the volume is. It is removed once the parent
+---   has waited for the program or closed it. If the parent was killed, the next such start after the program ends
+---   removes it. The program has one more descriptor, 10 or the next that is free, which keeps the copy.
+---   An in-memory volume belongs only to its process. If another volume is mounted beneath it, the started program has
+---   the directories that lead there. Those that the disk lacks hold nothing else, and each refuses a change with EROFS
+---   until a volume is mounted at it. A system program, such as an editor, does not see a volume's files, though it can
+---   receive one as a standard stream. If started in a volume's directory, it runs in a directory where it cannot
+---   create files. A program under a policy has no volumes and does not start in a volume's directory.
+--- - A program that starts while an encrypted volume is mounted receives the key through a pipe. The first program that
+---   holds this module reads it. In any other program, such as the second that a system shell starts, the volume is
+---   locked: each of its paths fails with EACCES until that program opens it with the key and mounts it there.
 --- - There are no hard links, named pipes or devices. Creating one fails with EPERM.
 --- - A file belongs to the user running the program. Its permission bits are stored but not enforced.
 --- - The time of the last access is that of the last change.
@@ -44,7 +66,10 @@
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local Mounts = require("internal.cosmic.mounts")
+local Packed = require("internal.cosmic.packed")
+local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
@@ -114,7 +139,8 @@ local class Open
     if source == nil then
       return nil, Failure.new("a volume in memory is not shown as it was: restore the snapshot")
     end
-    local db, why = Sqlite.open(source, { writable = true, schema = volume_files.Files })
+    local key = self.files.key
+    local db, why = Sqlite.open(source, { writable = true, schema = volume_files.Files, key = key })
     if db == nil then return nil, why end
     local back, back_why = volume_history.go_back(db, id)
     if not back then
@@ -123,7 +149,14 @@ local class Open
     end
     -- Give the snapshot a distinct device number so its files are not mistaken for today's, whatever number they
     -- share.
-    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id), closed = false }
+    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id, key), closed = false }
+  end
+
+  --- Writes a copy of the whole volume, including its snapshots, to the new file `path`, as of one moment
+  --- ([`Sqlite.Handle.snapshot`]). The copy has this volume's key, or `opts.key`. With `opts.replace` it replaces an
+  --- existing file, but not the file of an open volume.
+  function copy(self, path: string, opts?: Volume.CopyOptions): (true) | (nil, Failure)
+    return self.files.db:snapshot(path, opts)
   end
 
   --- Closes all open files on the volume, unmounts it from every directory, and closes its database. A second close
@@ -133,6 +166,7 @@ local class Open
     self.closed = true
     volume_calls.close(self.files)
     local _ = volume_calls.unmount(self.files)
+    self.files.key = nil
     return self.files.db:close()
   end
 
@@ -146,13 +180,20 @@ local record Volume
   type Open = Open
   --- A snapshot of a volume returned by [`Volume.Open.snapshot`].
   type Snapshot = volume_history.Snapshot
+  --- How [`Volume.Open.copy`] writes its copy.
+  type CopyOptions = Sqlite.SnapshotOptions
+  --- How [`Volume.open`] opens a volume.
+  record OpenOptions
+    --- The 32 random bytes that encrypt it. Raises for any other length.
+    key?: string
+  end
   --- A single file change returned by [`Volume.Open.changes`].
   type Change = volume_history.Change
 end
 
 --- Returns an open volume for `db`, backed by `path` or in memory.
-local function volume_of(db: volume_files.Files, path: string?, log: string?, device: integer): (Open) | (nil, Failure)
-  local files = volume_files.new(db, device, path, log)
+local function volume_of(db: volume_files.Files, path: string?, log: string?, device: integer, key?: string): (Open) | (nil, Failure)
+  local files = volume_files.new(db, device, path, log, nil, key)
   local begun, why = volume_files.begin(files)
   if not begun then
     local _, _ = db:close()
@@ -162,9 +203,11 @@ local function volume_of(db: volume_files.Files, path: string?, log: string?, de
 end
 
 --- Opens the volume in the database file `path`, creating it if it does not exist. Refuses a database used for
---- anything else.
-function Volume.open(path: string): (Volume.Open) | (nil, Failure)
-  local opened, why = Sqlite.open(path, { writable = true, schema = volume_files.Files })
+--- anything else. `opts.key` encrypts a new volume, and opens one that was made with that key. An encrypted volume
+--- fails with [`Sqlite.NOTADB`] without its key or with another key. So does a key for a volume that is not encrypted.
+function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (nil, Failure)
+  local key = if opts ~= nil then opts.key else nil end
+  local opened, why = Sqlite.open(path, { writable = true, schema = volume_files.Files, key = key })
   if opened == nil then return nil, why end
   local db = opened
   local function refused(trouble: Failure): (nil, Failure)
@@ -189,7 +232,7 @@ function Volume.open(path: string): (Volume.Open) | (nil, Failure)
     local eased, eased_why = db:exec("PRAGMA synchronous = NORMAL")
     if not eased then return refused(eased_why) end
   end
-  return volume_of(db, real, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff))
+  return volume_of(db, real, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff), key)
 end
 
 --- Returns a new in-memory volume that is discarded when closed.
@@ -203,28 +246,71 @@ end
 --- Volumes inherited from the parent process, kept open while this process runs.
 local inherited: mut {string: Volume.Open} = {}
 
+--- Returns the keys in the pipe `pipe` ([`Mounts.told`]), which are for this program alone. Returns "" if the pipe is not
+--- open here or another program has read it.
+local function keys_in(pipe: string): string
+  local fd = math.tointeger(tonumber(pipe:match("^%d+")))
+  if fd == nil or Mounts.told(fd) ~= pipe then return "" end
+  local from = Stream.from_fd(fd)
+  local keys = assert(Stream.read_all(from))
+  assert(from:close())
+  return keys
+end
+
 --- Mounts the volumes listed in the variable from [`./internal/cosmic/mounts.tl`] and changes to the directory it
 --- names. When that variable is set, a program loads this module before its main module (core/main.c).
 local function inherit(text: string)
-  local fields = volume_calls.unpacked(text)
-  for i = 2, #fields - 2, 3 do
-    local directory, path, snapshot = fields[i], fields[i + 1], fields[i + 2]
-    if directory == nil or path == nil or snapshot == nil then break end
+  local pipe, rest = text:match("^([^;]*);(.*)$")
+  local fields = Packed.unpack(rest or "")
+  local keys = keys_in(pipe or "")
+  local at = 1
+  local locked = false
+  for i = 2, #fields - 4, 5 do
+    local directory, resolved, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4]
+    if directory == nil or resolved == nil or path == nil or snapshot == nil then break end
+    if sealed == "served" then
+      volume_calls.adopt(served_files.at(path), directory, resolved)
+      continue
+    end
+    local key: string? = nil
+    if sealed == "key" then
+      key = keys:sub(at, at + 31)
+      at = at + 32
+    end
     local volume = inherited[path .. ":" .. snapshot]
+    local id = math.tointeger(tonumber(snapshot))
+    local bare = sealed == "locked" or (key ~= nil and #key < 32)
+    -- One that is mounted twice can be locked at one place alone, where the program that passed it on opened it itself.
+    if volume ~= nil and volume.files.locked and not bare then volume = nil end
     if volume == nil then
-      volume = assert(Volume.open(path))
-      local id = math.tointeger(tonumber(snapshot))
-      if id ~= nil then
+      local opened, why = nil, nil
+      if not bare then opened, why = Volume.open(path, { key = key }) end
+      -- The file of one can lie in another that is locked.
+      if opened == nil and not bare and not locked then error(why) end
+      locked = locked or opened == nil
+      volume = opened or { files = volume_files.locked(path, id), closed = false }
+      if opened ~= nil and id ~= nil then
         local past = assert(volume:at(id))
         assert(volume:close())
         volume = past
       end
       inherited[path .. ":" .. snapshot] = volume
     end
-    assert(volume:mount(directory))
+    volume_calls.adopt(volume.files, directory, resolved)
   end
+  local empty: Volume.Open? = nil
+  volume_calls.lead(function(): volume_files.VolumeFiles
+    local with_nothing = empty or assert(Volume.memory())
+    empty = with_nothing
+    in_memory = in_memory + 1
+    return volume_files.placeholder(with_nothing.files.db, (1 << 61) | in_memory)
+  end)
   local directory = fields[1]
-  if directory ~= nil and directory ~= "" then assert(sys.chdir(directory)) end
+  if directory ~= nil and directory ~= "" then
+    local there, why, errno = sys.chdir(directory)
+    -- In a volume that is locked it stays where the system started it, where nothing can be made.
+    if not there and not (locked and errno == sys.EACCES) then error(why) end
+  end
 end
 
 local handed = sys.getenv(Mounts.VARIABLE)

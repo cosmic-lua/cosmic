@@ -1,11 +1,11 @@
 --- Programs in the checker's grammar, for the tests of the `__fact` hook of the test worker
---- ([`internal.build.fact_hook_test`], [`internal.build.fact_hook_tool_test`]): each is compiled by [`internal.build.compile_grammar`] with the
+--- ([`internal.build.fact_hook_test`], [`internal.build.fact_hook_tool_test`]): each is compiled by [`lang.compile_grammar`] with the
 --- wraps of [`lang.fact_wraps`], and the Lua is run where the hook is defined.
 ---
 --- A SOUND program narrows places and reads them as the narrowing says. An UNSOUND one is accepted by the checker and
 --- is wrong at run time in one place, which a test plants and the hook must find: `assert` that does not raise, and a
 --- function that writes a field the checker took to be fixed behind its back (a cast, in the host's Lua).
-local Grammar = require("internal.build.compile_grammar")
+local Grammar = require("lang.compile_grammar")
 
 local record Programs
   --- Reads `x` after a test of it and gives `none` for nil.

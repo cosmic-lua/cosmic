@@ -4304,33 +4304,87 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     end
   end
   local copy: Mounts.Copied? = nil
+  local run_argv = if held ~= nil and held.argv ~= nil then held.argv else argv end
   if mounted ~= nil and held == nil then
+    local handed = mounted.handed(cwd)
+    if handed.refused ~= nil then
+      unwire(wiring, false)
+      return refuse("start: cwd: " .. handed.refused)
+    end
+    local keys = handed.keys
+    local told = ""
+    if keys ~= nil then
+      local reader, trouble = Mounts.pipe_of(keys)
+      if reader == nil then
+        unwire(wiring, false)
+        return refuse("start: the keys of the mounted volumes: " .. trouble)
+      end
+      wiring.child_ends[#wiring.child_ends + 1] = reader
+      local number = 3
+      while (extra or {})[number] ~= nil do number = number + 1 end
+      told = Mounts.told(reader, number) or ""
+      local more: mut {integer:integer} = { [number] = reader }
+      for given_number, fd in pairs(extra or {}) do
+        more[given_number] = fd
+      end
+      extra = more
+    end
     local made, why, code = mounted.program(path!, cwd)
     if made ~= nil then
       copy, path = made, made.path
+      if made.lock ~= nil then
+        -- Past those a script names, which have one digit.
+        local number = 10
+        while (extra or {})[number] ~= nil do number = number + 1 end
+        local more: mut {integer:integer} = { [number] = made.lock }
+        for given_number, fd in pairs(extra or {}) do
+          more[given_number] = fd
+        end
+        extra = more
+      end
     elseif why ~= "" then
       unwire(wiring, false)
       return nil, Failure.system(code, nil, "child: start: " .. path! .. ": " .. why)
     end
-    local handed = mounted.handed(cwd)
     local given: mut {string:string} = {}
     for name, value in pairs(env or sys.environ()) do
       given[name] = value
     end
-    given[Mounts.VARIABLE] = handed.text
+    given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    local core = if copy ~= nil then copy.core else nil end
+    -- Another user may not reach this one's core. On a pty there is no second try: the first took the terminal.
+    if core ~= nil and credentials == nil and pty == nil then
+      path = core.path
+      local words: mut {string} = { core.path, table.unpack(core.words) }
+      table.move(argv, 2, #argv, #words + 1, words)
+      run_argv = words
+      for name, value in pairs(core.env) do
+        given[name] = value
+      end
+      -- As the launcher does with a start that the caller's environment describes.
+      given["COSMIC_PORTABLE_ARTIFACT_FD"] = nil
+      given["COSMIC_PORTABLE_CORE_FD"] = nil
+      given["COSMIC_PORTABLE_CORE_HASHED"] = nil
+    end
     env = given
     cwd = handed.cwd or cwd
   end
   -- Nothing but the spawn lies between making the directory and handing ownership to the handle. A spawn that raises
   -- (on a refused argument) must not leave the directory or the wired descriptors behind.
-  local run_argv = if held ~= nil and held.argv ~= nil then held.argv else argv end
+  --
   -- The pty's path is the terminal where stdin is on it.
   local terminal: boolean | string = false
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
-    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
+  local start: raw_process.SpawnOptions = { path = path!, argv = run_argv, environment = env, cwd = cwd,
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) }
+  local called, pid, trouble, errno = pcall(raw.spawn, start)
+  if called and pid == nil and copy ~= nil and run_argv ~= argv then
+    -- The core was removed since, or a policy keeps this process from it and lets it run another file.
+    path = copy.path
+    called, pid, trouble, errno = pcall(raw.spawn, { ...start, path = copy.path, argv = argv })
+  end
   if (not called or pid == nil) and copy ~= nil and copy.remove ~= nil then
     local _, _ = copy.remove()
   end

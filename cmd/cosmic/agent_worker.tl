@@ -1,10 +1,11 @@
---- `cosmic agent worker`: the process that runs cosmic agent's `run` tool. The agent starts one a session, under the
---- sandbox its tools are held to, when the model first calls `run`, and sends it one snippet of Teal after another. It
---- checks each with a checker that lives as long as it does ([`Pipeline.kept_alone`]), so what a snippet lowers of the
---- standard library is not lowered again for the next, and runs the snippet only where the checker passes it: a snippet
---- is checked as `cosmic -e` checks a chunk, and reaches only `cosmic.*`.
+--- `cosmic agent worker`: the process that runs cosmic agent's `run` tool. The agent starts one worker per session,
+--- under the tools' sandbox, when the model first calls `run`, and sends it Teal snippets one after another. The
+--- worker checks each snippet with a checker that lives as long as the worker ([`Alone.keeping`]), so parts of
+--- the standard library lowered for one snippet are not lowered again for the next. It runs a snippet only if the
+--- checker accepts it. Each snippet is checked as `cosmic -e` checks a chunk and can reach only `cosmic.*`.
 ---
---- It reads requests, one JSON object a line, on standard input, and responds to each with one response line on standard output:
+--- The worker reads requests, one JSON object per line, on standard input, and writes one response line for each on
+--- standard output:
 ---
 ---     {"id":1,"code":"print(1)"}
 ---     {"id":1,"ok":true,"output":"1\n"}
@@ -18,57 +19,59 @@
 ---     "ok": false, "output", "error"   it raised `error`, after writing `output`
 ---     "error": "..."                   the request could not be read
 ---
---- Where the checker refuses a snippet and its errors have rewrites ([`lang.rewrite`]), the response holds "fixed":
---- `["run.tl:2:12: concat_type: `n` -> `tostring(n)`"]`. The rewritten snippet runs where the checker passes it; where it
---- does not, "refused" holds the errors it has left.
+--- When the checker refuses a snippet and its errors have rewrites ([`lang.rewrite`]), the response holds "fixed":
+--- `["run.tl:2:12: concat_type: `n` -> `tostring(n)`"]`. If the rewritten snippet passes the checker, it runs.
+--- Otherwise, "refused" holds the remaining errors.
 ---
---- A response of a snippet that ran may hold "changes", where it changed a file through Host.edit or Host.write:
---- `[{"path":"a.md","edits":[{"old":"...","new":"..."}]}, {"path":"b.md","lines":2}, {"more":3}]`, each text the
---- lines it changes with one of context, cut to 4KB, the whole at most 64KB, and "more" the count past that.
+--- If a snippet that ran changed a file through Host.edit or Host.write, its response holds "changes":
+--- `[{"path":"a.md","edits":[{"old":"...","new":"..."}]}, {"path":"b.md","lines":2}, {"more":3}]`. Each edit text
+--- holds the changed lines with one line of context, cut to 4KB. The whole "changes" field is at most 64KB, and
+--- "more" counts the entries past that limit.
 ---
---- "output" is at most 64KB, its last part, as UTF-8 (a byte that begins no character is U+FFFD), and "cut": true
---- says where more was written; "value" is at most 64KB of JSON, and a note where it is more. A snippet sets no
---- global, which the checker refuses; what it keeps for the next it writes to a file. It ends at the end of standard
---- input.
+--- "output" holds at most the last 64KB as UTF-8 (a byte that begins no character becomes U+FFFD), with "cut": true
+--- when more was written. "value" holds at most 64KB of JSON, or a note when it is larger. The checker refuses
+--- snippets that set globals. A snippet writes anything it keeps for the next snippet to a file. The worker ends at
+--- the end of standard input.
 ---
---- While a snippet runs, each call it makes of the agent ([`cosmic.agent.host`]) goes out as a line too, the request's
---- `id` beside `call`, `call_id` and `args`, and the snippet waits for the line in with that `call_id`:
---- `{"call_id":1,"reply":...}`, or `{"call_id":1,"failed":"..."}`.
+--- While a snippet runs, each call it makes to the agent ([`cosmic.agent.host`]) also goes out as a line with the
+--- request's `id`, `call`, `call_id` and `args`. The snippet waits for an input line with that `call_id`:
+--- `{"call_id":1,"reply":...}` or `{"call_id":1,"failed":"..."}`.
 ---
---- A snippet that requires `mcp.<server>` gets the module of that MCP server's tools ([`cosmic.agent.mcp_module`]): at
+--- A snippet that requires `mcp.<server>` gets a module of that MCP server's tools ([`cosmic.agent.mcp_module`]). On
 --- the first snippet that requires it, the worker asks the agent for the server's tools, and the checker reads the
---- module's types from then on. A server whose tools cannot be listed refuses the snippet.
+--- module's types from then on. If a server's tools cannot be listed, the worker refuses the snippet.
 
 local Defer = require("cosmic.defer")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
-local Nearby = require("internal.build.chunk_requires")
-local Pipeline = require("internal.build.pipeline")
+local Nearby = require("lang.chunk_requires")
+local Alone = require("lang.alone")
 local Rewrite = require("lang.rewrite")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Store = require("cosmic.store")
-local StandardText = require("internal.build.standard_text")
+local StandardText = require("lang.standard_text")
 local String = require("cosmic.string")
-local standalone = require("internal.build.standalone")
+local OwnRequire = require("internal.cosmic.own_require")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
-  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 5 where it could not start.
-  --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
+  --- Runs `cosmic agent worker`, responding to requests on standard input until standard input ends. Returns 0 at end
+  --- of input, or 5 if the worker could not start. `modules` is what a snippet may load code from ([`Worker.Options`]
+  --- `modules`), or [`Worker.MODULES`] when nil.
   main: function(modules?: {string}): integer
 end
 
 --- A response line, as it is sent.
 local type Answer = {string: Json.Value}
 
---- What the worker reads its requests from and writes its answers to, the agent's output pipe, and /dev/null, which
---- descriptors 0, 1 and 2 are but while a snippet runs.
+--- The worker's file descriptors: the request input, the response output, the agent's output pipe, and /dev/null.
+--- Descriptors 0, 1 and 2 point to /dev/null except while a snippet runs.
 local record Ends
   input: integer
   out: integer
@@ -76,9 +79,10 @@ local record Ends
   null: integer
 end
 
---- Runs `f` with descriptors 1 and 2 pointed at the output pipe, between the marks of the request `id` ([`Worker.mark`]):
---- what `f` returns. 0 stays /dev/null, so neither the snippet nor a program it starts reads the requests. The agent reads
---- the pipe while the snippet runs, keeping its end alone, so no file holds what a snippet prints without end.
+--- Runs `f` with descriptors 1 and 2 pointed at the output pipe, between the marks for request `id`
+--- ([`Worker.mark`]), and returns what `f` returns. Descriptor 0 stays /dev/null so neither the snippet nor a program
+--- it starts can read requests. The agent reads the pipe while the snippet runs and keeps only its end, so unbounded
+--- output does not fill a file.
 local function captured(ends: Ends, id: integer, f: function(): Answer): Answer
   local _, _ = Fs.from_fd(ends.output):write(Worker.mark("start", id))
   local _, _ = sys.dup2(ends.output, 1)
@@ -90,28 +94,28 @@ local function captured(ends: Ends, id: integer, f: function(): Answer): Answer
   return answer
 end
 
---- The most bytes of the JSON of what a snippet returned a response line holds: well within the line of 1MB the agent reads a
---- response line in, escaped.
+--- Maximum JSON byte length for a snippet's return value in a response line. Kept well below the agent's 1MB response
+--- line limit, even after escaping.
 local MAX_OUTPUT <const> = Worker.OUTPUT_BYTES
 
 --- The name each snippet is checked and run as.
 local SNIPPET <const> = "run.tl"
 
---- The most rounds of the checker's rewrites a refused snippet is given ([`lang.rewrite`]).
+--- Maximum rounds of checker rewrites for a refused snippet ([`lang.rewrite`]).
 local ROUNDS <const> = 4
 
---- The most bytes of an error, or of the checker's lines, a response line holds: more tells a reader nothing, and the
---- agent ends a worker whose line is over the 1MB it reads.
+--- Maximum bytes of an error or checker lines in a response line. More tells a reader nothing, and the agent ends a
+--- worker whose line exceeds its 1MB read limit.
 local MAX_TOLD <const> = 16 * 1024
 
---- `text`, or its start and how long it was where it is over MAX_TOLD.
+--- Returns `text`, or its prefix and total byte count when `text` exceeds MAX_TOLD.
 local function told_within(text: string): string
   if #text <= MAX_TOLD then return text end
   return String.cut(text, MAX_TOLD) .. "... (cut: " .. String.counted(#text, "byte") .. " in all)"
 end
 
---- `lines` as a response line holds them: as many as MAX_TOLD has room for, the first of them at least, and how many
---- more there were.
+--- Returns `lines` for a response line: as many as fit in MAX_TOLD (at least the first), followed by a count of any
+--- omitted lines.
 local function lines_within(lines: {string}): Json.Value
   local out: mut {Json.Value} = {}
   local spent = 0
@@ -130,14 +134,15 @@ local function failed(id: Json.Value, why: string): Answer
   return { id = id, error = told_within(why) }
 end
 
---- What `value`, of a snippet, prints as. Its `__tostring` is the snippet's own code: one that raises ends no worker.
+--- Returns the string form of a snippet's `value`. A `__tostring` metamethod is snippet code, so an error it raises
+--- is caught rather than ending the worker.
 local function text_of(value: any): string
   local ok, text = pcall(tostring, value)
   if not ok then return "(a " .. type(value) .. " whose __tostring raised an error)" end
   return String.as_utf8(text)
 end
 
---- What a snippet returned, as a response line holds it: its JSON where that is within MAX_OUTPUT, else its text, cut.
+--- Returns a snippet's `value` for a response line: its JSON if within MAX_OUTPUT, otherwise its truncated text.
 local function value_of(value: any): Json.Value
   if type(value) == "function" then
     return "returned a function without calling it. Snippet lines run directly; do not wrap them in `return function`"
@@ -153,26 +158,26 @@ local function value_of(value: any): Json.Value
   return Worker.tail(text_of(value))
 end
 
---- The lines between the worker and the agent: the requests and the replies to calls come in on `input`, a line each,
---- and the response lines and calls go out on `out`.
+--- Line channel between the worker and the agent. Requests and call replies arrive as lines on `input`. Response
+--- lines and calls go out on `out`.
 local record Channel
   input: integer
   out: integer
   --- What was read of `input` past the last line taken.
   mut pending: string
-  --- The id of the request whose snippet runs, which each of its calls carries.
+  --- The id of the running snippet's request, sent with each of its calls.
   mut id: Json.Value
   --- The id the next call is sent with, which its reply carries.
   mut next_call: integer
-  --- The replies read for calls that wait, by their call's id; one for a call that was cancelled stays until the next
+  --- Replies read for waiting calls, keyed by call id. A reply for a cancelled call stays here until the next
   --- request.
   mut replies: mut {integer: {string: Json.Value}}
-  --- Whether a call reads the input for all that wait: one reads at a time.
+  --- Whether a call is currently reading the input for all waiting calls. Only one reads at a time.
   mut reading: boolean
-  --- Why the input can be read no more, once it cannot.
+  --- Reason the input cannot be read, once it has ended.
   mut ended?: string
-  --- What the calls that wait wait on, in tasks of a run ([`Poll.notifier`]): nil once none waits, so that each run
-  --- makes its own.
+  --- Notifier that waiting calls in a run's tasks wait on ([`Poll.notifier`]). Set to nil when no call is waiting, so
+  --- each run creates its own.
   mut arrived?: Poll.Notifier
   --- How many calls wait for their replies.
   mut waiting: integer
@@ -180,15 +185,15 @@ local record Channel
   mut changes: mut {Host.Change}
 end
 
--- The most bytes of an edit's old or new text an answer carries, once the lines both begin and end with are trimmed:
--- the agent shows a few lines of each.
+-- Maximum bytes of an edit's old or new text in a response after trimming shared leading and trailing lines. The
+-- agent shows only a few lines of each.
 local CHANGE_BYTES <const> = 4096
 
--- The most bytes of changes an answer carries: past them, a change is only counted, so the line stays far below the
--- 1MB the agent reads.
+-- Maximum bytes of changes in a response. Past this limit, changes are only counted so the line stays well below the
+-- agent's 1MB read limit.
 local CHANGES_BYTES <const> = 64 * 1024
 
---- The lines of `text`, split at each newline: "a\n" is "a" and "".
+--- Splits `text` into lines at each newline: "a\n" becomes "a" and "".
 local function lines_in(text: string): {string}
   local out: mut {string} = {}
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
@@ -197,8 +202,8 @@ local function lines_in(text: string): {string}
   return out
 end
 
---- `old` and `new` with the lines both begin and end with taken off, but one of each kept for context, each cut to
---- CHANGE_BYTES at a character's end, as UTF-8.
+--- Returns `old` and `new` with shared leading and trailing lines removed, keeping one line of context on each end,
+--- each cut to CHANGE_BYTES at a UTF-8 character boundary.
 local function trimmed(old: string, new: string): (string, string)
   local a, b = lines_in(old), lines_in(new)
   local head = 0
@@ -218,8 +223,8 @@ local function trimmed(old: string, new: string): (string, string)
   return part(a), part(b)
 end
 
---- `changes` as JSON for the answer: `{path, edits = {{old, new}}}` or `{path, lines}`, each text [`trimmed`], the
---- whole at most CHANGES_BYTES, and `{more = n}` last for the n past it.
+--- Encodes `changes` as JSON for a response: `{path, edits = {{old, new}}}` or `{path, lines}`, with each edit text
+--- [`trimmed`]. The total stays within CHANGES_BYTES, with `{more = n}` last for the n entries past the limit.
 local function changes_of(changes: {Host.Change}): Json.Value
   local out: mut {Json.Value} = {}
   local spent, more = 0, 0
@@ -250,10 +255,10 @@ local function changes_of(changes: {Host.Change}): Json.Value
   return Json.array(out)
 end
 
---- The most bytes of a call's line: well within the line of 1MB the agent reads.
+--- Maximum bytes for a call line, well below the agent's 1MB read limit.
 local MAX_CALL <const> = 512 * 1024
 
---- The next line of `channel`'s input, nil at its end.
+--- Returns the next line from `channel`'s input, or nil at end of input.
 local function line_of(channel: Channel): string?
   while true do
     local nl = channel.pending:find("\n", 1, true)
@@ -268,9 +273,9 @@ local function line_of(channel: Channel): string?
   end
 end
 
---- The reply to the call `call` on `channel`, or why there is none. One waiting call reads the input at a time, and
---- hands each reply it reads to the call it is for; in a task of a run ([`Poll.run`]) it waits for the input as a
---- task, so the other tasks send their calls meanwhile, and those wait to be woken.
+--- Returns the reply to `call` on `channel`, or nil and an error message. One waiting call reads the input at a time
+--- and delivers each reply to the call it belongs to. Inside a [`Poll.run`] task, the reader waits for input as a
+--- task so other tasks can send calls and wait to be woken.
 local function reply_of(channel: Channel, call: integer): ({string: Json.Value}) | (nil, string)
   while true do
     local got = channel.replies[call]
@@ -286,12 +291,12 @@ local function reply_of(channel: Channel, call: integer): ({string: Json.Value})
       if not woken then return nil, tostring(why) end
     else
       channel.reading = true
-      -- However the read ends, a task closed as it waits included, the next that waits reads.
+      -- However the read ends, including if the task is closed while waiting, wake the next waiting call to read.
       local _ <close> = Defer.new(function()
         channel.reading = false
         if arrived ~= nil then arrived:notify_all() end
       end)
-      -- In a task, each read waits for the input as a task, so that a long reply stalls no other task.
+      -- In a task, wait for input as a task on each read so a long reply does not stall other tasks.
       if Poll.in_task() then
         while channel.pending:find("\n", 1, true) == nil do
           local ready, why = Poll.readable(channel.input)
@@ -317,9 +322,10 @@ local function reply_of(channel: Channel, call: integer): ({string: Json.Value})
   end
 end
 
---- How a snippet's calls ([`cosmic.agent.host`]) reach the agent on `channel`: a line `{"id":1,"call":"history",
---- "call_id":1,"args":{...}}` out, and the reply, `{"call_id":1,"reply":...}` or `{"call_id":1,"failed":"..."}`, in.
---- Calls made from tasks of one run ([`Poll.run`]) are out at once, and the agent replies to each as it can.
+--- Returns a transport that sends snippet calls ([`cosmic.agent.host`]) to the agent over `channel`. Each call goes
+--- out as `{"id":1,"call":"history", "call_id":1,"args":{...}}` and expects `{"call_id":1,"reply":...}` or
+--- `{"call_id":1,"failed":"..."}` back. Calls from tasks in one [`Poll.run`] go out together, and the agent replies
+--- to each as it can.
 local function transport_of(channel: Channel): Host.Transport
   return function(name: string, args: Json.Value): (Json.Value) | (nil, Failure)
     local call = channel.next_call
@@ -336,7 +342,8 @@ local function transport_of(channel: Channel): Host.Transport
     end
     if Poll.in_task() and channel.arrived == nil then channel.arrived = Poll.notifier() end
     channel.waiting = channel.waiting + 1
-    -- Run too where the call's task is closed as it waits (another task of its run raised), so the next run finds none.
+    -- Also runs when the task is closed while waiting (if another task in the run raised), so the next run finds no
+    -- stale notifier.
     local _ <close> = Defer.new(function()
       channel.waiting = channel.waiting - 1
       if channel.waiting == 0 then channel.arrived = nil end
@@ -353,8 +360,8 @@ local function transport_of(channel: Channel): Host.Transport
   end
 end
 
---- The module of each MCP server a snippet required, by its name ("mcp.notes"): the Teal the checker reads of it, and
---- the table `require` returns.
+--- Loaded MCP server modules, keyed by module name ("mcp.notes"): the Teal source for the checker and the table
+--- `require` returns.
 local record Modules
   teal: mut {string: string}
   values: mut {string: {string: Call}}
@@ -364,21 +371,21 @@ end
 local record Loading
   --- Whether it may require the standard library's modules (`cosmic.*`).
   cosmic: boolean
-  --- The trees whose modules it may require ([`internal.build.chunk_requires`]).
+  --- The trees whose modules it may require ([`lang.chunk_requires`]).
   roots: {string}
-  --- The modules of those trees the checker read, by module ([`Pipeline.Options.nearby`]).
-  found: mut {string: Pipeline.Nearby}
-  --- The MCP servers' modules and the standard library, without the trees: what [`Host.check`] reads beside trees of
-  --- its own, so its reads leave `found` as the snippets' checker left it.
+  --- The modules of those trees the checker read, by module ([`Alone.Options.nearby`]).
+  found: mut {string: Alone.Nearby}
+  --- Provider for MCP server modules and the standard library, without the snippet's trees. [`Host.check`] reads this
+  --- alongside its own trees so its reads do not change `found`.
   carried: Driver.Provider
-  options: Pipeline.Options
-  mut kept: Pipeline.Kept
+  options: Alone.Options
+  mut kept: Alone.Kept
 end
 
---- A function of an MCP server's module, as it runs: what the snippet's checker reads as the tool's own types.
+--- Runtime function for an MCP server tool. The snippet's checker sees it with the tool's own types.
 local type Call = function(arguments?: {string: Json.Value}): Json.Value
 
---- `result` as the table a snippet reads as a [`Host.Result`].
+--- Converts `result` into the table a snippet reads as a [`Host.Result`].
 local function result_value(result: Host.Result): Json.Value
   local content: mut {Json.Value} = {}
   for i, block in ipairs(result.content) do
@@ -390,13 +397,13 @@ local function result_value(result: Host.Result): Json.Value
   return out
 end
 
---- `arguments` as `input`, a tool's schema, says to send them ([`McpModule.shaped`]).
+--- Shapes `arguments` according to the tool's `input` schema ([`McpModule.shaped`]).
 local function sent_as(input: {string: Json.Value}, arguments?: {string: Json.Value}): {string: Json.Value}?
   if arguments == nil then return nil end
   return Json.object_of(McpModule.shaped(input, arguments)) or arguments
 end
 
---- The table of the functions of `made`, each calling its tool of `server`.
+--- Returns the module table of functions for `made`, each calling its tool on `server`.
 local function value_of_module(server: string, made: McpModule.Made): {string: Call}
   local out: mut {string: Call} = {}
   for _, f in ipairs(made.functions) do
@@ -411,7 +418,7 @@ local function value_of_module(server: string, made: McpModule.Made): {string: C
         local ok, why = pcall(function()
           result = Host.tool(server, tool, sent_as(input, arguments))
         end)
-        -- Raised again, the failure names the snippet's line, not this file's.
+        -- Re-raise so the error reports the snippet's line, not this file's.
         if not ok then error((tostring(why):gsub("^[^:\n]+:%d+: ", "")), 2) end
         return result_value(result)
       end
@@ -420,15 +427,17 @@ local function value_of_module(server: string, made: McpModule.Made): {string: C
   return out
 end
 
---- Makes the module of each MCP server `code` requires that `modules` lacks ([`cosmic.agent.mcp_module`]), of the tools
---- the server lists now, so the snippet's `require` returns it. Returns nil, or the line of why a server's could not be made, which
---- refuses the snippet.
+--- Builds a module for each MCP server required by `code` that `modules` does not yet have
+--- ([`cosmic.agent.mcp_module`]), using the tools the server currently lists, so the snippet's `require` returns it.
+--- Returns nil on success, or an error line explaining why a server's module could not be built, which refuses the
+--- snippet.
 local function provide(modules: Modules, code: string): string?
   if code:find("mcp.", 1, true) == nil then return nil end
-  local read, _ = Pipeline.requires(SNIPPET, code)
+  local read, _ = Alone.requires(SNIPPET, code)
   local required = read
   if required == nil then
-    -- The parser refuses the text, which a rewrite may mend ([`checked_fixed`]): what looks like a require is one.
+    -- If the parser refuses the text, a rewrite may still fix it ([`checked_fixed`]), so fall back to matching
+    -- require calls directly.
     local found: mut {string} = {}
     for module in code:gmatch("require%s*%(?%s*[\"'](mcp%.[%w_]+)[\"']") do
       found[#found + 1] = module
@@ -451,19 +460,19 @@ local function provide(modules: Modules, code: string): string?
   return nil
 end
 
---- The modules a snippet may use with no require that are the agent's own, each by the name it is given (the standard
---- library's, `Fs` and `Json` among them, are bound by the checker: [`Pipeline.implied`]): where a snippet reads a field of one
---- ([`Host.edit`], [`Fs.read`]), the require goes before its first line, on that line, so the lines the checker tells of
---- stay the snippet's own. Fs and Shell, a snippet's file calls, are bound so even where it may load no other module of
---- the standard library (`--modules none`); where it may, the checker binds them as it binds the rest. They write,
---- rename and remove files too, within what the sandbox lets a snippet write, as Host.write does, but tell the agent
---- no change.
+--- Modules a snippet may use without calling require, each paired with its binding name. Standard library modules
+--- such as `Fs` and `Json` are bound by the checker ([`Alone.implied`]). When a snippet reads a field of one of
+--- these modules ([`Host.edit`], [`Fs.read`]), the worker prepends the require on the snippet's first line so checker
+--- line numbers stay unchanged. Fs and Shell are bound this way even when the snippet may load no other standard
+--- library modules (`--modules none`). When it may, the checker binds them with the rest. They can also write, rename
+--- and remove files within what the sandbox allows, like Host.write, without reporting changes to the agent.
 local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" }, { "Fs", "cosmic.fs" }, { "Shell", "cosmic.shell" } }
 
---- The modules a snippet may require whatever its modules: the agent's own, and those it reads files with.
+--- Modules a snippet may always require regardless of its module settings: the agent's own and the file modules.
 local ALWAYS <const>: {string: boolean} = { ["cosmic.agent.host"] = true, ["cosmic.fs"] = true, ["cosmic.shell"] = true }
 
---- Whether `code` binds `name` itself, as a local (`local Json = ...`, `local A, Json = ...`) or a local function.
+--- Returns whether `code` binds `name` itself as a local (`local Json = ...`, `local A, Json = ...`) or a local
+--- function.
 local function binds(code: string, name: string): boolean
   for names in code:gmatch("%f[%w_]local%s+([%w_,%s]-)%s*[=<:\n]") do
     if (", " .. names .. ","):find("[,%s]" .. name .. "%s*,") ~= nil then return true end
@@ -471,40 +480,41 @@ local function binds(code: string, name: string): boolean
   return code:find("%f[%w_]local%s+function%s+" .. name .. "%f[^%w_]") ~= nil
 end
 
---- The requires of each [`PRELUDE`] module `code` reads a field of and does not bind itself (each it reads, where
---- `whole`), on one line: "" where it reads none.
+--- Returns a single-line string of require statements for each [`PRELUDE`] module whose field `code` reads and does
+--- not bind itself (or every one it reads when `whole` is true). Returns "" when it reads none.
 local function prelude_of(code: string, whole?: boolean, cosmic?: boolean): string
   local bound: mut {string} = {}
   for _, entry in ipairs(PRELUDE) do
     local name, module = entry[1] or "", entry[2] or ""
-    -- Host is the agent's own; Fs and Shell are bound here only where the checker binds no module of the standard
-    -- library.
+    -- Host is the agent's own. Fs and Shell are bound here only when the checker does not bind standard library
+    -- modules.
     local let = name == "Host" or cosmic == false
     if let and code:find("%f[%w_]" .. name .. "%s*[%.:]") ~= nil and (whole == true or not binds(code, name)) then
       bound[#bound + 1] = "local " .. name .. " = require(\"" .. module .. "\") "
     end
   end
-  -- A snippet that begins with `(`, past a comment even, would be read as a call of the last require: `do end` ends
-  -- the prelude first.
+  -- A snippet starting with `(`, even after a comment, would be read as a call to the last require. `do end` ends the
+  -- prelude first.
   if #bound > 0 then bound[#bound + 1] = "do end " end
   return table.concat(bound)
 end
 
---- What `kept` made of `code` and its prelude ([`prelude_of`]). Where the snippet binds a name of the prelude itself,
---- the prelude without it, else the whole one, else the refusal of the first. Otherwise, where that is refused and the
---- snippet alone is not, the snippet alone; where both are, the refusal of the one with the prelude, unless it tells
---- of a name the prelude declares (`declared at 1:C`, C within the prelude). A refusal is told at the snippet's own places.
-local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone
+--- Checks `code` with its prelude ([`prelude_of`]) using `kept`. If the snippet binds a prelude name, tries the
+--- prelude without it, then the full prelude. If both fail, returns the first failure. Otherwise, if checking with
+--- the prelude fails and the snippet alone passes, returns the result for the snippet alone. If both fail, returns
+--- the failure with the prelude, unless it names a prelude declaration (`declared at 1:C`, C within the prelude).
+--- Error locations refer to the snippet itself.
+local function snippet_check(kept: Alone.Kept, code: string, cosmic: boolean): Alone.Made
   local prelude = prelude_of(code, false, cosmic)
   local whole = prelude_of(code, true, cosmic)
-  -- [`binds`] reads no comment or string apart: where it takes one for a binding and the snippet is refused for it,
-  -- the whole prelude is tried.
+  -- [`binds`] does not skip comments or strings. If it mistakes one for a binding and the snippet fails, try the full
+  -- prelude.
   if whole ~= prelude then
     local fewer = kept:check(prelude .. code, not cosmic)
     if fewer.code ~= nil then return fewer end
     local all = kept:check(whole .. code, not cosmic)
     if all.code ~= nil then return all end
-    return Pipeline.moved_back(fewer, SNIPPET, 1, 0, #prelude)
+    return Alone.moved_back(fewer, SNIPPET, 1, 0, #prelude)
   end
   if prelude == "" then return kept:check(code, not cosmic) end
   local made = kept:check(prelude .. code, not cosmic)
@@ -517,40 +527,42 @@ local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean)
       if at <= #prelude then return alone end
     end
   end
-  return Pipeline.moved_back(made, SNIPPET, 1, 0, #prelude)
+  return Alone.moved_back(made, SNIPPET, 1, 0, #prelude)
 end
 
---- What `kept` made of `code` ([`snippet_check`]), and, where it refused the snippet and the checker's rewrites of
---- its errors ([`lang.rewrite`]) change it, what it made of the rewritten one and the lines that tell what they
---- changed. The model is told them either way: a rewritten snippet the checker passes runs, and one it still refuses is
---- told with the errors the rewrites leave, so that the next snippet need not put right what they did. A rewrite adds no
---- line, so a line of what is left is the line of the snippet as written.
-local function checked_fixed(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone, {string}
-  local rewritten = Rewrite.fixed(code, function(text: string): Pipeline.Alone
+--- Checks `code` with `kept` ([`snippet_check`]). If the check fails and the checker's error rewrites
+--- ([`lang.rewrite`]) change `code`, returns the result for the rewritten snippet and lines describing those changes.
+--- The model receives those lines either way: a passing rewrite runs, and a failing rewrite reports the errors that
+--- remain so the next snippet need not fix what the rewrites already did. Rewrites add no lines, so remaining error
+--- line numbers match the snippet as written.
+local function checked_fixed(kept: Alone.Kept, code: string, cosmic: boolean): Alone.Made, {string}
+  local rewritten = Rewrite.fixed(code, function(text: string): Alone.Made
     return snippet_check(kept, text, cosmic)
-  end, function(checked: Pipeline.Alone): {Rewrite.Edit}
+  end, function(checked: Alone.Made): {Rewrite.Edit}
     return if checked.code ~= nil then {} else checked.edits or {} end
   end, ROUNDS)
   return rewritten.checked, Rewrite.told(SNIPPET, rewritten.made)
 end
 
---- Whether `line` is a reply to a call, not a request: an object with a `call_id` and no `code` at its top. A reply
---- may hold either word deeper in its value (a column named `code`), so the line is decoded, not searched.
+--- Returns true if `line` is a reply to a call rather than a request: a JSON object with a top-level `call_id` and no
+--- `code`. Either word can appear deeper in the value (such as a column named `code`), so `line` is decoded instead
+--- of searched.
 local function stale(line: string): boolean
   if line:find("\"call_id\"", 1, true) == nil then return false end
   local message, _ = Json.decode_object(line)
   return message ~= nil and message["call_id"] ~= nil and message["code"] == nil
 end
 
---- Whether a snippet loading as `loading` says may require `name`: Host, Fs, Shell and an MCP server's module always,
---- any other module of the standard library (`cosmic.*`, `internal.cosmic.*`) where it may load it, and a module of one of its trees.
+--- Returns true if a snippet with `loading` may require `name`. Host, Fs, Shell, and MCP server modules are always
+--- allowed. Other standard library modules (`cosmic.*`, `internal.cosmic.*`) are allowed when `loading` allows them,
+--- and modules from `loading`'s trees are allowed when found.
 local function may_require(loading: Loading, name: string): boolean
   if ALWAYS[name] == true or name:find("^mcp%.[%w_]+$") ~= nil then return true end
   if name == "cosmic" or LibraryNames.has(name) then return loading.cosmic end
   return #loading.roots > 0 and Nearby.find(loading.roots, name) ~= nil
 end
 
---- What snippets may load code from, as a refusal says it.
+--- Returns a list of sources that snippets may load code from, formatted for error messages.
 local function loads_of(loading: Loading): string
   local words: mut {string} = { "Host", "Fs", "Shell", "the MCP servers' modules" }
   if loading.cosmic then words[#words + 1] = "the standard library (cosmic.*)" end
@@ -560,7 +572,7 @@ local function loads_of(loading: Loading): string
   return table.concat(words, ", ")
 end
 
---- The trees snippets may load modules of, as a refusal says them.
+--- Returns the trees that snippets may load modules from, formatted for error messages.
 local function loads_of_trees(loading: Loading): string
   local words: mut {string} = {}
   for _, root in ipairs(loading.roots) do
@@ -569,9 +581,9 @@ local function loads_of_trees(loading: Loading): string
   return table.concat(words, " or ")
 end
 
---- What a refusal of a missing module adds for each of `loading`'s trees this worker cannot list: one the sandbox
---- does not grant reads as holding no module at all, which is not what is wrong. The working directory is always
---- granted, so a tree in it that cannot be read is held back by its own mode, and no --grant is named for it.
+--- Returns the note appended to a missing-module error for each tree in `loading` that this worker cannot list. A
+--- tree the sandbox does not grant looks empty, which hides the real cause. The working directory is always granted,
+--- so an unreadable tree inside it is blocked by its own permissions, and no --grant is named for it.
 local function unreadable_trees(loading: Loading): string
   local words: mut {string} = {}
   local here, _ = Fs.absolute(".")
@@ -588,8 +600,8 @@ local function unreadable_trees(loading: Loading): string
   return table.concat(words)
 end
 
---- The lines refusing each module `code`, or a module of a tree it reaches, requires and `loading` lets it load none
---- of; {} where it lets each.
+--- Returns error lines for each module required by `code`, or by a tree module it reaches, that `loading` does not
+--- allow. Returns {} when all required modules are allowed.
 local function unloadable(loading: Loading, code: string): {string}
   local told: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -597,7 +609,7 @@ local function unloadable(loading: Loading, code: string): {string}
   while #pending > 0 do
     local item = assert(table.remove(pending))
     local file = assert(item[1])
-    local required, _ = Pipeline.requires(file, assert(item[2]))
+    local required, _ = Alone.requires(file, assert(item[2]))
     for _, name in ipairs(required or {}) do
       if seen[file .. " " .. name] == nil then
         seen[file .. " " .. name] = true
@@ -626,17 +638,18 @@ local function unloadable(loading: Loading, code: string): {string}
   return told
 end
 
---- A line for each `cosmic.*` module `code` requires whose file in one of `loading`'s trees (cosmic's own checkout)
---- differs from the copy this binary carries, which is the one a snippet is checked against and runs: a refusal that
---- reads the binary's copy says so, so an edit of the tree's file is not taken for one the snippet saw.
+--- Returns a line for each `cosmic.*` module required by `code` whose file in `loading`'s trees (cosmic's own
+--- checkout) differs from the copy this binary carries. A snippet is checked and run against the binary's copy, so an
+--- error notes this so edits in the tree are not mistaken for what the snippet saw.
 local function shadowed(loading: Loading, code: string): {string}
   local told: mut {string} = {}
   if #loading.roots == 0 or not loading.cosmic then return told end
-  local required, _ = Pipeline.requires(SNIPPET, code)
+  local required, _ = Alone.requires(SNIPPET, code)
   for _, name in ipairs(required or {}) do
     if name == "cosmic" or LibraryNames.has(name) then
       local mine = Nearby.file(loading.roots, name)
-      -- The source the binary was built from, not the declarations the checker reads; a module it lacks has no copy.
+      -- The source the binary was built from, not the declarations the checker reads. A module the binary lacks has
+      -- no copy.
       local carried = StandardText.source(name)
       if mine ~= nil and carried ~= nil and carried ~= mine.text then
         told[#told + 1] = SNIPPET .. ": require(" .. Json.quote(name) .. ") reads this binary's copy of " .. name ..
@@ -648,9 +661,9 @@ local function shadowed(loading: Loading, code: string): {string}
   return told
 end
 
---- A line for each file of a module that `made` refuses `code` for and that `code` names, as one that mends the file does:
---- the module is read before the snippet runs, so the mend has not been made.
-local function read_before(made: Pipeline.Alone, code: string): {string}
+--- Returns a note for each module file that caused `made` to fail and is named in `code`, such as when a snippet
+--- tries to edit the file. The module is read before the snippet runs, so the edit has not happened yet.
+local function read_before(made: Alone.Made, code: string): {string}
   local told: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for _, one in ipairs(made.told) do
@@ -664,13 +677,13 @@ local function read_before(made: Pipeline.Alone, code: string): {string}
   return told
 end
 
---- Makes `loading`'s checker anew where a module of its trees it read has changed on disk, or where `code` requires
---- one it has not read: a module the checker found missing before may be there now.
+--- Rebuilds `loading`'s checker when a previously read tree module has changed on disk, or when `code` requires a
+--- tree module not yet read. A module that was missing earlier may exist now.
 local function refresh(loading: Loading, code: string)
   if #loading.roots == 0 then return end
   local moved = Nearby.moved(loading.roots, loading.found)
   if not moved then
-    local required, _ = Pipeline.requires(SNIPPET, code)
+    local required, _ = Alone.requires(SNIPPET, code)
     for _, name in ipairs(required or {}) do
       if loading.found[name] == nil and Nearby.find(loading.roots, name) ~= nil then
         moved = true
@@ -681,27 +694,28 @@ local function refresh(loading: Loading, code: string)
     for name in pairs(loading.found) do
       loading.found[name] = nil
     end
-    loading.kept = Pipeline.kept_alone(SNIPPET, loading.options)
+    loading.kept = Alone.keeping(SNIPPET, loading.options)
   end
 end
 
---- What checks the Teal text of a file the snippet names ([`Host.check`]): the checker's lines, none where it
---- passes, the lines of each module of the trees it requires among them. It reads what a snippet may load, as `cosmic
---- fix` checks a file of a tree, so an unused name is refused, where a snippet's is not; a `_test.tl` file is checked
---- as a test. It reads the trees anew each time, into a map of its own, so the snippets' checker still sees what
---- changed since it read them. A file that passes is laid out as `cosmic fix` lays it out, since a check of its
---- tree refuses one that is not; the formatter is loaded at the first file.
+--- Returns the function used by [`Host.check`] to check a file's Teal text. It returns the checker's error lines
+--- (including those from required tree modules), or none when the file passes. It loads the same modules as a
+--- snippet, but checks as `cosmic fix` does: unused names fail (unlike in snippets), and `_test.tl` files are checked
+--- as tests. It reads the trees fresh into its own map each time so the snippet checker still detects changes on
+--- disk. Passing files are formatted as `cosmic fix` formats them, since a tree check fails on unformatted files. The
+--- formatter loads on the first file.
 local function checks_of(loading: Loading): Host.Checks
   return function(path: string, text: string): {string}
     local given = loading.options
-    local found: mut {string: Pipeline.Nearby} = {}
+    local found: mut {string: Alone.Nearby} = {}
     local near = Nearby.provider(loading.roots, found)
     local carried = loading.carried
     local trees = #loading.roots > 0
-    -- The trees that are cosmic's own to this tool (it was built from them): there, as `cosmic fix` reads it, a
-    -- `cosmic.*` module is read from the tree, so a file is checked against the stdlib it is beside, not the one built.
+    -- Trees belonging to cosmic's own checkout (the source this tool was built from). As in `cosmic fix`, `cosmic.*`
+    -- modules come from the tree there, so a file is checked against the stdlib beside it rather than the built-in
+    -- copy.
     local own = Nearby.own(loading.roots, Store.meta("built_from"))
-    local strict: Pipeline.Options = { globals = given.globals, types = given.types, project = given.project,
+    local strict: Alone.Options = { globals = given.globals, types = given.types, project = given.project,
       lax = false, contracts = true, nearby = found, standard = function(module: string): Driver.Source?
         -- Only the stdlib's names: the tree's other modules go through `near`, which records them as found.
         local stdlib = module == "cosmic" or LibraryNames.has(module)
@@ -709,9 +723,9 @@ local function checks_of(loading: Loading): Host.Checks
           local mine = Nearby.file(own, module)
           if mine ~= nil then return Driver.source(module, mine.file, mine.text, "tl") end
         end
-        -- Any other module of the trees is the tree's file, as `cosmic fix` reads it, though the binary carries one of
-        -- its name (a tree module of the checkout the tool was built from), which `near` leaves to the binary.
-        -- An `mcp.*` module stays the server's, as a snippet runs it.
+        -- Any other tree module uses the file on disk, as `cosmic fix` does, even if the binary carries a module of
+        -- that name from its own build checkout (which `near` would leave to the binary). `mcp.*` modules still come
+        -- from the server, as in snippets.
         local server = module:find("^mcp%.") ~= nil
         local mine = if trees and not stdlib and not server then Nearby.file(loading.roots, module) else nil end
         if mine ~= nil then
@@ -720,13 +734,14 @@ local function checks_of(loading: Loading): Host.Checks
         end
         return carried(module) or (if trees then near(module) else nil end)
       end }
-    local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
+    local made = Alone.checked(path, text, strict, path:sub(-8) == "_test.tl")
     if made.code ~= nil then
       require("internal.build.fix").format_file(path, text)
       return {}
     end
-    -- A text whose grammar is refused may be told of that alone. The modules it uses and does not require are told with it:
-    -- a snippet needs no such require, so the model forgets them in a file, and would learn of them a request later.
+    -- A file with syntax errors may report only those errors. Also report modules it uses without requiring them:
+    -- snippets do not need those requires, so the model omits them in files and would otherwise learn of them a
+    -- request later.
     local grammar = false
     for _, line in ipairs(made.told) do
       local problem = line.problem
@@ -751,8 +766,8 @@ local function checks_of(loading: Loading): Host.Checks
   end
 end
 
---- What `value`, which a snippet raised, says: of a rename that crosses mounts (`a.tl: rename to /home/b.tl: ...`), as one
---- between two grants does, what to do instead too.
+--- Formats `value` raised by a snippet. For a cross-mount rename (`a.tl: rename to /home/b.tl: ...`), such as between
+--- two grants, appends what to do instead.
 local function raised(value: any): string
   local said = text_of(value)
   local ending = ": " .. sys.errno_message(sys.EXDEV)
@@ -761,8 +776,9 @@ local function raised(value: any): string
     "path and remove the old one"
 end
 
---- The response line to the request `line` holds, checked by `kept` and its output sent to that of `ends`, its calls sent on `channel`;
---- the MCP modules a snippet requires are made into `modules`, which `kept` reads.
+--- Returns the response line for the request in `line`. Checks the request with `kept`, sends its output to the
+--- output of `ends`, and sends its calls on `channel`. Creates the MCP modules a snippet requires in `modules`, which
+--- `kept` reads.
 local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel: Channel, line: string): Answer
   local request, why = Json.decode_object(line)
   if request == nil then
@@ -773,10 +789,11 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   local code = request["code"]
   if not (code is string) then return failed(id, "the request has no code") end
   channel.id = id
-  -- Each request starts the calls' state anew: what a cancelled call or a closed task of the last one left goes.
+  -- Reset call state for each request so leftovers from a cancelled call or closed task in the previous request are
+  -- discarded.
   channel.replies, channel.reading, channel.arrived, channel.waiting = {}, false, nil, 0
   channel.changes = {}
-  -- Connected anew for each request: a snippet that connects Host itself changes only its own run.
+  -- Reconnect for each request so a snippet that connects Host itself affects only its own run.
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
   end, checks_of(loading))
@@ -802,7 +819,7 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
     if #fixed > 0 then refusal["fixed"] = lines_within(fixed) end
     return refusal
   end
-  -- Each snippet gets tables of its own, so one that sets a function changes it for none after.
+  -- Give each snippet its own copy of the module tables so overwriting a function does not affect later snippets.
   local values: mut {string: {string: Call}} = {}
   for module, functions in pairs(modules.values) do
     local copy: mut {string: Call} = {}
@@ -811,14 +828,16 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
     end
     values[module] = copy
   end
-  local nearby: mut {string: standalone.Near} = {}
+  local nearby: mut {string: OwnRequire.Near} = {}
   for name, near_lua in pairs(made.nearby or {}) do
     local near = loading.found[name]
     if near ~= nil then nearby[name] = { file = near.file, code = near_lua } end
   end
-  local chunk, load_trouble = standalone.loaded_with(SNIPPET, lua, values, nearby, function(name: string): boolean
+  local globals, unmade = OwnRequire.globals(values, nearby, function(name: string): boolean
     return may_require(loading, name)
   end)
+  if globals == nil then return failed(id, unmade) end
+  local chunk, load_trouble = OwnRequire.load(SNIPPET, lua, globals)
   if chunk == nil then return failed(id, load_trouble) end
   local ran: mut {string: Json.Value} = {}
   -- The agent sends each request an integer id, which marks its output.
@@ -837,9 +856,8 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
   return ran
 end
 
---- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
---- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
---- and 2 while a snippet runs.
+--- Duplicates standard input for requests, standard output for responses, and standard error for snippet output
+--- ([`Worker.mark`]). Descriptors 0, 1, and 2 stay on /dev/null, except 1 and 2 while a snippet runs.
 local function ends_of(): Ends?, string
   local input, input_why = sys.dup(0)
   local out, out_why = sys.dup(1)
@@ -855,7 +873,7 @@ local function ends_of(): Ends?, string
 end
 
 function worker.main(given?: {string}): integer
-  local options, why = Pipeline.alone()
+  local options, why = Alone.options()
   if options == nil then
     local _, _ = Fs.stderr:write("cosmic: agent worker: " .. why .. "\n")
     return 5
@@ -868,7 +886,7 @@ function worker.main(given?: {string}): integer
   local input, out = ends.input, ends.out
   -- The checker reads an MCP server's module where the binary has none of its name.
   local modules: Modules = { teal = {}, values = {} }
-  local standard = options.standard or Pipeline.carried()
+  local standard = options.standard or Alone.carried()
   local made = Driver.stubs(modules.teal)
   local loads = given or Worker.MODULES
   local roots: mut {string} = {}
@@ -876,9 +894,10 @@ function worker.main(given?: {string}): integer
   for _, word in ipairs(loads) do
     if word == "cosmic" then cosmic = true else roots[#roots + 1] = word end
   end
-  local found: mut {string: Pipeline.Nearby} = {}
+  local found: mut {string: Alone.Nearby} = {}
   local near = Nearby.provider(roots, found)
-  -- The checker reads the standard library whatever a snippet may load: Host's declarations are made of it.
+  -- The checker always reads the standard library regardless of what a snippet may load, because Host's declarations
+  -- depend on it.
   local carried = function(module: string): Driver.Source?
     return made(module) or standard(module)
   end
@@ -889,7 +908,7 @@ function worker.main(given?: {string}): integer
   -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
   options.lax = true
   local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
-    kept = Pipeline.kept_alone(SNIPPET, options) }
+    kept = Alone.keeping(SNIPPET, options) }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)
@@ -898,7 +917,7 @@ function worker.main(given?: {string}): integer
   while true do
     local line = line_of(channel)
     if line == nil then break end
-    -- A reply to a call whose snippet ended already (one a task of it left) is no request, and is let go.
+    -- Drop replies to calls from snippets that already ended (left behind by a task); they are not requests.
     if not stale(line) then
       local answer = answer_to(loading, modules, ends, channel, line)
       local text, encode_why = Json.encode(answer)
@@ -906,7 +925,7 @@ function worker.main(given?: {string}): integer
         local id = answer["id"]
         text = assert(Json.encode(failed(if id == nil then Json.null else id end, tostring(encode_why))))
       end
-      -- A response line that cannot go out ends the worker, so the agent reads the end, not a wait.
+      -- If writing a response fails, exit the worker so the agent sees EOF instead of waiting.
       local sent, _ = Fs.from_fd(out):write(text .. "\n")
       if not sent then break end
     end

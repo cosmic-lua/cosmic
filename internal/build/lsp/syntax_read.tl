@@ -1,13 +1,13 @@
 --- What `cosmic lsp` ([`internal.build.lsp.check`]) reads of a document: what a build refuses of a text before it checks it and the plan
 --- it compiles it by, the stub a `require` of it reads, the key of what it serves its dependents and the pipeline's compile of it ([`internal.build.pipeline`]). All of it is read off the new
 --- checker's syntax tree.
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Ast = require("lang.ast")
-local Ceilings = require("internal.build.ceilings")
+local Ceilings = require("lang.ceilings")
 local Globals = require("internal.build.syntax_globals")
 local Lexer = require("lang.lexer")
-local Markers = require("internal.build.markers")
-local Node = require("internal.build.syntax_node")
+local Markers = require("lang.markers")
+local Node = require("lang.syntax_node")
 local Pipeline = require("internal.build.pipeline")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxAnalyzer = require("internal.build.syntax_analyzer")
@@ -16,8 +16,8 @@ local plans = require("internal.build.plans")
 local plan = require("internal.build.lsp.plan")
 local type build_module = require("internal.build.module")
 local type Derivation = require("internal.build.syntax_derivation")
-local type Driver = require("internal.build.driver")
-local SourceParse = require("internal.build.source_parse")
+local type Driver = require("lang.driver")
+local SourceParse = require("lang.source_parse")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record syntax_read
@@ -233,7 +233,7 @@ end
 --- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error the checker finds and what else the pipeline
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
 --- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
---- refusals here: the checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
+--- refusals here: the checker words them itself ([`lang.error_render`]). A declaration file is checked and
 --- written nothing. The second value is the markers that hold more than their lines have.
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): mut {Refusal}, {Ceilings.Spot}

@@ -1,29 +1,20 @@
---- `cosmic json`: one lookup in a JSON document, for the ten-second
---- question ("is there a key `x` in this export?") that a script costs
---- more than. It reads a file, or standard input, reads the path as a
---- JSONPath query ([`Json.query`]: names, indices counted from 0, `*`
---- and `..`), and prints what is there -- and nothing else: no filter,
---- no transform. A singular query names one value and prints it as JSON;
---- `--flat` prints every leaf under it, and a query with `*` or `..` in
---- it every match ([`Json.select`]), each as a `path = value` line
---- ([`json_query.flat_line`]) whose path is JSONPath's shorthand form
---- (`$.users[1].name`, `$["a key"]`), so `--flat | grep` finds a leaf and
---- its path pastes into `cosmic json '<path>'`. JSONPath's filters, slices and
---- unions are refused, as [`Json.query`] refuses them: the verb is a
---- lookup and no query language, and `grep` over `--flat` does what they
---- would.
+--- `cosmic json` looks up a value in a JSON document, for quick questions ("is there a key `x` in this export?") that
+--- do not warrant a script. It reads a file or standard input, parses the path as a JSONPath query ([`Json.query`]:
+--- names, indices counted from 0, `*` and `..`), and prints what is there with no filter or transform.
 ---
---- Like the other bare verbs (internal/build/bare.tl) it prints no summary: its
---- standard output is data for a pipe or a `$(...)`, and what it found is
---- the value itself. Its exit status says how it went: 0 found, 1 the path is not
---- there, 2 a command line, 5 a file or a text it cannot read. Complaints
---- go to standard error, as every verb's do, a missing place named by
---- its JSON Pointer as [`Json.get`] names it. Its `spec`
---- (cmd/cosmic/verb_spec.tl) is `bare`.
+--- A singular query names one value and prints it as JSON. `--flat` prints every leaf under it, and a query with `*`
+--- or `..` prints every match ([`Json.select`]). Both print `path = value` lines ([`json_query.flat_line`]) using
+--- JSONPath shorthand (`$.users[1].name`, `$["a key"]`), so `--flat | grep` finds a leaf and its path pastes into
+--- `cosmic json '<path>'`. JSONPath filters, slices and unions are refused, as [`Json.query`] refuses them. This verb
+--- is a lookup, not a query language, and `grep` over `--flat` covers those cases.
 ---
---- A JSON `null` is a value here, not an absence: `--exists` is true of a
---- key whose value is `null`, and a path through one fails for what it
---- is (the document is read with `null_value = Json.null`).
+--- Like the other bare verbs (internal/build/bare.tl), it prints no summary. Standard output is data for a pipe or
+--- `$(...)`, and the output is the value itself. Exit status: 0 found, 1 the path is not there, 2 a refused command
+--- line, 5 a file or text it cannot read. Errors go to standard error, with a missing place named by its JSON Pointer
+--- as [`Json.get`] names it. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+---
+--- A JSON `null` is a value here, not an absence (the document is read with `null_value = Json.null`). `--exists` is
+--- true for a key whose value is `null`, and a path through one fails for what it is.
 
 local Verb = require("cmd.cosmic.help.json")
 local Flags = require("cosmic.flags")
@@ -32,7 +23,7 @@ local Json = require("cosmic.json")
 local json_query = require("cmd.cosmic.json_query")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 --- A person at the terminal wrote the query, so it may walk what it asks for; an interrupt ends it.
 local WHOLE <const>: Json.SelectOptions = { max_walked = math.maxinteger }
@@ -56,9 +47,8 @@ local record verb
     mut singular: boolean
     --- The file to read; nil for standard input.
     mut file?: string
-    --- Whether the file is a lone word that reads like a path of
-    --- another language than JSONPath (`.users`, `[0]`), for a hint
-    --- when there is no such file.
+    --- Whether the file is a lone word that looks like a non-JSONPath path (`.users`, `[0]`), used to show a hint
+    --- when no such file exists.
     mut pathlike: boolean
     --- "value", "exists", "keys", "type" or "flat".
     mut mode: string
@@ -69,26 +59,23 @@ local record verb
   end
 end
 
---- What is said where a word that begins with `$` may have been meant as a file, not a path: a lone one that is no
---- valid path, or one that left standard input to read, which failed.
+--- Hint shown when a word starting with `$` may have been meant as a file instead of a path: either a lone word that
+--- is not a valid path, or a path that left standard input to be read and that read failed.
 local DOLLAR_FILE <const> = "a file whose name begins with $ is written ./name, or follows --"
 
---- Whether a lone word is the path and not the file: a JSONPath query
---- begins with `$`, and nothing else does.
---- Plain comment, not a TODO: a lone word has to be one or the other,
---- and a path is far likelier than a file named for one. The other
---- reading is always spelled: `./name`, or `--` before the words.
+--- Returns whether a lone word is a path rather than a file. A JSONPath query begins with `$`, and nothing else does.
+--- Not a TODO: a lone word must be one or the other, and a path is far more likely than a file named like one. To
+--- name a file instead, write `./name` or put `--` before the words.
 local function is_path(word: string): boolean
   return word:sub(1, 1) == "$"
 end
 
---- `why` from cosmic.json without its `json: `, which the complaint's
---- own prefix already says.
+--- Returns `why` from cosmic.json without its leading `json: `, which the error prefix already includes.
 local function plain(why: string): string
   return (why:gsub("^json: ", ""))
 end
 
---- What the line `read` asks for, or nil and why it is refused.
+--- Returns the request parsed from `read`, or nil and a reason if it is refused.
 local function arguments(read: verb_spec.Read): verb.Request?, string
   local parsed, argv = read.line, read.argv
   local modes: mut {string} = {}
@@ -110,10 +97,8 @@ local function arguments(read: verb_spec.Read): verb.Request?, string
       modes[1] .. (if modes[1] == "--flat" then " prints in one form" else " does not print the value" end)
   end
   local words = parsed.words
-  -- No option of this verb takes a value, so the first `--` is the one
-  -- that ended the options, and every word before it is one that is
-  -- not an option. A lone word is the file, whatever it begins with,
-  -- when it comes after the `--`.
+  -- No option of this verb takes a value, so the first `--` ends the options, and any word before it that is not an
+  -- option is positional. A lone word after `--` is the file, whatever it begins with.
   local before = 0
   local slot = 2
   local seen = argv[slot]
@@ -162,14 +147,14 @@ local function arguments(read: verb_spec.Read): verb.Request?, string
   return request, ""
 end
 
---- What kind of value `value` is, for a complaint: a scalar's type, or
---- `{...}` and `[n x ...]` for a container.
+--- Returns a short description of `value` for an error message: a scalar's type, or `{...}` and `[n x ...]` for a
+--- container.
 local function shown(value: any): string
   return json_query.describe(value, { max_depth = 0 })
 end
 
---- What `--keys` prints for `value`: an object's keys, sorted, one per
---- line, or an array's length; nil and why when it is neither.
+--- Returns what `--keys` prints for `value`: an object's sorted keys, one per line, or an array's length. Returns nil
+--- and a reason if `value` is neither.
 local function keys_of(value: any): string?, string
   if value is {any:any} then
     local layout = Json.layout(value)
@@ -193,9 +178,8 @@ local standard: verb.Io = {
   stdin = bare.stdin,
 }
 
---- `found` with each place once, where it first appears: a query such
---- as `$..*..a` reaches one value by more than one way, and RFC 9535
---- lists it once for each.
+--- Returns `found` with each location kept once, at its first appearance. A query such as `$..*..a` can reach the
+--- same value in more than one way, and RFC 9535 lists it each time.
 local function distinct(found: {Json.Match}): {Json.Match}
   local seen: mut {string:boolean} = {}
   local kept: mut {Json.Match} = {}
@@ -209,11 +193,9 @@ local function distinct(found: {Json.Match}): {Json.Match}
   return kept
 end
 
---- The matches of `found` that no other match holds: a match inside
---- another is flattened with it, and listing it again would print each
---- of its leaves once per match above it (`$..a` over nested `a`s,
---- `$..*`). A pointer's prefixes ending before a `/` are its ancestors',
---- since a name's own `/` is written `~1`.
+--- Returns the matches in `found` that are not inside another match. A nested match is already flattened with its
+--- enclosing match, so keeping it would print its leaves once per enclosing match (`$..a` over nested `a`s, `$..*`).
+--- A pointer's prefixes ending before a `/` are its ancestors, because a key's own `/` is escaped as `~1`.
 local function outermost(found: {Json.Match}): {Json.Match}
   local pointers: mut {string} = {}
   local matched: mut {string:boolean} = {}
@@ -236,8 +218,8 @@ local function outermost(found: {Json.Match}): {Json.Match}
   return kept
 end
 
---- The steps of a singular `query`, as [`Json.get`] takes them: names,
---- and indices counted from 1 (or from the end when negative).
+--- Returns the steps of a singular `query` in the form [`Json.get`] takes: names, and indices counted from 1 (or from
+--- the end when negative).
 local function steps_of(query: Json.Query): Json.Steps
   local steps: mut {string | integer} = {}
   for i, segment in ipairs(query.segments) do
@@ -253,9 +235,8 @@ local function steps_of(query: Json.Query): Json.Steps
   return steps
 end
 
---- One match as a line of output: with `as_text`, its value, a string
---- as its text; else its `path = value` line. nil and why when the value
---- does not encode.
+--- Formats `item` as one line of output. When `as_text` is true, returns its value (a string as plain text);
+--- otherwise returns its `path = value` line. Returns nil and a reason if the value cannot be encoded.
 local function match_line(item: Json.Match, as_text: boolean): string?, string
   local leaf = item.value
   if as_text and leaf is string then return leaf, "" end
@@ -271,15 +252,11 @@ end
 --- output it holds before it writes them.
 local lines_held <const> = 4096
 
---- `--lines`: the query run on each line of the JSON Lines `text`, and
---- what it finds printed in the lines' order, a value to a line: a
---- singular query's value as compact JSON (a string as its text with
---- `-r`), and each match of a query of many values as a query prints it
---- alone. A line with no match prints nothing. It decodes some lines at
---- a time ([`Json.line_reader`]), so `--exists` stops at the first line
---- that holds the path, and what was found before a line that is not
---- JSON prints before the complaint. The exit code: 0 when some line
---- holds a match, 1 when none does.
+--- Runs the `--lines` query on each line of the JSON Lines `text` and prints each match in line order, one value per
+--- line. A singular query prints its value as compact JSON, or a string as its text with `-r`. A query of many values
+--- prints each match as a standalone query does. A line with no match prints nothing. It decodes some lines at a time
+--- with [`Json.line_reader`], so `--exists` stops at the first line that holds the path. Matches found before a line
+--- that is not JSON print before the error. Returns exit code 0 if some line holds a match, or 1 if none does.
 local function each_line(request: verb.Request, text: string, to: verb.Io,
                          complain: function(line: string)): integer
   local steps: Json.Steps? = nil
@@ -305,14 +282,13 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
     held = {}
     return bare.delivered(complain, ok, why)
   end
-  -- What printed so far goes out before a complaint and its exit code.
+  -- Flushes buffered output before writing the error and returning `code`.
   local function stop(line: string, code: integer): integer
     if not flush() then return bare.undone end
     complain(line)
     return code
   end
-  -- One line of the text, `record`: false when the run must end, with
-  -- its exit code.
+  -- Processes one line (`record`); returns false and an exit code when the run must end.
   local function look(record: Json.Value): boolean, integer
     if steps ~= nil then
       local value, missing = Json.get(record, steps)
@@ -397,9 +373,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     return bare.refused
   end
   local matches: {Json.Match} = selected
-  -- What `--flat` and a query of many values print: one `path = value`
-  -- line per leaf or match; `-r` prints the matches as their text, one
-  -- to a line.
+  -- Prints the output for `--flat` or a multi-value query: one `path = value` line per leaf or match, or plain text
+  -- one per line when `as_text` (`-r`) is set.
   local function print_lines(found: {Json.Match}, as_text: boolean): integer
     local lines: mut {string} = {}
     for _, item in ipairs(found) do
@@ -475,12 +450,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return written(to.out(encoded .. "\n"))
 end
 
---- `cosmic json [options] [<path>] [<file>|-]`: prints the value at the
---- path, and returns the exit code: 0 found, 1 the path is not there
---- (or `--keys` was asked of a scalar), 2 a command line it refused, 5 a
---- file, a text or a write it could not use. `argv` is the command line,
---- `json` at slot 1. `io` is where the text is read and written; the
---- process's own when nil.
+--- Runs `cosmic json [options] [<path>] [<file>|-]`, printing the value at the path. Returns the exit code: 0 if
+--- found, 1 if the path is missing (or `--keys` was asked of a scalar), 2 for a refused command line, or 5 if a file,
+--- text or write fails. `argv` is the command line with `json` at slot 1. `io` provides input and output, defaulting
+--- to the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("json", Verb, argv, function(read: verb_spec.Read): integer

@@ -1,33 +1,25 @@
---- Runs cosmic's command line in this process, for a test that would
---- otherwise start the binary only to see what a verb prints and exits
---- with. This avoids a process start and keeps the verb's coverage in
---- the caller's test. Either form can stand on its declared inputs
---- ([`internal.build.test`]); a process is needed where the isolation below demands it.
+--- Runs cosmic's command line in this process for a test that would otherwise start the binary only to check what a
+--- verb prints and exits with. This avoids a process start and keeps the verb's coverage in the caller's test. Either
+--- form can stand on its declared inputs ([`internal.build.test`]). A process is needed when the isolation below
+--- demands it.
 ---
---- The run is the binary's own: [`cmd.cosmic.dispatch`]'s `main`, given the
---- command line, in the directory asked for, with descriptors 1 and 2
---- pointed at files for the length of it -- so what C writes, `print`
---- included, is captured too -- and only the binary's own database
---- searched ([`Store.alone`]), as a started binary searches it: not the
---- test's tree, which its worker attached. An uncaught error is written
---- as the binary writes one, `cosmic: <message>` and what
---- [`cosmic.errors`] says beneath it, and exits 1; a main that returns no
---- exit status from 0 to 255 exits 2, as the core refuses one.
+--- The run calls [`cmd.cosmic.dispatch`]'s `main` with the given command line in the requested directory. Descriptors
+--- 1 and 2 point to files for the length of the run, so output from C and `print` is captured too. Only the binary's
+--- own database is searched ([`Store.alone`]), matching a started binary rather than the test's tree attached by its
+--- worker. An uncaught error is written as the binary writes one, `cosmic: <message>` with [`cosmic.errors`] output
+--- beneath it, and exits 1. If `main` does not return an exit status from 0 to 255, the run exits 2, as the core
+--- refuses it.
 ---
---- Where it cannot be the same, the caller gets an error rather than a
---- run that differs: a file run and `--standalone` load a file's modules
---- into the process and are refused before anything runs, and a call
---- that would end this process ([`sys.exit`]), replace it ([`sys.execve`], as
---- a stale tool rebuilding itself does) or attach a database raises
---- through to the caller once everything is put back, however the verb
---- handled it. A test that needs one of those starts the binary.
+--- When an in-process run cannot match a started binary, the caller gets an error instead of a differing run. A file
+--- run and `--standalone` load a file's modules into this process, so they are refused before anything runs. A call
+--- that would end this process ([`sys.exit`]), replace it ([`sys.execve`], as a stale tool rebuilding itself does),
+--- or attach a database raises to the caller once everything is restored, however the verb handles it. A test that
+--- needs any of those starts the binary.
 ---
---- What stays shared: a module the verb requires stays loaded after it,
---- and a global `-e` sets stays set, as in any process that runs two
---- chunks. The environment given is what a verb reads through
---- [`cosmic.env`]; C that reads its own (the core's startup, coverage)
---- sees this process's. Nothing times the run out but the test's own
---- limit.
+--- Some state stays shared: a module the verb requires stays loaded afterward, and a global set by `-e` stays set, as
+--- in any process that runs two chunks. The given environment is what a verb reads through [`cosmic.env`]. C code
+--- that reads the process environment directly (the core's startup, coverage) sees this process's environment.
+--- Nothing times the run out except the test's own limit.
 
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
@@ -84,18 +76,15 @@ local function drained(fd: integer): string
   return table.concat(out)
 end
 
---- What [`invoke.run`] learns of the command line as it runs: the first
---- call it was refused, and the status it exited with.
+--- What [`invoke.run`] records as the command line runs: the first refused call and the exit status.
 local record Run
   mut refused: string?
   mut code: integer
 end
 
---- Runs `args` -- the words after `cosmic` -- as the binary would, here.
---- Raises for a command line only a process of its own can run, and when
---- a descriptor or the working directory cannot be set up or put back.
---- `args` is the command line without the program's own name. Returns
---- what it exited with and wrote.
+--- Runs `args` (the words after `cosmic`, without the program name) in this process, as the binary would. Returns
+--- what the command exited with and wrote. Raises for a command line that only a separate process can run, or when a
+--- descriptor or the working directory cannot be set up or put back.
 function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
   if runs_a_file(args[1]) then
     error("invoke: `" .. tostring(args[1]) .. "` runs a file, which loads its " ..
@@ -135,7 +124,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
   local saved_in: integer? = nil
   local given_in = opts.stdin
   if given_in ~= nil then
-    -- Saved first, so the file opened next never takes descriptor 0 should it be closed.
+    -- Saved first so the file opened next never takes descriptor 0 if descriptor 0 is closed.
     local saved_in_fd, saved_in_trouble = sys.dup(0)
     saved_in = hold(saved_in_fd, saved_in_trouble, "standard input")
     local wrote, write_trouble = Fs.write(dir .. "/stdin", given_in)
@@ -195,8 +184,8 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
         return e
       end)
       if not called then
-        -- An error object of any other kind is a value whose `__tostring`, where it has one (a [`cosmic.failure`]), gives
-        -- its text, as core/main.c's `failed` reads it; one with none prints as its address, which says nothing.
+        -- For any other error value, `__tostring` (such as on a [`cosmic.failure`]) gives its text, as core/main.c's
+        -- `failed` reads it. A value without `__tostring` formats as its address, which says nothing.
         local text = tostring(answer)
         local message = if answer is string or answer is number then text
           elseif text:find("^%a+: 0x%x+$") == nil then text else "failed" end
@@ -235,8 +224,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
   end
   local back, back_trouble = sys.chdir(here)
   local result: invoke.Result = { code = run.code, stdout = drained(out), stderr = drained(err) }
-  -- A descriptor that could not be put back is left open: closed, what it
-  -- stood for would be gone for good.
+  -- A descriptor that could not be put back is left open. Closing it would lose what it stood for.
   local keep: mut {integer:boolean} = {}
   if not out_back then keep[saved_out] = true end
   if not err_back then keep[saved_err] = true end

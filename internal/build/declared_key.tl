@@ -119,7 +119,8 @@
 --- bytecode depends on moves the importer's. A test module's own
 --- `local type` requires are followed, which is how a test that
 --- type-checks a snippet brings the sources the checker reads into its
---- closure.
+--- closure. All are followed in the closure of a test that checks Teal
+--- ([`cosmic.load`], [`cosmic.teal`]), whose checker reads their types.
 ---
 --- The harness -- what a worker loads, the sandbox's maker, and the
 --- code that computes a key -- is held by a digest of its bytecode
