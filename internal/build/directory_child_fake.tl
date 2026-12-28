@@ -23,12 +23,16 @@ local function main(words: {string}): integer
     if ok == nil then print(tostring(why)) end
   elseif verb == "cancelled" then
     Poll.run(function()
+      local wrote = false
       local task = Poll.spawn(function()
         local file <close> = assert(Fs.open_write(path))
         assert(file:write(data))
+        wrote = true
         local _, _ = Clock.sleep(Clock.seconds(30))
       end)
-      assert(Clock.sleep(Clock.ms(5)))
+      while not wrote do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
       task:cancel()
     end)
   elseif verb == "both" then
