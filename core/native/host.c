@@ -1257,7 +1257,7 @@ void cosmic_host_grant (cosmic_host *host, size_t index, const char *target) {
 
 void cosmic_host_free (cosmic_host *host) {
   host_forget_late(host);
-  if (host->image != NULL) munmap(host->image, host->image_size);
+  host_forget_image(host);
   free(host->fits.data);
   while (host->policies != NULL) {
     struct policy *next = host->policies->next;

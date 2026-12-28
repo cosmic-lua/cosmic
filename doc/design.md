@@ -421,7 +421,8 @@ does over a reload ([`core/native/image.c`]). It checks that the core,
 the program's words and the policies are the same, and that each file
 that a program has open is as it was. A file with no name any more is in
 the image. The image holds the programs' memory, with any key that is
-there, and is not encrypted: the app keeps it where nobody else reads.
+there, so it is sealed with XChaCha20-Poly1305 by a key that the app
+keeps ([`core/native/seal.c`]).
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
@@ -2552,6 +2553,7 @@ with the status `proposed`.
 [`core/native/host.h`]: ../core/native/host.h
 [`core/native/host_check.tl`]: ../core/native/host_check.tl
 [`core/native/image.c`]: ../core/native/image.c
+[`core/native/seal.c`]: ../core/native/seal.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c

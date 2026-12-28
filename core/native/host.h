@@ -75,22 +75,24 @@ extern "C" {
    * Once for each host. */
   struct cosmic_host_end cosmic_host_run(cosmic_host *host);
 
-  /* Writes the machine to `file` while `cosmic_host_run` runs it, and ends
-   * it by signal 9: each program with its memory and what it has open. A
+  /* Writes the machine to `file`, sealed by `key`, while `cosmic_host_run`
+   * runs it, and ends it by signal 9: each program with its memory and what it has open. A
    * program that comes to no wait within 500 ms after the others is ended
    * first: one that computes, or that waits under a call of C. The file holds
-   * all that is in the programs' memory, keys too, and is not encrypted.
+   * all that is in the programs' memory, keys too, so the app keeps `key` where
+   * nobody else reads it, as in the keychain, and not beside the file.
    * Returns false if nothing runs, or, with the machine ended, if the first
    * program came to no wait or the file could not be written. */
-  bool cosmic_host_save(cosmic_host *host, const char *file);
+  bool cosmic_host_save(cosmic_host *host, const char *file, const unsigned char key[32]);
 
-  /* Takes back what `cosmic_host_save` wrote to `file`, for a host made
-   * with the same words, paths of mounts and policies, and before
+  /* Takes back what `cosmic_host_save` wrote to `file` by `key`, for a host
+   * made with the same words, paths of mounts and policies, and before
    * `cosmic_host_run`, which then goes on with it. The file is removed. A
    * connection that led out of the host is reset. Returns false, with `*why`
-   * set to a text that stays, if the file is of another cosmic, or if a file
+   * set to a text that stays, if the file is of another cosmic or of another key,
+   * is not as it was written, or if a file
    * that a program had open has changed: the host then starts anew. */
-  bool cosmic_host_resume(cosmic_host *host, const char *file, const char **why);
+  bool cosmic_host_resume(cosmic_host *host, const char *file, const unsigned char key[32], const char **why);
 
   /* Sends the first program a signal by its number on Linux, as kill(2) does:
    * a guard of the program takes 1, 2 and 15, and any other ends it. */

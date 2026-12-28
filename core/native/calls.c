@@ -87,15 +87,19 @@ CALL(clock_time_get) (program *p, uint32_t clock, uint64_t precision, uint32_t a
   return clock > 1 ? W_INVAL : set64(p, at, (uint64_t)(host_now((int)clock) + (clock == 0 ? 0 : p->host->ahead))) ? 0 : W_FAULT;
 }
 
-CALL(random_get) (program *p, uint32_t at, uint32_t size) {
-  uint8_t *to = guest(p, at, size);
-  if (to == NULL) return W_FAULT;
+void host_random (uint8_t *to, size_t size) {
 #if defined(__APPLE__)
   arc4random_buf(to, size);
 #else
   for (size_t done = 0; done < size; done += 256)
-    if (getentropy(to + done, size - done < 256 ? size - done : 256) != 0) return host_errno(errno);
+    if (getentropy(to + done, size - done < 256 ? size - done : 256) != 0) abort();
 #endif
+}
+
+CALL(random_get) (program *p, uint32_t at, uint32_t size) {
+  uint8_t *to = guest(p, at, size);
+  if (to == NULL) return W_FAULT;
+  host_random(to, size);
   return 0;
 }
 

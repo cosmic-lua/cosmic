@@ -3,7 +3,11 @@
  * host.mjs does for a page. A program that waits has nothing on the stack, so
  * its memory in wasm and one global of the core are all of it. The host adds
  * what it holds for the programs. An image is of one build of the core on one
- * device, so numbers are as this machine has them. */
+ * device, so numbers are as this machine has them.
+ *
+ * The file begins with MAGIC, a salt and the size of what the host holds. That
+ * follows, sealed by the app's key (seal.c) as the piece 0, and then each page
+ * of the programs' memory, as a piece of its own. */
 
 #include "inside.h"
 
@@ -21,8 +25,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAGIC "cosmic host image 1"
+#define MAGIC "cosmic host image 2"
 #define PAGE WASM_DEFAULT_PAGE_SIZE
+#define SEALED_PAGE (PAGE + SEAL_TAG)
+/* What comes before the first piece. */
+#define FRONT (sizeof MAGIC + SEAL_SALT + sizeof(uint64_t))
 /* How long a program may compute after the last other one came to a wait. */
 #define SAVE_MS 500
 /* How long a memory can be: 4 GB. */
@@ -331,7 +338,7 @@ static bool writes_all (int fd, const void *data, size_t size) {
 }
 
 /* Writes the machine, whose programs stand still. The caller has the lock. */
-static bool writes_image (cosmic_host *host, const char *file) {
+static bool writes_image (cosmic_host *host, const char *file, const uint8_t key[SEAL_KEY]) {
   struct saved all = { .host = host };
   struct bytes *out = &all.out, head = {0};
   int64_t pages = 0, count = 0;
@@ -370,20 +377,30 @@ static bool writes_image (cosmic_host *host, const char *file) {
     host_puts_number(out, one->runs != NULL);
     if (one->runs != NULL) puts_program(host, out, one->runs, &pages);
   }
-  host_puts_text(&head, MAGIC);
   puts_bytes(&head, cosmic_core_build_id, cosmic_core_build_id_length);
   puts_bytes(&head, host->fits.data, host->fits.length);
   host_puts_number(&head, pages);
-  host_puts_number(&head, (int64_t)out->length);
+  host_puts(&head, out->data, out->length);
 
+  uint8_t front[FRONT] = MAGIC, *salt = front + sizeof MAGIC, own[SEAL_KEY];
+  uint64_t size = head.length, number = 0;
+  host_random(salt, SEAL_SALT);
+  memcpy(salt + SEAL_SALT, &size, sizeof size);
+  uint8_t *piece = host_checked(malloc((head.length > PAGE ? head.length : PAGE) + SEAL_TAG));
   char beside[PATH_MOST];
   bool done = !all.lost && snprintf(beside, sizeof beside, "%s.new", file) < (int)sizeof beside;
   int fd = done ? open(beside, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600) : -1;
-  done = fd >= 0 && writes_all(fd, head.data, head.length) && writes_all(fd, out->data, out->length);
+  host_seal_key(own, key, salt);
+  host_seal(own, number, piece, head.data, head.length);
+  done = fd >= 0 && writes_all(fd, front, sizeof front) && writes_all(fd, piece, head.length + SEAL_TAG);
   for (const struct process *one = host->processes; one != NULL; one = one->next) {
     if (one->runs == NULL) continue;
     const uint8_t *data = one->runs->core.w2c_memory.data;
-    for (size_t at = 0; done && at < one->runs->length; at += PAGE) if (!empty(data + at)) done = writes_all(fd, data + at, PAGE);
+    for (size_t at = 0; done && at < one->runs->length; at += PAGE) {
+      if (empty(data + at)) continue;
+      host_seal(own, ++number, piece, data + at, PAGE);
+      done = writes_all(fd, piece, SEALED_PAGE);
+    }
   }
   done = done && fsync(fd) == 0;
   if (fd >= 0) close(fd);
@@ -392,6 +409,7 @@ static bool writes_image (cosmic_host *host, const char *file) {
   free(all.opens);
   free(out->data);
   free(head.data);
+  free(piece);
   return done;
 }
 
@@ -402,7 +420,7 @@ static int moves (const cosmic_host *host) {
   return count;
 }
 
-bool cosmic_host_save (cosmic_host *host, const char *file) {
+bool cosmic_host_save (cosmic_host *host, const char *file, const unsigned char key[32]) {
   pthread_mutex_lock(&host->lock);
   if (host->running == 0 || atomic_load(&host->saving)) {
     pthread_mutex_unlock(&host->lock);
@@ -423,7 +441,7 @@ bool cosmic_host_save (cosmic_host *host, const char *file) {
   }
   const struct process *first = host->processes;
   while (first != NULL && first->pid != 1) first = first->next;
-  bool done = first != NULL && first->runs != NULL && writes_image(host, file);
+  bool done = first != NULL && first->runs != NULL && writes_image(host, file, key);
   for (struct process *one = host->processes; one != NULL; one = one->next) if (one->runs != NULL) host_stop(one->runs, KILLED);
   pthread_mutex_unlock(&host->lock);
   return done;
@@ -844,30 +862,71 @@ void host_writes_late (cosmic_host *host) {
   pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
+void host_forget_image (cosmic_host *host) {
+  if (host->sealed != NULL) munmap(host->sealed, host->sealed_size);
+  free(host->image);
+  host->sealed = NULL;
+  host->image = NULL;
+}
+
 /* Gives the memory that `p` had to its new instance of the core. */
 void host_goes_on (program *p) {
   const cosmic_host *host = p->host;
   struct bytes in = { .data = host->image, .length = host->image_size, .at = (size_t)(p->image - host->image) };
   uint32_t global = (uint32_t)host_takes_number(&in);
   size_t length = (size_t)host_takes_number(&in);
-  const char *pages = host->image + host->image_pages + (size_t)host_takes_number(&in) * PAGE;
+  uint64_t before = (uint64_t)host_takes_number(&in);
   size_t count = (size_t)host_takes_number(&in), first = p->length;
   wasm_rt_memory_t *memory = &p->core.w2c_memory;
   p->image = NULL;
   if (length > first && wasm_rt_grow_memory(memory, (length - first) / PAGE) == UINT64_MAX) wasm_rt_trap(WASM_RT_TRAP_OOB);
   memset(memory->data, 0, first);
-  for (size_t i = 0; i < count; i++) memcpy(memory->data + (size_t)host_takes_number(&in), pages + i * PAGE, PAGE);
+  for (size_t i = 0; i < count; i++) {
+    uint64_t page = before + i;
+    host_unseal(host->image_key, page + 1, memory->data + (size_t)host_takes_number(&in), host->sealed + host->sealed_pages + page * SEALED_PAGE, PAGE);
+  }
   p->core.w2c_g0 = global;
+}
+
+/* Opens the first piece of the image in `host->sealed`, and finds each page
+ * whole. Returns false, with `all->why` set, if the image is not as this key
+ * sealed it. */
+static bool opens_image (struct resumed *all, const uint8_t key[SEAL_KEY]) {
+  cosmic_host *host = all->host;
+  const uint8_t *front = host->sealed;
+  uint64_t size;
+  if (host->sealed_size < FRONT + SEAL_TAG || memcmp(front, MAGIC, sizeof MAGIC) != 0) {
+    refuses(all, "the image is of another cosmic, or not whole");
+    return false;
+  }
+  memcpy(&size, front + FRONT - sizeof size, sizeof size);
+  size_t left = host->sealed_size - FRONT - SEAL_TAG;
+  bool whole = size <= left && (left - size) % SEALED_PAGE == 0;
+  host_seal_key(host->image_key, key, front + sizeof MAGIC);
+  whole = whole && host_sealed(host->image_key, 0, front + FRONT, size);
+  if (whole) {
+    all->pages = (left - size) / SEALED_PAGE;
+    host->sealed_pages = FRONT + size + SEAL_TAG;
+  }
+  for (size_t i = 0; whole && i < all->pages; i++) whole = host_sealed(host->image_key, i + 1, front + host->sealed_pages + i * SEALED_PAGE, PAGE);
+  if (!whole) {
+    refuses(all, "the image is of another key, or not whole");
+    return false;
+  }
+  host->image_size = size;
+  host->image = host_checked(malloc(size + 1));
+  host_unseal(host->image_key, 0, host->image, front + FRONT, size);
+  all->in = (struct bytes){ .data = host->image, .length = size };
+  return true;
 }
 
 /* Reads the image in `all->in`, and says in `all->why` what is wrong. */
 static void takes_image (struct resumed *all) {
   cosmic_host *host = all->host;
   struct bytes *in = &all->in;
-  const char *magic = host_takes_text(in);
   size_t size;
   const char *id = takes_bytes(in, &size);
-  if (magic == NULL || strcmp(magic, MAGIC) != 0 || id == NULL || size != cosmic_core_build_id_length || memcmp(id, cosmic_core_build_id, size) != 0) {
+  if (id == NULL || size != cosmic_core_build_id_length || memcmp(id, cosmic_core_build_id, size) != 0) {
     refuses(all, "the image is of another cosmic");
     return;
   }
@@ -876,13 +935,10 @@ static void takes_image (struct resumed *all) {
     refuses(all, "the image is of a host with other words, mounts or policies");
     return;
   }
-  int64_t pages = host_takes_number(in), length = host_takes_number(in);
-  if (in->cut || pages < 0 || length < 0 || pages > (int64_t)(in->length / PAGE) || in->at + (size_t)length + (size_t)pages * PAGE != in->length) {
+  if (host_takes_number(in) != (int64_t)all->pages) {
     refuses(all, "the image is not whole");
     return;
   }
-  host->image_pages = in->length = in->at + (size_t)length;
-  all->pages = (size_t)pages;
   host->next = (int)host_takes_number(in);
   atomic_store(&host->next_pair, (int)host_takes_number(in));
   host->ahead = host_takes_number(in) - host_now(1);
@@ -902,7 +958,7 @@ static void takes_image (struct resumed *all) {
   if (in->cut) refuses(all, "the image is not whole");
 }
 
-bool cosmic_host_resume (cosmic_host *host, const char *file, const char **why) {
+bool cosmic_host_resume (cosmic_host *host, const char *file, const unsigned char key[32], const char **why) {
   struct resumed all = { .host = host };
   struct stat st;
   int fd = open(file, O_RDONLY | O_CLOEXEC);
@@ -920,10 +976,9 @@ bool cosmic_host_resume (cosmic_host *host, const char *file, const char **why) 
     *why = "the image is not whole";
     return false;
   }
-  host->image = image;
-  host->image_size = (size_t)st.st_size;
-  all.in = (struct bytes){ .data = image, .length = (size_t)st.st_size };
-  takes_image(&all);
+  host->sealed = image;
+  host->sealed_size = (size_t)st.st_size;
+  if (opens_image(&all, key)) takes_image(&all);
 
   for (size_t i = 0; i < all.pairs; i++) for (int side = 0; side < 2; side++) if (all.ends[i].fds[side] >= 0) close(all.ends[i].fds[side]);
   free(all.ends);
@@ -940,8 +995,7 @@ bool cosmic_host_resume (cosmic_host *host, const char *file, const char **why) 
     }
     host->next = 2;
     host->ahead = 0;
-    munmap(host->image, host->image_size);
-    host->image = NULL;
+    host_forget_image(host);
   }
   for (size_t i = 0; i < all.count; i++) {
     if (atomic_fetch_sub(&all.opens[i]->holders, 1) == 1) host_free_open(host, all.opens[i]);
