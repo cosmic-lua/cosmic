@@ -2,7 +2,7 @@
 --- around it. Nothing is staged or built, no build directory is written, and no staleness check runs, so the working
 --- directory's state does not affect it.
 ---
---- The file may require `cosmic.*` modules only. It is checked and compiled in memory, and a clean compile is cached
+--- A folder that holds a `main.tl` stands for that file. The file may require `cosmic.*` modules only. It is checked and compiled in memory, and a clean compile is cached
 --- under $XDG_CACHE_HOME/cosmic/standalone. It is then called the same way `run` calls a file, with its arguments in
 --- `...`, `arg` and the returned function's `argv`. A returned record's `main` field stands for a returned function.
 --- A run allows unused names.
@@ -18,7 +18,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run one file with no tree around it",
-  usage = "<file.tl> [args]",
+  usage = "<file.tl|folder> [args]",
   examples = {
     { line = "script.tl", about = "run a file alone, against the standard library" },
   },

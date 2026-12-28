@@ -310,12 +310,12 @@ and each secret's value on the first run. It prints the address:
 ```text
 export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
-cosmic cmd/deploy/main.tl
+cosmic cmd/deploy
 ```
 
 After a change, running the same command updates only what changed and
 keeps the secrets and the program's files.
-`cosmic cmd/deploy/main.tl --plan` only prints what it would do.
+`cosmic cmd/deploy --plan` only prints what it would do.
 `cosmic build cmd/deploy` makes one executable that carries the built
 Workers. You can then deploy the exact build that you tested, and the
 machine you deploy from needs no cosmic. A program that runs on

@@ -694,7 +694,7 @@ in development mode:
 
 - It shows a fault's stack.
 - It serves `static/` from disk with `Cache-Control: no-store`. A
-  program run as `cosmic cmd/<name>/main.tl` overlays its own
+  program run as `cosmic cmd/<name>` overlays its own
   `cmd/<name>/static/` on top of `static/`, as its built executable
   does. `app.tl` is no program's main and has no `cmd/<name>/static/`.
 - It adds a script to every page. The script reloads the browser when

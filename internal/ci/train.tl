@@ -877,7 +877,7 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
     assert(path ~= "" or standing(c, pull.number, head).state ~= "off", "#" .. tostring(pull.number) .. " was put off: see the comment on it")
   elseif path ~= "" then
     put_off(c, pull, "The train cannot push a change to a workflow file. This one lands by hand, " ..
-        "with `bin/cosmic cmd/ci/main.tl train-by-hand`, as doc/landing.md says:" .. quoted(path))
+        "with `bin/cosmic cmd/ci train-by-hand`, as doc/landing.md says:" .. quoted(path))
     return "off"
   end
   local kept = epoch_kept(c, head, tree)
@@ -1852,7 +1852,7 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
   assert(pushed(c, "HEAD:refs/heads/" .. name, ""), "the push of the train was refused: " .. name)
   return name .. " is pushed" .. (if stands_on == "" then "" else ", on " .. stands_on end) .. ". Its tests run at\n  " ..
     "https://github.com/" .. c.repository .. "/actions/workflows/ci.yml?query=branch%3A" .. name:gsub("/", "%%2F") ..
-    "\nOnce they pass, land it:\n  bin/cosmic cmd/ci/main.tl train-by-hand " .. name
+    "\nOnce they pass, land it:\n  bin/cosmic cmd/ci train-by-hand " .. name
 end
 
 --- Moves main to the train `name`, or raises why it may not.

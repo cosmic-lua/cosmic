@@ -27,5 +27,10 @@ local function test_closure_refuses_a_script_that_does_not_compile_or_is_not_the
   -- A module outside the store is refused before the child starts.
   local mine = cosmic(tmp, { "sandbox", "--closure", "--", program, "mine.tl" })
   assert(mine.code == 125 and mine.out == "" and mine.err:find("mine_module", 1, true) ~= nil, tostring(mine.code) .. mine.err)
+  -- A folder stands for its main.tl.
+  assert(Fs.mkdirs(tmp .. "/tool"))
+  assert(Fs.write(tmp .. "/tool/main.tl", 'local Mine = require("folder_module")\nprint(Mine)\n'))
+  local folder = cosmic(tmp, { "sandbox", "--closure", "--", program, "tool" })
+  assert(folder.code == 125 and folder.err:find("folder_module", 1, true) ~= nil, tostring(folder.code) .. folder.err)
   assert(#left_over() == 0, "a refused script leaves nothing")
 end

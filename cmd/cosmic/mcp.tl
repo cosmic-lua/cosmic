@@ -151,7 +151,8 @@ local function session_of(to: verb.Io, request: Request): (McpClient.Session) | 
   local env: mut {string: string} = Env.all()
   local fds: mut {integer: integer | string} = {}
   local first = assert(program[1])
-  if first:match("%.tl$") then
+  if first:match("%.tl$") ~= nil or (first:find("/", 1, true) ~= nil and
+      require("internal.build.program_folder").main_of(first) ~= nil) then
     local relaunch, _ = Proc.relaunch()
     if relaunch ~= nil then
       for _, word in ipairs(relaunch.argv) do

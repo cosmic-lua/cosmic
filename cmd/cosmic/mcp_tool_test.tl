@@ -39,6 +39,10 @@ local function test_it_asks_a_server_it_starts(tmp: string)
   assert(listed.code == 0 and listed.out:find('"name":"twice"', 1, true) ~= nil, listed.out .. listed.err)
   local failed = tool_fixture.cosmic(tmp, { "mcp", "call", "twice", '{"n":"x"}', "--", "server.tl" })
   assert(failed.code == 1 and failed.out:find('"isError":true', 1, true) ~= nil, "a tool that fails exits 1")
+  assert(Fs.mkdirs(tmp .. "/cmd/twice"))
+  assert(Fs.write(tmp .. "/cmd/twice/main.tl", SERVER))
+  local folder = tool_fixture.cosmic(tmp, { "mcp", "call", "twice", '{"n":4}', "--", "cmd/twice" })
+  assert(folder.code == 0 and folder.out:find('"text":"8"', 1, true) ~= nil, folder.out .. folder.err)
 end
 
 --- A server named with no slash is the PATH's, not the working directory's.

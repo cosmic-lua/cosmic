@@ -23,7 +23,7 @@ local record Entrypoint
   --- tree's build directory for each binary in the tree, and builds the tree the same way `cosmic test` does. The
   --- binary requires the file and calls what it returns (see argv).
   cmd: string
-  --- cmd/<name>/main.tl is a binary's source file. `cosmic build` writes bin/<name> in the build directory from it
+  --- cmd/<name>/main.tl is a binary's source file. `cosmic cmd/<name>` runs it from source. `cosmic build` writes bin/<name> in the build directory from it
   --- (see cmd). If the file returns a function, that function is the entry point called with the command-line
   --- arguments (see argv).
   main: string

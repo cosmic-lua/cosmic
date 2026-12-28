@@ -4,9 +4,9 @@
 --- itself so neither loads anything from this module. Here, `cosmic test --worker` is `test` refusing an option it
 --- does not know.
 ---
---- A bare path runs a file. cosmic builds the tree that file sits in into that tree's own database, and then requires
---- the module. The database is the only module source at run time, so running a file and building a project are one
---- path.
+--- A bare path runs a file, and a folder that holds a main.tl runs that file. cosmic builds the tree that file sits
+--- in into that tree's own database, and then requires the module. The database is the only module source at run time,
+--- so running a file and building a project are one path.
 
 local exit_status = require("internal.build.exit_status")
 local help_source = require("internal.build.help_source")
@@ -32,7 +32,7 @@ local record Root
 end
 
 --- Returns the tree a file run builds. When the file sits under the working directory, it chooses the working
---- directory. That way, `cosmic cmd/notes/main.tl` from a project's root builds the project as `test` and `build` do,
+--- directory. That way, `cosmic cmd/notes` from a project's root builds the project as `test` and `build` do,
 --- and the file reaches the rest of the project. Otherwise it chooses the file's own directory, so a file anywhere
 --- else runs on its own. `/` holds every file and is no project's root, so a run from `/` (cron, a service) also uses
 --- the file's own directory.
@@ -62,18 +62,27 @@ local function refused_root(file: string, tree_root: Root): string?
     "move the file into a directory of its own"
 end
 
---- Returns a hint suffix for a refusal of `word` when `word` (given where a file to run goes) likely names a program.
---- It checks for `main.tl` in the directory `word` or in `cmd/<word>/` here, and returns "" if neither exists.
+--- Returns a hint suffix for a refusal of `word` (given where a file to run goes) if `cmd/<word>` here is a program's
+--- folder, or "" otherwise.
 local function program_meant(word: string): string
-  local Fs = require("cosmic.fs")
-  local named = word:gsub("/+$", "")
-  for _, main in ipairs({ named .. "/main.tl", "cmd/" .. named .. "/main.tl" }) do
-    local there, _ = Fs.status(main)
-    if named ~= "" and there ~= nil and there.exists and not there.is_dir then
-      return "; did you mean " .. main .. "?"
-    end
+  local folder = "cmd/" .. word:gsub("/+$", "")
+  return if word ~= "" and require("internal.build.program_folder").main_of(folder) ~= nil then
+    "; did you mean " .. folder .. "?" else "" end
+end
+
+--- Returns the refusal of `word`, which is neither a Teal source nor a folder that holds a main.tl. The refusal says
+--- what `word` is and what to run instead.
+local function not_runnable(word: string): string
+  local there, trouble = require("cosmic.fs").status(word)
+  if there == nil then return tostring(trouble) end
+  if not there.is_dir then
+    return word .. " is not a Teal source: cosmic runs a file that ends in .tl, or a folder that holds a main.tl"
   end
-  return ""
+  local meant = program_meant(word)
+  local within = require("internal.build.program_folder").within(word)
+  return word .. " is a folder with no main.tl, so it is no program" .. (if meant ~= "" then meant
+    elseif #within > 0 then "; the programs in it: " .. table.concat(within, ", ")
+    else ": name a .tl file in it, or write its main.tl" end)
 end
 
 --- Returns the module name for `file` from its path relative to `root`. A directory's `init.tl` is the directory's
@@ -99,7 +108,7 @@ local function module_of(root: string, file: string): string?, string
       (relative:gsub("%.lua$", ".tl")) .. " and run `cosmic fix` on it to see what the checker asks of it"
   end
   if not String.ends_with(relative, ".tl") then
-    return nil, file .. " is not a Teal source: cosmic runs files that end in .tl" .. program_meant(file)
+    return nil, not_runnable(file)
   end
   local name = relative:gsub("/init%.tl$", ""):gsub("%.tl$", "")
   return (name:gsub("/", ".")), ""
@@ -569,6 +578,16 @@ function Dispatch.main(argv: {string}): integer
     -- it.
     local standalone = require("internal.build.standalone")
     return standalone.run(argv)
+  end
+  -- A folder that holds a main.tl stands for that file from here on, in every way to run a file. A verb of the same
+  -- name comes first: `cosmic build` is the verb, and `cosmic ./build` is the program in build/.
+  local main_file = if word ~= nil then require("internal.build.program_folder").main_of(word) else nil end
+  if word ~= nil and main_file ~= nil and spec_of(word) == nil then
+    local named: mut {string} = { main_file }
+    for slot = 2, #argv do
+      named[#named + 1] = assert(argv[slot])
+    end
+    word, argv = main_file, named
   end
   -- COSMIC_STANDALONE=1 runs a file (a first word ending in .tl, which no verb does) like `--standalone`, without
   -- writing a build directory. cosmic.child sets this for policy-controlled runs, where the user may have no writable

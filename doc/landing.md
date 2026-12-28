@@ -67,8 +67,8 @@ App that pushes trains cannot push workflow changes. Land it by hand
 from a clone as someone who can push to main, with `GH_TOKEN` set
 (`export GH_TOKEN=$(gh auth token)`):
 
-    bin/cosmic cmd/ci/main.tl train-by-hand 123 124
-    bin/cosmic cmd/ci/main.tl train-by-hand train/hand-123-124-1797912345
+    bin/cosmic cmd/ci train-by-hand 123 124
+    bin/cosmic cmd/ci train-by-hand train/hand-123-124-1797912345
 
 The first command builds a train from the ready, green pull requests you
 list. If a train is already running, has no failed tests, and holds no
