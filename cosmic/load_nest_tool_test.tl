@@ -4,6 +4,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } } }
 
@@ -49,12 +50,14 @@ local function test_it_checks()
   assert(#found == 1 and found[1]!.line == 3, tostring(#found))
 end
 ]==]))
-  -- In the sandbox also where this test runs without one.
+  -- In the sandbox also where this test runs without one. macOS has none for a worker: there it loads without.
+  local sandboxed = assert(sys.uname()).sysname ~= "Darwin"
   local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "1"
+  env["COSMIC_TEST_SANDBOX"] = if sandboxed then "1" else "0" end
   local started = Test.cosmic({ "test" }, { cwd = tmp, env = env, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(60) })
   local ran = assert(Child.run(started.argv, started.options))
   local out = (ran.stdout or "") .. (ran.stderr or "")
-  assert(ran.code == 0 and out:find("sandbox: each worker is held to its inputs", 1, true) ~= nil, out)
+  assert(ran.code == 0, out)
+  assert(not sandboxed or out:find("sandbox: each worker is held to its inputs", 1, true) ~= nil, out)
 end
