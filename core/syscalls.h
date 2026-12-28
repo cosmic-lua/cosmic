@@ -55,6 +55,13 @@
  * `execve` raises on one too. */
 const char *cosmic_path (lua_State *L, int index);
 
+/* Whether a watch of a directory leaves out what is written to its files. */
+#if defined(__APPLE__)
+#define WATCH_FILES_APART 1
+#else
+#define WATCH_FILES_APART 0
+#endif
+
 /* Opens the table as the [`cosmic.sys`] module. */
 int cosmic_open_syscalls (lua_State *L);
 /* The table behind [`internal.cosmic.errnos`]. */
@@ -1403,6 +1410,44 @@ COSMIC_SYSCALL(epoll_ctl, 5);
 COSMIC_SYSCALL(epoll_wait, 2);
 
 /*
+ * --- A new queue of the changes of files, closed on exec, for [`cosmic.watch`]: an inotify instance on Linux, a kqueue on macOS. It polls readable once a file that `watch_add` gave it changes. A sandbox that shows more names than it grants refuses it, ENOSYS.
+ * ---@return integer|nil fd the queue's descriptor, or nil on failure
+ * ---@return string error what went wrong, when fd is nil
+ * ---@return integer errno the error number, when fd is nil
+ */
+COSMIC_SYSCALL(watch_open, 0);
+
+/*
+ * --- Has the queue `fd` tell of the file, directory or link at `path`, whatever name it has later; a link at the end is watched itself. Where `whole` is true it tells of each change: of a file's bytes and mode, of the names in a directory, and of the bytes and modes of the files in it but where WATCH_FILES_APART is 1. Else only that it was moved or removed. One that is added again keeps its number on Linux, and tells of what either asked.
+ * ---@param fd integer the queue, from `watch_open`
+ * ---@param path string what to watch
+ * ---@param whole boolean whether to tell of each change
+ * ---@return integer|nil id its number in the queue, above 0, or nil on failure
+ * ---@return string error what went wrong, when id is nil
+ * ---@return integer errno the error number, when id is nil
+ */
+COSMIC_SYSCALL(watch_add, 3);
+
+/*
+ * --- Takes `id` out of the queue `fd`. What is queued of it already is still told.
+ * ---@param fd integer the queue, from `watch_open`
+ * ---@param id integer the number, from `watch_add`
+ * ---@return boolean ok true on success, false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(watch_remove, 2);
+
+/*
+ * --- What changed since the last read of the queue `fd`, without a wait: the number of each file that did, below 0 where the file itself was moved, removed or given another mode. A number can come more than once, and one that was taken out can still come. 0 says that the system lost count, and any of them may have changed.
+ * ---@param fd integer the queue, from `watch_open`
+ * ---@return {integer}|nil ids the numbers, none where nothing changed, or nil on failure
+ * ---@return string error what went wrong, when ids is nil
+ * ---@return integer errno the error number, when ids is nil
+ */
+COSMIC_SYSCALL(watch_read, 1);
+
+/*
  * --- The numbers the calls above take and give back. They come from
  * --- this libc, so nothing above the table carries a platform's own.
  * ---@class Constants
@@ -1475,6 +1520,7 @@ COSMIC_SYSCALL(epoll_wait, 2);
  * ---@field RLIMIT_CPU integer for `getrlimit` and `setrlimit`: the CPU seconds the process may spend before SIGXCPU
  * ---@field RLIMIT_CORE integer for `getrlimit` and `setrlimit`: the most bytes of a core dump the process may write, 0 for none
  * ---@field RLIMIT_NPROC integer for `getrlimit` and `setrlimit`: the most processes and threads the process's user may have, counted per user namespace from Linux 5.17
+ * ---@field WATCH_FILES_APART integer 1 where a directory that `watch_add` watches does not tell of the files in it (macOS), else 0
  */
 COSMIC_CONSTANT(O_RDONLY)
 COSMIC_CONSTANT(O_WRONLY)
@@ -1545,3 +1591,4 @@ COSMIC_CONSTANT(RLIMIT_FSIZE)
 COSMIC_CONSTANT(RLIMIT_CPU)
 COSMIC_CONSTANT(RLIMIT_CORE)
 COSMIC_CONSTANT(RLIMIT_NPROC)
+COSMIC_CONSTANT(WATCH_FILES_APART)

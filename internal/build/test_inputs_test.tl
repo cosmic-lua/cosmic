@@ -4,9 +4,9 @@ local test_inputs = require("internal.build.test_inputs")
 local key_parts = require("internal.build.key_parts")
 local type PolicyRules = require("internal.build.policy_rules")
 local type declared_inputs = require("internal.build.inputs")
-local type positions = require("internal.build.positions")
+local type module_type = require("internal.build.module")
 
-local type Module = positions.Module
+local type Module = module_type.Plan
 
 --- A module of a small tree: its path, file, what it requires, and what
 --- it declares.

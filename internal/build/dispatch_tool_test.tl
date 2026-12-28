@@ -127,7 +127,7 @@ local function test_e_binds_no_module_and_requires_what_the_program_holds(tmp: s
 end
 
 --- A one-liner is a program outside the tree: it may not hand the library to text by the modules that hold the tool's own
---- tables ([`internal.build.project_refusals`]), and what it may do beside them still runs.
+--- tables ([`lang.project_refusals`]), and what it may do beside them still runs.
 local function test_e_is_refused_what_a_project_is_refused_and_runs_the_near_misses(tmp: string)
   local globals = evaluate(tmp, 'local Globals = require("internal.cosmic.globals") print("ran") return 0')
   assert(globals.code == 4 and globals.stdout == "" and says(globals, "internal.cosmic.globals"),
@@ -214,7 +214,7 @@ local function test_e_keeps_no_compile_where_the_program_records_no_boot_hash(tm
       stderr = "capture", timeout_ns = Clock.seconds(30) })
     local r = assert(Child.run(started.argv, started.options))
     assert(r.ok and r.stdout == "4\n", tostring(round) .. tostring(r.stdout) .. tostring(r.stderr))
-    assert(tool_fixture.loaded(dir)["internal.build.pipeline"] == true, ("run %d of the chunk loaded no checker"):format(round))
+    assert(tool_fixture.loaded(dir)["lang.alone"] == true, ("run %d of the chunk loaded no checker"):format(round))
   end
   local kept, _ = Fs.list(tmp .. "/cache/cosmic/standalone")
   assert(kept == nil or #kept == 0, "a compile is kept")

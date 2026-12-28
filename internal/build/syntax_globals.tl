@@ -7,7 +7,7 @@
 --- fork read both as declarations and the build refused them here.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 
 local record Globals
   --- Where a declaration starts.

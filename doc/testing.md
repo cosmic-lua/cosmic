@@ -142,7 +142,7 @@ stands on another checkout's pass.
 
   A project outside cosmic's own tree has no markers, so every error
   fails the check. Its globals are the standard library declarations
-  that the tool carries ([`internal.build.checker_declarations`]). The
+  that the tool carries ([`lang.checker_declarations`]). The
   checker refuses forms from the old grammar with its own message and
   fix.
 
@@ -523,7 +523,7 @@ out:
   with a top-level `local type _ = require("cosmic.x")`, plus any
   modules those stubs require. A `<const>` after the name is allowed.
   The checker types a snippet from a module's stub and follows only the
-  stub's requires ([`internal.build.standard_text`]). Those stubs are
+  stub's requires ([`lang.standard_text`]). Those stubs are
   all the checker reads, so the store keeps no module's source. A stub
   holds only the module's declared types, with no comments or bodies,
   keeping each token at its source line and column.
@@ -1144,7 +1144,7 @@ value when no hook is installed ([`lang.codegen`]). That way a wrapped
 read still gets its value in a `cosmic` process started by a test, in a
 relay, or in a library loaded before the worker installs its hook.
 
-`compile` in [`internal.build.compile_grammar`] writes the wraps when
+`compile` in [`lang.compile_grammar`] writes the wraps when
 passed `facts` (`cosmic compile` has no flag for them).
 `cosmic test --check-types` tells the build to write them for the tree
 (`generate` in [`internal.build.pipeline`]). A read that the checker
@@ -1843,10 +1843,8 @@ Other rules:
 [`importer.checked_tool`]: ../internal/build/importer.tl
 [`internal.build.c`]: ../internal/build/c/init.tl
 [`internal.build.checked_reach`]: ../internal/build/checked_reach.tl
-[`internal.build.checker_declarations`]: ../internal/build/checker_declarations.tl
 [`internal.build.closure_store`]: ../internal/build/closure_store.tl
 [`internal.build.code_walk`]: ../internal/build/code_walk.tl
-[`internal.build.compile_grammar`]: ../internal/build/compile_grammar.tl
 [`internal.build.confine`]: ../internal/build/confine.tl
 [`internal.build.example_checks`]: ../internal/build/example_checks.tl
 [`internal.build.harness_epoch_test`]: ../internal/build/harness_epoch_test.tl
@@ -1862,7 +1860,6 @@ Other rules:
 [`internal.build.rebuild`]: ../internal/build/rebuild.tl
 [`internal.build.sandboxed_verdicts_test`]: ../internal/build/sandboxed_verdicts_test.tl
 [`internal.build.stamps`]: ../internal/build/stamps.tl
-[`internal.build.standard_text`]: ../internal/build/standard_text.tl
 [`internal.build.test_child`]: ../internal/build/test_child.tl
 [`internal.build.test_coverage`]: ../internal/build/test_coverage.tl
 [`internal.build.test_hits`]: ../internal/build/test_hits.tl
@@ -1895,9 +1892,12 @@ Other rules:
 [`Json.diff`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.check_programs`]: ../lang/check_programs.tl
+[`lang.checker_declarations`]: ../lang/checker_declarations.tl
 [`lang.codegen`]: ../lang/codegen.tl
+[`lang.compile_grammar`]: ../lang/compile_grammar.tl
 [`lang.fact_wraps`]: ../lang/fact_wraps.tl
 [`lang.speed`]: ../lang/speed.tl
+[`lang.standard_text`]: ../lang/standard_text.tl
 [`lang/check_assigned_fuzz_test.tl`]: ../lang/check_assigned_fuzz_test.tl
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl

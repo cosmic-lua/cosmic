@@ -899,7 +899,7 @@ local function test_the_index_lists_every_module_by_its_first_sentence(dir: stri
 end
 
 --- The index marks a module of the tree no file outside its directory may require, by the rule a build refuses such a
---- require by ([`internal.build.positions`]): the member of a package beside its `init.tl`, a package nested in a closed one,
+--- require by ([`lang.positions`]): the member of a package beside its `init.tl`, a package nested in a closed one,
 --- and one an `internal` directory scopes. A package's entry, a flat module, a member of a top-level namespace, one that
 --- says `--- @public` and a guide (which nothing requires) are not marked. The standard library is held to the same
 --- rule: cosmic's own tree marks a module of it that a closed directory keeps, and a public source (the library a

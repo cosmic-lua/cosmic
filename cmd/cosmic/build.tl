@@ -14,7 +14,7 @@ local type importer = require("internal.build.importer")
 local logger = require("internal.build.logger")
 local log = logger.log
 local narrow = require("internal.build.narrow")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local tree = require("internal.build.tree")
 local verb_spec = require("cmd.cosmic.verb_spec")
 

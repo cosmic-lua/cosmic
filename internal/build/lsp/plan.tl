@@ -4,7 +4,7 @@
 --- a build compiles it by, from the import path and kind the working database lists it as. A refusal worded as a build words
 --- one is read back into where it is ([`plan.refusal_of`]).
 
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local type Ast = require("lang.ast")
 local type Derivation = require("internal.build.syntax_derivation")
 local type build_module = require("internal.build.module")
@@ -73,7 +73,7 @@ local type Named = plan.Named
 
 --- The import path and kind a build gives the file `name` below the root
 --- that the working database does not list yet. The kind is
---- [`internal.build.analysis_schema`]'s `kind_of` of the path and the `text` of the
+--- [`lang.analysis_schema`]'s `kind_of` of the path and the `text` of the
 --- file (a declaration's kind is read from its text), as the `inputs` view
 --- says it; a template (internal/build/derivation.tl) is a module, and its path is
 --- the file's with the extension dropped.

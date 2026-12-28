@@ -2,12 +2,13 @@
 --- tree's own file and type-checked against the tree: the fixture runs only under the CI driver, so an edit that uses a
 --- name its file no longer declares (a dropped `require`), or calls a function with a wrong argument, would fail first on
 --- a CI leg. It lives outside `internal/ci/`, whose modules may require only `internal.ci.*` and `cosmic.*`, as it checks with the tree's
---- own build ([`internal.build.driver`]).
-local Driver = require("internal.build.driver")
+--- own build ([`lang.driver`]).
+local Driver = require("lang.driver")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local TreeMarkers = require("internal.ci.tree_markers")
-local TreeProgram = require("internal.build.tree_program")
+local TreeProgram = require("lang.tree_program")
+local bindings_fixture = require("internal.build.bindings_fixture")
 
 --- The edited files, the modules they require through others, and the declarations of the globals and of the bindings
 --- of C they are checked against.
@@ -51,7 +52,7 @@ local function build_of(texts: {string: string}): Driver.Build
     entries[#entries + 1] = { path, text }
   end
   table.sort(entries, function(x: {string}, y: {string}): boolean return x[1]! < y[1]! end)
-  for _, entry in ipairs(TreeProgram.bindings_of(".")) do
+  for _, entry in ipairs(bindings_fixture.of(".")) do
     entries[#entries + 1] = entry
   end
   return TreeProgram.build(TreeProgram.index(entries, {}), TreeProgram.tree_globals("."), false, nil, tree)
@@ -80,7 +81,7 @@ end
 
 --- The errors the file `path` has in `build` with `edited` that it has not with `text`, which the build then holds
 --- again, so that a file checked after it requires the file as it is. The file's own text has no error its markers do not
---- hold ([`internal.build.ceilings`]): a module it requires that the build could not read would be one, and would hide an edit's.
+--- hold ([`lang.ceilings`]): a module it requires that the build could not read would be one, and would hide an edit's.
 local function added(build: Driver.Build, path: string, text: string, edited: string): {string}
   local module = module_of(path)
   local had = errors(build, module, text)

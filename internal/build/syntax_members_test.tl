@@ -1,6 +1,6 @@
 --- Tests of [`internal.build.syntax_members`]: what a source declares each type to have, and which types it names no rows for.
 local Members = require("internal.build.syntax_members")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Test = require("cosmic.test")
 
 Test.policy{}

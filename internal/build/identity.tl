@@ -5,7 +5,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local bind = require("internal.build.bind")
 local CodeHash = require("internal.build.code_hash")
 local CodeText = require("internal.build.code_text")
@@ -115,7 +115,7 @@ local tool_files: {string:boolean} = {
   ["lang/stdlib.d.tl"] = true,
 }
 
---- The files of cosmic's own tree that the tool carries as text for the checker's globals ([`internal.build.checker_declarations`])
+--- The files of cosmic's own tree that the tool carries as text for the checker's globals ([`lang.checker_declarations`])
 --- and that no module is.
 local global_declarations: {string:boolean} = {
   ["lang/prelude.d.tl"] = true,
@@ -287,7 +287,7 @@ end
 --- root (a scratch script), or one under `cmd/` but outside `cmd/cosmic/` (another program's app), but a static asset,
 --- which the tool's payload carries wherever it sits. So an edit to one rebuilds no tool, and one the checker refuses does
 --- not keep the tool from being written ([`internal.build.refusals`]). The root is open to every importer
---- ([`internal.build.positions`]), so a carried module may require a root module all the same: the tool's carried database
+--- ([`lang.positions`]), so a carried module may require a root module all the same: the tool's carried database
 --- refuses that ([`internal.build.writer`]'s `apart_required`).
 function identity.apart_from_tool(file: string): boolean
   if identity.is_static(file) then return false end
@@ -304,7 +304,7 @@ function identity.apart_from_tool_sql(column: string): string
 end
 
 --- Whether a Teal file is one the tool carries wherever it sits in the
---- tree: every module the `inputs` view reads ([`internal.build.analysis_schema`]:
+--- tree: every module the `inputs` view reads ([`lang.analysis_schema`]:
 --- Teal outside a `testdata/` directory, and a template, whose module
 --- the tool carries as it does Teal's) except a test, which [`is_tool`]
 --- has already left out. The tool carries every module of the tree but
@@ -327,7 +327,7 @@ end
 --- carries from elsewhere ([`carried_teal`]), or a vendored tree's pin. A
 --- Teal test (`*_test.tl`, the `inputs` view's `test` kind) never is: no
 --- binary carries a test ([`internal.build.writer`]'s `carried`), and in cosmic's
---- own tree only a test may require one ([`internal.build.positions`]), so none is
+--- own tree only a test may require one ([`lang.positions`]), so none is
 --- carried for being required either. So an edit to a test moves neither
 --- fingerprint ([`identity.record_fingerprint`]) and never rebuilds the tool,
 --- though the test is staged as an input all the same.
@@ -364,7 +364,7 @@ local apart_from_projections <const>: {string} = {
   "executable", "fault", "fields", "hook", "hpack", "html", "image", "lexer", "main", "namespace_calls", "portable",
   "process", "profile", "promises", "promises_calls", "protobuf", "sandbox", "sandbox_root", "sandbox_rules", "sign",
   "socket", "spawn", "startup", "startup_hook", "strnlen", "strnlen_test", "surface", "syscalls", "syscalls_basic", "syscalls_fs", "tags",
-  "testing", "testing_checked", "tls", "trust", "xml",
+  "testing", "testing_checked", "tls", "trust", "watch", "xml",
 }
 
 --- Whether a row's `path`, a core C file's, is of one that a projection's bytes pass through.
@@ -678,7 +678,7 @@ end
 --- The identities of code. The writer's holds the image, whose
 --- SQLite writes the bytes; the stamping code's ([`internal.build.stamps`] and all it requires) holds it as the writer's
 --- does. An edit to a module outside the
---- writer's -- internal.build.todo_scan, the analyzer -- writes the same projection from the same rows, so it moves no
+--- writer's -- lang.todo_scan, the analyzer -- writes the same projection from the same rows, so it moves no
 --- signature.
 local recorded <const>: {Recorded} = {
   { key = "writer", modules = identity.writer_modules, extra = image },

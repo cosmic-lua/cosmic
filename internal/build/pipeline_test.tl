@@ -3,16 +3,17 @@
 local ShapeStub = require("internal.build.shape_stub")
 local type Ast = require("lang.ast")
 local Codegen = require("lang.codegen")
-local CompileGrammar = require("internal.build.compile_grammar")
+local CompileGrammar = require("lang.compile_grammar")
 local Compiled = require("internal.cosmic.compiled")
-local Ceilings = require("internal.build.ceilings")
-local Driver = require("internal.build.driver")
+local Ceilings = require("lang.ceilings")
+local Driver = require("lang.driver")
 local Hash = require("cosmic.hash")
 local Fixture = require("internal.build.syntax_typed_fixture")
 local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local Rewrite = require("lang.rewrite")
 local code_identity = require("internal.build.code_identity")
 local Programs = require("lang.check_programs")
@@ -24,18 +25,18 @@ local type Types = require("lang.types")
 local plans = require("internal.build.plans")
 local importer = require("internal.build.importer")
 local schema = require("internal.build.schema")
-local standard_text = require("internal.build.standard_text")
+local standard_text = require("lang.standard_text")
 local work = require("internal.build.work")
 
 Test.policy{ grants = {
   { path = "core", letters = "r" }, { path = "lang/ast.tl", letters = "r" }, { path = "lang/types.tl", letters = "r" },
   { path = "cosmic/removed_example.tl", letters = "r" }, { path = "lang/stdlib.d.tl", letters = "r" },
   { path = "lang/prelude.d.tl", letters = "r" },
-  { path = "internal/build/importer.tl", letters = "r" }, { path = "internal/build/plural.tl", letters = "r" },
+  { path = "internal/build/importer.tl", letters = "r" }, { path = "lang/plural.tl", letters = "r" },
   { path = "internal/build/bind.tl", letters = "r" }, { path = "internal/build/digest.tl", letters = "r" },
   { path = "internal/build/clock.tl", letters = "r" }, { path = "internal/build/assertions.tl", letters = "r" },
   { path = "internal/build/exit_status.tl", letters = "r" }, { path = "internal/build/key_parts.tl", letters = "r" },
-  { path = "internal/build/positions.tl", letters = "r" },
+  { path = "lang/positions.tl", letters = "r" },
 } }
 
 --- The standard library of the checker's own tests, as the globals of every module, and the `cosmic.*` modules the cases name;
@@ -43,7 +44,7 @@ Test.policy{ grants = {
 local STANDARD <const>: mut {string: string} = ShapeStub.standard()
 STANDARD["cosmic.untyped"] = "local t = { 1 }\nreturn t\n"
 
-local function options(): Pipeline.Options
+local function options(): Alone.Options
   return {
     globals = {
       sources = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
@@ -226,8 +227,8 @@ end
 
 --- Files of the tree with no class and no test of an enum, whose Lua the pipeline writes as the generator alone does.
 local CORPUS <const>: {string} = {
-  "internal/build/plural.tl", "internal/build/bind.tl", "internal/build/digest.tl", "internal/build/clock.tl", "internal/build/assertions.tl", "internal/build/exit_status.tl",
-  "internal/build/key_parts.tl", "internal/build/positions.tl",
+  "lang/plural.tl", "internal/build/bind.tl", "internal/build/digest.tl", "internal/build/clock.tl", "internal/build/assertions.tl", "internal/build/exit_status.tl",
+  "internal/build/key_parts.tl", "lang/positions.tl",
 }
 
 --- The Lua the generator writes of `source` alone, as the check of the tree has it: no module served, no globals, and
@@ -287,7 +288,7 @@ local function test_the_options_of_cosmics_own_tree_are_its_declarations_and_a_p
 end
 
 local function test_the_options_of_a_project_are_the_texts_it_is_given_and_no_ceiling()
-  local project = Pipeline.project({ prelude = "do\n   global interface any\n   end\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\n   global interface any\n   end\nend\n", stdlib = "do\nend\n" })
   assert(project.project == true and project.types)
   assert(#project.globals.sources == 2)
   local stdlib = assert(project.globals.sources[2])
@@ -295,7 +296,7 @@ local function test_the_options_of_a_project_are_the_texts_it_is_given_and_no_ce
 end
 
 local function test_a_lone_file_takes_the_declarations_the_tool_carries_and_no_ceiling()
-  local lone, why = Pipeline.alone()
+  local lone, why = Alone.options()
   if lone == nil then
     assert(why:find("this tool carries no declarations of the standard library", 1, true) ~= nil, tostring(why))
   else
@@ -304,14 +305,14 @@ local function test_a_lone_file_takes_the_declarations_the_tool_carries_and_no_c
 end
 
 local function test_a_lone_file_is_checked_with_no_ceiling_and_written_as_lua_that_runs()
-  local made = assert(Pipeline.lone("script.tl", "local function twice(n: integer): integer\n  return n * 2\nend\nreturn twice(21)\n", options()))
+  local made = assert(Alone.lone("script.tl", "local function twice(n: integer): integer\n  return n * 2\nend\nreturn twice(21)\n", options()))
   assert(value_of(made) == 42, made)
   -- what it returns is its entry point, which no declaration describes
-  local entry = assert(Pipeline.lone("entry.tl", "return function(): integer\n  return 7\nend\n", options()))
+  local entry = assert(Alone.lone("entry.tl", "return function(): integer\n  return 7\nend\n", options()))
   assert(entry:find("return function", 1, true) ~= nil, entry)
 end
 
---- Lone files checked in one build ([`Pipeline.checked_alone_each`]) are each judged as that file alone is: what one
+--- Lone files checked in one build ([`Alone.checked_each`]) are each judged as that file alone is: what one
 --- refuses, declares or returns says nothing of another, though they share what they read of the library.
 local function test_lone_files_checked_in_one_build_are_each_answered_as_alone()
   local items: {{string}} = {
@@ -325,7 +326,7 @@ local function test_lone_files_checked_in_one_build_are_each_answered_as_alone()
     { "g.tl", "local n: string = 1\nreturn n\n" },
   }
   -- The place, the code and the stage of each problem told, in one line.
-  local function staged(made: Pipeline.Alone): string
+  local function staged(made: Alone.Made): string
     local keys: mut {string} = {}
     for _, line in ipairs(made.told) do
       local p = line.problem
@@ -333,50 +334,50 @@ local function test_lone_files_checked_in_one_build_are_each_answered_as_alone()
     end
     return table.concat(keys, " ")
   end
-  local each = Pipeline.checked_alone_each(items, options())
+  local each = Alone.checked_each(items, options())
   assert(#each == #items)
   for i, item in ipairs(items) do
-    local single = Pipeline.checked_alone(assert(item[1]), assert(item[2]), options())
+    local single = Alone.checked(assert(item[1]), assert(item[2]), options())
     local together = assert(each[i])
     assert((single.code == nil) == (together.code == nil) and table.concat(single.lines, "\n") ==
         table.concat(together.lines, "\n") and staged(single) == staged(together),
       assert(item[1]) .. ": " .. table.concat(together.lines, "\n"))
   end
   assert(assert(each[6]).code == nil and table.concat(assert(each[6]).lines, "\n"):find("lone2", 1, true) ~= nil)
-  assert(#Pipeline.checked_alone_each({}, options()) == 0)
+  assert(#Alone.checked_each({}, options()) == 0)
   assert(assert(each[1]).code ~= nil and assert(each[4]).code ~= nil, "a file is refused for another's mistake")
   assert(assert(each[2]).code == nil and assert(each[3]).code == nil and assert(each[5]).code == nil)
 end
 
 local function test_a_lone_file_may_return_at_more_than_one_place()
-  local made = assert(Pipeline.lone("exits.tl",
+  local made = assert(Alone.lone("exits.tl",
     "local n = 0\nif n == 0 then\n  return 3\nend\nreturn 4\n", options()))
   assert(value_of(made) == 3, made)
   -- the allowance is for the returns alone: the mistake beside them is told
-  local refused, told = Pipeline.lone("exits.tl", "local n: string = 1\nif n == \"\" then\n  return 3\nend\nreturn 4\n",
+  local refused, told = Alone.lone("exits.tl", "local n: string = 1\nif n == \"\" then\n  return 3\nend\nreturn 4\n",
     options())
   assert(refused == nil and told:find("(not_assignable)", 1, true) ~= nil and
       told:find("(export_not_declared)", 1, true) == nil, tostring(told))
 end
 
 local function test_a_lone_file_is_refused_for_an_error_an_unused_name_and_a_syntax_error_in_the_checkers_words()
-  local code, why = Pipeline.lone("bad.tl", "local n: string = 1\nreturn n\n", options())
+  local code, why = Alone.lone("bad.tl", "local n: string = 1\nreturn n\n", options())
   assert(code == nil and why:find("^bad.tl:1:") ~= nil and why:find("(not_assignable)", 1, true) ~= nil, tostring(why))
   -- a file alone has no marker to add: its refusal never speaks of one, and counts no errors
   assert(why:find("marker", 1, true) == nil and why:find("1 error of", 1, true) == nil, why)
-  local warned, warning = Pipeline.lone("warn.tl", "local unused = 1\nreturn 2\n", options())
+  local warned, warning = Alone.lone("warn.tl", "local unused = 1\nreturn 2\n", options())
   assert(warned == nil and warning:find("^warn.tl:1:7: ") ~= nil and warning:find("(unused_variable)", 1, true) ~= nil, tostring(warning))
   -- the entry point is the one error allowed: another beside it is told
-  local both, told = Pipeline.lone("both.tl", "local n: string = 1\nreturn function(): integer\n  return n\nend\n", options())
+  local both, told = Alone.lone("both.tl", "local n: string = 1\nreturn function(): integer\n  return n\nend\n", options())
   assert(both == nil and told:find("(not_assignable)", 1, true) ~= nil and told:find("(export_not_declared)", 1, true) == nil, tostring(told))
   -- a text that does not parse is told in the words of the translation
-  local broken, syntax = Pipeline.lone("tuple.tl", "local t: {{string, integer}}\nreturn t\n", options())
+  local broken, syntax = Alone.lone("tuple.tl", "local t: {{string, integer}}\nreturn t\n", options())
   assert(broken == nil and syntax:find("^tuple.tl:1:") ~= nil and syntax:find("(tuple_type)", 1, true) ~= nil, tostring(syntax))
 end
 
 local function test_a_lone_file_keeps_an_import_it_never_reads_and_a_module_of_the_tree_does_not()
   local text = "local type _shape = require(\"cosmic.shape\")\nreturn 7\n"
-  local kept = assert(Pipeline.lone("script.tl", text, options()))
+  local kept = assert(Alone.lone("script.tl", text, options()))
   assert(kept:find("require(\"cosmic.shape\")", 1, true) ~= nil, kept)
   local served = assert(generated(marked(text, EXPORT)))
   assert(served.lua:find("require", 1, true) == nil, served.lua)
@@ -385,7 +386,7 @@ end
 --- A project's error is listed without the marker it has not got, and cosmic's own with it.
 local function test_a_project_is_told_its_errors_without_a_marker_to_add()
   local source = "local n: string = 1\nreturn n\n"
-  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
   assert(made == nil)
@@ -405,7 +406,7 @@ end
 --- every module to them ([`Pipeline.generate`] does not ask whether the tree is cosmic's), as the owner decided: a project gets
 --- the full checker.
 local function test_a_project_is_held_to_the_error_slot_rules()
-  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local breach = table.concat({
     "local record M",
     "end",
@@ -447,7 +448,7 @@ end
 --- exports to the package alone and may answer two results; one that says `--- @public`, and one of a namespace (a
 --- top-level directory with no `init.tl`), are held as any module is.
 local function test_a_private_module_of_a_package_may_answer_two_results()
-  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local pair = table.concat({
     "local record M",
     "end",
@@ -518,12 +519,12 @@ end
 --- A project's file of the fork's checker's name is a module of it like any other.
 local function test_a_build_over_a_project_keeps_the_file_of_the_forks_name()
   local entries: {{string}} = { { "checker/tl.tl", "return 1\n" } }
-  local project = Pipeline.over(entries, {}, Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" }))
+  local project = Pipeline.over(entries, {}, Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" }))
   assert(project.build:parsed("checker.tl") ~= nil, "a project's checker/tl.tl is no module of it")
 end
 
 local function test_the_standard_library_the_tree_does_not_hold_is_the_binarys_own()
-  local carried = Pipeline.carried()
+  local carried = Alone.carried()
   local source = assert(carried("cosmic.string"))
   assert(not source.checked and source.dialect == "tl" and source.filename == "cosmic/string.tl")
   -- the stub, which a project's checker reads in place of the source
@@ -630,7 +631,7 @@ local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_sam
   assert(got:find("m.tl: the compiler refused it", 1, true) == 1 and got:find("(not_assignable)", 1, true) ~= nil, got)
   assert(got:find("\nm.tl:15:11: get: its error slot is dropped (failure_dropped): bind both results", 1, true) ~= nil, got)
   -- A project's refusal holds them too.
-  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local source = table.concat({
     "local record M", "end", "function M.of(s: string): string, string", "  return s, \"\"", "end",
     "function M.n(): integer", "  return \"one\"", "end", "return M", "",
@@ -661,7 +662,7 @@ local function test_a_refused_module_is_told_no_breach_that_rests_on_what_the_ch
         got:find("in its calls", 1, true) == nil and got:find("gave no function", 1, true) == nil,
       "in:\n" .. program .. "\nthe compile says:\n" .. got)
   end
-  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local source = "local function get(): integer?, string\n  return nil, 'none'\nend\nlocal v = nosuch(get())\nreturn v\n"
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
@@ -724,7 +725,7 @@ end
 --- What [`Pipeline.review`] returns tells an editor which lines are the checker's own problems and which only count them,
 --- so it reads neither back out of their words.
 local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
-  local function shape_of(source: string, project?: Pipeline.Options): string
+  local function shape_of(source: string, project?: Alone.Options): string
     local pipeline = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project or options())
     local out: mut {string} = {}
     for _, line in ipairs(Pipeline.review(module_of("m", "m.tl", "module", source, {}), pipeline)) do
@@ -751,7 +752,7 @@ local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
   -- The build's own refusals: a breach of the discipline, and what a project may not say.
   local breach = shape_of(Fixture.PRELUDE .. "local v = get()\nuse(v)\nuse(get, put, name, pair, complain, lead, maybe, sget, log)\n")
   assert(breach == "build failure_dropped 14", breach)
-  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local project = Alone.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local refused = shape_of("local a = package\nlocal b: any = a\nreturn b\n", project)
   assert(refused:find("build project_refusal 1", 1, true) ~= nil, refused)
   assert(shape_of("local n: integer = 1\nreturn n\n") == "")
@@ -1087,14 +1088,14 @@ local function test_a_finding_after_a_completed_call_is_told_at_the_files_column
     local place = "m.tl:5:" .. tostring(column) .. ": "
     local made, why = generated(source)
     assert(made == nil and why:find(place .. wanted, 1, true) ~= nil, place .. wanted .. "\n" .. why)
-    local lone = Pipeline.checked_alone("m.tl", source, options())
+    local lone = Alone.checked("m.tl", source, options())
     local told = table.concat(lone.lines, "\n")
     assert(lone.code == nil and told:find(place .. wanted, 1, true) ~= nil, place .. wanted .. "\n" .. told)
   end
   local bad = 'local bad: integer = "x"'
   refused(bad, "", #call + (bad:find('"x"', 1, true) or 0))
   refused("local unused = 1", "", #call + #"local " + 1)
-  local lone = Pipeline.checked_alone("m.tl", head .. call .. bad .. "\nreturn spec.name\n", options())
+  local lone = Alone.checked("m.tl", head .. call .. bad .. "\nreturn spec.name\n", options())
   local problem = assert(assert(lone.told[1]).problem)
   assert(problem.y == 5 and problem.x == #call + (bad:find('"x"', 1, true) or 0) and problem.stage == "checked" and
       problem.code == "not_assignable", assert(lone.told[1]).text)
@@ -1142,7 +1143,7 @@ local function test_an_error_after_a_completed_call_is_in_the_body_or_the_return
 end
 
 --- The options of [`options`] with one more module of the library, `cosmic.box`, for a kept checker to lower once.
-local function boxed(): Pipeline.Options
+local function boxed(): Alone.Options
   local texts: mut {string: string} = {}
   for name, text in pairs(STANDARD) do
     texts[name] = text
@@ -1157,8 +1158,8 @@ end
 --- a check made once and by a kept one; one with any other syntax error is told its syntax errors.
 local function test_a_text_alone_is_checked_past_the_syntax_errors_whose_fix_is_a_respelling()
   local text = "local t = { 1; 2 }\nif #t != 2 then print(nosuch) end\n"
-  local kept = Pipeline.kept_alone("snippet.tl", boxed())
-  for _, made in ipairs({ Pipeline.checked_alone("snippet.tl", text, boxed()), kept:check(text), kept:check(text, true) }) do
+  local kept = Alone.keeping("snippet.tl", boxed())
+  for _, made in ipairs({ Alone.checked("snippet.tl", text, boxed()), kept:check(text), kept:check(text, true) }) do
     local said = table.concat(made.lines, "\n")
     assert(made.code == nil and #made.lines >= 4, said)
     assert(said:find("snippet.tl:1:14: ", 1, true) == 1 and said:find("\nsnippet.tl:2:7: ", 1, true) ~= nil and
@@ -1172,8 +1173,8 @@ local function test_a_text_alone_is_checked_past_the_syntax_errors_whose_fix_is_
     "local spec = Shape.record_of(\"Wrap\")\nprint(spec)\n" .. text
   for _, given in ipairs({ text .. "print(Box.make(1))\n", wrapped }) do
     for _, how in ipairs({ boxed(), lax }) do
-      local again = Pipeline.kept_alone("snippet.tl", how)
-      for _, made in ipairs({ Pipeline.checked_alone("snippet.tl", given, how), again:check(given), again:check(given, true) }) do
+      local again = Alone.keeping("snippet.tl", how)
+      for _, made in ipairs({ Alone.checked("snippet.tl", given, how), again:check(given), again:check(given, true) }) do
         local said = table.concat(made.lines, "\n")
         local _, headings = said:gsub("with each fix above", "")
         local _, findings = said:gsub("`nosuch` is not declared", "")
@@ -1181,18 +1182,18 @@ local function test_a_text_alone_is_checked_past_the_syntax_errors_whose_fix_is_
       end
     end
   end
-  local implied = Pipeline.checked_alone("snippet.tl", "local t = { 1; 2 }\nprint(#t, Box.make(1))\n", boxed())
+  local implied = Alone.checked("snippet.tl", "local t = { 1; 2 }\nprint(#t, Box.make(1))\n", boxed())
   assert(#assert(implied.implicit) == 1, "the module a repaired text names is not listed")
   -- a declaration file is read as one: what only it refuses has no repair
-  local declared = Pipeline.checked_alone("m.d.tl", "local x = 1\nlocal record M\n  f: function(a: integer,)\nend\nreturn M\n", boxed())
+  local declared = Alone.checked("m.d.tl", "local x = 1\nlocal record M\n  f: function(a: integer,)\nend\nreturn M\n", boxed())
   assert(not table.concat(declared.lines, "\n"):find("with each fix above", 1, true), table.concat(declared.lines, "\n"))
-  local whole = Pipeline.checked_alone("snippet.tl", "local t = { 1; 2 }\nprint(#t)\n", boxed())
+  local whole = Alone.checked("snippet.tl", "local t = { 1; 2 }\nprint(#t)\n", boxed())
   assert(#whole.lines == 1, table.concat(whole.lines, "\n"))
-  local broken = Pipeline.checked_alone("snippet.tl", text .. "local x = = 1\n", boxed())
+  local broken = Alone.checked("snippet.tl", text .. "local x = = 1\n", boxed())
   assert(#broken.lines == 3 and not table.concat(broken.lines, "\n"):find("nosuch", 1, true), table.concat(broken.lines, "\n"))
 end
 
---- A kept checker ([`Pipeline.kept_alone`]) judges each text as [`Pipeline.checked_alone`] judges it alone, whatever it
+--- A kept checker ([`Alone.keeping`]) judges each text as [`Alone.checked`] judges it alone, whatever it
 --- checked before: what one text declares, refuses or returns says nothing of the next.
 local function test_a_kept_checker_answers_each_text_as_it_is_answered_alone()
   local texts: {string} = {
@@ -1215,10 +1216,10 @@ local function test_a_kept_checker_answers_each_text_as_it_is_answered_alone()
     "local Shape = require(\"cosmic.shape\")\nlocal record Wrap\n  n: integer\nend\nlocal spec = Shape.record_of(\"Wrap\")\n" ..
       "return spec.kind\n",
   }
-  local kept = Pipeline.kept_alone("snippet.tl", boxed())
+  local kept = Alone.keeping("snippet.tl", boxed())
   for round = 1, 2 do
     for i, text in ipairs(texts) do
-      local single = Pipeline.checked_alone("snippet.tl", text, boxed())
+      local single = Alone.checked("snippet.tl", text, boxed())
       local made = kept:check(text)
       local where = tostring(round) .. "." .. tostring(i) .. ": " .. table.concat(made.lines, "\n") .. "\nalone:\n" ..
         table.concat(single.lines, "\n")
@@ -1232,7 +1233,7 @@ end
 --- What a kept checker lowered of the library stays lowered: a text that requires only what an earlier one did lowers its
 --- own module and no other.
 local function test_a_kept_checker_lowers_the_library_once()
-  local kept = Pipeline.kept_alone("snippet.tl", boxed())
+  local kept = Alone.keeping("snippet.tl", boxed())
   assert(kept:lowerings() == 0)
   local first = kept:check("local Box = require(\"cosmic.box\")\nreturn Box.make(1).n\n")
   assert(first.code ~= nil, table.concat(first.lines, "\n"))
@@ -1240,17 +1241,17 @@ local function test_a_kept_checker_lowers_the_library_once()
   assert(lowered >= 2, "the text and cosmic.box")
   local text = "local Box = require(\"cosmic.box\")\nreturn Box.make(2).n * 10\n"
   local second = kept:check(text)
-  assert(second.code ~= nil and second.code == Pipeline.checked_alone("snippet.tl", text, boxed()).code,
+  assert(second.code ~= nil and second.code == Alone.checked("snippet.tl", text, boxed()).code,
     table.concat(second.lines, "\n"))
   assert(kept:lowerings() == lowered + 1, "the text alone, not cosmic.box: " .. tostring(kept:lowerings() - lowered))
 end
 
---- [`Pipeline.implied`] checks the text again with the requires it adds before the first line, after a `#!` line where
+--- [`Alone.implied`] checks the text again with the requires it adds before the first line, after a `#!` line where
 --- there is one, and tells the second check's edits and messages at the text's own places. The check here is a stand-in
 --- that refuses the word `bad`, as the checker would with a rewrite, wherever it stands in the text it is given. Each
 --- message names, twice as `shadows` does, the first `bad` past the first line: a place on another line than its own.
 local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places()
-  local function check(text: string): Pipeline.Alone
+  local function check(text: string): Alone.Made
     local places: mut {{integer}} = {}
     local at = 1
     while true do
@@ -1278,12 +1279,12 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
         stage = "checked", code = "c", msg = msg, fix = "", y = y, x = x, offset = offset, length = 3, removed = false } }
       edits[#edits + 1] = { code = "c", y = y, x = x, offset = offset, length = 3, before = "", after = "" }
     end
-    return Pipeline.refused(told, edits)
+    return Alone.refused(told, edits)
   end
-  local function implied(text: string): Pipeline.Alone
-    local made = Pipeline.refused({ { text = "f.tl:1:1: `Json` is not declared", file = "f.tl" } }, nil,
+  local function implied(text: string): Alone.Made
+    local made = Alone.refused({ { text = "f.tl:1:1: `Json` is not declared", file = "f.tl" } }, nil,
       { { "Json", "cosmic.json" } })
-    return Pipeline.implied(made, "f.tl", text, check)
+    return Alone.implied(made, "f.tl", text, check)
   end
   -- The second check's edits and messages, told at the text's places, are what a check of the text alone gives.
   local function same(text: string)

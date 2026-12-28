@@ -1,8 +1,8 @@
---- The `TODO:` comments of a patch record that are the tree's own: apart from [`internal.build.todo_scan`], which every
+--- The `TODO:` comments of a patch record that are the tree's own: apart from [`lang.todo_scan`], which every
 --- parse of a source runs, so that a parse does not load what applies the records.
 
 local Patch = require("internal.build.patch")
-local todo_scan = require("internal.build.todo_scan")
+local todo_scan = require("lang.todo_scan")
 
 local record TodoRecord
 end

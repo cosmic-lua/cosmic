@@ -20,7 +20,7 @@
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Declarations = require("lang.declarations")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Types = require("lang.types")
 
 local record Stub

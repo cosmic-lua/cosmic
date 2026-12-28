@@ -9,7 +9,7 @@
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 local build_paths = require("internal.build.paths")
 local CheckedRunFixture = require("internal.build.checked_run_fixture")
@@ -164,7 +164,7 @@ end
 --- tool reads, each a module `draw<N>`; at most `most`. The lines of the test that loads them (their `require`s and the calls
 --- of `run`), and how many.
 local function write_drawn(root: string, most: integer): string, string, integer
-  local options = assert(Pipeline.alone())
+  local options = assert(Alone.options())
   local dir = "testdata/fuzz/checker-sound"
   -- sorted: the same programs in every checkout
   local names = assert(Fs.list(dir))
@@ -173,7 +173,7 @@ local function write_drawn(root: string, most: integer): string, string, integer
   for _, name in ipairs(names) do
     local drawn = assert(Fs.read(dir .. "/" .. name))
     local module = "draw" .. tostring(count + 1)
-    if count < most and Pipeline.lone(module .. ".tl", module_of(drawn), options) ~= nil then
+    if count < most and Alone.lone(module .. ".tl", module_of(drawn), options) ~= nil then
       assert(Fs.write(root .. "/" .. module .. ".tl", module_of(drawn)))
       requires = requires .. "local " .. module .. " = require(\"" .. module .. "\")\n"
       calls = calls .. "  run_one(\"" .. module .. "\", " .. module .. ".run)\n"

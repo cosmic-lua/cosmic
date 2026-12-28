@@ -17,7 +17,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local clock = require("internal.build.clock")
 local paths = require("internal.build.paths")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local sys = require("cosmic.sys")
 local voice = require("internal.build.fix_voice")
 

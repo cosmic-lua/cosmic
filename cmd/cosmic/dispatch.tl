@@ -351,7 +351,7 @@ local function run(file: string, argv: {string}): integer
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local hinted = with_tree_hint(with_standalone_hint(compile_trouble, file, name), tree_root)
     local _, _ = work.close(handle)
-    log:complain(require("internal.build.error_render").annotated(hinted, function(named: string): string?
+    log:complain(require("lang.error_render").annotated(hinted, function(named: string): string?
       local text, _ = require("cosmic.fs").read(root .. "/" .. named)
       return text
     end))
@@ -448,7 +448,7 @@ help_source.provide_verbs(function(): help_source.Verbs
   return require("cmd.cosmic.help").verbs()
 end)
 
---- Loads [`cosmic.removed`] into `package.loaded` for [`internal.build.removed_fix`], which reads it there without
+--- Loads [`cosmic.removed`] into `package.loaded` for [`lang.removed_fix`], which reads it there without
 --- requiring it. The catalog only affects error text, so it stays outside the compiler's identity, as this module
 --- does. If the tool's store does not carry the module, the load fails and no fix is offered.
 local function load_removed_catalog()
