@@ -2304,8 +2304,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
-  [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`],
+  [`cosmic.volume`] and [`cosmic.browser`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
@@ -2403,6 +2403,7 @@ with the status `proposed`.
 [`cosmic.errors`]: ../cosmic/errors.tl
 [`cosmic.fs`]: ../cosmic/fs.tl
 [`cosmic.bigint`]: ../cosmic/bigint.tl
+[`cosmic.browser`]: ../cosmic/browser.tl
 [`cosmic.hash`]: ../cosmic/hash.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`internal.cosmic.cipher`]: ../internal/cosmic/cipher.d.tl

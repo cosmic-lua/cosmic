@@ -1,8 +1,10 @@
 local Browser = require("cosmic.browser")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 
@@ -116,7 +118,7 @@ local function test_a_phone_has_fingers()
     assert(page:fingers({}))
     assert(page:wait("() => scrollY > 200"))
     assert(page:resize(852, 393))
-    assert(page:wait("() => innerWidth == 852"))
+    assert(page:wait("() => innerWidth == 852 && devicePixelRatio == 3"))
   end)
 end
 
@@ -142,13 +144,24 @@ local function test_a_program_answers_addresses_for_a_page_and_its_workers()
       same("near", page:run("async () => (await fetch('near')).text()")!)
       assert(page:answer("*/near", function(_: Browser.Request): Browser.Reply? error("no idea") end))
       assert(page:run("async () => (await fetch('near')).text()") == nil)
-      assert(page.errors[1]!:find("no idea", 1, true) ~= nil)
+      assert(#page.errors == 1 and page.errors[1]!:find("no idea", 1, true) ~= nil)
+      -- One that Chromium does not take is told too, and the bytes of a request come as they are.
+      local came = ""
+      assert(page:answer("*/near", function(request: Browser.Request): Browser.Reply?
+        came = request.body
+        return { status = 99 }
+      end))
+      assert(page:run("async () => (await fetch('near', {method: 'POST', body: new Uint8Array([0, 255, 200, 65])})).text()") == nil)
+      assert(came == "\0\255\200A")
+      while #page.errors < 2 do assert(Clock.sleep(Clock.ms(5))) end
+      assert(page.errors[2]!:find("/near: ", 1, true) ~= nil, page.errors[2])
     end)
 end
 
 local function test_what_a_page_raises_and_writes_is_kept()
   driving({ ["/"] = "<!doctype html><script>console.log('one', 2, {three: 3}); alert('hi'); setTimeout(() => { throw new Error('late'); }); new Worker('worker.js');</script>",
-    ["/worker.js"] = "throw new Error('from the worker')" },
+    ["/worker.js"] = "throw new Error('from the worker')", ["/service.js"] = "throw new Error('from the service worker')",
+    ["/dialog"] = "<!doctype html><script>alert('hi'); document.cookie = 'said=true';</script>" },
     function(browser: Browser, url: string)
       local page = assert(browser:page())
       assert(page:go(url))
@@ -156,6 +169,16 @@ local function test_what_a_page_raises_and_writes_is_kept()
       while #page.errors < 2 do assert(Clock.sleep(Clock.ms(5))) end
       local all = table.concat(page.errors, "\n")
       assert(all:find("Error: late", 1, true) ~= nil and all:find("Error: from the worker", 1, true) ~= nil, all)
+      -- Half a character is told as one that is no character.
+      assert(page:run("() => { console.log('\\ud83d'); return '\\ud83d'; }")! == "\u{fffd}")
+      assert(page.console[#page.console] == "\u{fffd}")
+      must(page:run("async () => { await navigator.serviceWorker.register('service.js').catch(() => {}); }"))
+      while #page.errors < 3 do assert(Clock.sleep(Clock.ms(5))) end
+      must(page:run("1"))
+      assert(#page.errors == 3, table.concat(page.errors, "\n"))
+      -- A dialog of a page that it opened holds up neither.
+      must(page:run("() => { open('dialog'); }"))
+      must(page:wait("() => document.cookie == 'said=true'"))
     end)
 end
 
@@ -180,30 +203,54 @@ end
 local function test_a_failure_says_what_was_wrong()
   driving({ ["/"] = "<!doctype html><button>Under</button><div style='position: fixed; inset: 0' id=over></div><i style='display: none'></i>" },
     function(browser: Browser, url: string)
-      local page = assert(browser:page({ timeout_ns = Clock.ms(300) }))
       local function fails(got: any, why: any, words: string)
         assert(got == nil)
         assert(tostring(why):find(words, 1, true) ~= nil, tostring(why))
       end
+      local page = assert(browser:page())
       local gone, unreachable = page:go("http://127.0.0.1:1/")
       fails(gone, unreachable, "http://127.0.0.1:1/")
       assert(page:go(url))
       local ran, raised = page:run("() => { throw new Error('no'); }")
       fails(ran, raised, "Error: no")
-      local waited, late = page:wait("() => window.nothing.here")
-      fails(waited, late, "Cannot read properties of undefined")
-      assert(late ~= nil and late.kind == "timeout")
-      local pressed, covered = page:click("button")
-      fails(pressed, covered, 'it is under <div style="position: fixed; inset: 0" id="over">')
-      local none, missing = page:click("button", { text = "Other" })
-      fails(none, missing, "button with Other: nothing matches")
-      local hidden, unseen = page:click("i")
-      fails(hidden, unseen, "it does not show")
       local typed, unknown = page:press("Control+Nothing")
       fails(typed, unknown, "no key is named Nothing")
-      must(page:run("'still here'"))
-      local stuck, forever = page:run("new Promise(() => {})")
-      fails(stuck, forever, "took too long")
+      must(page:run("() => { addEventListener('keydown', event => { heard = [event.key, event.ctrlKey]; }); }"))
+      assert(page:press("a"))
+      same(Json.array({ "a", false }), page:run("heard")!)
+      -- These take all the time that they have, so they do so together.
+      local brief = assert(browser:page({ timeout_ns = Clock.seconds(3) }))
+      assert(brief:go(url))
+      local tasks: {Poll.Task} = {
+        Poll.spawn(function()
+          local waited, late = brief:wait("() => window.nothing.here")
+          fails(waited, late, "Cannot read properties of undefined")
+          assert(late ~= nil and late.kind == "timeout")
+        end),
+        Poll.spawn(function()
+          local pressed, covered = brief:click("button")
+          fails(pressed, covered, 'it is under <div style="position: fixed; inset: 0" id="over">')
+        end),
+        Poll.spawn(function()
+          local none, missing = brief:click("button", { text = "Other" })
+          fails(none, missing, "button with Other: nothing matches")
+        end),
+        Poll.spawn(function()
+          local hidden, unseen = brief:click("i")
+          fails(hidden, unseen, "it does not show")
+        end),
+        Poll.spawn(function()
+          local stuck, forever = brief:run("new Promise(() => {})")
+          fails(stuck, forever, "took too long")
+        end),
+        Poll.spawn(function()
+          local stuck, forever = brief:wait("new Promise(() => {})")
+          fails(stuck, forever, "waited in vain for new Promise")
+        end),
+      }
+      for _, task in ipairs(tasks) do
+        assert(task:join())
+      end
     end)
 end
 
@@ -214,6 +261,71 @@ local function test_a_wait_goes_on_over_a_new_load()
       assert(page:go(url))
       assert(page:wait("() => document.querySelector('h1')?.textContent == 'Next'"))
       assert(page:wait("document.querySelector('h1')"))
+      -- A value that JSON has no way to write is a yes too.
+      assert(page:wait("window"))
       assert(page:go(url .. "next#part"))
     end)
+end
+
+local function test_a_load_is_over_when_the_page_that_it_leads_to_is_there()
+  driving({ ["/"] = "<!doctype html><script>location.replace('next')</script>",
+    ["/next"] = "<!doctype html><title>Next</title><a href=slow>Slow</a>",
+    ["/slow"] = "<!doctype html><title>Slow</title><img src=image><script>let since = performance.timeOrigin</script>" },
+    function(browser: Browser, url: string)
+      local page = assert(browser:page())
+      local held = true
+      assert(page:answer("*/image", function(_: Browser.Request): Browser.Reply?
+        while held do assert(Clock.sleep(Clock.ms(1))) end
+        return { status = 404 }
+      end))
+      assert(page:go(url))
+      assert(page:run("document.title")! == "Next")
+      -- A page that is still on its way is not taken for the one that a reload brings.
+      assert(page:click("a"))
+      assert(page:wait("document.title == 'Slow'"))
+      local since = page:run("since")!
+      Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(100)))
+        held = false
+      end)
+      assert(page:reload())
+      assert(page:run("since")! ~= since and page:run("document.readyState")! == "complete")
+    end)
+end
+
+local function test_an_element_in_a_part_that_scrolls_is_scrolled_to()
+  driving({ ["/"] = [[<!doctype html><div style="height: 100px; overflow: auto"><p style="height: 900px"></p><button onclick="said = true">Low</button></div>]] },
+    function(browser: Browser, url: string)
+      local page = assert(browser:page())
+      assert(page:go(url))
+      assert(page:click("button"))
+      assert(page:run("said")! == true)
+    end)
+end
+
+--- A task that is killed takes the browser and its files with it, and one that is cancelled as it asks leaves both whole.
+local function test_a_browser_ends_with_its_task()
+  driving({ ["/"] = "<!doctype html>" }, function(browser: Browser, url: string)
+    local page = assert(browser:page())
+    assert(page:go(url))
+    local folder = ""
+    local task = Poll.spawn(function()
+      local another <close> = assert(Browser.start())
+      folder = another._link.folder
+      assert(Poll.notifier():wait())
+    end)
+    while folder == "" do assert(Clock.sleep(Clock.ms(5))) end
+    assert(Fs.status(folder)!.exists)
+    task:kill()
+    local _, _ = task:join()
+    assert(not Fs.status(folder)!.exists)
+
+    local asking = Poll.spawn(function()
+      assert(page:run(("x"):rep(20000000)) == nil)
+    end)
+    assert(Clock.sleep(Clock.ms(5)))
+    asking:cancel()
+    assert(asking:join())
+    assert(page:run("1 + 1")! == 2)
+  end)
 end

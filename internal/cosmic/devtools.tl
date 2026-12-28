@@ -35,16 +35,18 @@ local record Call
   mut trouble?: Failure
 end
 
---- The pipe to Chromium. Its commands go out one at a time, and one task hears its replies and events.
+--- The pipe to Chromium. One task writes its commands, so that a cancel or a kill of the task that asks cuts none in two,
+--- and one hears its replies and events.
 local class Link
   child: Child.Handle
-  input: Stream.Writer
-  turn: Poll.Lock
+  --- The commands to write, and what tells of one.
+  mut going: mut {string}
+  more: Poll.Notifier
+  mut writing?: Poll.Task
   --- Told of each thing that comes, for what waits to look again.
   news: Poll.Notifier
   --- Where Chromium keeps its files.
   folder: string
-  mut listening?: Poll.Task
   calls: mut {integer: Call}
   mut last: integer
   --- Why there is no more to hear, once there is not.
@@ -60,17 +62,26 @@ local class Link
     if session ~= "" then message["sessionId"] = session end
     local line, unfit = Json.encode(message)
     if line == nil then return nil, unfit end
+    local ended = self.ended
+    if ended ~= nil then return nil, ended end
     local call: Call = {}
     self.calls[id] = call
-    local mine, why = self.turn:acquire()
-    if mine == nil then return nil, why end
-    local sent, broken = self.input:write(line .. "\0")
-    self.turn:release()
-    if sent == nil then
-      self.calls[id] = nil
-      return nil, self.ended or broken
-    end
+    self.going[#self.going + 1] = line .. "\0"
+    self.more:notify_all()
     return call
+  end
+
+  --- Writes what [`post`] leaves, until the pipe is closed.
+  function write(self, input: Stream.Writer)
+    while true do
+      local some = table.concat(self.going)
+      self.going = {}
+      if some == "" then
+        if self.more:wait() == nil then return end
+      elseif input:write(some) == nil then
+        return
+      end
+    end
   end
 
   --- Waits until `ready` gives something, or says that `what` did not come before `deadline`.
@@ -103,7 +114,7 @@ local class Link
 
   --- Takes one message of Chromium.
   function take(self, line: string)
-    local message = Json.decode_object(line, { null_value = Json.null })
+    local message = Json.decode_object(line, { null_value = Json.null, lone_surrogates = true })
     if message == nil then return end
     local id = Json.integer_of(message["id"])
     if id == nil then
@@ -144,13 +155,13 @@ local class Link
     local said = if result ~= nil then (result.stderr or ""):match("^%s*(.-)%s*$") or "" else "" end
     self.ended = Failure.new("browser: Chromium ended" .. (if said == "" then "" else ":\n" .. said:sub(1, 2000) end))
     self.news:notify_all()
+    local writing = self.writing
+    if writing ~= nil then writing:cancel() end
   end
 
-  --- Ends Chromium, and removes its files.
+  --- Ends Chromium, and removes its files. The two tasks end by themselves, as the pipe does.
   function close(self)
     local _, _ = self.child:close()
-    local listening = self.listening
-    if listening ~= nil then local _, _ = listening:join() end
     local _, _ = Fs.remove_tree(self.folder)
   end
 end
@@ -194,19 +205,18 @@ function devtools.start(program: string, args: {string}): (Link) | (nil, Failure
   local child, why = Child.start(argv, {
     cwd = folder, env = env,
     stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Child.FOREVER, ends_with_parent = true,
-    capture_limit = 64 * 1024 * 1024,
   })
   if child == nil then
     local _, _ = Fs.remove_tree(folder)
     return nil, why
   end
   local link: Link = {
-    child = child, input = assert(child.stdin_stream), turn = Poll.lock("browser: a call outside a task of Poll.run"),
-    news = Poll.notifier(), folder = folder, listening = nil, calls = {}, last = 0, ended = nil,
+    child = child, going = {}, more = Poll.notifier(), news = Poll.notifier(), folder = folder, writing = nil, calls = {}, last = 0, ended = nil,
     heard = function(_: string, _: string, _: Object) end,
   }
-  local output = assert(child.stdout_stream)
-  link.listening = Poll.spawn(function() link:listen(output) end)
+  local input, output = assert(child.stdin_stream), assert(child.stdout_stream)
+  link.writing = Poll.spawn(function() link:write(input) end)
+  Poll.spawn(function() link:listen(output) end)
   return link
 end
 

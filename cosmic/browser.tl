@@ -25,6 +25,10 @@
 --- A test waits for what it needs with [`Page.wait`], and never for a time. [`Page.click`] and [`Page.tap`] wait
 --- until the element is there, stands still, and is not covered.
 ---
+--- A dialog that a page opens closes at once, as nobody is there to answer: `confirm` gives false and `prompt` null.
+---
+--- Chrome does not start for root, as in a container, without `args = { "--no-sandbox" }`.
+---
 --- A sandboxed test worker cannot start Chromium, so such tests run unsandboxed. Give the file
 --- `Test.policy{ timeout = 60, loopback = { "127.0.0.1" }, env = { "PATH", "COSMIC_BROWSER" }, requires = { "env:COSMIC_BROWSER" } }`,
 --- which counts its tests as not applicable elsewhere, and run
@@ -82,7 +86,7 @@ local record Point
   y: number
 end
 
---- A rectangle in a page, with its top left at `x`, `y`.
+--- A rectangle in a page, in its pixels from the top left of the document.
 local record Box
   --- Its left.
   x: number
@@ -119,7 +123,7 @@ local record Request
   method: string
   --- The headers that the page set, and some of the browser's own.
   headers: {string: string}
-  --- "" for none, and for one with a file in it.
+  --- "" for none. Files in it are left out.
   body: string
 end
 
@@ -162,8 +166,8 @@ local FIND <const> = [[async (selector, text) => {
   const it = all.find(it => { const {width, height} = it.getBoundingClientRect(); return width && height && getComputedStyle(it).visibility == 'visible'; });
   if (!it) throw 'it does not show';
   const middle = () => { const {x, y, width, height} = it.getBoundingClientRect(); return {x: x + width / 2, y: y + height / 2}; };
-  let was = middle();
-  if (was.x < 0 || was.y < 0 || was.x >= innerWidth || was.y >= innerHeight) { it.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); was = middle(); }
+  it.scrollIntoViewIfNeeded();
+  const was = middle();
   await new Promise(done => requestAnimationFrame(done));
   const is = middle();
   if (is.x != was.x || is.y != was.y) throw 'it moves';
@@ -201,6 +205,8 @@ local class Page
   --- What they wrote to the console, and what the browser added there, such as an address that did not load.
   console: mut {string}
   _link: Devtools.Link
+  --- Those of the browser, by the context of each.
+  _pages: mut {string: Page}
   _context: string
   _phone: boolean
   _patience: integer
@@ -210,9 +216,12 @@ local class Page
   --- The page and all that runs for it, such as its workers, by session.
   _sessions: mut {string: boolean}
   _answers: mut {Answer}
-  --- The document whose load ended last, and why it is an error page, "" for a good one.
-  mut _loaded: string
+  --- Each document that the page has shown, whether the last one has loaded, and the address that it is an error page
+  --- for, "" for a good one.
+  _documents: mut {string}
+  mut _loaded: boolean
   mut _refused: string
+  mut _scale: number
   --- The bits of the modifiers that are down.
   mut _held: integer
   mut _at: Point
@@ -238,10 +247,10 @@ local class Page
     return true
   end
 
-  --- Waits for the load of a document other than `old`, or of `new` where that is known.
-  function _arrive(self, old: string, new: string?, deadline: integer, url: string): (true) | (nil, Failure)
+  --- Waits until `came` says that the page has got to a new document, and that one, or one that it leads to, has loaded.
+  function _arrive(self, came: function(): boolean, deadline: integer, url: string): (true) | (nil, Failure)
     local there, why = self._link:await(deadline, "the load of " .. url, function(): boolean?
-      return if (new == nil and self._loaded ~= old) or self._loaded == new then true else nil end
+      return if self._loaded and came() then true else nil end
     end)
     if there == nil then return nil, why end
     if self._refused ~= "" then
@@ -250,7 +259,7 @@ local class Page
     return true
   end
 
-  --- Goes to `url`, and waits until the page there has loaded.
+  --- Goes to `url`, and waits until the page there has loaded, or the one that it leads to before it has.
   function go(self, url: string): (true) | (nil, Failure)
     local deadline = by(self._patience)
     local gone, why = self:send("Page.navigate", { url = url })
@@ -260,24 +269,27 @@ local class Page
     local loader = Json.string_of(gone["loaderId"])
     -- One within the page that is there, as to "#part", loads nothing.
     if loader == nil then return true end
-    return self:_arrive("", loader, deadline, url)
+    return self:_arrive(function(): boolean
+      for _, one in ipairs(self._documents) do
+        if one == loader then return true end
+      end
+      return false
+    end, deadline, url)
   end
 
   --- Loads the page again, and waits until it has loaded.
   function reload(self): (true) | (nil, Failure)
     local deadline = by(self._patience)
-    local tree, why = self:send("Page.getFrameTree")
-    if tree == nil then return nil, why end
-    local frame = part(part(tree, "frameTree"), "frame")
-    local sent, unsent = self:send("Page.reload")
-    if sent == nil then return nil, unsent end
-    return self:_arrive(text_of(frame, "loaderId"), nil, deadline, Json.string_of(frame["url"]) or "the page")
+    local before = #self._documents
+    local sent, why = self:send("Page.reload")
+    if sent == nil then return nil, why end
+    return self:_arrive(function(): boolean return #self._documents > before end, deadline, "the page")
   end
 
   --- Runs `script` and gives its value, as JSON says it; [`Json.null`] for `undefined`, and `true` for an element.
-  function _evaluate(self, script: string): (Json.Value) | (nil, Failure)
-    local reply, why = self:send("Runtime.evaluate",
-      { expression = script, awaitPromise = true, returnByValue = true, userGesture = true })
+  function _evaluate(self, script: string, deadline: integer): (Json.Value) | (nil, Failure)
+    local reply, why = self._link:ask(self._session, "Runtime.evaluate",
+      { expression = script, awaitPromise = true, returnByValue = true, userGesture = true }, deadline)
     if reply == nil then return nil, why end
     local raised = Json.object_of(reply["exceptionDetails"])
     if raised ~= nil then
@@ -299,26 +311,29 @@ local class Page
     local with, unfit = Json.encode(Json.array({ ... }))
     if with == nil then return nil, unfit end
     return self:_evaluate("(async () => { const it = (" .. script .. "\n), value = await (typeof it == 'function' ? it(..." ..
-        with .. ") : it); return value instanceof Node || value; })()")
+        with .. ") : it); return value instanceof Node || value; })()", by(self._patience))
   end
 
-  --- What [`Page.wait`] does, with `what` to name in a failure.
-  function _look(self, what: string, script: string, with: string): (Json.Value) | (nil, Failure)
+  --- What [`Page.wait`] does, with `what` to name in a failure. `given` is what it gives for the `value` in the page.
+  function _look(self, what: string, script: string, with: string, given: string): (Json.Value) | (nil, Failure)
     local deadline = by(self._patience)
     while true do
       -- The page gives up shortly before the command does, to say why.
       local left = ((math.max(deadline - Clock.monotonic_ns(), 0) // 1000000) * 9) // 10
       local reply, why = self:_evaluate("(async () => { const end = performance.now() + " .. tostring(left) ..
           "; for (let why;;) { try { why = 'not yet'; const it = (" .. script .. "\n), value = await (typeof it == 'function' ? it(..." .. with ..
-          ") : it); if (value) return {value: value instanceof Node || value}; } catch (error) { why = String(error?.stack ?? error); }" ..
-          " if (performance.now() > end) return {why}; await new Promise(done => { requestAnimationFrame(done); setTimeout(done, 100); }); } })()")
+          ") : it); if (value) return {value: " .. given .. "}; } catch (error) { why = String(error?.stack ?? error); }" ..
+          " if (performance.now() > end) return {why}; await new Promise(done => { requestAnimationFrame(done); setTimeout(done, 100); }); } })()", deadline)
       if reply ~= nil then
         local said = Json.object_of(reply) or {}
         local value = said["value"]
         if value ~= nil then return value end
         return nil, Failure.timeout("browser: waited in vain for " .. what .. ": " .. text_of(said, "why"))
       end
-            -- A new load takes the old page's scripts with it.
+      if why.kind == "timeout" then
+        return nil, Failure.timeout("browser: waited in vain for " .. what)
+      end
+      -- A new load takes the old page's scripts with it.
       local gone = why.code == REFUSED
       if not gone or Clock.monotonic_ns() >= deadline then return nil, why end
       local slept, stopped = Clock.sleep(Clock.ms(10))
@@ -332,7 +347,7 @@ local class Page
   function wait(self, script: string, ...: Json.Value): (true) | (nil, Failure)
     local with, unfit = Json.encode(Json.array({ ... }))
     if with == nil then return nil, unfit end
-    local value, why = self:_look(script, script, with)
+    local value, why = self:_look(script, script, with, "true")
     if value == nil then return nil, why end
     return true
   end
@@ -342,7 +357,7 @@ local class Page
   function find(self, selector: string, text?: string): (Point) | (nil, Failure)
     local with, unfit = Json.encode(Json.array({ selector, text or "" }))
     if with == nil then return nil, unfit end
-    local box, why = self:_look(selector .. (if text == nil then "" else " with " .. text end), FIND, with)
+    local box, why = self:_look(selector .. (if text == nil then "" else " with " .. text end), FIND, with, "value")
     if box == nil then return nil, why end
     local it = Json.object_of(box) or {}
     return { x = Json.number_of(it["x"]) or 0, y = Json.number_of(it["y"]) or 0 }
@@ -477,11 +492,14 @@ local class Page
   --- Presses a key, such as "Enter", "ArrowLeft" or "a", or several at once, such as "Control+Shift+z". The names are
   --- those of `KeyboardEvent.key`.
   function press(self, chord: string): (true) | (nil, Failure)
-    local names = keys.chord(chord)
+    local names, held = keys.chord(chord), self._held
     local commands: mut {Devtools.Command} = {}
     for _, name in ipairs(names) do
       local one, why = self:_key(name, true)
-      if one == nil then return nil, why end
+      if one == nil then
+        self._held = held
+        return nil, why
+      end
       commands[#commands + 1] = one
     end
     for i = #names, 1, -1 do
@@ -504,10 +522,12 @@ local class Page
     return self:_send_all({ one })
   end
 
-  --- Gives what shows the size `width` by `height`, as a person does who turns the phone or opens its keyboard.
+  --- Gives what shows the size `width` by `height`, as a person does who turns the phone or opens its keyboard, and
+  --- `scale` pixels of the screen for one of the page, as many as before by default.
   function resize(self, width: integer, height: integer, scale?: number): (true) | (nil, Failure)
+    self._scale = scale or self._scale
     local done, why = self:send("Emulation.setDeviceMetricsOverride",
-      { width = width, height = height, deviceScaleFactor = scale or 0, mobile = self._phone })
+      { width = width, height = height, deviceScaleFactor = self._scale, mobile = self._phone })
     if done == nil then return nil, why end
     return true
   end
@@ -525,14 +545,19 @@ local class Page
   end
 
   --- Answers what the page and its workers ask of each address that `pattern` stands for, in which "*" is any text:
-  --- `answer` gives the reply, or nil to let the network give it. Of two patterns that fit, the later one counts.
+  --- `answer` gives the reply, or nil to let the network give it. Of two patterns that fit, the later one counts. Where
+  --- the browser asks an address of another site for leave first, that "OPTIONS" request comes here too.
   ---
   ---     assert(page:answer("https://api.example.com/*", function(request: Browser.Request): Browser.Reply?
   ---       return { headers = { ["access-control-allow-origin"] = "*" }, body = "{}" }
   ---     end))
   function answer(self, pattern: string, answer: function(request: Request): Reply?): (true) | (nil, Failure)
     table.insert(self._answers, 1, { pattern = pattern, answer = answer })
+    local sessions: mut {string} = {}
     for session in pairs(self._sessions) do
+      sessions[#sessions + 1] = session
+    end
+    for _, session in ipairs(sessions) do
       local done, why = self._link:ask(session, "Fetch.enable", self:_asked(), by(self._patience))
       if done == nil and session == self._session then return nil, why end
     end
@@ -555,9 +580,14 @@ local class Page
     for name, value in pairs(part(asks, "headers")) do
       headers[name] = Json.string_of(value) or ""
     end
+    local body: mut {string} = {}
+    for _, one in ipairs(Json.array_of(asks["postDataEntries"]) or {}) do
+      local bytes, _ = Codec.unbase64(text_of(Json.object_of(one) or {}, "bytes"))
+      body[#body + 1] = bytes or ""
+    end
     local request: Request = {
       url = text_of(asks, "url"), method = Json.string_of(asks["method"]) or "GET", headers = headers,
-      body = text_of(asks, "postData"),
+      body = table.concat(body),
     }
     local id = text_of(says, "requestId")
     for _, one in ipairs(self._answers) do
@@ -569,10 +599,15 @@ local class Page
           return
         end
         if reply ~= nil then
-          local _, _ = self._link:post(session, "Fetch.fulfillRequest", {
+          local done, why = self._link:ask(session, "Fetch.fulfillRequest", {
             requestId = id, responseCode = reply.status or 200, responseHeaders = listed(reply.headers or {}),
             body = Codec.base64(reply.body or ""),
-          })
+          }, by(self._patience))
+          -- Chromium refuses a reply that cannot be one, and also one to a request that the page has given up.
+          if done == nil and self._link:ask(session, "Fetch.failRequest", { requestId = id, errorReason = "Failed" },
+              by(self._patience)) ~= nil then
+            add(self.errors, "the answer to " .. request.url .. ": " .. why.message)
+          end
           return
         end
         break
@@ -583,6 +618,7 @@ local class Page
 
   --- Closes the page and forgets its storage.
   function close(self): (true) | (nil, Failure)
+    self._pages[self._context] = nil
     local done, why = self._link:ask("", "Target.disposeBrowserContext", { browserContextId = self._context }, by(self._patience))
     if done == nil then return nil, why end
     return true
@@ -626,12 +662,22 @@ local class Browser
     if made == nil then return nil, why end
     local context = text_of(made, "browserContextId")
     local page: Page = {
-      errors = {}, console = {}, _link = self._link, _context = context, _phone = how.phone == true, _patience = patience,
-      _session = "", _frame = "", _sessions = {}, _answers = {}, _loaded = "", _refused = "", _held = 0, _at = { x = 0, y = 0 },
+      errors = {}, console = {}, _link = self._link, _pages = self._pages, _context = context, _phone = how.phone == true, _patience = patience,
+      _session = "", _frame = "", _sessions = {}, _answers = {}, _documents = {}, _loaded = false, _refused = "", _scale = how.scale or 1, _held = 0, _at = { x = 0, y = 0 },
       _pressed = "none", _fingers = 0,
     }
     self._pages[context] = page
-    local opened, closed = self._link:ask("", "Target.createTarget", { url = "about:blank", browserContextId = context }, deadline)
+    local opened, unopened = self:_open(page, how, deadline)
+    if opened == nil then
+      local _, _ = page:close()
+      return nil, unopened
+    end
+    return page
+  end
+
+  --- Opens `page` in its context, and makes it what `how` says.
+  function _open(self, page: Page, how: PageOptions, deadline: integer): (true) | (nil, Failure)
+    local opened, closed = self._link:ask("", "Target.createTarget", { url = "about:blank", browserContextId = page._context }, deadline)
     if opened == nil then return nil, closed end
     local there, late = self._link:await(deadline, "a page", function(): boolean?
       return if page._session ~= "" then true else nil end
@@ -642,9 +688,7 @@ local class Browser
       { name = "Emulation.setTouchEmulationEnabled", with = { enabled = page._phone, maxTouchPoints = if page._phone then 5 else 1 end } },
     })
     if ready == nil then return nil, unready end
-    local sized, unsized = page:resize(how.width or 1280, how.height or 720, how.scale or 1)
-    if sized == nil then return nil, unsized end
-    return page
+    return page:resize(how.width or 1280, how.height or 720)
   end
 
   --- Ends Chromium, and every page with it.
@@ -659,10 +703,9 @@ end
 
 --- Follows what belongs to a page: the page itself, its workers, and the pages that it opens. Each waits until it is set
 --- up, so nothing that it does is missed.
-local function attached(link: Devtools.Link, pages: {string: Page}, says: Object)
+local function attached(link: Devtools.Link, page: Page?, says: Object)
   local session = text_of(says, "sessionId")
   local info = part(says, "targetInfo")
-  local page = pages[text_of(info, "browserContextId")]
   local kind = text_of(info, "type")
   local commands: mut {Devtools.Command} = {}
   if page ~= nil then
@@ -680,15 +723,12 @@ local function attached(link: Devtools.Link, pages: {string: Page}, says: Object
     if #page._answers > 0 then commands[#commands + 1] = { name = "Fetch.enable", with = asked } end
   end
   commands[#commands + 1] = { name = "Runtime.runIfWaitingForDebugger", with = {} }
-  Poll.spawn(function()
-    for _, one in ipairs(commands) do
-      if link:post(session, one.name, one.with) == nil then return end
-    end
-    if page ~= nil and kind == "page" and page._session == "" then
-      page._session, page._frame = session, text_of(info, "targetId")
-      link.news:notify_all()
-    end
-  end)
+  for _, one in ipairs(commands) do
+    if link:post(session, one.name, one.with) == nil then return end
+  end
+  if page ~= nil and kind == "page" and page._session == "" then
+    page._session, page._frame = session, text_of(info, "targetId")
+  end
 end
 
 --- Takes an event of `session`, which is one of `page`.
@@ -710,20 +750,21 @@ local function happened(link: Devtools.Link, page: Page, session: string, event:
     add(page.console, text_of(entry, "text") .. " " .. text_of(entry, "url"))
   elseif event == "Fetch.requestPaused" then
     Poll.spawn(function() page:_reply(session, says) end)
+  elseif event == "Page.javascriptDialogOpening" then
+    -- Nobody is there to answer, and the page stands still until someone does.
+    local _, _ = link:post(session, "Page.handleJavaScriptDialog", { accept = says["type"] == "beforeunload" })
   elseif session ~= page._session then
     return
   elseif event == "Page.frameNavigated" then
     local frame = part(says, "frame")
-    if frame["parentId"] == nil then page._refused = text_of(frame, "unreachableUrl") end
-  elseif event == "Page.lifecycleEvent" then
-    if says["name"] == "load" and says["frameId"] == page._frame then
-      page._loaded = text_of(says, "loaderId")
+    if frame["parentId"] == nil then
+      add(page._documents, text_of(frame, "loaderId"))
+      page._loaded, page._refused = false, text_of(frame, "unreachableUrl")
     end
-  elseif event == "Page.javascriptDialogOpening" then
-    -- Nobody is there to answer, and the page stands still until someone does.
-    Poll.spawn(function()
-      local _, _ = link:post(session, "Page.handleJavaScriptDialog", { accept = says["type"] == "beforeunload" })
-    end)
+  elseif event == "Page.lifecycleEvent" then
+    if says["name"] == "load" and says["frameId"] == page._frame and text_of(says, "loaderId") == page._documents[#page._documents] then
+      page._loaded = true
+    end
   end
 end
 
@@ -761,8 +802,11 @@ function Browser.start(options?: Browser.Options): (Browser) | (nil, Failure)
   if link == nil then return nil, why end
   link.heard = function(session: string, event: string, says: Object)
     if event == "Target.attachedToTarget" then
-      attached(link, pages, says)
-      local page = pages[text_of(part(says, "targetInfo"), "browserContextId")]
+      local info = part(says, "targetInfo")
+      -- The browser and each page tell of a service worker. It is followed once, for the browser.
+      local again = session ~= "" and info["type"] == "service_worker"
+      local page = if again then nil else pages[text_of(info, "browserContextId")] end
+      attached(link, page, says)
       if page ~= nil then owners[text_of(says, "sessionId")] = page end
     elseif event == "Target.detachedFromTarget" then
       local gone = text_of(says, "sessionId")
