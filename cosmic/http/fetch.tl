@@ -120,8 +120,8 @@ local CROSS_ORIGIN_KEPT <const>: {string: boolean} = {
   ["content-length"] = true, ["content-type"] = true, ["range"] = true, ["user-agent"] = true,
 }
 
---- Methods retried when a kept connection closes before sending any response bytes (the server closed it as the
---- request was sent). Other methods may have been acted on, so the caller must retry them (RFC 9110 9.2.2).
+--- Methods retried when a connection closes before sending any response bytes: a kept one (the server closed it as the
+--- request was sent), or a new one that was reset, once. Other methods may have been acted on, so the caller must retry them (RFC 9110 9.2.2).
 local IDEMPOTENT <const>: {string: boolean} = {
   ["GET"] = true, ["HEAD"] = true, ["OPTIONS"] = true, ["TRACE"] = true, ["PUT"] = true, ["DELETE"] = true,
 }
@@ -898,6 +898,12 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
     if made == nil then return nil, why end
     lease = made
     local got, refused, _ = asked_on(made, request(), false)
+    if got == nil and again and upload == nil and refused!.errno == sys.ECONNRESET then
+      made, why = begun(hop, opts, proxy, use, connect_deadline(opts, deadline))
+      if made == nil then return nil, why end
+      lease = made
+      got, refused, _ = asked_on(made, request(), false)
+    end
     if got == nil then return nil, refused! end
     response = got
   end
@@ -994,8 +1000,10 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
       end
     end,
   }
+  -- Whether a new connection was reset.
+  local reset = false
   while true do
-    -- A streamed body can only be read once, so it cannot retry if a kept connection fails.
+    -- A streamed body can only be read once, so it cannot retry if a connection fails.
     local again = IDEMPOTENT[hop.method] == true
     local kept = if streamed or scripted then nil else take(use, if again then IDLE_NS else FRESH_NS end) end
     local conn: Net.Conn
@@ -1008,7 +1016,11 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     end
     local answer, why, unanswered = H1.send(conn, request, kept and kept.parser)
     if answer ~= nil then return answer end
-    if kept == nil or not unanswered or not again then return nil, why end
+    if not unanswered or not again then return nil, why end
+    if kept == nil then
+      if reset or streamed or scripted or why.errno ~= sys.ECONNRESET then return nil, why end
+      reset = true
+    end
   end
 end
 
@@ -1023,6 +1035,66 @@ local function skip(body: Stream.Reader, size: integer?)
     if chunk == nil or chunk == false then break end
     left = left - #chunk
   end
+end
+
+--- The body of a reply that the server names by a strong ETag. If its connection is reset, the server is asked for the rest
+--- of the same one (RFC 9110 13.1.5), each time that some more of it came.
+local class Rejoined is Stream.Reader
+  mut source: Stream.Reader
+  --- Returns the body from the byte `at` on, or nil if the server does not give it.
+  rest: function(at: integer): Stream.Reader?
+  --- How many bytes were read.
+  mut at: integer
+  --- Whether any came from `source`.
+  mut moved: boolean
+  skip?: function(Rejoined, n: integer): (true) | (nil, Failure)
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    while true do
+      local chunk, why = self.source:read(max_bytes)
+      if chunk == false then return false end
+      if chunk ~= nil then
+        self.at, self.moved = self.at + #chunk, true
+        return chunk
+      end
+      if why.errno ~= sys.ECONNRESET or not self.moved then return nil, why end
+      local rest = self.rest(self.at)
+      if rest == nil then return nil, why end
+      local _, _ = self.source:close()
+      self.source, self.moved = rest, false
+    end
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.source:close()
+  end
+end
+
+--- Returns the body of `got`, the final reply to `hop`, which `send` sends: one that goes on over another connection, if
+--- the reply can be asked for in parts.
+local function rejoined(got: H1.Answer, hop: Hop, send: function(Hop): (H1.Answer) | (nil, Failure)): Stream.Reader
+  local tag, size = got.headers["etag"] or "", Fields.length(got.headers["content-length"] or "")
+  if hop.method ~= "GET" or got.status ~= 200 or tag:sub(1, 1) ~= '"' or size == nil or hop.fields["range"] ~= nil then
+    return got.body
+  end
+  local function rest(at: integer): Stream.Reader?
+    local fields: mut {string:string} = {}
+    for name, value in pairs(hop.fields) do
+      fields[name] = value
+    end
+    fields["range"], fields["if-range"] = ("bytes=%d-"):format(at), tag
+    local more, _ = send({ parts = hop.parts, authority = hop.authority, origin = hop.origin, method = "GET", sent = hop.sent,
+      fields = fields, first = hop.first, deadline = hop.deadline })
+    if more == nil then return nil end
+    if more.status == 206 and more.headers["etag"] == tag and
+        more.headers["content-range"] == ("bytes %d-%d/%d"):format(at, size - 1, size) then
+      return more.body
+    end
+    local _, _ = more.body:close()
+    return nil
+  end
+  local body: Rejoined = { source = got.body, rest = rest, at = 0, moved = true, skip = nil }
+  return body
 end
 
 --- Sends `method` to `url` (already escaped) and waits for the final response's headers, following redirects as
@@ -1070,14 +1142,12 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   local first = parts.scheme .. "://" .. authority
   local hop: Hop = { parts = parts, authority = authority, origin = first, method = method, sent = sent, fields = fields, first = true,
     deadline = deadline_of(opts.timeout_ns, Clock.monotonic_ns()) }
+  local function send(to: Hop): (H1.Answer) | (nil, Failure)
+    if h1 then return over_h1(to, opts, names) end
+    return over_h2(to, opts)
+  end
   while true do
-    local got: H1.Answer? = nil
-    local failed: Failure? = nil
-    if h1 then
-      got, failed = over_h1(hop, opts, names)
-    else
-      got, failed = over_h2(hop, opts)
-    end
+    local got, failed = send(hop)
     if got == nil then
       return nil, failed
     end
@@ -1085,7 +1155,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     if location == "" then location = nil end
     local redirect = status >= 300 and status < 400 and status ~= 304
     if not (follow and redirect and location ~= nil) then
-      return { status = status, headers = got.headers, url = shown(hop), body = got.body }
+      return { status = status, headers = got.headers, url = shown(hop), body = if opts.script == nil then rejoined(got, hop, send) else got.body end }
     end
     skip(got.body, got.left)
     -- A failed request body fails the request even if the server sent a redirect.

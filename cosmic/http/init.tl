@@ -219,9 +219,13 @@ local record Http
   --- When a response is read to the end, the client keeps the connection for the next request to the same server. If
   --- the server closes a kept connection before the next request, the client dials again. If the server closes it
   --- just as a request is sent, the client retries on a new connection for GET, HEAD, OPTIONS, TRACE, PUT, and
-  --- DELETE. Any other method fails instead, because the server may have acted on it. For those other methods, the
+  --- DELETE. It does so once if a new connection is reset before the response, as when the program was saved with its
+  --- machine ([`cosmic.machine`]) and goes on later. Any other method fails instead, because the server may have acted on it. For those other methods, the
   --- client reuses a kept connection only within two seconds of the last response and dials a new one after that. A
   --- request with a Reader `body` is read once and always uses a new connection.
+  ---
+  --- If the connection is reset while the body of a GET arrives, the client asks for the rest of it, if the response has a
+  --- Content-Length and a strong ETag. The read fails if the server does not send the rest of the same body.
   ---
   --- If the innermost open [`Signal.guard`] holds an unread SIGHUP, SIGINT, or SIGTERM, opening a request fails with
   --- "interrupted". Every `read` of a body also fails with "interrupted", even if data is already buffered, so the
