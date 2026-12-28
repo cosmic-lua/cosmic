@@ -67,6 +67,8 @@ struct handle {
   unsigned born;
   int64_t busy_ms;
   int64_t deadline_ms;
+  /* The busy handler declined during the last call ([`begin_wait`]). */
+  bool declined;
   int64_t pause_ms;
   bool cancelled;
   /* What each call may run for, in milliseconds, -1 for no limit
@@ -133,6 +135,25 @@ struct statement {
   bool parkable;
 };
 
+/* SQLite's busy handler, installed by [`handle_busy_timeout`]: waits a
+ * moment, or declines at the end of the wait, or at once where the caller
+ * parks ([`begin_parkable_wait`]). */
+static int wait_busy (void *context, int previous) {
+  (void)previous;
+  struct handle *h = context;
+  if (h->parks) {
+    h->parked = h->declined = true;
+    return 0;
+  }
+  if (h->deadline_ms < 0) {
+    h->deadline_ms = cosmic_deadline_ms(h->busy_ms);
+  }
+  int status = cosmic_paused(h->deadline_ms, &h->pause_ms);
+  if (status == EINTR) h->cancelled = true;
+  h->declined = status != 0;
+  return status == 0;
+}
+
 /* A budget belongs to one call, not one locking event: SQLite can ask
  * again with count zero for another statement in the same exec. The
  * clock is read only if the installed handler actually meets a lock. */
@@ -143,6 +164,12 @@ static void begin_wait (struct handle *h) {
   h->run_deadline_ms = h->run_ms < 0 ? -1 : cosmic_deadline_ms(h->run_ms);
   h->stop = STOP_NONE;
   if (h->busy_ms < 0) return;
+  /* After its handler declines, SQLite calls it no more until a statement
+   * next runs. A step that failed may leave its statement expired, and the
+   * next step then reads the schema before it runs: that read would fail at
+   * a lock without a wait. Installing the handler again prevents it. */
+  if (h->declined) sqlite3_busy_handler(h->db, wait_busy, h);
+  h->declined = false;
   h->deadline_ms = -1;
   h->pause_ms = 1;
   h->cancelled = false;
@@ -157,21 +184,6 @@ static void begin_wait (struct handle *h) {
 static void begin_parkable_wait (lua_State *L, struct handle *h, int blocks) {
   begin_wait(h);
   h->parks = !lua_toboolean(L, blocks) && lua_isyieldable(L);
-}
-
-static int wait_busy (void *context, int previous) {
-  (void)previous;
-  struct handle *h = context;
-  if (h->parks) {
-    h->parked = true;
-    return 0;
-  }
-  if (h->deadline_ms < 0) {
-    h->deadline_ms = cosmic_deadline_ms(h->busy_ms);
-  }
-  int status = cosmic_paused(h->deadline_ms, &h->pause_ms);
-  if (status == EINTR) h->cancelled = true;
-  return status == 0;
 }
 
 /* Whether a call on `h` that starts a run must wait for the statement
