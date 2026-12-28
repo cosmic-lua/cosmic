@@ -367,10 +367,13 @@ makes multi-file changes atomic, so a closed tab or power loss leaves
 either the old state or the new. A write reserves its space in the
 browser's quota before it is accepted and is refused when the quota is
 full, so accepted bytes can be committed, and files can still be read,
-changed, and removed. Reserved space that no commit used is zeros at the
-end of a file. A database in shared memory (`SharedFiles`) reserves only
-at the commit. Each block is sealed with
-XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
+changed, and removed. The journal of a database reserves 1 MiB with its
+first write and keeps them, because SQLite needs a journal to remove what
+fills a disk. A volume deletes a large file in several transactions, each
+with a short journal. Reserved space that no commit used is zeros at the end of a
+file. A database in shared memory (`SharedFiles`) reserves only at the
+commit. Each block is sealed with XChaCha20-Poly1305 and bound to its
+pool, file, and offset. This does
 not hide or detect file counts, file lengths, rollback to an older copy
 of a file or block, or file truncation. Other code in the same origin is
 trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at

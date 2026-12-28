@@ -168,7 +168,8 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
     if taken == nil then return nil, take_why end
     before = taken
     local put, put_why = db:exec(FRESH .. [[
-      UPDATE file SET path = NULL, directory = NULL, changed = (SELECT max(taken) FROM snapshot) WHERE id IN (SELECT id FROM file_then);
+      UPDATE file SET path = NULL, directory = NULL, changed = CASE changed WHEN -1 THEN -1 ELSE (SELECT max(taken) FROM snapshot) END
+        WHERE id IN (SELECT id FROM file_then);
       INSERT INTO piece (id, bytes) SELECT r.id << 24 | (p.id & 0xffffff), p.bytes
         FROM fresh r CROSS JOIN piece p ON p.id >= r.was << 24 AND p.id < (r.was + 1) << 24 WHERE p.id NOT IN (SELECT id FROM piece_then);
       INSERT INTO piece (id, bytes) SELECT r.id << 24 | (p.id & 0xffffff), p.bytes

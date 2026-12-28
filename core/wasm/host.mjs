@@ -816,6 +816,9 @@ const LOG = DIRTY_MOST * (BLOCK + SEAL) + 2 ** 18;
 // How many blocks a pool holds opened, the last that were used, as to open one takes longer than all else of a read. The machine's disk
 // is one file, of which the start of each program reads the same blocks. That is 8 MB at most.
 const HELD_MOST = 2048;
+// How much place in the storage the journal of a database takes at once, where there is as much, and keeps however short it is, over a
+// new opening too: a full storage then still takes the next journal, without which SQLite could not even remove what fills it.
+const ROOM = 2 ** 20;
 // The image of a machine: its id and its size, then so many bytes at a time, each time sealed under a nonce that is their number.
 const IMAGE_HEAD = 32, IMAGE_SLOT = 1 << 20;
 const slotted = number => { const nonce = new Uint8Array(12); new DataView(nonce.buffer).setUint32(0, number, true); return nonce; };
@@ -930,7 +933,7 @@ class PooledBytes {
     this.length = this.handle.getSize();
     this.kept = this.written();
     this.granted = 0;
-    if (this.length > this.kept) this.handle.truncate(this.length = this.kept);
+    this.trims(Math.max(this.kept, this.room));
     this.ends(this.kept);
   }
   /** Where the bytes that a commit wrote end: what `takes` took for others is zeros behind them, as no seal is. */
@@ -959,7 +962,7 @@ class PooledBytes {
     if (end > this.length) {
       this.pool.logs();
       // More than that at once, where there is more: each time is a call of the system.
-      for (const length of [Math.min(2 * end, end + 2 ** 18), end]) try {
+      for (const length of [Math.max(this.room, Math.min(2 * end, end + 2 ** 18)), end]) try {
         this.handle.truncate(length);
         this.length = length;
         break;
@@ -967,6 +970,10 @@ class PooledBytes {
     }
     this.granted = Math.max(this.granted, end);
   }
+  /** Where the place ends that the file keeps, however short it is. */
+  get room() { return this.path?.endsWith('-journal') ? BYTES + ROOM : 0; }
+  /** Lets go of the place behind `length`. */
+  trims(length) { if (this.length > length) this.handle.truncate(this.length = length); }
   /** Takes the size of a file that ends at `end`. */
   ends(end) {
     const raw = Math.max(0, end - BYTES);
@@ -1056,7 +1063,11 @@ class PooledBytes {
   flush() { this.pool.commit(); }
   /** Puts sealed blocks, `[number, bytes]`, in their places in a file that ends at `end`. */
   place_blocks(blocks, end) {
-    if (this.kept > end) {
+    if (this.kept > end && end < this.room && this.granted <= this.room) {
+      // Zeros over the bytes, not a cut and a new length, which a full storage could refuse.
+      this.trims(this.room);
+      this.put(new Uint8Array(Math.min(this.kept, this.length) - end), end);
+    } else if (this.kept > end) {
       this.handle.truncate(end);
       if (this.granted > end) this.handle.truncate(this.granted);
       this.length = Math.max(end, this.granted);
@@ -1284,7 +1295,10 @@ export class PrivateFiles {
     }
     for (const {number, id, end, blocks} of files) {
       const [bytes, entry] = found.find(([one]) => one.number === number) ?? [];
-      if (entry?.id && id.every((byte, i) => byte === entry.id[i])) this.logged.push({bytes, end, blocks});
+      if (!entry?.id || !id.every((byte, i) => byte === entry.id[i])) continue;
+      // Before `take`, as its room goes by its name.
+      bytes.path = entry.path;
+      this.logged.push({bytes, end, blocks});
     }
     // A full disk may refuse them: they are then read from here ([`recall`]), and a later commit tries again.
     try { this.settle(); } catch { /* as said */ }
