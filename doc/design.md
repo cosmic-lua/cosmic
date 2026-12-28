@@ -279,6 +279,15 @@ startup loads first ([`internal/build/page_parts.tl`]), and
 order comes from the program's import graph rather than a profiling run,
 so packing never runs the program.
 
+With `--app`, the page also gets a service worker
+([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file.
+Each load asks the network for that list and the page, and takes each
+file from what the browser keeps under its digest, so it also works
+without a network. The program's index names the digest of each part, and
+a part is asked for with it, so the service worker never mixes parts of
+two versions. Over a slow network this is also
+the fastest reload, because no kept file is asked about.
+
 A page can also offer a virtual file whose bytes it generates on demand
 (`Host.offer`). Opening it opens a stream. An open, read, or write
 pauses the program inside that call until the page responds, in any
@@ -362,7 +371,8 @@ trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
 random points and verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
-persist across a reload.
+persist across a reload, and where the app starts with its server
+stopped.
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
@@ -2492,6 +2502,7 @@ with the status `proposed`.
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
+[`core/wasm/app/offline.js`]: ../core/wasm/app/offline.js
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs

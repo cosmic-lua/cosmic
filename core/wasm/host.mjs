@@ -635,17 +635,19 @@ const PART_MOST_MS = 60000;
 export class PartedBytes {
   /** `index` is the `index.json` of internal/build/page_parts.tl, with `url`, the folder of the parts; `say(text)` has why one is not
    *  to be had. */
-  constructor({url, size, page, per, first}, parts = [], say = console.error) {
-    Object.assign(this, {url, size, page, per, parts: [...parts], say, places: partPlaces({size, page, first})});
+  constructor({url, size, page, per, first, digests = []}, parts = [], say = console.error) {
+    Object.assign(this, {url, size, page, per, digests, parts: [...parts], say, places: partPlaces({size, page, first})});
   }
   /** Takes the part `number`, which has come. */
   take(number, blob) { this.parts[number] ??= blob; }
   /** The bytes of the part `number`. */
   long(number) { return Math.min(this.per, this.places.length - number * this.per) * this.page; }
+  /** Where the part `number` is. Its digest is with it, or what keeps files by their addresses could give one of another program. */
+  address(number) { return `${this.url}/${number}.wasm${this.digests[number] ? `?${this.digests[number]}` : ''}`; }
   part(number) {
     const part = this.parts[number];
     if (part instanceof Uint8Array) return part;
-    const url = `${this.url}/${number}.wasm`, length = this.long(number);
+    const url = this.address(number), length = this.long(number);
     try {
       return this.parts[number] = part ? new Uint8Array(new FileReaderSync().readAsArrayBuffer(part)) : this.load(url, length);
     } catch (error) {
@@ -703,21 +705,21 @@ const AT_ONCE = 6;
  *  has come, and `rest` of what it gives once the others have too. A part that did not come is loaded again when a program reads it. */
 export async function loadProgram(url, say) {
   const got = async name => {
-    const answer = await fetch(`${url}/${name}`);
-    if (!answer.ok) throw new Error(`${url}/${name} did not load: the answer is ${answer.status}`);
+    const answer = await fetch(name);
+    if (!answer.ok) throw new Error(`${name} did not load: the answer is ${answer.status}`);
     return answer;
   };
   let bytes, next = 0;
   const some = async to => {
     while (next < to) {
       const number = next++;
-      const part = await got(`program/${number}.wasm`).then(answer => answer.arrayBuffer()).catch(() => null);
+      const part = await got(bytes.address(number)).then(answer => answer.arrayBuffer()).catch(() => null);
       if (part?.byteLength === bytes.long(number)) bytes.take(number, new Uint8Array(part));
     }
   };
   const load = to => Promise.all(Array.from({length: AT_ONCE}, () => some(to)));
-  const [module] = await Promise.all([got('core.wasm').then(answer => WebAssembly.compileStreaming(answer)), (async () => {
-    const index = await (await got('program/index.json')).json();
+  const [module] = await Promise.all([got(`${url}/core.wasm`).then(answer => WebAssembly.compileStreaming(answer)), (async () => {
+    const index = await (await got(`${url}/program/index.json`)).json();
     bytes = new PartedBytes({...index, url: `${url}/program`}, [], say);
     await load(index.start);
   })()]);
