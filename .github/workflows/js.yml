@@ -8,7 +8,7 @@
   # and by the day's run. That one, or one by hand, makes and holds those of the newest release, with the js/ of that release, and puts them at
   # run.cosmic.as/VERSION/, with the name that a pin of the release has, to stay there as they are.
   # A pull request here also has a page of `cosmic pack --page --app` tried in the browsers of the runners' images: Firefox and Chrome in `js`,
-  # and Safari in `safari`, for which a train waits too.
+  # and Safari in `safari`, for which a train waits too. `js` runs the tests of `cosmic.browser` in that Chrome.
   "on": {
     pull_request: {
       types: ["opened", "synchronize", "reopened"],
@@ -19,6 +19,9 @@
         "core/wasm/**",
         "cosmic/cloudflare/**",
         "js/**",
+        "cosmic/browser*.tl",
+        "internal/cosmic/browser_keys.tl",
+        "internal/cosmic/devtools.tl",
       ],
     },
     schedule: [{cron: "41 11 * * *"}],
@@ -91,6 +94,21 @@
           "timeout-minutes": 5,
           # reads: core/wasm/page_check.mjs
           run: "node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" firefox geckodriver && node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" chrome chromedriver",
+        },
+        # Unsandboxed, as a sandboxed worker cannot start Chrome, and held to this leg's promises in
+        # internal/ci/capabilities.json, so that the tests fail where they would not run.
+        {
+          name: "test the browser module in Chrome",
+          if: "github.event_name == 'pull_request'",
+          "timeout-minutes": 5,
+          env: {
+            COSMIC_BROWSER: "google-chrome",
+            COSMIC_CI_REQUIRE_SANDBOX: "1",
+            COSMIC_TEST_SANDBOX: "0",
+            COSMIC_TEST_LEG: "browser",
+            COSMIC_TEST_PROMISES: "loopback,env:COSMIC_BROWSER",
+          },
+          run: "bin/cosmic test --all --show-output cosmic/browser_test.tl",
         },
         {
           name: "make the modules",
