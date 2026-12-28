@@ -929,8 +929,8 @@ export class PrivateFiles {
       // Where the storage is full, the first write that needs more of it asks again.
       try { files.logs(); } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
       const found = [];
-      for (const number of numbers) {
-        const bytes = await files.pooled(number);
+      // All at once, as the browser takes a while for each.
+      for (const bytes of await Promise.all(numbers.map(number => files.pooled(number)))) {
         found.push([bytes, bytes.entry()]);
         files.turn = Math.max(files.turn, bytes.turn);
       }
@@ -1009,7 +1009,10 @@ export class PrivateFiles {
     bytes.empty();
     this.spare.push(bytes);
   }
-  async refill() { while (this.spare.length < this.most) this.spare.push(await this.pooled(this.count++)); }
+  /** Makes the spare files, all at once: several programs that wait ask for them at a time. */
+  refill() {
+    return this.filling ??= Promise.all(Array.from({length: Math.max(0, this.most - this.spare.length)}, async () => { this.spare.push(await this.pooled(this.count++)); })).finally(() => { this.filling = null; });
+  }
   get low() { return this.spare.length < this.most / 2; }
   create(path, kind, mode) {
     const bytes = this.spare.at(-1) ?? refuse(E.NOSPC);
