@@ -1,11 +1,13 @@
 --- The child of cosmic/volume_child_test.tl, a main for [`Fake.build`]: it says where it is, copies its input to its output
 --- and to the file that its first word names, and writes to its standard error. With the words "starts", a program and a
 --- directory it starts that program there with the words that follow, says so, and waits for it. Its status is the
---- program's, or 100 where the start left a descriptor open. The words "without" and a file, ahead of others, remove it first.
+--- program's, or 100 where the start left a descriptor open. With "become", a program and a word it becomes that program,
+--- given the word. The words "without" and a file, ahead of others, remove it first.
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 -- What a program must hold to have its parent's volumes.
@@ -42,6 +44,9 @@ local function main(given: {string}): integer
     local code = assert(started:wait()).code or 101
     assert(started:close())
     return if free() == before then code else 100 end
+  end
+  if words[1] == "become" then
+    error(tostring(Proc.exec({ assert(words[2]), assert(words[3]) })))
   end
   local input = assert(Stream.read_all(Stream.from_fd(0)))
   print("in " .. assert(sys.getcwd()))

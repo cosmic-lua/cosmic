@@ -59,8 +59,8 @@ local record Htmx
     trigger: string?
     --- `HX-Trigger-Name`: the name of that element.
     trigger_name: string?
-    --- `HX-Current-URL`: the URL of the page, untrusted text: take it
-    --- through [`Html.local_href`] before redirecting to it.
+    --- `HX-Current-URL`: the URL of the page (untrusted text). Pass it through [`Html.local_href`] before redirecting
+    --- to it.
     current_url: string?
     --- `HX-Prompt`: what the user typed at an `hx-prompt`.
     prompt: string?
@@ -177,7 +177,7 @@ local record Htmx
     consume?: boolean
     --- Wait this long, starting over with each new event.
     delay_ms?: integer
-    --- Send at once, then drop the events of this long.
+    --- Send at once, then drop events for this long.
     throttle_ms?: integer
     --- Where to listen in place of the element: `body`, `document`,
     --- `window`, or `#` and an id of letters, digits, `_` and `-`.
@@ -191,21 +191,20 @@ local record Htmx
   sse_version: string
 end
 
---- A header line [`Htmx.apply`] has put, to write to the response once every
---- field has been checked.
+--- A header line [`Htmx.apply`] collects to write to the response once every field is checked.
 local record Line
   name: string
   value: string
 end
 
---- A response header's value: no CR, LF or NUL, which the server would
---- refuse later, and no other control byte.
+--- Returns whether `value` is a valid response header value: no CR, LF, NUL (which the server refuses later), or
+--- other control byte.
 local function plain(value: string): boolean
   return not value:find("[%z\1-\31\127]")
 end
 
---- The file `name` of the binary's web assets, else an error saying to
---- rebuild: a binary written before the table has none.
+--- Returns the binary's web asset `name`, or raises an error saying to rebuild. A binary written before the table has
+--- none.
 local function carried(name: string): Store.WebAsset
   local file, why = Store.web_asset(name)
   if file == nil then
@@ -220,25 +219,22 @@ local sse_file = carried("htmx-ext-sse.min.js")
 Htmx.version = htmx_file.version
 Htmx.sse_version = sse_file.version
 
---- The path of an asset, which carries its version so its content never
---- changes there. `which`: "htmx" (the default) or "sse". Returns the
---- path, for example `/_web/htmx-2.0.11.min.js`.
+--- Returns the versioned path of an asset, for example `/_web/htmx-2.0.11.min.js`. The path carries the version so
+--- its content never changes there. `which` is "htmx" (the default) or "sse".
 function Htmx.path(which?: Htmx.Asset): string
   if which == "sse" then return "/_web/htmx-ext-sse-" .. sse_file.version .. ".min.js" end
   return "/_web/htmx-" .. htmx_file.version .. ".min.js"
 end
 
---- The `integrity` attribute value of an asset: `sha384-` and the base64
---- SHA-384 of the bytes served at [`Htmx.path`], as the binary computed
---- them. For a layout that writes its own script tag. `which`: "htmx"
+--- Returns the `integrity` attribute value of an asset: `sha384-` and the base64 SHA-384 of the bytes served at
+--- [`Htmx.path`], as computed by the binary. Use this in a layout that writes its own script tag. `which` is "htmx"
 --- (the default) or "sse".
 function Htmx.integrity(which?: Htmx.Asset): string
   if which == "sse" then return "sha384-" .. sse_file.sha384 end
   return "sha384-" .. htmx_file.sha384
 end
 
---- The files the app serves under `/_web/`, by path. Returns the files
---- and their hashes.
+--- Returns the files the app serves under `/_web/`, keyed by path, with their hashes.
 function Htmx.assets(): {string: Store.WebAsset}
   return { [Htmx.path()] = htmx_file, [Htmx.path("sse")] = sse_file }
 end
@@ -247,11 +243,9 @@ local function flag(request: Types.Request, name: string): boolean
   return request.headers[name] == "true"
 end
 
---- What `req` says of itself in its `HX-*` headers. It reads, and raises
---- on no input.
+--- Returns what `req` reports in its `HX-*` headers. It only reads headers and never raises.
 ---
---- Every field is chosen by the client: they say which presentation to
---- respond with and never who may do what.
+--- Every field is chosen by the client. Use them to choose the presentation, never to authorize an action.
 function Htmx.request(req: Types.Request): Htmx.Request
   local headers = req.headers
   return {
@@ -263,15 +257,15 @@ function Htmx.request(req: Types.Request): Htmx.Request
   }
 end
 
---- Whether `req` wants a fragment: an htmx request that is neither
---- boosted nor a history restore, both of which swap a whole page.
+--- Returns whether `req` wants a fragment: an htmx request that is neither boosted nor a history restore, both of
+--- which swap a whole page.
 function Htmx.partial(req: Types.Request): boolean
   local seen = Htmx.request(req)
   return seen.active and not seen.boosted and not seen.history_restore
 end
 
---- A URL for a header that htmx follows: a string must be a reference
---- on this origin ([`Html.local_href`]); a [`Html.SafeUrl`] was vouched for.
+--- Validates a URL for a header that htmx follows. A string must be a reference on this origin ([`Html.local_href`]).
+--- A [`Html.SafeUrl`] is already vouched for.
 local function url_of(what: string, url: string | Html.SafeUrl): (string) | (nil, Failure)
   if url is string then
     local checked = Html.raw_url(Html.local_href(url))
@@ -352,15 +346,17 @@ local function events_of(what: string, events: {Htmx.Event}): (string) | (nil, F
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
---- Writes `reply` to `res` as `HX-*` headers. Nothing is written where
---- anything is refused: a URL that is not a reference on this origin
---- (a `javascript:` URL or `//evil.example` would be an XSS or an open
---- redirect, as htmx navigates to it by script) unless it is a
---- [`Html.SafeUrl`] the program vouched for; a selector or a swap htmx
---- would not read; an event with a bad name; a value JSON cannot hold.
---- Header JSON is ASCII, escaped as `\uXXXX`, because htmx reads the bytes as
---- Latin-1. Returns `res`, or nil and a [`Failure`] that says what was
---- refused.
+--- Writes `reply` to `res` as `HX-*` headers. Returns `res`, or nil and a [`Failure`] that says what was refused. If
+--- any field is refused, nothing is written.
+---
+--- A field is refused when it is:
+--- - a URL that is not a reference on this origin, unless it is a [`Html.SafeUrl`] the program vouched for (htmx
+---   navigates to it by script, so a `javascript:` URL or `//evil.example` would be an XSS or an open redirect)
+--- - a selector or a swap htmx would not read
+--- - an event with a bad name
+--- - a value JSON cannot hold
+---
+--- Header JSON is ASCII, escaped as `\uXXXX`, because htmx reads the bytes as Latin-1.
 function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | (nil, Failure)
   local lines: mut {Line} = {}
   local function put(name: string, value: string)
@@ -453,7 +449,7 @@ end
 --- The longest wait a browser's `setTimeout` keeps: a longer one fires at once.
 local MAX_WAIT_MS <const> = 2147483647
 
---- `ms` as a trigger's interval, or why it is none.
+--- Formats `ms` as a trigger interval, or fails if `ms` is not an integer in range.
 local function interval(what: string, ms: integer, least: integer): (string) | (nil, Failure)
   if math.type(ms) ~= "integer" or ms < least or ms > MAX_WAIT_MS then
     return nil, Failure.new(string.format("htmx: trigger: %s is a whole number of milliseconds from %d to %d", what,
@@ -475,8 +471,8 @@ local function trigger_text(one: Htmx.Trigger): (string) | (nil, Failure)
     return "every " .. wait
   end
   local event = one.event
-  -- What is refused could begin a filter (`[`), a string or another event, or, as `every`, read the modifiers
-  -- after it as an interval.
+  -- Refused names could start a filter (`[`), a string, or another event. The name `every` would make htmx read the
+  -- following modifiers as an interval.
   if not event is string or event:find("^[%a_][%w_.:-]*$") == nil or event == "every" then
     return nil, Failure.new("htmx: trigger: an event is a letter or '_', then letters, digits, '_', '-', '.' and ':', " ..
         "and is not 'every' (every_ms polls)")
@@ -516,13 +512,11 @@ local function trigger_text(one: Htmx.Trigger): (string) | (nil, Failure)
   return table.concat(words, " ")
 end
 
---- The value of an `hx-trigger`, for a slot that is the whole of one in a
---- template that says `{{use htmx}}`: any of `events` sends the request.
---- An event may come from data, since it is taken only as a name and the
---- modifiers [`Htmx.Trigger`] has. A `[filter]`, which htmx runs as script,
---- cannot be written here: write a trigger that has one, or `target:`,
---- `root:` or `threshold:`, as the template's literal text. Returns nil and
---- a [`Failure`] for an event or a modifier htmx would read as another.
+--- Returns an `hx-trigger` value for a whole-attribute slot in a template with `{{use htmx}}`. Any event in `events`
+--- sends the request. An event may come from data, because it is taken only as a name and the modifiers in
+--- [`Htmx.Trigger`]. A `[filter]` runs as script in htmx and cannot be written here. Write a trigger with a filter,
+--- `target:`, `root:`, or `threshold:` as literal text in the template. Returns nil and a [`Failure`] for an event or
+--- modifier that htmx would read as another.
 ---
 ---     local poll = assert(Htmx.trigger({ { event = "load" }, { every_ms = 2000 } }))
 ---     Html.raw_trigger(poll) -- "load, every 2000ms"
@@ -537,12 +531,10 @@ function Htmx.trigger(events: {Htmx.Trigger}): (Html.SafeTrigger) | (nil, Failur
   return raw_html.trust_trigger(table.concat(parts, ", "))
 end
 
---- A redirect to `url` that the client follows: for an htmx request that
---- is not boosted, an empty 200 with `HX-Redirect` (an XHR would follow
---- a 302 and swap the other page into the target); otherwise the
---- ordinary 303 redirect, which a boosted request's XHR follows and
---- swaps whole. A string is checked as [`Htmx.apply`] checks one, and
---- one refused gives nil and a [`Failure`].
+--- Returns a redirect to `url` that the client follows. For an unboosted htmx request, this is an empty 200 with
+--- `HX-Redirect`, because an XHR would follow a 302 and swap the other page into the target. Otherwise, it is a 303
+--- redirect, which a boosted request's XHR follows and swaps whole. A string `url` is checked as in [`Htmx.apply`]; a
+--- refused URL returns nil and a [`Failure`].
 function Htmx.redirect_to(req: Types.Request, url: string | Html.SafeUrl): (Types.Response) | (nil, Failure)
   local target, why = url_of("redirect", url)
   if target == nil then return nil, why end
@@ -558,11 +550,9 @@ end
 
 local VARY <const>: {string} = { "HX-Request", "HX-History-Restore-Request", "HX-Boosted" }
 
---- The response to `req`: `content` alone when it is a fragment request
---- ([`Htmx.partial`]), else `wrap(content)`, the whole page. Both carry
---- `Vary` for the headers the choice reads, so a cache keeps the two
---- apart, and `Cache-Control: no-cache` unless the response has one, so
---- that Back never shows a stale fragment.
+--- Returns `content` alone when `req` is a fragment request ([`Htmx.partial`]), or `wrap(content)` for a whole page.
+--- Both responses carry `Vary` for the headers that decide this, so a cache keeps them apart. Both also set
+--- `Cache-Control: no-cache` unless the response already has one, so Back never shows a stale fragment.
 function Htmx.page(req: Types.Request, content: Html.SafeHtml,
                    wrap: function(Html.SafeHtml): Html.SafeHtml): Types.Response
   local res = Response.html(if Htmx.partial(req) then content else wrap(content) end)
@@ -575,9 +565,8 @@ function Htmx.page(req: Types.Request, content: Html.SafeHtml,
   return res
 end
 
---- A 286 response: htmx swaps it in and stops the `every` poll that asked.
---- A poll that goes on gets 200. `body` is the last content to swap, if
---- any.
+--- Returns a 286 response: htmx swaps it in and stops the `every` poll that asked. A poll that continues gets 200.
+--- `body` is the last content to swap, if any.
 function Htmx.stop_polling(body?: Html.SafeHtml): Types.Response
   return Response.html(body or Html.trust(""), { status = 286 })
 end
@@ -602,7 +591,7 @@ local function config_of(opts: Htmx.HeadOptions): {string: Json.Value}
   local history_cache_size = config.history_cache_size
   if history_cache_size ~= nil then out["historyCacheSize"] = history_cache_size end
   local nonce = opts.nonce
-  -- An empty nonce is none, as the tags' template takes it.
+  -- Treat an empty nonce as absent, matching the template.
   if nonce ~= nil and nonce ~= "" then out["inlineScriptNonce"] = nonce end
   return out
 end
@@ -612,15 +601,18 @@ local function script_of(which: Htmx.Asset, opts: Htmx.HeadOptions): MarkupData.
   return { src = Html.trust_resource_url((opts.prefix or "") .. Htmx.path(which)), integrity = Htmx.integrity(which) }
 end
 
---- The `<meta name="htmx-config">` tag and the script tags of htmx (and of
---- its SSE extension where `opts.sse`) for the head of a page. The
---- configuration is closed: no eval, no scripts in swapped HTML, no injected
---- style (see [`Htmx.indicator_css`]), same-origin requests only, and
---- responses swapped for 2xx and 422 and not for 204; a 4xx or 5xx other
---- than 422 fires `htmx:responseError` and is not swapped. `opts.config`
---- loosens only what [`Htmx.Config`] names. The script's `src` is
---- [`Htmx.path`] and its `integrity` [`Htmx.integrity`]. `opts` is what to add or change; a
---- `prefix` that is no path raises.
+--- Returns the `<meta name="htmx-config">` tag and script tags for htmx (and its SSE extension when `opts.sse` is
+--- true) for a page's head.
+---
+--- The configuration is closed by default:
+--- - no eval and no scripts in swapped HTML
+--- - no injected style (see [`Htmx.indicator_css`])
+--- - same-origin requests only
+--- - responses swap for 2xx and 422, not for 204
+--- - other 4xx and 5xx responses fire `htmx:responseError` and do not swap
+---
+--- `opts.config` loosens only the options in [`Htmx.Config`]. Each script's `src` is [`Htmx.path`] and its
+--- `integrity` is [`Htmx.integrity`]. `opts` sets what to add or change; a `prefix` that is not a path raises.
 function Htmx.head(opts?: Htmx.HeadOptions): Html.SafeHtml
   opts = opts or {}
   local prefix = opts.prefix
@@ -639,9 +631,8 @@ function Htmx.head(opts?: Htmx.HeadOptions): Html.SafeHtml
   return HtmxHead.render({ config = Html.raw_json(json), scripts = scripts, nonce = nonce })
 end
 
---- The CSS for the `htmx-indicator` class, which htmx would otherwise inject
---- as an inline `<style>` that a strict `style-src` refuses
---- ([`Htmx.head`] turns that off). Put it in the app's stylesheet.
+--- Returns the CSS for the `htmx-indicator` class. Put it in the app's stylesheet. Normally, htmx injects this as an
+--- inline `<style>` that a strict `style-src` refuses, so [`Htmx.head`] turns that off.
 function Htmx.indicator_css(): string
   return ".htmx-indicator{opacity:0;visibility:hidden}\n" ..
     ".htmx-request .htmx-indicator,.htmx-request.htmx-indicator{opacity:1;" ..

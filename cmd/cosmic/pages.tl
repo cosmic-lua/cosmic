@@ -1,9 +1,10 @@
---- The pages of a site that show what cosmic says of itself ([`cmd.cosmic.docs_book`]). `cosmic desktop` serves them
+--- The site pages that show cosmic's documentation ([`cmd.cosmic.docs_book`]). `cosmic desktop` serves them
 --- ([`cmd/cosmic/desktop_site.tl`]), and desktop/programs.sh writes them for the published site.
 ---
---- A page is text that is there at once: it needs no script and does not start the desktop. Each is made as Markdown, which
---- its address with `.md` after it gives as it is, for a program. A script, pages.js, only searches: it reads
---- `names.json`, which says where each name is, and it takes a name that has no page of its own (`docs/Csv.decode`) there.
+--- Pages render immediately without scripts and do not start the desktop. Each page is built from Markdown. Appending
+--- `.md` to its address returns the raw Markdown for programs. The pages.js script only handles search: it reads
+--- `names.json` to find where each name lives. For a name without a page of its own (`docs/Csv.decode`), it takes the
+--- reader to that place.
 
 local DocsBook = require("cmd.cosmic.docs_book")
 local Failure = require("cosmic.failure")
@@ -27,7 +28,7 @@ end
 --- The kinds of page, in the order of the line at the top of each.
 local KINDS <const>: {{string}} = { { "docs", "Library" }, { "guides", "Guides" }, { "errors", "Errors" }, { "help", "Commands" } }
 
---- `text` with its first letter large.
+--- Returns `text` with its first letter capitalized.
 local function capital(text: string): string
   return (text:gsub("^%l", string.upper))
 end
@@ -37,7 +38,7 @@ local function plain(html: string): string
   return (html:gsub("<[^>]*>", ""):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&#39;", "'"):gsub("&amp;", "&"))
 end
 
---- `code` with the parts that [`Highlight.spans`] tells apart in classes, which style.css colors.
+--- Wraps the [`Highlight.spans`] of `code` in classes that style.css colors.
 local function colored(code: string, language: Highlight.Language): string
   local out: mut {string} = {}
   local done = 1
@@ -50,12 +51,12 @@ local function colored(code: string, language: Highlight.Language): string
   return table.concat(out)
 end
 
---- What a page's Markdown is as HTML, with an id for each heading and the colors of its code.
+--- Renders a page's Markdown as HTML, with an id on each heading and highlighted code.
 local function body(markdown: string): string
   local html = Html.raw(Markdown.html(markdown))
   local used: mut {string: boolean} = {}
   html = html:gsub("<(h[1-6])>(.-)</h[1-6]>", function(tag: string, inner: string): string
-    -- A symbol's heading has the symbol as its id, and any other what GitHub gives it.
+    -- A symbol heading uses the symbol as its id. Any other heading uses its GitHub slug.
     local symbol = inner:match("^<code>(.*)</code>$")
     local id = if symbol ~= nil then plain(symbol) else link_resolve.slug(plain(inner)) end
     local free, count = id, 0
@@ -109,7 +110,8 @@ local function document(book: DocsBook.Book, address: string, page: DocsBook.Pag
 ]]
 end
 
---- The file of the site at `path`, without its first `/`: a page, its Markdown, or the names. Nil where `book` has none there.
+--- Returns the site file at `path` (without a leading `/`): a page, its Markdown, or the names. Returns nil if `book`
+--- has none there.
 function Pages.file(book: DocsBook.Book, path: string): Pages.File?
   if path == "names.json" then
     return { type = "application/json", data = assert(Json.encode(book.names)) }
@@ -125,7 +127,7 @@ function Pages.file(book: DocsBook.Book, path: string): Pages.File?
   return nil
 end
 
---- Whether `path`, without its first `/`, is of the pages: the list of a kind, a page of one, or the names.
+--- Returns whether `path` (without a leading `/`) is a site page: a kind list, a page in a kind, or the names.
 function Pages.holds(path: string): boolean
   if path == "names.json" or path:find("^try/.*%.txt$") ~= nil then return true end
   local kind = path:match("^(%w+)/") or path:gsub("%.md$", "")
@@ -135,8 +137,8 @@ function Pages.holds(path: string): boolean
   return false
 end
 
---- The file at `path` of `book`, as [`Pages.file`] gives it. A page that `book` has not is the list of its kind, whose
---- script looks for the name; nil and why for any other path.
+--- Returns the file at `path` of `book`, as [`Pages.file`] does. For a missing page, returns the list page of its
+--- kind so its script can look up the name. Returns nil and a failure for any other path.
 function Pages.found(book: DocsBook.Book, path: string): (Pages.File) | (nil, Failure)
   local file = Pages.file(book, path)
   if file ~= nil then return file end
@@ -145,9 +147,9 @@ function Pages.found(book: DocsBook.Book, path: string): (Pages.File) | (nil, Fa
   return { type = list.type, data = list.data, lost = true }
 end
 
---- Writes the pages of this cosmic in the folder `folder`, where the rules of cmd/cosmic/static/desktop/_redirects look for them: `docs/cosmic.csv.html`
---- and `text/docs/cosmic.csv.md` for the address docs/cosmic.csv, and in each folder `404.html`, the list of its kind, for the names that have no
---- page. How many pages there are, or nil and why not.
+--- Writes this cosmic's pages into `folder`, matching the layout expected by cmd/cosmic/static/desktop/_redirects.
+--- For docs/cosmic.csv, it writes `docs/cosmic.csv.html` and `text/docs/cosmic.csv.md`. Each folder also gets a
+--- `404.html` holding its kind's list for names without a page. Returns the page count, or nil and a failure.
 --- @entry desktop/programs.sh
 function Pages.write(folder: string): (integer) | (nil, Failure)
   local book, why = DocsBook.own()

@@ -16,7 +16,7 @@ function Example.elements()
   assert(#HtmlTree.elements(page, "a") == 2)
 end
 
---- The plain text of an HTML mail: what styles and scripts hold is left out, and a paragraph stands apart.
+--- The plain text of an HTML mail: style and script contents are left out, and paragraphs are separated.
 function Example.text()
   local mail = "<style>p { color: red }</style><p>Hello,<p>Your order\n  has <b>shipped</b>.<br>Thanks"
   local shown = HtmlTree.text(assert(HtmlTree.read(mail)))
@@ -24,7 +24,8 @@ function Example.text()
   assert(shown == "Hello,\n\nYour order has shipped.\nThanks")
 end
 
---- A piece of a page is read as what the element it goes in holds. Read as a page, a row outside a table is only text.
+--- A fragment is read as the contents of its container element. Read as a full page, a row outside a table is only
+--- text.
 function Example.read()
   local rows = "<tr><td>1<td>2<tr><td>3"
   local piece = assert(HtmlTree.read(rows, { inside = "tbody" }))

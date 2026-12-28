@@ -1,9 +1,7 @@
---- The certificate of a [`cosmic.tailnet`] node's ts.net name, as
---- tailscaled's `cert` gets it: from an ACME CA (Let's Encrypt) by
---- dns-01, whose TXT record control publishes for the node at its
---- `/machine/set-dns` ([`cosmic.tailnet.control.Client.set_dns`]).
---- [`cosmic.tailnet.Node.certs`] gives one for a node that is up;
---- this module is the part of it that needs no node.
+--- Gets the certificate for a [`cosmic.tailnet`] node's ts.net name, as tailscaled's `cert` does. It uses an ACME CA
+--- (Let's Encrypt) with dns-01, and control publishes the TXT record for the node at `/machine/set-dns`
+--- ([`cosmic.tailnet.control.Client.set_dns`]). [`cosmic.tailnet.Node.certs`] gives a certificate for a node that is
+--- up. This module is the part that needs no node.
 --- @public
 
 local Acme = require("cosmic.acme")
@@ -13,10 +11,9 @@ local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Poll = require("cosmic.poll")
 
---- How long an issue waits after control published a TXT record before
---- it asks the CA to check it: tailscaled's default
---- (`TS_DEBUG_ACME_DNS_SETTLE`), since control answers once the record
---- is set, not once every server of the zone serves it.
+--- How long an issue waits after control publishes a TXT record before asking the CA to check it. This matches
+--- tailscaled's default (`TS_DEBUG_ACME_DNS_SETTLE`), because control responds once the record is set, not once every
+--- server of the zone serves it.
 local SETTLE_NS <const> = Clock.seconds(30)
 
 local record Cert
@@ -28,8 +25,7 @@ local record Cert
     --- Where the account key and the certificate are kept
     --- ([`Acme.AutoOptions.dir`]).
     dir: string
-    --- Publishes the TXT record `name` with `value` through control:
-    --- true once control has.
+    --- Publishes the TXT record `name` with `value` through control. Returns true once control publishes it.
     set_dns: function(name: string, value: string): (true) | (nil, Failure)
     --- How long to wait after a record is published before the CA is
     --- asked to check it, in nanoseconds: 30 s where nil.
@@ -48,18 +44,16 @@ local record Cert
   end
 end
 
---- Whether `name` looks like a DNS name to certify, as tailscaled's
---- validLookingCertDomain has it: letters, digits, `-` and `.`, with
---- a dot, and no empty label, so it is safe in a path too.
+--- Returns whether `name` looks like a DNS name to certify, matching tailscaled's validLookingCertDomain. Allows
+--- letters, digits, `-` and `.`, with a dot and no empty label, so `name` is also safe in a path.
 function Cert.looks_valid(name: string): boolean
   return #name <= 253 and name:find("^[%w%-%.]+$") ~= nil and name:find(".", 1, true) ~= nil and
     name:find("..", 1, true) == nil and name:sub(1, 1) ~= "." and name:sub(-1) ~= "."
 end
 
---- The names control lets the node of `dns` (the map's DNSConfig)
---- get certificates for: its `CertDomains` that look valid (a name
---- with `..` or `/` would name a path out of the state directory),
---- empty where it has none.
+--- Returns the names control lets the node get certificates for from `dns` (the map's DNSConfig), or an empty list if
+--- there are none. Only valid `CertDomains` are included, because a name with `..` or `/` would name a path outside
+--- the state directory.
 function Cert.domains(dns?: {string: Json.Value}): {string}
   local found: mut {string} = {}
   if dns == nil then return found end
@@ -71,9 +65,8 @@ function Cert.domains(dns?: {string: Json.Value}): {string}
   return found
 end
 
---- The certificate of `opts.domain`, kept current: each load serves
---- the one kept in `opts.dir` while it is valid, and issues one by
---- dns-01 through `opts.set_dns` otherwise.
+--- Keeps the certificate for `opts.domain` current. Each load serves the certificate in `opts.dir` while it is valid,
+--- and otherwise issues a new one by dns-01 through `opts.set_dns`.
 function Cert.auto(opts: Cert.AutoOptions): Acme.Auto
   local settle = opts.settle_ns or SETTLE_NS
   Poll.checked_ns(settle, "tailnet", "settle_ns", 2)

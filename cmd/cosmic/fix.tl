@@ -1,5 +1,5 @@
---- The `fix` verb: what its command line asks of [`internal.build.fix`], which the agent and the language server share the
---- library of.
+--- The `fix` verb: passes its command line to [`internal.build.fix`], the library shared with the agent and the
+--- language server.
 
 local fix = require("internal.build.fix")
 local voice = require("internal.build.fix_voice")
@@ -10,7 +10,7 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- Runs the `cosmic fix` line read.
+--- Runs the parsed `cosmic fix` command line.
 local function run(read: verb_spec.Read): integer
   voice.verb = "fix"
   local parsed = read.line

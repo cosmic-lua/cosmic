@@ -1,6 +1,5 @@
---- Worked examples for the test clients of [`cosmic.web`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for the test clients of [`cosmic.web`]. `cosmic docs` shows each example under the symbol it
+--- demonstrates, and `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")

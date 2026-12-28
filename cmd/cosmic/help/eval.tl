@@ -1,26 +1,32 @@
---- `cosmic -e '<chunk>' [args...]`: runs the chunk as the body of a Teal
---- file, against this binary's own standard library, with no tree
---- around it -- nothing staged or built, no build directory written,
---- and no staleness check. The chunk is checked as strictly as a file
---- run `--standalone` is (but an unused name
---- is let pass), except that a `c and x or y`, which a
---- file is refused for, is let pass too; and one
---- the checker refuses does not run: its messages are printed and it
---- exits 4, as a file that does not compile does. It reaches the
---- library as a file does, `require("cosmic.json")`, by a literal
---- name, and the tool's own
---- modules the same way, but for its raw tables and
---- its loaders, which it keeps to itself. It requires a module of the working directory's tree as a file at the tree's
---- root does, `require("util")` reading `util.tl` (or `util/init.tl`), and each such module it reaches is checked with it;
---- no module is bound for it, and it is Teal, not
---- Lua (`cosmic -e 'print(1 + "x")'` is refused). The words after the chunk are its `...`, each a
---- `string?`, and `arg` as a file run's, `arg[0]` being `-e` (`stdin` for `cosmic -`); it prints only what it prints. What it returns is the
---- exit code, as a built program's is: nothing is 0, a whole number
---- from 0 to 255, or text naming one, is itself, a table (or Json.null) is printed as
---- JSON and exits 0 (5 where it cannot be written), and anything else is complained about and exits 2.
---- `cosmic - [args...]` runs the chunk standard
---- input holds the same way, named `stdin` in messages: `echo 'print(1)' |
---- cosmic -`. Standard input that is a terminal is refused, exit 5.
+--- `cosmic -e '<chunk>' [args...]`: runs the chunk as the body of a Teal file against this binary's own standard
+--- library, with no tree around it. Nothing is staged or built, no build directory is written, and no staleness check
+--- runs.
+---
+--- Checking and modules:
+---
+--- - The chunk is Teal, not Lua (`cosmic -e 'print(1 + "x")'` is refused).
+--- - The checker checks it as strictly as a file run with `--standalone`, except that unused names and `c and x or y`
+---   (which a file is refused for) are allowed.
+--- - A chunk the checker refuses does not run. Its messages are printed and it exits 4, as a file that does not
+---   compile does.
+--- - No module is bound for the chunk. It loads the standard library by literal name (`require("cosmic.json")`), and
+---   the tool's own modules the same way, except for its raw tables and loaders, which it keeps to itself.
+--- - It loads a module from the working directory's tree as a file at the tree's root does: `require("util")` reads
+---   `util.tl` (or `util/init.tl`). Each such module it reaches is checked with the chunk.
+---
+--- Arguments and return value:
+---
+--- - The words after the chunk are its `...` (each a `string?`) and `arg` as in a file run, with `arg[0]` set to `-e`
+---   (`stdin` for `cosmic -`).
+--- - It prints only what the chunk prints.
+--- - Its return value sets the exit code, as in a built program:
+---   - Nothing exits 0.
+---   - A whole number from 0 to 255, or text naming one, exits with that number.
+---   - A table (or Json.null) is printed as JSON and exits 0, or exits 5 if it cannot be written.
+---   - Anything else prints an error and exits 2.
+---
+--- `cosmic - [args...]` runs a chunk from standard input the same way, named `stdin` in messages:
+--- `echo 'print(1)' | cosmic -`. If standard input is a terminal, it refuses and exits 5.
 --- @public
 
 local Flags = require("cosmic.flags")

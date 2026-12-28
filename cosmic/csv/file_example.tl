@@ -8,7 +8,7 @@ local Sqlite = require("cosmic.sqlite")
 local record Example
 end
 
---- `read` gives a file's records, and names the file where it is not CSV.
+--- `read` returns a file's records and names the file in errors when it is not valid CSV.
 function Example.read()
   local path = assert(Fs.mkdtemp("csv-")) .. "/people.csv"
   assert(Fs.write(path, 'id,name\n1,"Smith, Ann"\n'))

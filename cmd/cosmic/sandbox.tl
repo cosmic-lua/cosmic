@@ -1,78 +1,61 @@
---- `cosmic sandbox`: runs a program held to nothing at all but what the
---- command line grants (`cosmic help sandbox`), by [`cosmic.sandbox`]'s
---- policy and [`Child.run`]. This module reads the command line, builds
---- the policy from it and reports how the program ended; what holds the
---- program is [`Child.start`]'s.
+--- `cosmic sandbox` runs a program restricted to only what the command line grants (`cosmic help sandbox`), using
+--- [`cosmic.sandbox`] policies and [`Child.run`]. This module parses the command line, builds the policy, and reports
+--- how the program exited. [`Child.start`] enforces the sandbox.
 ---
---- THE COMMAND LINE is read by hand, not by [`Flags.parse`] over the whole
---- line, which would take an option after the program for its own: the
---- first word that is no option, or the one after a `--`, is the program,
---- and every word after it is the program's argument, untouched
---- ([`verb.program_slot`]). The words before it are what [`Flags.parse`] reads,
---- against the options [`cmd.cosmic.help.sandbox`] names, so `--opt value` and
---- `--opt=value` are both taken and help lists exactly what is read.
+--- THE COMMAND LINE is split by hand rather than passing the whole line to [`Flags.parse`], which would treat options
+--- after the program as its own. The first non-option word, or the word after `--`, is the program
+--- ([`verb.program_slot`]). Every word after it passes to the program unchanged. [`Flags.parse`] parses the words
+--- before the program against the options in [`cmd.cosmic.help.sandbox`], so both `--opt value` and `--opt=value`
+--- work and the help lists exactly what is accepted.
 ---
---- THE POLICY is each flag's field of a [`Sandbox.Policy`], written as the
---- JSON a policy holds and read back by [`PolicyJson.decode`], so a flag is
---- judged by the strict decoder, which names what it refuses by JSON
---- Pointer. There are no policy files: a file is input from elsewhere, so
---- one waits on a form that can only narrow what the command line grants.
+--- THE POLICY maps each flag to a [`Sandbox.Policy`] field, serializes it as policy JSON, and reads it back with
+--- [`PolicyJson.decode`]. That runs every flag through the strict decoder, which reports rejected fields by JSON
+--- Pointer. There are no policy files: because a file is external input, support waits on a format that can only
+--- narrow what the command line grants.
 ---
---- A SEALED RUN: `--database`, `--modules` and `--closure` each name the
---- database the program runs on ([`Sandbox.Policy`]'s `database`), the
---- program being this program's core and the words after it the main's
---- arguments. `--database` takes a file as it is, or standard input for
---- `-`, kept in a file in a directory of the run's own (the program's own
---- standard input is then at its end). `--modules` and
---- `--closure` seal one first, through [`Store.seal`], into a directory
---- of the run's own that only the program's user can search, removed when it
---- ends: the named modules (the first the main, and no requires followed),
---- or the closure of the literal requires of a script, compiled here, in this unsealed process,
---- by [`standalone.code`] (what a file run as `--standalone` is) and
---- sealed as the main. A command line that names two of the three, a module no store holds (a script's
---- require of one included), or a `--database -` with nothing piped
---- in, is refused (2); a `--database` that is not there, a script that cannot be read or does
---- not compile, or a seal that cannot be written, is a start that failed
---- (125).
+--- A SEALED RUN: `--database`, `--modules` and `--closure` each set the database the program runs on (`database` in
+--- [`Sandbox.Policy`]). The program is this binary's core, and the words after it are the main's arguments.
+--- `--database` uses a file as-is, or reads standard input for `-` into a file in a per-run directory (leaving the
+--- program's own standard input at EOF). `--modules` and `--closure` first seal a database with [`Store.seal`] into a
+--- per-run directory that only the program's user can search, and remove it when the run ends. `--modules` seals the
+--- named modules (the first is the main; requires are not followed). `--closure` compiles a script in this unsealed
+--- process with [`standalone.code`] (as `--standalone` does) and seals it as the main with the closure of its literal
+--- requires. The command line is refused (exit 2) if it names two of the three flags, a module not in any store
+--- (including a script's require), or `--database -` with nothing piped in. Startup fails (exit 125) if `--database`
+--- is missing, a script cannot be read or does not compile, or the seal cannot be written.
 ---
---- A TERMINAL: for each of this process's standard streams that is one,
---- the program's runs on a pty of its own, relayed by [`TermRelay.run`]
---- (cosmic/sandbox/term_relay.tl): what it writes passes the filter of
---- cosmic/sandbox/term_filter.tl on its way to the caller's
---- terminal, and where stdin is the terminal it is held raw for the run
---- and put back as it was. A stream that is a file is the program's own,
---- unfiltered, but for a pipe (on Linux), a file open for appending (`>> log`)
---- and, where a `--promise nest` lets the program give up Landlock, one open
---- for reading or writing alone (`> out.txt`): these go through a pipe this
---- process copies ([`HeldRun.run`]). On macOS
---- the program's Seatbelt profile grants it that pty ([`Child.start_on_pty`]).
+--- A TERMINAL: for each standard stream of this process that is a terminal, the program runs on its own pty, relayed
+--- by [`TermRelay.run`] (cosmic/sandbox/term_relay.tl). Output passes through the filter in
+--- cosmic/sandbox/term_filter.tl on its way to the caller's terminal. If stdin is a terminal, it is held in raw mode
+--- for the run and restored afterward. A file stream is passed to the program directly and unfiltered, except for
+--- three cases that go through a pipe copied by this process ([`HeldRun.run`]): a pipe (on Linux), a file open for
+--- appending (`>> log`), and (when `--promise nest` lets the program give up Landlock) a file open for reading or
+--- writing alone (`> out.txt`). On macOS, the program's Seatbelt profile grants access to that pty
+--- ([`Child.start_on_pty`]).
 ---
---- THE RELAY: a `--connect` starts the network relay of [`Child.start`], whose
---- decision line for each connection it allows or refuses (a refusal naming
---- the option that would allow it) goes to this process's standard error,
---- as `relay_log = "inherit"`; where that is a terminal, which the relay may
---- not hold, through a pipe that the terminal relay shows on it as a line of
---- its own, not through the program's pty. A `https_proxy` of this process's
---- is the relay's upstream, which it says once as it starts.
---- With `--tailnet-node` the relay hands this process the connections to the
---- tailnet's nodes, which a node of the run's own makes
---- (cmd/cosmic/sandbox_node.tl).
---- `cosmic sandbox connect HOST PORT`, the word right after the verb, is the
---- relay's SOCKS5 client ([`internal.build.sandbox_connect`]), which ssh's
---- ProxyCommand runs inside the sandbox; a program of that name is run after
---- an option or a `--`.
+--- THE RELAY: `--connect` starts the network relay of [`Child.start`]. For each connection it allows or refuses, the
+--- relay writes a decision line to this process's standard error (`relay_log = "inherit"`). A refusal names the
+--- option that would allow the connection. When standard error is a terminal, the relay may not hold it. Instead, the
+--- lines go through a pipe to the terminal relay, which shows each on its own line rather than through the program's
+--- pty. This process's `https_proxy` is the relay's upstream, which the relay logs once at start. With
+--- `--tailnet-node`, the relay hands connections to tailnet nodes to this process, and a node created for the run
+--- makes them (cmd/cosmic/sandbox_node.tl). `cosmic sandbox connect HOST PORT`, as the word right after the verb, is
+--- the relay's SOCKS5 client ([`internal.build.sandbox_connect`]), which ssh's ProxyCommand runs inside the sandbox.
+--- To run a program of that name, put an option or `--` before it.
 ---
---- Like `cosmic json` it prints no summary, and nothing of
---- its own when the program starts, but a hint at `--system` on standard
---- error where a program that loads libraries exits 127 without it: its
---- exit status is the program's.
---- That is the program's code; 128 and the signal's number when a signal
---- ended it, as a shell reports it; 124 when `--timeout` ended it, or the
---- wait for the reader of what it had written. Of its own: 2 for a command
---- line it refuses, 125 for a start that failed
---- (the reason on standard error, `cosmic: sandbox: <reason>`: what the
---- policy needs that this host lacks), 126 for a program that is there and cannot be run and 127
---- for one that is not.
+--- Like `cosmic json`, it prints no summary and nothing of its own when the program starts. The one exception is a
+--- hint about `--system` on standard error when a program that loads libraries exits 127 without `--system`. Its exit
+--- status is the program's:
+--- - the program's exit code
+--- - 128 plus the signal number when a signal ended it, as a shell reports it
+--- - 124 when `--timeout` ended it, or ended the wait for the reader of its output
+---
+--- Its own exit statuses are:
+--- - 2 for a refused command line
+--- - 125 for a failed start (with `cosmic: sandbox: <reason>` on standard error: what the policy needs that this host
+---   lacks)
+--- - 126 for a program that exists and cannot be run
+--- - 127 for a program that does not exist
 
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
@@ -105,25 +88,22 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
-  --- Where `run` complains and starts: what a test stands in for.
+  --- Where `run` reports errors and starts programs; tests replace this.
   record Io
-    --- Writes one complaint line, without its newline.
+    --- Writes one error line, without a trailing newline.
     err: function(line: string)
-    --- Runs the program to its end, as [`Child.run`] does, which is what
-    --- it is when nil. `guard`, where this run made a directory, holds the
-    --- signals, and one it caught ends the program.
+    --- Runs the program to completion. Defaults to [`Child.run`] when nil. When this run created a directory, `guard`
+    --- holds signals, and a signal it catches ends the program.
     run?: function(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
-    --- Runs `cosmic sandbox connect`'s client on the words after `connect`
-    --- and returns its exit status, as [`internal.build.sandbox_connect`]'s `run`
-    --- does, which is what it is when nil.
+    --- Runs the `cosmic sandbox connect` client on the arguments after `connect` and returns its exit status.
+    --- Defaults to [`internal.build.sandbox_connect`]'s `run` when nil.
     connect?: function(args: {string}): integer
-    --- Joins the tailnet for `--tailnet-node` and runs what it is given
-    --- with the node, as [`sandbox_node.with`] does, which is what it is
-    --- when nil.
+    --- Joins the tailnet for `--tailnet-node` and runs what it is given with the node. Defaults to
+    --- [`sandbox_node.with`] when nil.
     join?: function(opts: sandbox_node.Options): Child.Result?, string
     --- Standard input, for `--database -`; [`bare.stdin`] when nil.
     stdin?: bare.Stdin
-    --- Writes `--explain`'s text to standard output, as [`bare.out`] does, which is what it is when nil.
+    --- Writes the `--explain` text to standard output. Defaults to [`bare.out`] when nil.
     out?: function(text: string): boolean, string
   end
 end
@@ -147,12 +127,10 @@ local function takes_value(name: string): boolean
   return entry.value ~= nil
 end
 
---- The slot of the program in `argv` (the verb at slot 1): the first word
---- after the options that is not one, or the word after a `--`; nil when
---- there is none. An option that takes a value takes the next word, whatever
---- it is, unless the value is attached (`--grant=x`); [`Flags.parse`] judges
---- the rest. Everything from the program on is the program's own. `argv` is
---- the command line, the verb at slot 1.
+--- Returns the slot of the program in `argv` (with the verb at slot 1), or nil if none is present. This is the first
+--- non-option word after the options, or the word after `--`. An option that takes a value consumes the next word
+--- unless the value is attached (`--grant=x`). [`Flags.parse`] checks the rest. Everything from the program onward
+--- belongs to the program.
 function verb.program_slot(argv: {string}): integer?
   local slot = 2
   while true do
@@ -178,7 +156,7 @@ local function whole(text: string, least: integer, most: integer): integer?
   return number
 end
 
---- An option of `spec` that gives a limit, whose bounds the spec's `integer` holds.
+--- A limit option in `spec`. The spec's `integer` holds its bounds.
 local record Limit
   flag: string
   --- The field of the policy's limits it sets.
@@ -206,7 +184,7 @@ local record SetupFields
   mut database?: Sandbox.Database
 end
 
---- The fields of a policy's JSON the flags give; the words of `isolate` and of a grant's `calls` are left to
+--- The policy JSON fields set by flags. The words of `isolate` and of a grant's `calls` are left to
 --- [`PolicyJson.decode`].
 local record PolicyFields
   mut grants?: {{string:string}}
@@ -221,7 +199,7 @@ local record Request
   policy: PolicyFields
   --- `--database`'s path as given, or nil.
   mut database?: string
-  --- `--modules`' names, the first the main, or nil.
+  --- Module names from `--modules` (the first is the main module), or nil.
   mut modules?: {string}
   --- Whether `--closure` was given: the program's first argument is the
   --- script to seal and run.
@@ -230,8 +208,8 @@ local record Request
   fds: mut {integer:integer}
   --- The wall-clock limit, in nanoseconds, or nil for none.
   mut timeout_ns?: integer
-  --- The directory the program starts in, which a relative grant or
-  --- program is taken from; nil for this process's own.
+  --- The directory the program starts in, used as the base for relative grants and programs. Nil uses this process's
+  --- directory.
   mut cwd?: string
   --- `--tailnet-node`'s directory as given, or nil.
   mut tailnet_node?: string
@@ -241,7 +219,7 @@ local record Request
   explain: boolean
 end
 
---- The policy `parsed` names, as the fields a policy's JSON holds.
+--- Returns the policy from `parsed` as policy JSON fields, or nil and an error message.
 local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   local policy: PolicyFields = {}
   local function list(name: string): {string}
@@ -398,7 +376,7 @@ local function request_of(argv: {string}): Request?, string
   end
   if at == nil then
     if #given == 1 and not request.closure then
-      -- No command is this program's core on the database, with no arguments.
+      -- With no command, run this program's core on the database with no arguments.
       local own, own_trouble = Proc.executable()
       if own == nil then
         return nil, "this program has no file to run: " .. tostring(own_trouble)
@@ -448,8 +426,7 @@ local function request_of(argv: {string}): Request?, string
   return request, ""
 end
 
---- The policy `request` holds, on `database` where it runs on one, or nil
---- and why it is refused.
+--- Builds the policy for `request`, using `database` if given, or returns nil and an error message.
 local function policy_of(request: Request, database: string?): Sandbox.Policy?, string
   local fields = request.policy
   if database ~= nil then
@@ -485,29 +462,29 @@ end
 --- The sealed program's file in a run's directory ([`scratch`]), the one thing the run puts there.
 local SEALED <const> = "program.db"
 
---- The directory a run seals its program in ([`scratch`]), nil where it made none, and descriptors of it and of the
---- program's file once sealed: a policy may let the program move either, put another file in its place, or swap a
---- directory above for a link, so after the run a path does not tell what is where.
+--- The directory a run seals its program in ([`scratch`]), or nil if none was made, along with descriptors for the
+--- directory and the sealed program file. A policy may let the program move either, put another file in its place, or
+--- swap a parent directory for a link, so paths cannot be trusted after the run.
 local record Scratch
   mut dir?: string
   mut fd?: integer
   mut file?: integer
   --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]).
   mut guard?: Signal.Guard
-  --- How many signals the guard caught that the program was given to decide on, which do not end this process, or nil.
+  --- Number of caught signals handed to the program to decide on (which do not end this process), or nil.
   mut decided?: integer
 end
 
---- The signal that ends this run, 0 for none: one that came since it made a directory.
+--- Returns the signal that ends this run (caught since the directory was made), or 0 if none.
 local function ending(held: Scratch): integer
   local guard = held.guard
   return if guard ~= nil then guard:cancelled() else 0 end
 end
 
---- Removes the program's file and its directory, by the names they have now ([`sys.remove_held`]): one moved where this
---- run finds no name of it (out of the mount its parent is on, beneath a directory this run may not search) stays. The
---- directory goes only where it is then empty: what else is in it the program put there, and this run, which may be
---- root's, must not remove what the program could not.
+--- Removes the program's file and its directory by their current names ([`sys.remove_held`]). If either was moved
+--- where this run cannot find its name (off its parent's mount, or under a directory this run cannot search), it
+--- stays. The directory is removed only if it is then empty. Anything else in it was put there by the program, and
+--- this run (which may run as root) must not remove what the program could not.
 local function remove_scratch(held: Scratch)
   local dir, fd, file = held.dir, held.fd, held.file
   if dir == nil then return end
@@ -515,7 +492,7 @@ local function remove_scratch(held: Scratch)
     local _, _ = sys.rmdir(dir)
     return
   end
-  -- The program may have shut its directory, which this run, where it is no root's, then could not write.
+  -- The program may have removed permissions on its directory, preventing a non-root run from writing to it.
   local _, _ = sys.fchmod(fd, 448)
   if file ~= nil then
     local _, _ = sys.remove_held(file, dir .. "/" .. SEALED)
@@ -528,11 +505,10 @@ local function remove_scratch(held: Scratch)
   local _, _ = sys.close(fd)
 end
 
---- A directory of this run's own, which `held` keeps to be removed after the
---- run. It stays 0700, as [`StartFiles.mkdtemp`] makes it: the program sealed there
---- holds the script's source, which no other user of the host is to read. The
---- start lets the group a root caller's program runs as (`--user`'s, or one of
---- its own) read it ([`Child.Options.own_database`]).
+--- Returns a directory for this run and records it in `held` for removal after the run. It stays 0700 as
+--- [`StartFiles.mkdtemp`] creates it, because the sealed program holds the script's source and no other user on the
+--- host may read it. When a root caller runs a program, [`Child.Options.own_database`] lets the program's group
+--- (`--user`'s, or one of its own) read it.
 local function scratch(held: Scratch): string?, string
   if held.dir ~= nil then return held.dir, "" end
   -- A process with no descriptor left for a guard seals without one.
@@ -547,14 +523,12 @@ local function scratch(held: Scratch): string?, string
   return dir, ""
 end
 
---- The module a sealed script is, named `main`: Lua that runs `code`, the
---- Lua of `file`, as `cosmic --standalone` does -- its `arg` the
---- program's, its top level given the program's words, its entry (a function,
---- or a record's `main`) called with them -- and returns its status. The
---- script's own text is on the first line, so an error's line is the file's.
---- The top level runs as a module that `require` loads, in a tail call, and
---- the entry is one too: C is then what called each, so an `error(e, 2)` in it
---- names no line, as [`standalone.call`] has it for a file run.
+--- Returns Lua source for a sealed script's `main` module, which runs `code` (the Lua of `file`) as
+--- `cosmic --standalone` does. It sets `arg` to the program's arguments and passes them to the top level. It then
+--- calls the entry (a function or a record's `main`) with them and returns its status. `code` starts on the first
+--- line, so error lines match `file`. The top level runs in a tail call as a module loaded by `require`, and the
+--- entry runs in a tail call too. C is then the caller of each, so `error(e, 2)` in either names no line, matching
+--- [`standalone.call`] for a file run.
 local function script_chunk(file: string, code: string): string
   return string.format("local file = %q return function(args) args[0] = file rawset(_G, 'arg', " ..
       "args) local name = 'the sealed script' package.preload[name] = function() package.preload[name] = nil " ..
@@ -578,8 +552,7 @@ local function stored(names: {string}): {string}
   return out
 end
 
---- What sealing a program came to: the database's path, or why there is
---- none, and whether the command line is to blame.
+--- Result of sealing a program: the database path, or the error reason and whether the command line caused it.
 local record Sealing
   path?: string
   why: string
@@ -594,8 +567,8 @@ local function kept(path: string, held: Scratch): Sealing
   return { path = path, why = "", refused = false }
 end
 
---- Standard input, a sealed database `--database -` names, kept as program.db in a directory of this
---- run's own ([`scratch`]).
+--- Reads a sealed database from `stdin` (for `--database -`) and keeps it as program.db in this run's directory
+--- ([`scratch`]).
 local function spooled(stdin: bare.Stdin, held: Scratch): Sealing
   local bytes, why = bare.read_all(stdin)
   -- A terminal, or nothing piped in, is the command line's to fix.
@@ -608,10 +581,8 @@ local function spooled(stdin: bare.Stdin, held: Scratch): Sealing
   return kept(path, held)
 end
 
---- Seals `names` (the main among them, or `opts.extra`) into a directory
---- of this run's own ([`scratch`]), and returns the database's path there,
---- or why not, and whether the command line is to blame (a name no store
---- holds).
+--- Seals `names` (including the main module, or `opts.extra`) into this run's directory ([`scratch`]). Returns the
+--- database path, or the error reason and whether the command line caused it (a name no store holds).
 local function sealed(names: {string}, opts: Store.SealOptions, held: Scratch): Sealing
   local dir, dir_why = scratch(held)
   if dir == nil then return { why = dir_why, refused = false } end
@@ -630,10 +601,9 @@ local function sealed(names: {string}, opts: Store.SealOptions, held: Scratch): 
   return kept(path, held)
 end
 
---- Seals the program of `file`, run as `--closure` asks: the closure of
---- the modules its source requires by a literal name (not a type-only
---- require, which Teal erases), and the file compiled as the standalone
---- compiler does, as the main. The database's path, or why not.
+--- Seals `file` for `--closure`: the closure of modules its source requires by literal name (excluding type-only
+--- requires, which Teal erases), plus `file` compiled as the standalone compiler does for the main module. Returns
+--- the database path, or the error reason.
 local function seal_script(file: string, cwd: string?, held: Scratch): Sealing
   local at = file
   if cwd ~= nil and file:sub(1, 1) ~= "/" then at = cwd .. "/" .. file end
@@ -658,14 +628,13 @@ local function seal_script(file: string, cwd: string?, held: Scratch): Sealing
   end
   local chunk, chunk_trouble = Compiled.load(script_chunk(file, code), "@" .. file, Globals.table())
   if chunk == nil then return { why = file .. ": " .. tostring(chunk_trouble), refused = false } end
-  -- The chunk is the one the tool just loaded from code it generated, so
-  -- its bytecode is its own, not a foreign file's.
+  -- The tool loaded this chunk from code it generated, so its bytecode is its own, not a foreign file's.
   return sealed(names, { unchecked_bytecode = true, extra = {
     name = "main", bytecode = string.dump(chunk), source = source, requires = roots } }, held)
 end
 
---- What Child adds to a name it could not find, which the verb, that
---- looks a name up on the PATH itself, makes no use of.
+--- Strips the hint that Child adds when it cannot find a name. The verb searches PATH itself, so the hint does not
+--- apply.
 local function without_hint(why: string): string
   local stripped = why:gsub(': "[^"]*" is run as a path, with no PATH search; Proc%.find%b() returns ' ..
       'where a shell would find it: [^:]*$', "")
@@ -673,11 +642,9 @@ local function without_hint(why: string): string
       "this process's PATH holds a program it may run there either$", ""))
 end
 
---- The exit status of a start that failed with `why`, and `why` as the
---- verb says it: 127 where the failure is the program not being found,
---- 126 where it is there and this process cannot run it, and otherwise 125,
---- whatever else the program's state is (a grant it lacks, a missing
---- directory).
+--- Returns the exit status and verb message for a start that failed with `why`. The status is 127 when the program is
+--- not found, and 126 when it exists but this process cannot run it. Any other failure returns 125, regardless of
+--- other state (such as a missing grant or directory).
 local function failed_start(program: string, cwd: string?, why: string): integer, string
   local said = without_hint(why)
   if program:find("/", 1, true) then
@@ -701,9 +668,9 @@ local function failed_start(program: string, cwd: string?, why: string): integer
   return START_FAILED, said
 end
 
---- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does. Under `guard` the wait reads that one,
---- a signal it caught before the start included, and leaves the signal to it: Child.run's own would end this process
---- here, before it has removed its directory.
+--- Runs the program with [`Child.run`] and returns any failure as a string, matching [`verb.Io`]'s `run`. When
+--- `guard` is given, the wait uses `guard` (including any signal it caught before the start) and leaves the signal to
+--- it. Child.run's own guard would end this process before it removes its directory.
 local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
   if guard ~= nil then
     local started, start_why = Child.start(argv, opts)
@@ -718,17 +685,18 @@ local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Gua
   return result, ""
 end
 
---- [`HeldRun.run`], its failure in words, as [`verb.Io`]'s `run` gives it, without its own prefix.
+--- Runs the program with [`HeldRun.run`] and returns any failure as a string without its prefix, matching
+--- [`verb.Io`]'s `run`.
 local function held_run(argv: {string}, opts: Child.Options, signals?: HeldRun.Signals): Child.Result?, string
   local result, why = HeldRun.run(argv, opts, nil, signals)
   if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
   return result, ""
 end
 
---- The program run by [`HeldRun.run`], which relays what of this process's standard streams it may not hold: a
---- terminal through a pty of its own ([`TermRelay.run`]), and through a pipe of the program's own a pipe, a
---- file open for appending and, under a policy that nests, one open for reading or writing alone. With neither, it is
---- [`Child.run`]'s.
+--- Runs the program with [`HeldRun.run`], relaying any standard streams of this process that the program cannot hold.
+--- A terminal goes through its own pty ([`TermRelay.run`]). A pipe, a file open for appending, and (under a nesting
+--- policy) a file open only for reading or writing go through a pipe of the program's own. When nothing needs
+--- relaying, [`Child.run`] runs the program directly.
 local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
   -- With no terminal to relay and no file or pipe to copy, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
@@ -737,7 +705,7 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
   end
   local terminal = sys.isatty(0) or sys.isatty(1) or sys.isatty(2)
   if not Sandbox.nests(policy) and not terminal then
-    -- A signal ends the run, and then this process, by the guard given or this one, as it does under Child.run.
+    -- A signal ends the run and then this process, using the given guard or a local one, as under Child.run.
     local own: Signal.Guard? = nil
     if guard == nil then
       local opened, _ = Signal.guard()
@@ -751,8 +719,9 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
   return held_run(argv, opts, { caller = guard, passes = true })
 end
 
---- Whether a program under `policy` that [`run_here`] ran decided what each signal it was sent meant, so that none ends
---- this process: a nested one with no terminal. On a terminal it does, as [`TermRelay.run`] has it.
+--- Returns whether a program run by [`run_here`] under `policy` handled its own signals, so no signal ends this
+--- process. This is true for a nested policy with no terminal. On a terminal, a signal ends this process, as in
+--- [`TermRelay.run`].
 local function decides(policy: Sandbox.Policy): boolean
   return Sandbox.nests(policy) and HeldRun.relays(policy) and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2))
 end
@@ -770,9 +739,8 @@ local function granted(grant: Sandbox.Path): string
   return grant.letters .. " " .. grant.path .. " (from " .. from .. ")"
 end
 
---- `--explain`'s text: the layers a start of `argv` under `opts` would
---- hold the child to ([`Child.layers`]), a line each; nil and why for a
---- start that would be refused.
+--- Returns the `--explain` output: one line per layer that starting `argv` under `opts` would apply to the child
+--- ([`Child.layers`]). Returns nil and a reason if the start would be refused.
 local function explained(argv: {string}, opts: Child.Options): string?, string
   local layers, why = Child.layers(argv, opts)
   if layers == nil then return nil, tostring(why) end
@@ -821,7 +789,7 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   return table.concat(lines, "\n") .. "\n", ""
 end
 
---- Every path `policy` grants, its profiles' too, from `cwd`.
+--- Returns every path that `policy` and its profiles grant, resolved from `cwd`.
 local function granted_paths(policy: Sandbox.Policy, cwd: string?): {string}
   local paths: mut {string} = {}
   local function add(of: Sandbox.Policy)
@@ -838,8 +806,8 @@ local function granted_paths(policy: Sandbox.Policy, cwd: string?): {string}
   return paths
 end
 
---- Whether the kernel starts `program`, a path or a name of the PATH, through another file: an ELF's loader, or the
---- interpreter of a script.
+--- Returns whether the kernel starts `program` (a path or a name on PATH) through another file, such as an ELF loader
+--- or a script interpreter.
 local function is_loaded(program: string, cwd: string?): boolean
   local path: string? = beside(program, cwd)
   if program:find("/", 1, true) == nil then path = Proc.find(program) end
@@ -854,10 +822,8 @@ local function takes_system(policy: Sandbox.Policy): boolean
   return false
 end
 
---- The machine's own tailscaled, which a policy's tailnet `connect`
---- targets (`--connect tag:db:5432`) are resolved through: connected to
---- only when a start asks it for the node's status, so a policy with no
---- such target never touches it.
+--- The machine's own tailscaled, used to resolve a policy's tailnet `connect` targets (`--connect tag:db:5432`). It
+--- connects only when a start asks for the node's status, so a policy with no tailnet target never touches it.
 local class MachineTailnet is Tailscale.Source
   --- The status of the machine's own daemon ([`Tailscale.connect`]).
   function status(self): (Tailscale.Status) | (nil, Failure)
@@ -871,8 +837,7 @@ local machine_tailnet: MachineTailnet = {}
 
 local standard: verb.Io = { err = bare.err, run = run_here }
 
---- [`verb.run`], with the directories it makes for a sealed database put
---- in `held`.
+--- Implements [`verb.run`], recording any directories made for a sealed database in `held`.
 local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local to = io or standard
   local complain = bare.complainer("sandbox", to.err)
@@ -889,8 +854,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     complain(trouble .. "; see `cosmic help sandbox`")
     return bare.refused
   end
-  -- Before anything here opens one: a number the caller left closed would name it, such as the sealed program's
-  -- directory ([`scratch`]).
+  -- Check before opening any descriptor here. Otherwise a descriptor opened later, such as the sealed program's
+  -- directory ([`scratch`]), could take a number the caller left closed.
   local starts = to.run == nil or to.run == run_here
   for number in pairs(request.fds) do
     -- `fstat` raises for the number this program's own file took.
@@ -911,9 +876,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     sealing = { path = path, why = why, refused = false }
   elseif request_modules ~= nil then
     local modules = request_modules
-    -- The first is the main, which the core runs; the rest are what it
-    -- requires, as the program's whole set.
-    -- [`request_of`] reads at least one name from a `--modules`.
+    -- The first module is the main that the core runs. The rest are what it requires, forming the program's whole
+    -- set. [`request_of`] guarantees at least one name for `--modules`.
     local main = Array.at(modules, 1)
     if preloaded(main) then
       sealing = { why = main .. " is the core's own, which has no main to run", refused = true }
@@ -955,21 +919,17 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     return bare.written(complain, wrote, write_why)
   end
   local run = to.run or run_child
-  -- The child ends with this process where this one is ended by SIGKILL,
-  -- which no handler sees (`ends_with_parent`). SIGHUP, SIGINT and SIGTERM end
-  -- it and this process, or are passed on to it where a terminal or a nest is
-  -- relayed ([`HeldRun.run`]).
-  -- The relay's decision lines go to this process's own standard error, not
-  -- through the program's pty, so that a flow it refuses says why, with the
-  -- remedy, where the caller reads it. The library's start drops them by
-  -- default. A proxy of the caller's (https_proxy) is the relay's upstream,
-  -- which the relay says once at its start, on the same line.
-  -- A node of this run's own takes the machine's place.
+  -- When SIGKILL ends this process, no handler runs, so `ends_with_parent` ends the child with it. SIGHUP, SIGINT and
+  -- SIGTERM end both processes, or pass to the child when a terminal or nest is relayed ([`HeldRun.run`]). The
+  -- relay's decision lines go to this process's standard error, not through the program's pty, so a refused flow
+  -- reports its reason and remedy where the caller can read it. The library's start drops them by default. The
+  -- caller's proxy (https_proxy) is the relay's upstream, which the relay reports once at start, on the same line. A
+  -- node for this run replaces the machine's.
   local started_here = false
   local function start(node?: TsNode.Dialer, failed?: sandbox_node.Failed): Child.Result?, string
     started_here = true
     if ending(held) ~= 0 then return nil, "cancelled by a signal" end
-    -- Asked before the run, as [`run_here`] does: a terminal that hung up is none after it.
+    -- Checked before the run, as [`run_here`] does: after a hangup, the descriptor is not a terminal.
     local passes = starts and decides(policy)
     local ended, run_why = run(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
@@ -979,7 +939,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     }, held.guard)
     if ended == nil then return nil, run_why end
     local guard = held.guard
-    -- As the program ends: a signal that comes later, as a node of the run's own closes, was not its to decide on.
+    -- Recorded when the program ends: a signal arriving later, while this run's node closes, was not for the program
+    -- to handle.
     if guard ~= nil and passes then held.decided = guard:count() end
     return ended, ""
   end
@@ -996,7 +957,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
       late = sys.isatty(2), ended = function(): integer return ending(held) end,
     })
   end
-  -- With a result, the program's status is told, and the guard ends this process as it closes ([`verb.run`]).
+  -- When there is a result, the program's status is returned and the guard ends this process as it closes
+  -- ([`verb.run`]).
   local signal = if result == nil then ending(held) else 0 end
   if signal ~= 0 then return 128 + signal end
   if result == nil and not started_here then
@@ -1019,33 +981,32 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     complain("the network relay died, so the program was ended")
   end
   local status = Child.shell_status(result)
-  -- The program wrote into a pipe, and ends by SIGPIPE or well: the loss is known here alone.
+  -- The program wrote to a pipe and exited cleanly or on SIGPIPE. Only this code knows output was lost.
   if result.lost_output ~= nil then
     complain(result.lost_output)
     if status == 0 or result.signal == sys.SIGPIPE then return bare.undone end
   end
-  -- A loader that is not granted a library exits so too, and says only that the file is not there.
+  -- A loader not granted a library also exits with this status and says only that the file is missing.
   if status == NOT_FOUND and not takes_system(policy) and is_loaded(Array.at(request.argv, 1), request.cwd) then
     complain("the program exited 127: if it could not load a shared library, --system grants the system's")
   end
   return status
 end
 
---- Runs the command line `argv`, the verb at slot 1, and returns the
---- exit status ([`cmd/cosmic/sandbox.tl`]'s head says what each means).
---- `io` is where it complains and starts, or the process's own.
+--- Runs the command line `argv` (with the verb at slot 1) and returns the exit status (see the top of
+--- [`cmd/cosmic/sandbox.tl`] for exit codes). `io` supplies error output and process start, defaulting to this
+--- process's own.
 function verb.run(argv: {string}, io?: verb.Io): integer
-  -- The directory a sealed database was written in, removed whatever the
-  -- run's end.
+  -- Holds the directory for a sealed database, removed however the run ends.
   local held: Scratch = {}
   local _ <close> = Defer.new(function()
     remove_scratch(held)
-    -- A signal it caught ends this process now, but for those the program decided on.
+    -- A signal caught by the guard ends this process now, except signals the program handled.
     local guard = held.guard
     if guard == nil then return end
     if guard:count() == held.decided then
       local late, _ = guard:release()
-      -- One that came as the guard was released is delivered here.
+      -- A signal that arrived while releasing the guard is delivered here.
       if late ~= nil and guard:count() ~= held.decided then
         local _, _ = sys.kill(sys.getpid(), late)
       end

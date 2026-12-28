@@ -1,7 +1,5 @@
---- Test clients for an app: [`Web.test_client`] calls the app's handler
---- in-process, with a cookie jar and the server's own checks of the reply,
---- and [`Web.with_server`] serves the app on the loopback for a client
---- that speaks HTTP/1.1 over a socket.
+--- Test clients for an app. [`Web.test_client`] calls the app's handler in-process with a cookie jar and the server's
+--- reply checks. [`Web.with_server`] serves the app on loopback for a client that speaks HTTP/1.1 over a socket.
 
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
@@ -25,8 +23,8 @@ local record JarEntry
   path: string
   --- Whether it is sent only over https.
   secure: boolean
-  --- When it lapses in ns since the epoch (`Max-Age` first, else
-  --- `Expires`); nil for a session cookie, kept as long as the client.
+  --- Expiry time in ns since the epoch (`Max-Age` first, else `Expires`). Nil for a session cookie, which lasts as
+  --- long as the client.
   mut expires_ns?: integer
 end
 
@@ -34,7 +32,7 @@ local type Reply = Types.Response
 local type Options = Types.TestOptions
 local type Response = Types.TestResponse
 
---- Every name of `table`, sorted.
+--- Returns every name of `table`, sorted.
 local function sorted_names<V>(table_: {string:V}): {string}
   local names: mut {string} = {}
   for name in pairs(table_) do
@@ -44,7 +42,7 @@ local function sorted_names<V>(table_: {string:V}): {string}
   return names
 end
 
---- The pairs of `values`, a name to a string or a list, in name order.
+--- Returns the pairs of `values` (each name mapped to a string or list) in name order.
 local function pairs_of(values: {string: string | {string}}): {Url.Pair}
   local out: mut {Url.Pair} = {}
   for _, name in ipairs(sorted_names(values)) do
@@ -75,7 +73,7 @@ local record Prepared
   body: string
 end
 
---- Reads a Reader whole; the body of a request is bytes to the server.
+--- Returns `body` as a string, reading it whole if it is a Reader. The server expects request bodies as bytes.
 local function bytes_of(body: string | Stream.Reader): string
   if body is string then return body end
   local data, why = Stream.read_all(body)
@@ -204,18 +202,15 @@ end
 local class Client
   --- The app.
   app: Types.App
-  --- The cookies the replies set, by name: sent back on the requests
-  --- they belong to. A browser keys a cookie by name, domain and path;
-  --- this jar by name alone, as the client speaks to one host, so two
-  --- cookies of a name at different paths replace each other.
+  --- Cookies set by replies, keyed by name, and sent back on matching requests. Unlike a browser, which keys cookies
+  --- by name, domain and path, this jar keys by name alone because the client speaks to one host. Two cookies with
+  --- the same name at different paths replace each other.
   jar: mut {string:string}
   --- What the jar knows of each cookie's `Path`, `Secure` and expiry, by name.
   attrs: mut {string:JarEntry}
-  --- "http" (the default) or "https": whether the client acts as a browser
-  --- on an https page. A `Secure` cookie is sent only when it is "https",
-  --- which also adds `X-Forwarded-Proto: https`, believed by an app whose
-  --- `trusted_proxy` names the request's peer (`127.0.0.1` unless the
-  --- request gives another, so `"loopback"`).
+  --- "http" (the default) or "https": whether the client acts as a browser on an https page. When set to "https", the
+  --- client sends `Secure` cookies and adds `X-Forwarded-Proto: https`. An app trusts that header when its
+  --- `trusted_proxy` matches the request's peer (`127.0.0.1` unless the request gives another, so `"loopback"`).
   mut scheme: string
   --- Whether the app's lifespan has run.
   mut started: boolean
@@ -260,7 +255,7 @@ local class Client
     return self:request("GET", path, opts)
   end
 
-  --- A HEAD: the reply has the head a GET's would and no body.
+  --- A HEAD request: the reply has the same head as a GET, with no body.
   function head(self, path: string, opts?: Types.TestOptions): Types.TestResponse
     return self:request("HEAD", path, opts)
   end
@@ -304,16 +299,15 @@ local class Client
     self.started = true
   end
 
-  --- Internal: updates the jar with a `Set-Cookie` line the reply to a request for
-  --- `path` carried: a cookie with a `Max-Age` of 0 or less, or an
-  --- `Expires` in the past, deletes the one at its path; `Path`, `Secure`
-  --- and the expiry are kept for the requests that follow. It takes more
-  --- than a browser does. `Domain`, `SameSite` and `HttpOnly` are not read,
-  --- as the client has one host and sends every request itself. A `Secure`
-  --- cookie is stored whatever the client's scheme, and sent only while it
-  --- is "https"; one named `__Secure-` or `__Host-` is kept whatever its
-  --- attributes. A browser refuses either from an http page, and the
-  --- second without the attributes its prefix needs.
+  --- Internal: updates the jar from a `Set-Cookie` header in a reply to `path`. A cookie with `Max-Age` of 0 or less,
+  --- or `Expires` in the past, deletes the stored cookie at that path. Otherwise, the jar keeps `Path`, `Secure` and
+  --- the expiry for later requests.
+  ---
+  --- This jar accepts more than a browser does. It ignores `Domain`, `SameSite` and `HttpOnly` because the client
+  --- talks to one host and sends every request itself. It stores a `Secure` cookie regardless of the client's scheme
+  --- and sends it only while it is "https". It also keeps `__Secure-` and `__Host-` cookies regardless of their
+  --- attributes. A browser refuses `Secure`, `__Secure-` and `__Host-` cookies from an http page, and refuses
+  --- `__Secure-` or `__Host-` cookies without the attributes their prefix requires.
   function remember(self, line: string, path: string)
     local parsed, _ = Cookies.parse_set_cookie(line)
     if parsed == nil then return end
@@ -462,8 +456,7 @@ local record Testing
   --- at the end of the block.
   type Client = Client
 
-  --- What [`Web.with_server`] gives [`Web.serve`] besides the
-  --- listener and `on_ready`, which are its own.
+  --- Options [`Web.with_server`] passes to [`Web.serve`], besides the listener and `on_ready` that it sets itself.
   record ServerOptions
     --- As [`Server.Transport.compress`].
     compress?: boolean | Server.Compression
@@ -485,10 +478,9 @@ local record Testing
     --- limit): set it here, not on `conn`.
     set_timeout: function(self: Loopback, wait_ns: integer?)
 
-    --- One request over the connection; nil and a Failure when the server's reply
-    --- cannot be read. One that times out or is cancelled while its body
-    --- goes out closes the connection. Raises on a request no client may
-    --- write, as one with a line break in a header: [`raw`] sends it.
+    --- Sends one request over the connection. Returns nil and a Failure if the server's reply cannot be read. Closes
+    --- the connection if the request times out or is cancelled while sending its body. Raises on a request no client
+    --- may write, such as a header with a line break. Use [`raw`] to send those.
     request: function(self: Loopback, method: string, path: string,
         opts?: Types.TestOptions): (Types.TestResponse) | (nil, Failure)
     --- A GET.
@@ -522,18 +514,16 @@ function Testing.with_client(app: Types.App, fn: function(client: Testing.Client
   end)
 end
 
---- How long a connect, a read or a write of the loopback client waits: a
---- server that goes silent fails the test in this long, not never.
+--- Timeout for a loopback client connect, read or write, so a silent server fails the test instead of hanging.
 local IO_TIMEOUT_NS <const> = Clock.seconds(5)
 
---- The bounds a reply is read under: a test's server is trusted, so
---- they are wide, and only say that a runaway reply fails the test.
+--- Limits for reading a reply. The test server is trusted, so these are wide and only ensure a runaway reply fails
+--- the test.
 local REPLY_LIMITS <const>: Message.Options = {
   head_bytes = 1024 * 1024, line_bytes = 1024 * 1024, max_headers = 10000, body_bytes = 1024 * 1024 * 1024,
 }
 
---- What is left of a request on its way out, in a task of its own beside the one that reads the reply
---- ([`loopback_raw`]).
+--- State of an outgoing request sent in its own task beside the reply reader ([`loopback_raw`]).
 local record Sending
   --- When the last write ended: a server that takes the request slowly is not silent.
   mut moved_ns: integer
@@ -545,9 +535,9 @@ local record Sending
   mut failure?: Failure
 end
 
---- The next bytes of the reply, false at its end. The wait counts from the last write of `sending`, where one ended
---- meanwhile. It waits before each read, never in it: a read that comes after others in one turn of its task may give
---- the sender a turn once it has the bytes, before they are known to end the connection.
+--- Returns the next bytes of the reply, or false at its end. If a write in `sending` finishes while waiting, the
+--- timeout counts from that write. Waits before each read, never inside it: a read that follows others in the same
+--- turn may give the sender a turn once it has the bytes, before they are known to end the connection.
 local function next_piece(lb: Testing.Loopback, sending: Sending): (string | false) | (nil, Failure)
   local limit_ns = lb.timeout_ns
   local since = Clock.monotonic_ns()
@@ -620,7 +610,7 @@ local SEND_SLICE <const> = 64 * 1024
 --- Writes `bytes` from `from` on, until `sending` is over: a write that waits for room by then still sends its slice.
 local function send_rest(conn: Net.Conn, bytes: string, from: integer, sending: Sending)
   while from <= #bytes do
-    -- The reader of a reply that is there wakes first, since the poll sees to descriptors before sleeps.
+    -- If a reply is ready, its reader wakes first because poll handles descriptors before sleeps.
     local slept, _ = Clock.sleep(0)
     if not slept then return end
     if sending.over then return end
@@ -650,12 +640,13 @@ local class Sender
   end
 end
 
---- Sends `bytes`, a request of `method`, and returns the reply. The head goes out first, and what follows it while
---- the reply is read: a server refusing a body (413) responds at once, reads a bounded amount more and closes, and
---- a close with bytes unread resets the connection, which on BSD discards the reply from the client's buffer. So
---- the reply is read as it comes, even where the server has stopped taking the body, and one that ends the
---- connection ends the sending. A reply that keeps the connection open waits for the rest of the body, which a
---- client that stopped there would never send, so its next request would be read as that body.
+--- Sends `bytes` as a request of `method` and returns the reply. The head goes out first, and the body goes out while
+--- the reply is read. A server refusing a body (413) replies at once, reads a bounded amount more, and closes.
+--- Closing with unread bytes resets the connection, which on BSD discards the reply from the client's buffer.
+---
+--- Reading the reply as it arrives handles a server that stops reading the body. If the reply ends the connection,
+--- sending stops. If the reply keeps the connection open, the server still waits for the rest of the body. Stopping
+--- early would leave the next request to be read as that body.
 local function loopback_raw(self: Testing.Loopback, bytes: string, method?: string): (Response) | (nil, Failure)
   local _, head_end = bytes:find("\r\n\r\n", 1, true)
   local first = math.min(head_end or SEND_SLICE, SEND_SLICE)

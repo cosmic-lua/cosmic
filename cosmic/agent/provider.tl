@@ -1,29 +1,23 @@
 --- @public
---- Where `cosmic agent` sends its conversation: a provider says how one
---- request to a model's API is made and how its streamed reply is read.
---- The conversation itself is kept in the Messages API's form whichever
---- provider serves it, so a session goes on across providers.
+--- Model API providers for `cosmic agent`. A provider defines how to build a request to a model API and how to read
+--- its streamed reply. The conversation stays in the Messages API format regardless of provider, so a session can
+--- continue across providers.
 ---
---- A provider gives:
+--- A provider supplies:
 ---
---- - `body`, the request's JSON, from an [`Provider.Input`];
---- - `headers`, the request's headers, from those a credential signs with;
---- - `message`, a streamed reply read as one Messages API message (its
----   content blocks whole, a tool call's input decoded, its usage, and
----   `bad_calls`, the calls whose input is not JSON, by id: why); and
---- - `explain`, what a failed request's status and body say to the
----   person (or the model) who must act on them; and
---- - for a conversation too long for the model ([`cosmic.agent.compaction`]):
----   `summary`, the body of a request that asks the model to sum it up;
----   `context`, what prompts the model takes; and `compact_at`, when to
----   sum up where that is not known.
+--- - `body`: builds the request JSON from a [`Provider.Input`].
+--- - `headers`: builds the request headers from the signed credential headers.
+--- - `message`: reads a streamed reply into one Messages API message (complete content blocks, decoded tool-call
+---   inputs, usage, and `bad_calls` mapping non-JSON tool-call IDs to their error reasons).
+--- - `explain`: turns a failed request's status and body into a message for the user or model to act on.
+--- - Compaction support ([`cosmic.agent.compaction`]) for conversations that exceed the model's limit: `summary`
+---   builds a request asking the model to summarize the conversation, `context` gives the model's context window, and
+---   `compact_at` sets when to summarize if `context` is unknown.
 ---
---- [`cosmic.agent.anthropic`] is the Messages API,
---- [`cosmic.agent.openai`] is OpenAI's Responses API,
---- [`cosmic.agent.gemini`] is Google's Gemini API, and
---- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
---- through the chat completions API. `cosmic agent` picks one with
---- `--provider`; a program sets `provider` of [`cosmic.agent.Options`].
+--- [`cosmic.agent.anthropic`] uses the Messages API, [`cosmic.agent.openai`] uses OpenAI's Responses API,
+--- [`cosmic.agent.gemini`] uses Google's Gemini API, and [`cosmic.agent.openrouter`] uses OpenRouter's chat
+--- completions API. `cosmic agent` selects a provider with `--provider`; a program sets `provider` in
+--- [`cosmic.agent.Options`].
 ---
 ---     local Agent = require("cosmic.agent")
 ---     local OpenRouter = require("cosmic.agent.openrouter")
@@ -42,35 +36,35 @@ local record Provider
     model: string
     --- How hard it thinks: low, medium, high, xhigh or max.
     effort: string
-    --- The system prompt, which every session with the same project reads alike.
+    --- The system prompt, shared across sessions in the same project.
     system: string
     --- What follows the system prompt: the working directory and the MCP servers; "" for none.
     where: string
     --- The tools, as [`Tools.definitions`] gives them (the Messages API's form).
     tools: Json.Value
-    --- The conversation, in the Messages API's form. One summed up begins with its summary: a message of the model's
-    --- that holds a compaction block alone.
+    --- The conversation in the Messages API format. A compacted conversation starts with its summary: a model message
+    --- containing only a compaction block.
     messages: {Json.Value}
-    --- The most the reply may be.
+    --- The maximum number of tokens in the reply.
     max_tokens: integer
     --- Whether the reply is streamed; false only for a warming request.
     stream: boolean
     --- The id of the last reply, for a provider that diagnoses its cache; nil for none, "" to ask for it again.
     last_reply?: string
-    --- Whether thinking that came under other instructions or tools than the request has is dropped, not refused, by a
-    --- provider that binds it to them (the Messages API); or not sent, to one that cannot read it (OpenAI, for a key of
-    --- another organization; Gemini).
+    --- Whether thinking from other instructions or tools is dropped instead of refused by a provider that binds it to
+    --- them (the Messages API). For a provider that cannot read it (OpenAI with another organization's key, or
+    --- Gemini), the thinking is not sent.
     drops_thinking?: boolean
-    --- What names the conversation, the same for each of its requests, for a provider that routes a conversation
-    --- to the server that holds its cache (OpenRouter; the Messages API needs none); nil for a session kept nowhere.
+    --- An identifier for the conversation, shared by all its requests, for providers that route to the server holding
+    --- the cache (OpenRouter; the Messages API needs none). Nil for a session kept nowhere.
     session?: string
   end
 
   --- What prompts a model takes.
   record Context
-    --- How many tokens, input and output together; nil where that cannot be told.
+    --- Total input and output tokens, or nil if unknown.
     tokens?: integer
-    --- The least prompt that has higher prices, for all of it; nil where one price holds.
+    --- The smallest prompt size at which higher pricing applies to the whole prompt, or nil if one price holds.
     price_step?: integer
     --- True for a model that is known to take no images.
     no_images?: boolean
@@ -80,40 +74,41 @@ local record Provider
   name: string
   --- The API's root, unless one is given.
   base_url: string
-  --- Where a request to `model` goes, after the root.
+  --- Returns the request path for `model` after the API root.
   path: function(model: string): string
   --- The beta features a request asks for, kept with it; "" for none.
   betas: string
   --- Whether a request that asks for no reply keeps the conversation in the provider's cache.
   warms: boolean
-  --- Whether a reply says why the cache missed, against the reply before.
+  --- Whether a reply reports why the cache missed compared to the previous reply.
   diagnoses: boolean
-  --- What its refusal (HTTP 400) of thinking that the conversation holds says: the request then goes again, and says
-  --- `drops_thinking`. Nil for one that refuses none.
+  --- Text of an HTTP 400 refusal of thinking in the conversation. When seen, the request retries with
+  --- `drops_thinking`. Nil if the provider does not refuse thinking.
   refuses_thinking?: string
   --- Whether the model can be sent audio (a block of type `input_audio`).
   takes_audio: boolean
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
   reports_cost: boolean
-  --- What prompts `model` takes: nil where that cannot be told. `get` reads a path under the API's root, signed as a
-  --- request is: the body of a reply of status 200, else nil. Asked once a run for each model a session is given, and
-  --- again the next turn where the API did not answer.
+  --- Returns what prompts `model` takes, or nil if unknown. `get` fetches a signed path under the API root and
+  --- returns the body on status 200, or nil otherwise. Called once per run for each model in a session, and retried
+  --- on the next turn if the API did not respond.
   context: function(model: string, get: function(path: string): string?): Provider.Context?
   --- How many tokens a request may read before the model sums up the conversation, where the model's context is not
   --- known ([`Compaction.at`]).
   compact_at: integer
-  --- The body of a request that asks the model to sum up the conversation of `input`. Its reply holds the summary, as a
-  --- compaction block, which is sent back as it came, or as text.
+  --- Returns the request body asking the model to summarize the conversation in `input`. The reply holds the summary
+  --- either as text or as a compaction block to send back as received.
   summary: function(input: Provider.Input): {string: Json.Value}
-  --- The request's headers, from those the credential signs with.
-  --- With `drops_thinking`, those of a request whose [`Provider.Input`] says so.
+  --- Returns the request headers from `signed`, the headers the credential signs with. When `drops_thinking` is true,
+  --- returns those for a request whose [`Provider.Input`] sets it.
   headers: function(signed: {string: string}, drops_thinking: boolean): {string: string}
-  --- The request's body.
+  --- Returns the request body.
   body: function(input: Provider.Input): {string: Json.Value}
-  --- The message a streamed reply says, or nil and why. `delta` is told of each piece as it comes. Where the model
-  --- failed but said what it used, a message of `failed`, why, and `usage` alone, so that what it cost is counted.
+  --- Returns the message from a streamed reply, or nil and a failure. Calls `delta` with each piece as it arrives. If
+  --- the model fails after reporting usage, returns a message with only `failed` (the reason) and `usage`, so its
+  --- cost is counted.
   message: function(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
-  --- What a request that failed with `status` and `body` says, for the one who reads it.
+  --- Returns a readable error message for a request that failed with `status` and `body`.
   explain: function(status: integer, body: string): string
 end
 

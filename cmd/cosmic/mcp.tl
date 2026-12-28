@@ -1,22 +1,31 @@
---- `cosmic mcp`: asks a Model Context Protocol server ([`cosmic.mcp.client`]) what it offers, or has it run a tool,
---- read a resource or fill a prompt, and prints the response as one line of JSON.
+--- `cosmic mcp` asks a Model Context Protocol server ([`cosmic.mcp.client`]) what it offers, or has it run a tool,
+--- read a resource or fill a prompt. It prints the response as one line of JSON.
 ---
---- THE SERVER is a program this starts and speaks to over its stdin and stdout, every word after `--` (a `.tl` file
---- first is run by this program, as `cosmic <file.tl>` runs one, and a name with no slash is found on the PATH), or one at `--url`, over Streamable HTTP, with the
---- bearer token in the environment variable `--token-env` names (never on the command line, where `ps` shows it),
---- sent over plain `http://` only to a loopback host. `--timeout` bounds each request over HTTP, and a program's
---- whole run, its process group ended with it. A word of the action that starts with `-` is read as an option.
---- A program's stderr is this one's. A server written with [`cosmic.mcp.server`] serves either way through
---- [`McpServer.Instance.main`].
+--- The server is either a program started by `cosmic mcp` or a server at `--url`. For a program, `cosmic mcp` runs
+--- every word after `--` and speaks to it over stdin and stdout. If the first word is a `.tl` file, `cosmic mcp` runs
+--- it as `cosmic <file.tl>` does; a name with no slash is found on the PATH. The program inherits stderr.
 ---
---- THE ACTIONS: `discover` (what the server is), `tools`, `resources`, `templates` and `prompts` (each list, all its
---- pages), `call <tool> [json]` (the arguments a JSON object), `read <uri>`, and `prompt <name> [json]` (the
---- arguments an object of strings). What each prints is the protocol's own JSON for it: a tool's result as
---- the server sends it for `tools/call`, say.
+--- For `--url`, `cosmic mcp` speaks over Streamable HTTP. `--token-env` names an environment variable holding the
+--- bearer token (never passed on the command line, where `ps` shows it). The token is sent over plain `http://` only
+--- to a loopback host.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a tool's result that is an error, 2 a command line it
---- refuses, 5 a server that failed or refused, or a write that failed. Complaints go to standard error as
---- `cosmic: mcp: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- `--timeout` bounds each HTTP request, or a program's whole run; when a program ends, its process group ends with
+--- it. An action word starting with `-` is read as an option. A server written with [`cosmic.mcp.server`] serves
+--- either way through [`McpServer.Instance.main`].
+---
+--- The actions are:
+--- - `discover`: what the server is.
+--- - `tools`, `resources`, `templates`, `prompts`: each list, across all its pages.
+--- - `call <tool> [json]`: call a tool with arguments as a JSON object.
+--- - `read <uri>`: read a resource.
+--- - `prompt <name> [json]`: fill a prompt with arguments as a JSON object of strings.
+---
+--- Each action prints the protocol's own JSON for the result, such as a tool's result as the server sends it for
+--- `tools/call`.
+---
+--- Like `cosmic json`, it prints no summary. Exit codes: 0 for success, 1 for a tool result that is an error, 2 for a
+--- refused command line, and 5 for a server that failed or refused or for a failed write. Errors go to standard error
+--- as `cosmic: mcp: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.mcp")
 local Clock = require("cosmic.clock")
@@ -54,7 +63,7 @@ local ACTIONS <const>: {string: {integer}} = {
 local record Request
   action: string
   words: {string}
-  --- The arguments of `call` and `prompt`, none where the line gives none; every one a string for `prompt`.
+  --- The arguments for `call` and `prompt`, empty when the line gives none. Every value is a string for `prompt`.
   mut args: {string: Json.Value}
   url?: string
   token_env?: string
@@ -62,13 +71,13 @@ local record Request
   mut program?: {string}
 end
 
---- The slot of the server's program in `argv` (the verb at slot 1): the word after the first `--`, nil when there
---- is none. The words from it on are the program's own.
+--- Returns the slot of the server's program in `argv` (the verb is at slot 1): the word after the first `--`, or nil
+--- when there is none. The words from that slot on belong to the program.
 function verb.program_slot(argv: {string}): integer?
   return assert(assert(assert(Verb.subcommands)["tools"]).rest)(argv, 2)
 end
 
---- What `action` with its line `parsed` asks for, or nil and why it is refused.
+--- Returns the request for `action` from `parsed`, or nil and why it is refused.
 local function arguments(action: string, parsed: Flags.Parsed): Request?, string
   local words = parsed.words
   local counts = assert(ACTIONS[action], "each action says how many words it takes")
@@ -116,7 +125,7 @@ local function arguments(action: string, parsed: Flags.Parsed): Request?, string
   return request, ""
 end
 
---- The session `request` names, or nil and why.
+--- Returns the session `request` names, or nil and a failure.
 local function session_of(to: verb.Io, request: Request): (McpClient.Session) | (nil, Failure)
   local url = request.url
   if url ~= nil then
@@ -178,8 +187,8 @@ local function session_of(to: verb.Io, request: Request): (McpClient.Session) | 
     timeout_ns = request.timeout_ns })
 end
 
---- Asks `session` for `request`'s action and returns the JSON to print and whether it is a tool's error, or nil and
---- why it failed.
+--- Runs `request`'s action on `session`. Returns the JSON to print and whether it is a tool error, or nil and a
+--- failure.
 local function asked(session: McpClient.Session, request: Request): (Json.Value, boolean) | (nil, Failure)
   local action, words = request.action, request.words
   if action == "discover" then
@@ -222,9 +231,9 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err, env = Env.get }
 
---- Runs the action Flags.dispatch read (`read`): asks the server and prints its response, and returns the exit
---- code: 0 ok, 1 a tool's error, 2 a command line it refuses, 5 a server that failed or refused or a write that
---- failed.
+--- Runs the action Flags.dispatch parsed (`read`), asks the server, and prints its response. Returns the exit code: 0
+--- for success, 1 for a tool error, 2 for a refused command line, or 5 for a server that failed or refused or for a
+--- failed write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("mcp", to.err)
   local action = assert(read.path[1], "mcp runs an action alone")
@@ -259,9 +268,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return if tool_error then bare.failed else bare.ok end
 end
 
---- `cosmic mcp <action> ...`: returns the exit code, as [`run_read`] says. `argv` is
---- the command line, `mcp` at slot 1. `io` is where text is written and the environment
---- read; the process's own when nil.
+--- Runs `cosmic mcp <action> ...` and returns the exit code, as [`run_read`] describes. `argv` is the command line,
+--- with `mcp` at slot 1. `io` controls output and environment reads, defaulting to the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("mcp", Verb, argv, function(read: verb_spec.Read): integer

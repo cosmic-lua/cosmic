@@ -20,39 +20,37 @@ local record sandbox_node
     up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
     close: function(Joining)
   end
-  --- Told why the node made no connection to a target of the program's.
+  --- Called with the reason when the node fails to connect to a program target.
   type Failed = function(host: string, port: integer, failure: Failure)
-  --- Makes the node whose state is the directory it is given, not joined
-  --- yet, its lines told to the function.
+  --- Creates an unjoined node using `state` as its state directory and writes its log lines to `say`.
   type Make = function(state: string, say: function(line: string)): Joining
   --- One run through a node.
   record Options
-    --- The directory of the node's keys, made where it is missing.
+    --- The directory for the node's keys, created if missing.
     state: string
-    --- Every path the program is granted, a profile's too.
+    --- Every path granted to the program, including paths from profiles.
     granted: {string}
-    --- Told what the node does, its sign-in URL too.
+    --- Called with node status lines, including its sign-in URL.
     say: function(line: string)
-    --- Runs the program, in a task, once the node is up. `failed` is told
-    --- of each connection the node did not make ([`Child.Options`]'s
-    --- `route_failed`), and says why.
+    --- Runs the program in a task once the node is up. `failed` is called for each connection the node fails to make
+    --- ([`Child.Options`]'s `route_failed`), with the reason.
     run: function(node: TsNode.Dialer, failed: Failed): (Child.Result?, string)
-    --- Whether what the node does while the program runs is said once it
-    --- has ended, as the terminal is the program's meanwhile.
+    --- Whether to hold node lines while the program runs and report them after the program ends, because the program
+    --- uses the terminal in the meantime.
     late: boolean
-    --- The signal a guard of the caller's has caught, 0 for none: one that
-    --- came before this node's own guard opened starts nothing.
+    --- Returns the signal caught by the caller's guard, or 0 for none. A signal caught before this node's guard opens
+    --- prevents the start.
     ended?: function(): integer
     --- Stands in for a test's node.
     make?: Make
   end
 end
 
---- The most lines kept to be said after the run.
+--- The maximum number of lines kept to report after the run.
 local KEPT <const> = 100
 
---- The most lines that say why the node made no connection: the program
---- chooses how many it asks for, and may not crowd out the node's own.
+--- Maximum number of failed-connection lines to report. The program controls how many connections it attempts and
+--- must not crowd out the node's own messages.
 local FAILURES <const> = 20
 
 local function standard_make(state: string, say: function(line: string)): sandbox_node.Joining
@@ -62,8 +60,8 @@ local function standard_make(state: string, say: function(line: string)): sandbo
   }
 end
 
---- The first of `granted` that would show the program the node's keys: a
---- path at, above or beneath `state`, each by its real path. Nil for none.
+--- Returns the first path in `granted` that would expose the node's keys to the program: a path at, above or beneath
+--- `state` after resolving real paths. Returns nil if none does.
 local function shows(state: string, granted: {string}): string?
   for _, path in ipairs(granted) do
     local real, _ = sys.realpath(path)
@@ -74,8 +72,8 @@ local function shows(state: string, granted: {string}): string?
   return nil
 end
 
---- Says by `say` why each connection was not made: a host's reason once,
---- whatever the port, and at most [`FAILURES`] lines.
+--- Returns a callback that reports failed connections through `say`. It reports each host and reason once, regardless
+--- of port, up to [`FAILURES`] lines.
 local function failures(say: function(line: string)): sandbox_node.Failed
   local said: mut {string: boolean} = {}
   local count = 0
@@ -92,10 +90,9 @@ local function failures(say: function(line: string)): sandbox_node.Failed
   end
 end
 
---- Joins the tailnet as the node whose keys are in `state`, runs `run`,
---- and leaves the tailnet: what `run` returned, or nil and why there was no
---- node. The wait for a person to sign the node in has no end but a
---- signal's, which is then the result's `signal`: nothing ran.
+--- Joins the tailnet as the node whose keys are in `state`, runs `run`, and leaves the tailnet. Returns what `run`
+--- returned, or nil and a reason if the node could not start. Waiting for interactive sign-in has no timeout; a
+--- signal ends the wait and returns a result with that `signal`, without running the program.
 function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
   local refused = "the tailnet node of " .. opts.state .. ": "
   local lock, taken = shared.lock(opts.state)
@@ -106,8 +103,8 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
   local _unlock <close> = Defer.new(function() local _, _ = sys.close(lock) end)
   local real, unreal = sys.realpath(opts.state)
   if real == nil then return nil, refused .. unreal end
-  -- Asked before the sign-in, which a person waits for, and again after it:
-  -- a path may be made, or a link moved, meanwhile.
+  -- Checked before sign-in (which waits on a person) and again afterward, because a path may be created or a link
+  -- moved in the meantime.
   local function shown(): string?
     local path = shows(real, opts.granted)
     if path == nil then return nil end
@@ -135,7 +132,7 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
   local up = false
   local result: Child.Result? = nil
   local why = ""
-  -- `always` for a line that is few enough to need no limit here.
+  -- Pass `always` for messages that are already bounded and need no limit here.
   local function say(line: string, always?: boolean)
     if up and opts.late then
       if always == true or #kept < KEPT then

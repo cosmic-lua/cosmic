@@ -1,7 +1,6 @@
---- What the login middlewares, [`Web.oidc`] and [`Web.passkeys`], both need, written once: the logins under way in a
---- session, the one rule of a secure URL, the `next` a login goes back to, a path option and a clock; and
---- [`Login.require`], which takes a login of either.
---- A fix to a security rule here is made for both.
+--- Shared helpers for [`Web.oidc`] and [`Web.passkeys`]: pending logins in a session, the secure URL check, the
+--- `next` return path, path option validation, a clock, and [`Login.require`], which accepts either login. A security
+--- fix here applies to both middlewares.
 
 local Clock = require("cosmic.clock")
 local Identities = require("cosmic.web.identity")
@@ -13,37 +12,37 @@ local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
 
 local record Login
-  --- The session key [`Web.oidc`] keeps who logged in under.
+  --- The session key where [`Web.oidc`] stores the logged-in user.
   OIDC: string
-  --- The session key [`Web.passkeys`] keeps who logged in under.
+  --- The session key where [`Web.passkeys`] stores the logged-in user.
   PASSKEY: string
-  --- Where a session's values say who each login logged in, as SQLite's JSON paths: the ID token's `sub`, and the
-  --- passkey's user handle in base64url. A store finds sessions by these, beside the app's own binding, so that no login
-  --- or logout can leave them out of step with who is logged in.
+  --- SQLite JSON paths to the logged-in user in a session's values: the ID token's `sub` and the passkey's user
+  --- handle in base64url. A store finds sessions by these alongside the app's own binding, so no login or logout can
+  --- leave them out of step with who is logged in.
   SUBJECT_PATHS: {string}
-  --- The key [`Web.oidc`] keeps its login path under, for [`Login.require`].
+  --- The key where [`Web.oidc`] stores its login path, for [`Login.require`].
   PATH: Types.Key<string>
 
-  --- Whose login [`Login.require`] takes.
+  --- Which login method [`Login.require`] accepts.
   enum By
     "oidc"
     "passkey"
   end
 
-  --- What a session holds under way at one of its keys, each entry by the text that a response to it names: a
-  --- `state`, a challenge. A session holds at most `MAX_PENDING` at a key, one a tab, and none that has lapsed.
-  --- Those at all its keys together fit in `MAX_PENDING_BYTES`, but for the newest, which is always kept.
+  --- Pending login entries stored under one session key, keyed by the text a response names (such as a `state` or
+  --- challenge). A session holds at most `MAX_PENDING` unexpired entries per key, one per tab. Entries across all
+  --- keys fit in `MAX_PENDING_BYTES`, except the newest entry, which is always kept.
   interface Pending
     --- The session's key.
     key: string
-    --- How long one may take, in seconds: it lapses at its `at` and this.
+    --- How long a pending entry lasts, in seconds. It lapses at its `at` plus this value.
     seconds: integer
-    --- Keeps `entry` under way as `name` from the time `t`, its `at`; the oldest go
-    --- where the session would hold more than its most.
+    --- Stores `entry` under `name` with timestamp `t` as its `at`. Drops the oldest entries if the session would
+    --- exceed its limits.
     begin: function(self: Pending, session: Session.Handle, name: string, entry: mut {string: Json.Value}, t: integer)
-    --- What is under way as `name` at the time `t`, or nil.
+    --- Returns the pending entry for `name` if it has not expired at time `t`, or nil.
     find: function(self: Pending, session: Session.Handle, name: string, t: integer): {string: Json.Value}?
-    --- Removes what is under way as `name`, and what has lapsed at the time `t`.
+    --- Removes the pending entry for `name` and any entries expired at time `t`.
     spend: function(self: Pending, session: Session.Handle, name: string, t: integer)
   end
 end
@@ -53,29 +52,28 @@ Login.PASSKEY = "_passkey"
 Login.SUBJECT_PATHS = { "$." .. Login.OIDC .. ".claims.sub", "$." .. Login.PASSKEY .. ".user" }
 Login.PATH = Request.key("login.path")
 
---- The most a session holds under way at a key: the oldest goes.
+--- Maximum pending entries per session key; older entries are dropped.
 local MAX_PENDING <const> = 4
---- The most bytes a session holds under way at all of its keys, as JSON. In base64 they are 2000 of the 3800 bytes a
---- signed session cookie may have, which leaves the rest to who is logged in and to what the app keeps.
+--- Maximum total JSON bytes of pending entries across all keys in a session. In base64, this is 2000 of the 3800
+--- bytes a signed session cookie allows, leaving room for the logged-in user and app data.
 local MAX_PENDING_BYTES <const> = 1500
---- What [`Login.pending`] made, by key.
+--- Pending stores created by [`Login.pending`], keyed by session key.
 local ALL_PENDING: mut {string: Login.Pending} = {}
 
---- The longest `next` a login keeps, in bytes of JSON; a longer one goes to "/".
---- A login under way keeps it in the session, which may be a signed cookie.
+--- Maximum length of `next` in JSON bytes; a longer path falls back to "/". A pending login stores `next` in the
+--- session, which may be a signed cookie.
 local MAX_NEXT <const> = 512
 
---- The parts of `url` where it is https or http to this machine
---- ([`Url.secure`]; `browser` where a browser, not this program, goes to
---- it), or nil.
+--- Parses `url` and returns its parts if it is https or http to this machine ([`Url.secure`]), or nil. Set `browser`
+--- to true when a browser, not this program, visits the URL.
 function Login.secure(url: string, browser: boolean): Url.Parts?
   local parts, _ = Url.parse(url)
   if parts == nil or not Url.secure(parts, { browser = browser }) then return nil end
   return parts
 end
 
---- The local path the query of `req` names as `next`, where it names one
---- of at most `MAX_NEXT` bytes as JSON; "/" for any other.
+--- Returns the `next` query parameter of `req` if it is a local path of at most `MAX_NEXT` JSON bytes, or "/"
+--- otherwise.
 function Login.next_of(req: Types.Request): string
   local query, _ = req:query()
   local asked = if query ~= nil then Url.query_first(query, "next") else nil end
@@ -86,9 +84,8 @@ function Login.next_of(req: Types.Request): string
   return Response.safe_next(asked, "/")
 end
 
---- A path option `value`, `default` when nil, checked to be a local path
---- with no query. Raises at the caller of the middleware that calls it,
---- with `what` ("web: oidc: login_path") naming the option.
+--- Returns `value` (or `default` if nil) after checking that it is a local path with no query. Raises at the
+--- middleware's caller if invalid, with `what` (such as "web: oidc: login_path") naming the option.
 function Login.path(value: string?, default: string, what: string): string
   local path = value or default
   if not Response.local_path(path) or path:find("?", 1, true) ~= nil then
@@ -97,16 +94,15 @@ function Login.path(value: string?, default: string, what: string): string
   return path
 end
 
---- Forgets who `session` says logged in, by either way, for a login that
---- takes their place: the two may be different people. The login
---- regenerates the session too: a key this request never saw is not
---- removed from a store that merges, but the new id leaves it behind.
+--- Clears both OIDC and passkey login keys from `session` before a new login replaces them, since the two may be
+--- different users. The login also regenerates the session: a merging store does not remove a key this request never
+--- saw, but the new ID leaves it behind.
 function Login.forget(session: Session.Handle)
   session:delete(Login.OIDC)
   session:delete(Login.PASSKEY)
 end
 
---- What `session` holds under way at `pending.key` at the time `t`, by name, what has lapsed left out.
+--- Returns the unexpired pending entries in `session` under `pending.key` at time `t`, keyed by name.
 local function under_way(pending: Login.Pending, session: Session.Handle, t: integer): mut {string: {string: Json.Value}}
   local out: mut {string: {string: Json.Value}} = {}
   local value = session:get(pending.key)
@@ -143,7 +139,7 @@ local class Held is Login.Pending
     local others = 0
     for key, other in pairs(ALL_PENDING) do
       if key ~= self.key then
-        -- What has lapsed there goes too, rather than take room from this one.
+        -- Drop expired entries under other keys too, so they do not take room from this one.
         local live = under_way(other, session, t)
         if next(live) ~= nil then
           others = others + #assert(Json.encode(live))
@@ -173,7 +169,7 @@ local class Held is Login.Pending
   end
 end
 
---- What a session holds under way at `key`, each for `seconds`.
+--- Returns a handle for pending entries that a session holds at `key`, each for `seconds`.
 function Login.pending(key: string, seconds: integer): Login.Pending
   local held: Held = { key = key, seconds = seconds }
   ALL_PENDING[key] = held
@@ -202,7 +198,7 @@ function Login.require(by?: Login.By): Types.Middleware
   end
 end
 
---- The clock of a login, in seconds: `now`, a test's, or the system's.
+--- Returns a clock function in seconds: `now` if given (for tests), or the system clock.
 function Login.clock(now?: function(): integer): function(): integer
   return now or function(): integer return Clock.now_ns() // 1000000000 end
 end

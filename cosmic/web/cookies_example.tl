@@ -14,8 +14,7 @@ function Example.parse()
   assert(cookies["theme"] == "dark" and cookies["sid"] == "abc")
 end
 
---- A `Set-Cookie` line with the safe defaults, and the refusals that stop a
---- browser dropping a cookie without a word.
+--- A `Set-Cookie` line with the safe defaults, and the refusals that stop a browser from silently dropping a cookie.
 function Example.format()
   local line = assert(Cookies.format("theme", "dark", { max_age_seconds = 86400 }))
   print(line)

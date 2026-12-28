@@ -9,57 +9,41 @@
 ---     -- or once, on <body>, for every htmx request below it:
 ---     --   <body hx-headers='{{Csrf.hx_headers(req)}}'>
 ---
---- 1. **Origin.** A browser says where an unsafe request came from. The
----    `Origin` header (the `Referer`'s origin where there is no `Origin`)
----    must be the origin the request was made to, or one of
----    `trusted_origins`; `Origin: null` is refused unless `"null"` is
----    listed; `Sec-Fetch-Site: cross-site` is refused unless the
----    `Origin` is one of `trusted_origins`. A request with neither header
----    (curl, a server) passes this layer.
---- 2. **A synchronizer token.** The secret is 32 random bytes in the session
----    under [`Session.CSRF_KEY`], drawn by the first [`Csrf.token`]. A page
----    carries a masked copy (a fresh one per call, so a compressed response
----    does not leak the secret by its length), which a request returns in
----    the `X-CSRF-Token` header or the `csrf_token` field of its form. It is
----    checked against the session's secret with [`Hash.equal`]. A request
----    with no session, or a session that never drew a secret, has nothing
----    to match and is refused. `session:regenerate()` (login) drops the
----    secret, so a token seen before it stops working; a boosted login must
----    end in a full navigation (`HX-Redirect`).
+--- 1. **Origin.** A browser says where an unsafe request came from. The `Origin` header (or the `Referer`'s origin
+---    when `Origin` is absent) must match the request's target origin or one of `trusted_origins`. `Origin: null` is
+---    refused unless `"null"` is listed. `Sec-Fetch-Site: cross-site` is refused unless `Origin` is one of
+---    `trusted_origins`. A request with neither header (curl, a server) passes this layer.
+--- 2. **A synchronizer token.** The secret is 32 random bytes in the session under [`Session.CSRF_KEY`], drawn by the
+---    first [`Csrf.token`] call. A page carries a masked copy (fresh per call, so a compressed response does not leak
+---    the secret by its length). The request returns that token in the `X-CSRF-Token` header or the `csrf_token` form
+---    field, and it is checked against the session's secret with [`Hash.equal`]. A request with no session, or a
+---    session that never drew a secret, has nothing to match and is refused. `session:regenerate()` (login) drops the
+---    secret, so an earlier token stops working. A boosted login must end in a full navigation (`HX-Redirect`).
 ---
---- GET and TRACE are never checked, so a GET must not change state (an
---- `hx-get` that mutates is a bug this cannot catch). HEAD and OPTIONS
---- are not checked either, unless the matched route lists that method
---- itself: a handler registered for it is a handler that can change state.
---- Any other method, a lowercase "get" included, is unsafe.
+--- GET and TRACE are never checked, so a GET must not change state (an `hx-get` that mutates is a bug this check
+--- cannot catch). HEAD and OPTIONS are checked only when the matched route lists that method itself, because a
+--- registered handler can change state. Any other method, including lowercase "get", is unsafe.
 ---
---- A JSON body takes its token in the header alone. A form takes it in the
---- header or its `csrf_token` field, which must lie within the body's first
---- 16 KiB (a urlencoded form: any field there) or be its first part (a
---- multipart form): no more than that is read to find out, so an upload is
---- not buffered to look for a token, and the bytes read are put back for the
---- handler. Put [`Csrf.field`] first in a form, and send the header from a
---- script that posts a larger one.
+--- A JSON body takes its token in the header alone. A form takes the token in the header or in its `csrf_token`
+--- field. In a urlencoded form, that field must lie within the body's first 16 KiB. In a multipart form, it must be
+--- the first part. Only those bytes are read to look for a token, so an upload is not buffered, and the bytes read
+--- are put back for the handler. Put [`Csrf.field`] first in a form, and send the header from a script that posts a
+--- larger form.
 ---
---- A request with `Authorization: Bearer` skips the token layer by default
---- (`bearer_exempt`): a cross-site page cannot set that header, and a
---- `fetch` that does needs a CORS preflight. A route that takes a cookie
---- or a bearer token must respond 401 to an invalid bearer token, never
---- fall back to the cookie. Basic authentication is ambient in a browser
---- and is never exempt. The better way for an API is structural: mount it
---- with no session and no CSRF middleware at all.
+--- A request with `Authorization: Bearer` skips the token layer by default (`bearer_exempt`). A cross-site page
+--- cannot set that header, and a `fetch` that sets it needs a CORS preflight. A route that accepts a cookie or a
+--- bearer token must respond with 401 to an invalid bearer token and never fall back to the cookie. Basic
+--- authentication is ambient in a browser and is never exempt. For an API, mount it with no session and no CSRF
+--- middleware.
 ---
---- Behind a proxy that ends TLS, the request's scheme is http unless the
---- app's `trusted_proxy` names the proxy: an https `Origin` then differs
---- from the origin the request was made to and every unsafe request is
---- refused. Name the proxy in `trusted_proxy`.
+--- Behind a proxy that ends TLS, the request's scheme is http unless the app's `trusted_proxy` names the proxy.
+--- Without it, an https `Origin` differs from the request's target origin and every unsafe request is refused. Name
+--- the proxy in `trusted_proxy`.
 ---
---- The `HX-Request` header exempts nothing: it is sent by script, and
---- script that sets a header cross-site needs a CORS preflight, but the
---- token does the work. A refusal of an htmx request says to reload the page,
---- and its `HX-Trigger` header fires a `csrf-failed` event whose detail's
---- `reason` is "token", "origin", "cross-site" or "referer", so a page can
---- react to it: `hx-on:csrf-failed="location.reload()"`.
+--- The `HX-Request` header exempts nothing. Script sends it, and a cross-site script that sets a header needs a CORS
+--- preflight, but the token still does the work. When an htmx request is refused, the response tells the user to
+--- reload the page. Its `HX-Trigger` header also fires a `csrf-failed` event whose detail's `reason` is "token",
+--- "origin", "cross-site" or "referer", so a page can react with `hx-on:csrf-failed="location.reload()"`.
 --- @public
 
 local CsrfField = require("cosmic.web.csrf_field")
@@ -79,9 +63,8 @@ local Types = require("cosmic.web.types")
 local record Csrf
   --- What [`Csrf.middleware`] takes; every field is optional.
   record Options
-    --- Origins besides the request's own that may send an unsafe request, as
-    --- "https://app.example.com" (a CORS partner: see [`Cors.trusted`]), or
-    --- "null". An entry that is no origin raises. Such a request still needs
+    --- Origins besides the request's own that may send an unsafe request, such as "https://app.example.com" (a CORS
+    --- partner: see [`Cors.trusted`]) or "null". An entry that is not an origin raises. Such a request still needs
     --- its token.
     trusted_origins?: {string}
     --- Run the Origin layer (true).
@@ -96,10 +79,9 @@ local record Csrf
     exempt?: function(Types.Request): boolean
     --- Skip the token layer for a request with `Authorization: Bearer` (true).
     bearer_exempt?: boolean
-    --- Responds to a refused request, given why ("origin", "cross-site",
-    --- "referer" or "token"); the default is a 403 through the app's error
-    --- page. A form over the body limit, whose token cannot be read, is
-    --- no such refusal: it gets the app's 413.
+    --- Responds to a refused request, given the reason ("origin", "cross-site", "referer" or "token"). The default is
+    --- a 403 through the app's error page. A form over the body limit whose token cannot be read is not a CSRF
+    --- refusal and gets the app's 413.
     on_failure?: function(Types.Request, string): Types.Response
   end
 
@@ -129,8 +111,7 @@ local function xor(a: string, b: string): string
   return table.concat(out)
 end
 
---- The session's secret as raw bytes, or nil when it has none or it is not
---- 32 bytes.
+--- Returns the session's secret as raw bytes, or nil if the session has no secret or the secret is not 32 bytes.
 local function secret_of(session: Session.Handle): string?
   local text = session:get_string(Session.CSRF_KEY)
   if text == nil then return nil end
@@ -139,7 +120,7 @@ local function secret_of(session: Session.Handle): string?
   return raw
 end
 
---- The session of `req`, with its secret drawn if it had none.
+--- Returns the secret for `req`'s session, drawing one if the session has none.
 local function secret_for(req: Types.Request): string
   local session = Session.of(req)
   local secret = secret_of(session)
@@ -149,35 +130,31 @@ local function secret_for(req: Types.Request): string
   return drawn
 end
 
---- A masked token for this request's session, drawing the session's secret
---- if it has none. The session middleware must be installed above the
---- handler. Each call returns a different string; every one unmasks to the
---- same secret. Returns the token, 86 characters of base64url.
+--- Returns a masked 86-character base64url token for `req`'s session, drawing the session's secret if it has none.
+--- The session middleware must be installed above the handler. Each call returns a different string, and every one
+--- unmasks to the same secret.
 function Csrf.token(req: Types.Request): string
   local secret = secret_for(req)
   local mask = (assert(Rand.entropy(32)))
   return Codec.base64url(mask .. xor(secret, mask))
 end
 
---- A hidden form input with this request's token, to put in a form that
---- posts to the app.
+--- Returns a hidden form input with `req`'s token, for a form that posts to the app.
 function Csrf.field(req: Types.Request): Html.SafeHtml
   -- The markup is the template csrf_field.tmpl (cosmic.template).
   return CsrfField.render({ name = Csrf.FIELD, token = Csrf.token(req) })
 end
 
---- A `<meta name="csrf-token">` tag with this request's token, for a script
---- that sets the header itself (on `htmx:configRequest`); such a script is
---- the app's own and needs the CSP nonce.
+--- Returns a `<meta name="csrf-token">` tag with `req`'s token, for a script that sets the header itself (on
+--- `htmx:configRequest`). Such a script is the app's own and needs the CSP nonce.
 function Csrf.meta(req: Types.Request): Html.SafeHtml
   -- The markup is the template csrf_meta.tmpl (cosmic.template).
   return CsrfMeta.render({ name = Csrf.FIELD, token = Csrf.token(req) })
 end
 
---- The JSON object `{"X-CSRF-Token": "..."}` for an `hx-headers` attribute,
---- which puts the token on every htmx request below the element (htmx sends
---- it to this origin only, as the config [`Htmx.head`] writes has
---- `selfRequestsOnly`). Returns the attribute's value.
+--- Returns the JSON object `{"X-CSRF-Token": "..."}` for an `hx-headers` attribute, which puts the token on every
+--- htmx request below the element. htmx sends it to this origin only, because the config [`Htmx.head`] writes sets
+--- `selfRequestsOnly`.
 function Csrf.hx_headers(req: Types.Request): Html.SafeJson
   return (assert(Html.json({ [Csrf.HEADER] = Csrf.token(req) })))
 end
@@ -265,7 +242,7 @@ local function is_form(req: Types.Request): boolean
   return essence == "multipart/form-data" or essence == "application/x-www-form-urlencoded"
 end
 
---- Whether the request names itself a bearer token.
+--- Whether the request carries a bearer token.
 local function bearer(req: Types.Request): boolean
   local auth = req.headers["authorization"]
   return auth ~= nil and auth:lower():find("^bearer%s+%S") ~= nil
@@ -303,7 +280,7 @@ local function origin_refusal(req: Types.Request, trusted: {string:boolean}, str
   return nil
 end
 
---- Makes `text`, a client's, safe for a log line.
+--- Makes client-supplied `text` safe for a log line.
 local function plain(text: string?): string
   if text == nil then return "-" end
   return (text:sub(1, 200):gsub("[^%w%p ]", "?"))

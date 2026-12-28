@@ -1,7 +1,6 @@
---- Worked examples for [`cosmic.web`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test. They drive an app through [`Web.test_client`], which calls its
---- handler in-process; `web_serve_example.tl` serves one on the loopback.
+--- Worked examples for [`cosmic.web`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. They drive an app through [`Web.test_client`], which calls its handler
+--- in-process. `web_serve_example.tl` serves an app on the loopback.
 
 local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
@@ -12,10 +11,9 @@ local Web = require("cosmic.web")
 local record Example
 end
 
---- A JSON API: routes are data built by [`Web.get`] and the like and compiled
---- by [`Web.app`]; `:id` binds one segment into `req.params`; an unknown path
---- is a 404 and a wrong method a 405 with `Allow`, in the form the client's
---- Accept asks for. `app:url_for` builds a URL back from a route's name.
+--- A JSON API. Routes are data built by [`Web.get`] and the like, and compiled by [`Web.app`]. `:id` binds one
+--- segment into `req.params`. An unknown path returns 404 and a wrong method returns 405 with `Allow`, in the form
+--- the client's Accept asks for. `app:url_for` builds a URL back from a route's name.
 function Example.api()
   local function item(id: integer, title: string): {string: Json.Value}
     return { id = id, title = title }
@@ -55,10 +53,9 @@ function Example.api()
   assert(url == "/items/7?fields=title")
 end
 
---- A page: [`Web.html`] takes only escaped or vouched-for markup, so a
---- title from a client cannot become script. The app responds to a POST
---- with [`Web.redirect`], 303 by default, to a local path;
---- [`Web.safe_next`] keeps a client-sent target from leaving the site.
+--- A page: [`Web.html`] takes only escaped or trusted markup, so a title from a client cannot become script. The app
+--- responds to a POST with [`Web.redirect`], 303 by default, to a local path. [`Web.safe_next`] keeps a client-sent
+--- target from leaving the site.
 function Example.pages()
   local app = Web.app{ routes = {
     Web.get("/hello/:name", function(req: Web.Request): Web.Response
@@ -84,10 +81,9 @@ function Example.pages()
   assert(not ok)
 end
 
---- The other response constructors: [`Web.text`], an empty reply, a Reader
---- body, and a problem. The header helpers read in any case and append:
---- [`Web.add_header`] adds a `Set-Cookie` line without dropping the first and
---- merges `Vary` tokens, where [`Web.set_header`] replaces.
+--- The other response constructors: [`Web.text`], an empty reply, a Reader body, and a problem. The header helpers
+--- match names in any case. [`Web.add_header`] adds a `Set-Cookie` line without dropping the first and merges `Vary`
+--- tokens, while [`Web.set_header`] replaces.
 function Example.responses()
   local text = Web.text("plain")
   Web.set_header(text, "x-request-id", "abc")
@@ -117,11 +113,9 @@ function Example.responses()
   assert(router:match("PATCH", "/a").kind == "match")
 end
 
---- Routing picks the most specific route whatever the declaration order,
---- turns a path into its canonical form before any middleware sees it, and
---- responds to HEAD from the GET and to OPTIONS with `Allow`.
---- [`Web.router`] builds the table without an app, to ask what an app
---- would do.
+--- Routing picks the most specific route regardless of declaration order and turns a path into its canonical form
+--- before any middleware sees it. It responds to HEAD from the GET route and to OPTIONS with `Allow`. [`Web.router`]
+--- builds the table without an app to inspect what an app would do.
 function Example.routing()
   local function handler(_req: Web.Request): Web.Response
     return Web.text("ok")
@@ -146,9 +140,8 @@ function Example.routing()
   assert(router:reverse("file", { path = "css/a b.css" }) == "/files/css/a%20b.css")
 end
 
---- A mount hands the rest of the path to its own routes, which are named
---- "mount:route"; [`Web.mount_handler`] sends everything below a prefix to one
---- handler and resolves `url_for` with a resolver of its own.
+--- A mount hands the rest of the path to its own routes, which are named "mount:route". [`Web.mount_handler`] sends
+--- everything below a prefix to one handler and resolves `url_for` with its own resolver.
 function Example.mounts()
   local function show(req: Web.Request): Web.Response
     return Web.text(req.mount_path .. " " .. assert(req.route).pattern)
@@ -178,10 +171,9 @@ function Example.mounts()
   assert(app:url_for("api:user", { id = "a b" }) == "/api/users/a%20b")
 end
 
---- Middleware is a function from a handler to a handler. The first of the
---- app's list is outermost; a mount's and a route's sit inside it; and the
---- exception layer sits inside all of them, so a 500 travels out through
---- every one. [`Web.access_log`] writes a line to the app's sink.
+--- Middleware is a function from a handler to a handler. The first item in the app's list is outermost, with mount
+--- and route middleware inside it. The exception layer sits inside all of them, so a 500 travels out through every
+--- middleware. [`Web.access_log`] writes a line to the app's sink.
 function Example.middleware()
   local lines: mut {string} = {}
   local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)
@@ -217,9 +209,8 @@ function Example.middleware()
   assert(type(Web.stderr_sink("web").line) == "function")
 end
 
---- Typed per-request state: a module exports the [`Web.key`] it owns, a
---- middleware sets it with `req:set` and a handler reads it with
---- `req:get`; two keys of one name never collide.
+--- Typed per-request state: a module exports the [`Web.key`] it owns. A middleware sets the value with `req:set` and
+--- a handler reads it with `req:get`. Two keys with the same name never collide.
 function Example.keys()
   local USER: Web.Key<string> = Web.key("user")
   local app = Web.app{
@@ -239,10 +230,9 @@ function Example.keys()
   assert(client:get("/me", { headers = { ["X-User"] = "ada" } }):text() == "ada")
 end
 
---- Errors: [`Web.abort`] ends a request with a status from anywhere; the
---- page for a status can be the app's own; a raise is a 500 that tells the
---- client nothing and the sink everything; and `debug = true` shows the
---- fault, which it must never do on a public listener.
+--- Errors: [`Web.abort`] ends a request with a status from anywhere, and the app can supply its own page for a
+--- status. A raise produces a 500 that tells the client nothing and the sink everything. `debug = true` shows the
+--- fault, so never use it on a public listener.
 function Example.errors()
   local sink: Web.Sink = { line = function(_self: Web.Sink, _text: string) end }
   local function routes(): {Web.Route}

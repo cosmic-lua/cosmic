@@ -46,16 +46,15 @@ local record Message
   --- Of a `ping` and a `pong`: the 12-byte transaction id, which a pong
   --- returns.
   tx_id?: string
-  --- Of a `ping`: the sender's 32-byte node (WireGuard) public key,
-  --- where it gives one.
+  --- Of a `ping`: the sender's 32-byte node (WireGuard) public key, if present.
   node_key?: string
   --- Of a `ping`: how many zero bytes pad it, to probe a path's MTU.
   padding?: integer
-  --- Of a `pong`: where the ping came from, as the one who answers saw
-  --- it: `ip:port`, an IPv6 address in brackets.
+  --- Of a `pong`: the ping's source address as seen by the responder, in `ip:port` form (with IPv6 addresses in
+  --- brackets).
   source?: string
-  --- Of a `call_me_maybe`: where the sender may be reached, each
-  --- `ip:port`, an IPv6 address in brackets.
+  --- Of a `call_me_maybe`: addresses where the sender can be reached, each in `ip:port` form (with IPv6 addresses in
+  --- brackets).
   endpoints?: {string}
 end
 
@@ -66,15 +65,15 @@ local record Disco
   type Message = Message
   --- "TS💬", the 6 bytes a message begins with.
   MAGIC: string
-  --- The bytes of the magic and the sender's key, before the nonce.
+  --- Byte length of the magic and the sender's key, before the nonce.
   HEADER_BYTES: integer
 end
 
 Disco.MAGIC = MAGIC
 Disco.HEADER_BYTES = #MAGIC + KEY_BYTES
 
---- The 16 bytes and the port of the endpoint `text` ([`Ip.endpoint`]),
---- an IPv4 address mapped into IPv6; nil where it is none.
+--- Returns the 16-byte address (with IPv4 mapped to IPv6) and port of endpoint `text` ([`Ip.endpoint`]), or nil if
+--- `text` is invalid.
 local function address_bytes(text: string): (string, integer) | (nil)
   local bytes, port = Ip.endpoint(text)
   if bytes == nil then return nil end
@@ -83,10 +82,9 @@ local function address_bytes(text: string): (string, integer) | (nil)
   return packed, port
 end
 
---- The bytes of `message` inside the box: its type, version 0 and
---- fields, as Go's `AppendMarshal` writes them. Raises on a message
---- whose fields do not fit its kind: a transaction id not 12 bytes, a
---- node key not 32, an address that is not `ip:port`.
+--- Encodes `message` as the inner payload of a box (type byte, version 0, and fields), matching Go's `AppendMarshal`.
+--- Raises if a field does not match `kind`: a transaction id not 12 bytes, a node key not 32 bytes, or an address
+--- that is not `ip:port`.
 function Disco.encode(message: Message): string
   local kind = message.kind
   if kind == "ping" or kind == "pong" then
@@ -117,10 +115,9 @@ function Disco.encode(message: Message): string
   return table.concat(parts)
 end
 
---- The message of `plain`, the bytes inside a box, as Go's `Parse`
---- reads them: nil and a [`Failure`] for one too short for its type, or
---- of a type not read here. A call-me-maybe whose endpoints do not
---- divide into 18-byte entries, or of a version past 0, has none.
+--- Decodes `plain`, the bytes inside a box, matching Go's `Parse`. Returns nil and a [`Failure`] if `plain` is too
+--- short for its type or has an unsupported type. A call-me-maybe of a version past 0, or whose endpoints do not
+--- divide into 18-byte entries, has no endpoints.
 function Disco.decode(plain: string): (Message) | (nil, Failure)
   if #plain < 2 then return nil, Failure.new("disco: a message shorter than its header") end
   local kind, version = plain:byte(1)!, plain:byte(2)!
@@ -159,24 +156,21 @@ function Disco.decode(plain: string): (Message) | (nil, Failure)
   return nil, Failure.new(("disco: a message of type 0x%02x is not read"):format(kind))
 end
 
---- Whether `packet` looks like a disco message, as Tailscale's
---- magicsock tells one from a WireGuard packet: at least the magic and
---- a key long, and beginning with the magic.
+--- Returns whether `packet` starts with the magic and is at least the magic and a key long. Tailscale's magicsock
+--- uses the same check to tell a disco message from a WireGuard packet.
 function Disco.looks_like(packet: string): boolean
   -- The first byte alone tells a WireGuard message (1 to 4) apart.
   return #packet >= Disco.HEADER_BYTES and string.byte(packet, 1) == MAGIC_FIRST and packet:sub(1, #MAGIC) == MAGIC
 end
 
---- The sender's 32-byte disco public key of `packet`, which
---- [`Disco.looks_like`].
+--- Returns the sender's 32-byte disco public key from `packet`, which must pass [`Disco.looks_like`].
 function Disco.sender(packet: string): string
   return packet:sub(#MAGIC + 1, #MAGIC + KEY_BYTES)
 end
 
---- The packet that carries `message` from the holder of the disco key
---- whose public bytes are `sender`, sealed under `key`, the box key it
---- shares with the recipient ([`Cipher.box_key`]). `nonce`, 24 bytes,
---- is for a test: by default one is drawn from entropy, as Go does.
+--- Returns a packet carrying `message`, sealed under `key`. `sender` is the sender's disco public key, and `key` is
+--- the box key shared with the recipient ([`Cipher.box_key`]). Pass a 24-byte `nonce` for tests, or omit `nonce` to
+--- draw one from entropy, as Go does.
 function Disco.seal(key: string, sender: string, message: Message, nonce?: string): string
   if #sender ~= KEY_BYTES then error("disco: the sender must be a 32-byte public key", 2) end
   local n = nonce or assert(Rand.entropy(Cipher.extended_nonce_length))
@@ -184,11 +178,12 @@ function Disco.seal(key: string, sender: string, message: Message, nonce?: strin
   return MAGIC .. sender .. n .. Cipher.seal("xsalsa20-poly1305", key, n, Disco.encode(message))
 end
 
---- The message `packet` carries, opened under `key`, the box key shared
---- with its sender (whose key [`Disco.sender`] reads): nil and a
---- [`Failure`] for a packet that is no disco message, that does not
---- open (another recipient's, a forgery), or whose message does not
---- read ([`Disco.decode`]).
+--- Returns the message in `packet`, opened under `key`. `key` is the box key shared with the sender, whose key
+--- [`Disco.sender`] reads. Returns nil and a [`Failure`] if `packet`:
+---
+--- - is not a disco message,
+--- - does not open (another recipient's or a forgery), or
+--- - does not decode ([`Disco.decode`]).
 function Disco.open(key: string, packet: string): (Message) | (nil, Failure)
   if not Disco.looks_like(packet) or #packet < Disco.HEADER_BYTES + Cipher.extended_nonce_length then
     return nil, Failure.new("disco: not a disco message")

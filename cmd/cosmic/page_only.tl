@@ -1,5 +1,6 @@
---- The commands of `cosmic` that run only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]): the program behind its page does them
---- ([`cmd.cosmic.tabos.verbs`]). Their options are in the help of their verb, so every cosmic describes them.
+--- The `cosmic` commands that run only in a desktop terminal ([`cmd.cosmic.help.desktop`]). The program behind the
+--- desktop page handles them ([`cmd.cosmic.tabos.verbs`]). Their options live in each verb's help, so every cosmic
+--- describes them.
 
 local bare = require("internal.build.bare")
 
@@ -18,7 +19,8 @@ function PageOnly.has(verb: string, command: string): boolean
   return (COMMANDS[verb] or {})[command] == true
 end
 
---- Complains that `verb`'s command `command` does not run here: the exit code, or nil where it is none of these.
+--- Calls `complain` if `verb`'s command `command` runs only in the desktop and returns the exit code. Returns nil
+--- otherwise.
 function PageOnly.refused(verb: string, command: string, complain: function(line: string)): integer?
   if not PageOnly.has(verb, command) then return nil end
   complain(command .. ": this runs only in a terminal of the desktop; `cosmic desktop` serves one")

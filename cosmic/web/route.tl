@@ -7,8 +7,8 @@ local Types = require("cosmic.web.types")
 local record Route
 end
 
---- [`Web.route`]'s work: a typed handler that does not suit the route raises at `level`, the caller of the
---- function that called this one.
+--- Implements [`Web.route`]. If a typed handler does not suit the route, raises at `level` (the caller of the wrapper
+--- function).
 local function made(level: integer, methods: string | {string}, pattern: string, handler: Types.Handles,
                     opts?: Types.RouteOptions): Types.Route
   local list: mut {string} = {}

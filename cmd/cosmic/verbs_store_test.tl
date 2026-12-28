@@ -147,7 +147,7 @@ end
 --- A chunk or file the checker refuses exits [`exit_status.uncompiled`], as
 --- [`internal/build/standalone_tool_test.tl`] holds it to; the help of `--standalone` and `-e` says so.
 local function test_help_gives_the_exit_code_of_a_refused_chunk(tmp: string)
-  local said = "and exits " .. tostring(exit_status.uncompiled) .. ","
+  local said = "and exits " .. tostring(exit_status.uncompiled) .. "."
   local refused = "it exits " .. tostring(exit_status.uncompiled) .. ","
   for verb, want in pairs({ standalone = said, eval = refused }) do
     local out = verbs_fixture.expect(tmp, "help", { "help", verb }, 0).stdout:gsub("%s+", " ")

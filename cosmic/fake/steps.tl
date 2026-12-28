@@ -1,16 +1,11 @@
---- Steps a test's own fake main ([`cosmic.fake`]) is made of: each does
---- one thing a test checks from inside a child -- read a file, make
---- one, read a limit, test a descriptor -- and returns nil to go on, or
---- the status to end with. A step that fails says why on stderr, as
---- `fake: <what>: <why>`, and returns 1.
+--- Building blocks for a test's fake main ([`cosmic.fake`]). Each step performs one action inside a child (such as
+--- reading a file, creating a file, checking a limit, or testing a descriptor). A step returns nil to continue, or an
+--- exit status to stop. When a step fails, it writes `fake: <what>: <why>` to stderr and returns 1.
 ---
---- A probe -- a step that asks whether something can be done: connect,
---- bind, start a child under a policy -- reports what it met on stdout
---- instead, `connected` or the reason it was refused, and goes on:
---- being refused is what the test checks, not a failure of the fake.
---- A step that starts a child keeps its handle until the main ends;
---- [`Steps.finish`] ends a main that started any by [`sys.exit`], so
---- they run on.
+--- A probe is a step that tests whether an operation is allowed (such as connecting, binding, or starting a child
+--- under a policy). It writes the outcome (`connected` or the refusal reason) to stdout and returns nil, because
+--- refusal is what the test checks rather than a fake failure. Steps that start a child keep its handle alive until
+--- main ends. Call [`Steps.finish`] to exit via [`sys.exit`] so started children keep running.
 ---
 ---     local Steps = require("cosmic.fake.steps")
 ---     local function main(argv: {string}): integer
@@ -31,7 +26,7 @@ local sys = require("cosmic.sys")
 local record Steps
   --- How [`Steps.swap`] swaps.
   record SwapOptions
-    --- Stop now and then, so that a walk of several steps meets the tree whole.
+    --- Whether to pause briefly between swaps so a multi-step walk can observe the tree whole.
     rests?: boolean
   end
 
@@ -40,11 +35,10 @@ local record Steps
   type Case = function({string}): integer
 end
 
---- How many [`Steps.attempt`]s are running, in which a failure is not said.
+--- Nesting depth of active [`Steps.attempt`] calls, which suppress failure messages.
 local quiet = 0
 
---- Says `fake: <what>: <why>` on stderr, unless in [`Steps.attempt`];
---- returns 1.
+--- Writes `fake: <what>: <why>` to stderr unless inside [`Steps.attempt`], and returns 1.
 function Steps.fail(what: string, why: string): integer
   if quiet == 0 then
     local _, _ = Fs.stderr:write("fake: " .. what .. ": " .. why .. "\n")
@@ -52,8 +46,8 @@ function Steps.fail(what: string, why: string): integer
   return 1
 end
 
---- Whether `step` went on (returned nil), saying nothing of its failure:
---- the `a || b` of a case, where `b` takes the failure up.
+--- Runs `step` while suppressing its failure output, and returns whether `step` returned nil. It works like `a || b`,
+--- where `b` handles the failure.
 function Steps.attempt(step: function(): integer?): boolean
   quiet = quiet + 1
   local ok, stopped = pcall(step)
@@ -69,12 +63,12 @@ function Steps.put(fd: integer, data: string): integer?
   return nil
 end
 
---- `text` and a newline, to stdout.
+--- Writes `text` and a newline to stdout.
 function Steps.print(text: string): integer?
   return Steps.put(1, text .. "\n")
 end
 
---- File `path`, or stdin to its end where `path` is nil, to stdout.
+--- Writes file `path` to stdout, or copies stdin until EOF if `path` is nil.
 function Steps.cat(path?: string): integer?
   if path ~= nil then
     local bytes, trouble = Fs.read(path)
@@ -90,15 +84,14 @@ function Steps.cat(path?: string): integer?
   end
 end
 
---- `text` and a newline, as the whole of file `path`.
+--- Writes `text` and a newline as the entire contents of `path`.
 function Steps.write(path: string, text: string): integer?
   local ok, trouble = Fs.write(path, text .. "\n")
   if not ok then return Steps.fail(path, tostring(trouble)) end
   return nil
 end
 
---- `text` and a newline, as a new file at `path`: one that is there
---- already fails.
+--- Creates a new file at `path` with `text` and a newline. Fails if `path` already exists.
 function Steps.create(path: string, text: string): integer?
   local fd, trouble = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 420)
   if fd == nil then return Steps.fail(path, trouble) end
@@ -117,8 +110,7 @@ function Steps.chmod(path: string, octal: string): integer?
   return nil
 end
 
---- `NAME=` and the variable's value, or `NAME unset`, and a newline, to
---- stdout.
+--- Writes `NAME=` and the variable's value, or `NAME unset`, followed by a newline, to stdout.
 function Steps.env_of(name: string): integer?
   local value = Env.get(name)
   return Steps.print(if value ~= nil then name .. "=" .. value else name .. " unset" end)
@@ -129,8 +121,8 @@ local resources: {string:integer} = {
   core = sys.RLIMIT_CORE, nproc = sys.RLIMIT_NPROC,
 }
 
---- `<name> <soft> <hard>` of the limit `name` (nofile, fsize, cpu, core,
---- nproc), and a newline, to stdout.
+--- Writes `<name> <soft> <hard>` and a newline to stdout for resource limit `name` (nofile, fsize, cpu, core, or
+--- nproc).
 function Steps.rlimit(name: string): integer?
   local resource = resources[name]
   if resource == nil then return Steps.fail("rlimit", "no resource " .. name) end
@@ -139,7 +131,7 @@ function Steps.rlimit(name: string): integer?
   return Steps.print(name .. " " .. tostring(limits.soft) .. " " .. tostring(limits.hard))
 end
 
---- Nil where descriptor `fd` is closed; 1 where it is open.
+--- Returns nil if descriptor `fd` is closed, or 1 if it is open.
 function Steps.fd_closed(fd: integer): integer?
   if fd < 0 then return Steps.fail("fd-closed", "no descriptor " .. tostring(fd)) end
   local open, _ = sys.fstat(fd)
@@ -147,7 +139,7 @@ function Steps.fd_closed(fd: integer): integer?
   return nil
 end
 
---- The names in directory `path`, sorted, a line each, to stdout.
+--- Writes the sorted entry names of directory `path` to stdout, one per line.
 function Steps.list(path: string): integer?
   local names, trouble = Fs.list(path)
   if names == nil then return Steps.fail(path, tostring(trouble)) end
@@ -163,8 +155,7 @@ function Steps.list(path: string): integer?
   return Steps.put(1, table.concat(lines))
 end
 
---- Nil where the file at `path` opens to write (appending, writing
---- nothing, making nothing).
+--- Returns nil if `path` can be opened for appending without creating or modifying it.
 function Steps.writable(path: string): integer?
   local fd, trouble = sys.open(path, sys.O_WRONLY | sys.O_APPEND)
   if fd == nil then return Steps.fail(path, trouble) end
@@ -172,7 +163,7 @@ function Steps.writable(path: string): integer?
   return nil
 end
 
---- Empties the file at `path` by an open to write with O_TRUNC.
+--- Empties `path` by opening it for writing with O_TRUNC.
 function Steps.truncate(path: string): integer?
   local fd, trouble = sys.open(path, sys.O_WRONLY | sys.O_TRUNC)
   if fd == nil then return Steps.fail(path, trouble) end
@@ -180,8 +171,7 @@ function Steps.truncate(path: string): integer?
   return nil
 end
 
---- Empties the file at `path` by an open to read with O_TRUNC, which
---- asks for no write right.
+--- Empties `path` by opening it for reading with O_TRUNC, which requests no write permission.
 function Steps.truncate_unwritten(path: string): integer?
   local fd, trouble = sys.open(path, sys.O_RDONLY | sys.O_TRUNC)
   if fd == nil then return Steps.fail(path, trouble) end
@@ -231,9 +221,8 @@ function Steps.rmdir(path: string): integer?
   return nil
 end
 
---- Starts `argv` and waits for it, as a shell runs one: nil where it
---- ended with 0, its status where it failed (128 past a signal), and
---- 127 where it could not start.
+--- Runs `argv` and waits for it to exit. Returns nil on status 0, the exit status on failure (128 plus signal number
+--- if signaled), or 127 if it could not start.
 function Steps.run(argv: {string}): integer?
   local result, _ = Child.run(argv, { timeout_ns = Child.FOREVER, process_group = false })
   if result == nil then return 127 end
@@ -241,9 +230,8 @@ function Steps.run(argv: {string}): integer?
   return nil
 end
 
---- What [`Steps.start`] started, kept from the collector, whose end of
---- a handle would end its process: [`Steps.finish`] then ends by
---- [`sys.exit`].
+--- Handles started by [`Steps.start`], retained so garbage collection does not close them and kill their processes.
+--- [`Steps.finish`] exits via [`sys.exit`] to keep them running.
 local started: mut {Child.Handle} = {}
 
 --- Starts `argv` and goes on, leaving it running.
@@ -254,15 +242,14 @@ function Steps.start(argv: {string}): integer?
   return nil
 end
 
---- Ends a main with `status`: by [`sys.exit`] where it started anything,
---- so what it started runs on; returns `status` otherwise.
+--- Exits with `status` via [`sys.exit`] if any child was started, so started children keep running. Otherwise returns
+--- `status`.
 function Steps.finish(status: integer): integer
   if #started > 0 then sys.exit(status) end
   return status
 end
 
---- Connects to the unix socket `path`: says `connected`, or why not, to
---- stdout.
+--- Connects to the unix socket `path` and writes `connected` or the error to stdout.
 function Steps.connect(path: string): integer?
   local conn, trouble = Net.connect(Net.unix(path), { timeout_ns = Clock.seconds(5) })
   if conn == nil then return Steps.print(tostring(trouble)) end
@@ -270,8 +257,7 @@ function Steps.connect(path: string): integer?
   return Steps.print("connected")
 end
 
---- Connects to `host`:`port` over TCP: says `connected`, or why not, to
---- stdout.
+--- Connects to `host`:`port` over TCP and writes `connected` or the error to stdout.
 function Steps.connect_tcp(host: string, port: integer): integer?
   if port < 0 or port > 65535 then
     return Steps.fail("connect-tcp", "no port " .. tostring(port))
@@ -282,7 +268,7 @@ function Steps.connect_tcp(host: string, port: integer): integer?
   return Steps.print("connected")
 end
 
---- Its own pid and a newline, as the whole of file `path`.
+--- Writes this process's pid and a newline as the entire contents of `path`.
 function Steps.write_pid(path: string): integer?
   return Steps.write(path, tostring(sys.getpid()))
 end
@@ -305,10 +291,9 @@ local signals: {string:integer} = {
   TERM = sys.SIGTERM, INT = sys.SIGINT, KILL = sys.SIGKILL, HUP = sys.SIGHUP,
 }
 
---- Sends signal `name` (TERM, INT, KILL, HUP) to `pid` (negated for a
---- process group), or, where `pid` is nil, to itself, then waits two
---- seconds at most for it to end it, past which it says so and ends with
---- status 4. 0 and -1, which name no one process or group, fail.
+--- Sends signal `name` (TERM, INT, KILL, HUP) to `pid` (negative for a process group), or to itself if `pid` is nil.
+--- When signaling itself, waits up to two seconds for the signal to end the process; otherwise reports the timeout
+--- and returns 4. Fails if `pid` is 0 or -1, which name no single process or group.
 function Steps.signal(name: string, pid?: integer): integer?
   local signal = signals[name]
   if signal == nil then return Steps.fail("signal", "no signal " .. name) end
@@ -324,7 +309,8 @@ function Steps.signal(name: string, pid?: integer): integer?
   sys.exit(4)
 end
 
---- The pid file `path` holds; nil, having said why, where it holds none.
+--- Returns the pid stored in `path`. Writes the error to stderr and returns nil if `path` cannot be read or holds no
+--- pid.
 function Steps.pid_in(path: string): integer?
   local held, trouble = Fs.read(path)
   if held == nil then
@@ -336,29 +322,27 @@ function Steps.pid_in(path: string): integer?
   return pid
 end
 
---- `text` and a newline, at the end of file `path`, which it makes
---- where it is not there.
+--- Appends `text` and a newline to `path`, creating the file if it does not exist.
 function Steps.append(path: string, text: string): integer?
   local ok, trouble = Fs.append(path, text .. "\n")
   if not ok then return Steps.fail(path, tostring(trouble)) end
   return nil
 end
 
---- File `path` to stdout where it reads; nothing, and no failure, where
---- it does not.
+--- Writes file `path` to stdout if readable. Does nothing and returns nil if it cannot be read.
 function Steps.cat_quiet(path: string): integer?
   local bytes, _ = Fs.read(path)
   if bytes == nil then return nil end
   return Steps.put(1, bytes)
 end
 
---- Whether `path` is there, taking a failure to look as its absence.
+--- Returns true if `path` exists, treating stat errors as absence.
 function Steps.exists(path: string): boolean
   local there, _ = Fs.status(path)
   return there ~= nil and there.exists == true
 end
 
---- Nil where `path` is there; fails where it is not.
+--- Returns nil if `path` exists, or fails if it does not.
 function Steps.present(path: string): integer?
   if Steps.exists(path) then return nil end
   return Steps.fail(path, "not there")
@@ -380,8 +364,7 @@ function Steps.copy(from: string, to: string): integer?
   return nil
 end
 
---- Its working directory and a newline: to stdout where `path` is nil,
---- or as the whole of file `path`.
+--- Writes the working directory and a newline to stdout if `path` is nil, or as the entire contents of `path`.
 function Steps.cwd(path?: string): integer?
   local here, trouble = sys.getcwd()
   if here == nil then return Steps.fail("cwd", trouble) end
@@ -389,7 +372,7 @@ function Steps.cwd(path?: string): integer?
   return Steps.write(path, here)
 end
 
---- How many lines of file `path` hold `text`, and a newline, to stdout.
+--- Writes the count of lines in `path` containing `text`, followed by a newline, to stdout.
 function Steps.grep_count(path: string, text: string): integer?
   local bytes, trouble = Fs.read(path)
   if bytes == nil then return Steps.fail(path, tostring(trouble)) end
@@ -400,8 +383,8 @@ function Steps.grep_count(path: string, text: string): integer?
   return Steps.print(tostring(count))
 end
 
---- Starts `argv` up to `count` times, leaving each running, and says
---- `started <n>`, and ` then <why>` where a start failed, to stdout.
+--- Starts `argv` up to `count` times, leaving each child running. Writes `started <n>` to stdout, followed by
+--- ` then <why>` if a start failed.
 function Steps.start_count(count: integer, argv: {string}): integer?
   if count < 0 then return Steps.fail("start-count", "no count " .. tostring(count)) end
   local made = 0
@@ -418,8 +401,7 @@ function Steps.start_count(count: integer, argv: {string}): integer?
   return Steps.print("started " .. tostring(made) .. (if refusal ~= "" then " then " .. refusal else "" end))
 end
 
---- Sets both limits of `name` (as [`Steps.rlimit`] names them) to
---- `limit`, and says `set` to stdout.
+--- Sets both soft and hard limits of `name` (as in [`Steps.rlimit`]) to `limit`, and writes `set` to stdout.
 function Steps.setrlimit(name: string, limit: integer): integer?
   local resource = resources[name]
   if resource == nil then return Steps.fail("setrlimit", "no resource " .. name) end
@@ -429,7 +411,7 @@ function Steps.setrlimit(name: string, limit: integer): integer?
   return Steps.print("set")
 end
 
---- `pgid <n>`, the process group of `pid` (0 for its own), to stdout.
+--- Writes `pgid <n>` to stdout for the process group of `pid` (0 for this process).
 function Steps.getpgid(pid: integer): integer?
   if pid < 0 then return Steps.fail("getpgid", "no pid " .. tostring(pid)) end
   local group, trouble = sys.getpgid(pid)
@@ -454,20 +436,19 @@ local function round_trip(address: Net.Address): integer?
   return Steps.print("connected")
 end
 
---- Listens over TCP on `host`, at a port the kernel picks, connects to
---- it and takes the connection: says `connected`, or why not, to stdout.
+--- Listens over TCP on `host` at an ephemeral port, connects to it, and accepts the connection. Writes `connected` or
+--- the error to stdout.
 function Steps.loopback_tcp(host: string): integer?
   return round_trip(Net.tcp(host, 0))
 end
 
---- Listens on the unix socket `path`, connects to it and takes the
---- connection: says `connected`, or why not, to stdout.
+--- Listens on the unix socket `path`, connects to it, and accepts the connection. Writes `connected` or the error to
+--- stdout.
 function Steps.loopback_unix(path: string): integer?
   return round_trip(Net.unix(path))
 end
 
---- Listens on `host`:`port` over TCP and stops: says `bound`, or why
---- not, to stdout.
+--- Listens on `host`:`port` over TCP and closes the listener. Writes `bound` or the error to stdout.
 function Steps.bind_tcp(host: string, port: integer): integer?
   if port < 0 or port > 65535 then return Steps.fail("bind-tcp", "no port " .. tostring(port)) end
   local server, trouble = Net.listen(Net.tcp(host, port), { timeout_ns = Clock.seconds(5) })
@@ -476,11 +457,9 @@ function Steps.bind_tcp(host: string, port: integer): integer?
   return Steps.print("bound")
 end
 
---- Until file `stop` is there: moves directory `dir` aside to `aside`,
---- puts a link to `target` in its place, and puts it back, as a program
---- writing beneath a grant may while a sandbox starts. With `opts.rests`, it
---- leaves the directory in place for one millisecond after each three of
---- swaps, so that a walk of several steps meets it whole at times.
+--- Repeats until file `stop` exists: moves `dir` to `aside`, puts a link to `target` at `dir`, and moves `aside`
+--- back. This mimics a program writing beneath a grant while a sandbox starts. With `opts.rests`, it leaves `dir` in
+--- place for one millisecond after every three milliseconds of swaps, so a multi-step walk sometimes sees it intact.
 function Steps.swap(dir: string, aside: string, target: string, stop: string, opts?: Steps.SwapOptions): integer
   local rest = Clock.monotonic_ns() + Clock.ms(3)
   while true do
@@ -498,15 +477,14 @@ function Steps.swap(dir: string, aside: string, target: string, stop: string, op
   return 0
 end
 
---- The permission bits of `path`, in octal, and a newline, to stdout.
+--- Writes the octal permission bits of `path` and a newline to stdout.
 function Steps.mode(path: string): integer?
   local st, trouble = sys.stat(path)
   if st == nil then return Steps.fail(path, trouble) end
   return Steps.print(string.format("%o", st.mode & 0xfff))
 end
 
---- Each file below directory `root` that opens to write, a line each,
---- in sorted order, to stdout.
+--- Writes the sorted paths of all writable files under `root` to stdout, one per line.
 function Steps.find_writable(root: string): integer?
   local lines: mut {string} = {}
   local pending: mut {string} = { root }
@@ -542,10 +520,8 @@ function Steps.find_writable(root: string): integer?
   return Steps.put(1, table.concat(lines))
 end
 
---- Runs `argv` as a child isolated to its own files, granted to run
---- `argv[1]` and `letters` on `.` ("r" where nil), and `loopback` where given: says
---- `exit <status>` and what it printed, or why it did not start, to
---- stdout.
+--- Runs `argv` in a file-isolated child granted to execute `argv[1]`, `letters` on `.` ("r" if nil), and `loopback`
+--- if given. Writes `exit <status>` and the child's output to stdout, or the error if it did not start.
 function Steps.run_isolated(argv: {string}, loopback?: {string}, letters?: string): integer?
   if #argv == 0 then return Steps.fail("run-isolated", "no program") end
   local grants: mut {Sandbox.Grant} = { { path = argv[1]!, letters = "rx" }, { path = ".", letters = letters or "r" } }
@@ -558,8 +534,8 @@ function Steps.run_isolated(argv: {string}, loopback?: {string}, letters?: strin
   return Steps.put(1, "exit " .. tostring(result.code) .. "\n" .. (result.stdout or ""))
 end
 
---- Starts `program` as [`Steps.run_isolated`] would and ends it: says
---- `started`, or why it did not, to stdout.
+--- Starts `program` with the same isolation as [`Steps.run_isolated`] and closes it. Writes `started` or the error to
+--- stdout.
 function Steps.start_isolated(program: string): integer?
   local handle, trouble = Child.start({ program }, { timeout_ns = Child.FOREVER, policy = {
     isolate = { "file" }, grants = { { path = program, letters = "rx" },
@@ -569,14 +545,14 @@ function Steps.start_isolated(program: string): integer?
   return Steps.print("started")
 end
 
---- `text` and a newline, to descriptor `fd`.
+--- Writes `text` and a newline to descriptor `fd`.
 function Steps.write_fd(fd: integer, text: string): integer?
   if fd < 0 then return Steps.fail("write-fd", "no descriptor " .. tostring(fd)) end
   return Steps.put(fd, text .. "\n")
 end
 
---- Runs the case of `cases` that `argv[1]` names, handed the words past
---- it; a name of none fails, saying `fake` has no such case.
+--- Runs the entry in `cases` named by `argv[1]`, passing the remaining arguments. If no case matches, it fails and
+--- reports that `fake` has no such case.
 function Steps.dispatch(fake: string, cases: {string:Steps.Case}, argv: {string}): integer
   local name = argv[1] or ""
   local words: mut {string} = {}
@@ -588,8 +564,7 @@ function Steps.dispatch(fake: string, cases: {string:Steps.Case}, argv: {string}
   return case(words)
 end
 
---- `word` as an integer, or -1 where it is none, which each step that
---- takes a number refuses.
+--- Parses `word` as an integer, or returns -1 if invalid (which numeric steps reject).
 function Steps.int(word: string): integer
   return math.tointeger(tonumber(word)) or -1
 end

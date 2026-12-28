@@ -1,7 +1,6 @@
---- A Model Context Protocol client ([`cosmic.mcp`], revision 2026-07-28):
---- it lists and calls a server's tools, reads its resources and gets
---- its prompts, over stdio ([`McpClient.spawn`], [`McpClient.stdio`]) or
---- Streamable HTTP ([`McpClient.http`]).
+--- A Model Context Protocol client ([`cosmic.mcp`], revision 2026-07-28). It lists and calls a server's tools, reads
+--- its resources and gets its prompts over stdio ([`McpClient.spawn`], [`McpClient.stdio`]) or Streamable HTTP
+--- ([`McpClient.http`]).
 ---
 ---     local Child = require("cosmic.child")
 ---     local McpClient = require("cosmic.mcp.client")
@@ -12,27 +11,20 @@
 ---     print(assert(said.content[1]).text)
 ---     assert(session:close())
 ---
---- The protocol is stateless, so there is no handshake: each request
---- carries the protocol version and the client's capabilities, and a
---- session is only where requests go. A server that speaks another
---- revision responds to the first request with the versions it speaks,
---- which the failure names.
+--- The protocol is stateless, so there is no handshake. Each request carries the protocol version and the client's
+--- capabilities, and a session is only where requests go. A server that speaks another revision responds to the first
+--- request with the versions it speaks, which the failure lists.
 ---
---- Every fallible call returns its value, or nil and a [`Failure`]:
---- `code` holds the JSON-RPC code where the server refused the request
---- ([`Mcp.METHOD_NOT_FOUND`], [`Mcp.UNSUPPORTED_VERSION`]), and nil where
---- the request never got a response (a pipe closed, a connection
---- refused, a timeout). Such a failure keeps the transport's kind and
---- errno: "timeout" for a request past `timeout_ns`, "cancelled" for one
---- whose task was cancelled, "system" with the errno for a pipe or a
---- socket that failed.
+--- Every fallible call returns its value, or nil and a [`Failure`]. `code` holds the JSON-RPC code when the server
+--- refuses the request ([`Mcp.METHOD_NOT_FOUND`], [`Mcp.UNSUPPORTED_VERSION`]). `code` is nil when the request gets
+--- no response, such as a closed pipe, a refused connection or a timeout. Such a failure keeps the transport's kind
+--- and errno: "timeout" when a request exceeds `timeout_ns`, "cancelled" when its task is cancelled, and "system"
+--- with the errno when a pipe or socket fails.
 ---
---- A tool's result, a resource's text and a prompt are what the server
---- says, and a model reads them: treat them as untrusted input, as the
---- tools' descriptions and annotations are. A server started with
---- [`McpClient.spawn`] runs with this program's rights unless
---- `opts.policy` holds it to less ([`cosmic.sandbox`]): start one you
---- did not write under a policy that grants what it needs and no more.
+--- A tool's result, a resource's text and a prompt come from the server and go to a model. Treat them as untrusted
+--- input, along with tool descriptions and annotations. A server started with [`McpClient.spawn`] runs with this
+--- program's rights unless `opts.policy` restricts it ([`cosmic.sandbox`]). Start any server you did not write under
+--- a policy that grants only what it needs.
 --- @public
 
 local Child = require("cosmic.child")
@@ -59,54 +51,45 @@ local record McpClient
   record HttpOptions
     --- How long one request may take, as [`Http.Options.timeout_ns`].
     timeout_ns: integer
-    --- Headers sent with each request: `Authorization`, say. The
-    --- protocol's own are set here and cannot be given. Over plain
-    --- `http://`, headers go only to a loopback host.
+    --- Headers sent with each request, such as `Authorization`. The protocol's own headers are set by the client and
+    --- cannot be given. Over plain `http://`, headers go only to a loopback host.
     headers?: {string: string}
     --- How this client names itself (`cosmic`).
     info?: Mcp.Implementation
     --- Asks the person, as [`Options.elicit`] says.
     elicit?: Elicit
-    --- Where given, a request the server refuses with 401 or 403 signs
-    --- in, refreshes or steps up as [`cosmic.mcp.oauth`] says, and is
-    --- sent again: once after a 401 and once after a 403. `headers` may
-    --- not then name `Authorization`, and the URL must be https, or http
-    --- on a loopback address.
+    --- If set, a 401 or 403 response triggers sign-in, refresh or step-up as [`cosmic.mcp.oauth`] describes, and
+    --- retries the request once after a 401 and once after a 403. `headers` cannot include `Authorization`, and the
+    --- URL must use https or http on a loopback address.
     oauth?: McpOAuth.Options
   end
 
-  --- Asks the person what a server's `elicitation/create` asks, and
-  --- returns what they did: show `message` and a form of
-  --- `requestedSchema`'s fields, or `message` and the `url` (a link the
-  --- person chooses to open, never opened for them). What the server asks
-  --- is untrusted: show which server asks, and let the person decline.
+  --- Asks the person what a server's `elicitation/create` requests and returns their response. Show `message` with a
+  --- form for `requestedSchema`'s fields, or show `message` with `url` as a link the person chooses to open (never
+  --- open it for them). Treat the server's request as untrusted: show which server is asking and let the person
+  --- decline.
   type Elicit = function(elicitation: Mcp.Elicitation): (Mcp.Elicited) | (nil, Failure)
 
   --- What [`McpClient.stdio`] and [`McpClient.spawn`] take.
   record Options
     --- How this client names itself (`cosmic`).
     info?: Mcp.Implementation
-    --- Where given, the client declares that a server may ask for input
-    --- in a form or at a URL, and a tool call, a prompt's get or a
-    --- resource's read that the server responds to with a need for input
-    --- is asked again with each reply this returns. A failure it returns
-    --- fails the call. Where nil, a server that needs input fails the
-    --- call.
+    --- If set, the client declares that the server may ask for input in a form or at a URL. When the server asks for
+    --- input during a tool call, prompt get or resource read, the client calls `elicit` and retries the request with
+    --- each reply. If `elicit` returns a failure, the call fails. If `elicit` is nil, a server request for input
+    --- fails the call.
     elicit?: Elicit
   end
 
   --- How one call of a tool goes.
   record CallOptions
-    --- Given each notice of the call's progress as it comes, in order:
-    --- the call asks the server for them (a `progressToken`). A server
-    --- may send none. Over HTTP the response then comes as an event
-    --- stream, read as it arrives.
+    --- Called with each progress notice in order. Setting this asks the server for progress updates with a
+    --- `progressToken`, though a server may send none. Over HTTP, the response arrives as an event stream and is read
+    --- as it arrives.
     on_progress?: function(progress: Mcp.Progress)
   end
 
-  --- What a subscription asks to be told of, which [`Session.listen`]
-  --- takes; its `on_ack` is given what the server agreed to, in the same
-  --- shape.
+  --- Changes to subscribe to in [`Session.listen`]. `on_ack` receives what the server agreed to in the same shape.
   record Subscription
     --- That the server's list of tools changed.
     tools?: boolean
@@ -114,7 +97,7 @@ local record McpClient
     prompts?: boolean
     --- That its list of resources, or of their families, changed.
     resources?: boolean
-    --- The URIs of the resources whose updates to be told of.
+    --- The URIs of resources to watch for updates.
     uris?: {string}
   end
 
@@ -136,79 +119,61 @@ local record McpClient
     uri?: string
   end
 
-  --- Where a client's requests go. Each call is one request (a list,
-  --- one per page), its response read before it returns. Tasks of one run
-  --- may call a session at once: over stdio each request waits for its
-  --- own response, and over HTTP each is a POST of its own. Over stdio,
-  --- once a request's write failed, or its task was killed within it, each
-  --- request after fails: the line may have gone in part.
+  --- Where a client's requests go. Each call sends one request (or one per page for a list) and reads its response
+  --- before returning. Multiple tasks in one run may call a session at once. Over stdio, each request waits for its
+  --- own response. Over HTTP, each is its own POST. Over stdio, if a request's write fails or its task is killed
+  --- mid-write, every later request fails because a partial line may have been sent.
   interface Session
-    --- What the server is: the versions it speaks, what it can do,
-    --- how it names itself.
+    --- Returns what the server is: the versions it speaks, what it can do and how it names itself.
     discover: function(Session): (Mcp.Discovery) | (nil, Failure)
-    --- Every tool the server offers, page after page. Over HTTP, a tool
-    --- whose schema names an `x-mcp-header` the transport refuses is
-    --- left out, as the protocol has a client do. The list is kept for
-    --- as long as the server's `ttlMs` says (the least of its pages),
-    --- and asked again after; a server that gives none or 0 is asked
-    --- each time; none is kept past a day. A
-    --- `notifications/tools/list_changed` heard by [`Session.listen`]
-    --- lets the kept list go at once. The session is one connection,
-    --- so a list of either `cacheScope` is kept. The list kept is the
-    --- one each call returns: do not change it. This list and the ones
-    --- below fail past 10,000 items, 1,000 pages or 8 MiB.
+    --- Returns every tool the server offers, page after page. Over HTTP, tools whose schema names an `x-mcp-header`
+    --- the transport refuses are omitted, as the protocol requires. The list is cached for the server's `ttlMs` (the
+    --- minimum across pages), up to one day. If the server gives no `ttlMs` or 0, the client fetches it each time. A
+    --- `notifications/tools/list_changed` received by [`Session.listen`] clears the cache at once. Because the
+    --- session is one connection, lists of either `cacheScope` are cached. Each call returns the cached list
+    --- directly, so do not modify it. This list and the ones below fail past 10,000 items, 1,000 pages or 8 MiB.
     tools: function(Session): ({Mcp.Tool}) | (nil, Failure)
-    --- Calls the tool `name` with `arguments`, as `opts` says. A tool that ran and
-    --- failed is a result with `isError`; a call the server refused is
-    --- a failure. Where [`cosmic.mcp.client.Session.tools`] listed the tool with an
-    --- `outputSchema` this client can check, a result that is not an
-    --- error and whose `structuredContent` does not hold to it is a
-    --- failure too.
-    --- A task that calls it and is cancelled cancels the call: over
-    --- stdio the session sends `notifications/cancelled`, and over HTTP
-    --- the request's connection closes, which the server reads as one.
+    --- Calls the tool `name` with `arguments`, as `opts` specifies. A tool that runs and fails returns a result with
+    --- `isError`. A call the server refuses returns a failure. If [`cosmic.mcp.client.Session.tools`] listed the tool
+    --- with an `outputSchema` this client can check, a non-error result whose `structuredContent` does not match the
+    --- schema also fails. Cancelling the calling task cancels the call. Over stdio, the session sends
+    --- `notifications/cancelled`. Over HTTP, the request's connection closes, which the server treats as
+    --- cancellation.
     call: function(Session, name: string, arguments?: {string: Json.Value}, opts?: CallOptions): (Mcp.ToolResult) | (nil, Failure)
-    --- Every resource the server lists.
+    --- Returns every resource the server lists.
     resources: function(Session): ({Mcp.Resource}) | (nil, Failure)
-    --- Every family of resources the server lists.
+    --- Returns every family of resources the server lists.
     templates: function(Session): ({Mcp.ResourceTemplate}) | (nil, Failure)
-    --- What the resource `uri` holds.
+    --- Returns what the resource `uri` holds.
     read: function(Session, uri: string): ({Mcp.ResourceContents}) | (nil, Failure)
-    --- Every prompt the server offers.
+    --- Returns every prompt the server offers.
     prompts: function(Session): ({Mcp.Prompt}) | (nil, Failure)
-    --- The prompt `name`, filled in from `arguments`.
+    --- Returns the prompt `name`, filled in from `arguments`.
     prompt: function(Session, name: string, arguments?: {string: string}): (Mcp.PromptResult) | (nil, Failure)
-    --- Values for one argument of a prompt, or one variable of a
-    --- resource template, that fit what `asked` says is typed so far:
+    --- Returns values for one prompt argument or resource template variable that match what `asked` specifies so far:
     --- `{ prompt = "review", argument = "language", value = "py" }`.
     complete: function(Session, asked: Mcp.Completing): (Mcp.Completion) | (nil, Failure)
-    --- Subscribes to the changes `wanted` names, giving `on_notice` each
-    --- notice as it comes, and `on_ack` what the server agreed to, once,
-    --- first: a server leaves out what it cannot tell of. It runs until
-    --- the server ends the subscription, when it returns true, or until
-    --- its task is cancelled, when it returns nil and a Failure of
-    --- kind "cancelled"; the request has no time limit. Over stdio,
-    --- other tasks may call the session meanwhile. A notice says only
-    --- what changed: list or read again to see how.
+    --- Subscribes to the changes `wanted` lists. Calls `on_ack` once first with what the server agreed to (the server
+    --- omits what it cannot report), then calls `on_notice` for each notice as it arrives. The request has no time
+    --- limit. It returns true when the server ends the subscription, or nil and a Failure of kind "cancelled" when
+    --- its task is cancelled. Over stdio, other tasks may call the session while this runs. A notice says only what
+    --- changed. List or read again to see the new state.
     listen: function(Session, wanted: Subscription, on_notice: function(Notice),
                      on_ack?: function(agreed: Subscription)): (true) | (nil, Failure)
-    --- Ends the session: over stdio closes the server's stdin and waits
-    --- for a spawned server to exit; over HTTP does nothing more. Safe to
-    --- call more than once.
+    --- Ends the session. Over stdio, closes the server's stdin and waits for a spawned server to exit. Over HTTP,
+    --- does nothing more. Safe to call more than once.
     close: function(Session): (true) | (nil, Failure)
   end
 end
 
---- The most pages of one list a client reads, so a server that responds with
---- a cursor for ever ends the list with a failure.
+--- Maximum pages the client reads for one list, so a server that returns a cursor forever fails the list.
 local MAX_PAGES <const> = 1000
 
---- The most items of one list a client holds, so a server cannot have
---- it hold what its pages add up to without end.
+--- Maximum items the client holds for one list, bounding memory across pages.
 local MAX_ITEMS <const> = 10000
 
---- The most bytes the pages of one list add up to, twice the longest message: the pages held at once would
---- otherwise be as large as [`MAX_PAGES`] of those.
+--- Maximum total bytes across all pages of one list (twice the longest message). Without this limit, held pages could
+--- reach [`MAX_PAGES`] times the message limit.
 local MAX_LIST_BYTES <const> = 2 * Mcp.MAX_MESSAGE_BYTES
 
 local META_VERSION <const> = "io.modelcontextprotocol/protocolVersion"
@@ -228,7 +193,7 @@ local record Request
   mirrored?: {string: string}
   --- Given each notice of progress whose token is the request's id.
   on_progress?: function(Mcp.Progress)
-  --- The last progress given: one that does not grow it is not given.
+  --- Last progress value reported. Non-increasing updates are ignored.
   mut last_progress?: number
   --- Given each notice of the subscription whose id is the request's: a `subscriptions/listen`.
   on_notice?: function(wire.Message)
@@ -266,8 +231,8 @@ local record State
   --- none kept.
   mut kept_tools?: {Mcp.Tool}
   mut kept_until: integer
-  --- Counts the lists asked for and the list_changed notices heard: a list keeps what it got only where none came
-  --- after it was asked, so an older list never stands over a newer one or a notice.
+  --- Counts tool list requests and list_changed notices. A list is cached only if no newer list request was made and
+  --- no notice arrived while it was in flight, so an older list never replaces a newer one.
   mut listing: integer
   --- Ends the transport.
   finish: function(): (true) | (nil, Failure)
@@ -275,10 +240,11 @@ local record State
   elicit?: McpClient.Elicit
 end
 
---- The most rounds a request that needs input is asked again, so a server that asks for ever ends it.
+--- Maximum rounds a request retries for input, so a server that asks forever fails the call.
 local MAX_ROUNDS <const> = 10
 
---- The failure a server's error response says. A server on cosmic.mcp may say `mcp: ` itself.
+--- Returns a Failure for a server's error response. A server on cosmic.mcp may already prefix the message with
+--- `mcp: `.
 local function refused(err: wire.Error): Failure
   local message = if err.message:sub(1, 5) == "mcp: " then err.message else "mcp: " .. err.message end
   if err.code == Mcp.UNSUPPORTED_VERSION then
@@ -287,8 +253,7 @@ local function refused(err: wire.Error): Failure
   return Failure.coded(message, err.code)
 end
 
---- The params of a request of `fields` and the `_meta` every request
---- carries.
+--- Returns request params combining `fields` with the `_meta` every request carries.
 local function params_of(self: State, fields: {string: Json.Value}, token?: integer): {string: Json.Value}
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(fields) do
@@ -330,10 +295,8 @@ local function answers(self: State, method: string, needs: wire.Needs): ({string
   return out
 end
 
---- Sends `method` with `fields`, and returns the result once it is a
---- final one: where the server needs input first, the session's `elicit`
---- gives it, and the request is sent again with the replies and the
---- server's state, as a new request.
+--- Sends `method` with `fields` and returns the final result. If the server needs input, `elicit` supplies it and the
+--- client sends a new request with the replies and the server's state.
 local function ask(self: State, method: string, fields: {string: Json.Value}, opts?: Asking): (wire.Message) | (nil, Failure)
   if self.closed then return nil, Failure.new("mcp: the session is closed") end
   local o: Asking = opts or {}
@@ -356,7 +319,7 @@ local function ask(self: State, method: string, fields: {string: Json.Value}, op
     if needs == nil then return nil, bad end
     local given, failed = answers(self, method, needs)
     if given == nil then return nil, failed end
-    -- The retry is the first request and the replies: the state exactly as sent, and none where none was.
+    -- The retry combines the first request and the replies, forwarding the state as received when present.
     local again: mut {string: Json.Value} = {}
     for k, v in pairs(fields) do
       again[k] = v
@@ -370,8 +333,8 @@ local function ask(self: State, method: string, fields: {string: Json.Value}, op
       String.counted(MAX_ROUNDS, "time"))
 end
 
---- What `each` returns for a page of the list the server sends for
---- `method`: the next page's cursor, nil at the last, or why it failed.
+--- The result of `each` for one page of `method`: the next page's cursor (nil on the last page), or why the page
+--- failed.
 local record Step
   --- The next page's cursor, nil at the last.
   next?: string
@@ -405,17 +368,17 @@ local function follow(self: State, method: string, each: function(result: any): 
   return nil, Failure.new("mcp: " .. method .. " returned more than " .. String.counted(MAX_PAGES, "page"))
 end
 
---- A page read whole, and the next one's cursor, nil at the last.
+--- Returns a step for a complete page, with `cursor` for the next page or nil on the last.
 local function next_of(cursor?: string): Step
   return { next = cursor }
 end
 
---- The failure of a list the server sends for `method` with more than [`MAX_ITEMS`] items.
+--- Returns a failure for a `method` list that exceeds [`MAX_ITEMS`] items.
 local function too_many(method: string): Failure
   return Failure.new("mcp: " .. method .. " returned more than " .. String.counted(MAX_ITEMS, "item"))
 end
 
---- A page refused for `why`.
+--- Returns a step for a page refused with `why`.
 local function stopped(why: Failure): Step
   return { failure = why }
 end
@@ -423,8 +386,8 @@ end
 --- The longest a list is kept, whatever a server says: a day.
 local MAX_TTL_MS <const> = 24 * 60 * 60 * 1000
 
---- How long, in milliseconds, a list result says a client may keep it: its `ttlMs`, at most [`MAX_TTL_MS`]; 0 where
---- it gives none or one that is no count of milliseconds.
+--- Returns the `ttlMs` from `result` in milliseconds, capped at [`MAX_TTL_MS`]. Returns 0 if `ttlMs` is missing or
+--- not a non-negative integer.
 local function ttl_of(result: any): integer
   local fields, _ = Json.to_object(result)
   local ttl = if fields ~= nil then math.tointeger(fields["ttlMs"]) else nil end
@@ -457,8 +420,8 @@ local function tools(self: State, fresh_only?: boolean): ({Mcp.Tool}) | (nil, Fa
       -- Over HTTP a tool whose headers cannot be sent is left out, as
       -- the protocol says; over stdio there are no headers to send.
       if mirrors ~= nil then fresh[tool.name] = mirrors end
-      -- A schema that uses what cosmic.jsonschema does not check is
-      -- left unchecked, not refused: the tool is the server's to say.
+      -- A schema that uses what cosmic.jsonschema does not check is left unchecked rather than refused, because the
+      -- server defines the tool.
       local promised = tool.outputSchema
       if promised ~= nil then
         local schema, _ = JsonSchema.compile(promised)
@@ -470,14 +433,13 @@ local function tools(self: State, fresh_only?: boolean): ({Mcp.Tool}) | (nil, Fa
     return next_of(page.nextCursor)
   end)
   if not ok then return nil, why end
-  -- A list asked for after this one, or a list_changed notice, came while it was out: what it got is older than
-  -- what is known, so it is returned and keeps nothing.
+  -- A newer list request or a list_changed notice arrived while this one was in flight. Return these tools without
+  -- updating cached state.
   if self.listing ~= mine then return out end
-  -- The headers of the tools as they are now: one listed before and
-  -- gone or changed since sends what it sends now, or nothing.
+  -- Replace the tool headers with the current list so removed or changed tools do not send stale headers.
   self.mirrors = fresh
   self.outputs = outputs
-  -- Kept from when it was asked, so a slow list is not kept past what the server said.
+  -- Measure the TTL from when the request started, so a slow response is not cached past the server's limit.
   local keep_ms = ttl or 0
   if keep_ms > 0 then
     self.kept_tools, self.kept_until = out, asked + Clock.ms(keep_ms)
@@ -485,8 +447,8 @@ local function tools(self: State, fresh_only?: boolean): ({Mcp.Tool}) | (nil, Fa
   return out
 end
 
---- `answer` as a result of the tool `name`: a failure where it is not one, or is not an error and its
---- `structuredContent` does not hold to the tool's `outputSchema` as listed.
+--- Validates `answer` as a result of tool `name`. Fails if `answer` is not a tool result, or if it is a non-error
+--- result whose `structuredContent` does not match the tool's listed `outputSchema`.
 local function checked(self: State, name: string, answer: any): (Mcp.ToolResult) | (nil, Failure)
   local r, why = wire.tool_result_of(answer)
   if r == nil then return nil, why end
@@ -522,8 +484,7 @@ local function call(self: State, name: string, arguments?: {string: Json.Value},
   local response, failed = ask(self, "tools/call", fields, { name = name, mirrored = headers, on_progress = on_progress, may_ask = true })
   if response ~= nil then return checked(self, name, response.result) end
   if not (self.http and failed.code == Mcp.HEADER_MISMATCH) then return nil, failed end
-  -- The tool's schema may have changed since it was listed: list again,
-  -- not from what is kept, and send the headers it names now.
+  -- The tool's schema may have changed since it was listed. Fetch a fresh list and send its current headers.
   local listed, lwhy = tools(self, true)
   if listed == nil then return nil, lwhy end
   local again, awhy = mirrored()
@@ -602,7 +563,7 @@ local function complete(self: State, asked: Mcp.Completing): (Mcp.Completion) | 
   return wire.completion_of(response.result)
 end
 
---- What the acknowledgment of a subscription, `params`, says the server agreed to.
+--- Returns the subscription the server agreed to in the acknowledgment `params`.
 local function agreed_of(params: any): McpClient.Subscription
   local p, _ = Json.to_object(params)
   local n = if p ~= nil then Json.object_of(p["notifications"]) else nil end
@@ -615,7 +576,7 @@ local function agreed_of(params: any): McpClient.Subscription
     resources = n["resourcesListChanged"] == true, uris = uris }
 end
 
---- The kind of notice a subscription's `method` is, nil for one it does not know.
+--- Maps each subscription notification `method` to its notice kind.
 local NOTICE_KINDS <const>: {string: McpClient.NoticeKind} = {
   ["notifications/tools/list_changed"] = "tools",
   ["notifications/prompts/list_changed"] = "prompts",
@@ -644,7 +605,7 @@ local function listen(self: State, wanted: McpClient.Subscription, on_notice: fu
       if on_ack ~= nil then on_ack(agreed_of(message.params)) end
       return
     end
-    -- The acknowledgment comes first; a notice before it, or of what was not asked, is passed over.
+    -- Ignore notices that arrive before the acknowledgment or were not requested.
     local kind = NOTICE_KINDS[method]
     if not acked or kind == nil then return end
     if kind == "updated" then
@@ -715,8 +676,8 @@ local function session(send: Send, opts?: McpClient.Options, http: boolean,
   return running
 end
 
---- Gives `req` the notice `message` where it is one of `req`'s: to `on_progress` a notice of its progress, to
---- `on_notice` a notice of its subscription.
+--- Delivers `message` to `req` if it belongs to `req`: progress notices go to `on_progress`, and subscription notices
+--- go to `on_notice`.
 local function heard(req: Request, message: wire.Message)
   if message.method == nil or message.id ~= nil then return end
   local on_notice = req.on_notice
@@ -736,51 +697,52 @@ end
 
 -- stdio.
 
---- The most notices one request holds for its task to take: past it, the request fails, as the server sends faster
---- than the caller takes them.
+--- Maximum queued notices per request. Exceeding this limit fails the request when the server sends notices faster
+--- than the caller consumes them.
 local MAX_NOTICES <const> = 256
 
 --- A request waiting for its response over stdio.
 local record Waiter
   req: Request
-  --- Woken when its response, a notice or its failure is in, or when it is its turn to read; nil outside a
-  --- task, where the caller reads for itself.
+  --- Woken when a response, notice, or failure arrives, or when it is this waiter's turn to read. Nil outside a task,
+  --- where the caller reads directly.
   wake?: Poll.Notifier
   mut message?: wire.Message
   mut failure?: Failure
-  --- Its notices, read by another task and held for its own to give, in order.
+  --- Notices read by another task and queued in order for this waiter's task to deliver.
   notices: mut {wire.Message}
-  --- Its task waits on `wake` now: only such a waiter is handed the reading, as a notice sent while none waits is lost.
+  --- True while this task is waiting on `wake`. Only a parked waiter is handed reading, because a notification sent
+  --- while no task waits is lost.
   mut parked: boolean
-  --- What a callback given one of its notices raised, raised again once the request is put away.
+  --- Error raised by a notice callback, re-raised after the request is cleaned up.
   mut raised?: any
 end
 
---- One stdio connection to a server, which every task of the session shares. Each request waits for its own
---- response. One waiting task at a time reads, and hands each message to the request it belongs to; when it is
---- done, it hands the reading to another. No task reads while none waits, so a run with no request in flight ends.
+--- One stdio connection to a server, shared by all tasks in the session. Each request waits for its own response. One
+--- waiting task reads at a time, routes each message to its request, and hands reading to another waiter when done.
+--- No task reads while no request is waiting, so a run with no request in flight ends.
 local record Link
   lines: Stream.Lines
   writer: Stream.Writer
   waiting: mut {string: Waiter}
-  --- A task reads now.
+  --- True while a task is reading.
   mut reading: boolean
   --- The turn to write: a line is written whole, one at a time.
   output: Poll.Lock
   --- Why the link failed, for each request after.
   mut broken?: Failure
-  --- Why no more is written, once a line may have gone in part: the next would go on from its half. The requests
-  --- already sent still get their responses.
+  --- Why writing stopped after a partial line write, which would corrupt any following line. Requests already sent
+  --- still receive their responses.
   mut cut?: Failure
 end
 
---- Calls `fn` shielded from a cancel where it runs in a task, as it is.
+--- Calls `fn` shielded from cancellation when running in a task, and directly otherwise.
 local function whole(fn: function())
   if Poll.in_task() then Poll.shielded(fn) else fn() end
 end
 
---- Writes `text` as one line on `link`, whole, after any other task's line; it is shielded from a cancel once it
---- begins. One whose write fails, raises or is killed may have gone in part, so no line follows it.
+--- Writes `text` as a complete line on `link`, serialized with other tasks and shielded from cancellation once
+--- started. If the write fails, raises, or is killed, the line may be partial, so no further lines are written.
 local function write_line(link: Link, text: string): (true) | (nil, Failure)
   local ok, cancel = link.output:acquire()
   if not ok then return nil, cancel end
@@ -788,7 +750,7 @@ local function write_line(link: Link, text: string): (true) | (nil, Failure)
   -- An earlier line, or the one this waited for, may have been cut.
   local before = link.cut
   if before ~= nil then return nil, before end
-  -- What a kill, or a raise of the writer, leaves standing.
+  -- Default failure left in place if the writer raises or the task is killed.
   link.cut = Failure.new("mcp: a line to the server was cut off as it was written, so no line can follow it")
   whole(function()
     local wrote, why = link.writer:write(text .. "\n")
@@ -799,7 +761,7 @@ local function write_line(link: Link, text: string): (true) | (nil, Failure)
   return true
 end
 
---- Wakes `w`'s task, where it waits in one.
+--- Wakes `w`'s task if it is running in one.
 local function woken(w: Waiter)
   local wake = w.wake
   if wake ~= nil then wake:notify_one() end
@@ -839,13 +801,13 @@ local function break_link(link: Link, why: Failure)
   end
 end
 
---- Reads one message from `link` and routes it: false where the read was cancelled, which leaves the lines as they
---- were, or where the link broke (the server is done, or wrote what is not a message).
+--- Reads one message from `link` and routes it. Returns false if the read was cancelled (leaving the stream intact)
+--- or if the link broke because the server closed output or sent an invalid message.
 local function read_one(link: Link): boolean
   local line, trouble = link.lines:next()
   if line == nil then
-    -- Lines read on only after these two words ([`Stream.lines`]); a failure of the same kind in other words
-    -- (a guard's signal) has failed them for good, and breaks the link with its kind kept.
+    -- [`Stream.lines`] stays readable only after these two messages. Any other failure (such as a guard's signal)
+    -- fails the stream permanently and breaks the link while keeping its failure kind.
     if trouble.message == Poll.CANCELLED or trouble.message == Poll.TIMEOUT then return false end
     break_link(link, Failure.within(trouble, "mcp: reading from the server"))
     return false
@@ -865,7 +827,7 @@ local function read_one(link: Link): boolean
   return true
 end
 
---- Hands the reading on to a request still waiting, where no task reads.
+--- Hands reading to a waiting request if no task is reading.
 local function hand_on(link: Link)
   if link.reading then return end
   for _, w in pairs(link.waiting) do
@@ -893,8 +855,8 @@ local function done(w: Waiter): boolean
   return w.message ~= nil or w.failure ~= nil
 end
 
---- Waits in a task for `w`'s response, reading for every request while no other task does: false where the task
---- is cancelled.
+--- Waits in a task for `w`'s response, reading for all requests when no other task is reading. Returns false if the
+--- task is cancelled.
 local function wait_in_task(link: Link, w: Waiter): boolean
   local wake = assert(w.wake)
   local reads = false
@@ -938,8 +900,8 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   if in_task then wake = Poll.notifier() end
   local w: Waiter = { req = req, wake = wake, notices = {}, parked = false }
   link.waiting[req.id] = w
-  -- Called as soon as the request is over: the notice of a cancel, written after, may wait, and must not hold the
-  -- others. The close calls it where the function ends another way.
+  -- Called as soon as the request finishes so a subsequent cancel notice cannot block other waiters. The deferred
+  -- close runs it on other exit paths.
   local function put_away()
     if link.waiting[req.id] == nil then return end
     link.waiting[req.id] = nil
@@ -968,7 +930,8 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   end
   local failure = w.failure
   if failure ~= nil then
-    -- Failed here, not by the server, which may still run it: a listen past MAX_NOTICES, a callback that raised.
+    -- Failed locally (for example, past MAX_NOTICES or a raised callback), so the server may still be running the
+    -- request.
     if w.message == nil and link.broken == nil then cancelled(link, req) end
     local raised = w.raised
     if raised ~= nil then error(raised, 0) end
@@ -983,7 +946,7 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   return message
 end
 
---- The [`Send`] of a stdio connection over `lines` and `writer`.
+--- Returns a [`Send`] for a stdio connection over `lines` and `writer`.
 local function stdio_send(lines: Stream.Lines, writer: Stream.Writer): Send
   local link: Link = { lines = lines, writer = writer, waiting = {}, reading = false,
     output = Poll.lock("mcp: another line to the server is being written") }
@@ -992,9 +955,8 @@ local function stdio_send(lines: Stream.Lines, writer: Stream.Writer): Send
   end
 end
 
---- A session over a server's output, `reader`, and its input, `writer`,
---- one message a line: a server this program started, or a socket.
---- Closing the session closes `writer`, which tells the server to end.
+--- Returns a session over a server's output (`reader`) and input (`writer`), with one message per line, such as a
+--- child process or a socket. Closing the session closes `writer`, which signals the server to exit.
 function McpClient.stdio(reader: Stream.Reader, writer: Stream.Writer, opts?: McpClient.Options): McpClient.Session
   local lines = Stream.lines(reader, Mcp.MAX_MESSAGE_BYTES)
   return session(stdio_send(lines, writer), opts, false,
@@ -1005,14 +967,10 @@ function McpClient.stdio(reader: Stream.Reader, writer: Stream.Writer, opts?: Mc
     end)
 end
 
---- Starts the server `argv` as [`Child.start`] does, with `opts`, its
---- stdin and stdout the session's ([`McpClient.stdio`]), and its stderr
---- where `opts.stderr` says, which may not be "stdout" or "stream".
---- Closing the session closes the server's stdin and waits for it to
---- exit, ending it where it does not within 5 seconds.
---- `opts.stdin` and `opts.stdout` are this function's and
---- must be nil, and so must `opts.input`; `opts.policy` holds the server
---- to a policy.
+--- Starts the server `argv` via [`Child.start`] with `opts`, using its stdin and stdout for the session
+--- ([`McpClient.stdio`]). `opts.stderr` sets stderr and may not be "stdout" or "stream". `opts.stdin`, `opts.stdout`,
+--- and `opts.input` must be nil. `opts.policy` holds the server to a policy. Closing the session closes the server's
+--- stdin and waits up to 5 seconds for it to exit before terminating it.
 function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpClient.Options): (McpClient.Session) | (nil, Failure)
   if opts.stdin ~= nil or opts.stdout ~= nil or opts.input ~= nil then
     error("mcp: spawn: opts.stdin, opts.stdout and opts.input are the session's; leave them nil", 2)
@@ -1050,9 +1008,8 @@ local OWN_HEADERS <const>: {string: boolean} = {
   ["content-type"] = true, accept = true, ["mcp-protocol-version"] = true, ["mcp-method"] = true, ["mcp-name"] = true,
 }
 
---- The response to `id` among `messages`, the text of each; with
---- `lenient`, one that is not a message is passed over (an event a server
---- or a proxy sends that is not the protocol's), else it fails.
+--- Returns the response to `id` from `messages`, each given as raw text. With `lenient`, invalid messages (such as
+--- non-protocol server or proxy events) are skipped. Otherwise, an invalid message fails.
 local function response_in(messages: {string}, id: string, lenient: boolean): (wire.Message | false) | (nil, Failure)
   for _, text in ipairs(messages) do
     local message, bad = wire.message(text)
@@ -1067,14 +1024,14 @@ local function response_in(messages: {string}, id: string, lenient: boolean): (w
   return false
 end
 
---- The failure of `req` that `trouble`, a transport's, says, its kind and errno kept: "cancelled" where its task was
---- cancelled, "timeout" where it ran past its time.
+--- Wraps transport failure `trouble` for `req`, preserving its kind and errno: "cancelled" if the task was cancelled,
+--- or "timeout" if it timed out.
 local function trouble_of(req: Request, trouble: Failure): Failure
   return Failure.within(trouble, "mcp: " .. req.method)
 end
 
---- The response to `req` read from `response`, an event stream, giving `req`'s `on_progress` each notice of its
---- progress as it comes.
+--- Reads the response to `req` from the event stream `response`, delivering each progress notice to `req`'s
+--- `on_progress` as it arrives.
 local function streamed_response(response: Http.Response, req: Request): (wire.Message | false) | (nil, Failure)
   local found: wire.Message | false = false
   local trouble: Failure? = nil
@@ -1104,7 +1061,7 @@ local function streamed_response(response: Http.Response, req: Request): (wire.M
   return found
 end
 
---- The response message to `id` in `got`, or nil and why there is none.
+--- Returns the response message for `id` from `got`, or nil and a failure.
 local function http_response(got: Http.Reply, id: string, method: string): (wire.Message) | (nil, Failure)
   local kind = Fields.media_type(got.headers["content-type"]).essence
   local messages: mut {string} = {}
@@ -1116,7 +1073,8 @@ local function http_response(got: Http.Reply, id: string, method: string): (wire
     messages = { got.body }
   end
   local found, bad = response_in(messages, id, kind == "text/event-stream")
-  -- A refusal's body may be the server's own JSON, or empty: its status says more than that it is no message.
+  -- A refusal's body may be empty or the server's own JSON. The status is more useful than reporting that the body is
+  -- not a message.
   if found == nil and got.status // 100 == 2 then return nil, bad end
   if found is wire.Message then return found end
   if kind == "application/json" and got.status // 100 ~= 2 then
@@ -1130,12 +1088,10 @@ local function http_response(got: Http.Reply, id: string, method: string): (wire
   return nil, Failure.new("mcp: " .. method .. ": the server returned no response to the request")
 end
 
---- A session with the server whose MCP endpoint is `url`, one POST a
---- request. Redirects are not followed: a request to a server that
---- moves fails, naming the status. `opts.headers` go with every
---- request; one that names a header the protocol sets raises. So do
---- headers with a plain `http://` URL whose host is not loopback: they
---- would go in the clear, and a token among them could be read on the way.
+--- Returns a session for the MCP endpoint at `url`, sending one POST per request. Redirects are not followed, so a
+--- redirect response fails with its status. `opts.headers` are sent with every request. Setting a header owned by the
+--- protocol raises. Sending headers to a non-loopback `http://` URL also raises, because they would travel in the
+--- clear and could expose a token.
 function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Session
   local parts, unread = Url.parse(url)
   if next(opts.headers or {}) ~= nil and parts == nil and url:sub(1, 8):lower() ~= "https://" then
@@ -1156,8 +1112,8 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
   end
   local oauth = opts.oauth
   local auth = if oauth ~= nil then McpOAuth.new(url, oauth) else nil end
-  -- `refusal` takes the status and challenge of a response that refused the token, for `send` to sign in by:
-  -- one table for each request, so requests in flight at once do not take each other's.
+  -- `refusal` records the status and challenge from an auth refusal so `send` can sign in. Each request uses its own
+  -- table so concurrent requests do not overwrite each other.
   local once = function(req: Request, refusal: mut {integer: string}): (wire.Message) | (nil, Failure)
     local headers: mut {string: string} = {}
     for k, v in pairs(opts.headers or {}) do
@@ -1189,7 +1145,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
     end
     local kind = Fields.media_type(response.headers["content-type"]).essence
     if kind == "text/event-stream" and response.status // 100 == 2 then
-      -- Read as it comes, so each notice of progress is given as it is sent.
+      -- Read as it arrives so each progress notice is delivered right away.
       local found, bad = streamed_response(response, req)
       if found == nil then return nil, bad end
       if not found is wire.Message then
@@ -1224,8 +1180,8 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
     return message
   end
   local send = function(req: Request): (wire.Message) | (nil, Failure)
-    -- A 401 refreshes or signs in, and one after a refresh signs in; a 403 may step up. A sign-in serves each status
-    -- once, so a server that refuses every token ends.
+    -- A 401 refreshes or signs in, and a 401 after a refresh signs in. A 403 may step up. Each status triggers at
+    -- most one sign-in, so the loop ends if the server refuses every token.
     local answered: mut {integer: boolean} = {}
     local may_refresh = true
     while true do

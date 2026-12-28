@@ -1,7 +1,5 @@
---- The STUN binding request and response (RFC 5389) as Tailscale speaks
---- them (net/stun in its tree): what a node sends a DERP server's STUN
---- port to learn the address and port its UDP socket has on the
---- internet, past any NAT.
+--- STUN binding requests and responses (RFC 5389) matching Tailscale's net/stun. A node sends a binding request to a
+--- DERP server's STUN port to learn its UDP socket's public address and port behind NAT.
 ---
 ---     local tx = assert(Rand.entropy(12))
 ---     assert(socket:send(Stun.request(tx), Net.udp("192.0.2.1", 3478)))
@@ -9,11 +7,9 @@
 ---     local answer = assert(Stun.parse_response(packet.data))
 ---     print(answer.tx_id == tx, answer.host, answer.port)
 ---
---- A request carries the software name "tailnode" and a fingerprint, as
---- Tailscale's DERP servers want; a response is read from its
---- XOR-MAPPED-ADDRESS, or its MAPPED-ADDRESS where it has none.
---- [`Stun.response`] and [`Stun.parse_request`] are the server's side,
---- for a test.
+--- Requests carry the software name "tailnode" and a fingerprint, as Tailscale's DERP servers expect. Responses are
+--- read from XOR-MAPPED-ADDRESS, or MAPPED-ADDRESS if absent. [`Stun.response`] and [`Stun.parse_request`] implement
+--- the server side for tests.
 --- @public
 --- @computes
 
@@ -36,8 +32,7 @@ local FINGERPRINT_XOR <const> = 0x5354554e
 local record Response
   --- The 12-byte transaction id it answers.
   tx_id: string
-  --- The address the server saw the request come from, numeric, an
-  --- IPv4-mapped one as IPv4.
+  --- The numeric address the server saw the request come from, with IPv4-mapped addresses returned as IPv4.
   host: string
   --- The port it saw.
   port: integer
@@ -60,8 +55,8 @@ local function checked_tx_id(tx_id: string)
   if #tx_id ~= 12 then error("stun: a transaction id is 12 bytes", 3) end
 end
 
---- The binding request of transaction `tx_id`, 12 bytes: Go's
---- `stun.Request`, byte for byte. Other lengths raise.
+--- Returns the STUN binding request for a 12-byte `tx_id`, matching Go's `stun.Request` byte for byte. Raises if
+--- `tx_id` is not 12 bytes.
 function Stun.request(tx_id: string): string
   checked_tx_id(tx_id)
   local attrs_bytes = 4 + #SOFTWARE + FINGERPRINT_BYTES
@@ -76,9 +71,8 @@ function Stun.is(packet: string): boolean
   return #packet >= HEADER_BYTES and (packet:byte(1)! & 0xc0) == 0 and packet:sub(5, 8) == COOKIE
 end
 
---- Whether `packet` looks like a STUN binding message, request or
---- response: what Tailscale's magicsock takes for STUN, and so for no
---- WireGuard or disco packet.
+--- Returns true if `packet` looks like a STUN binding request or response, matching what Tailscale's magicsock treats
+--- as STUN rather than WireGuard or disco.
 function Stun.is_binding(packet: string): boolean
   return Stun.is(packet) and packet:byte(2) == 0x01
 end
@@ -104,9 +98,8 @@ local function family_bytes(family: integer): integer
   return 0
 end
 
---- The response `packet` holds, or nil and a [`Failure`]: for a packet
---- that is no STUN, no success response, or whose attributes do not
---- read or hold no address.
+--- Parses the binding response in `packet`. Returns nil and a [`Failure`] if `packet` is not STUN, is not a success
+--- response, has malformed attributes, or contains no address.
 function Stun.parse_response(packet: string): (Response) | (nil, Failure)
   if not Stun.is(packet) then return nil, Failure.new("stun: not a STUN packet") end
   if packet:sub(1, 2) ~= "\1\1" then return nil, Failure.new("stun: not a success response") end
@@ -150,10 +143,9 @@ function Stun.parse_response(packet: string): (Response) | (nil, Failure)
   return nil, Failure.new("stun: the response holds no address")
 end
 
---- The success response to transaction `tx_id` saying the request came
---- from `host` (numeric) and `port`: Go's `stun.Response`, byte for
---- byte, for a server of a test. Raises on a `tx_id` not 12 bytes and on
---- a host that is no numeric address.
+--- Returns a STUN binding success response for a 12-byte `tx_id` reporting `host` (numeric) and `port`, matching Go's
+--- `stun.Response` byte for byte. Intended for test servers. Raises if `tx_id` is not 12 bytes or `host` is not a
+--- numeric address.
 function Stun.response(tx_id: string, host: string, port: integer): string
   checked_tx_id(tx_id)
   local parsed = Ip.address(host)
@@ -170,10 +162,8 @@ function Stun.response(tx_id: string, host: string, port: integer): string
   return "\1\1" .. string.pack(">I2", #attr) .. COOKIE .. tx_id .. attr
 end
 
---- The transaction id of the binding request `packet`, or nil and a
---- [`Failure`] for one that is not Tailscale's: no STUN, no binding
---- request, no "tailnode" software, or no good fingerprint last. For a
---- server of a test.
+--- Returns the transaction id of the binding request `packet`. Returns nil and a [`Failure`] if `packet` is not a
+--- Tailscale STUN binding request with "tailnode" software and a valid fingerprint last. For a test server.
 function Stun.parse_request(packet: string): (string) | (nil, Failure)
   if not Stun.is(packet) then return nil, Failure.new("stun: not a STUN packet") end
   if packet:sub(1, 2) ~= "\0\1" then return nil, Failure.new("stun: not a binding request") end

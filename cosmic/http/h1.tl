@@ -1,11 +1,9 @@
---- Internal: one HTTP/1.1 exchange over a [`Net.Conn`]: a request
---- written, its response's head read, and the body read as the caller
---- asks. [`./cosmic/http/fetch.tl`] opens the connections, follows the
---- redirects and keeps the connections an exchange leaves whole.
+--- Internal: runs one HTTP/1.1 exchange over a [`Net.Conn`], writing the request, reading the response head, and
+--- reading the body on demand. [`./cosmic/http/fetch.tl`] opens connections, follows redirects, and pools connections
+--- left reusable by an exchange.
 ---
---- The response is read by [`cosmic.http.wire`], the one HTTP/1.1
---- grammar. Every wait is the caller's own: no task runs for a response,
---- but one that writes a body too large to write before reading.
+--- Responses are parsed by [`cosmic.http.wire`], the single HTTP/1.1 grammar. All waiting happens in the caller: no
+--- background task runs for a response, except one to write a request body too large to send before reading.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -20,22 +18,21 @@ local type Net = require("cosmic.net")
 --- The raw process table, for whether a signal waits to be read.
 local process = require("internal.cosmic.process")
 
---- The most one write of a body sends, and so what a connection must
---- take within the stall guard's time to count as moving.
+--- Maximum bytes sent in one body write, and the amount a connection must accept within the stall guard window to
+--- count as making progress.
 local PIECE <const> = 16 * 1024
 
---- The largest body written whole before the response is read. A larger
---- one goes from a task, so that a server which answers without reading
---- it (a 413) is heard.
+--- Largest body written whole before reading the response. A larger body is sent from a task so that a server
+--- responding early without reading it (such as 413) is still heard.
 local WRITTEN_FIRST <const> = 64 * 1024
 
---- The most bytes, header lines and interim (1xx) responses read before
---- the final response's body, as curl bounds them.
+--- Maximum bytes, header lines, and interim (1xx) responses read before the final response body, matching curl's
+--- limits.
 local HEAD_BYTES <const> = 300 * 1024
 local MOST_HEADERS <const> = 5000
 local MOST_INTERIM <const> = 100
 
---- What a response may be: `bare` is one to a HEAD.
+--- Returns the response grammar; set `bare` for a HEAD request.
 local function grammar(bare: boolean): wire.Grammar
   return {
     accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = HEAD_BYTES, line_bytes = HEAD_BYTES,
@@ -51,72 +48,61 @@ local record H1
     method: string
     --- The path and query.
     target: string
-    --- Every header line, but a body's Content-Length or
-    --- Transfer-Encoding, which the exchange writes.
+    --- All header lines except Content-Length and Transfer-Encoding for a body, which the exchange writes.
     fields: {wire.Line}
     --- Whether a field asks for the connection to be closed.
     closing: boolean
-    --- The body: none, all of it, or a Reader of `length` bytes, sent
-    --- chunked where that is nil.
+    --- The body: nil, a complete string, or a Reader of `length` bytes (sent chunked when `length` is nil).
     body?: string | Stream.Reader
     length?: integer
-    --- The peer, for a failure.
+    --- The peer address, used in failure messages.
     host: string
     port: integer
     limits: Meter.Limits
-    --- Whether the whole body goes before any of the response is read: a
-    --- script's reply waits for the request it answers.
+    --- Whether to send the whole body before reading any of the response, as needed when a script waits for the full
+    --- request before replying.
     body_first: boolean
-    --- Takes the connection back once the response is read to its end
-    --- and another request may go over it, with the parser that read it,
-    --- for the next one's.
+    --- Returns the connection and its parser to the pool for reuse once the response has been read to the end.
     give_back: function(conn: Net.Conn, parser: wire.Parser)
   end
 
   --- A response whose head is read.
   record Answer
     status: integer
-    --- By lowercased name, a repeated one's values joined with ", ",
-    --- Set-Cookie's with "\n".
+    --- Headers keyed by lowercase name. Repeated values are joined with ", ", except Set-Cookie values, which are
+    --- joined with "\n".
     headers: {string:string}
     --- The first Location that is not empty.
     location?: string
-    --- How many bytes the body has still to come, where its end leaves
-    --- the connection to another request: `math.maxinteger` for a chunked
-    --- one, which says no size. Nil where the connection is closed after
-    --- it, so there is nothing to read it for.
+    --- Remaining body bytes when the connection can be reused after the body ends, or `math.maxinteger` for a chunked
+    --- body (unknown size). Nil when the connection will close afterward, so draining is unnecessary.
     left?: integer
-    --- The body, and the connection it comes over: closed, or given
-    --- back, at its end or at `close`.
+    --- The response body reader. Its connection is closed or returned to the pool at EOF or on `close`.
     body: Stream.Reader
-    --- Why the request's body, a Reader, has failed so far, if it has; nil
-    --- for a request with none.
+    --- Returns the failure from sending a Reader request body, if any. Nil for requests without a Reader body.
     unsent?: function(): Failure?
   end
 end
 
---- A body on its way while the response is read: from a task of its
---- own, or, where the caller is no task, a piece of `text` at a time
---- between two reads.
+--- State of a request body sent while reading the response: either from its own task, or (outside a task) by writing
+--- pieces of `text` between reads.
 local record Sending
   mut task?: Poll.Task
-  --- The body sent with no task, and where in it the bytes not yet
-  --- written begin.
+  --- The body sent without a task, and the index of the first unwritten byte.
   text?: string
   mut at: integer
   --- The whole body is written.
   mut whole: boolean
   --- No more of it will be written, whole or not.
   mut ended: boolean
-  --- The exchange is over: what the task meets now is no failure.
+  --- The exchange is over, so any error the sending task hits now is ignored.
   mut over: boolean
   --- Why the body failed.
   mut trouble?: Failure
 end
 
---- Whether a signal waits that the innermost [`Signal.guard`] caught and
---- has not read, which ends a call of a caller that is no task even where
---- it has nothing to wait for.
+--- Returns whether a signal caught by the innermost [`Signal.guard`] is pending. Outside a task, this interrupts the
+--- call even when it does not need to wait.
 local function interrupted(tasked: boolean): boolean
   return not tasked and process.child_signal_caught()
 end
@@ -127,7 +113,7 @@ local class Exchange is Stream.Reader
   request: H1.Request
   meter: Meter.Gauge
   mut steps: wire.Parser
-  --- The chunk last read, and where in it the bytes not yet taken begin.
+  --- The last chunk read, and the index of the first unread byte in it.
   mut chunk: string
   mut at: integer
   --- The peer ended its side.
@@ -143,8 +129,8 @@ local class Exchange is Stream.Reader
   mut failure?: Failure
   skip?: function(Exchange, n: integer): (true) | (nil, Failure)
 
-  --- Writes what the connection takes at once of `text`, and returns
-  --- how much; nil where it takes no more at all.
+  --- Writes as much of `text` as the connection accepts immediately and returns the byte count, or nil if the
+  --- connection accepts no more.
   function offer(self, sending: Sending, text: string): integer?
     local took, _ = self.conn:offer(text, sending.at, math.min(sending.at + PIECE - 1, #text))
     if took == nil then
@@ -158,9 +144,8 @@ local class Exchange is Stream.Reader
     return took
   end
 
-  --- Waits, within the request's limits, for the body to have gone: a
-  --- server may take a request before it has read all of it, and its
-  --- answer is no sign that the rest did not matter.
+  --- Waits within the request's limits for the request body to finish sending. A server may respond before reading
+  --- the whole body, so an early response does not mean the rest can be skipped.
   function drain(self, sending: Sending): (true) | (nil, Failure)
     local meter = self.meter
     local now = Clock.monotonic_ns()
@@ -195,9 +180,9 @@ local class Exchange is Stream.Reader
     return true
   end
 
-  --- What the peer sent, `false` at its end, or a "timeout" after
-  --- `patience`, as the connection's `read`; a body with no task to write
-  --- it goes meanwhile, and one the connection takes no more of is left.
+  --- Reads the next bytes from the peer, returning `false` at EOF or a "timeout" failure after `patience`, like the
+  --- connection's `read`. If a body is being sent without a task, writes pieces of it meanwhile and stops sending if
+  --- the connection refuses more.
   function next_bytes(self, patience: integer?): (string | false) | (nil, Failure)
     local conn, sending = self.conn, self.sending
     local text = sending and sending.text
@@ -217,8 +202,7 @@ local class Exchange is Stream.Reader
     return nil, why
   end
 
-  --- The next bytes from the peer, `false` at its end, waiting within
-  --- the request's limits.
+  --- Reads the next bytes from the peer, or `false` at EOF, waiting within the request's limits.
   function fill(self): (string | false) | (nil, Failure)
     local meter = self.meter
     local now = Clock.monotonic_ns()
@@ -240,19 +224,17 @@ local class Exchange is Stream.Reader
     end
   end
 
-  --- Whether a read that failed for `why` may be the end of a refusal: a
-  --- server that answers a request without reading its body, and closes,
-  --- resets the connection once its answer is read. What the server read is
-  --- not known here, so any request with a body is taken so. Not over TLS,
-  --- which says where the answer ends.
+  --- Returns whether a read failure `why` may be the end of a refusal. A server that responds to a request without
+  --- reading its body and closes the connection resets it once the response is read. Because the client cannot tell
+  --- how much the server read, any request with a body qualifies, except over TLS, which marks the end of the
+  --- response.
   function refused(self, why: Failure): boolean
     local body, sending = self.request.body, self.sending
     return self.status >= 400 and body ~= nil and body ~= "" and why.kind ~= "timeout" and why.kind ~= "cancelled" and
       (sending == nil or sending.trouble == nil) and self.conn:tls() == nil
   end
 
-  --- The next step of the response but `more`, a piece of the body of at
-  --- most `most` bytes, when given.
+  --- Returns the next parser event other than `more`, capping body pieces at `most` bytes when given.
   function step(self, most?: integer): (wire.Event) | (nil, Failure)
     while true do
       local step = self.steps:feed(self.chunk, self.at, most)
@@ -286,9 +268,8 @@ local class Exchange is Stream.Reader
     if task ~= nil then task:cancel() end
   end
 
-  --- Ends the exchange as failed, and its connection with it: every
-  --- read after gives the same failure. A body that failed is why the
-  --- rest did.
+  --- Marks the exchange failed and aborts its connection so every later read returns the same failure. If sending the
+  --- request body failed, that failure takes precedence.
   function fail(self, why: Failure): Failure
     local sending = self.sending
     local trouble = why
@@ -306,17 +287,16 @@ local class Exchange is Stream.Reader
     return trouble
   end
 
-  --- Ends the exchange at its response's end: the connection goes back
-  --- where another request may use it, and is closed where the response
-  --- says not, where bytes no request asked for follow it, and where the
-  --- request was answered before all of it was sent.
+  --- Ends the exchange when the response finishes. Returns the connection to the pool if reusable; otherwise closes
+  --- it (when the response forbids reuse, unexpected trailing bytes follow, or the server responded before the whole
+  --- request was sent).
   function settle(self)
     self.state = "done"
     local sending = self.sending
     local sent = sending == nil or sending.whole
     self:hush()
     if self.keep and sent and not self.ended and self.at > #self.chunk then
-      -- Begun again here, so that a connection kept holds no head.
+      -- Reset here so a pooled connection does not retain the previous head.
       self.steps:again(BODIED)
       self.request.give_back(self.conn, self.steps)
     else
@@ -325,20 +305,20 @@ local class Exchange is Stream.Reader
     self.chunk = ""
   end
 
-  --- The next piece of the body, at most `max_bytes`.
+  --- Returns the next piece of the body, at most `max_bytes` bytes.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
       error("http: read's max_bytes must be positive", 2)
     end
     if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
-    -- The reader may be a task where the caller that sent was none.
+    -- The reader may run in a task even when the sender did not.
     local tasked = Poll.in_task()
     if interrupted(tasked) then return nil, Failure.cancelled(Poll.INTERRUPTED) end
     local piece = ""
     while piece == "" do
       if self.state == "failed" then return nil, self.failure! end
       if self.state == "done" then return false end
-      -- A request whose body failed has failed, though it was answered.
+      -- A request whose body failed has failed even if the server responded.
       local sending = self.sending
       local trouble = sending and sending.trouble
       if trouble ~= nil then return nil, self:fail(trouble) end
@@ -346,8 +326,7 @@ local class Exchange is Stream.Reader
       -- Closed by another task while this one waited.
       if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
       if step == nil then
-        -- A signal ends the call, not the response: the caller is no task,
-        -- and may read on.
+        -- A signal interrupts only this call, not the response: outside a task, the caller may keep reading.
         if why.kind == "cancelled" and not tasked then return nil, why end
         return nil, self:fail(why)
       end
@@ -370,8 +349,7 @@ local class Exchange is Stream.Reader
     return piece
   end
 
-  --- Closes the response, and its connection where the body was not
-  --- read to its end.
+  --- Closes the response, and closes its connection if the body was not read to the end.
   function close(self): (true) | (nil, Failure)
     local open = self.state == "open"
     self.state, self.chunk = "closed", ""
@@ -383,15 +361,13 @@ local class Exchange is Stream.Reader
   end
 end
 
---- Writes `text` a piece at a time from a task of its own.
---- False once the connection takes no more.
+--- Writes `text` a piece at a time from its own task. Returns false if the connection stops accepting data.
 local function push(conn: Net.Conn, meter: Meter.Gauge, text: string): boolean
   local at = 1
   while at <= #text do
     local to = math.min(at + PIECE - 1, #text)
-    -- The request's end alone, which nothing else may be left to keep
-    -- where the reader is gone. The reader sets the same limit for
-    -- itself: a call takes the one set as it begins.
+    -- Enforce the request deadline here in case the reader is gone. The reader sets its own timeout, since each call
+    -- uses the timeout set when it starts.
     local rest = Clock.left(meter.limits.deadline)
     conn:set_timeout(if rest ~= nil then math.min(rest, Poll.MOST_NS) else nil end)
     local wrote, _ = conn:write_span(text, at, to)
@@ -402,9 +378,8 @@ local function push(conn: Net.Conn, meter: Meter.Gauge, text: string): boolean
   return true
 end
 
---- Writes `body`, and says in `sending` how it ended. A write that fails is no failure
---- of the request's: the server may have answered and closed, which the
---- response says, and else the read that waits for one fails.
+--- Writes `body` and records the outcome in `sending`. A write error does not fail the request on its own: the server
+--- may have responded and closed, and otherwise the read waiting for a response fails.
 local function send_body(conn: Net.Conn, meter: Meter.Gauge, body: string | Stream.Reader, length: integer?, sending: Sending)
   if body is string then
     sending.whole = push(conn, meter, body)
@@ -429,15 +404,13 @@ local function send_body(conn: Net.Conn, meter: Meter.Gauge, body: string | Stre
     sending.whole = whole
   elseif not sending.over then
     sending.trouble = upload.trouble
-    -- Before the body's end, so the server never takes it as whole,
-    -- and the exchange's read ends.
+    -- Abort before the body ends so the server does not treat it as complete and the exchange's read ends.
     local _, _ = conn:abort()
   end
   sending.ended = true
 end
 
---- The response's headers as [`H1.Answer.headers`] says, and its first
---- Location that is not empty.
+--- Returns the response headers as described in [`H1.Answer.headers`], and the first non-empty Location value.
 local function headers_of(response: wire.Parsed): {string:string}, string?
   -- The parser is done with them.
   local headers, repeated = response.headers, response.repeated
@@ -449,15 +422,14 @@ local function headers_of(response: wire.Parsed): {string:string}, string?
   return headers, if location ~= "" and repeated["location"] == nil then location else nil end
 end
 
---- A reader of one response to `method`: `fresh`, one that begins with
---- `BODIED`, where there is one.
+--- Returns a response parser for `method`. Reuses `fresh` (assumed to be reset to `BODIED`) when given.
 local function steps_for(method: string, fresh: wire.Parser?): wire.Parser
   if fresh == nil then return wire.parser(if method == "HEAD" then BARE else BODIED end) end
   if method == "HEAD" then fresh:again(BARE) end
   return fresh
 end
 
---- [`H1.Answer.left`] of `response`, whose head `e` has read.
+--- Returns [`H1.Answer.left`] for `response`, whose head `e` has read.
 local function left_of(e: Exchange, response: wire.Parsed): integer?
   if not e.keep then return nil end
   local status = e.status
@@ -466,8 +438,8 @@ local function left_of(e: Exchange, response: wire.Parsed): integer?
   return Fields.length(response.headers["content-length"] or "")
 end
 
---- Reads `e` to its final response's head, past each interim one, and
---- returns it. Nil and why, the exchange failed.
+--- Reads `e` past any interim responses to the final response head and returns it. Returns nil and a failure if the
+--- exchange fails.
 local function heard(e: Exchange, wrote: boolean, tasked: boolean): (H1.Answer) | (nil, Failure)
   for _ = 0, MOST_INTERIM do
     if interrupted(tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)) end
@@ -505,8 +477,8 @@ local function heard(e: Exchange, wrote: boolean, tasked: boolean): (H1.Answer) 
   return nil, e:fail(Failure.new("the server sent interim responses without end"))
 end
 
---- Ends an exchange whose head has not come where its task is killed or
---- raises: its connection, and the task that writes its body.
+--- Closes an exchange's connection and body-writing task if the task is killed or raises before the response head
+--- arrives.
 local class Opening
   mut exchange?: Exchange
 
@@ -516,12 +488,10 @@ local class Opening
   end
 end
 
---- Sends `request` over `conn` and reads the final response's head. Nil
---- and why otherwise, the connection closed, and whether it ended with
---- no byte of a response: a kept connection the server closed as the
---- request went. A caller that is no task holds its thread, and a signal
---- its guard caught ends the call. `parser` is what
---- [`give_back`] was handed with `conn`, nil for a new connection.
+--- Sends `request` over `conn` and reads the final response head. On failure, closes `conn` and returns nil, a
+--- failure, and whether the connection ended before any response byte arrived. This catches a kept connection the
+--- server closed as the request went out. Outside a task, the call blocks its thread and ends if its guard catches a
+--- signal. `parser` is the value [`give_back`] received with `conn`, or nil for a new connection.
 function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1.Answer) | (nil, Failure, boolean)
   local body = request.body
   local fields = request.fields
@@ -564,8 +534,8 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
   if wrote then meter.moved = #(first or "") end
   meter:leave()
   if not wrote then
-    -- The server may have answered before it closed; that answer says
-    -- more than the write's failure. A write cut by a limit does not.
+    -- The server may have responded before closing; that response says more than the write failure. A write cut by a
+    -- limit returns immediately.
     if unsent.kind == "timeout" then
       local _, late = meter:holds(Clock.monotonic_ns())
       unsent = late or Failure.timeout(Meter.TOO_LONG)

@@ -1,34 +1,40 @@
---- `cosmic compile`: Lua source for `.tl` files, one text per file, written by this binary's own carried compiler
---- ([`internal.build.compile_grammar`]). It reads only the files it is given and the `cosmic.*` modules the binary carries, never the
---- tree around them, so a released binary runs it in any directory: a release can compile the tool's own source with it,
---- to seed a boot.
+--- `cosmic compile` emits Lua source for `.tl` files, one output per file, using this binary's carried compiler
+--- ([`internal.build.compile_grammar`]). It reads only the given files and the `cosmic.*` modules the binary carries,
+--- never the surrounding tree. Because of that, a released binary runs in any directory and can compile the tool's
+--- own source to seed a boot.
 ---
---- IT EMITS DESPITE TYPE ERRORS. A type error is reported and the Lua is written all the same: a count per file on standard
---- error, and with `--errors` each error as `file:line:column: message`. Only a file the parser refuses -- a syntax error --
---- stops the run: nothing is written for any file, each error is named as `file:line:column: message`, and the exit is 4,
---- as a file that does not compile gives elsewhere.
---- Every file is parsed before the first is written, so a refusal never leaves some files written and others not.
+--- Type errors do not stop output. Each type error is reported and the Lua is still written: a count per file goes to
+--- standard error, and `--errors` prints each error as `file:line:column: message`. Only a syntax error stops the
+--- run. On a syntax error, nothing is written for any file, each error is printed as `file:line:column: message`, and
+--- the exit code is 4 (the same as a compile failure elsewhere). Every file is parsed before any file is written, so
+--- a refusal never leaves partial output.
 ---
---- THE LUA IS RAW: one file's text exactly as the generator writes it, no wrapper and nothing joining one file to another.
---- A file is checked as the module its path below the root names (`--root`, the working directory by default: [`lang/flow.tl`]
---- as [`lang.flow`]; the path may be absolute, and one outside the root is refused), and a `require` of another named file is
---- resolved to that file's text, so the parts of a program see each other's types as the boot's compile gives them.
+--- The emitted Lua is raw: each file's text as the generator writes it, with no wrapper and nothing joining files
+--- together. Each file is checked as the module named by its path below `--root` (the working directory by default,
+--- so [`lang/flow.tl`] is [`lang.flow`]). Paths may be absolute, and a path outside the root is refused. A `require`
+--- of another named file resolves to that file's text, so the parts of a program see each other's types as they do in
+--- a boot compile.
 ---
---- Unlike `cosmic fix` or a build it does not run [`Shape.record_of`]'s resolution, check contracts or hold a file to the
---- tree's other rules: it is the checker and the generator and nothing else.
+--- Unlike `cosmic fix` or a build, this command runs only the checker and the generator. It does not run
+--- [`Shape.record_of`]'s resolution, check contracts, or hold a file to the tree's other rules.
 ---
---- THE PROGRAM is the files named: they are the
---- whole program, a `.d.tl` among them declares the globals every file may use and must carry `--- @kind binding` (`--- @kind language`
---- is only for the build of cosmic's own tree, which this is not), and a `cosmic.*`
---- module no file named is the module of is the one this binary carries. With no `.d.tl` named the files are checked as
---- `cosmic --standalone` checks a file: against the globals this binary carries, so `--errors` names what `--standalone` would
---- refuse (still exit 0, the Lua still written). A syntax error refuses and writes nothing, any other error is reported and the Lua written anyway.
+--- The named files are the whole program. Any `.d.tl` file among them declares the globals every file may use, and
+--- must carry `--- @kind binding`. Only the build of cosmic's own tree uses `--- @kind language`. Any `cosmic.*`
+--- module that no named file provides is the module this binary carries. With no `.d.tl` file named, this command
+--- checks the files against the globals this binary carries, as `cosmic --standalone` does. In that case, `--errors`
+--- lists what `--standalone` would refuse, while the command still exits 0 and writes the Lua. On a syntax error, it
+--- refuses the input and writes nothing. For any other error, it reports the error and still writes the Lua.
 ---
---- Like `cosmic json` it prints no summary: its standard output is the Lua of a single file written without `-o`, and its
---- exit status says how it went: 0 for Lua written (type errors or none), 2 for a command line it refuses, 4 for a syntax
---- error or a `.d.tl` whose text a build refuses, and 5 for a file it cannot read or write;
---- after a refusal, or a write that failed, the directory of `-o` must not be used, for an earlier run's files may be in it.
---- Complaints go to standard error as `cosmic: compile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Like `cosmic json`, it prints no summary. Without `-o`, it writes the Lua of a single file to standard output. Its
+--- exit status reports the result:
+---
+--- - 0: Lua written, with or without type errors.
+--- - 2: refused command line.
+--- - 4: syntax error, or a `.d.tl` file whose text a build refuses.
+--- - 5: file it cannot read or write.
+---
+--- After a refusal or a failed write, do not use the `-o` directory. It may still hold files from an earlier run.
+--- Errors go to standard error as `cosmic: compile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.compile")
 local Flags = require("cosmic.flags")
@@ -64,12 +70,12 @@ local record Request
   root: string?
 end
 
---- The name of the file `path`, without its directory.
+--- Returns the file name of `path`, without its directory.
 local function base_of(path: string): string
   return (assert(path:match("([^/]*)$"), "the pattern matches an empty tail at worst"))
 end
 
---- What the line `parsed` asks for, or nil and why it is refused.
+--- Returns the request for `parsed`, or nil and why it is refused.
 local function arguments(parsed: Flags.Parsed): Request?, string
   local request: Request = {
     files = parsed.words,
@@ -112,21 +118,21 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   return request, ""
 end
 
---- The path of the absolute `path` below `root` (absolute too), which is
---- what names the file to the checker; nil when it is outside `root`.
+--- Returns the path of `path` relative to `root` (both absolute), which names the file to the checker, or nil if
+--- `path` is outside `root`.
 local function below(path: string, root: string): string?
   local prefix = if root == "/" then "/" else root .. "/" end
   if path:sub(1, #prefix) ~= prefix then return nil end
   return path:sub(#prefix + 1)
 end
 
---- `why`, a system complaint, with `path` in front unless it already names it.
+--- Returns system error `why` prefixed with `path`, unless `why` already starts with `path`.
 local function said(path: string, why: string): string
   if why:sub(1, #path) == path then return why end
   return path .. ": " .. why
 end
 
---- The line that names one error of `path`.
+--- Returns the formatted error line for `e` in `path`.
 local function located(path: string, e: Grammar.Problem): string
   local line = path .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg
   if e.fix ~= "" then
@@ -244,9 +250,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
         "it still provides types when required")
   end
 
-  -- The `cosmic.*` modules are the binary's own. With no `.d.tl` named the files are checked as a standalone run checks
-  -- one: its globals too ([`internal.build.pipeline`]'s `alone`). The exit contract stays:
-  -- type errors are listed, not refused.
+  -- The `cosmic.*` modules are the binary's own. With no `.d.tl` named, the files are checked as in a standalone run,
+  -- using its globals too ([`internal.build.pipeline`]'s `alone`). Type errors are still listed, not refused.
   local Pipeline = require("internal.build.pipeline")
   local options, options_why = Pipeline.alone()
   if options == nil then
@@ -258,8 +263,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   for _, source in ipairs(todo) do
     entries[#entries + 1] = { source.relative, source.text }
   end
-  -- A declaration beside a source of its module, or one that says nothing of what it is, is refused as a build refuses it
-  -- ([`internal.build.driver.declared`]); the files given are a project's, which has no declarations of the language.
+  -- Refuse a declaration beside a source of its module, or one that does not declare its kind, as a build does
+  -- ([`internal.build.driver.declared`]). The given files belong to a project and carry no language declarations.
   local declared = require("internal.build.driver").declared(entries, function(_path: string): boolean
     return false
   end, false)
@@ -353,9 +358,8 @@ function verb.run(argv: {string}, streams?: verb.Io): integer
     function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
---- The `compile` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads the files it
---- is given and the binary's own modules, never the tree: never
---- stale-checked.
+--- The `compile` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads the files it is given and the binary's own
+--- modules, never the tree, so it is never stale-checked.
 verb.spec = {
   name = "compile",
   guide = "more quick tools",
