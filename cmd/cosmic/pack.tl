@@ -27,6 +27,7 @@ local type raw_store = require("internal.cosmic.store")
 local clock = require("internal.build.clock")
 local Array = require("cosmic.array")
 local Store = require("cosmic.store")
+local String = require("cosmic.string")
 local plural = require("lang.plural")
 local logger = require("internal.build.logger")
 local log = logger.log
@@ -225,8 +226,18 @@ local UNLISTED <const>: {string:boolean} = {
 
 --- Adds to `dir`, which holds a page, what makes it an app named `name` that starts without a network
 --- (core/wasm/app/offline.js): the files it starts from where it has none, the service worker, and the list of all
---- files there. Returns how many files the list has, or nil and an error.
-local function make_app(dir: string, name: string): integer?, string
+--- files there except those of `online`, files and folders of `dir`. Returns how many files the list has, or nil and an
+--- error.
+local function make_app(dir: string, name: string, online: {string}): integer?, string
+  local left_out: mut {string:boolean} = {}
+  for _, given in ipairs(online) do
+    local path = given:gsub("^%./", ""):gsub("/+$", "")
+    -- A name with a mistake would have every visitor keep what it was to leave out.
+    if path == "" or not Fs.status(dir .. "/" .. path)!.exists then
+      return nil, "--online: " .. dir .. " has no " .. given
+    end
+    left_out[path] = true
+  end
   local files: mut {string:string} = {}
   local starters: mut {string} = { "index.html", "worker.js" }
   -- A manifest of the site's own names its own icons.
@@ -254,7 +265,7 @@ local function make_app(dir: string, name: string): integer?, string
   if wrote == nil then return nil, tostring(unwritten) end
   -- Web hosts serve no hidden file, and take the others for their settings.
   local there, unlisted = Fs.walk(dir, { follow = true, skip = function(path: string, base: string): boolean
-    return base:sub(1, 1) == "." or UNLISTED[path] == true
+    return base:sub(1, 1) == "." or UNLISTED[path] == true or left_out[path] == true
   end })
   if there == nil then return nil, tostring(unlisted) end
   local digests: mut {string:string} = {}
@@ -269,9 +280,9 @@ local function make_app(dir: string, name: string): integer?, string
 end
 
 --- Writes to `dir` what a web page needs to run `bytes`, loading the modules `first` alongside its main module at
---- startup ([`internal.build.page_parts`]). With `app`, a name, the page is an app that starts without a network. Returns a
---- summary line for a person, or nil and an error.
-function pack.page(bytes: string, dir: string, first: {string}, app?: string): string?, string
+--- startup ([`internal.build.page_parts`]). With `app`, a name, the page is an app that starts without a network, except for
+--- its files and folders `online`. Returns a summary line for a person, or nil and an error.
+function pack.page(bytes: string, dir: string, first: {string}, app?: string, online?: {string}): string?, string
   local split, split_trouble = artifact.split(bytes)
   if split == nil then return nil, split_trouble end
   if split.host then
@@ -308,7 +319,7 @@ function pack.page(bytes: string, dir: string, first: {string}, app?: string): s
   end
   local said = ("the program in %s, of which a start waits for %d"):format(plural.count(laid.parts, "part"), laid.start)
   if app == nil then return said, "" end
-  local count, unmade_app = make_app(dir, app)
+  local count, unmade_app = make_app(dir, app, online or {})
   if count == nil then return nil, unmade_app end
   return ("%s, and an app that keeps %s"):format(said, plural.count(count, "file")), ""
 end
@@ -421,6 +432,10 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if app and page == nil then
     return refuse("--app makes an app of the page, and goes with --page")
   end
+  local online = parsed.values["--online"]
+  if not app and online ~= nil then
+    return refuse("--online names what an app does not keep, and goes with --app")
+  end
   if out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
@@ -458,7 +473,8 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if whole == nil then return fail(path .. ": " .. damage) end
   if page ~= nil then
     local said, trouble = pack.page(bytes, page, split_list(parsed.values["--first"]),
-      if app then (if path == "-" then "app" else Fs.basename(path) end) else nil end)
+      if app then (if path == "-" then "app" else Fs.basename(path) end) else nil end,
+      if online ~= nil then String.split(online, ",") else nil end)
     if said == nil then return fail(path .. ": " .. trouble) end
     log:say(page)
     local _, _ = logger.summary("pack", said .. ", " .. clock.took(started))

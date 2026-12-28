@@ -1,4 +1,4 @@
---- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app]]`:
+--- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app [--online files]]]`:
 --- shows what a cosmic binary carries, or writes a copy that carries other parts. The file is this cosmic by default,
 --- or any program `cosmic build` wrote. `-` reads the file from standard input, and `-o -` writes the copy to
 --- standard output.
@@ -96,13 +96,15 @@
 ---   that changed. From then on, a part of the program that does not match its index never reaches the program.
 ---
 --- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor caches
---- the whole folder, so leave out large files that few need. To end an app, remove `files.json` from the server: the
+--- all files in `files.json`. `--online <files>` takes a comma-separated list of files and folders to leave out of it,
+--- such as large files that few visitors need: `--online docs,help.html`. The page loads those from the network each
+--- time. To end an app, remove `files.json` from the server: the
 --- next load gets a 404 response and clears all cached files.
 ---
 --- The server must serve each file unchanged: the page is not cached if any file has a different digest. A browser
 --- accepts a service worker only from https or localhost.
 ---
---- `--page` cannot be combined with any option except `--first` and `--app`. Write a changed copy with `-o` first.
+--- `--page` cannot be combined with any option except `--first`, `--app` and `--online`. Write a changed copy with `-o` first.
 ---
 --- Before doing anything, pack checks every byte of the input file against its embedded digest and refuses a damaged
 --- file, regardless of which part is damaged. With `--rebase`, it checks this cosmic too, because it copies its
@@ -120,7 +122,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app]]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app [--online files]]]",
   examples = {
     { line = "", about = "show the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "write a host program that keeps the rest" },
@@ -139,6 +141,7 @@ local command: Flags.Command = {
     ["--page"] = { value = "dir", about = "write here what a web page needs to run the program" },
     ["--first"] = { value = "modules", about = "with --page, also load these modules before start" },
     ["--app"] = { about = "with --page, make the page an app that starts without a network" },
+    ["--online"] = { value = "files", about = "with --app, load these files and folders from the network, and do not keep them" },
     ["--rebase"] = { about = "use this cosmic's launcher and cores with the file's program" },
     ["--bom"] = { value = "kind", moved = "`cosmic bom <list|licenses|cyclonedx> <file>` shows a file's components" },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },
