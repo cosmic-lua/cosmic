@@ -2043,6 +2043,11 @@ export class Host {
     this.hold(this.root, {kind: 'dir', path: '/'});
     return module;
   }
+  /** What `away` runs a program by, where the page runs it elsewhere. `given` has the descriptor of this process for each of the program's, where they differ. */
+  elsewhere({module, program, args, env}, policies, given) {
+    const terminal = [0, 1, 2].map(fd => { const open = this.descriptors.get(given ? given.get(fd) : fd); return open === this.stdin || !!open?.number; });
+    return this.away?.({program, args: module ? [args[0], ...args.slice(3)] : args, env, policies: policies.map(one => one.text), terminal});
+  }
   /** Starts what `request` says as a child, held to `policy` too where one is given, and returns its number. */
   spawn({module, program, args, env, fds}, grouped, bound, policy) {
     this.obey(one => one.calls.includes('fork'), E.PERM);
@@ -2052,7 +2057,7 @@ export class Host {
       policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
-    const far = this.away?.({program, args: module ? [args[0], ...args.slice(3)] : args, env, policies: host.policies.map(one => one.text), terminal: [0, 1, 2].map(fd => { const open = this.descriptors.get(given.get(fd)); return open === this.stdin || !!open.number; })});
+    const far = this.elsewhere({module, program, args, env}, host.policies, given);
     if (!far && !module) refuse(E.NOEXEC);
     for (const [fd, ours] of given) host.hold(fd, this.descriptors.get(ours));
     host.root = Math.max(2, ...given.keys()) + 1;
@@ -2119,8 +2124,9 @@ export class Host {
       });
       case 'exec': return takes(bytes => {
         const request = this.request(bytes);
-        // The program that asks goes on.
-        if (!request.module) refuse(E.NOEXEC);
+        // The program that asks goes on. It may start one that runs elsewhere as a child, and act on a signal that its guard holds.
+        if (!request.module || this.elsewhere(request, this.policies)) refuse(E.NOEXEC);
+        if (this.signals?.unread) refuse(E.INTR);
         throw new Become(request);
       });
       case 'status': {

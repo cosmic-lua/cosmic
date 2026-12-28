@@ -141,9 +141,7 @@ function Session.new(request: Session.Request): Shell
   end
   local mask = Machine.umask()
   return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
-    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false, signalled = function(): boolean
-      return false
-    end }, {
+    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
       builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
     })
@@ -454,7 +452,6 @@ function Session.run(request: Session.Request): integer
     local shell = Session.new(request)
     local tasks: mut {Poll.Task} = {}
     if guard ~= nil then
-      shell.session.signalled = function(): boolean return guard:cancelled() ~= 0 end
       tasks[1] = Poll.spawn(function()
         while true do
           local signal = guard:wait()

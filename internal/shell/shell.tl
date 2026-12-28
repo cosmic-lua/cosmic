@@ -78,8 +78,6 @@ local record Session
   ends: mut {integer: integer}
   --- Whether a signal ends the shell.
   mut ended: boolean
-  --- Whether a signal has come that the shell has not acted on yet.
-  mut signalled: function(): boolean
   --- Hears that a job began or ended.
   mut changed?: function()
 end
@@ -1405,7 +1403,7 @@ local class Shell
       self:writes(fd):flush()
     end
     local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
-      last = ends == true and next(self.session.jobs) == nil and not self.session.signalled() })
+      last = ends == true and next(self.session.jobs) == nil })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
       local there, why = Fs.stat(self:place(name))

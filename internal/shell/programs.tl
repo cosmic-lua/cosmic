@@ -101,15 +101,6 @@ end
 --- What an SQLite database begins with.
 local DATABASE <const> = "SQLite format 3\0"
 
---- Whether the file at `path` is a database, as every program in WebAssembly is but those that the page runs itself.
-local function is_database(path: string): boolean
-  local file, _ = Fs.open_read(path)
-  if file == nil then return false end
-  local start, _ = file:read(#DATABASE)
-  local _, _ = file:close()
-  return start == DATABASE
-end
-
 --- What starts the program `name`: the words before its arguments; nil where there is none.
 local function found(name: string, launch: Shells.Launch): string?
   -- `cosmic` is this one, not another on the way.
@@ -261,28 +252,16 @@ local function held(launch: Shells.Launch): Shells.Launch
 end
 
 --- Has the program take the place of this process, the shell, which has nothing to do after it: in WebAssembly the shell
---- would hold its memory for as long as the program runs. `standard` has the descriptors for its input, output and errors.
---- Returns where it cannot, and the shell then starts the program and waits for it.
+--- would hold its memory for as long as the program runs. `standard` has the descriptors for its input, output and errors,
+--- which must be the shell's own. Returns where it cannot, and the shell then starts the program and waits for it. The page
+--- refuses too: a program that it runs itself, and while a signal waits for the shell.
 local function become(words: {string}, env: {string: string}, cwd: string, standard: {integer: integer})
   for fd = 0, 2 do
-    local from = standard[fd]
-    -- One that an earlier turn of the loop below replaces is lost.
-    if from == nil or (from < fd and standard[from] ~= from) then return end
-    -- A file of a volume is open in this process alone.
-    if Mounts.now ~= nil and Mounts.now!.holds(from) then return end
+    if standard[fd] ~= fd then return end
   end
   local there, _, _ = sys.chdir(cwd)
-  if not there then return end
-  for fd = 0, 2 do
-    local from = standard[fd] or fd
-    if from ~= fd then
-      local ok, why = sys.dup2(from, fd)
-      if not ok then Flow.quit(126, why) end
-    end
-  end
-  local trouble = Proc.exec(words, { env = env })
-  for fd = 0, 2 do
-    if standard[fd] ~= fd then Flow.quit(126, trouble.message) end
+  if there then
+    local _ = Proc.exec(words, { env = env })
   end
 end
 
@@ -335,7 +314,7 @@ local function start(asked: Shells.Launch): integer?
     if at == nil then continue end
     if fd <= 2 then standard[fd] = at elseif fds[fd] == nil then fds[fd] = at end
   end
-  if launch.last and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 and (path == nil or is_database(path)) then
+  if launch.last and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
     become(words, env or launch.env, launch.cwd, standard)
   end
   local child, why = Child.start(words, {
