@@ -226,7 +226,7 @@ local function run_unlocked(file: string, argv: {string}, tree_root: Root, name:
     return nil
   end
   local run_stamp = require("internal.build.run_stamp")
-  local key = run_stamp.key(db, standing.own, run_stamp.own_tool(), name)
+  local key = run_stamp.key(db, standing.own, run_stamp.tool_as_written(), name)
   local _, _ = db:close()
   local database = build_paths.under(dir).projection
   if key == nil or not run_stamp.holds(dir, key, name, database) then return nil end
@@ -331,20 +331,19 @@ local function run(file: string, argv: {string}): integer
     end
   end
 
-  -- The compiler this binary is, as the build that made it recorded ([`run_stamp.own_tool`]).
   local run_stamp = require("internal.build.run_stamp")
-  local tool = run_stamp.own_tool()
-
   local database = build_paths.under(handle.dir).projection
 
   -- If nothing the build reads has changed since the last good run of this module, the projection that run left is
   -- the one a build would write again ([`internal.build.run_stamp`]).
-  local stamp_key = run_stamp.key(handle.db, standing.own, tool, name)
+  local stamp_key = run_stamp.key(handle.db, standing.own, run_stamp.tool_as_written(), name)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, name, database) then
     local _, _ = work.close(handle)
     return run_projected(file, argv, tree_root, name, database)
   end
 
+  -- The compiler this binary is, as the build that made it recorded.
+  local tool = run_stamp.own_tool()
   local outcome: importer.Outcome = { refused = false }
   local result, compile_trouble = require("internal.build.importer").compile_for(handle, tool, name,
     require("internal.build.shared_compiles").for_build(), outcome)
