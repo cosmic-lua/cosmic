@@ -583,7 +583,7 @@ local function test_a_run_stands_on_what_the_last_one_left(tmp: string)
   -- A named phase makes no candidate and clears nothing.
   assert(invoke(root, bare, { "fixtures" }) == 0)
   local _, said = invoke(root, bare, { "build" })
-  assert(said:find("the last boot on it did not end well", 1, true) ~= nil, said)
+  assert(said:find("the last boot on it did not finish", 1, true) ~= nil, said)
   local _, after = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
   assert(after == 1, "a boot that did not end left its cache")
   assert(assert(Fs.read(assert(env["TRACE"]) .. ".seed")) == "from=" .. tmp .. "/seed named=", "the seed was not named again")

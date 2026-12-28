@@ -211,7 +211,7 @@ function Ip.text(bytes: {integer}): string
   local four = Ip.unmapped(bytes)
   if #four == 4 then return table.concat(four, ".") end
   if #four ~= 16 then
-    error("ip: text takes the 4 or 16 bytes of an address, not " .. tostring(#bytes), 2)
+    error("ip: text requires 4 or 16 bytes, not " .. tostring(#bytes), 2)
   end
   return Ip.ipv6_text(four)
 end

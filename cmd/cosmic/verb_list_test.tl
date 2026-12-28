@@ -200,7 +200,7 @@ end
 --- module of the tree, so a verb is never listed with nothing to hold it.
 local function test_each_verb_s_tests_are_tests_of_the_tree()
   for _, spec in ipairs(verb_list.specs()) do
-    assert(#spec.tests > 0, spec.name .. ": names no test module in `tests`")
+    assert(#spec.tests > 0, spec.name .. ": lists no test modules in `tests`")
     for _, test in ipairs(spec.tests) do
       local path = test:gsub("%.", "/") .. ".tl"
       assert(test:match("_test$") ~= nil and Fs.stat(path) ~= nil,

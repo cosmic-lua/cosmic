@@ -72,7 +72,7 @@ end
 
 local function test_a_record_that_drops_fails_a_field_of_another_wire_type()
   local track, why = TRACK:decode((assert(Protobuf.writer():int(1, 5):encode())))
-  assert(track == nil and tostring(why) == "protobuf: Track.title (field 1): it has another wire type than its encoding", why)
+  assert(track == nil and tostring(why) == "protobuf: Track.title (field 1): its wire type does not match its encoding", why)
   local unknown = assert(TRACK:decode((assert(Protobuf.writer():int(99, 5):encode()))))
   assert(unknown.title == nil, "a field of a number the record does not name is dropped")
   local unnamed = assert(TRACK:decode((assert(Protobuf.writer():int(7, 3):encode()))))
@@ -377,7 +377,7 @@ local function test_a_required_field_of_another_wire_type_fails_a_record_that_ke
   end
   local KEPT <const> = Schema.message_of("Kept", { id = 1 })
   local kept, why = KEPT:decode((assert(Protobuf.writer():bytes(1, "x"):encode())))
-  assert(kept == nil and tostring(why) == "protobuf: Kept.id (field 1): it has another wire type than its encoding", why)
+  assert(kept == nil and tostring(why) == "protobuf: Kept.id (field 1): its wire type does not match its encoding", why)
   local none, missing = KEPT:decode("")
   assert(none == nil and tostring(missing) == "protobuf: Kept.id (field 1): missing", missing)
 end
@@ -393,10 +393,10 @@ end
 local function test_a_record_that_drops_fails_a_misfit_field_beside_one_that_fits()
   local mixed = assert(Protobuf.writer():string(1, "a"):int(1, 5):encode())
   local track, why = TRACK:decode(mixed)
-  assert(track == nil and tostring(why) == "protobuf: Track.title (field 1): it has another wire type than its encoding", why)
+  assert(track == nil and tostring(why) == "protobuf: Track.title (field 1): its wire type does not match its encoding", why)
   local nested = assert(Protobuf.writer():bytes(8, (assert(Protobuf.writer():string(1, "a"):encode()))):int(8, 1):encode())
   local other, embedded = TRACK:decode(nested)
-  assert(other == nil and tostring(embedded) == "protobuf: Track.artist (field 8): it has another wire type than its encoding",
+  assert(other == nil and tostring(embedded) == "protobuf: Track.artist (field 8): its wire type does not match its encoding",
     embedded)
 end
 
@@ -436,7 +436,7 @@ local function test_a_field_with_a_default_still_fails_bytes_it_cannot_take()
   local text, why = ENVELOPE:decode((assert(Protobuf.writer():bytes(5, "\xff"):encode())))
   assert(text == nil and tostring(why) == "protobuf: Envelope.label (field 5): not UTF-8", why)
   local misfit, other = ENVELOPE:decode((assert(Protobuf.writer():bytes(1, "x"):encode())))
-  assert(misfit == nil and tostring(other) == "protobuf: Envelope.type (field 1): it has another wire type than its encoding",
+  assert(misfit == nil and tostring(other) == "protobuf: Envelope.type (field 1): its wire type does not match its encoding",
     other)
 end
 
@@ -459,7 +459,7 @@ local LENIENT <const>: Schema.DecodeOptions = { lenient = true }
 local function test_a_lenient_decode_passes_over_a_field_of_another_wire_type()
   local bytes = assert(Protobuf.writer():int(1, 4):bytes(6, "not a varint"):string(7, "t"):fixed32(8, 1):encode())
   local strict, why = STATE:decode(bytes)
-  assert(strict == nil and tostring(why) == "protobuf: State.state (field 6): it has another wire type than its encoding", why)
+  assert(strict == nil and tostring(why) == "protobuf: State.state (field 6): its wire type does not match its encoding", why)
   local state = assert(STATE:decode(bytes, LENIENT))
   assert(state.id == 4 and state.state == nil and state.title == "t", "the misfit is nil and the rest is read")
   assert(state.kind == 3, "a field with a default that is passed over reads as its default")
@@ -477,7 +477,7 @@ local function test_a_lenient_decode_is_lenient_in_every_message_it_holds()
   local misfit = assert(Protobuf.writer():int(1, 5):string(6, "not a bool"):encode())
   local bytes = assert(Protobuf.writer():int(1, 1):bytes(9, misfit):bytes(10, misfit):encode())
   local strict, why = STATE:decode(bytes)
-  assert(strict == nil and tostring(why) == "protobuf: State.track.title (field 1): it has another wire type than its encoding",
+  assert(strict == nil and tostring(why) == "protobuf: State.track.title (field 1): its wire type does not match its encoding",
     why)
   local state = assert(STATE:decode(bytes, LENIENT))
   local track = assert(state.track)
@@ -489,9 +489,9 @@ end
 
 local function test_a_lenient_decode_still_fails_a_required_field_with_no_default()
   local state, why = STATE:decode((assert(Protobuf.writer():bytes(1, "x"):encode())), LENIENT)
-  assert(state == nil and tostring(why) == "protobuf: State.id (field 1): it has another wire type than its encoding", why)
+  assert(state == nil and tostring(why) == "protobuf: State.id (field 1): its wire type does not match its encoding", why)
   local required, no_artist = REQUIRED:decode((assert(Protobuf.writer():int(1, 2):int(2, 1):encode())), LENIENT)
-  assert(required == nil and tostring(no_artist) == "protobuf: Required.artist (field 2): it has another wire type than its " ..
+  assert(required == nil and tostring(no_artist) == "protobuf: Required.artist (field 2): its wire type does not match its " ..
       "encoding", no_artist)
 end
 
@@ -531,7 +531,7 @@ local function test_a_lenient_decode_reaches_a_message_that_drops_through_one_th
   local WRAPPER <const> = Schema.message_of("Wrapper", { track = Schema.message(1, TRACK) })
   local bytes = assert(Protobuf.writer():bytes(1, (assert(Protobuf.writer():int(1, 5):encode()))):encode())
   local strict, why = WRAPPER:decode(bytes)
-  assert(strict == nil and tostring(why) == "protobuf: Wrapper.track.title (field 1): it has another wire type than its encoding",
+  assert(strict == nil and tostring(why) == "protobuf: Wrapper.track.title (field 1): its wire type does not match its encoding",
     why)
   local wrapped = assert(WRAPPER:decode(bytes, LENIENT))
   assert(assert(wrapped.track).title == nil)
@@ -545,7 +545,7 @@ end
 local function test_the_misfit_named_is_the_least_number_whatever_the_order_of_the_bytes()
   -- Field 6, a bool, as bytes, before field 1, a string, as a varint.
   local track, why = TRACK:decode((assert(Protobuf.writer():bytes(6, "x"):int(1, 5):int(99, 1):encode())))
-  assert(track == nil and tostring(why) == "protobuf: Track.title (field 1): it has another wire type than its encoding", why)
+  assert(track == nil and tostring(why) == "protobuf: Track.title (field 1): its wire type does not match its encoding", why)
 end
 
 local record Ranged

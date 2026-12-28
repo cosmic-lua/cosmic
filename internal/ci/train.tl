@@ -425,13 +425,13 @@ local function clear_each(c: Train.Context, numbers: {integer})
   local ends = Clock.now_ns() + CLEARED_WITHIN
   for _, number in ipairs(numbers) do
     if Clock.now_ns() > ends then
-      print("::warning::train: GitHub is slow, so some pull requests keep a comment that is past")
+      print("::warning::train: GitHub is slow, so some pull requests keep an outdated comment")
       return
     end
     local ok, why = pcall(function() clear(c, number) end)
     if not ok then
       local reason = tostring(why):gsub("[\r\n].*", "")
-      print("::warning::train: #" .. tostring(number) .. " keeps a comment that is past: " .. reason)
+      print("::warning::train: #" .. tostring(number) .. " keeps an outdated comment: " .. reason)
     end
   end
 end
@@ -465,7 +465,7 @@ local function put_off(c: Train.Context, pull: PullItem, why: string)
   -- By hand, whoever runs it reads why, and nothing is built.
   if c.push_token == "" then error("#" .. tostring(pull.number) .. ": " .. why, 0) end
   tell(c, pull.number, why .. "\n\nThis head is off the trains. Push a fix, and it boards again once its checks pass. " ..
-      "Where the change is not at fault, delete this comment instead.", true, mark_line("off", pull.head.sha))
+      "If the change is not at fault, delete this comment instead.", true, mark_line("off", pull.head.sha))
 end
 
 local function has_label(pull: PullItem, name: string): boolean
@@ -523,7 +523,7 @@ local function merge_of(c: Train.Context, ours: string, theirs: string): string?
   local tree, files = ran.output:match("^(%x+)\n?(.*)$")
   assert(tree ~= nil and files ~= nil, "git merge-tree failed")
   if ran.ok then return tree, "" end
-  if files == "" then files = "(git names no file, as where one directory was renamed to two)" end
+  if files == "" then files = "(git lists no file, such as when a directory was renamed to two)" end
   return nil, (files:gsub("%s+$", ""))
 end
 
@@ -600,7 +600,7 @@ local function changed(c: Train.Context, members: {Member}, failed?: boolean): s
       if failed == true then return which .. " was pushed to since" end
       git(c, { "fetch", "--no-tags", "origin", pull.head.sha })
       if not c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
-        return which .. " no longer holds the commit that was tested"
+        return which .. " does not hold the commit that was tested"
       end
     end
   end
@@ -611,7 +611,7 @@ end
 --- not, and the train is to be built again.
 local function moved(c: Train.Context, sha: string, members: {Member}): string
   if not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok then return "main moved" end
-  if verdict(c, sha, "ci") ~= true then return "its commit holds no passed ci check" end
+  if verdict(c, sha, "ci") ~= true then return "its commit has no passing ci check" end
   local why = changed(c, members)
   if why ~= "" then return why end
   -- Never forced, so git and main's ruleset both refuse a main that moved.
@@ -673,7 +673,7 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
     local pull = held[only.number]
     if pull == nil then
       clear_each(c, open)
-      return "its one pull request changed since: #" .. tostring(only.number)
+      return "its only pull request changed: #" .. tostring(only.number)
     end
     -- A step that stopped after it put this off has said why.
     if standing(c, pull.number, pull.head.sha).state ~= "off" then
@@ -813,7 +813,7 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   end
   if gate ~= true then return "its checks have not passed", none end
   if not may_push(c, pull.user) and not approved(c, pull) then
-    return "who opened it may not push here, and nobody who may approved its head", none
+    return "its author cannot push here, and no one with push access approved its head", none
   end
   local stands = standing(c, pull.number, pull.head.sha)
   if stands.state == "off" and c.push_token ~= "" then return "its head was put off", stands end
@@ -871,7 +871,7 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
     return "off"
   end
   if tree == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
-    put_off(c, pull, "This branch changes nothing main does not hold already.")
+    put_off(c, pull, "This branch has no changes that are not already on main.")
     return "off"
   end
   local path = workflow_in(c, MAIN, tree)
@@ -962,7 +962,7 @@ local function counted(going: {Going}): integer
 end
 
 --- What the log says of one that is no suspect while a train of others goes.
-local ANOTHER <const> = "waits for the train that goes"
+local ANOTHER <const> = "waits for the running train"
 
 --- The newest run of ci, or of the workflow file `of`, a push of the train's branch started on `sha`, nil for none.
 local function run_of(c: Train.Context, name: string, sha: string, of?: string): RunItem?
@@ -1029,7 +1029,7 @@ local function ran_again(c: Train.Context, run: RunItem): boolean
   if again.status == 201 then return true end
   -- GitHub at fault, or a limit on requests, is asked again by the next step.
   assert(again.status < 500 and again.status ~= 429 and again.body:lower():find("rate limit", 1, true) == nil,
-    "the re-run answered " .. tostring(again.status) .. ": " .. again.body)
+    "the re-run returned " .. tostring(again.status) .. ": " .. again.body)
   return false
 end
 
@@ -1042,7 +1042,7 @@ local function cancelled(c: Train.Context, name: string, sha: string, of?: strin
     if run == nil or run.status == "completed" then return end
     -- 409: it ended meanwhile.
     local reply = assert(GithubApi.request(c.client, "POST", path_of(c, "actions/runs/" .. tostring(run.id) .. "/cancel")))
-    assert(reply.status == 202 or reply.status == 409, "the cancel answered " .. tostring(reply.status))
+    assert(reply.status == 202 or reply.status == 409, "the cancel returned " .. tostring(reply.status))
   end)
   if not ok then
     local line = tostring(why):gsub("[\r\n].*", "")
@@ -1235,10 +1235,10 @@ local function as_main_fails(c: Train.Context, name: string, base: string, new: 
     quiet = quiet or (job.name ~= GATE and not answered(job))
   end
   if (fault == "unknown" or quiet) and mains.run_attempt == 1 and ran_again(c, mains) then
-    return { waiting = name .. " failed: main alone gave no whole answer, so its failed jobs run again", held = false, note = "" }
+    return { waiting = name .. " failed: main alone gave no complete result, so its failed jobs run again", held = false, note = "" }
   end
   if fault == "unknown" then
-    return { waiting = "", held = false, note = "\n\nMain alone could not be tested whole, so main may fail this too: " .. run_url(c, mains) }
+    return { waiting = "", held = false, note = "\n\nMain alone could not be fully tested, so main may fail this too: " .. run_url(c, mains) }
   end
   local lines = lines_of(said_by_main)
   local moved_since = base ~= git(c, { "rev-parse", MAIN })
@@ -1600,7 +1600,7 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
           put_off(c, pull, "This change" .. why)
         else
           tell(c, pull.number, "An older push of this change" .. why ..
-              "\n\nThe head pushed since is not put off: it boards once its checks pass. Where it does not fix this, push a fix, or make this a draft.", false, "")
+              "\n\nThe head pushed since is not put off: it boards once its checks pass. If it does not fix this, push a fix or make this a draft.", false, "")
         end
       end
     end
@@ -1844,7 +1844,7 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
     local why = waits(c, pull)
     assert(why == nil, which .. " cannot board: " .. (why or ""))
     assert(board_or_raise(c, pull, share) == "on", which .. " conflicts with the pull requests before it" ..
-        (if stands_on == "" then "" else ", or with " .. stands_on .. ": wait until that one landed" end))
+        (if stands_on == "" then "" else ", or with " .. stands_on .. ": wait until that one lands" end))
     named = named .. "-" .. tostring(number)
   end
   -- One the action pushed while this was built stands beside it, so only one of the two could land: build on that one.
@@ -1855,7 +1855,7 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
   assert(pushed(c, "HEAD:refs/heads/" .. name, ""), "the push of the train was refused: " .. name)
   return name .. " is pushed" .. (if stands_on == "" then "" else ", on " .. stands_on end) .. ". Its tests run at\n  " ..
     "https://github.com/" .. c.repository .. "/actions/workflows/ci.yml?query=branch%3A" .. name:gsub("/", "%%2F") ..
-    "\nOnce they passed, land it:\n  bin/cosmic cmd/ci/main.tl train-by-hand " .. name
+    "\nOnce they pass, land it:\n  bin/cosmic cmd/ci/main.tl train-by-hand " .. name
 end
 
 --- Moves main to the train `name`, or raises why it may not.
@@ -1865,7 +1865,7 @@ local function landed_by_hand(c: Train.Context, name: string): string
     if train.name == name then sha = train.sha end
   end
   assert(sha ~= "", "there is no train of this name: main holds its pull requests if it landed, " ..
-      "and it is to be built again if another landed before it: " .. name)
+      "or build it again if another landed before it: " .. name)
   git(c, { "fetch", "--no-tags", "origin", sha })
   if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then
     return name .. " landed already: " .. sha
@@ -1929,7 +1929,7 @@ function Train.step(c: Train.Context): string
   for i, each in ipairs(running) do
     local train, below = each.branch, each.below
     if below ~= nil and over[below.name] ~= true and over[train.name] ~= true then
-      said[#said + 1] = train.name .. " stands on " .. below.name .. ", which goes on"
+      said[#said + 1] = train.name .. " stands on " .. below.name .. ", which is still running"
       going[#going + 1] = { name = train.name, sha = train.sha, numbers = each.numbers,
         stands = held_as(c, members_of(c, train.sha) or {}), sound = false, failed = false }
     elseif over[train.name] ~= true then

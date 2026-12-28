@@ -60,7 +60,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
     -- A script's first line is for the kernel; its number stays.
     local answer = session:enter((text:gsub("^#!", "--")))
     if answer.outcome ~= "ran" then
-      local words = if answer.outcome == "more" then "it is not whole" else answer.text end
+      local words = if answer.outcome == "more" then "input is incomplete" else answer.text end
       complain(file .. ": " .. words)
       return if answer.outcome == "raised" then 5 else 4 end
     end

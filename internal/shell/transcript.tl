@@ -85,7 +85,7 @@ function Transcript.holds(text: string, setup: string)
       error(command .. "\n  must print: " .. tostring(want) .. "\n  prints:     " .. line, 2)
     end
   end
-  error(command .. " prints less than it must", 2)
+  error(command .. " prints fewer lines than expected", 2)
 end
 
 return Transcript

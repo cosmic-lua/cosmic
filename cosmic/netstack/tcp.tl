@@ -42,7 +42,7 @@ local MS <const> = 1000000
 local SECOND <const> = 1000 * MS
 
 --- The words of a wait outside a task.
-local OUTSIDE <const> = "netstack: a wait on a stack runs only in a task of Poll.run"
+local OUTSIDE <const> = "netstack: waiting on a stack requires a Poll.run task"
 
 --- The clock's granularity RFC 6298 adds to an RTO, 1 ms.
 local GRANULARITY <const> = MS

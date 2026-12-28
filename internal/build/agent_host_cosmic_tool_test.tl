@@ -60,15 +60,15 @@ print(empty_why)
   assert(test_text:find("M.render({ cents = 1234 })", 1, true) ~= nil, test_text)
   -- Only cosmic's own verbs run, and their words are no flags nor paths out of the tree.
   assert(ran.text:find("no verb a snippet may run", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("--profile is no name or path in the tree", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("../x is no name or path in the tree", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("--profile is not a name or path in the tree", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("../x is not a name or path in the tree", 1, true) ~= nil, ran.text)
   -- uses takes its flags before its words alone.
-  assert(ran.text:find("cosmic uses: --json is no name or path in the tree", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("cosmic test: --json is no name or path in the tree", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("cosmic fix: --json is no name or path in the tree", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("cosmic uses: --json is not a name or path in the tree", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("cosmic test: --json is not a name or path in the tree", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("cosmic fix: --json is not a name or path in the tree", 1, true) ~= nil, ran.text)
   -- build takes no words at all: it builds the tree.
   assert(ran.text:find("cosmic build takes no arguments here", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("--unused is no symbol nor file", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("--unused is not a symbol or file", 1, true) ~= nil, ran.text)
   -- A failure of `uses` other than finding nothing raises, with what it said.
   assert(ran.text:find("host: uses: [^\n]*uses: which symbol%?") ~= nil, ran.text)
   -- fix runs only as a rename.

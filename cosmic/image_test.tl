@@ -173,7 +173,7 @@ local function test_info_walks_past_a_jpegs_metadata()
   assert(assert(Image.info(stray)).width == 17 and decoded(stray).width == 17)
   -- The end comes before any frame.
   local _, err = Image.info("\255\216\255\225\0\0\0\0\255\217")
-  assert(tostring(err) == "image: the jpeg header is cut short or names no size", tostring(err))
+  assert(tostring(err) == "image: the jpeg header is cut short or has no size", tostring(err))
 end
 
 --- `BASELINE` with an APP1 segment of `data` before the rest.
@@ -390,7 +390,7 @@ local function test_a_webp_that_makes_no_sense_is_refused()
   local lossless = WEBP_LOSSLESS:sub(13)
   local outside = webp(vp8x(2, 17, 9) .. anmf(2, 0, 17, 9, lossless))
   assert(refusal(outside) == "image: corrupt WebP (a frame outside of its canvas)", refusal(outside))
-  local other = "image: corrupt WebP (a frame of another size than its header names)"
+  local other = "image: corrupt WebP (frame size does not match its header)"
   for _, width in ipairs({ 16, 18 }) do
     assert(refusal(webp(vp8x(0, width, 9) .. lossless)) == other)
   end
@@ -408,7 +408,7 @@ local function test_a_webp_that_makes_no_sense_is_refused()
   -- An alpha that is not compressed takes a byte a pixel, and one for its header.
   local short = webp(vp8x(16, 17, 9) .. image_fixture.riff("ALPH", "\0" .. string.rep("\7", 152)) .. lossy)
   assert(refusal(short) == "image: truncated WebP")
-  assert(refusal(webp(image_fixture.riff("what", string.rep("\1", 40)))) == "image: the webp header is cut short or names no size")
+  assert(refusal(webp(image_fixture.riff("what", string.rep("\1", 40)))) == "image: the WebP header is cut short or has no size")
   -- The canvas is held to the limit, not only the frame on it.
   local wide = webp(vp8x(2, 1 << 24, 1 << 24) .. anmf(0, 0, 17, 9, lossless))
   assert(refusal(wide) == "image: 16777216 x 16777216 is over the limit of 67108864 pixels", refusal(wide))
@@ -417,7 +417,7 @@ local function test_a_webp_that_makes_no_sense_is_refused()
     -- The last chunk may lack its byte of padding.
     for n = 12, 29 do
       local text = refusal(whole:sub(1, n))
-      assert(text == "image: truncated WebP" or text == "image: the webp header is cut short or names no size", text)
+      assert(text == "image: truncated WebP" or text == "image: the WebP header is cut short or has no size", text)
     end
     for n = 30, #whole - 2 do
       assert(refusal(whole:sub(1, n)) == "image: truncated WebP", ("%d bytes: %s"):format(n, refusal(whole:sub(1, n))))

@@ -59,7 +59,7 @@ end
 
 --- Why a walk stopped at `path`, where another name was put on the way.
 local function changed(path: string): string
-  return string.format("%q", path) .. " changed while it was walked: a link was put on its way"
+  return string.format("%q", path) .. " changed while walking: a link was added along the path"
 end
 
 --- The real path of `here`, a path walked with no link on it, in the
@@ -78,11 +78,11 @@ local function leads_out(hold: Hold): string
   local through = "reached through the link " .. string.format("%q", hold.link) .. ", which leads out of "
   local named = string.format("%q", hold.root.real)
   if hold.root.writes then
-    return through .. "a grant that gives w or c (" .. named .. "): a program a sandbox held there may have " ..
+    return through .. "a grant that gives w or c (" .. named .. "): a sandboxed program may have " ..
       "put it there"
   end
   return through .. "the grant " .. named .. " and is not the system's (root's, in a directory only root " ..
-    "writes): a program a sandbox held may have put it there"
+    "writes): a sandboxed program may have put it there"
 end
 
 --- Walks `at`, an absolute path, a part at a time, to the real path it

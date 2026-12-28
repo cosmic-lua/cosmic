@@ -60,11 +60,11 @@ local WANT <const>: {string: {string}} = {
     "file 640 0 1618860599 a/b/c []",
   },
   ["symlink.zip"] = { "symlink 777 9 1328306208 symlink -> ../target [../target]" },
-  ["test-badbase.zip"] = { "zip: central directory (offset 954, 90 bytes) does not end at its end record, at 1122: where bytes were put ahead of the archive, `zip -A` may correct its offsets" },
+  ["test-badbase.zip"] = { "zip: central directory (offset 954, 90 bytes) does not end at its end record, at 1122: if bytes were added before the archive, `zip -A` may fix its offsets" },
   -- Go finds the directory by its size where the offset leads elsewhere. Here the offset must be right.
-  ["test-baddirsz.zip"] = { "zip: central directory (offset 954, 152 bytes) does not end at its end record, at 1122: where bytes were put ahead of the archive, `zip -A` may correct its offsets" },
+  ["test-baddirsz.zip"] = { "zip: central directory (offset 954, 152 bytes) does not end at its end record, at 1122: if bytes were added before the archive, `zip -A` may fix its offsets" },
   -- As above: bytes were put ahead of the archive, and its offsets not moved.
-  ["test-prefix.zip"] = { "zip: central directory (offset 954, 168 bytes) does not end at its end record, at 1165: where bytes were put ahead of the archive, `zip -A` may correct its offsets" },
+  ["test-prefix.zip"] = { "zip: central directory (offset 954, 168 bytes) does not end at its end record, at 1165: if bytes were added before the archive, `zip -A` may fix its offsets" },
   ["test-trailing-junk.zip"] = {
     "file 644 26 1283652721 test.txt [This is a test text file.\\n]",
     "file 644 785 1283665978 gophercolor16x16.png [785 bytes]",

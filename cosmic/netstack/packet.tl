@@ -127,7 +127,9 @@ function Packet.text(bytes: string): string
     local a, b, c, d = string.unpack("BBBB", bytes)
     return ("%d.%d.%d.%d"):format(a, b, c, d)
   end
-  if #bytes ~= 16 then error("packet: an address is 4 or 16 bytes, not " .. tostring(#bytes), 2) end
+  if #bytes ~= 16 then
+    error("packet: address must be 4 or 16 bytes, not " .. tostring(#bytes), 2)
+  end
   return Ip.ipv6_text({ string.byte(bytes, 1, 16) })
 end
 

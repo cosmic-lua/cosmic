@@ -15,12 +15,12 @@ function GithubReach.reach(client: GithubApi.Client, step: StepEnv.Step): intege
     if try > 1 then step.sleep(10) end
     local answer, why = GithubApi.object(client, "GET", "rate_limit", nil, 30)
     if answer ~= nil then
-      step.print("github-reach: GitHub's API answers the pinned driver")
+      step.print("github-reach: GitHub's API responds to the pinned driver")
       return 0
     end
     step.print("lookup failed: " .. why)
   end
-  step.print("github-reach: none of the pinned driver's 3 requests of GitHub's API succeeded")
+  step.print("github-reach: none of the pinned driver's 3 requests to GitHub's API succeeded")
   return 1
 end
 

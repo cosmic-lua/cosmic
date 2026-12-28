@@ -154,7 +154,7 @@ local function test_held_paths_are_counted_as_the_start_counts_them(tmp: string)
   end
   local most = confine.unveil_max
   assert(test_policy.held({ grants = many(most) }) == "")
-  assert(test_policy.held({ grants = many(most + 1) }):find("past the most", 1, true) ~= nil)
+  assert(test_policy.held({ grants = many(most + 1) }):find("too many paths for a start", 1, true) ~= nil)
   -- /proc takes one under `isolate` "file".
   assert(test_policy.held({ isolate = { "file" }, grants = many(most - 1) }) == "")
   assert(test_policy.held({ isolate = { "file" }, grants = many(most) }):find("/proc", 1, true) ~= nil)
@@ -164,7 +164,7 @@ local function test_held_paths_are_counted_as_the_start_counts_them(tmp: string)
   local sealed: Sandbox.Policy = { grants = many(most - 2), setup = { database = { path = database } } }
   assert(test_policy.held(sealed) == "")
   local over: Sandbox.Policy = { grants = many(most - 1), setup = { database = { path = database } } }
-  assert(test_policy.held(over):find("past the most", 1, true) ~= nil)
+  assert(test_policy.held(over):find("too many paths for a start", 1, true) ~= nil)
 end
 
 --- The checks of a policy merged once say what the checks that merge it themselves say: the runner merges a worker's

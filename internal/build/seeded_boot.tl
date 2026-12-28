@@ -170,10 +170,10 @@ end
 local function same_c(root: string, commit: string, work: string, offline: boolean): string
   local short = commit:sub(1, 12)
   local have = git(root, { "cat-file", "-e", commit .. "^{commit}" })
-  if have == nil then return "git does not start, or the tree is no checkout" end
+  if have == nil then return "git failed to start, or the tree is not a checkout" end
   local from = root
   if not have.ok then
-    if offline then return "the checkout has no commit " .. short end
+    if offline then return "the checkout does not have commit " .. short end
     from = work .. "/release.git"
     local made = git(work, { "init", "--quiet", "--bare", from })
     local fetched = if made ~= nil and made.ok then
@@ -186,19 +186,19 @@ local function same_c(root: string, commit: string, work: string, offline: boole
   local theirs = git(from, over_c({ "ls-tree", "-r", commit }))
   local ours = git(root, over_c({ "ls-files", "-s" }))
   if theirs == nil or not theirs.ok or ours == nil or not ours.ok then
-    return "git cannot list the C"
+    return "git cannot list the C files"
   end
   local wanted = SeededBoot.listed(theirs.stdout or "")
   if wanted == "" or wanted ~= SeededBoot.listed(ours.stdout or "") then
-    return "its C differs from " .. short .. "'s"
+    return "its C files differ from " .. short .. "'s"
   end
   local edited = git(root, over_c({ "diff", "--quiet" }))
-  if edited == nil or edited.code ~= 0 then return "its C is edited and not staged" end
+  if edited == nil or edited.code ~= 0 then return "its C files have unstaged edits" end
   local others = git(root, over_c({ "ls-files", "--others" }))
-  if others == nil or not others.ok then return "git cannot list the C" end
+  if others == nil or not others.ok then return "git cannot list the C files" end
   for path in (others.stdout or ""):gmatch("[^\n]+") do
     if not (path:sub(1, 5) == "core/" and path:sub(-3) == ".tl") then
-      return "it holds a C file git does not track: " .. path
+      return "it has an untracked C file: " .. path
     end
   end
   return ""

@@ -179,7 +179,7 @@ local function untold_tests(program: Declarations.Program, result: Driver.Outcom
       end
       if why ~= nil and tokens.y[at] ~= nil then
         local line = tostring(Lexer.y(tokens, at)) .. ":" .. tostring(Lexer.x(tokens, at)) ..
-          ": a test the Lua cannot tell: " .. why ..
+          ": Lua cannot check this type at run time: " .. why ..
           " (is_on_record): test a tag (`x.kind == \"...\"`), declare a class, or validate the data"
         refused[#refused + 1] = line
       end
@@ -227,7 +227,7 @@ local function receiver_table(program: Declarations.Program, result: Driver.Outc
     end
   end
   if top == nil or not within then
-    return nil, "the record `" .. decl.name .. "` is no part of what " .. decl.module .. " returns, so this module cannot reach its table"
+    return nil, "the record `" .. decl.name .. "` is not part of what " .. decl.module .. " returns, so this module cannot reach its table"
   end
   for _, v in pairs(result.scoped.vars) do
     if v.module == decl.module and v.kind ~= "import" and visible(v) then
@@ -284,7 +284,7 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
         else
           local tokens = result.chunk.tokens
           unreached[#unreached + 1] = tostring(Lexer.y(tokens, at)) .. ":" .. tostring(Lexer.x(tokens, at)) ..
-            ": a method call the Lua cannot make: " .. why .. ": call the function on the record, `R.m(v, ...)`"
+            ": Lua cannot make this method call: " .. why .. ": call the function on the record, `R.m(v, ...)`"
         end
       end
     end

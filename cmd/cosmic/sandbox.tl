@@ -258,7 +258,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
     local given = Sandbox.split_grant(text)
     local wrong = given.letters:match("[^rwxcu]")
     if wrong ~= nil then
-      return nil, "--grant " .. bare.shown(text) .. ": `" .. wrong .. "` is no letter of a grant: they are r, w, x, c and u"
+      return nil, "--grant " .. bare.shown(text) .. ": `" .. wrong .. "` is not a grant letter: use r, w, x, c or u"
     end
     grants[#grants + 1] = { path = given.path, letters = given.letters }
   end
@@ -393,8 +393,8 @@ local function request_of(argv: {string}): Request?, string
   if request.modules ~= nil then given[#given + 1] = "--modules" end
   if request.database ~= nil then given[#given + 1] = "--database" end
   if #given > 1 then
-    return nil, table.concat(given, " and ") .. " are exclusive: each names the database the " ..
-      "program runs on, which only one can"
+    return nil, table.concat(given, " and ") .. " cannot be used together: each sets the database the " ..
+      "program runs on; give only one"
   end
   if at == nil then
     if #given == 1 and not request.closure then
@@ -667,7 +667,7 @@ end
 --- What Child adds to a name it could not find, which the verb, that
 --- looks a name up on the PATH itself, makes no use of.
 local function without_hint(why: string): string
-  local stripped = why:gsub(': "[^"]*" is run as a path, with no PATH search; Proc%.find%b() answers ' ..
+  local stripped = why:gsub(': "[^"]*" is run as a path, with no PATH search; Proc%.find%b() returns ' ..
       'where a shell would find it: [^:]*$', "")
   return (stripped:gsub(': "[^"]*" is run as a path, with no PATH search, and no directory of ' ..
       "this process's PATH holds a program it may run there either$", ""))
@@ -1065,7 +1065,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   program_slot = verb.program_slot,
-  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did or passed with its output still waiting for a reader; it exits 2 when it refuses its command line, 5 when the file of an output did not take all that the program wrote, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
+  exits = "`sandbox` prints nothing of its own when the program starts. As exceptions, `--tailnet-node` prints what its node does, a program that loads libraries and exits 127 without `--system` gets a hint, and `--explain` prints the layers and exits 0 (or 125 if the start would be refused). `sandbox` exits with the program's status, 128 plus the signal number when a signal ends it or the node's sign-in wait, or 124 when `--timeout` ends it or passes with output still waiting for a reader. It exits 2 on a refused command line, 5 when an output file does not take all the program wrote, 125 when the start fails, 126 when the program cannot be run, and 127 when it is not found.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 

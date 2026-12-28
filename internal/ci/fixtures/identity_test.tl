@@ -392,7 +392,7 @@ local function test_identity_primary(tmp: string)
     "missing-runtime test exit status was " ..
       tostring(missing_outcome.result.code) .. ", want 5")
   Fixture.contains(missing_outcome.err,
-    "the running binary names no runtime identity")
+    "the running binary has no runtime identity")
   assert(assert(Fs.status(missing_counter)).exists == false,
     "missing-runtime test wrote a counter file")
 

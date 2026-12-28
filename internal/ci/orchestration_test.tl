@@ -443,7 +443,7 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
     Clock.seconds(20)).result.ok)
   local after_cut = Fixture.call("after cut", append(base, { "failures" }), project, tmp .. "/logs", cut)
   assert(after_cut.result.ok, after_cut.err)
-  Fixture.contains(after_cut.out, "the job was ended while core build and boot ran; the end of what it said:\n" ..
+  Fixture.contains(after_cut.out, "the job was ended while core build and boot was running; end of its output:\n" ..
       "compiling still\n")
 end
 
@@ -2143,8 +2143,8 @@ end
 local function test_the_given_words_are_run_as_they_are()
   local Orchestration = require("internal.ci.orchestration")
   assert(table.concat(Orchestration.given_words(" cosmic/net_test.tl  ci;ls\n"), "|") == "test|--all|cosmic/net_test.tl|ci;ls")
-  for _, none in ipairs({ "", " \n", "--jobs 4", "a_test.tl --list" }) do
-    Test.raises(function() Orchestration.given_words(none) end, "names no test")
+  for none, says in pairs({ [""] = "lists no tests", [" \n"] = "lists no tests", ["--jobs 4"] = "does not accept option", ["a_test.tl --list"] = "does not accept option" }) do
+    Test.raises(function() Orchestration.given_words(none) end, says)
   end
 end
 
@@ -2160,6 +2160,6 @@ local function test_the_named_modules_are_run_by_their_files()
   assert(words("a.b_test gone_test c_test") == "test --all a/b_test.tl c_test.tl", words("a.b_test gone_test c_test"))
   assert(words("gone_test") == "none" and words("") == "none")
   for _, bad in ipairs({ "--jobs", "a.b", "a/b_test", "a_test;ls" }) do
-    Test.raises(function() words(bad) end, "names no test module")
+    Test.raises(function() words(bad) end, "is not a test module")
   end
 end

@@ -55,7 +55,7 @@ local function unhex(text: string): string?, string
     return nil, ("hex text of odd length %d"):format(#text)
   end
   -- `at` is where the core met a byte that is no digit, so it is inside `text`.
-  local byte = assert(text:byte(at), "unhex answered a position outside the text")
+  local byte = assert(text:byte(at), "unhex returned a position outside the text")
   return nil, ("byte 0x%02x at %d is not a hex digit"):format(byte, at)
 end
 key_parts.unhex = unhex

@@ -361,7 +361,7 @@ function Vector.load(db: Sqlite.Handle, sql: string, values?: {Sqlite.Param},
     return nil, stopped
   end
   if corpus == nil then
-    return nil, Failure.new("the query answered no rows, so there are no dimensions to read")
+    return nil, Failure.new("the query returned no rows, so there are no dimensions to read")
   end
   return corpus
 end
@@ -426,7 +426,7 @@ function Vector.load_blocks(db: Sqlite.Handle, sql: string, values?: {Sqlite.Par
     return nil, stopped
   end
   if corpus == nil then
-    return nil, Failure.new("the query answered no rows, so there are no dimensions to read")
+    return nil, Failure.new("the query returned no rows, so there are no dimensions to read")
   end
   return corpus
 end

@@ -188,7 +188,7 @@ local function test_an_alias_is_read_as_its_option()
     local taken, refusal: boolean, any = pcall(function()
       local _, _ = Flags.parse({}, 1, { ["--host"] = { value = "h", aliases = { alias } } })
     end)
-    assert(not taken and tostring(refusal):find("--host's alias " .. alias .. " is kept for help", 1, true) ~= nil, tostring(refusal))
+    assert(not taken and tostring(refusal):find("--host's alias " .. alias .. " is reserved for help", 1, true) ~= nil, tostring(refusal))
   end
   local one = assert(Flags.parse({ "-1" }, 1, { ["--one"] = { aliases = { "-1" } } }))
   assert(one.set["--one"] == true and #one.words == 0)
@@ -1398,15 +1398,15 @@ local function test_dispatch_raises_for_a_topic_that_clashes_or_sees_nothing()
   Test.raises(function()
     local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, pair = {} }))
   end,
-    "the topic pair is named as a command is")
+    "the topic pair has the same name as a command")
   Test.raises(function()
     local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, help = {} }))
   end,
-    "the topic help is named as a command is")
+    "the topic help has the same name as a command")
   Test.raises(function()
     local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = {}, docs = {} }))
   end,
-    "the topic docs is named as a command is")
+    "the topic docs has the same name as a command")
   Test.raises(function()
     local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", topics({ pairing = { see = { "nope" } } }))
   end,
@@ -1519,7 +1519,7 @@ local function test_a_width_below_one_and_a_topic_named_as_an_option_raise()
   Test.raises(function()
     local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { ["-h"] = {} } })
   end,
-    "the topic -h is named as an option is")
+    "the topic -h starts with a hyphen")
 end
 
 local function test_a_help_command_of_the_program_s_own_can_print_a_topic()
@@ -1609,7 +1609,7 @@ local function test_dispatch_raises_for_a_topic_whose_guide_is_no_guide()
     Test.raises(function()
       local _, _ = Flags.dispatch({ "pair" }, 1, commands, "prog", { topics = { pairing = { guide = name } } })
     end,
-      "the topic pairing's guide is no guide's name: " .. name)
+      "the topic pairing's guide is not a valid guide name: " .. name)
   end
   -- The index lists a guide's topic by its about, read from no store.
   local index = Flags.program_help("prog", commands, { topics = { pairing = { guide = "pairing", about = "Once." } } })

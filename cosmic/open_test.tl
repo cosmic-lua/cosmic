@@ -56,13 +56,13 @@ local function test_a_rule_that_cannot_be_used()
     assert(#Open.find({ rule }, "a", "b") == 0)
     return if good == nil then why.message else "" end
   end
-  same(wrong({ match = "a" }), "open: rule 1, a: it has one of file, site, command and comment")
-  same(wrong({ match = "a", file = "a", site = "b" }), "open: rule 1, a: it has one of file, site, command and comment")
+  same(wrong({ match = "a" }), "open: rule 1, a: must have one of file, site, command, or comment")
+  same(wrong({ match = "a", file = "a", site = "b" }), "open: rule 1, a: must have one of file, site, command, or comment")
   assert(wrong({ match = "(a", file = "a" }):find("rule 1, (a: ", 1, true) ~= nil)
-  same(wrong({ match = "a", file = "a$" }), "open: rule 1, a: a $ in what it gives stands before a digit or another $")
+  same(wrong({ match = "a", file = "a$" }), "open: rule 1, a: a $ must be followed by a digit or another $")
   same(wrong({ match = "(a)", file = "$2" }), "open: rule 1, (a): match has no group 2")
   for _, line in ipairs({ "grep '$1' .", 'echo "a $1"', [[echo "it's $1"]], [[echo "\"$1"]], [[echo \$1]] }) do
-    assert(wrong({ match = "(a)", command = line }):find("stands in quotes", 1, true) ~= nil, line)
+    assert(wrong({ match = "(a)", command = line }):find("it is quoted", 1, true) ~= nil, line)
   end
   for _, line in ipairs({ "grep 'a' $1 '.'", [[echo it\'s $1]], [[echo "a '" $1]], "echo '$$' $1" }) do
     assert(Open.check({ { match = "(a)", command = line } }) ~= nil, line)
@@ -77,6 +77,6 @@ local function test_a_size_that_cannot_be_used()
   same(wrong({ name = "Pair", match = [[\w+ \w+]] }), "")
   same(wrong({ name = "Line", match = "" }), "")
   assert(wrong({ name = "Pair", match = "(a" }):find("size 1, Pair: ", 1, true) ~= nil)
-  assert(wrong({ name = "", match = "a" }):find("its name has 1 to 24 bytes", 1, true) ~= nil)
+  assert(wrong({ name = "", match = "a" }):find("name must be 1 to 24 bytes", 1, true) ~= nil)
   same(wrong({ name = "Long", match = ("a"):rep(1001) }), "open: size 1, Long: it is too long")
 end

@@ -208,7 +208,7 @@ local function sections(text: string): (Section, {Section}) | (nil, Failure)
         if other ~= nil then
           return nil, refused(count, other .. " is a key of the other kind of section")
         end
-        local shown = if #name <= NAME_MOST then "no key is named " .. name else "a line starts with no key's name" end
+        local shown = if #name <= NAME_MOST then "no key is named " .. name else "unknown key name" end
         return nil, refused(count, shown)
       end
       if LISTS[known] == true then
@@ -245,7 +245,7 @@ local function peer_of(s: Section, secret: Key.Secret): (Peer) | (nil, Failure)
   -- One of low order, such as 32 zeros, agrees on nothing with any key: no handshake can be made.
   local key = Key.public("x25519", public)
   if key == nil or secret:agree(key) == nil then
-    return nil, refused(text.line, "PublicKey is no key that a handshake can be made with")
+    return nil, refused(text.line, "PublicKey is not valid for a handshake")
   end
   local psk: string? = nil
   local shared = s.values["PresharedKey"]
@@ -260,13 +260,13 @@ local function peer_of(s: Section, secret: Key.Secret): (Peer) | (nil, Failure)
   if given ~= nil then
     where = WireguardConfig.endpoint(given.text)
     if where == nil then
-      return nil, refused(given.line, "Endpoint takes host:port, an IPv6 address in brackets")
+      return nil, refused(given.line, "Endpoint takes host:port, with an IPv6 address in brackets")
     end
   end
   local allowed: mut {string} = {}
   for _, item in ipairs(s.lists["AllowedIPs"] or {}) do
     if Ip.prefix(item.text) == nil then
-      return nil, refused(item.line, "AllowedIPs takes addresses with a length, such as 10.0.0.0/24, apart by commas")
+      return nil, refused(item.line, "AllowedIPs takes addresses with a prefix length, such as 10.0.0.0/24, separated by commas")
     end
     allowed[#allowed + 1] = item.text
   end
@@ -300,11 +300,11 @@ function WireguardConfig.decode(text: string): (Config) | (nil, Failure)
   for _, item in ipairs(own.lists["Address"] or {}) do
     local bytes_of = if Ip.prefix(item.text) ~= nil then Ip.address((item.text:gsub("/.*$", ""))) else nil end
     if bytes_of == nil then
-      return nil, refused(item.line, "Address takes addresses, such as 10.0.0.2/24, apart by commas")
+      return nil, refused(item.line, "Address takes addresses, such as 10.0.0.2/24, separated by commas")
     end
     local host = Ip.text(bytes_of)
     if Packet.martian(Packet.address(host)!) then
-      return nil, refused(item.line, "Address takes no address that a network never carries, such as a loopback or multicast one")
+      return nil, refused(item.line, "Address cannot be an address that a network never carries, such as loopback or multicast")
     end
     local family = #Ip.unmapped(bytes_of)
     if held[family] == true then
@@ -356,7 +356,7 @@ function WireguardConfig.decode(text: string): (Config) | (nil, Failure)
     if peer == nil then return nil, why end
     local at = s.values["PublicKey"]!.line
     if keys[peer.public] == true then
-      return nil, refused(at, "two [Peer] sections have one PublicKey")
+      return nil, refused(at, "two [Peer] sections have the same PublicKey")
     end
     keys[peer.public] = true
     for _, item in ipairs(s.lists["AllowedIPs"] or {}) do

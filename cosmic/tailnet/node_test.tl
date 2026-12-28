@@ -1312,7 +1312,7 @@ local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
   Poll.run(function()
     assert(wiki:up(WAIT))
     local loaded, why = certs:load()
-    assert(not loaded and tostring(why):find("none of the node's names", 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find("not one of the node's names", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a name not yet listed was not asked again")
     wiki:close()
   end)
@@ -1808,7 +1808,7 @@ local function test_an_exit_node_carries_the_internet()
     local _, none = laptop:dial("site.test", 80, { timeout_ns = WAIT })
     assert(none!.message:find("no node of the tailnet", 1, true) ~= nil, tostring(none))
     local _, no_exit = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
-    assert(no_exit!.message:find("takes an exit node", 1, true) ~= nil, tostring(no_exit))
+    assert(no_exit!.message:find("requires an exit node", 1, true) ~= nil, tostring(no_exit))
     local _, unknown = laptop:use_exit_node("nobody")
     assert(unknown!.message:find("no peer is named nobody", 1, true) ~= nil, tostring(unknown))
 
@@ -1882,7 +1882,7 @@ local function test_an_exit_node_carries_the_internet()
     -- Chosen instead, it ends the connection that the first carried.
     assert(laptop:use_exit_node("home"))
     local _, moved = through:write("more")
-    assert(moved!.message:find("carries it no more", 1, true) ~= nil, tostring(moved))
+    assert(moved!.message:find("stopped carrying this connection", 1, true) ~= nil, tostring(moved))
     assert(laptop:use_exit_node("attic"))
     -- Peers dropped at this node's own expiry stay dropped until a map.
     laptop:drop_peers()
@@ -1903,25 +1903,25 @@ local function test_an_exit_node_carries_the_internet()
     local _, expired = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
     assert(expired!.message:find("has expired", 1, true) ~= nil, tostring(expired))
     local _, cut = open:write("more")
-    assert(cut!.message:find("carries it no more", 1, true) ~= nil, tostring(cut))
+    assert(cut!.message:find("stopped carrying this connection", 1, true) ~= nil, tostring(cut))
     home.expired = false
     changed(world)
     eventually(function(): boolean return #assert(laptop:status()).health == 0 end, "the key renewed")
     local _, onion = laptop:dial("site.onion", 80, { timeout_ns = WAIT })
-    assert(onion!.message:find("no name of the internet", 1, true) ~= nil, tostring(onion))
+    assert(onion!.message:find("not a public internet name", 1, true) ~= nil, tostring(onion))
 
     known_as(world, "home").exit_port = nil
     changed(world)
     eventually(function(): boolean return #assert(laptop:status()).health == 1 end, "the lost exit node in the health")
     local _, lost = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
-    assert(lost!.message:find("attic is no exit node", 1, true) ~= nil, tostring(lost))
+    assert(lost!.message:find("attic is not an exit node", 1, true) ~= nil, tostring(lost))
     known_as(world, "home").exit_port = 4000
     changed(world)
     eventually(function(): boolean return #assert(laptop:status()).health == 0 end, "the exit node back")
     assert(laptop:use_exit_node(nil))
     assert(assert(laptop.device):route(Packet.address(PUBLIC)!) == nil)
     local _, ended = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
-    assert(ended!.message:find("takes an exit node", 1, true) ~= nil, tostring(ended))
+    assert(ended!.message:find("requires an exit node", 1, true) ~= nil, tostring(ended))
     for _, task in ipairs(tasks) do
       task:cancel()
     end
@@ -2115,7 +2115,7 @@ local function test_a_tagged_node_hosts_a_service()
   local listener <close> = assert(host:listen_service("svc:wiki", 80))
   for _, bad in ipairs({ "wiki", "svc:", "svc:-wiki", "svc:wi.ki", "svc:" .. string.rep("a", 64) }) do
     local none, why = host:listen_service(bad, 80)
-    assert(none == nil and why.message:find("no Tailscale Service name", 1, true) ~= nil, bad)
+    assert(none == nil and why.message:find("not a Tailscale Service name", 1, true) ~= nil, bad)
   end
   Poll.run(function()
     assert(host:up(WAIT))
@@ -2758,7 +2758,7 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     assert(a:ping(b:addresses()[1]!))
     local nobody, why = a:ping("100.64.0.99", "disco", Clock.ms(100))
     assert(nobody == nil)
-    assert(why.message:find("no peer is", 1, true) ~= nil, why.message)
+    assert(why.message:find("unknown peer", 1, true) ~= nil, why.message)
     if restart == true then
       -- b restarts with its state: a, whose WireGuard session is b's
       -- old one, reaches it again as soon as b is up.
@@ -3456,7 +3456,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
     -- Longer than the stand-in CA's leaves last, so each is due.
     local renewed, renewed_why = certs:load(Clock.hours(24 * 365 * 200))
     assert(renewed, renewed_why)
-    assert(assert(certs.lacks):find("^miles%.example%.ts%.net: .*none of the node's names") ~= nil, certs.lacks)
+    assert(assert(certs.lacks):find("^miles%.example%.ts%.net: .*not one of the node's names") ~= nil, certs.lacks)
     assert(#certs:leaves() == 2 and certs:leaves()[1]!.names[1] == "miles.example.ts.net")
     assert(Fs.read(tmp .. "/certs/tv.example.ts.net/certificate.pem") ~= tv_was, "tv was renewed")
     assert(Fs.read(tmp .. "/certs/miles.example.ts.net/certificate.pem") == miles_was)

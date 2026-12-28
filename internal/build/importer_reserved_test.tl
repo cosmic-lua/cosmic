@@ -26,12 +26,12 @@ end
 
 local function test_a_project_may_not_hold_the_library_internals_directory(tmp: string)
   local why = refusal(tmp, "internal/cosmic/shadow.tl")
-  assert(why:find("the 'internal/cosmic' directory is reserved to cosmic's own tree", 1, true) ~= nil, why)
+  assert(why:find("the 'internal/cosmic' directory is reserved for cosmic's own tree", 1, true) ~= nil, why)
 end
 
 local function test_a_project_may_not_hold_the_library_directory(tmp: string)
   local why = refusal(tmp, "cosmic/shadow.tl")
-  assert(why:find("the 'cosmic' directory is reserved to cosmic's own tree", 1, true) ~= nil, why)
+  assert(why:find("the 'cosmic' directory is reserved for cosmic's own tree", 1, true) ~= nil, why)
 end
 
 local function test_a_project_keeps_its_own_root_internal_directory(tmp: string)

@@ -343,7 +343,7 @@ local function header_of(buffer: string): Header?, string
       length = nil
       if value:match("^%d+$") ~= nil then length = math.tointeger(tonumber(value)) end
       if length == nil then
-        return nil, "a Content-Length that is no length: " .. value
+        return nil, "an invalid Content-Length: " .. value
       end
     end
   end

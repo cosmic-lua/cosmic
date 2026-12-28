@@ -66,7 +66,7 @@ local function test_only_a_routed_target_is_dialled()
   assert(said(plan.dial, "100.64.0.9", 22) == "the caller dials 100.64.0.9 22", "the caller's route comes before the node's")
   assert(said(plan.dial, "db.tail1234.ts.net", 5432) == "the node dials 100.64.0.9 5432")
   for _, host in ipairs({ "svc", "example.com", "other.example", "100.64.0.9" }) do
-    assert(said(plan.dial, host, 443) == "not routed: " .. host .. " port 443 is no routed target of the policy", host)
+    assert(said(plan.dial, host, 443) == "not routed: " .. host .. " port 443 is not a routed target of the policy", host)
   end
 end
 
@@ -87,7 +87,7 @@ local function test_a_dial_goes_by_the_map_of_now()
     node = node, status = node:status()!, suffix = "tail1234.ts.net",
   }))
   node.gone = true
-  assert(said(plan.dial, "db.tail1234.ts.net", 5432) == "tailnet: db.tail1234.ts.net is no peer of the tailnet now")
+  assert(said(plan.dial, "db.tail1234.ts.net", 5432) == "tailnet: db.tail1234.ts.net is not a peer of the tailnet")
   node.gone, node.suffix = false, "github.com"
   assert(said(plan.dial, "100.64.0.9", 5432):find("that tailnet_suffix pins", 1, true) ~= nil)
 end
@@ -97,9 +97,9 @@ end
 local function test_a_target_of_no_peer_is_refused()
   local node: Node = { suffix = "tail1234.ts.net", gone = false }
   local none, why = RoutePlan.of({ "100.64.0.8:22" }, { node = node, status = node:status()! })
-  assert(none == nil and why:find('connect "100.64.0.8:22" is of the tailnet, but no peer', 1, true) ~= nil, why)
+  assert(none == nil and why:find('connect "100.64.0.8:22" belongs to the tailnet, but no peer', 1, true) ~= nil, why)
   local gone, gone_why = RoutePlan.of({ "db.tail1234.ts.net:22" }, { node = node, status = status("tail1234.ts.net", true) })
-  assert(gone == nil and gone_why:find('connect "db.tail1234.ts.net:22" is of the tailnet', 1, true) ~= nil, gone_why)
+  assert(gone == nil and gone_why:find('connect "db.tail1234.ts.net:22" belongs to the tailnet', 1, true) ~= nil, gone_why)
   local plan = assert(RoutePlan.of({ "100.64.0.8:22" }, {
     routes = { ["100.64.0.8:22"] = own }, node = node, status = node:status()!,
   }))

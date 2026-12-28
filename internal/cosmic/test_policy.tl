@@ -180,11 +180,11 @@ end
 --- Why `name` is no field of a [`Policy`]: the fields it has, and for `promises`, gone, what to write instead.
 function test_policy.no_field(name: string): string
   if name == "promises" then
-    return "has no field promises: a promise is a grant now, `grants = { { calls = \"nest\" } }`"
+    return "has no field promises: use a grant instead, `grants = { { calls = \"nest\" } }`"
   end
   if name == "connect" then
-    return "has no field connect: a host is a grant now, `{ connect = \"host:port\" }`, which a test is refused " ..
-      "(no test reaches a host but loopback)"
+    return "has no field connect: hosts are declared as grants (`{ connect = \"host:port\" }`), which tests cannot use " ..
+      "(tests can only reach loopback)"
   end
   if SETUP[name] == true then
     return "has no field " .. name .. ": what a worker's start sets up (its variables, its temporary " ..
@@ -210,8 +210,8 @@ end
 
 --- Why what a policy refuses today is refused: nothing holds a test to
 --- it, so a declaration of it would claim more than the test is held to.
-local NOT_YET <const> = "is not yet taken: a worker is held to, and a key made of, what a " ..
-  "policy's paths, profiles and variables say, and nothing holds a test to this"
+local NOT_YET <const> = "is not supported yet: a worker is held to, and keyed by, only a " ..
+  "policy's paths, profiles and variables, and nothing enforces this"
 
 --- The grants a policy writes for what [`Test.Needs`] says as a field: the
 --- store the worker is given, the private noexec scratch, the program's
@@ -303,8 +303,8 @@ function test_policy.declared(policy: test_policy.Policy,
   for i, grant in ipairs(policy.grants or {}) do
     local at = "grants[" .. tostring(i) .. "]"
     if grant.connect ~= nil then
-      return nil, at .. ".connect is refused: no test reaches a host but loopback, whose answer no " ..
-        "key holds; declare the addresses in loopback and start the service in the test"
+      return nil, at .. ".connect is refused: tests can only reach loopback, because external responses are not " ..
+        "part of the key; declare the addresses in loopback and start the service in the test"
     end
     local calls = grant.calls
     if calls ~= nil then
@@ -349,11 +349,11 @@ function test_policy.declared(policy: test_policy.Policy,
       if grant.from ~= nil then return nil, at .. ".from " .. NOT_YET end
       local absolute = path:sub(1, 1) == "/"
       if letters == "rx" and absolute then
-        return nil, at .. ".letters \"rx\" is for a path of the tree: a host file the tests " ..
-          "read, \"r\", they may start already"
+        return nil, at .. ".letters \"rx\" is for a path in the tree; tests can already run " ..
+          "a host file with \"r\""
       elseif letters ~= "r" and letters ~= "rx" then
         return nil, at .. ".letters \"" .. letters .. "\" " .. NOT_YET ..
-          "; a test reads, with \"r\", what it declares, and runs, with \"rx\", a path of the tree"
+          "; use \"r\" to read a declared path, or \"rx\" to run a path in the tree"
       end
       local list = if absolute then host else reads end
       list[#list + 1] = path

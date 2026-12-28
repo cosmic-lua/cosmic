@@ -224,9 +224,9 @@ end
 verb.spec = {
   name = "cache", bare = true,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
-  exits = "`cache` prints the caches, or what `clean` removed, and nothing after; it exits 0 when it did, 2 when it " ..
-    "refuses its command line, and 5 when something that was to go stayed, or its output could not be written.",
-  passthrough = "its list is data for a pipe; exit status says whether all that was to go went (cmd/cosmic/cache_test.tl)",
+  exits = "`cache` prints the caches or what `clean` removed, and nothing after. It exits 0 on success, 2 when it " ..
+    "refuses its command line, and 5 when something could not be removed or its output could not be written.",
+  passthrough = "its list is data for a pipe; exit status says whether everything was removed (cmd/cosmic/cache_test.tl)",
   guide = "none: lists and removes cosmic's own caches, described by `cosmic help cache`",
   tests = { "internal.build.cache_places_test", "cmd.cosmic.cache_test", "cmd.cosmic.cache_tool_test" },
 }

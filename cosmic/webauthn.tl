@@ -335,13 +335,13 @@ local function check_client_data(client_data: string, kind: string, expected: We
   local data, bad = Json.decode_object(client_data)
   if data == nil then return false, "webauthn: the client data: " .. tostring(bad) end
   if text(data, "type") ~= kind then
-    return false, ("webauthn: the client data is not of %s"):format(kind)
+    return false, ("webauthn: the client data type is not %s"):format(kind)
   end
   if text(data, "challenge") ~= Codec.base64url(expected.challenge) then
-    return false, "webauthn: the answer is not to this challenge"
+    return false, "webauthn: the answer does not match this challenge"
   end
   if text(data, "origin") ~= expected.origin then
-    return false, ("webauthn: the answer is from another origin than %s"):format(expected.origin)
+    return false, ("webauthn: the answer is not from origin %s"):format(expected.origin)
   end
   -- A page framed by another site responds with crossOrigin true. Such a
   -- page is refused for good: no option names the frames to take.
@@ -366,9 +366,9 @@ end
 --- `data`, authenticator data, read and checked against `expected`'s
 --- relying party and the flags it requires; or why not.
 local function auth_data(data: string, expected: Webauthn.Expected): AuthData?, string
-  if #data < 37 then return nil, "webauthn: the authenticator data is short" end
+  if #data < 37 then return nil, "webauthn: the authenticator data is too short" end
   if data:sub(1, 32) ~= Hash.sha256(expected.rp_id) then
-    return nil, "webauthn: the answer is for another relying party than " .. expected.rp_id
+    return nil, "webauthn: the answer is not for relying party " .. expected.rp_id
   end
   local flags = assert(data:byte(33))
   if (flags & UP) == 0 then return nil, "webauthn: the user was not present" end
@@ -382,14 +382,16 @@ local function auth_data(data: string, expected: Webauthn.Expected): AuthData?, 
   local out: AuthData = { flags = flags, sign_count = count }
   local at = 38
   if (flags & AT) ~= 0 then
-    if #data < at + 17 then return nil, "webauthn: the attested credential data is short" end
+    if #data < at + 17 then return nil, "webauthn: the attested credential data is too short" end
     out.aaguid = data:sub(at, at + 15)
     local id_len = (string.unpack(">I2", data, at + 16))
     if id_len == 0 or id_len > MAX_ID then
       return nil, "webauthn: the credential id is 1 to 1023 bytes"
     end
     local id_at = at + 18
-    if #data < id_at + id_len then return nil, "webauthn: the attested credential data is short" end
+    if #data < id_at + id_len then
+      return nil, "webauthn: the attested credential data is too short"
+    end
     out.credential_id = data:sub(id_at, id_at + id_len - 1)
     local key_at = id_at + id_len
     local first, why = Cbor.decode_first(data, key_at, { max_depth = 4 })
@@ -401,7 +403,7 @@ local function auth_data(data: string, expected: Webauthn.Expected): AuthData?, 
   if (flags & ED) ~= 0 then
     local ext, why = Cbor.decode_first(data, at, { max_depth = 16 })
     if ext == nil then return nil, "webauthn: the extensions: " .. tostring(why) end
-    if ext.item.kind ~= "map" then return nil, "webauthn: the extensions are no map" end
+    if ext.item.kind ~= "map" then return nil, "webauthn: the extensions are not a map" end
     at = ext.next
   end
   if at <= #data then return nil, "webauthn: bytes follow the authenticator data" end
@@ -431,30 +433,30 @@ end
 --- The key the COSE_Key `cose` is (RFC 9053 section 7, RFC 8230), as
 --- [`cosmic.jose`] checks with, or why not.
 local function cose_key(cose: Cbor.Item): Public?, string
-  if cose.kind ~= "map" then return nil, "webauthn: the public key is no COSE key" end
+  if cose.kind ~= "map" then return nil, "webauthn: the public key is not a COSE key" end
   local kty, alg = label_int(cose, 1), label_int(cose, 3)
   if alg == nil or ALGS[alg] == nil then
-    return nil, "webauthn: the public key's algorithm is not taken"
+    return nil, "webauthn: the public key's algorithm is not supported"
   end
   local jwk: {string: Json.Value}
   if kty == 2 and alg == -7 then
     local x, y = label_bytes(cose, -2), label_bytes(cose, -3)
     if label_int(cose, -1) ~= 1 or x == nil or y == nil then
-      return nil, "webauthn: an ES256 key is a point of P-256"
+      return nil, "webauthn: an ES256 key must be a P-256 point"
     end
     jwk = { kty = "EC", crv = "P-256", x = Codec.base64url(x), y = Codec.base64url(y) }
   elseif kty == 1 and alg == -8 then
     local x = label_bytes(cose, -2)
     if label_int(cose, -1) ~= 6 or x == nil then
-      return nil, "webauthn: an EdDSA key is on Ed25519"
+      return nil, "webauthn: an EdDSA key must use Ed25519"
     end
     jwk = { kty = "OKP", crv = "Ed25519", x = Codec.base64url(x) }
   elseif kty == 3 and (alg == -257 or alg == -37) then
     local n, e = label_bytes(cose, -1), label_bytes(cose, -2)
-    if n == nil or e == nil then return nil, "webauthn: an RSA key has n and e" end
+    if n == nil or e == nil then return nil, "webauthn: an RSA key must have n and e" end
     jwk = { kty = "RSA", n = Codec.base64url(n), e = Codec.base64url(e), alg = if alg == -37 then "PS256" else "RS256" end }
   else
-    return nil, "webauthn: the public key's type is not its algorithm's"
+    return nil, "webauthn: the public key's type does not match its algorithm"
   end
   local key, why = Jose.key(jwk)
   if key == nil then return nil, "webauthn: the public key: " .. tostring(why) end
@@ -533,13 +535,13 @@ local function attestation_form(cert: X509.Certificate, aaguid: string): string?
   if subject_value(cert, "2.5.4.11") ~= "Authenticator Attestation" then
     return "has no subject OU of \"Authenticator Attestation\""
   end
-  if cert.ca then return "is a CA's" end
+  if cert.ca then return "is a CA certificate" end
   for _, extension in ipairs(cert.extensions) do
     -- id-fido-gen-ce-aaguid: an OCTET STRING of the AAGUID.
     if extension.oid == "1.3.6.1.4.1.45724.1.1.4" then
       if extension.critical then return "marks its AAGUID critical" end
       if extension.value ~= "\x04\x10" .. aaguid then
-        return "names another AAGUID than the credential's"
+        return "has a different AAGUID than the credential"
       end
     end
   end
@@ -555,11 +557,11 @@ local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, h
                            anchors?: {string}): string?
   local items = x5c.items or {}
   if x5c.kind ~= "array" or #items == 0 or #items > X5C_MAX then
-    return "the attestation's x5c is not 1 to 8 certificates"
+    return "the attestation's x5c must hold 1 to 8 certificates"
   end
   local chain: mut {string} = {}
   for _, item in ipairs(items) do
-    if item.kind ~= "bytes" then return "the attestation's x5c holds what is not a certificate" end
+    if item.kind ~= "bytes" then return "the attestation's x5c contains a non-certificate entry" end
     chain[#chain + 1] = assert(item.bytes)
   end
   local sig_alg, sig = Cbor.get(statement, "alg"), Cbor.get(statement, "sig")
@@ -571,18 +573,18 @@ local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, h
   local cert, unreadable = X509.decode(leaf)
   if cert == nil then return "the attestation certificate: " .. unreadable.message end
   if cert.key ~= how.key then
-    return "the attestation certificate's key is not one its alg signs with"
+    return "the attestation certificate's key does not match its alg"
   end
   local digest = how.digest
   local wrong = attestation_form(cert, aaguid)
   if wrong ~= nil then return "the attestation certificate " .. wrong end
   if not X509.check_signature(leaf, digest, data .. hash, assert(sig.bytes)) then
-    return "the packed attestation's signature does not check"
+    return "the packed attestation's signature is invalid"
   end
   if anchors ~= nil then
     local trusted, why = X509.verify(chain, { anchors = anchors, at_ns = Clock.now_ns() })
     if not trusted then
-      return "the attestation certificate chains to no root named: " .. why.message
+      return "the attestation certificate does not chain to any given root: " .. why.message
     end
   end
   return nil
@@ -615,7 +617,7 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
   end
   local anchors_named = expected.attestation_anchors
   if anchors_named ~= nil and (#anchors_named == 0 or #anchors_named > 4096) then
-    error("webauthn: attestation_anchors names 1 to 4096 roots", 2)
+    error("webauthn: attestation_anchors must list 1 to 4096 roots", 2)
   end
   local a, why = answer_of(answer)
   if a == nil then return nil, Failure.new(why) end
@@ -642,7 +644,9 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
   if cose == nil or id == nil or aaguid == nil or public_key == nil then
     return nil, Failure.new("webauthn: the authenticator data holds no credential")
   end
-  if id ~= a.id then return nil, Failure.new("webauthn: the credential id is not the answer's") end
+  if id ~= a.id then
+    return nil, Failure.new("webauthn: the credential id does not match the answer")
+  end
   local public, unusable = cose_key(cose)
   if public == nil then return nil, Failure.new(unusable) end
   local key, alg = public.key, public.alg
@@ -650,10 +654,10 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
   local anchors = expected.attestation_anchors
   if fmt.bytes == "none" then
     if #(statement.entries or {}) ~= 0 then
-      return nil, Failure.new("webauthn: a none attestation has a statement")
+      return nil, Failure.new("webauthn: a none attestation must not have a statement")
     end
     if anchors ~= nil then
-      return nil, Failure.new("webauthn: the authenticator sent no attestation, and roots are named")
+      return nil, Failure.new("webauthn: the authenticator sent no attestation, but attestation roots were given")
     end
   elseif fmt.bytes == "packed" and x5c ~= nil then
     -- Basic or AttCA attestation (section 8.2): signed by the
@@ -663,17 +667,17 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
   elseif fmt.bytes == "packed" then
     -- Self-attestation (section 8.2): signed by the credential's own key.
     if anchors ~= nil then
-      return nil, Failure.new("webauthn: a self-attestation chains to no root named")
+      return nil, Failure.new("webauthn: a self-attestation does not chain to any given root")
     end
     local sig_alg, sig = Cbor.get(statement, "alg"), Cbor.get(statement, "sig")
     if sig_alg == nil or sig_alg.integer ~= alg or sig == nil or sig.kind ~= "bytes" then
       return nil, Failure.new("webauthn: the packed attestation is not signed with the credential's algorithm")
     end
     if not checks(key, alg, data_bytes .. Hash.sha256(a.client_data), assert(sig.bytes)) then
-      return nil, Failure.new("webauthn: the packed attestation's signature does not check")
+      return nil, Failure.new("webauthn: the packed attestation's signature is invalid")
     end
   else
-    return nil, Failure.new(("webauthn: an attestation of format %q is not taken"):format(tostring(fmt.bytes)))
+    return nil, Failure.new(("webauthn: attestation format %q is not supported"):format(tostring(fmt.bytes)))
   end
   return {
     id = id,
@@ -738,20 +742,20 @@ function Webauthn.verify_authentication(answer: {string: Json.Value}, credential
   if signature == nil then return nil, Failure.new(wrong) end
   local cose, unreadable = Cbor.decode(credential.public_key, { max_depth = 4 })
   if cose == nil then
-    return nil, Failure.new("webauthn: the kept public key: " .. tostring(unreadable))
+    return nil, Failure.new("webauthn: the stored public key: " .. tostring(unreadable))
   end
   local public, unusable = cose_key(cose)
   if public == nil then return nil, Failure.new(unusable) end
   local key, alg = public.key, public.alg
   if alg ~= credential.alg then
-    return nil, Failure.new("webauthn: the kept public key is not of the kept algorithm")
+    return nil, Failure.new("webauthn: the stored public key does not match the stored algorithm")
   end
   if not checks(key, alg, data_bytes .. Hash.sha256(a.client_data), signature) then
-    return nil, Failure.new("webauthn: the signature does not check")
+    return nil, Failure.new("webauthn: the signature is invalid")
   end
   local count = data.sign_count
   if (count ~= 0 or credential.sign_count ~= 0) and count <= credential.sign_count then
-    return nil, Failure.new("webauthn: the signature counter did not move up: the authenticator may be cloned")
+    return nil, Failure.new("webauthn: the signature counter did not increase: the authenticator may be cloned")
   end
   return { sign_count = count, backed_up = (data.flags & BS) ~= 0, user_verified = (data.flags & UV) ~= 0 }
 end

@@ -511,7 +511,7 @@ local function run_failed_rebuild_case(tmp: string, case: FailedRebuild)
   if last ~= nil then took_compiles(case.name, seed, since, err) end
   local booted = if assert(Fs.status(ran)).exists then Fixture.read(ran) else "" end
   if case.boots then
-    Fixture.contains(outcome.err, "its compiler or checker has moved; booting it instead of rebuilding")
+    Fixture.contains(outcome.err, "its compiler or checker has changed; booting it instead of rebuilding")
     assert(booted:find("internal/build/zig.tl build boot", 1, true) ~= nil,
       case.name .. ": no boot was started; bin/zig ran: " .. booted .. "; it said:\n" .. err)
     assert(booted:find("mends=" .. (case.mends or "") .. ".", 1, true) ~= nil,
@@ -685,7 +685,7 @@ local function test_self_rebuild_past_a_refused_test(tmp: string)
   took_compiles("refused test", seed, since, err)
   Fixture.contains(outcome.out, "step8-docs-marker")
   Fixture.contains(outcome.err, "internal/build/zz_refused_test.tl")
-  Fixture.contains(outcome.err, "only files the tool carries none of")
+  Fixture.contains(outcome.err, "only files the tool does not carry")
   assert(Fixture.hash(program) ~= before_hash,
     "refused test: the rebuild did not write the tool")
 

@@ -139,7 +139,7 @@ local function test_a_client_that_sends_anything_else_is_cut_off()
     assert(ws:send("text"))
     assert(assert(ws:receive(WAIT_NS)).code == 1008)
   end)
-  assert(table.concat(said, "\n"):find("was cut off: it sent what is no WireGuard message", 1, true) ~= nil)
+  assert(table.concat(said, "\n"):find("was cut off: it sent something that is not a WireGuard message", 1, true) ~= nil)
 end
 
 local function test_a_short_token_or_a_bad_endpoint_raises()
@@ -149,5 +149,5 @@ local function test_a_short_token_or_a_bad_endpoint_raises()
   end, "fewer than 32")
   Test.raises(function()
     local _ = Relay.new({ endpoints = { "nas" }, token = TOKEN, clients = 1, log = log })
-  end, "nas is no host:port")
+  end, "nas is not host:port")
 end

@@ -186,8 +186,8 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   end
   if not found.project and not start then
     if looks_unbuilt(root) then
-      log:complain(verb .. ": note: answering without this directory's modules, which no build has made yet; `cosmic build`, " ..
-          "`cosmic test` or `cosmic fix` builds them")
+      log:complain(verb .. ": note: continuing without this directory's modules, which are not built yet; run `cosmic build`, " ..
+          "`cosmic test` or `cosmic fix` to build them")
     end
     return true, ""
   end
@@ -200,7 +200,7 @@ local function project(root: string, verb: string, start: boolean, carried?: str
     local other = opening.other_schema
     if other ~= nil then
       work.tell_other_schema(verb, working, other, root)
-      last_held = "the working database is of another schema"
+      last_held = "the working database uses another schema"
     else
       work.tell_busy(verb, working)
       last_held = "another run holds the working database"

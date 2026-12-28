@@ -246,7 +246,7 @@ function derivation.table_widths(db: Sqlite.Handle): {string:integer}?, string
       "SELECT count(*) FROM pragma_table_info(?1)", { text(name) })
     if rows == nil then return nil, tostring(trouble) end
     local counted = rows[1]
-    if counted == nil then return nil, "pragma_table_info(" .. name .. ") answered no row" end
+    if counted == nil then return nil, "pragma_table_info(" .. name .. ") returned no row" end
     widths[name] = counted:integer(1) - 1
   end
   return widths, ""

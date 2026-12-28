@@ -471,7 +471,7 @@ function Assets.only(source: Assets.Source, names: {string}): Assets.Source
   end
   return {
     get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
-      if listed[path] == nil then return miss(path, "not one of the names this source answers") end
+      if listed[path] == nil then return miss(path, "not one of the names this source serves") end
       return source:get(path)
     end,
     paths = function(_self: Assets.Source): {string}

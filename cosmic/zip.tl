@@ -899,10 +899,10 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
   if cd_offset + cd_size ~= cd_limit then
     return refuse("central directory (offset " .. tostring(cd_offset) .. ", " ..
         String.counted(cd_size, "byte") .. ") does not end at its end record, at " .. tostring(cd_limit) ..
-        ": where bytes were put ahead of the archive, `zip -A` may correct its offsets")
+        ": if bytes were added before the archive, `zip -A` may fix its offsets")
   end
   if total < 0 or total > cd_size // 46 then
-    return refuse(String.counted(total, "entry", "entries") .. " cannot fit a " .. tostring(cd_size) ..
+    return refuse(String.counted(total, "entry", "entries") .. " cannot fit in a " .. tostring(cd_size) ..
         "-byte central directory")
   end
 

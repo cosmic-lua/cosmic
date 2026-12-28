@@ -434,7 +434,7 @@ function mutate.chosen(projection: string, file: string, own: boolean): {{string
   if named == nil or #named == 0 then
     local _, _ = db:close()
     if named == nil then return nil, projection .. ": " .. tostring(named_why) end
-    return nil, file .. " is no module of the tree"
+    return nil, file .. " is not a module of the tree"
   end
   local about = words_of(file)
   local all: mut {Candidate} = {}
@@ -506,7 +506,7 @@ end
 
 --- What a run says of a `file` that holds an edit made while it went ([`ours`]).
 local function changed(file: string): string
-  return file .. " changed while it was mutated; left as it is: see that it is as you mean it (git diff " .. file .. ")"
+  return file .. " changed while mutated; left as is. Check it (git diff " .. file .. ")"
 end
 
 --- Writes `original` back to `path` (`file`, as the tree names it) where it holds one of `mutants`, the texts a run
@@ -540,7 +540,7 @@ local function recover(root: string, record: string): boolean, string
     local put, why = put_back(root .. "/" .. path, path, original, mutants)
     if not put then return false, why .. ", then delete " .. record end
     if before ~= original then
-      log:complain("test: --mutate: put back " .. path .. ", which a run that was ended left mutated")
+      log:complain("test: --mutate: put back " .. path .. ", left mutated by an ended run")
     end
   end
   local removed, why = Fs.remove(record)
@@ -1018,7 +1018,7 @@ function mutate.run(options: mutate.Options): integer
         if site.line == line then chosen[#chosen + 1] = site end
       end
       if #chosen == before then
-        log:complain("test: --mutate: " .. options.file .. ":" .. tostring(line) .. " is no refusal; " ..
+        log:complain("test: --mutate: " .. options.file .. ":" .. tostring(line) .. " is not a refusal; " ..
             plural.count(#all, "refusal") .. " there, `cosmic test --mutate " .. options.file .. "` lists them")
         return 2
       end

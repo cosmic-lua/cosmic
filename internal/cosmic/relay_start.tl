@@ -171,7 +171,7 @@ function relay.loopback_listeners(): relay.Loopback?, string
     local _, _ = v4:close()
     last = v6_why
   end
-  return nil, "no port of 127.0.0.1 the kernel chose was free on ::1 too, in " ..
+  return nil, "no port chosen by the kernel on 127.0.0.1 was also free on ::1 after " ..
     String.counted(LOOPBACK_TRIES, "try", "tries") .. ": " .. last
 end
 

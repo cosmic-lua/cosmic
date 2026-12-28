@@ -98,7 +98,7 @@ Attachment.SESSION_MAX = 24 * 1024 * 1024
 Attachment.LIMITS = {
   -- The API takes 5 MiB of base64, which is 3/4 of that in bytes.
   image = { max_bytes = (5 * 1024 * 1024 * 3) // 4, max_count = 20, max_total = 20 * 1024 * 1024, noun = "image",
-    size = "3.75 MiB, which is 5 MiB in base64, the API's most",
+    size = "3.75 MiB, which is 5 MiB in base64, the API limit",
     convert = "it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)" },
   audio = { max_bytes = 10 * 1024 * 1024, max_count = 5, max_total = 20 * 1024 * 1024, noun = "clip",
     size = "10 MiB", convert = "it is none of WAV, MP3, M4A, Ogg (Opus or Vorbis) or FLAC (convert it, for example with `ffmpeg -i in.wma out.mp3`)" },
@@ -199,7 +199,7 @@ function Attachment.new(data: Codec.Bytes, kind?: Attachment.Kind): (Attachment.
     local why: Failure? = nil
     item, why = shrunk(item)
     if why ~= nil and #item.data > limits.max_bytes then
-      return nil, Failure.new("the image is more than " .. limits.size .. ", and it can not be made smaller: " .. tostring(why))
+      return nil, Failure.new("the image is more than " .. limits.size .. ", and it cannot be made smaller: " .. tostring(why))
     end
   end
   if #item.data > limits.max_bytes then

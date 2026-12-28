@@ -358,7 +358,7 @@ local class Command
     local times: {string: integer} = { [""] = 1, b = 512, c = 1, w = 2, k = 1024, K = 1024, KB = 1000, kB = 1000, m = 1048576, M = 1048576, MB = 1000000, g = 1073741824, G = 1073741824, GB = 1000000000 }
     local by = times[unit or ""]
     if n == nil or by == nil or n > (1 << 40) or n < -(1 << 40) then
-      self:misused("`" .. text .. "` is no number")
+      self:misused("`" .. text .. "` is not a number")
     end
     return n * by
   end

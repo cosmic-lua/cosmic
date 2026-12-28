@@ -500,10 +500,10 @@ he
 2 3
 1
 $ echo "${1,,}" 2>/dev/null | head -c 0; echo ok; echo ${#1} ${#@}
-sh: syntax: line 1: ${1, is no form of ${name}
+sh: syntax: line 1: ${1, is not valid in ${name}
 [2]
 $ x=(a b) 2>/dev/null; echo hm
-sh: syntax: line 1: this shell has no arrays; `set -- a b` and `$1` hold a list
+sh: syntax: line 1: this shell does not support arrays; use `set -- a b` and `$1` for a list
 [2]
 $ echo $RANDOM | grep -c '^[0-9]*$'; echo $SECONDS; echo ${PWD##*/} | wc -l
 1
@@ -586,7 +586,7 @@ TERM
 TERM
 T
 after
-trap: a shell of cosmic's cannot catch or ignore SIGUSR1; it catches HUP, INT and TERM
+trap: this shell cannot catch or ignore SIGUSR1; it catches HUP, INT and TERM
 1
 $ sh -n -c 'echo no'; sh -s a b <<< 'echo $1 $2'; sh -ce 'false; echo no'; echo $?; sh -c 'kill $$'; echo $?
 a b
@@ -597,7 +597,7 @@ $ sleep 5 & kill $!; wait $!; echo $?; sleep 5 & kill %2; wait %2; echo $?; (exi
 143
 3
 $ ""; echo $?; exit 08
-sh: `` names no command
+sh: empty command name
 127
 [8]
 $ echo {} } a{b; echo 1 >&2 2>&1; cat <<-E
@@ -657,7 +657,7 @@ done 0
 $ [[ -v HOME ]] && echo y; [[ -v nope ]] || echo n; trap 'echo bye' EXIT; exec nosuch
 y
 n
-sh: nosuch: command not found; `help` lists the shell's own
+sh: nosuch: command not found; run `help` to list commands
 bye
 [127]
 ]==], Transcript.FILES)
@@ -672,7 +672,7 @@ c
 143
 alive
 bg
-trap: a shell of cosmic's cannot catch or ignore SIGUSR1; it catches HUP, INT and TERM
+trap: this shell cannot catch or ignore SIGUSR1; it catches HUP, INT and TERM
 1
 $ f() { local OPTIND; while getopts xy o; do echo f$o; done; }; while getopts abc o -abc; do echo $o; f -xy; done
 a

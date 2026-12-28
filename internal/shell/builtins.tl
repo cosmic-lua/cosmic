@@ -73,7 +73,7 @@ end
 --- The whole number that `text` is, or the command ends.
 local function whole(command: Command, text: string): integer
   local n = Number.decimal(text)
-  if n == nil then command:stop("`" .. text .. "` is no number", 2) end
+  if n == nil then command:stop("`" .. text .. "` is not a number", 2) end
   return n
 end
 
@@ -105,7 +105,9 @@ end
 local function pair_of(command: Command, word: string): string, string?
   local name, value = word:match("^([%a_][%w_]*)=(.*)$")
   if name ~= nil then return name, value end
-  if word:find("^[%a_][%w_]*$") == nil then command:stop("`" .. word .. "` is no name", 2) end
+  if word:find("^[%a_][%w_]*$") == nil then
+    command:stop("`" .. word .. "` is not a valid name", 2)
+  end
   return word, nil
 end
 
@@ -207,7 +209,7 @@ local function job_of(shell: Shell, command: Command, word: string): Shells.Job?
   local id = math.tointeger(tonumber((word:gsub("^%%", "")))) or shell.session.last_job
   if id > Jobs.above then id = id - Jobs.above end
   if word:find("^%%?%d+$") == nil and word ~= "%%" and word ~= "%+" then
-    command:stop("`" .. word .. "` is no job", 2)
+    command:stop("`" .. word .. "` is not a job", 2)
   end
   return shell.session.jobs[id]
 end
@@ -468,7 +470,7 @@ local function trap(shell: Shell, command: Command): integer
     if name == nil then
       command:stop("no signal " .. word)
     elseif UNCAUGHT[name] == true and action ~= "-" then
-      command:fail("a shell of cosmic's cannot catch or ignore SIG" .. name .. "; it catches HUP, INT and TERM")
+      command:fail("this shell cannot catch or ignore SIG" .. name .. "; it catches HUP, INT and TERM")
       continue
     end
     if action == "-" then shell.traps[name] = nil else shell.traps[name] = action end
@@ -516,7 +518,7 @@ local function kill(shell: Shell, command: Command): integer
     local place = if id == nil then nil elseif id > Jobs.above then id - Jobs.above elseif word:sub(1, 1) == "%" or Machine.in_wasm() then id else nil end
     local job = if place ~= nil then shell.session.jobs[place] else nil end
     if id == nil then
-      command:fail("`" .. word .. "` is no job and no process")
+      command:fail("`" .. word .. "` is not a job or process")
     elseif job ~= nil then
       if job.status ~= nil then
         command:fail(word .. ": No such process")
@@ -793,7 +795,7 @@ local BUILTINS: {string: Shells.Builtin} = {
     end
     local mask = math.tointeger(tonumber(word, 8))
     if mask == nil or mask < 0 or mask > 511 then
-      command:stop("`" .. word .. "` is no mask; write one in octal, as 022")
+      command:stop("`" .. word .. "` is not a valid mask; write one in octal, such as 022")
     end
     -- The core there keeps one, but no program that this one starts is given it.
     if Machine.in_wasm() then

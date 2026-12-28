@@ -70,13 +70,13 @@ local function report(text: string, request: CacheTrim.Request): Report?, string
   local value, why = REPORT:decode_into(text)
   if value == nil then return nil, tostring(why) end
   if value.version ~= 1 then return nil, "unsupported cache report version" end
-  if #value.files ~= #paths then return nil, "cache report names another file set" end
+  if #value.files ~= #paths then return nil, "cache report lists a different set of files" end
   if #value.warnings > 0 then
     return nil, "cache report says maintenance was incomplete: " .. table.concat(value.warnings, "; ")
   end
   local present = false
   for i, file in ipairs(value.files) do
-    if file.path ~= paths[i] then return nil, "cache report names another file set" end
+    if file.path ~= paths[i] then return nil, "cache report lists a different set of files" end
     if file.state == "failed" then return nil, file.path .. ": " .. file.reason end
     present = present or file.state ~= "missing"
     for _, n in ipairs({ file.kept or 0, file.removed or 0, file.before_bytes or 0, file.after_bytes or 0 }) do

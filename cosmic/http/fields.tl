@@ -130,7 +130,7 @@ end
 ---     assert(not Fields.sendable("X-Id", "a\r\nX-Evil: 1"))
 function Fields.sendable(name: string, value: string | {string}): (true) | (nil, Failure)
   if not Fields.token(name) then
-    return nil, Failure.new(("header %q: its name is no token"):format(name))
+    return nil, Failure.new(("header %q: its name is not a token"):format(name))
   end
   if value is string then
     if not Fields.controls(value) then return true end

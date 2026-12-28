@@ -245,7 +245,7 @@ local function test_the_harness_holds_what_it_runs_requires()
   end
   local missing: mut {string} = {}
   for _, name in ipairs(found.runs) do
-    assert(tree[name] == true, name .. " is no module of the tree")
+    assert(tree[name] == true, name .. " is not a module of the tree")
     for _, wanted in ipairs(by_value[name] or {}) do
       if tree[wanted] == true and named[wanted] ~= true and (unfollowed[name] or {})[wanted] ~= true then
         missing[#missing + 1] = name .. " requires " .. wanted

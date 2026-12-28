@@ -408,20 +408,20 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
   end
   local there = command:stat(to)
   if there ~= nil and same(at, there) and how.instead == "" and at.kind ~= "link" then
-    command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+    command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
     return false
   end
   local entry = command:stat(to, true)
   local source = command:stat(from)
   if entry ~= nil and source ~= nil and same(source, entry) and (how.instead ~= "" or at.kind == "link") then
     -- To put a link there would be to lose the only file.
-    command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+    command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
     return false
   end
   local ok, why: true?, Failure? = nil, nil
   if at.kind == "dir" then
     if not how.tree then
-      command:fail("`" .. from .. "` is a directory; -r copies one")
+      command:fail("`" .. from .. "` is a directory; use -r to copy directories")
       return false
     end
     for _, one in ipairs(within) do
@@ -436,7 +436,7 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
       while true do
         local one, _ = Fs.stat(above)
         if one ~= nil and same(one, at) then
-          command:fail("a directory cannot be copied into itself, `" .. to .. "`")
+          command:fail("cannot copy a directory into itself: `" .. to .. "`")
           return false
         end
         if above == "/" or above == "" or above == "." then break end
@@ -450,7 +450,7 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
       made = true
       if how.says then command.out:write("'" .. from .. "' -> '" .. to .. "'\n") end
     elseif there.kind ~= "dir" then
-      command:fail("`" .. to .. "` is no directory")
+      command:fail("`" .. to .. "` is not a directory")
       return false
     end
     local names = command:names(from)
@@ -535,7 +535,7 @@ local function targets(command: Command, options: Options): {string}, string, bo
   local to = table.remove(words)
   if to == nil or #words == 0 then command:misused("name a source and a target") end
   local into = not options:has("T") and command:is_dir(to)
-  if #words > 1 and not into then command:stop("`" .. to .. "` is no directory") end
+  if #words > 1 and not into then command:stop("`" .. to .. "` is not a directory") end
   return words, to, into
 end
 
@@ -583,7 +583,7 @@ local function mv(command: Command): integer
     if at == nil then
       command:fail(from .. ": No such file or directory")
     elseif there ~= nil and same(at, there) then
-      command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+      command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
     elseif there ~= nil and options:has("n") then
       -- It stays.
     elseif there ~= nil and options:has("u") and not_older(there, at) then
@@ -603,7 +603,7 @@ local function mv(command: Command): integer
           done = command:did(from, gone, why)
         end
       elseif not done then
-        command:fail(from .. " to " .. to .. ": " .. (if errno == sys.EINVAL then "a directory cannot go into itself" else sys.errno_message(errno) end))
+        command:fail(from .. " to " .. to .. ": " .. (if errno == sys.EINVAL then "cannot move a directory into itself" else sys.errno_message(errno) end))
       end
       if done and options:has("v") then
         command.out:write("'" .. from .. "' -> '" .. to .. "'\n")
@@ -658,15 +658,15 @@ local function rm(command: Command): integer
     local last = name:match("([^/]*)/*$")
     local path = command:path(name)
     if last == "." or last == ".." then
-      command:fail("`.` and `..` are not removed: " .. name)
+      command:fail("cannot remove `.` or `..`: " .. name)
     elseif path:find("^/+$") ~= nil then
-      command:fail("`/` is not removed")
+      command:fail("cannot remove `/`")
     else
       local at = command:stat(name, true)
       if at == nil then
         if not forced then command:fail(name .. ": No such file or directory") end
       elseif at.kind == "dir" and not tree and not options:has("d") then
-        command:fail("`" .. name .. "` is a directory; -r removes one")
+        command:fail("`" .. name .. "` is a directory; use -r to remove directories")
       else
         remove(bare(name), at)
       end
@@ -681,7 +681,7 @@ local function mkdir(command: Command): integer
   if #options.words == 0 then command:misused("name a directory") end
   local text = options.values["m"]
   local mode = if text ~= nil then mode_of(text, 0x1ff, true) else nil end
-  if text ~= nil and mode == nil then command:stop("`" .. text .. "` is no mode") end
+  if text ~= nil and mode == nil then command:stop("`" .. text .. "` is not a valid mode") end
   for _, name in ipairs(options.words) do
     local path = command:path(name)
     local ok, why: true?, Failure? = nil, nil
@@ -730,7 +730,7 @@ local function touch(command: Command): integer
     -- [[CC]YY]MMDDhhmm[.ss]
     local head, rest, second = stamp:match("^(%d*)(%d%d%d%d%d%d%d%d)%.?(%d*)$")
     if head == nil or rest == nil or (#head ~= 0 and #head ~= 2 and #head ~= 4) then
-      command:misused("`" .. stamp .. "` is no time for -t; write [[CC]YY]MMDDhhmm[.ss]")
+      command:misused("`" .. stamp .. "` is not a valid time for -t; write [[CC]YY]MMDDhhmm[.ss]")
     end
     local year = head
     if #head == 2 then year = (if head >= "69" then "19" else "20" end) .. head end
@@ -757,7 +757,7 @@ local function touch(command: Command): integer
     -- With -h it is the link that is touched, and it is never made.
     local link = if options:has("h") then command:stat(name, true) else nil end
     if link ~= nil and link.kind == "link" then
-      command:fail(name .. ": this system's cosmic sets no times of a link")
+      command:fail(name .. ": cannot set timestamps on a link on this system")
       continue
     end
     if command:stat(name) == nil then
@@ -781,7 +781,7 @@ end
 local function ln(command: Command): integer
   local options = command:options("sfnviTrt:", { symbolic = "s", force = "f", ["no-dereference"] = "n", verbose = "v", ["target-directory"] = "t", ["no-target-directory"] = "T", relative = "r" })
   if Machine.in_wasm() and not options:has("s") then
-    command:stop("this system has no hard links; `ln -s` makes a symbolic one")
+    command:stop("this system does not support hard links; use `ln -s` for a symbolic link")
   end
   local words = options.words
   local froms, target, into: {string}, string, boolean
@@ -798,7 +798,7 @@ local function ln(command: Command): integer
     local there, source = command:stat(to, true), command:stat(from)
     if there ~= nil then
       if source ~= nil and same(there, source) then
-        command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+        command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
         continue
       end
       if options:has("f") or (options:has("i") and command:agreed("replace `" .. to .. "`?")) then
@@ -863,7 +863,9 @@ local function chmod(command: Command): integer
   local function change(name: string, at: sys.Stat)
     if at.kind == "link" then return end
     local mode = mode_of(text, at.mode, at.kind == "dir")
-    if mode == nil then command:stop("`" .. text .. "` is no mode; write 755, u+x or go-w") end
+    if mode == nil then
+      command:stop("`" .. text .. "` is not a valid mode; write 755, u+x or go-w")
+    end
     local ok, why = Fs.chmod(command:path(name), mode)
     if command:did(name, ok, why) and says and mode ~= (at.mode & 0xfff) then
       command.out:write(string.format("mode of '%s' changed to %04o\n", name, mode))
@@ -1085,7 +1087,7 @@ local function install(command: Command): integer
   local options = command:options("dDm:o:g:t:Tvpcs", { directory = "d", mode = "m", owner = "o", group = "g", ["target-directory"] = "t" })
   local text = options.values["m"] or "755"
   local mode = mode_of(text, 0, options:has("d"))
-  if mode == nil then command:stop("`" .. text .. "` is no mode") end
+  if mode == nil then command:stop("`" .. text .. "` is not a valid mode") end
   local function finish(name: string)
     local ok, why = Fs.chmod(command:path(name), mode)
     command:did(name, ok, why)
@@ -1120,7 +1122,7 @@ local function install(command: Command): integer
     -- What cannot be copied takes nothing's place.
     if at ~= nil and at.kind == "file" and there ~= nil and there.kind ~= "dir" then
       if same(at, there) then
-        command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+        command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
         continue
       end
       local readable, _, errno = sys.access(command:path(from), sys.R_OK)
@@ -1225,7 +1227,7 @@ local Files: Commands.Applets = {
   cp = { usage = "[-apRrfinuvlsLPT] FILE... TARGET", about = "copy files; -r copies directories", run = cp },
   mv = { usage = "[-finuvT] FILE... TARGET", about = "move or rename files", run = mv },
   rm = { usage = "[-rfivd] FILE...", about = "remove files; -r removes directories", run = rm },
-  mkdir = { usage = "[-pv] [-m MODE] DIR...", about = "make directories; -p makes those above too", run = mkdir },
+  mkdir = { usage = "[-pv] [-m MODE] DIR...", about = "make directories; -p makes parent directories too", run = mkdir },
   rmdir = { usage = "[-p] DIR...", about = "remove empty directories", run = rmdir },
   touch = { usage = "[-cam] [-d TIME] [-r FILE] FILE...", about = "make files, or set their times", run = touch },
   ln = { usage = "[-sfnvrT] TARGET... NAME", about = "make links; -s makes symbolic ones", run = ln },
@@ -1233,8 +1235,8 @@ local Files: Commands.Applets = {
   chown = { usage = "[-Rh] USER[:GROUP] FILE...", about = "change owners", run = owner(false) },
   chgrp = { usage = "[-Rh] GROUP FILE...", about = "change groups", run = owner(true) },
   stat = { usage = "[-Lt] [-c FORMAT] FILE...", about = "describe files", run = stat },
-  mktemp = { usage = "[-dqu] [-p DIR] [TEMPLATE]", about = "make a file or directory of a new name", run = mktemp },
-  basename = { usage = "PATH [SUFFIX]", about = "the last part of a path", run = function(command: Command): integer
+  mktemp = { usage = "[-dqu] [-p DIR] [TEMPLATE]", about = "make a file or directory with a unique name", run = mktemp },
+  basename = { usage = "PATH [SUFFIX]", about = "print the last part of a path", run = function(command: Command): integer
     local options = command:options("as:")
     local suffix = options.values["s"]
     local words = options.words
@@ -1252,7 +1254,7 @@ local Files: Commands.Applets = {
     end
     return 0
   end },
-  dirname = { usage = "PATH...", about = "a path without its last part", run = function(command: Command): integer
+  dirname = { usage = "PATH...", about = "print a path without its last part", run = function(command: Command): integer
     local words = command:options("").words
     if #words == 0 then command:misused("name a path") end
     for _, name in ipairs(words) do
@@ -1260,11 +1262,11 @@ local Files: Commands.Applets = {
     end
     return 0
   end },
-  realpath = { usage = "[-em] PATH...", about = "a path with no link in it", run = realpath },
-  readlink = { usage = "[-fn] LINK...", about = "what a link leads to", run = readlink },
+  realpath = { usage = "[-em] PATH...", about = "print a path with all links resolved", run = realpath },
+  readlink = { usage = "[-fn] LINK...", about = "print what a link points to", run = readlink },
   truncate = { usage = "[-c] -s SIZE FILE...", about = "set the size of files", run = truncate },
   install = { usage = "[-dDpv] [-m MODE] [-t DIR] FILE... TARGET", about = "copy files and set their mode", run = install },
-  du = { usage = "[-sahkmbc] [-d DEPTH] [FILE]...", about = "how much files take", run = du },
+  du = { usage = "[-sahkmbc] [-d DEPTH] [FILE]...", about = "show disk space used by files", run = du },
   tree = { usage = "[-ad] [-L DEPTH] [DIR]...", about = "show directories as a tree", run = tree },
   mkfifo = { usage = "NAME...", about = "make named pipes", run = function(command: Command): integer
     for _, name in ipairs(command:options("").words) do

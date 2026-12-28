@@ -235,7 +235,7 @@ local class Secured is Noise.Conn
     local kind, length = string.unpack(">BI2", got)
     local total = HEADER + length
     if total > MAX_MESSAGE then
-      local failure = refuse(("a frame of %s is past the most, %d"):format(String.counted(total, "byte"), MAX_MESSAGE))
+      local failure = refuse(("a frame of %s exceeds the maximum of %d"):format(String.counted(total, "byte"), MAX_MESSAGE))
       self.rx_failure = failure
       return nil, failure
     end
@@ -352,10 +352,10 @@ Noise.MAX_PLAINTEXT = MAX_PLAINTEXT
 function Noise.initiate(machine: Key.Secret, control: Key.Public, version: integer,
                         opts?: Noise.Options): Noise.Initiation
   if machine.alg ~= "x25519" or control.alg ~= "x25519" then
-    error("tailnet.noise: the machine and control keys are X25519", 2)
+    error("tailnet.noise: the machine and control keys must be X25519", 2)
   end
   if math.type(version) ~= "integer" or version < 0 or version > 0xffff then
-    error("tailnet.noise: the version is an integer from 0 to 65535", 2)
+    error("tailnet.noise: the version must be an integer from 0 to 65535", 2)
   end
   local ephemeral = (opts and opts.ephemeral) or Key.generate("x25519")
   local state = start(version, control.bytes)
@@ -384,7 +384,7 @@ end
 --- does not hold the key `init` was made for. Raises on an `init` already
 --- finished.
 function Noise.finish(init: Noise.Initiation, source: Stream.Reader, sink: Stream.Writer): (Noise.Conn) | (nil, Failure)
-  if init.used then error("tailnet.noise: an initiation finishes once", 2) end
+  if init.used then error("tailnet.noise: initiation already finished", 2) end
   init.used = true
   local header, why = exactly(source, HEADER, "the handshake's response")
   if header == nil then return nil, why end
@@ -445,7 +445,7 @@ end
 --- never accepts.
 function Noise.accept(initiation: string, source: Stream.Reader, sink: Stream.Writer, control: Key.Secret,
                       opts?: Noise.Options): (Noise.Conn) | (nil, Failure)
-  if control.alg ~= "x25519" then error("tailnet.noise: the control key is X25519", 2) end
+  if control.alg ~= "x25519" then error("tailnet.noise: the control key must be X25519", 2) end
   if #initiation ~= Noise.INITIATION_SIZE then
     return nil, refuse_client(sink, "wrong handshake initiation size")
   end

@@ -84,11 +84,11 @@ local LISTING <const> = 300
 
 function Runs.spec(): {string:boolean | Flags.Option}
   return {
-    ["--days"] = { value = "n", about = "how many days back, today (UTC) the first (1 to 90; 1)" },
-    ["--event"] = { value = "event", about = "only the runs of one event (push, pull_request, schedule, ...)" },
-    ["--branch"] = { value = "branch", about = "only the runs of one branch" },
-    ["--workflow"] = { value = "file", about = "the workflow whose runs to list (ci.yml)" },
-    ["--jobs"] = { about = "also name each run's slowest and failed jobs, at one request a run" },
+    ["--days"] = { value = "n", about = "cover n UTC days back from today (1 to 90; default 1)" },
+    ["--event"] = { value = "event", about = "filter to runs of one event (push, pull_request, schedule, ...)" },
+    ["--branch"] = { value = "branch", about = "filter to runs of one branch" },
+    ["--workflow"] = { value = "file", about = "list runs of this workflow (default ci.yml)" },
+    ["--jobs"] = { about = "list each run's slowest and failed jobs (one request per run)" },
   }
 end
 
@@ -198,10 +198,10 @@ function Runs.answer(got: Flags.Parsed, env: {string:string}, now_ns: integer, c
   end
   local event, branch, workflow = got.values["--event"], got.values["--branch"], got.values["--workflow"] or "ci.yml"
   if event ~= nil and event:find("^[%w_]+$") == nil then
-    return refuse(2, "not an event's name: " .. event)
+    return refuse(2, "invalid event name: " .. event)
   end
   if workflow:find("^[%w_.-]+%.ya?ml$") == nil then
-    return refuse(2, "not a workflow's file name: " .. workflow)
+    return refuse(2, "invalid workflow file name: " .. workflow)
   end
   local repository = env["GITHUB_REPOSITORY"] or ""
   if repository == "" then repository = "cosmic-lua/cosmic" end

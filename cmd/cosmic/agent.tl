@@ -503,14 +503,14 @@ local function modules_of(got: Flags.Parsed): {string}?, string
       if trimmed ~= "cosmic" then
         local status, _ = Fs.status(trimmed)
         if status == nil or not status.is_dir then
-          return nil, "--modules: " .. trimmed .. " is no directory; each word is cosmic, a directory, or none alone"
+          return nil, "--modules: " .. trimmed .. " is not a directory; each item must be cosmic, a directory, or none alone"
         end
       end
       out[#out + 1] = trimmed
     end
   end
   if none and #out > 0 then
-    return nil, "--modules: none loads no code, so it stands alone; drop it, or the other words"
+    return nil, "--modules: none loads no code and must be used alone; remove it or the other items"
   end
   return out, ""
 end
@@ -647,7 +647,7 @@ local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config
   for _, given_grant in ipairs(got.all["--grant"] or {}) do
     local given = grant_of(r, given_grant, here)
     if given.letters:match("^[rwxc]+$") == nil then
-      return nil, "--grant " .. given_grant .. ": the letters are of rwxc"
+      return nil, "--grant " .. given_grant .. ": letters must be from rwxc"
     end
     local there, there_why = Fs.absolute(given.path)
     if there == nil then return nil, "--grant " .. given_grant .. ": " .. tostring(there_why) end
@@ -660,11 +660,11 @@ local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config
     connect[#connect + 1] = parsed.text
   end
   if got.values["--sandbox"] == "off" and (#grants > 0 or #connect > 0 or got.set["--network"] == true) then
-    return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
+    return nil, "--network, --connect and --grant configure the sandbox, which --sandbox off disables"
   end
   if judges(got) and (got.values["--sandbox"] == "off" or got.set["--network"] == true) then
-    return nil, "--auto judges the hosts that the sandbox refuses, and " ..
-      (if got.set["--network"] == true then "--network" else "--sandbox off" end) .. " refuses none: leave one of them out"
+    return nil, "--auto judges hosts that the sandbox refuses, but " ..
+      (if got.set["--network"] == true then "--network" else "--sandbox off" end) .. " refuses none; omit one of them"
   end
   local executable, _ = Proc.executable()
   return { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
@@ -755,7 +755,7 @@ local function budget_of(text: string): Agent.Budget?, string
       local n = if amount ~= nil then tonumber(amount) else nil end
       local per = if unit ~= nil then SECONDS_OF[unit] else nil end
       if n == nil or per == nil or n <= 0 then
-        return nil, "--budget time takes a positive number of seconds, or of s, m or h: " .. value
+        return nil, "--budget time takes a positive number of seconds, or a number with s, m or h: " .. value
       end
       seconds = n * per
     else
@@ -859,17 +859,17 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
   end
   local name = asked or kept
   if named ~= nil and named ~= "anthropic" and named ~= "openai" and named ~= "gemini" and named ~= "openrouter" then
-    return nil, { why = "--provider is anthropic, openai, gemini or openrouter", code = bare.refused }
+    return nil, { why = "--provider must be anthropic, openai, gemini or openrouter", code = bare.refused }
   end
   local of = if name ~= nil then Choice.provider(name) else nil end
   -- Behind another root, OpenAI's API may serve models by any name.
   local elsewhere = named == "openai" and (r.io.env("OPENAI_BASE_URL") or "") ~= ""
   if asked == nil and kept ~= nil and named ~= nil and of ~= nil and of ~= named and not elsewhere then
-    return nil, { why = "the session's model " .. kept .. " is one of --provider " .. of .. ": use that, or name another " ..
+    return nil, { why = "the session's model " .. kept .. " belongs to --provider " .. of .. "; use that provider, or choose another " ..
         "with --model", code = bare.refused }
   end
   if asked == nil and kept ~= nil and named == nil and of == nil then
-    return nil, { why = "the session's model " .. kept .. " does not say whose it is: name its provider with --provider",
+    return nil, { why = "the session's model " .. kept .. " has no known provider; specify it with --provider",
       code = bare.refused }
   end
   local chosen = named or of or (if name == nil then signed_in(r)[1] else nil end) or "anthropic"
@@ -888,7 +888,7 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
   elseif chosen == "openrouter" then
     local wanted = name or OpenRouter.MODEL
     if wanted:find("/", 1, true) == nil then
-      return nil, { why = "--model " .. wanted .. " is not an OpenRouter model: name it vendor/name, such as " ..
+      return nil, { why = "--model " .. wanted .. " is not an OpenRouter model; use vendor/name, such as " ..
           "anthropic/claude-haiku-5.5 (https://openrouter.ai/models)" .. chose, code = bare.refused }
     end
     local base = OpenRouter.base_url(r.io.env)
@@ -903,7 +903,7 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
       elseif alias == "haiku" then Agent.MODELS.haiku else nil end
     if model == nil then
       return nil, { why = "--model takes opus, sonnet or haiku, not " .. bare.shown(tostring(alias)) ..
-          " (an OpenAI model is astra, sol, terra, luna or gpt-...; a Gemini one carbon, neon, helium, lite or gemini-...; an OpenRouter one, vendor/name)" .. chose, code = bare.refused }
+          " (for OpenAI: astra, sol, terra, luna, or gpt-...; for Gemini: carbon, neon, helium, lite, or gemini-...; for OpenRouter: vendor/name)" .. chose, code = bare.refused }
     end
   end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
@@ -922,7 +922,7 @@ local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
   if path == nil then return Tools.all(), "" end
   local text, why = Fs.read(path)
   if text == nil then return nil, "--run-text " .. path .. ": " .. tostring(why) end
-  if text:match("^%s*$") then return nil, "--run-text " .. path .. ": it is empty" end
+  if text:match("^%s*$") then return nil, "--run-text " .. path .. ": file is empty" end
   return Tools.with_run_text(text), ""
 end
 
@@ -1107,7 +1107,7 @@ local function notes_after(r: Run, s: Agent.Session)
     local all = notes()
     for at, note in ipairs(all) do
       if at > MOST_NOTES then
-        local more = "Auto mode answered for " .. tostring(#all - MOST_NOTES) .. " more hosts."
+        local more = "Auto mode decided on " .. tostring(#all - MOST_NOTES) .. " more hosts."
         r.io.err("cosmic: agent: " .. more)
         refused[#refused + 1] = more
         break
@@ -1152,7 +1152,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local latest, why = Sessions.latest(db, here)
     if latest == nil then return nil, { why = tostring(why), code = bare.undone } end
     if latest == false then
-      return nil, { why = "no session in " .. here .. " to go on with", code = bare.undone }
+      return nil, { why = "no session in " .. here .. " to continue", code = bare.undone }
     end
     id = latest
   end
@@ -1194,7 +1194,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if github ~= nil and pushed_by ~= nil then
     local read, read_why = Sessions.pushed(db, pushed_by)
     if read == nil then
-      return refused("session " .. tostring(pushed_by) .. ": its pushed branches: " .. tostring(read_why), bare.undone)
+      return refused("session " .. tostring(pushed_by) .. ": pushed branches: " .. tostring(read_why), bare.undone)
     end
     pushed = read
   end
@@ -1202,8 +1202,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if chosen == nil then return refused(unsigned.why, unsigned.code) end
   for _, item in ipairs(items) do
     if item.kind == "audio" and not chosen.provider.takes_audio then
-      return refused("--audio: the " .. chosen.provider.name .. " provider takes no audio: use --provider gemini, or openrouter " ..
-          "with a model that hears")
+      return refused("--audio: the " .. chosen.provider.name .. " provider does not support audio; use --provider gemini, or openrouter " ..
+          "with an audio-capable model")
     end
   end
   local room, room_why = Attachment.fits_session(Agent.since_clear(held), items)
@@ -1252,12 +1252,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       r.io.err("cosmic: agent: session " .. tostring(started) .. ", forked from session " .. tostring(forked))
     end
   elseif #held > 0 and r.again_id == nil then
-    local unfinished = if not ended then ", and first finishes the turn it left unfinished" else "" end
-    r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
+    local unfinished = if not ended then ", finishing the unfinished turn first" else "" end
+    r.io.err("cosmic: agent: continuing session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
         ", " .. model .. unfinished .. ")")
   end
   if #held == 0 and r.again_id == nil and got.values["--model"] == nil and (chosen.provider.name ~= "anthropic" or #signed_in(r) > 1) then
-    r.io.err("cosmic: agent: " .. chosen.model .. " answers, by " .. chosen.provider.name .. " (--model names another, and cosmic agent model chooses one)")
+    r.io.err("cosmic: agent: " .. chosen.model .. " answers, by " .. chosen.provider.name .. " (use --model to override, or cosmic agent model to choose one)")
   end
   local forge_of_session: AgentGithub.Forge? = nil
   if github ~= nil then
@@ -1280,7 +1280,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     mcp = AgentMcp.new(servers, here, held_to, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
-    return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
+    return refused("--budget cost: pricing is unknown for " .. model .. ", so cost cannot be tracked")
   end
   if answers(r, got) then
     r.judged = s
@@ -1508,7 +1508,7 @@ local function load_inputs<T is Some>(r: Run, got: Flags.Parsed, flag: string, w
     if path == "-" then
       -- Standard input is read once: the prompt, where it reads it, has it.
       if wants or taken then
-        r.complain("ask: " .. flag .. " -: standard input is the prompt's or another file's; name a file")
+        r.complain("ask: " .. flag .. " -: standard input is already used by the prompt or another file; name a file")
         return nil, taken, bare.refused
       end
       if r.io.tty() then
@@ -1545,7 +1545,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     if not ok then
       -- A spent turn is over: resume finds nothing to finish, and a new prompt goes on.
       local next_step = if s.spent then
-        "; go on with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
+        "; continue with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
         "" end
       r.complain("ask: " .. tostring(trouble) .. next_step)
       return if s.spent or s.stopped then bare.failed else bare.undone end
@@ -1660,9 +1660,9 @@ local function pictures_in(r: Run, line: string): {Attachment.Item}
       if pixels == nil then item, why = nil, Failure.about(damage, path) end
     end
     if item == nil then
-      r.complain("chat: the prompt goes without a picture: " .. tostring(why))
+      r.complain("chat: sending prompt without picture: " .. tostring(why))
     else
-      r.io.err("cosmic: agent: the prompt takes the picture " .. bare.escape(path))
+      r.io.err("cosmic: agent: attached picture " .. bare.escape(path))
       items[#items + 1] = item
     end
   end
@@ -1676,7 +1676,7 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   if rest == nil then return false end
   local word = if rest == "/auto" then "" else String.trim(rest) end
   if (r.io.env(JUDGE_AT) or "") ~= "" then
-    r.io.err("cosmic: agent: auto mode is the desktop's here: `cosmic desktop hosts auto on` and `cosmic desktop hosts auto off` in a terminal switch it")
+    r.io.err("cosmic: agent: auto mode is controlled by the desktop here; run `cosmic desktop hosts auto on` or `cosmic desktop hosts auto off` in a terminal")
     return true
   end
   if not answers(r, got) then
@@ -1684,14 +1684,14 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
     return true
   end
   if word ~= "on" and word ~= "off" and word ~= "" then
-    r.io.err("cosmic: agent: /auto takes on or off, or nothing to switch it")
+    r.io.err("cosmic: agent: /auto takes on, off, or no argument to toggle it")
     return true
   end
   local on = if word == "on" then true elseif word == "off" then false else not auto_on(r, got) end
   r.auto = on
   local tell = r.tell_auto
   if tell ~= nil then tell(on) end
-  local unasked = "pushes, pull requests and MCP calls are made with no question"
+  local unasked = "pushes, pull requests and MCP calls run without asking"
   r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host, path to read, push, pull request and MCP call"
     elseif asks(r, got) then "off: you are asked about each new host and path, and " .. unasked
     else "off: each new host stays closed, and " .. unasked end))
@@ -1704,7 +1704,7 @@ local function changes_model(r: Run, got: Flags.Parsed, s: Agent.Session, name: 
   if on == nil then return stop.why end
   local budget = s.budget
   if budget ~= nil and budget.cost ~= nil and not on.provider.reports_cost and Agent.cost(on.model, {}) == nil then
-    return "no price is known for " .. on.model .. ", so --budget cost cannot be counted"
+    return "pricing is unknown for " .. on.model .. ", so --budget cost cannot be tracked"
   end
   s.model, s.provider, s.sign, s.base_url = on.model, on.provider, on.sign, on.base
   s.effort = got.values["--effort"] or Agent.effort(on.model)
@@ -1720,11 +1720,11 @@ local function switches_model(r: Run, got: Flags.Parsed, s: Agent.Session, line:
   name = String.trim(name)
   if name == "" then
     r.io.err("cosmic: agent: " .. s.model .. " answers, by " .. s.provider.name ..
-        " (/model NAME goes on with another; cosmic agent model lists them)")
+        " (/model NAME switches models; cosmic agent model lists them)")
     return true
   end
   local why = changes_model(r, got, s, name)
-  r.io.err("cosmic: agent: " .. (if why ~= "" then "/model: " .. why else "this chat goes on with " .. s.model .. ", by " .. s.provider.name end))
+  r.io.err("cosmic: agent: " .. (if why ~= "" then "/model: " .. why else "this chat now uses " .. s.model .. ", by " .. s.provider.name end))
   return true
 end
 
@@ -1819,7 +1819,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
         if s.paused then return leave() end
         if not ok then
           r.complain("chat: " .. tostring(trouble) .. (if #pictures == 0 or tostring(trouble):find("HTTP 40[04]") == nil then "" else
-            "; where the model takes no pictures, start another chat: this one sends it again with every prompt" end))
+            "; if the model does not support pictures, start a new chat because this one resends the picture with every prompt" end))
         end
         if opened() then return leave() end
       end
@@ -1853,11 +1853,11 @@ local function attachments_of(c: {string: Json.Value}): {Attachment.Item}?, stri
   local given = c["attachments"]
   if given == nil then return {}, "" end
   local list = Json.array_of(given)
-  if list == nil then return nil, "attachments is a list of files, each its bytes in base64" end
+  if list == nil then return nil, "attachments must be a list of base64-encoded files" end
   local items: mut {Attachment.Item} = {}
   for i, text in ipairs(list) do
     local at = "attachment " .. tostring(i)
-    if not text is string then return nil, at .. " is not a string of base64" end
+    if not text is string then return nil, at .. " is not a base64 string" end
     local bytes, bad = Codec.unbase64(text)
     if bytes == nil then return nil, at .. " is not base64: " .. tostring(bad) end
     local item, why = Attachment.new(bytes)
@@ -1955,7 +1955,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if kind == "steer" and (c["attachments"] ~= nil or name ~= nil) then
           refusal = "steer takes no attachments and no model: send them with a prompt or a follow_up"
         elseif name ~= nil and not name is string then
-          refusal = "model is the name of a model"
+          refusal = "model must be a string naming a model"
         elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
             not text:match("^%s*$") then
           local items, why = attachments_of(c)
@@ -2204,8 +2204,8 @@ local function policy(r: Run, got: Flags.Parsed): integer
     return bare.undone
   end
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
-  local programs = if got.set["--commands"] == true then "Host.bash runs those the grants below let it run (x)"
-    else "none run without --commands: the sandbox lets no file but cosmic's own run, whatever x the grants below give" end
+  local programs = if got.set["--commands"] == true then "Host.bash runs programs allowed by the grants below (x)"
+    else "none without --commands: the sandbox allows only cosmic to run, regardless of x grants below" end
   local lines: mut {string} = { "programs: " .. programs }
   for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
     lines[#lines + 1] = line
@@ -2327,7 +2327,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
       if reached ~= nil then connect[#connect + 1] = reached end
     elseif server.socket ~= nil then
       -- A session that nests other sandboxes cannot be given one socket of a directory.
-      return { why = "the MCP server " .. server.name .. " is reached at a socket, which a held session cannot be given alone", unheld = true }
+      return { why = "the MCP server " .. server.name .. " uses a socket, which a held session cannot be granted alone", unheld = true }
     elseif server_policy ~= nil then
       held_servers[#held_servers + 1] = server_policy
     else
@@ -2405,7 +2405,7 @@ end
 --- The conversation of session `id`, which a session held by this process keeps, and what its judge asks with. `last` is
 --- what this gave before, which is given again while the session holds no more messages.
 local function talk_of(r: Run, got: Flags.Parsed, id?: integer, last?: Auto.Talk): (Auto.Talk) | (nil, Failure)
-  if id == nil then return nil, Failure.new("the session has not said which it is") end
+  if id == nil then return nil, Failure.new("the session has not reported its id") end
   local db, why = store(r)
   if db == nil then return nil, why end
   local _db <close> = Defer.new(function() local _, _ = db:close() end)
@@ -2440,7 +2440,7 @@ local function opened_line(openings: Openings, tell: function(line: string)): {s
       out[#out + 1] = "--grant=" .. grant
       kept[#kept + 1] = grant
     else
-      tell("cosmic: agent: the session goes on without " .. grant .. ", which is gone")
+      tell("cosmic: agent: continuing without " .. grant .. ", which is gone")
     end
   end
   for at = 3, #first do
@@ -2508,7 +2508,7 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
     return refused_before .. " Do not ask again before the user writes", false
   end
   if openings.refusals >= MOST_REFUSED then
-    return "too many requests were refused: ask for no path before the user writes", false
+    return "too many requests were refused; do not ask for any path until the user writes", false
   end
   if #openings.opened + #granted >= MOST_GRANTED then
     return "this run opened " .. tostring(MOST_GRANTED) .. " paths, and opens no more", false
@@ -2794,7 +2794,7 @@ local function end_left_marks(locks: string): {string}?, string
         if ended == nil then
           local _, _ = sys.close(fd)
           local _, _ = sys.close(guard)
-          return nil, "the processes an earlier run left could not all be ended: " .. tostring(why) ..
+          return nil, "could not end all processes from an earlier run: " .. tostring(why) ..
             "; restart the machine, or end the processes started under the sandbox"
         end
         if ended > 0 then
@@ -2874,10 +2874,10 @@ local function mark_run(r: Run, mode: string): boolean
     end
   end
   if mode == "write" then
-    r.complain("no run starts under --sandbox write, as nothing would end a process that it leaves behind: " .. why)
+    r.complain("cannot start under --sandbox write because processes left behind would not be ended: " .. why)
     return false
   end
-  r.complain("a process that the sandbox held and that is left behind is not ended with the run: " .. why)
+  r.complain("sandboxed processes that are left behind are not ended with the run: " .. why)
   return true
 end
 
@@ -2891,8 +2891,8 @@ local function github_key(r: Run, path: string, given?: string): integer
   end
   local client = given or GithubSignIn.client(kept[Keys.GITHUB] or "") or GithubSignIn.CLIENT
   if not GithubSignIn.is_client(client) then
-    r.complain("key: --app takes the client id of a GitHub App, as Iv23li... " ..
-        "(one of yours, from https://github.com/settings/apps, with device flow on, and Contents and Pull requests to write)")
+    r.complain("key: --app takes the client id of a GitHub App, such as Iv23li... " ..
+        "(one of yours from https://github.com/settings/apps, with device flow enabled and write access to Contents and Pull requests)")
     return bare.refused
   end
   local got, refused = GithubSignIn.ask(client, { timeout_ns = Clock.seconds(30) }, function(code: string, url: string)
@@ -2946,7 +2946,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     return github_key(r, path, got.values["--app"])
   end
   if got.values["--app"] ~= nil then
-    r.complain("key: --app names the GitHub App of `key github`")
+    r.complain("key: --app is only for `key github`")
     return bare.refused
   end
   if variable == nil or #got.words > 1 then
@@ -3055,11 +3055,11 @@ local function model(r: Run, got: Flags.Parsed): integer
       r.complain("model: " .. tostring(why))
       return bare.undone
     end
-    return bare.written(r.complain, r.io.out("Forgotten: a fresh session asks the first provider whose key is set.\n"))
+    return bare.written(r.complain, r.io.out("Cleared: a new session uses the first provider whose key is set.\n"))
   end
   local signed = signed_in(r)
   if #signed == 0 then
-    r.complain("model: there is no key for a model: cosmic agent key keeps one")
+    r.complain("model: no provider key is set; run cosmic agent key to add one")
     return bare.undone
   end
   local on, stop: Backend?, Stop? = nil, nil
@@ -3072,7 +3072,7 @@ local function model(r: Run, got: Flags.Parsed): integer
       local names, why = openrouter_models(r)
       if names == nil then
         unread = why
-        r.complain("model: the models of OpenRouter: " .. why)
+        r.complain("model: OpenRouter models: " .. why)
       end
       return names
     end)
@@ -3104,7 +3104,7 @@ local function model(r: Run, got: Flags.Parsed): integer
       return stop.code
     end
     r.complain("model: there is no model " .. bare.shown(name) ..
-        (if like ~= "" then "; do you mean " .. like .. "?" else " that takes tools: cosmic agent model lists them" end))
+        (if like ~= "" then "; do you mean " .. like .. "?" else " that supports tools; cosmic agent model lists them" end))
     return bare.refused
   end
   local kept, why = Choice.keep(path, name)
@@ -3112,9 +3112,9 @@ local function model(r: Run, got: Flags.Parsed): integer
     r.complain("model: " .. tostring(why))
     return bare.undone
   end
-  return bare.written(r.complain, r.io.out("Fresh sessions ask " .. on.model .. ", by " .. on.provider.name .. ". One that is there goes on " ..
-      "with its own model, until --model or /model names another." .. (if Choice.fits(name, r.io.env) then "" else
-        " But COSMIC_AGENT_PROVIDER names another provider, whose own model is asked while it is set." end) .. "\n"))
+  return bare.written(r.complain, r.io.out("New sessions use " .. on.model .. ", by " .. on.provider.name .. ". Existing sessions keep " ..
+      "their own model until --model or /model sets another." .. (if Choice.fits(name, r.io.env) then "" else
+        " COSMIC_AGENT_PROVIDER sets another provider. While that variable is set, sessions use its model." end) .. "\n"))
 end
 
 --- `cosmic agent outgoing`: reads the repository of the working directory for a push that the agent makes, in the
@@ -3239,7 +3239,7 @@ local function with_chosen(io: verb.Io, complain: function(line: string)): verb.
     if path == nil then return io end
     local read, why = Choice.read(path)
     if read == nil then
-      complain("the chosen model: " .. tostring(why) .. "; cosmic agent model --clear forgets it")
+      complain("the chosen model: " .. tostring(why) .. "; run cosmic agent model --clear to clear it")
     elseif read is string then
       choice = read
     end
@@ -3332,7 +3332,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   if mark ~= nil and mark_file ~= nil then
     local ended, end_why = Sandbox.end_marked(mark)
     if ended == nil then
-      complain("the processes the run left could not all be ended: " .. tostring(end_why) .. "; the next run ends them first")
+      complain("could not end all processes left by the run: " .. tostring(end_why) .. "; the next run ends them first")
     else
       if ended > 0 then
         complain("ended " .. String.counted(ended, "process", "processes") .. " the run left running")
@@ -3360,7 +3360,7 @@ local function run_all(read: verb_spec.Read, io?: verb.Io): integer
     end, function(_: string) end, (io or standard).err)
     if #from.granted > 0 and not from.started and (code == bare.undone or code == bare.refused) then
       local without = table.concat(from.granted, ", ");
-      (io or standard).err("cosmic: agent: the session does not start with " .. without .. ": it goes on without")
+      (io or standard).err("cosmic: agent: the session did not start with " .. without .. ": continuing without")
       local kept: mut {string} = {}
       for _, grant in ipairs(from.openings.opened) do
         local new = false
@@ -3371,7 +3371,7 @@ local function run_all(read: verb_spec.Read, io?: verb.Io): integer
       end
       from.openings.opened = kept
       for _, grant in ipairs(from.granted) do
-        from.openings.refused[grant] = "the sandbox did not start with it, or with what was opened beside it."
+        from.openings.refused[grant] = "the sandbox failed to start with this grant or another opened with it."
       end
       nexts[1] = { ...from, argv = opened_line(from.openings, (io or standard).err), granted = {}, started = false }
     end
@@ -3398,7 +3398,7 @@ verb.spec = {
   tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_grant_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
   parsed = function(read: verb_spec.Read): integer return run_all(read) end,
   bare = true,
-  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
+  exits = "`agent` prints the model's words or events and nothing after. It exits 0 on success. It exits 1 if a turn is stopped or spends its budget, or if there is no session to show. It exits 2 if it refuses the command line. It exits 5 if a request fails, a file or the sessions database cannot be read, a session cannot start, or output cannot be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
 

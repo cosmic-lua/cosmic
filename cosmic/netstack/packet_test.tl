@@ -225,7 +225,7 @@ local function test_a_ping_whose_reply_is_past_the_mtu_is_dropped()
   local stack = NetstackFixture.held({ addresses = { "100.64.0.5" } })
   local source, destination = assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5"))
   stack:input(echo(source, destination, 8, string.rep("p", 1280)))
-  assert(#NetstackFixture.sent(stack) == 0 and stack.counts.why == "an echo request whose reply is past the MTU",
+  assert(#NetstackFixture.sent(stack) == 0 and stack.counts.why == "echo request whose reply exceeds the MTU",
     stack.counts.why)
   stack:input(echo(source, destination, 8, string.rep("p", 1280 - 28)))
   assert(#NetstackFixture.sent(stack) == 1)

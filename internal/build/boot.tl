@@ -357,7 +357,7 @@ local function boot(root: string, argv: {string}): integer
   end
   local mode = slot(4)
   if mode ~= "--stage" and mode ~= "--assemble" then
-    log:complain("boot: " .. "the command line names no half of a boot (--stage or --assemble)")
+    log:complain("boot: " .. "the command line names no boot mode (--stage or --assemble)")
     return 1
   end
   local host = slot(5)

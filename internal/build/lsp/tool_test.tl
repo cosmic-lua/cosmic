@@ -243,7 +243,7 @@ local function test_a_listener_beyond_the_loopback_is_warned_of(tmp: string)
   assert(result.code == 0, tostring(result.code) .. ": " .. said)
   local at = said:match("cosmic: lsp: listening at (0%.0%.0%.0:%d+)\n")
   assert(at ~= nil, said)
-  assert(said:find("cosmic: lsp: warning: " .. at .. " is reached from beyond this host", 1, true),
+  assert(said:find("cosmic: lsp: warning: " .. at .. " is reachable from outside this host", 1, true),
     said)
 end
 

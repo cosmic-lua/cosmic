@@ -489,9 +489,9 @@ local function test_write_refuses_what_is_no_document()
   assert(why({ { kind = "comment", text = "a--b" } }) == "xml: event 1: a comment cannot hold this text")
   assert(why({ { kind = "instruction", name = "XmL", text = "" } }):match("not an instruction's target") ~= nil)
   assert(why({ { kind = "start", name = "a" }, { kind = "text", text = "\1" } }) ==
-      "xml: event 2: text holds what XML cannot")
+      "xml: event 2: text contains characters XML does not allow")
   assert(why({ { kind = "start", name = "a", attributes = { k = "\xff" } } }) ==
-      "xml: event 1: the value of k holds what XML cannot")
+      "xml: event 1: the value of k contains characters XML does not allow")
 end
 
 --- Every ASCII byte, at each place around the 32 bytes the core reads at a
@@ -501,7 +501,7 @@ local function test_write_escapes_and_refuses_wherever_a_character_stands()
   local function written(value: string): string?
     local out, why = Xml.write({ { kind = "start", name = "a", attributes = { k = value } },
       { kind = "text", text = value }, { kind = "end", name = "a" } })
-    assert(out ~= nil or tostring(why) == "xml: event 1: the value of k holds what XML cannot", tostring(why))
+    assert(out ~= nil or tostring(why) == "xml: event 1: the value of k contains characters XML does not allow", tostring(why))
     return out
   end
   local in_text: {string: string} = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\r"] = "&#13;" }
@@ -622,8 +622,8 @@ local function test_write_keeps_clear_of_declared_prefixes()
     assert(none == nil, none)
     return tostring(trouble)
   end
-  assert(why("{}a") == 'xml: event 1: no namespace a name may be in: ""', why("{}a"))
-  assert(why("{http://www.w3.org/2000/xmlns/}a"):match("no namespace a name may be in") ~= nil)
+  assert(why("{}a") == 'xml: event 1: not a valid namespace URI: ""', why("{}a"))
+  assert(why("{http://www.w3.org/2000/xmlns/}a"):match("not a valid namespace URI") ~= nil)
   assert(why("{urn:a}p:b") == 'xml: event 1: not an XML name: "{urn:a}p:b"', why("{urn:a}p:b"))
 end
 

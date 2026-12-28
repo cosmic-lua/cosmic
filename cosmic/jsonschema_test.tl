@@ -231,7 +231,7 @@ local function test_what_it_will_not_assert_is_refused()
   refused([[{"properties":{"a":{"patternProperties":{"(?=x)":{}}}}}]], "lookaround",
     "/properties/a/patternProperties/(?=x)")
   refused('{"$ref":"https://example.com/s"}', "only a schema's own")
-  refused('{"$ref":"#/$defs/missing"}', "does not hold")
+  refused('{"$ref":"#/$defs/missing"}', "does not have")
   refused('{"$defs":{"bad":{"type":"thing"}}}', "is not a type", "/$defs/bad/type")
   refused('{"minimum":"0"}', "must be a number")
   refused('{"multipleOf":0}', "above 0")
@@ -323,7 +323,7 @@ local function test_definitions_and_defs_are_apart()
       '"properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/definitions/x"}}}',
     { '{"a":"s","b":1}' }, { '{"a":1}', '{"b":"s"}' })
   local _, missing = JsonSchema.compile(decoded('{"$defs":{"x":true},"$ref":"#/definitions/x"}'))
-  assert(missing ~= nil and missing.message:find("does not hold", 1, true) ~= nil, tostring(missing))
+  assert(missing ~= nil and missing.message:find("does not have", 1, true) ~= nil, tostring(missing))
   local _, bad = JsonSchema.compile(decoded('{"$defs":{"x":true},"definitions":{"x":{"minimum":"0"}}}'))
   assert(bad ~= nil and bad.path == "/definitions/x/minimum", tostring(bad and bad.path))
   local _, escaped = JsonSchema.compile(decoded('{"definitions":{"a/b~":{"type":"thing"}}}'))
@@ -331,7 +331,7 @@ local function test_definitions_and_defs_are_apart()
   holds('{"definitions":{"a/b":{"type":"string"}},"$ref":"#/definitions/a~1b"}', { '"s"' }, { '1' })
   holds('{"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~0b"}', { '"s"' }, { '1' })
   local _, unescaped = JsonSchema.compile(decoded('{"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~b"}'))
-  assert(unescaped ~= nil and unescaped.message:find("names a definition the schema does not hold", 1, true) ~= nil,
+  assert(unescaped ~= nil and unescaped.message:find("refers to a definition the schema does not have", 1, true) ~= nil,
     "a ~ that escapes nothing names no member")
   -- A $ref to an anchor follows it, as a $ref to the definition or the root that holds it does.
   holds('{"$defs":{"s":{"$anchor":"str","type":"string"}},"properties":{"a":{"$ref":"#str"}}}',
@@ -564,16 +564,16 @@ local function test_limits_that_do_not_fit_the_record_are_refused()
     local made, said = JsonSchema.of(SAMPLE, limits)
     assert(made == nil and tostring(said):find("the limits of Sample: " .. why, 1, true) == 1, tostring(said))
   end
-  refused({ wrods = { minLength = 1 } }, "wrods is no field of the record")
+  refused({ wrods = { minLength = 1 } }, "wrods is not a field of the record")
   refused({ words = 3 }, "words must be an object of keywords")
   refused({ words = { type = "integer" } }, "words.type: the record decides it")
   refused({ words = { description = "other" } }, "words.description: the record decides it")
   refused({ level = { enum = Json.array({ "low" }) } }, "level.enum: the record decides it")
-  refused({ limit = { minLength = 1 } }, "limit.minLength says nothing of a value of type integer")
-  refused({ places = { items = { properties = { flor = { minimum = 1 } } } } }, "places.items.properties.flor is no field")
-  refused({ who = { minLength = 1 } }, "who.minLength says nothing of a value of type object")
+  refused({ limit = { minLength = 1 } }, "limit.minLength does not apply to a value of type integer")
+  refused({ places = { items = { properties = { flor = { minimum = 1 } } } } }, "places.items.properties.flor is not a field")
+  refused({ who = { minLength = 1 } }, "who.minLength does not apply to a value of type object")
   refused({ tags = { items = 3 } }, "tags.items must be an object of keywords")
-  refused({ b = { minimum = 1 }, a = { minimum = 1 }, c = { minimum = 1 } }, "a is no field")
+  refused({ b = { minimum = 1 }, a = { minimum = 1 }, c = { minimum = 1 } }, "a is not a field")
   refused({ more = { required = Json.array({ "x" }) } }, "more.required: the record decides it")
 end
 

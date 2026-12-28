@@ -25,7 +25,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a language server for editors",
+  about = "run a language server for editors",
   usage = "[--stdio] [--listen [host:]port] [--socket path]",
   examples = {
     { line = "", about = "serve one editor over standard input and output" },
