@@ -23,6 +23,8 @@ import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
+// What PROGRAM prints for each word, in a page as in the native host (core/native/host_check.tl).
+const cases = JSON.parse(readFileSync(new URL('host_cases.json', import.meta.url)), (_, lines) => Array.isArray(lines) ? lines.map(line => line + '\n').join('') : lines);
 
 let state = 1;
 const random = below => {
@@ -585,14 +587,14 @@ function hosted(said, {env, ...more}) {
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
 }
-const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
+const output = visit => cases.works + `echo hello\ntcp by address\nhttps tls:far.example:443\n` +
   'refused Connection refused true\nsilent timeout\n' +
   'tailnet.control: no attempt reached the server (https: tailnet.control: the WebSocket: wss://silent.example/ts2021: timed out)\n' +
   'public_only far.example:7: opts.public_only does not work in a web page, which resolves names itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
   'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["/bin/page","agent","worker","--modules","none"] false,false,false  print(${i})\n`).join('') +
-  `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\nvisits ${visit}\n` +
-  `in a volume ${'x'.repeat(visit)} in /home/notes\nencrypted ${'y'.repeat(visit)}\nthe database is encrypted, and no key was given\n`;
+  `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\n` +
+  cases.keeps.replace(/(visits) 1|(volume) x|(encrypted) y/g, (_, visits, volume, safe) => visits ? `visits ${visit}` : volume ? `volume ${'x'.repeat(visit)}` : `${safe} ${'y'.repeat(visit)}`);
 
 /** The program in `folder` loads from an address, whole but for a part that is cut short there, which is left to be loaded again. */
 async function loads(folder, database) {
@@ -649,55 +651,30 @@ async function parts() {
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
     };
+    const passes = async (word, beside) => assert.deepEqual(await run({PWD: '/data'}, undefined, [word], beside), [0, cases[word]]);
     assert.deepEqual(await run({PWD: '/data'}), [7, output(1)]);
     assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
-    assert.deepEqual(await run({PWD: '/data'}, undefined, ['family']), [0, `exit 3, child read 300000 in /data
-by a child
-child read 4 in /data
-exit 3, a long output 300000 0
-stopped true
-guard, woken true by 2, 0
-sleep, false, 130
-child's lock false
-child's lock true
-unlinked false, a terminal false
-mode 100750 through held
-child read of its parent
-child read of its parent
-child given of its parent
-`]);
-    assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
-a long name ENAMETOOLONG
-read 1000.7, written 2000.123456789
-moved onto a file EEXIST, anew allowed
-given to its owner allowed, to another ENOSYS
-through a copy
-zeros true
-made in the directory that moved true
-in one that is gone ENOENT
-run without its mode EACCES
-`]);
+    await passes('family');
+    await passes('files');
     // A program is told of the files that change, whoever writes them: at last the page, as another host's worker does.
     const files = new SharedFiles(await PrivateFiles.open('watched', sealed), {databases: ['/shared.db']});
     files.create('/shared.db', 'file');
     const writes = (host, said) => Buffer.concat(said).includes('the page writes') ? SharedBytes.from(host.shared.nodes.get('/shared/shared.db').bytes.message, () => true).write(Buffer.from('x'), 0) : setTimeout(writes, 50, host, said);
-    const told = "an append: file\nanother file in its place: file\na child's: file\na child's in the directory: dir\nan append there: dir\na new file: none\na mode: file\na move: dir\nbeside them timed out\n";
-    assert.deepEqual(await run({PWD: '/tmp'}, undefined, ['watches'], (host, said) => { host.mount('/shared', files); writes(host, said); }), [0, `${told}${told}the page writes\ntold of /shared/shared.db\n`]);
+    assert.deepEqual(await run({PWD: '/tmp'}, undefined, ['watches'], (host, said) => { host.mount('/shared', files); writes(host, said); }), [0, cases.watches]);
     files.remove(files.list()[0].bytes, '/shared.db');
     files.close();
-    assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
+    await passes('pipes');
     // A program serves files, which another uses.
-    assert.deepEqual(await run({PWD: '/data'}, undefined, ['directories']), [0, 'has body ctl event, first\n/windows/ctl: no such command\nfollows\ntold an event\nevent 0\n' +
-      'has body ctl event, by a child, twice\n/windows/ctl: no such command\nfollows\nsignal 130\nholds by a child, twice, and itself reads by a child, twice\n']);
+    await passes('directories');
     if (Host.PAUSES || workers) {
       let locks = 0, reading = true;
       const watches = (host, said) => { const process = Host.prototype.process; host.process = function (what) { if (reading &&= !Buffer.concat(said).includes('read')) locks += what.startsWith('lock:'); return process.call(this, what); }; };
-      assert.deepEqual(await run({PWD: '/data'}, undefined, ['readers'], watches), [0, 'read\ncounted 120\nby another handle 7\nand back 8\nalone again 9\ntaken back 9\n']);
+      await passes('readers', watches);
       // 200 reads one after another take the lock once.
       if (workers) assert(locks < 60, `${locks} calls for locks`);
-      assert.deepEqual(await run({PWD: '/data'}, undefined, ['halves']), [0, 'whole 0 0 0\nundone 0 0 0\nonly read refused refused refused\nread 0\nby the same name 0 0 0\nthe same descriptor true\nmany\n']);
+      await passes('halves');
     }
-    if (Host.PAUSES || workers) assert.deepEqual(await run({PWD: '/data'}, undefined, ['turns']), [0, "the child's turn true 0\nstopped 130\n"]);
+    if (Host.PAUSES || workers) await passes('turns');
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
     // The page's own request, once the program has printed that it waits for one.
@@ -706,74 +683,13 @@ run without its mode EACCES
       const conn = host.connect(49152, {push: bytes => { page += Buffer.from(bytes); }, end: () => { ended = true; conn.close(); }});
       conn.write(Buffer.from('GET /page HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
     };
-    assert.deepEqual(await run({PWD: '/data'}, undefined, ['serve'], asks), [0, `taken EADDRINUSE, elsewhere EADDRNOTAVAIL, unix ENOSYS
-nobody came timeout
-closed true
-child got GET /child from 127.0.0.1
-big 3000000
-the page is next
-stopped nil
-`]);
+    await passes('serve', asks);
     assert.match(page, /^HTTP\/1\.1 200 OK\r\n[^]*GET \/page from 127\.0\.0\.1$/);
     assert(ended, 'the server closed what the page asked by');
     const [, held] = await run({PWD: '/data'}, undefined, ['held'], host => {
       host.schemes.tcp = Object.assign((_, stream, held) => { assert(held); stream.opened(); return {write() {}, close() {}}; }, {direct: true});
     });
-    assert.equal(held, `  read allowed
-  write EACCES
-  make EACCES
-  read what is not granted EACCES
-  read it by a link EACCES
-  its own file allowed
-  make in out allowed
-  write under the cap EACCES
-  move the cap EACCES
-  move out of out EACCES
-  remove EACCES
-  list what is not granted EACCES
-  change a mode EPERM
-  signal its parent EPERM
-  variables given nil
-  connect echo.example:7 allowed
-  connect echo.example:8 EACCES
-  connect ECHO.example:7 allowed
-  connect 127.0.0.1:49152 EACCES
-  listen EACCES
-  start a child EACCES
-held exit 0
-  change a mode allowed
-  read allowed
-  write EACCES
-  make EACCES
-  read what is not granted EACCES
-  read it by a link EACCES
-  its own file allowed
-  make in out allowed
-  write under the cap EACCES
-  move the cap EACCES
-  move out of out EACCES
-  remove EACCES
-  list what is not granted EACCES
-  change a mode allowed
-  signal its parent EPERM
-  variables given nil
-  connect echo.example:7 allowed
-  connect echo.example:8 EACCES
-  connect ECHO.example:7 allowed
-  connect 127.0.0.1:49152 EACCES
-  listen EACCES
-  start a child allowed
-held with more exit 0
-child: start: sandbox: isolate needs namespaces, which a web page does not have
-child: start: sandbox: limits.open_files is not enforced in a web page, which does not limit what a program uses
-child: start: sandbox: calls "jit" does not exist in a web page
-child: start: sandbox: credential needs the network relay, which cannot run in a web page
-child: start: sandbox: grant "/tmp/held-in/nothing": does not exist, and must exist when the program starts
-child: start: sandbox: grant "/tmp/held-in/out/link": reached through the link "/tmp/held-in/out/link", which leads out of a grant that gives w or c ("/tmp/held-in/out"): a sandboxed program may have put it there; grant the real path
-child: start: sandbox: the program /bin/page is not granted x: grant it, { path = "/bin/page", letters = "rx" }, or add the "programs" profile for the host's own programs
-child: start: sandbox: the cap of /bin/page leaves no x on the program /bin/page
-sandbox: restrict: a web page can restrict a child, not the running program: start one with Child.start
-`);
+    assert.equal(held, cases.held);
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
@@ -980,23 +896,7 @@ async function saves(compiled, database) {
   host.stdin.push(Buffer.from('early'));
   assert.deepEqual(await resumed, {note: {word: 'noted'}});
   assert.equal(await host.run(compiled), 0);
-  assert.equal(Buffer.concat(said).toString(), `saves
-typed early, the clock went on true
-slept it all true
-filled 500000 0
-guards 143
-echoes a line 1
-computed 137
-within sent before true
-out nil ECONNRESET
-no name, a name, the same file true
-changed /tmp/named
-a child's lock false
-a child writes true
-then 2
-rows 2
-ended 0
-`);
+  assert.equal(Buffer.concat(said).toString(), cases.saved);
   assert.equal(await files.takes(), null, 'an image that was taken is there again');
   close();
   {
