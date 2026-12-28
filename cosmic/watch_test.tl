@@ -255,6 +255,7 @@ local function test_a_database_and_a_snapshot_of_a_volume(tmp: string)
   assert(Fs.write(tmp .. "/v/file", "three"))
   told(still, "", "a change of today")
   assert(then_:close())
+  told(still, tmp .. "/then/file", "the end of what the snapshot holds")
 end
 
 local function test_ends_of_a_wait(tmp: string)
@@ -341,6 +342,65 @@ local function test_ends_of_a_look_that_waits(tmp: string)
       assert(watch.fd == -1)
     end
   end)
+end
+
+--- A volume changes, or is closed, while a look waits for who writes in another one.
+local function test_a_change_during_a_look_that_waits(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/sub"))
+  local memory <close> = assert(Volume.memory())
+  assert(memory:mount(tmp .. "/m"))
+  assert(Fs.write(tmp .. "/m/file", "a"))
+  local writer <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+  for _, how in ipairs({ "written", "closed" }) do
+    Poll.run(function()
+      local watch <close> = assert(Watch.open({ tmp .. "/" .. how .. "/deep", tmp .. "/m/file" }))
+      local waiting = Poll.spawn(function()
+        assert(assert(watch:wait(LONG))[1] == tmp .. "/m/file")
+      end)
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(writer:exec("BEGIN IMMEDIATE"))
+      assert(Fs.symlink(tmp .. "/v/sub", tmp .. "/" .. how))
+      assert(Clock.sleep(Clock.ms(20)))
+      if how == "written" then
+        assert(Fs.write(tmp .. "/m/file", "b"))
+      else
+        assert(memory:close())
+      end
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(writer:exec("ROLLBACK"))
+      assert(waiting:join(LONG))
+    end)
+  end
+end
+
+--- A task that is ended while it looks, or while it opens a watch, leaves no descriptor.
+local function test_a_task_that_is_ended_while_it_looks(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local writer <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+  local first = assert(sys.dup(0))
+  assert(sys.close(first))
+  for _, opens in ipairs({ false, true }) do
+    local _ = Test.raises(function()
+      Poll.run(function()
+        if opens then assert(writer:exec("BEGIN IMMEDIATE")) end
+        Poll.spawn(function()
+          local watch <close> = assert(Watch.open({ tmp .. "/v" }))
+          assert(Fs.write(tmp .. "/v/file", "a"))
+          assert(writer:exec("BEGIN IMMEDIATE"))
+          local _, _ = watch:wait()
+        end)
+        assert(Clock.sleep(Clock.ms(20)))
+        error("ends the other task")
+      end)
+    end, "ends the other task")
+    assert(writer:exec("ROLLBACK"))
+    local after = assert(sys.dup(0))
+    assert(sys.close(after))
+    assert(after == first, tostring(opens))
+  end
 end
 
 local function test_a_volume_whose_database_moved(tmp: string)

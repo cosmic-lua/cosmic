@@ -47,6 +47,10 @@ local task_cancelled = assert(Waits.cancelled, "watch: cosmic.poll sets cancelle
 --- The most links on the way to a file, as on Linux.
 local LINKS_MOST <const> = 40
 
+--- How often a path that changes as it is followed is begun again. Beneath /proc are links that lead nowhere and yet are
+--- there, which would be followed for ever.
+local TRIES_MOST <const> = 40
+
 --- One path that is watched.
 local record Place
   --- The path as it was given.
@@ -56,10 +60,23 @@ local record Place
   --- What the system watches for it, by number: true for what is told of each change, false for a directory or a link on the
   --- way, which is told of as it goes from its name.
   mut held: {integer: boolean}
+  --- What was added of a new `held` that is not whole yet.
+  mut adding: {integer: boolean}
   --- Whether nothing is there. What is watched then is the last directory of the path that is there.
   mut missing: boolean
   --- Whether what is watched may no longer be what the path leads to.
   mut stale: boolean
+end
+
+--- A task that looks at what `watcher` watches, until it is through or is ended.
+local class Look
+  watcher: Watcher
+
+  function __close(self)
+    local watcher = self.watcher
+    watcher.looking = false
+    if watcher.ended then watcher:close() end
+  end
 end
 
 --- What is watched, as [`Watch.open`] gives it. Hold it in a `<close>` variable, or close it with `close`.
@@ -77,6 +94,7 @@ local class Watcher
   --- a change after the look is told.
   function hold(self, place: Place): (true) | (nil, Failure)
     local held: mut {integer: boolean} = {}
+    place.adding = held
     --- Watches `path`, and returns its number: 0 where nothing is there, or it may not be watched and is not `needed`.
     local function add(path: string, whole: boolean, needed: boolean): (integer) | (nil, Failure)
       local id, why, errno = sys.watch_add(self.fd, path, whole)
@@ -84,7 +102,7 @@ local class Watcher
         held[id] = whole or held[id] == true
         return id
       end
-      if errno == sys.ENOENT or errno == sys.ENOTDIR or (errno == sys.EACCES and not needed) then
+      if errno == sys.ENOENT or errno == sys.ENOTDIR or ((errno == sys.EACCES or errno == sys.EPERM) and not needed) then
         return 0
       end
       return nil, Failure.of_errno(errno, why, place.name)
@@ -125,8 +143,11 @@ local class Watcher
           if links > LINKS_MOST then
             return nil, Failure.of_errno(sys.ELOOP, sys.errno_message(sys.ELOOP), place.name)
           end
-          local target, _, _ = sys.readlink(path)
-          if target == nil then return false end
+          local target, link_why, link_errno = sys.readlink(path)
+          if target == nil then
+            if link_errno == sys.ENOENT or link_errno == sys.EINVAL then return false end
+            return nil, Failure.of_errno(link_errno, link_why, place.name)
+          end
           local rest: mut {string} = {}
           for one in target:gmatch("[^/]+") do
             rest[#rest + 1] = one
@@ -158,10 +179,16 @@ local class Watcher
     end
     place.stale = true
     local before = place.held
-    local done, why = follow()
-    while done == false do
-      done, why = follow()
+    local function followed(): (true) | (nil, Failure)
+      for _ = 1, TRIES_MOST do
+        local done, why = follow()
+        if done == nil then return nil, why end
+        if done then return true end
+      end
+      return nil, Failure.of_errno(sys.ENOENT, sys.errno_message(sys.ENOENT), place.name)
     end
+    local done, why = followed()
+    place.adding = {}
     -- What was watched before stays so where this failed.
     if done == nil then
       self:let_go(held)
@@ -191,6 +218,7 @@ local class Watcher
     if ids == nil then return nil, Failure.of_errno(errno, why) end
     local changed: mut {string} = {}
     local trouble: Failure? = nil
+    local waited = false
     for _, place in ipairs(self.places) do
       local came = false
       for _, id in ipairs(ids) do
@@ -204,6 +232,7 @@ local class Watcher
       local was_missing = place.missing
       if came and (was_missing or sys.WATCH_FILES_APART ~= 0) then place.stale = true end
       if place.stale then
+        waited = true
         local held, hold_why = self:hold(place)
         if held == nil then
           trouble = hold_why
@@ -215,12 +244,23 @@ local class Watcher
     end
     -- The next look comes to the trouble again.
     if trouble ~= nil and #changed == 0 then return nil, trouble end
+    -- A volume may have changed while this waited for another one, and that wakes only who waits for the queue.
+    if waited and #changed == 0 then return self:look() end
+    return changed
+  end
+
+  --- The same, during which a `close` of another task waits.
+  function watched_look(self): ({string}) | (nil, Failure)
+    self.looking = true
+    local _ <close>: Look = { watcher = self }
+    local changed, why = self:look()
+    if changed == nil then return nil, why end
     return changed
   end
 
   --- Waits until something changes, at most `timeout_ns` nanoseconds (no limit when nil), and returns the paths that
   --- did, as [`Watch.open`] was given them. Where another program is writing in a volume, this first waits until that one is
-  --- through, also past `timeout_ns`. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
+  --- through, also past `timeout_ns`, and fails after a minute. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
   --- kind "timeout" once the time is over, "cancelled" once the task is cancelled, and "closed" once this is closed; or one of the
   --- system, where a file that came may not be watched: the next wait tries again. One task at a time waits.
   function wait(self, timeout_ns?: integer): ({string}) | (nil, Failure)
@@ -231,10 +271,7 @@ local class Watcher
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if self.fd < 0 then return nil, Failure.closed("the watch is closed") end
-      self.looking = true
-      local changed, why = self:look()
-      self.looking = false
-      if self.ended then self:close() end
+      local changed, why = self:watched_look()
       if changed ~= nil and #changed > 0 then return changed end
       if task_cancelled() or self.fd < 0 then continue end
       if changed == nil then return nil, why end
@@ -257,8 +294,10 @@ local class Watcher
     end
     for _, place in ipairs(self.places) do
       local before = place.held
-      place.held = {}
+      local adding = place.adding
+      place.held, place.adding = {}, {}
       self:let_go(before)
+      self:let_go(adding)
     end
     self.fd = -1
     Poll.closing(fd)
@@ -290,18 +329,21 @@ function Watch.open(paths: {string}): (Watch.Watcher) | (nil, Failure)
       if here == nil then return nil, Failure.of_errno(errno, why, name) end
       path = here .. "/" .. name
     end
-    places[i] = { name = name, path = path, held = {}, missing = false, stale = true }
+    places[i] = { name = name, path = path, held = {}, adding = {}, missing = false, stale = true }
   end
   local fd, why, errno = sys.watch_open()
   if fd == nil then return nil, Failure.of_errno(errno, why) end
-  local watcher: Watch.Watcher = { fd = fd, places = places, looking = false, ended = false }
+  local watcher: Watch.Watcher = { fd = fd, places = places, looking = true, ended = true }
+  -- Closed unless all of it is watched.
+  local _ <close>: Look = { watcher = watcher }
   for _, place in ipairs(places) do
     local held, hold_why = watcher:hold(place)
     if held == nil then
-      watcher:close()
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       return nil, hold_why
     end
   end
+  watcher.ended = false
   return watcher
 end
 

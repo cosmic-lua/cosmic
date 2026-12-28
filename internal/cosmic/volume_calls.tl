@@ -1823,12 +1823,12 @@ function VolumeCalls.close(files: Files)
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do
-    if queue.heard[files] ~= true then continue end
-    queue.heard[files], queue.woken[files] = nil, nil
     local ended: mut {integer} = {}
     for number, one in pairs(queue.watched) do
       if one.files == files then ended[#ended + 1] = number end
     end
+    if #ended == 0 and queue.heard[files] ~= true then continue end
+    queue.heard[files], queue.woken[files] = nil, nil
     for _, number in ipairs(ended) do
       queue.watched[number] = nil
       queue.came[#queue.came + 1] = -number
