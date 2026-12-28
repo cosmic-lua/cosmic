@@ -17,6 +17,7 @@ local logger = require("internal.build.logger")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local type tree_type = require("internal.build.tree")
 
+local type Loading = require("internal.cosmic.loading")
 local log = logger.log
 
 -- Require modules lazily inside what needs them, so a verb's command line
@@ -160,6 +161,13 @@ local function with_tree_hint(trouble: string, root: Root): string
     "project's root"
 end
 
+--- Gives the program that is to run the checker, for [`cosmic.load`]: its code is read when the program first loads a file.
+local function lend_checker()
+  require("internal.cosmic.loading").load = function(asked: Loading.Asked): Loading.Loaded
+    return require("internal.build.loading").load(asked)
+  end
+end
+
 --- Runs the module `name`, the file `file` of the tree `tree_root`, from the projection `database` a build of the tree
 --- wrote, with `argv` as the run's command line, the file at slot 1.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
@@ -194,6 +202,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   source_run.main = name
   source_run.projection = database
   standalone.measure()
+  lend_checker()
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
@@ -426,6 +435,7 @@ local function run_alone(file: string, argv: {string}): integer?
   for _, given in ipairs(argv) do
     shifted[#shifted + 1] = given
   end
+  lend_checker()
   return standalone.run(shifted, nil, name)
 end
 
@@ -576,6 +586,7 @@ function Dispatch.main(argv: {string}): integer
     -- internal.build.standalone. What bin/zig and bin/vendor run, so a stale
     -- core never stops the tool that rebuilds it.
     local standalone = require("internal.build.standalone")
+    lend_checker()
     return standalone.run(argv)
   end
   -- COSMIC_STANDALONE=1 runs a file (a first word ending .tl, which no
@@ -587,6 +598,7 @@ function Dispatch.main(argv: {string}): integer
     for _, given in ipairs(argv) do
       shifted[#shifted + 1] = given
     end
+    lend_checker()
     return require("internal.build.standalone").run(shifted, true)
   end
   if word ~= nil and word:sub(-3) == ".tl" and require("cosmic.env").get("COSMIC_STANDALONE") ~= "0" then

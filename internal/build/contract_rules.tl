@@ -49,6 +49,8 @@ local casts: {string: string} = {
   ["cmd/cosmic/dispatch.tl:run_projected"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
 
+  ["cosmic/load.tl:trust"] =
+    "gives what a file returned the type that the checker, which the program runs, has just checked the file against",
   ["cosmic/shape.tl:trust"] =
     "the one cast from any, to the `{A}` of a list, of a dense table of what the element spec checked, " ..
     "which Json.array then marks a JSON array",

@@ -458,6 +458,9 @@ print(count("[1, 2, 3]"))
 3
 ```
 
+To run a file that a person may change while the program runs, such as a view or a rule, name its type and load it by its
+path with [`cosmic.load`]: `Load.file_of("Parts.View")` loads files that return a `Parts.View`. The checker checks a file
+each time that it changes.
 
 ## reading an array by index
 
@@ -1421,6 +1424,7 @@ true	/no/such/file: No such file or directory
 [`cosmic.array`]: ../../cosmic/array.tl
 [`cosmic.defer`]: ../../cosmic/defer.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl
+[`cosmic.load`]: ../../cosmic/load.tl
 [`cosmic.net`]: ../../cosmic/net.tl
 [`cosmic.number`]: ../../cosmic/number.tl
 [`cosmic.sqlite`]: ../../cosmic/sqlite.tl

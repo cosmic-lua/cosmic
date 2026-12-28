@@ -1411,6 +1411,27 @@ local function past_syntax(made: Pipeline.Alone, file: string, text: string,
   return { code = nil, lines = Driver.texts(told), told = told, implicit = more.implicit, later = #(more.edits or {}) }
 end
 
+--- Resolves the calls the build completes ([`TreeProgram.splice`]) in each module of `nearby` that `module` of `build`
+--- requires, directly or through another, those a module requires before it. The first refusal, or nil.
+local function splice_nearby(build: Driver.Build, module: string, nearby: {string: Pipeline.Nearby}): Driver.Told?
+  local seen: mut {string: boolean} = {}
+  local function visit(name: string): Driver.Told?
+    local read = build:parsed(name)
+    if seen[name] == true or read == nil then return nil end
+    seen[name] = true
+    for _, required in ipairs(read.chunk.requires) do
+      -- The build asks its provider for the module, which fills `nearby`.
+      local inner = visit(required.module)
+      if inner ~= nil then return inner end
+    end
+    local near = nearby[name]
+    if near == nil then return nil end
+    local spliced, refusal = TreeProgram.splice(build, name, near.file)
+    return if spliced == nil then refusal else nil end
+  end
+  return visit(module)
+end
+
 function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Options, tests?: boolean,
                                      declared_return?: boolean, entry_point?: boolean): {Pipeline.Alone}
   -- Each a module of its own. A text that names `lone` could require another item's module, which alone it could not,
@@ -1442,8 +1463,12 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
   local lowered: mut {string} = {}
   for i, entry in ipairs(entries) do
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, as the tree's compile does.
+    local near = options.nearby
+    local near_trouble = if near ~= nil then splice_nearby(build, assert(entry[3]), near) else nil end
     local spliced, spec_trouble = TreeProgram.splice(build, assert(entry[3]), assert(entry[1]))
-    if spliced == nil then
+    if near_trouble ~= nil then
+      refused[i] = Pipeline.refused({ near_trouble })
+    elseif spliced == nil then
       refused[i] = Pipeline.refused({ spec_trouble })
     else
       lowered[#lowered + 1] = assert(entry[3])
@@ -1494,6 +1519,11 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       return Pipeline.refused({ { file = file, text = file .. ": the kept build has no module lone" } })
     end
     local build = b.build
+    local near = options.nearby
+    local near_trouble = if near ~= nil then splice_nearby(build, "lone", near) else nil end
+    if near_trouble ~= nil then
+      return Pipeline.refused({ near_trouble })
+    end
     local spliced, spec_trouble = TreeProgram.splice(build, "lone", file)
     if spliced == nil then
       return Pipeline.refused({ spec_trouble })
