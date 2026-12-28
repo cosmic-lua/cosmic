@@ -887,7 +887,7 @@ local SUBCOMMANDS <const>: {string: function(verb.Io, function(string), Tailscal
 
 --- The commands that join a tailnet as a node of their own.
 local JOINING <const>: {string: boolean} = {
-  proxy = true, browse = true, run = true, connect = true, forward = true,
+  proxy = true, browse = true, run = true, connect = true, forward = true, exec = true, machine = true,
 }
 
 --- Runs the subcommand Flags.dispatch read (`read`): asks the daemon, or
@@ -928,11 +928,12 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
---- The slot of the program of a `run` in `argv`; nil for none, and for
+--- The slot of the program of a `run` or an `exec` in `argv`; nil for none, and for
 --- any other subcommand.
 function verb.program_slot(argv: {string}): integer?
-  if argv[2] ~= "run" then return nil end
-  return assert(assert(assert(Verb.subcommands)["run"]).rest)(argv, 3)
+  local sub = argv[2]
+  if sub ~= "run" and sub ~= "exec" then return nil end
+  return assert(assert(assert(Verb.subcommands)[sub]).rest)(argv, 3)
 end
 
 --- The `tailscale` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
@@ -946,7 +947,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   program_slot = verb.program_slot,
-  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its up, down, logout and serve run only in a terminal of the desktop, and exit 5 elsewhere. Its proxy, browse and forward run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), and connect 0 once the connection ended, 5 where it failed or no node runs.",
+  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its up, down, logout and serve run only in a terminal of the desktop, and exit 5 elsewhere. Its proxy, browse, forward and machine run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), its exec with the status of the program of the other machine, 5 where that machine could not be reached or was lost, and connect 0 once the connection ended, 5 where it failed or no node runs.",
   passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl, cmd/cosmic/tailnet_test.tl)",
 }
 

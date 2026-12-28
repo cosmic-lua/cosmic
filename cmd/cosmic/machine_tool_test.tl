@@ -1,9 +1,12 @@
 --- `cosmic machine` as a client has it: a process that takes requests and tells what happens. They declare `tool`, as the
 --- programs that a machine runs are cosmic.
 
+local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local type Failure = require("cosmic.failure")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
@@ -62,8 +65,8 @@ local class Client
   end
 end
 
-local function machine(tmp: string): Client
-  local started = Test.cosmic({ "machine" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+local function machine(tmp: string, disk?: string): Client
+  local started = Test.cosmic(if disk ~= nil then { "machine", disk } else { "machine" } end, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
   local child = assert(Child.start(started.argv, started.options))
   return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
 end
@@ -82,6 +85,30 @@ local function test_a_client_writes_checks_and_runs_a_program(tmp: string)
   client:ask({ id = "run", start = { words = { "hello.tl" } } })
   assert(client:status("run") == 0)
   assert(client.said["run:1"] == "hello 42\n")
+end
+
+--- The files of a machine with a disk are in one file, which another machine goes on with. A program that is built there
+--- runs, and has them too.
+local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
+  do
+    -- A git of the system, which does not see the disk.
+    assert(Fs.mkdirs(tmp .. "/sys"))
+    assert(Fs.write(tmp .. "/sys/git", "#!/none\n", 0x1ed))
+    local client <close> = machine(tmp, "disk.db")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "pwd; mkdir -p bin p/cmd/made; cat > p/cmd/made/main.tl; cd p && cosmic build --host cmd/made -o ~/bin; cd; git init r && ls -A r" }, env = { PATH = "/machine/bin:" .. tmp .. "/sys:" .. (Env.read("PATH") or "") } } })
+    client:types("sh", 'local Fs = require("cosmic.fs")\nreturn function(): integer assert(Fs.write("wrote", "by it")) return 0 end\n')
+    client:ask({ id = "sh", eof = true })
+    local built = client:status("sh")
+    assert(built == 0, client.said["sh:2"])
+    assert(client.said["sh:1"]!:sub(1, 9) == "/machine\n")
+    -- That is `cosmic git`.
+    assert(client.said["sh:1"]!:sub(-6) == "\n.git\n", client.said["sh:1"])
+  end
+  assert(Fs.stat(tmp .. "/p") == nil)
+  local client <close> = machine(tmp, "disk.db")
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "made && cat wrote" } } })
+  assert(client:status("sh") == 0, client.said["sh:2"])
+  assert(client.said["sh:1"] == "by it")
 end
 
 --- Two outputs come apart, but for a terminal, which has both in their order.
@@ -197,4 +224,50 @@ local function test_the_end_of_the_requests_ends_all(tmp: string)
   assert(result.code == 0)
   local alive, _ = sys.kill(pid, 0)
   assert(not alive, "the program outlived its machine")
+end
+
+--- A program that [`Machine.call`] runs reads and writes as one started here, and is sent the caller's signals.
+local function test_a_call_runs_one_program(tmp: string)
+  local client <close> = machine(tmp)
+  local said: mut {string} = { "", "" }
+  Poll.run(function()
+    local signals: Channel.Queue<integer> = Channel.new({ capacity = 1 })
+    local status = assert(Machine.call(assert(client.child.stdout_stream), assert(client.child.stdin_stream), {
+      start = { words = { "sh", "-c", "cat; echo err >&2; sleep 1000" } },
+      input = Stream.from_string("typed\n"), signals = signals,
+      output = function(fd: integer, bytes: string): (true) | (nil, Failure)
+        said[fd] = said[fd]! .. bytes
+        if fd == 2 then assert(signals:send(sys.SIGINT)) end
+        return true
+      end,
+    }))
+    assert(status == 130, tostring(status))
+  end)
+  assert(said[1] == "typed\n" and said[2] == "err\n", said[1]! .. said[2]!)
+end
+
+--- One that cannot start is told as its own words would be, and a machine that ends first is a failure.
+local function test_a_call_that_fails(tmp: string)
+  local client <close> = machine(tmp)
+  local said = ""
+  local function output(fd: integer, bytes: string): (true) | (nil, Failure)
+    assert(fd == 2)
+    said = said .. bytes
+    return true
+  end
+  local events, requests = assert(client.child.stdout_stream), assert(client.child.stdin_stream)
+  Poll.run(function()
+    assert(Machine.call(events, requests, { start = { words = {} }, output = output }) == 126)
+    assert(said == "cosmic: machine: start names no program\n", said)
+    local lost, why = Machine.call(events, requests, {
+      start = { words = { "sh", "-c", "echo on >&2; sleep 1000" } },
+      output = function(_: integer, _: string): (true) | (nil, Failure)
+        assert(client.child:stop(sys.SIGKILL))
+        return true
+      end,
+    })
+    assert(lost == nil and why.message == "the machine ended before the program did", tostring(why))
+    local none, unread = Machine.call(Stream.from_string("SSH-2.0-x\n"), Stream.collect(), { start = { words = { "sh" } }, output = output })
+    assert(none == nil and unread.message:find("no machine answers there", 1, true) ~= nil, tostring(unread))
+  end)
 end

@@ -57,6 +57,7 @@ local no_dash_word <const>: {string:string} = {
   ["git add"] = "paths of the repository, staged",
   ["git diff"] = "paths of the repository, compared",
   ["archive create"] = "the archive's kind is read from its name, and its paths are packed as a tree",
+  ["machine"] = "a SQLite database, changed in place, and standard input holds the requests",
 }
 
 --- Whether an option's value names a file or a path.

@@ -88,6 +88,9 @@
 --- - `host.mjs`, the script that runs them in a web worker. Its
 ---   `loadProgram(url)` loads the core and those parts from the folder's
 ---   address, and the others behind them, for its `Host`.
+--- - `passkey.mjs`, whose `makePasskey(title)` and `askPasskey()` answer a
+---   page with `{id, key}`: 32 bytes that only that passkey gives, as the key
+---   of an encrypted [`cosmic.volume`].
 --- - `worker_http.mjs`, whose `fetched` takes the program's https
 ---   to the browser's `fetch`: `new Host({schemes: {tls: fetched}})`. A site
 ---   answers it as it lets other pages read it (CORS). Its `Incoming` and

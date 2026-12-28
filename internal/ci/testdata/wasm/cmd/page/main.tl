@@ -34,6 +34,8 @@ local function in_child(word: string): integer
   elseif word == "get" then
     local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
     print("child got " .. reply.body)
+  elseif word == "safe" then
+    print("child read " .. assert(Fs.read("/safe/word")))
   elseif word == "long" then
     for _ = 1, 6 do
       print(string.rep("y", 49999))
@@ -112,6 +114,11 @@ local function family(): integer
   print("unlinked " .. tostring(gone == true) .. ", a terminal " .. tostring(sys.isatty(null)))
   assert(sys.close(null))
   print("mode " .. string.format("%o", assert(sys.stat("/tmp/held")).mode) .. " through " .. assert(sys.readlink("/tmp/link")))
+  -- A child has the volumes of its parent, and is given the key of one that is encrypted.
+  local safe <close> = assert(Volume.open("/tmp/safe.db", { key = string.rep("k", 32) }))
+  assert(safe:mount("/safe"))
+  assert(Fs.write("/safe/word", "of its parent"))
+  local _ = child("safe", { timeout_ns = Clock.seconds(20) })
   return 0
 end
 
@@ -507,6 +514,14 @@ local function main(words: {string}): integer
   assert(Fs.append("/home/notes/visits", "x"))
   assert(sys.chdir("/home/notes"))
   print("in a volume " .. assert(Fs.read("visits")) .. " in " .. assert(sys.getcwd()))
+  -- An encrypted one, which only its key opens.
+  local key = string.rep("k", 32)
+  local safe <close> = assert(Volume.open("/data/safe.db", { key = key }))
+  assert(safe:mount("/safe"))
+  assert(Fs.append("/safe/visits", "y"))
+  print("encrypted " .. assert(Fs.read("/safe/visits")))
+  local _, locked = Volume.open("/data/safe.db")
+  print(locked!.message)
   return 7
 end
 
