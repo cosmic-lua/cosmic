@@ -667,7 +667,7 @@ end
 
 --- Each exported function under `paths` (all of the tree where none) that no code outside its own file uses, tests
 --- left out, as `cosmic uses --unused` finds them (a `main` left out too): what could be local or dropped, as
---- `Module.name` (`Text.center`),
+--- `Module.name` (`Words.center`),
 --- in file and line order; raises where `cosmic uses` fails.
 --- @entry an agent's snippet calls it by name
 function Host.unused(paths?: {string}): mut {string}

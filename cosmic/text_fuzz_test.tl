@@ -1,0 +1,135 @@
+--- Fuzz properties for [`Text.Buffer`]: whatever two writers and a program do in any order, the text says what the changes said, a writer that is behind loses nothing of the
+--- others, all undone and made again is the same text, and a text from [`Text.restore`] goes on as the first one does.
+--- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
+
+local Array = require("cosmic.array")
+local Fuzz = require("cosmic.fuzz")
+local Test = require("cosmic.test")
+local Text = require("cosmic.text")
+
+Test.policy{}
+
+local PIECES <const> = { "a", "b", "\n", "a\n", "é", "😀", "ab\nb\n" }
+local WRITERS <const> = { "will", "agent" }
+
+local function gen_text(src: Fuzz.Source, max: integer): string
+  local out: mut {string} = {}
+  while Fuzz.more(src, #out, max) do
+    out[#out + 1] = Fuzz.pick(src, PIECES)
+  end
+  return table.concat(out)
+end
+
+--- A text, and then four fields for each act: what it is, two numbers, and a text.
+local function gen_acts(src: Fuzz.Source): string
+  local out: mut {string} = { gen_text(src, 10) }
+  while Fuzz.more(src, #out // 4, 24) do
+    out[#out + 1] = tostring(src:int(0, 11))
+    out[#out + 1] = tostring(src:int(0, 40))
+    out[#out + 1] = tostring(src:int(0, 6))
+    out[#out + 1] = gen_text(src, 4)
+  end
+  return Fuzz.pack(out)
+end
+
+--- `body` with the parts of `change` made in order, or nil where one does not fit.
+local function replayed(body: string, change: Text.Change): string?
+  for _, part in ipairs(change.parts) do
+    if body:sub(part.start, part.start + #part.was - 1) ~= part.was then return nil end
+    body = body:sub(1, part.start - 1) .. part.now .. body:sub(part.start + #part.was)
+  end
+  return body
+end
+
+--- Makes one act, and returns the change, or nil where nothing was left to take back.
+local function act(text: Text.Buffer, how: integer, one: integer, two: integer, now: string, version: integer, size: integer): Text.Change?
+  local writer = Array.at(WRITERS, how % 2 + 1)
+  if how < 4 then
+    local start = one % (size + 1) + 1
+    return text:replace(start, math.min(start + two - 1, size), now, { by = writer, version = version, typed = two < 2 })!
+  elseif how < 6 then
+    return text:replace(1, 0, now)!
+  elseif how < 8 then
+    return text:set(now, { by = writer })!
+  end
+  return if how < 10 then text:undo(writer) else text:redo(writer) end
+end
+
+local function fuzz_changes_hold_together(): Fuzz.Target
+  return Fuzz.target({
+    name = "text changes",
+    gen = gen_acts,
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local text = Text.new(Array.at(fields, 1))
+      local bodies: mut {string} = { text:body() }
+      local mark = text:mark(2, 4)
+      for i = 2, #fields - 3, 4 do
+        local how, one, two = math.tointeger(tonumber(fields[i]))!, math.tointeger(tonumber(fields[i + 1]))!, math.tointeger(tonumber(fields[i + 2]))!
+        local before = text:body()
+        local version = math.max(text:version() - one % 4, 0)
+        local copy = Text.restore(text:save())!
+        local change = act(text, how, one, two, Array.at(fields, i + 3), version, #Array.at(bodies, version + 1))
+        if change ~= nil and #change.parts > 0 then
+          local body = text:body()
+          bodies[#bodies + 1] = body
+          if replayed(before, change) ~= text:body() then
+            return false, "the parts do not make the change"
+          end
+        elseif text:body() ~= before then
+          return false, "a change is not told"
+        end
+        if how >= 8 then
+          act(copy, how, one, two, "", 0, 0)
+          if copy:body() ~= text:body() then
+            return false, "a saved text does not go on as the first"
+          end
+        elseif how >= 6 and text:body() ~= Array.at(fields, i + 3) then
+          return false, "set does not make the text"
+        end
+        if mark.start < 1 or mark.stop < mark.start - 1 or mark.stop > #text:body() then
+          return false, "a mark is out of the text"
+        end
+      end
+      for _, writer in ipairs(WRITERS) do
+        while text:redo(writer) ~= nil do end
+        local whole = text:body()
+        local steps = 0
+        while text:undo(writer) ~= nil do steps = steps + 1 end
+        for _ = 1, steps do
+          text:redo(writer)
+        end
+        if text:body() ~= whole then return false, "all undone and made again is another text" end
+      end
+      return true, ""
+    end,
+  })
+end
+
+--- A text, and for each of two writers at the same version what they make of it.
+local function gen_two(src: Fuzz.Source): string
+  return Fuzz.pack({ gen_text(src, 10), gen_text(src, 10), gen_text(src, 10) })
+end
+
+local function fuzz_an_undo_leaves_only_the_work_of_the_other(): Fuzz.Target
+  return Fuzz.target({
+    name = "text undo beside another",
+    gen = gen_two,
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local base, ours, theirs = Array.at(fields, 1), Array.at(fields, 2), Array.at(fields, 3)
+      local text = Text.new(base)
+      local _, ours_why = text:set(ours, { by = "will" })
+      local _, theirs_why = text:set(theirs, { by = "agent", version = 0 })
+      if ours_why ~= nil or theirs_why ~= nil then return false, "a change is refused" end
+      local both = text:body()
+      text:undo("agent")
+      if text:body() ~= ours then
+        return false, "the text without the agent is not that of the person"
+      end
+      text:redo("agent")
+      if text:body() ~= both then return false, "the change made again is another one" end
+      return true, ""
+    end,
+  })
+end
