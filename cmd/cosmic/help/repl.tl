@@ -29,13 +29,13 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a prompt for Teal, checked entry by entry",
+  about = "start a Teal prompt, checked entry by entry",
   usage = "[--prompt] [file.tl]",
   spec = {
-    ["--prompt"] = { about = "print the prompt, though the input is no terminal" },
+    ["--prompt"] = { about = "print the prompt even when input is not a terminal" },
   },
   examples = {
-    { line = "", about = "a prompt with the standard library at hand" },
+    { line = "", about = "start a prompt with the standard library at hand" },
     { line = "setup.tl", about = "begin with what a file declares" },
   },
 }

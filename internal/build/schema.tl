@@ -430,7 +430,7 @@ end
 function schema.hold(db: Sqlite.Handle): (Build) | (nil, Failure)
   local objects, count_why = db:one("SELECT count(*) FROM main.sqlite_schema")
   if objects == nil then
-    return nil, count_why or Failure.new("internal.build.schema: the count of schema objects gave no row")
+    return nil, count_why or Failure.new("internal.build.schema: schema object count returned no row")
   end
   if objects:integer(1) == 0 then
     for _, statement in ipairs(schema.settings("")) do

@@ -58,7 +58,7 @@ local function sums(algorithm: Hash.Algorithm): function(Command): integer
       end
     end
     if lines == 0 and command.status == 0 then
-      command:stop("no line there has a digest and a name")
+      command:stop("no line has a digest and a name")
     end
     if wrong > 0 then
       command.status = 1
@@ -237,7 +237,7 @@ local function od_kind(command: Command, kind: string): function(string): string
   end
   local size = math.tointeger(tonumber(digits)) or 4
   if size ~= 1 and size ~= 2 and size ~= 4 and size ~= 8 then
-    command:stop("-t " .. kind .. ": a size is 1, 2, 4 or 8")
+    command:stop("-t " .. kind .. ": size must be 1, 2, 4 or 8")
   end
   local widths: {string: {integer: integer}} = {
     x = { [1] = 2, [2] = 4, [4] = 8, [8] = 16 }, o = { [1] = 3, [2] = 6, [4] = 11, [8] = 22 },
@@ -333,7 +333,7 @@ end
 
 local function xxd(command: Command): integer
   local options = command:options("rpl:s:c:g:ui", { len = "l", seek = "s", cols = "c", groupsize = "g", revert = "r", postscript = "p", include = "i" })
-  if #options.words > 2 then command:misused("give one file, and one to write") end
+  if #options.words > 2 then command:misused("give at most two files: input and output") end
   local from, to = options.words[1] or "-", options.words[2]
   local out = if to ~= nil then command:create(to).output or command.out else command.out end
   if options:has("r") then
@@ -610,12 +610,12 @@ local function patched(command: Command, above: string, name: string): string
   local step = above
   for _, part in ipairs(parts) do
     if RelativeName.is_git(part) then
-      command:stop("the patch names `" .. name .. "`, which is git's own; name the file to patch it all the same", 2)
+      command:stop("the patch names `" .. name .. "`, which is git's own; name the file explicitly to patch it", 2)
     end
     step = command:join(step, part)
     local one = command:stat(step, true)
     if one ~= nil and one.kind == "link" then
-      command:stop("the patch names `" .. name .. "`, and `" .. step .. "` is a link; name the file to patch it all the same", 2)
+      command:stop("the patch names `" .. name .. "`, and `" .. step .. "` is a link; name the file explicitly to patch it", 2)
     end
   end
   return step
@@ -656,7 +656,7 @@ local function held(run: Patching, path: string): (Patched | false)?
   local found: Patched | false = false
   if at ~= nil then
     if at.kind ~= "file" then
-      command:say(path .. ": it is a " .. at.kind .. ", and only files are patched")
+      command:say(path .. ": is a " .. at.kind .. "; patch only modifies files")
       return nil
     end
     local text = command:read(path)
@@ -826,7 +826,7 @@ local function patch(command: Command): integer
       command:stop("the patch moves or copies `" .. path .. "` to itself", 2)
     end
     if written ~= nil and (written:sub(1, 2) == "12" or written:sub(1, 2) == "16") then
-      command:say(result .. ": the patch makes a link or a submodule, and only files are patched")
+      command:say(result .. ": patch creates a link or submodule; patch only modifies files")
       status = 1
       continue
     end
@@ -848,7 +848,7 @@ local function patch(command: Command): integer
     -- Lines put into nothing make a file, whatever names the patch gives it.
     local makes = not moves and (old == nil or (#entry.hunks == 1 and covers == 0))
     if (old == nil and before is Patched and before.text ~= "") or (there ~= false and (leaves[result] ~= true or there ~= run.first[result])) then
-      command:say(result .. ": the patch makes this file, and it is there already")
+      command:say(result .. ": patch creates this file, but it already exists")
       status = 1
       continue
     end
@@ -869,7 +869,7 @@ local function patch(command: Command): integer
     end
     local after = done.text
     if after == nil then
-      if #done.rejects > 0 then command:say(path .. " is as it was") end
+      if #done.rejects > 0 then command:say(path .. " is unchanged") end
       continue
     end
     if uncopies then
@@ -879,7 +879,7 @@ local function patch(command: Command): integer
       continue
     end
     if after ~= "" and new == nil then
-      command:say(path .. " has more in it than the patch deletes, and is kept")
+      command:say(path .. " has more content than the patch deletes; keeping it")
       status = 1
     end
     if after == "" and (new == nil or (options:has("E") and not moves)) then
@@ -904,13 +904,13 @@ local function patch(command: Command): integer
     if of is Patched and of.text == copy.text and run.now[copy.path] == copy.file then
       run.now[copy.path] = false
     else
-      command:say(copy.path .. " is no longer a copy of " .. copy.source .. ", and is kept")
+      command:say(copy.path .. " is not a copy of " .. copy.source .. "; keeping it")
       status = 1
     end
   end
   local lost = next(owed)
   if lost ~= nil then
-    command:stop("the patch writes over `" .. lost .. "` and did not move it; no file is changed", 1)
+    command:stop("the patch overwrites `" .. lost .. "` without moving it; no file is changed", 1)
   end
   if not options:has("n") then put_patched(run) end
   return math.max(status, command.status)
@@ -933,7 +933,7 @@ local function dd(command: Command): integer
     return if text == nil then otherwise else command:size(text) end
   end
   local block = size("bs", size("ibs", 512))
-  if block < 1 then command:stop("a block has at least 1 byte") end
+  if block < 1 then command:stop("block size must be at least 1 byte") end
   local conv: mut {string: boolean} = {}
   for one in (values["conv"] or ""):gmatch("[^,]+") do
     if one ~= "notrunc" and one ~= "sync" and one ~= "ucase" and one ~= "lcase" and one ~= "noerror" and one ~= "fsync" and one ~= "swab" then
@@ -1009,13 +1009,15 @@ local function split(command: Command): integer
       suffix = letters:sub(at, at) .. suffix
       left = left // #letters
     end
-    if left > 0 then command:stop("the names that -a allows are all used") end
+    if left > 0 then command:stop("no suffix names left for -a") end
     n = n + 1
     return command:create(prefix .. suffix)
   end
   local bytes: integer? = if options:has("b") then command:size(options.values["b"] or "1") else nil end
   local lines = command:count(options, "l", 1000)
-  if (bytes or 1) < 1 or lines < 1 then command:stop("a part has at least 1 line or byte") end
+  if (bytes or 1) < 1 or lines < 1 then
+    command:stop("part size must be at least 1 line or byte")
+  end
   while true do
     local first: string | false = false
     local whole = true
@@ -1110,23 +1112,23 @@ end
 local DIGEST <const> = "[-c] [FILE]..."
 
 local Data: Commands.Applets = {
-  md5sum = { usage = DIGEST, about = "MD5 digests of files, or with -c check a list of them (not safe against forgery)", run = sums("unsafe-md5") },
-  sha1sum = { usage = DIGEST, about = "SHA-1 digests of files, or with -c check a list of them (not safe against forgery)", run = sums("unsafe-sha1") },
-  sha256sum = { usage = DIGEST, about = "SHA-256 digests of files, or with -c check a list of them", run = sums("sha256") },
-  sha384sum = { usage = DIGEST, about = "SHA-384 digests of files, or with -c check a list of them", run = sums("sha384") },
-  sha512sum = { usage = DIGEST, about = "SHA-512 digests of files, or with -c check a list of them", run = sums("sha512") },
-  sha3sum = { usage = "[-a 224|256|384|512] " .. DIGEST, about = "SHA-3 digests of files, or with -c check a list of them", run = sha3sum },
-  cksum = { usage = "[FILE]...", about = "the POSIX checksum and size of files", run = cksum },
+  md5sum = { usage = DIGEST, about = "print MD5 digests of files, or check a list with -c (not safe against forgery)", run = sums("unsafe-md5") },
+  sha1sum = { usage = DIGEST, about = "print SHA-1 digests of files, or check a list with -c (not safe against forgery)", run = sums("unsafe-sha1") },
+  sha256sum = { usage = DIGEST, about = "print SHA-256 digests of files, or check a list with -c", run = sums("sha256") },
+  sha384sum = { usage = DIGEST, about = "print SHA-384 digests of files, or check a list with -c", run = sums("sha384") },
+  sha512sum = { usage = DIGEST, about = "print SHA-512 digests of files, or check a list with -c", run = sums("sha512") },
+  sha3sum = { usage = "[-a 224|256|384|512] " .. DIGEST, about = "print SHA-3 digests of files, or check a list with -c", run = sha3sum },
+  cksum = { usage = "[FILE]...", about = "print the POSIX checksum and size of files", run = cksum },
   od = { usage = "[-A d|o|x|n] [-t x1|c|...] [-j SKIP] [-N COUNT] [-v] [FILE]...", about = "show bytes in octal or another form", run = od },
   hexdump = { usage = "[-C] [-n COUNT] [-s SKIP] [-v] [FILE]...", about = "show bytes in hexadecimal; -C with their text", run = hexdump },
   hd = { usage = "[-n COUNT] [-s SKIP] [-v] [FILE]...", about = "show bytes in hexadecimal with their text", run = hexdump },
-  xxd = { usage = "[-r] [-p] [-i] [-l COUNT] [-s SKIP] [-c WIDTH] [FILE [OUTPUT]]", about = "show bytes in hexadecimal, or with -r turn that back", run = xxd },
+  xxd = { usage = "[-r] [-p] [-i] [-l COUNT] [-s SKIP] [-c WIDTH] [FILE [OUTPUT]]", about = "show bytes in hexadecimal, or convert back with -r", run = xxd },
   cmp = { usage = "[-l] [-s] [-n COUNT] FILE [FILE]", about = "compare two files byte by byte", run = cmp },
-  diff = { usage = "[-u] [-U LINES] [-qrNsiwbB] OLD NEW", about = "the lines in which two files or directories differ", run = diff },
+  diff = { usage = "[-u] [-U LINES] [-qrNsiwbB] OLD NEW", about = "show lines that differ between two files or directories", run = diff },
   patch = { usage = "[-p COUNT] [-R] [-i PATCH] [--dry-run] [FILE]", about = "change files as a diff says", run = patch },
   dd = { usage = "[if=FILE] [of=FILE] [bs=SIZE] [count=N] [skip=N] [seek=N] [conv=notrunc,sync,...]", about = "copy by blocks", run = dd },
-  split = { usage = "[-l LINES] [-b SIZE] [-a LENGTH] [-d] [FILE [PREFIX]]", about = "cut a file in parts", run = split },
-  file = { usage = "[-bL] FILE...", about = "tell what files are by what they hold", run = file },
+  split = { usage = "[-l LINES] [-b SIZE] [-a LENGTH] [-d] [FILE [PREFIX]]", about = "split a file into parts", run = split },
+  file = { usage = "[-bL] FILE...", about = "identify file types from their contents", run = file },
 }
 
 return Data

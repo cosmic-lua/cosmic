@@ -79,7 +79,7 @@ local function test_a_branch_that_is_no_probe_is_never_deleted()
     [pushes_of("probe-old")] = pushed("2026-12-01T00:00:00Z"),
     ["DELETE /git/refs/heads/claude/probe-old"] = GONE,
   })
-  assert(not ok and #deletes == 0 and said:find("refs/heads/main, which is no probe branch", 1, true) ~= nil, said)
+  assert(not ok and #deletes == 0 and said:find("refs/heads/main, which is not a probe branch", 1, true) ~= nil, said)
 end
 
 --- `#` ends a URL's path and `%` starts an escape, so the request for such

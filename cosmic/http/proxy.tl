@@ -128,7 +128,7 @@ function Proxy.of(scheme: string, host: string): Proxy.Chosen?, string
   if parts == nil or (parts.path ~= "" and parts.path ~= "/") or parts.query ~= nil or parts.fragment ~= nil then
     -- Where the proxy cannot be read, nothing says it is on this machine.
     if here(host) then return nil, "" end
-    return nil, ("http: %s holds no URL of a proxy, as http://proxy.example:3128"):format(variable)
+    return nil, ("http: %s does not hold a proxy URL such as http://proxy.example:3128"):format(variable)
   end
   if here(host) and not here(parts.host) then return nil, "" end
   local kind: Proxy.Scheme
@@ -141,7 +141,7 @@ function Proxy.of(scheme: string, host: string): Proxy.Chosen?, string
   elseif parts.scheme == "socks5h" then
     kind = "socks5h"
   else
-    return nil, ("http: %s names a proxy of the scheme %q; http, https, socks5 and socks5h are taken"):format(variable, parts.scheme)
+    return nil, ("http: %s uses unsupported proxy scheme %q; use http, https, socks5 or socks5h"):format(variable, parts.scheme)
   end
   local user: string? = nil
   local password = ""
@@ -151,7 +151,7 @@ function Proxy.of(scheme: string, host: string): Proxy.Chosen?, string
     local named, _ = Url.unescape(name or "")
     local secret, _ = Url.unescape(rest or "")
     if named == nil or secret == nil then
-      return nil, ("http: the user or the password in %s holds a %%, not followed by two hex digits; %%25 is one"):format(variable)
+      return nil, ("http: the user or password in %s has a %% not followed by two hex digits; use %%25 instead"):format(variable)
     end
     user, password = named, secret
   end
@@ -271,7 +271,7 @@ local function socks(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: in
       return nil, Failure.new("it refused the user and password in " .. proxy.variable)
     end
   elseif method == "\5\255" then
-    return nil, Failure.new("it takes none of the ways to sign in that are offered")
+    return nil, Failure.new("it accepts none of the offered authentication methods")
   elseif method ~= "\5\0" then
     return nil, Failure.new("it does not speak SOCKS5")
   end
@@ -291,7 +291,7 @@ local function socks(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: in
   local version, code, _, kind, first = answer:byte(1, 5)
   if version ~= 5 then return nil, Failure.new("it does not speak SOCKS5") end
   if code ~= 0 then
-    return nil, Failure.new(REFUSALS[code or 0] or ("it refused, by the code " .. tostring(code)))
+    return nil, Failure.new(REFUSALS[code or 0] or ("it refused with code " .. tostring(code)))
   end
   -- The address it connects from, of which one byte is read, and its port.
   local rest = if kind == 1 then 3 elseif kind == 4 then 15 elseif kind == 3 then first or 0 else -1 end

@@ -248,7 +248,7 @@ local function resolve(r: Reader, word: string, at: integer): Json.Value?
       word:find("^[+-]?%d+%.%d*[eE][+-]%d+$") ~= nil or word:find("^[+-]?%.%d+[eE][+-]%d+$") ~= nil then
     local number = tonumber(word)
     if number == math.huge or number == -math.huge then
-      return refuse(r, at, "a number is past the largest there is: write " .. (if word:sub(1, 1) == "-" then "-.inf" else ".inf" end) ..
+      return refuse(r, at, "a number is too large: write " .. (if word:sub(1, 1) == "-" then "-.inf" else ".inf" end) ..
           " for infinity, or quote it for the text")
     end
     return number
@@ -368,7 +368,7 @@ local function fold_quoted(r: Reader, over: integer): integer?
   r.at = at
   r.line_at = line_at
   if at <= #text and after(text, "[^ ]", line_at) - line_at <= over then
-    return refuse(r, at, "a quoted text goes on here, so this line needs more indentation, or the text its closing quote")
+    return refuse(r, at, "a quoted text continues here: indent this line more, or add the closing quote")
   end
   return breaks
 end
@@ -437,7 +437,7 @@ local function escaped(r: Reader, at: integer): string?
     end
   end
   if code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF) then
-    return refuse(r, at, "this escape names no character")
+    return refuse(r, at, "this escape is not a valid character")
   end
   r.at = past
   return utf8.char(code)
@@ -590,7 +590,7 @@ end
 --- Puts `value` at `key` of a mapping; false when the mapping holds that key.
 local function put(r: Reader, into: mut {string: Json.Value}, key: string, at: integer, value: Json.Value): boolean
   if into[key] ~= nil then
-    refuse(r, at, "the key " .. shown(key) .. " stands twice in one mapping: take one out")
+    refuse(r, at, "the key " .. shown(key) .. " appears twice in one mapping: remove one")
     return false
   end
   into[key] = value
@@ -662,7 +662,7 @@ local function flow_map(r: Reader, over: integer, depth: integer): Json.Value?
     if byte == DOUBLE or byte == SINGLE then
       key = quoted(r, over)
       if key ~= nil and r.line_at ~= line_at then
-        return refuse(r, key_at, "a key stands on one line")
+        return refuse(r, key_at, "a key must be on one line")
       end
     elseif byte == OPEN_LIST or byte == OPEN_MAP then
       return refuse(r, key_at, "a key is text, not a list or a mapping")
@@ -712,7 +712,7 @@ local function block_key(r: Reader): string?
   if byte == DOUBLE or byte == SINGLE then
     local read = quoted(r, -1)
     if read == nil then return nil end
-    if r.line_at ~= line_at then return refuse(r, at, "a key stands on one line") end
+    if r.line_at ~= line_at then return refuse(r, at, "a key must be on one line") end
     key = read
     colon_follows(r)
   elseif byte == OPEN_LIST or byte == OPEN_MAP then
@@ -748,7 +748,7 @@ end
 local function closes(r: Reader, indent: integer): boolean?
   if r.at > #r.text or column(r) < indent then return true end
   if column(r) > indent then
-    return refuse(r, r.at, ("this line is indented by %d, and what it goes on with by %d"):format(column(r), indent))
+    return refuse(r, r.at, ("this line is indented by %d, but its block is indented by %d"):format(column(r), indent))
   end
   return false
 end
@@ -770,7 +770,7 @@ function Read.list(r: Reader, shared: boolean, depth: integer): Json.Value?
     if closed then return items end
     if not marks(r, DASH) then
       if shared then return items end
-      return refuse(r, r.at, "a list goes on here, so this line needs a - and a space")
+      return refuse(r, r.at, "a list continues here, so this line needs a - and a space")
     end
   end
 end
@@ -829,7 +829,7 @@ function Read.block(r: Reader, over: integer, nests: boolean, depth: integer): J
   end
   if value == nil then return nil end
   if key ~= nil then
-    if r.line_at ~= line_at then return refuse(r, at, "a key stands on one line") end
+    if r.line_at ~= line_at then return refuse(r, at, "a key must be on one line") end
     if not nests then
       return refuse(r, r.at, "a mapping cannot open on this line: put it on the next one, indented, or quote the value " ..
           "if it is one text")

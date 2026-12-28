@@ -140,7 +140,7 @@ end
 --- What a snippet returned, as a response line holds it: its JSON where that is within MAX_OUTPUT, else its text, cut.
 local function value_of(value: any): Json.Value
   if type(value) == "function" then
-    return "a function, which was not called: a snippet's own lines run, with no `return function` around them"
+    return "returned a function without calling it. Snippet lines run directly; do not wrap them in `return function`"
   end
   local text, _ = Json.encode_any(value)
   if text ~= nil and #text <= MAX_OUTPUT then
@@ -308,7 +308,7 @@ local function reply_of(channel: Channel, call: integer): ({string: Json.Value})
         local reply, reply_why = Json.decode_object(line, { null_value = Json.null })
         local id = if reply ~= nil then reply["call_id"] else nil end
         if reply == nil or not (id is integer) then
-          channel.ended = "the agent's reply is no JSON object of a call's id: " .. tostring(reply_why)
+          channel.ended = "the agent's reply is not a JSON object with a call_id: " .. tostring(reply_why)
         else
           channel.replies[id] = reply
         end
@@ -328,7 +328,7 @@ local function transport_of(channel: Channel): Host.Transport
     if text == nil then return nil, Failure.new("host: " .. name .. ": " .. tostring(why)) end
     if #text > MAX_CALL then
       return nil, Failure.new("host: " .. name .. ": the call is " .. String.counted(#text, "byte") ..
-          ", more than the " .. String.counted(MAX_CALL, "byte") .. " a call may be")
+          ", exceeding the " .. String.counted(MAX_CALL, "byte") .. " call limit")
     end
     local sent, _ = Fs.from_fd(channel.out):write(text .. "\n")
     if not sent then
@@ -657,8 +657,8 @@ local function read_before(made: Pipeline.Alone, code: string): {string}
     local file = one.file
     if file ~= SNIPPET and seen[file] ~= true and code:find(file:match("[^/]*$") or file, 1, true) ~= nil then
       seen[file] = true
-      told[#told + 1] = file .. " is checked as it was before this snippet, which did not run: where the snippet changes the " ..
-        "file, make the change in a snippet that does not require the module, and require it in the next"
+      told[#told + 1] = file .. " is checked as it was before this snippet, which did not run. If this snippet edits the " ..
+        "file, edit it in a snippet that does not require the module, then require it in the next"
     end
   end
   return told
@@ -746,7 +746,7 @@ local function checks_of(loading: Loading): Host.Checks
     for _, line in ipairs(made.lines) do
       lines[#lines + 1] = line
     end
-    lines[#lines + 1] = path .. ": a file requires each cosmic.* module it uses: where it means these, add at its top " .. table.concat(wanted, ", ")
+    lines[#lines + 1] = path .. ": a file must require each cosmic.* module it uses. If you meant these, add at the top: " .. table.concat(wanted, ", ")
     return lines
   end
 end
@@ -757,7 +757,7 @@ local function raised(value: any): string
   local said = text_of(value)
   local ending = ": " .. sys.errno_message(sys.EXDEV)
   if said:sub(-#ending) ~= ending or said:find(": rename to ", 1, true) == nil then return said end
-  return said .. ": no rename crosses mounts: where the sandbox lets you write both paths, write the file at its new " ..
+  return said .. ": cannot rename across mounts. If the sandbox allows writing both paths, write the file at the new " ..
     "path and remove the old one"
 end
 
@@ -766,7 +766,7 @@ end
 local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel: Channel, line: string): Answer
   local request, why = Json.decode_object(line)
   if request == nil then
-    return failed(Json.null, "the request is no JSON object: " .. tostring(why))
+    return failed(Json.null, "the request is not a JSON object: " .. tostring(why))
   end
   local given = request["id"]
   local id: Json.Value = if given == nil then Json.null else given end

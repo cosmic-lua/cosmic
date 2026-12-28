@@ -168,7 +168,7 @@ local function tokens_of(text: string): ({Token}) | (nil, string)
           end
         end
         if found:find("^[][{}()$,;+*/%%^!<>|?:=~&-]") == nil or found == "&" then
-          return nil, "line " .. tostring(line) .. ": `" .. ch .. "` is no part of awk"
+          return nil, "line " .. tostring(line) .. ": `" .. ch .. "` is not valid in awk"
         end
         at = at + #found
         if found == "**" then found = "^" elseif found == "**=" then found = "^=" end
@@ -208,7 +208,7 @@ local class Reader
   function wrong(self, why?: string): never
     local token = self:now()
     local shown = if token.kind == "line" then "the end of the line" else "`" .. token.text .. "`" end
-    local trouble: Wrong = { why = "line " .. tostring(token.line) .. ": " .. (why or (shown .. " is not wanted there")) }
+    local trouble: Wrong = { why = "line " .. tostring(token.line) .. ": " .. (why or (shown .. " is unexpected")) }
     error(trouble, 0)
   end
 
@@ -222,7 +222,7 @@ local class Reader
     if not self:take(text) then
       local token = self:now()
       local shown = if token.kind == "line" then "the end of the line" else "`" .. token.text .. "`" end
-      self:wrong("`" .. text .. "` was wanted, not " .. shown)
+      self:wrong("`" .. text .. "` expected, not " .. shown)
     end
   end
 
@@ -311,7 +311,7 @@ local class Reader
     local left = self:match()
     while not self.no_in and self:take("in") do
       local array = self:now()
-      if array.kind ~= "name" then self:wrong("the name of an array was wanted after `in`") end
+      if array.kind ~= "name" then self:wrong("expected an array name after `in`") end
       self.at = self.at + 1
       left = self:node("in", "in", left, self:name(array.text))
     end
@@ -467,7 +467,7 @@ local class Reader
     if token.kind == "mark" and token.text == "(" then
       local list = self:apart(")")
       local one = list[1]
-      if one == nil then self:wrong("nothing stands in the parentheses") end
+      if one == nil then self:wrong("missing expression in parentheses") end
       local out = self:node("group", "(", one)
       for _, part in ipairs(list) do
         out.list[#out.list + 1] = part
@@ -539,7 +539,7 @@ local class Reader
         self.at = self.at + 1
         local place = self:primary()
         if place.kind ~= "name" and place.kind ~= "index" then
-          self:wrong("delete takes an array or a part of one")
+          self:wrong("delete takes an array or an array element")
         end
         return self:node("delete", "", place)
       end
@@ -639,7 +639,7 @@ local class Reader
       if self:take("function") then
         local token = self:now()
         if token.kind ~= "name" and token.kind ~= "call" then
-          self:wrong("the name of a function was wanted")
+          self:wrong("expected a function name")
         end
         self.at = self.at + 1
         self:need("(")
@@ -648,7 +648,7 @@ local class Reader
         self:lines()
         while not self:take(")") do
           local param = self:now()
-          if param.kind ~= "name" then self:wrong("a name was wanted") end
+          if param.kind ~= "name" then self:wrong("expected a name") end
           self.at = self.at + 1
           params[#params + 1] = param.text
           slots[param.text] = #params

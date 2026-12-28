@@ -513,7 +513,7 @@ local function digest_of(db: Sqlite.Handle, parts: {string}, quoted: string, whe
     "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) " ..
       "FROM (SELECT " .. table.concat(parts, " || ',' || ") .. ' AS r FROM "' .. quoted .. '"' .. where .. ")")
   if digest == nil then return nil, tostring(trouble) end
-  local row = assert(digest[1], "a query of aggregates alone answers one row")
+  local row = assert(digest[1], "a query of aggregates alone returns one row")
   return row:text(1), ""
 end
 

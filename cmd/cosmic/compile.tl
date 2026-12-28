@@ -241,7 +241,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   if #skipped > 0 then
     complain(table.concat(skipped, ", ") .. ": declares globals and types and has no Lua, so none is written; " ..
-        "it still types a require of it")
+        "it still provides types when required")
   end
 
   -- The `cosmic.*` modules are the binary's own. With no `.d.tl` named the files are checked as a standalone run checks
@@ -362,7 +362,7 @@ verb.spec = {
   tests = { "cmd.cosmic.compile_test", "cmd.cosmic.compile_grammar_test", "cmd.cosmic.compile_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`compile` prints the Lua of one file, or writes one .lua per file under `-o`, and exits 0 when the Lua is written, 4 for a syntax error or a `.d.tl` whose text a build refuses, 2 for a command line it refused, 5 for a file it could not read or write.",
+  exits = "`compile` prints the Lua of one file or writes one .lua per file under `-o`. It exits 0 when the Lua is written, 2 for a refused command line, 4 for a syntax error or a `.d.tl` that the build refuses, and 5 for a read or write failure.",
   passthrough = "its output is the Lua asked for, so its exit status is the verdict (cmd/cosmic/compile_test.tl)",
 }
 

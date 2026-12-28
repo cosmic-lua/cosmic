@@ -202,11 +202,11 @@ xo
 x
 mo nl%
 $ sed 's/a' a; echo $?; sed k a; echo $?; sed '{p' a; echo $?; sed p nofile; echo $?; sed '/a/{s/1/x/;s/x/y/}' n; sed '/a/!{s/$/!/}' n; sed -n '/b/,/c/{/c/!p}' n; sed 's/x/[&]/;# comment' c
-sed: the script, at character 4: the closing `/` is missing
+sed: script at character 4: the closing `/` is missing
 1
-sed: the script, at character 2: no command `k`
+sed: script at character 2: no command `k`
 1
-sed: the script, at character 3: { has no }
+sed: script at character 3: { has no }
 1
 sed: nofile: No such file or directory
 1

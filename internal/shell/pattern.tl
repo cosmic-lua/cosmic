@@ -184,7 +184,7 @@ function Pattern.of_posix(text: string, extended: boolean): (string) | (nil, Fai
       out[#out + 1] = ch
       fresh = ch == "(" or ch == "|"
       if ch == "(" and text:sub(i + 1, i + 1) == "?" then
-        return nil, Failure.new("(? is no form of a POSIX pattern")
+        return nil, Failure.new("(? is not valid in a POSIX pattern")
       end
     elseif ch == "." then
       out[#out + 1] = "."

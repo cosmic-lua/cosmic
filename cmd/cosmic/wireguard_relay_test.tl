@@ -63,8 +63,8 @@ local function test_a_line_says_what_to_relay()
   local cases: {Case} = {
     { argv = { "--token-file=t" }, code = bare.refused, says = "takes the endpoints" },
     { argv = { "192.0.2.1:51820" }, code = bare.refused, says = "needs --token-file" },
-    { argv = { "--token-file=t", "192.0.2.1" }, code = bare.refused, says = "is no host:port" },
-    { argv = { "--token-file=t", "192.0.2.1:0" }, code = bare.refused, says = "is no host:port" },
+    { argv = { "--token-file=t", "192.0.2.1" }, code = bare.refused, says = "is not a WireGuard endpoint host:port" },
+    { argv = { "--token-file=t", "192.0.2.1:0" }, code = bare.refused, says = "is not a WireGuard endpoint host:port" },
     { argv = { "--token-file=t", "--origin=*", "192.0.2.1:1" }, code = bare.refused, says = "--origin takes a site" },
     { argv = { "--token-file=t", "--origin=https://a.example/", "192.0.2.1:1" }, code = bare.refused, says = "with no path" },
     { argv = { "--token-file=t", "--listen=here", "192.0.2.1:1" }, code = bare.refused, says = "--listen takes" },

@@ -73,7 +73,7 @@ local function out_directory(root: string, given: string): string?, string
   local directory = directory_status ~= nil and directory_status.is_dir
   if directory ~= true then
     if near == path then
-      return nil, "-o " .. given .. " is not a directory: it takes the directory to write the executables to"
+      return nil, "-o " .. given .. " is not a directory; -o takes a directory for the executables"
     end
     return nil, "-o " .. given .. " cannot be created: " .. near .. " is not a directory"
   end
@@ -87,8 +87,8 @@ end
 local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: string?, started: integer): integer
   if parsed.set["--host"] == true or parsed.values["--arch"] ~= nil or parsed.values["--roots"] ~= nil or
       parsed.set["--stamp"] == true or #parsed.words > 0 then
-    log:complain("build: this is cosmic's own tree, whose program is the tool bin/zig build boot builds: " ..
-        "it takes -o alone")
+    log:complain("build: this is cosmic's own tree (built by bin/zig build boot); " ..
+        "it accepts only -o")
     return 2
   end
   local code = require("internal.build.reboot").stale_exit(argv, false, root)
@@ -102,7 +102,7 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   -- What the running tool carries is what the file holds: the file is the tool that runs.
   local prefix, _ = artifact.trusted_prefix()
   local cores = if prefix ~= nil and artifact.host_only(prefix) then
-    " (this host's core alone: bin/zig build boot -Dboot-cores=all builds every core)" else "" end
+    " (this host's core only; run bin/zig build boot -Dboot-cores=all to build all cores)" else "" end
   local _, _ = logger.summary("build", tool .. cores .. (if out ~= nil then " and " .. out .. "/cosmic" else "" end) ..
       ", " .. clock.took(started))
   return 0

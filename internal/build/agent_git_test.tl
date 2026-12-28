@@ -266,11 +266,11 @@ local function test_a_snippet_pushes_and_opens_a_pull_request()
     r.text)
   assert(r.text:find("does not start with agent/", 1, true) ~= nil, r.text)
   -- A body that is no string is refused before any pull request is asked for.
-  assert(r.text:find("github.pr: the body is no string", 1, true) ~= nil, r.text)
+  assert(r.text:find("github.pr: the body is not a string", 1, true) ~= nil, r.text)
   assert(r.text:find("github.pr: the call has no title", 1, true) ~= nil, r.text)
   assert(r.text:find("git.push: the call names no branch", 1, true) ~= nil, r.text)
   assert(#asked == 1 and asked[1] == "POST https://api.github.com/repos/o/r/pulls Bearer t", tostring(asked[1]))
   assert(none.is_error and none.text:find("no GitHub credential is set", 1, true) ~= nil, none.text)
-  assert(unwritten.is_error and unwritten.text:find("read the working directory alone", 1, true) ~= nil,
+  assert(unwritten.is_error and unwritten.text:find("only reading the working directory", 1, true) ~= nil,
     unwritten.text)
 end

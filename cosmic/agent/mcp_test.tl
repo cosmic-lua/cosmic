@@ -52,7 +52,7 @@ local function test_a_config_it_cannot_follow_is_refused_naming_what(tmp: string
     { "not json", "mcp config:" },
     { '{"servers": {}, "extra": 1}', "no such key \"extra\"" },
     { '{"servers": []}', "servers: want an object" },
-    { '{"servers": {"Bad-Name": {"command": ["x"]}}}', "a name is lower-case" },
+    { '{"servers": {"Bad-Name": {"command": ["x"]}}}', "a name uses lower-case" },
     { '{"servers": {"a": {}}}', "give one of command, url and socket" },
     { '{"servers": {"a": {"command": ["x"], "url": "https://x"}}}', "give one of command, url and socket" },
     { '{"servers": {"a": {"socket": "/s", "url": "https://x"}}}', "give one of command, url and socket" },

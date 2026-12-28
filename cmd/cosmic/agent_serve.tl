@@ -510,7 +510,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.post("/command", function(req: Web.Request): Web.Response
       if not from_page(req) then
-        return Web.text("a command comes from the page\n", { status = 403 })
+        return Web.text("commands must come from the page\n", { status = 403 })
       end
       local body, why = req:text()
       if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
@@ -523,17 +523,17 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local kind, text = command["type"], command["text"]
       if not kind is string or Serve.COMMANDS[kind] == nil then
-        return Web.text("type is prompt, steer, follow_up, abort, resume or clear\n", { status = 400 })
+        return Web.text("type must be prompt, steer, follow_up, abort, resume, or clear\n", { status = 400 })
       end
       if Serve.COMMANDS[kind] == true and (not text is string or text:match("^%s*$") ~= nil) then
-        return Web.text(kind .. " takes text\n", { status = 400 })
+        return Web.text(kind .. " requires text\n", { status = 400 })
       end
       local attachments = command["attachments"]
       if attachments ~= nil and kind ~= "prompt" and kind ~= "follow_up" then
         return Web.text(kind .. " takes no attachments\n", { status = 400 })
       end
       if attachments ~= nil and Json.array_of(attachments) == nil then
-        return Web.text("attachments is a list of files, each its bytes in base64\n", { status = 400 })
+        return Web.text("attachments must be a list of base64-encoded files\n", { status = 400 })
       end
       -- The body as it came, not encoded again, since it may be many megabytes. It is JSON, so a line break in it is
       -- space between tokens, never in a string.
@@ -600,8 +600,8 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local start = start_ns or Serve.START_NS
   local at = host or "127.0.0.1"
   if not Net.loopback(at) then
-    say("serve: listening at " .. at .. ", not the loopback: any machine that reaches this address (a container's " ..
-        "is reached from its network) may try the token; publish the port to the host's loopback, the same number " ..
+    say("serve: listening at " .. at .. ", not loopback. Any machine that can reach this address (including a container's " ..
+        "network) can try the token. Publish the port to the host's loopback with the same port " ..
         "on both sides (container run -p 127.0.0.1:" .. tostring(port) .. ":" .. tostring(port) .. ")")
   end
   local token = random_text()

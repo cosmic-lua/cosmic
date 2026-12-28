@@ -237,7 +237,7 @@ local class Carrier is Git.Carrier
           ", or no such object in it; a private one needs a token", 404)
     end
     if (why.code == 403 or why.code == 429) and self.token == "" then
-      return nil, Failure.coded(why.message .. "; GitHub answers 60 requests an hour without a token, and 5000 with one", why.code!)
+      return nil, Failure.coded(why.message .. "; GitHub allows 60 requests an hour without a token, and 5000 with one", why.code!)
     end
     return nil, why
   end
@@ -569,7 +569,7 @@ local class Carrier is Git.Carrier
       if not wanted.has(oid) then
         local data = commit_bytes(oid, fields)
         if data == nil then
-          return refuse("commit " .. oid .. " cannot be made again from what GitHub's API tells of it")
+          return refuse("commit " .. oid .. " cannot be rebuilt from GitHub's API reply")
         end
         wanted.take("commit", data)
       end

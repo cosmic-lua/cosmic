@@ -480,13 +480,13 @@ local function validity(text: string): integer?, string
     return nil, "--min-validity is days, hours, minutes and seconds, not years or months: " .. text
   end
   local days, rest = d.days or 0, d.ns or 0
-  if days < 0 or rest < 0 then return nil, "--min-validity is not negative: " .. text end
+  if days < 0 or rest < 0 then return nil, "--min-validity cannot be negative: " .. text end
   -- Past what nanoseconds hold, and no certificate lives so long.
   if days > (math.maxinteger - rest) // DAY_NS then
     return nil, "--min-validity is too long: " .. text
   end
   local ns = days * DAY_NS + rest
-  if ns < 0 then return nil, "--min-validity is not negative: " .. text end
+  if ns < 0 then return nil, "--min-validity cannot be negative: " .. text end
   return ns, ""
 end
 
@@ -516,7 +516,7 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
     return refuse(complain, bare.empty_file, "cert")
   end
   if cert_file ~= nil and cert_file == key_file and cert_file ~= "-" then
-    return refuse(complain, "--cert-file and --key-file name one file, which the key would write over", "cert")
+    return refuse(complain, "--cert-file and --key-file name the same file, which the key would overwrite", "cert")
   end
   local domain = parsed.words[1]
   if domain ~= nil then

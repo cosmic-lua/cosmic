@@ -288,7 +288,7 @@ function commit_stamp.read(root: string, out?: string): string?, string
   -- file of a project below the top would read as deleted.
   local repo, open_trouble = Git.open(root, { plain = true })
   if repo == nil then
-    return refused(root .. " is in no git checkout (" .. tostring(open_trouble) .. ")")
+    return refused(root .. " is not in a git checkout (" .. tostring(open_trouble) .. ")")
   end
   local head, head_trouble = repo:head()
   if head == nil then return refused("HEAD cannot be read: " .. tostring(head_trouble)) end

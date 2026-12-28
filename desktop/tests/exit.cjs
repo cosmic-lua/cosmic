@@ -37,7 +37,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  const site='https://example.com/one';await t.lets('example.com','plain example.com:80','nothere.example.org');
  assert.match(await t.run('cosmic fetch '+site),/did not reach it/);
  assert.match(await t.run('cosmic tailscale status'),/gopeer.*offers exit node/);
- assert.match(await t.run('cosmic tailscale up --exit-node derppeer'),/is no exit node/);
+ assert.match(await t.run('cosmic tailscale up --exit-node derppeer'),/is not an exit node/);
  assert.match(await t.run('cosmic tailscale up --exit-node gopeer'),/sites go through the exit node gopeer/);
  assert.match(await t.run('cosmic fetch '+site),/the public page of example\.com\/one/);
  assert.match(await t.run('cosmic fetch http://example.com/'),/the public page/);

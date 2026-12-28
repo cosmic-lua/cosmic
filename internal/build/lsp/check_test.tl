@@ -354,7 +354,7 @@ end
 --- appears after a good stage (warm); deleting one file clears it. A file that requires `x` finds no module cold, but warm still
 --- reads the `x.tl` last staged, and says so ([`internal.build.lsp.source.banner`]).
 local function test_two_files_of_one_module_are_refused_in_each_document()
-  local words = "x.tl and x/init.tl both answer to import path 'x'; delete or rename one"
+  local words = "x.tl and x/init.tl both map to import path 'x'; delete or rename one"
   local outer = "local record X\n  n: integer\nend\nreturn X\n"
   local inner = "local record X\n  m: string\nend\nreturn X\n"
   local user = 'local X = require("x")\nlocal v: X = { n = 1 }\nreturn v\n'
@@ -412,8 +412,8 @@ local function test_every_open_document_is_told_the_refusal_while_the_stage_is_r
   local other_record = "local record X\n  m: string\nend\nreturn X\n"
   local clean = "local n: integer = 1\nreturn n\n"
   local user = 'local X = require("x")\nlocal v: X = { n = 1 }\nreturn v\n'
-  local x_said = "the build refuses this tree: x.tl and x/init.tl both answer to import path 'x'; delete or rename one; "
-  local z_said = "the build refuses this tree: z.tl and z/init.tl both answer to import path 'z'; delete or rename one; "
+  local x_said = "the build refuses this tree: x.tl and x/init.tl both map to import path 'x'; delete or rename one; "
+  local z_said = "the build refuses this tree: z.tl and z/init.tl both map to import path 'z'; delete or rename one; "
   local function last_told(ran: session_fixture.Ran): {string:string}
     local seen: mut {string:string} = {}
     for _, published in ipairs(publications(ran)) do
@@ -437,7 +437,7 @@ local function test_every_open_document_is_told_the_refusal_while_the_stage_is_r
   local warm = last_told(send({ session_fixture.changed_on_disk(root, "x/init.tl") }))
   assert(warm["clean.tl"] == x_said .. "modules are as last staged|1", tostring(warm["clean.tl"]))
   assert(warm["main.tl"] == x_said .. "modules are as last staged|1", tostring(warm["main.tl"]))
-  assert(warm["x.tl"] == "x.tl and x/init.tl both answer to import path 'x'; delete or rename one|1", tostring(warm["x.tl"]))
+  assert(warm["x.tl"] == "x.tl and x/init.tl both map to import path 'x'; delete or rename one|1", tostring(warm["x.tl"]))
   -- The refusal changes: the banner is the new one on every document.
   assert(Fs.remove(root .. "/x/init.tl"))
   assert(Fs.mkdirs(root .. "/z"))
@@ -473,7 +473,7 @@ local function test_two_declaration_files_of_one_module_are_told_the_derives_wor
   assert(Fs.write(root .. "/x.d.tl", declaration))
   assert(Fs.write(root .. "/x/init.d.tl", declaration))
   local ran = served(root, { initialize(root), open(root, "x.d.tl", declaration), open(root, "x/init.d.tl", declaration) })
-  local words = "x.d.tl and x/init.d.tl both answer to import path 'x'; delete or rename one"
+  local words = "x.d.tl and x/init.d.tl both map to import path 'x'; delete or rename one"
   assert(only(nth(ran, 1)).message == words, messages_of(nth(ran, 1)))
   assert(only(nth(ran, 2)).message == words, messages_of(nth(ran, 2)))
 end
@@ -503,7 +503,7 @@ local function test_a_pair_is_told_its_own_message_only_where_the_stage_reported
   assert(Fs.write(root .. "/z.tl", record))
   assert(Fs.write(root .. "/z.d.tl", declaration))
   local send = serving(root)
-  local x_words = "x.tl and x/init.tl both answer to import path 'x'; delete or rename one"
+  local x_words = "x.tl and x/init.tl both map to import path 'x'; delete or rename one"
   local ran = send({ initialize(root), open(root, "x.tl", record), open(root, "z.tl", record),
     open(root, "z.d.tl", declaration) })
   local banner = "the build refuses this tree: " .. x_words .. "; no module is staged yet"
@@ -542,7 +542,7 @@ local function test_three_files_of_one_module_leave_each_document_one_message()
   assert(Fs.write(root .. "/x/init.tl", inner))
   local ran = served(root, { initialize(root), open(root, "x.d.tl", declaration), open(root, "x.tl", outer),
     open(root, "x/init.tl", inner) })
-  local sharing = "x.tl and x/init.tl both answer to import path 'x'; delete or rename one"
+  local sharing = "x.tl and x/init.tl both map to import path 'x'; delete or rename one"
   assert(only(nth(ran, 1)).message == "the build refuses this tree: " .. sharing .. "; no module is staged yet",
     messages_of(nth(ran, 1)))
   assert(only(nth(ran, 2)).message == sharing, messages_of(nth(ran, 2)))

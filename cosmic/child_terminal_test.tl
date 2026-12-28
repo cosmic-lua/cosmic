@@ -17,8 +17,8 @@ local function test_start_on_pty_refuses_what_could_name_a_terminal_of_the_calle
   raises({ timeout_ns = Child.FOREVER, stdout = "null" }, { 1 }, "takes no stdin")
   raises({ timeout_ns = Child.FOREVER, stderr = "null" }, { 2 }, "takes no stdin")
   raises({ timeout_ns = Child.FOREVER }, {}, "at least one stream")
-  raises({ timeout_ns = Child.FOREVER }, { 0, 0 }, "each of 0, 1 and 2 once")
-  raises({ timeout_ns = Child.FOREVER }, { 3 }, "each of 0, 1 and 2 once")
+  raises({ timeout_ns = Child.FOREVER }, { 0, 0 }, "0, 1 or 2, without duplicates")
+  raises({ timeout_ns = Child.FOREVER }, { 3 }, "0, 1 or 2, without duplicates")
 end
 
 --- The lowest free descriptor, which moves when a refused start leaves one

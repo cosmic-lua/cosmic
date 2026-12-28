@@ -124,7 +124,7 @@ end
 function bare.print_json(out: function(text: string): boolean, string, complain: function(line: string), value: any, layout?: Json.TextLayout): integer
   local text, why = require("cosmic.json").encode_any(value, { layout = layout })
   if text == nil then
-    complain("the answer cannot be written as JSON: " .. tostring(why))
+    complain("the value cannot be written as JSON: " .. tostring(why))
     return bare.undone
   end
   return bare.written(complain, out(text .. "\n"))

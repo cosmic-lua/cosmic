@@ -201,7 +201,7 @@ function Prerelease.host_line(text: string): Prerelease.HostLine?, string
   for _, host in ipairs(HOSTS) do
     if host == name then return { name = name, digest = digest }, "" end
   end
-  return nil, name .. " is no host program a release holds"
+  return nil, name .. " is not a release host program"
 end
 
 --- SHA256SUMS for the staged release: the portable tool first, for a reader of its first
@@ -230,17 +230,17 @@ end
 function Prerelease.notes(commit: string, digest: string, run_url: string): string
   return "Prerelease of commit `" .. commit .. "` from [CI run](" .. run_url .. ").\n" ..
     "\n" ..
-    "The same Cosmic bytes were tested by all four native workers: Linux x86_64, " ..
-    "Linux aarch64, macOS aarch64, and Alpine x86_64, but for the row that names the checkout each built them " ..
-    "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
-    "release, normalised by a vacuum and three header counters of the database. " ..
+    "All four native workers tested the same Cosmic bytes: Linux x86_64, " ..
+    "Linux aarch64, macOS aarch64, and Alpine x86_64, except for the row that names each " ..
+    "checkout. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
+    "release, normalized by a vacuum and three database header counters. " ..
     "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
     "verified all four hashes before publication.\n" ..
     "\n" ..
     "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
     "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
     "directly, and the other cores stay inside. The worker of that system wrote and ran it, without the row " ..
-    "that names the release, and SHA256SUMS names each.\n"
+    "that names the release, and SHA256SUMS lists each.\n"
 end
 
 --- Whether a release's source.json names `commit` and `digest`, and a
@@ -250,7 +250,7 @@ end
 function Prerelease.source_valid(text: string, commit: string, digest: string,
                                  run_prefix: string): boolean, string
   local source, why = SOURCE:decode_into(text)
-  if source == nil then return false, "source.json is no source record: " .. tostring(why) end
+  if source == nil then return false, "source.json is not a source record: " .. tostring(why) end
   if source.commit ~= commit then return false, "source.json names another commit" end
   if source.digest ~= digest then return false, "source.json names another digest" end
   local run_url = source.run_url
@@ -303,19 +303,19 @@ local RELEASE_ROW <const> = Shape.record_of("ReleaseRow")
 --- beside it.
 function Prerelease.draft_ids(page: string, tag: string): Prerelease.Drafts
   local items, why = Shape.decode_into(page, Shape.list(Shape.any))
-  assert(items ~= nil, "a page of the releases list is no array: " .. tostring(why))
+  assert(items ~= nil, "a page of the releases list is not an array: " .. tostring(why))
   local ids: mut {integer} = {}
   local published = false
   for _, item in ipairs(items) do
     local release, trouble = RELEASE_ROW:into(item)
-    assert(release ~= nil, "a release is no object: " .. tostring(trouble))
+    assert(release ~= nil, "a release is not an object: " .. tostring(trouble))
     local draft = release.draft
     assert(draft is boolean, "release " .. tostring(release.tag_name) .. " has no draft flag")
     if not draft then
       published = true
     elseif published then
       error("the releases list holds draft " .. tostring(release.tag_name) ..
-          " after a published release, which the publish's search for its draft assumes it does not")
+          " after a published release; draft search assumes drafts come first")
     elseif release.tag_name == tag then
       local id = release.id
       assert(id is integer, "release " .. tag .. " has no id")
@@ -463,7 +463,7 @@ function Prerelease.stage(s: Prerelease.Stage)
     -- A host program is the tool the lanes agree on with its launcher out: a host trailer over the same database. Read as data.
     local apart = ArtifactRow.apart(bytes)
     assert(apart.magic == "CosmicH1" and apart.database == agreed_database,
-      product .. ": " .. name .. " is no host program of the tool the lanes ran")
+      product .. ": " .. name .. " is not a host program of the tool the lanes ran")
     if executed[name] == nil then
       executed[name], host_bytes[name] = host_sha, bytes
     else
@@ -528,7 +528,7 @@ end
 
 function Prerelease.commit_day(date: string): string
   local year, month, day = date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T%d%d:%d%d:%d%dZ$")
-  assert(year ~= nil and month ~= nil and day ~= nil, "the commit's committer date is no UTC time: " .. date)
+  assert(year ~= nil and month ~= nil and day ~= nil, "the commit's committer date is not a UTC time: " .. date)
   return year .. month .. day
 end
 
@@ -616,7 +616,7 @@ local function release_ids(p: Prerelease.Publish): {integer}
     end
     if drafts.ends then return ids end
   end
-  error("the releases list's first " .. tostring(list_pages * 100) .. " are all drafts")
+  error("the releases list's first " .. tostring(list_pages * 100) .. " entries are all drafts")
 end
 
 --- The git object a ref or a tag names.
@@ -683,7 +683,7 @@ end
 --- branch of that name; an annotated tag is peeled to the commit it tags.
 function Prerelease.tagged(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): string
   local ref = tag_ref(client, repository, tag, wait)
-  assert(ref.ref == "refs/tags/" .. tag, tag .. ": the API answered another ref")
+  assert(ref.ref == "refs/tags/" .. tag, tag .. ": the API returned another ref")
   local sha, kind = target(ref.object, tag)
   -- A tag may tag a tag; a chain longer than this is no release tag.
   for _ = 1, 8 do
@@ -807,7 +807,7 @@ end
 --- The names of a release's assets, sorted, and each one's id.
 local function assets_of(release: ReleaseView): {string}, {string:integer}
   local assets = release.assets
-  assert(assets ~= nil, "the release's assets are no array")
+  assert(assets ~= nil, "the release's assets are not an array")
   local names: mut {string} = {}
   local ids: mut {string:integer} = {}
   for _, asset in ipairs(assets) do
@@ -831,7 +831,7 @@ end
 --- and its re-run resumes the draft.
 local function resumed(p: Prerelease.Publish, release: integer): ReleaseView
   local state = view(p, release)
-  assert(state.draft == true, "release " .. tostring(release) .. " is no longer a draft")
+  assert(state.draft == true, "release " .. tostring(release) .. " is not a draft")
   local deleted = 0
   for _, asset in ipairs(state.assets or {}) do
     local id, at = asset.id, asset.state
@@ -888,7 +888,7 @@ local function verify_assets(p: Prerelease.Publish, release: integer, digest: st
 end
 
 local function flag(value: any, name: string): boolean
-  assert(value is boolean, "the release's " .. name .. " is no boolean")
+  assert(value is boolean, "the release's " .. name .. " is not a boolean")
   return value
 end
 
@@ -1006,7 +1006,7 @@ end
 --- [`Prerelease.behind`] passed over, "" for none.
 function Prerelease.passed_over(gone: {string}): string
   if #gone == 0 then return "" end
-  return "\n::warning::passed over, their commits no longer in the repository: the releases of " ..
+  return "\n::warning::skipped (commits missing from the repository): the releases of " ..
     table.concat(gone, ", ")
 end
 
@@ -1039,11 +1039,11 @@ function Prerelease.publish(p: Prerelease.Publish): string
       local was = if prerelease then "prerelease" else "promoted release" end
       return was .. " already published and verified: " .. tag
     end
-    assert(prerelease, tag .. " is a draft and no prerelease")
+    assert(prerelease, tag .. " is a draft and not a prerelease")
   else
     if not ensure_tag(p) then
-      return "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag, " ..
-        "the default branch's workflows having moved past it"
+      return "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag because " ..
+        "the default branch's workflows moved past it"
     end
     local made: Prerelease.NewRelease = { tag_name = tag, name = tag,
       body = read(p.release .. "/notes.md"), draft = true, prerelease = true }

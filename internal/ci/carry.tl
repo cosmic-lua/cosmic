@@ -148,7 +148,7 @@ function Carry.add(into: string, from: string): boolean, string
         if not indexed then return refused(tostring(trouble)) end
       end
     elseif own ~= sql then
-      return refused("its table " .. name .. " has another shape")
+      return refused("its table " .. name .. " has a different shape")
     end
     local quoted = '"' .. name:gsub('"', '""') .. '"'
     local added, unadded = db:run("INSERT OR IGNORE INTO main." .. quoted .. " SELECT * FROM half." .. quoted)
@@ -182,12 +182,12 @@ local function halves(dir: string): {string}?, string
         return nil, each .. ": its file names no share"
       end
       if found[share] ~= nil or share < 1 or share > shares or (left > 0 and shares ~= count) then
-        return nil, each .. ": a share " .. tostring(share) .. " of " .. tostring(shares) .. " beside the others"
+        return nil, each .. ": a share " .. tostring(share) .. " of " .. tostring(shares) .. " conflicts with the other shares"
       end
       found[share], count, left = each, shares, left + 1
     end
   end
-  if left == 0 then return nil, "the train's job left none" end
+  if left == 0 then return nil, "the train's job left no shares" end
   if left ~= count then
     return nil, "the train left " .. tostring(left) .. " of " .. tostring(count) .. " shares"
   end
@@ -230,7 +230,7 @@ end
 function Carry.join_step(argv: {string}, step: StepEnv.Step): integer
   local leg, sha, dir = argv[1], argv[2], argv[3]
   if leg == nil or sha == nil or dir == nil or #argv ~= 3 then
-    local _, _ = Descriptor.put(Descriptor.stderr, "carry-join: name the leg, the commit and the directory its artifacts are in\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "carry-join: pass the leg, the commit and the artifact directory\n")
     return 2
   end
   local joined, why = Carry.join(leg, sha, dir)
@@ -242,7 +242,7 @@ function Carry.join_step(argv: {string}, step: StepEnv.Step): integer
   for _, kind in ipairs(KINDS) do
     local name = joined.names[kind]
     if name == nil then
-      step.print("carry-join: the train's " .. leg .. " names no cache of its " .. kind)
+      step.print("carry-join: the train's " .. leg .. " has no cache for " .. kind)
     else
       step.output(kind .. "=" .. name)
     end

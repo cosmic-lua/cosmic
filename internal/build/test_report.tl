@@ -749,8 +749,8 @@ function test_report.passed(counts: test_report.Passed, elapsed: string): string
     (if counts.every > 0 then (tostring(counts.every) .. " run every time (no key holds them), ") else "" end) ..
     (if counts.shared > 0 then (tostring(counts.shared) .. " of them on another checkout's verdict, ") else "" end) ..
     (if counts.ran == 0 and counts.cached > 0 then (if counts.cached == 1 then
-      "none ran, as nothing the test that stood is keyed on changed since its verdict (--all runs it), " else
-      "none ran, as nothing the tests that stood are keyed on changed since their verdicts (--all runs them), " end)
+      "none ran, because nothing in the standing test's key changed since its verdict (--all runs it), " else
+      "none ran, because nothing in the standing tests' keys changed since their verdicts (--all runs them), " end)
       else "" end) ..
     elapsed
 end

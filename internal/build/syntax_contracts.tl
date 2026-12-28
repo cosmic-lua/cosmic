@@ -716,8 +716,8 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
   end
   -- A variadic tail (`T | nil, string...`) is as many slots as a caller cares to bind.
   if (#declared > 2 or rets.variadic[1] == true) and not stand_in then
-    report(run, "failure_extra_result", at, name .. ": a fallible function answers two results and nothing in a third",
-      "fold it into the reason or a structured error record (only cosmic.sys answers an errno)")
+    report(run, "failure_extra_result", at, name .. ": a fallible function returns two results and nothing in a third",
+      "fold it into the reason or a structured error record (only cosmic.sys returns an errno)")
     return
   end
   local returns = returns_of(run, parts.body)
@@ -732,7 +732,7 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
     if e1 ~= nil and e2 ~= nil and not handed_on and not is_empty_string(e2) and not is_failure(e1, effect) then
       local head = if effect then "false" else "nil" end
       report(run, "failure_with_value", Node.base(r).first,
-        name .. ": a failure answers " .. head .. " beside its reason, never a value",
+        name .. ": a failure returns " .. head .. " beside its reason, never a value",
         "return " .. head .. " beside the reason; a success's reason is \"\"")
     end
     if #exps ~= 2 or e1 == nil or e2 == nil or not is_empty_string(e2) or not never_nil(run.subject, e1) then
@@ -740,7 +740,7 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
     end
   end
   if value and all_values then
-    report(run, "failure_never", at, name .. ": every return answers a value, so the declared failure never happens",
+    report(run, "failure_never", at, name .. ": always returns a value, so the declared failure never happens",
       "return the value alone")
   end
 end
@@ -891,7 +891,7 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts, head: 
   local lists: {{Ast.Type}} = if parts.rets ~= nil then parts.rets.lists else {} end
   local alone = #lists == 2 and (#nth(lists, 1) == 1 or #nth(lists, 2) == 1)
   -- The checker takes a class for any interface it has the shape of, listed or not: only a list tells it here.
-  report(run, "failure_never", token_of(fn), name .. ": every return answers a value, so the declared failure never happens",
+  report(run, "failure_never", token_of(fn), name .. ": always returns a value, so the declared failure never happens",
     (if alone then "return the value alone" else "declare only what it returns" end) ..
       (if (fn.kind == "Method") then ", or list the interface that declares it (`local class C is I`)" else "" end))
 end
@@ -1117,7 +1117,7 @@ local function binding_tables(run: Run): {Types.Decl: string}
       -- A program without the module (it requires none) has no calls to judge; one that holds
       -- it as something that is no table has lost it from the contract, which must be told.
       table.insert(run.unplaced, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
-          "that name that declares no table: its calls are no longer held to the contract", run.subject.file, name))
+          "that name that declares no table: its calls are not held to the contract", run.subject.file, name))
     end
   end
   return out
@@ -1757,7 +1757,7 @@ local function check_inspections(run: Run)
     if flagged[Node.base(via).id] ~= true and holds_reason({ read }) then
       flagged[Node.base(via).id] = true
       report(run, "reason_parsed", token_of(via), source_text(read) .. ": a failure's reason is read for what it says",
-        "answer a failure with meaning in a shape of its own (a value, a field, a record), not a message to parse")
+        "return a failure with meaning in a shape of its own (a value, a field, a record), not a message to parse")
     end
   end
 end
@@ -1940,8 +1940,8 @@ local function check_exports(run: Run, exported: {Exported})
           if run.mistyped[dotted(e.name)] ~= true then not_a_string(run, e.token, e.name) end
           continue
         end
-        report(run, "results_not_a_record", e.token, e.name .. ": an exported function answers one result, or a value or an " ..
-            "effect and its reason", "answer a record to hand back more")
+        report(run, "results_not_a_record", e.token, e.name .. ": an exported function returns one result, or a value or an " ..
+            "effect and its reason", "return a record to hand back more")
       end
     end
   end
@@ -2100,8 +2100,8 @@ local function check_wrappers(run: Run, defined: {Defined})
           run.used.exempt[key] = true
         else
           report(run, "binding_failure_dropped", token_of(d.node),
-            d.exported.name .. ": calls " .. binding .. " itself and answers a bare boolean",
-            "answer its failure too: boolean, string")
+            d.exported.name .. ": calls " .. binding .. " itself and returns a bare boolean",
+            "return its failure too: boolean, string")
         end
       end
     end
@@ -2457,7 +2457,7 @@ local function stale(run: Run, name: string, exemptions: {string: string}, used:
       table.insert(run.unplaced, string.format("%s: contracts.%s names %s; no table may name a function of " ..
           "internal/build/importer.tl, which a test's tree stubs", file, name, key))
     elseif String.starts_with(key, prefix) and used[key] ~= true then
-      table.insert(run.unplaced, string.format("%s: contracts.%s names %s, which no longer needs it; drop the entry",
+      table.insert(run.unplaced, string.format("%s: contracts.%s names %s, which does not need it; drop the entry",
         file, name, key))
     end
   end

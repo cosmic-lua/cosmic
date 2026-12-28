@@ -143,7 +143,7 @@ local function check(c: HandOver.Context): {string}, integer
       local log = c.logs .. "/" .. step.name .. ".log"
       local whole = ran.output .. "\n" .. ran.errors
       assert(Fs.write(log, whole))
-      said[#said + 1] = step.name .. " failed; all it said: " .. log
+      said[#said + 1] = step.name .. " failed; full log: " .. log
       local picked = Failures.pick(whole)
       if #picked == 0 then picked = last_lines(whole, TAIL) end
       for _, line in ipairs(picked) do
@@ -169,7 +169,7 @@ local function open(c: HandOver.Context, client: GithubApi.Client, branch: strin
   local pull = assert(Shape.decode_into((assert(GithubApi.object(client, method, path, fields))), PULL.spec))
   local said = pull.html_url
   if request.draft and not pull.draft then
-    said = said .. " was already ready: make it a draft to keep it from a train"
+    said = said .. " is already ready: make it a draft to keep it from a train"
   elseif pull.draft and not request.draft then
     said = said .. " is a draft: mark it ready to hand it to a train"
   end

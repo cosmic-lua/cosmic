@@ -168,7 +168,7 @@ local function test_report_file_order_must_match_the_whole_requested_set(tmp: st
   local value = encoded(a)
   value.files = { file_json(b, "trimmed", 1), file_json(a, "trimmed", 1) }
   local _, err = mocked(request, { GITHUB_OUTPUT = tmp .. "/output" }, text_of(value))
-  assert(err:find("another file set", 1, true) ~= nil and not assert(Fs.status(tmp .. "/output")).exists)
+  assert(err:find("a different set of files", 1, true) ~= nil and not assert(Fs.status(tmp .. "/output")).exists)
 end
 
 local function test_save_outputs_append_without_replacing_or_reading(tmp: string)

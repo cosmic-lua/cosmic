@@ -182,7 +182,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "overload_value", source = "local f = string.gsub\n",
-    msg = "`string.gsub` has several overloads, which are no value: a call picks one, or the type of the place does",
+    msg = "`string.gsub` has several overloads, which are not a value: a call picks one, or the type of the place does",
     fix = "write a function of the one you mean: `function(...) return string.gsub(...) end`",
   },
   {
@@ -217,7 +217,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "return_arity", source = "local function f(): integer, string\n  return 1\nend\n", at = { line = 2, column = 3 },
-    msg = "this returns 1 value, where the function answers 2 values", fix = "return 2 values",
+    msg = "this returns 1 value, where the function returns 2 values", fix = "return 2 values",
   },
   {
     code = "return_unexpected", source = "local function f()\n  return 1\nend\n",
@@ -229,17 +229,17 @@ local CASES <const>: {Case} = {
   },
   {
     code = "no_value", source = "local function f()\nend\nlocal x = f() .. \"a\"\n",
-    msg = "`f()` answers nothing, so it has no value here", fix = "use the call as a statement",
+    msg = "`f()` returns nothing, so it has no value here", fix = "use the call as a statement",
   },
   {
     code = "alternatives_as_value",
     source = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nlocal x = f()\n",
-    msg = "`f()` answers one of 2 lists of values, which is no value", fix = "bind its values and test the first (`local ok, why = f()`)",
+    msg = "`f()` returns one of 2 lists of values, which is not a value", fix = "bind its values and test the first (`local ok, why = f()`)",
   },
   {
     code = "failure_ignored", at = { line = 2, column = 1 },
     source = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nf()\n",
-    msg = "`f()` answers one of 2 lists of values, one of which may be a failure, and as a statement it drops which one it answered",
+    msg = "`f()` returns one of 2 lists of values, one of which may be a failure, and as a statement it drops which one it returned",
     -- A failure told by `false` passes `!`, which raises at nil alone: `!` is not offered.
     fix = "bind its values and test the first (`local ok, why = f()`), " ..
       "or discard them on purpose: `local _, _ = f()`",
@@ -247,7 +247,7 @@ local CASES <const>: {Case} = {
   {
     code = "value_unused", at = { line = 2, column = 1 },
     source = "local s = \"a\"\ns:upper()\nprint(s)\n",
-    msg = "`s:upper()` only answers a value and changes nothing, so as a statement it does nothing",
+    msg = "`s:upper()` only returns a value and changes nothing, so as a statement it does nothing",
     fix = "use the value (`local v = s:upper()`), delete the statement, or drop the value on purpose, where the call is " ..
       "made to raise: `local _ = s:upper()`",
   },
@@ -255,7 +255,7 @@ local CASES <const>: {Case} = {
     -- A failure told by `nil` is raised by `!`, whose value may be false.
     code = "failure_ignored", at = { line = 2, column = 1 },
     source = "local f: function(): (boolean, integer) | (nil, string) = function() return true, 1 end\nf()\n",
-    msg = "`f()` answers one of 2 lists of values, one of which may be a failure",
+    msg = "`f()` returns one of 2 lists of values, one of which may be a failure",
     fix = "bind its values and test the first (`local v, why = f()`), raise where it fails with `f()!`, " ..
       "or discard them on purpose: `local _, _ = f()`",
   },
@@ -268,7 +268,7 @@ local CASES <const>: {Case} = {
   {
     -- `pcall(f)!` would raise what `pcall` caught: `!` is not offered for it.
     code = "alternatives_as_value", source = "local function f(): integer return 1 end\nlocal x = pcall(f) + 1\n",
-    msg = "`pcall(f)` answers one of 2 lists of values, which is no value", fix = "bind its values and test the first (`local ok, why = pcall(f)`)",
+    msg = "`pcall(f)` returns one of 2 lists of values, which is not a value", fix = "bind its values and test the first (`local ok, why = pcall(f)`)",
   },
   {
     code = "value_count", source = "local a, b = 1\n", at = { line = 1, column = 1 },
@@ -277,12 +277,12 @@ local CASES <const>: {Case} = {
   {
     code = "value_count", source = "local function f()\nend\nlocal _ = f()\n", at = { line = 3, column = 1 },
     msg = "this gives 0 values to 1 name, so the last name is nil",
-    fix = "`f` answers nothing: write the call as a statement, `f()`",
+    fix = "`f` returns nothing: write the call as a statement, `f()`",
   },
   {
     code = "value_count", source = "local record R\n  f: function(R)\nend\nlocal r: R = { f = function(_: R) end }\nlocal x: integer\nx = r:f()\n",
     msg = "this gives 0 values to 1 target, so the last target is nil",
-    fix = "`r:f` answers nothing: write the call as a statement, `r:f()`",
+    fix = "`r:f` returns nothing: write the call as a statement, `r:f()`",
   },
   {
     code = "vararg_outside", source = "local function f()\n  local x = ...\nend\n",
@@ -299,7 +299,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "condition_type", source = "local s = \"a\"\nif s then\nend\n", at = { line = 2, column = 4 },
-    msg = "`s` is `string`, which is no boolean or optional, so it is no condition", fix = "write the test: `s ~= \"\"`",
+    msg = "`s` is `string`, which is not a boolean or optional, so it cannot be a condition", fix = "write the test: `s ~= \"\"`",
   },
   {
     code = "condition_type", source = "local function f(b: boolean?)\n  while b do\n  end\nend\n",
@@ -316,7 +316,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "and_ternary", source = "local c = true\nlocal x = c and 1 or 2\n", at = { line = 2, column = 11 },
-    msg = "`c and 1 or 2` is a ternary: it answers `2` when `1` is false or nil",
+    msg = "`c and 1 or 2` is a ternary: it returns `2` when `1` is false or nil",
     fix = "use the `if` expression: `if c then 1 else 2 end`",
   },
   {
@@ -335,13 +335,13 @@ local CASES <const>: {Case} = {
   {
     code = "compare_disjoint", source = "local n = 1\nif n == \"a\" then\nend\n",
     msg = "`n` is `integer` and `\"a\"` is `string`, which share no value: the test is never true",
-    fix = "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`",
+    fix = "convert one side so both have the same type: `tostring(n) == s`, or `tonumber(s) == n`",
   },
   {
     code = "condition_repeated", at = { line = 2, column = 36 },
     source = "local function f(a: integer): string\n  if a == 1 then return \"x\" elseif a == 1 then return \"y\" end\n" ..
       "  return \"z\"\nend\n",
-    msg = "`a == 1` is a condition of this `if` already, and this one is asked only where that is false",
+    msg = "`a == 1` is a condition of this `if` already, and this one is checked only when that is false",
     fix = "remove this branch, or write the test you mean in its place",
   },
   {
@@ -354,7 +354,7 @@ local CASES <const>: {Case} = {
     code = "condition_repeated", at = { line = 4, column = 10 },
     source = "local function f(v: \"a\" | \"b\"): integer\n  if v == \"a\" then return 1\n  elseif v == \"b\" then return 2\n" ..
       "  elseif v == \"c\" then return 3 end\nend\n",
-    msg = "the branches before this one take every value there is, so `v == \"c\"` is never asked",
+    msg = "the branches before this one take every value there is, so `v == \"c\"` is never checked",
     fix = "remove this branch, or write the test you mean in its place",
   },
   -- A record that holds the value wanted in one field, as a [`Shape.Typed`] holds its `spec`.
@@ -404,7 +404,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "cast_refused", source = "local x = 1\nlocal y = x as number\n",
-    msg = "`as` is not in the language: `x as number` changes a type by no check", fix = "validate the value with a [`cosmic.shape`] validator",
+    msg = "`as` is not in the language: `x as number` changes a type without a check", fix = "validate the value with a [`cosmic.shape`] validator",
   },
   {
     code = "is_on_record", source = RECORD .. "local function f(v: R | {string})\n  if v is R then\n  end\nend\n",
@@ -635,7 +635,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "missing_return", source = "local function f(): integer\n  local x = 1\nend\n", at = { line = 2, column = 3 },
-    msg = "control can reach the end of this function, which answers (integer), with no `return`",
+    msg = "control can reach the end of this function, which returns (integer), with no `return`",
     fix = "end every path with a `return` of (integer) (or `error(...)`)",
   },
   {
@@ -670,7 +670,7 @@ local CASES <const>: {Case} = {
   {
     code = "iterator_variables", at = { line = 5, column = 11 },
     source = "local m: {string: integer} = {}\nlocal function pairs_of(): function(): (string, integer)\n  return function(): (string, integer) return \"a\", 1 end\nend\nfor a, b, c in pairs_of() do\nend\n",
-    msg = "`c` is variable 3 of a `for`", fix = "name no more variables than the iterator answers",
+    msg = "`c` is variable 3 of a `for`", fix = "name no more variables than the iterator returns",
   },
   {
     code = "list_loop", at = { line = 2, column = 13 },
@@ -719,7 +719,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "format_malformed", at = { line = 1, column = 25 }, source = "local x = string.format(\"%y\", 1)\nprint(x)\n",
-    msg = "the format of `string.format` is malformed: `%y` is no conversion of `string.format` (at character 1), and Lua raises " ..
+    msg = "the format of `string.format` is malformed: `%y` is not a valid conversion of `string.format` (at character 1), and Lua raises " ..
       "\"invalid conversion '%y' to 'format'\"",
     fix = "write `%d` or `%i` for an integer, `%f`, `%e` or `%g` for a number, `%s` for text",
   },
@@ -773,7 +773,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "paren_is", at = { line = 2, column = 11 }, source = "local x: integer | string = 1\nlocal y = (x) is integer\nprint(y)\n",
-    msg = "`(x) is ...` tests a value: the parentheses make `x` no place, so the test narrows nothing",
+    msg = "`(x) is ...` tests a value: the parentheses make `x` not a place, so the test narrows nothing",
     fix = "write `x is integer` without the parentheses, so that the test narrows it",
   },
   {
@@ -1119,7 +1119,7 @@ end
 
 local function test_a_needless_default_of_an_index_read_says_what_made_it_never_nil()
   local e = first_error("local function f(xs: {number}): number\n  assert(#xs == 6)\n  return xs[5] or 0\nend\n", "condition_type")
-  assert(has(e.fix, "`xs[5]` is never nil here (a loop that counts its keys, or a test or an `assert` before of it or of the length"),
+  assert(has(e.fix, "`xs[5]` is never nil here (a loop that counts its keys, or an earlier test or `assert` of it or its length"),
     e.fix)
   assert(has(e.fix, "until a call or a write to what it indexes"), e.fix)
 end
@@ -1191,7 +1191,7 @@ end
 --- A return of a call that returns more values than the function does says to cut it with parentheses.
 local function test_a_return_of_a_call_with_values_to_spare_is_told_to_parenthesize_it()
   local e = first_error("local function f(x: string): string\n  return string.gsub(x, \" \", \"\")\nend\n", "return_arity")
-  assert(has(e.fix, "`string.gsub(x, \" \", \"\")` is the last value and answers 2 values"), e.fix)
+  assert(has(e.fix, "`string.gsub(x, \" \", \"\")` is the last value and returns 2 values"), e.fix)
   assert(has(e.fix, "write `(string.gsub(x, \" \", \"\"))` to return its first value alone"), e.fix)
   -- Too few values are not mended by parentheses.
   local short = first_error("local function f(): integer, string\n  return 1\nend\n", "return_arity")
@@ -1203,13 +1203,13 @@ local TWO <const> = "local function two(): string?, string\n  return nil, \"x\"\
 local function test_a_call_that_answers_several_values_as_the_last_argument_says_where_they_land()
   local e = first_error(TWO .. "local function w(p: string, s: string, n: integer?)\nend\nw(\"a\", assert(two()))\n",
     "not_assignable")
-  assert(has(e.fix, "`assert(two())` is the last argument and answers 2 values"), e.fix)
+  assert(has(e.fix, "`assert(two())` is the last argument and returns 2 values"), e.fix)
   assert(has(e.fix, "value 2 lands in the following parameter"), e.fix)
   assert(has(e.fix, "`(assert(two()))`"), e.fix)
   assert(has(e.fix, "bind it to a local"), e.fix)
   assert(has(e.fix, "`assert(f())` passes every value of `f()` through"), e.fix)
   local arity = first_error(TWO .. "local function h(s: string)\nend\nh(assert(two()))\n", "arity")
-  assert(has(arity.fix, "`assert(two())` is the last argument and answers 2 values"), arity.fix)
+  assert(has(arity.fix, "`assert(two())` is the last argument and returns 2 values"), arity.fix)
   assert(has(arity.fix, "are passed as further arguments"), arity.fix)
   assert(has(arity.fix, "write `(assert(two()))`"), arity.fix)
   -- A single-valued last argument, and a parenthesized call, have nothing to spill.
@@ -3496,7 +3496,7 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
       [count .. loop("count")] = "the iterator takes `integer` as its first argument, and this `for` names no state",
       [count .. loop("count, 3")] = "the iterator takes `integer` as its second argument, and this `for` names no first control value",
       [rest .. loop("rest")] = "the iterator takes `integer` as its first argument",
-      [texts .. loop("texts")] = "the iterator answers `integer` first, which a `for` passes back to it",
+      [texts .. loop("texts")] = "the iterator returns `integer` first, which a `for` passes back to it",
   }) do
     local r = Programs.run(source)
     assert(#r.before == 0 and #r.errors == 1 and Array.at(r.errors, 1).msg:find(msg, 1, true) ~= nil,
@@ -3575,7 +3575,7 @@ local function test_a_generic_for_over_values_that_may_include_a_fourth_is_refus
   local refused = Programs.run(loop_over({ values = "(Step, nil, nil, integer...)", answer = "st, nil, nil", explist = "mk()" }))
   local message = refused.errors[1]
   assert(message ~= nil, "no error")
-  assert(message.msg:find("`mk()` answers any number of `integer` values after those it lists", 1, true) ~= nil, message.msg)
+  assert(message.msg:find("`mk()` returns any number of `integer` values after those it lists", 1, true) ~= nil, message.msg)
   assert(message.fix:find("name the three values first", 1, true) ~= nil, message.fix)
   -- a tail of a type the checker refused is told once, by the type
   local unknown = Programs.run(loop_over({ values = "(Step, nil, nil, Nowhere...)", answer = "st, nil, nil", explist = "mk()" }))
@@ -3944,7 +3944,7 @@ local function test_a_record_read_by_a_number_names_its_fields()
 end
 
 local function test_only_a_local_with_a_plain_type_is_told_to_be_declared_optional()
-  local never = "is never nil: remove the test, or give it a type that admits nil"
+  local never = "is never nil: remove the test, or give it a type that allows nil"
   local fix = fix_of
   -- a parameter, a loop variable, a narrowed optional and a union are not told to declare `local x: T?`, only that the
   -- value is never nil

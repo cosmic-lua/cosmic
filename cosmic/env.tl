@@ -166,7 +166,7 @@ end
 --- that memory already. Raises for a name that is empty or holds "=".
 function Env.hide(name: string): boolean
   if name == "" or name:find("=", 1, true) ~= nil then
-    error("env: a name that is empty or holds \"=\" names no variable: " .. name, 2)
+    error("env: variable name cannot be empty or contain \"=\": " .. name, 2)
   end
   local value = sys.getenv(name)
   if value == nil then return false end

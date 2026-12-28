@@ -25,7 +25,7 @@ function tree_declares.quieted(db: Build, names?: {string}): {string}
     end
     if #rows == 0 then
       out[#out + 1] = name .. " is quieted in internal/build/contract_rules.tl, but no module " ..
-        "declares it -- remove it"
+        "declares it; remove it"
     end
   end
   return out
@@ -116,7 +116,7 @@ local requirers: {string: Restriction} = {
       "cosmic.coverage_test", "internal.build.load_module", "internal.build.child_policy_database_fixture", "internal.build.coverage.syntax_lines_test",
       "test.coverage_cache_test", "test.coverage_name_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
-      "answers a metatable whatever `__metatable` says, and only those that check bytecode the tree dumped load it " ..
+      "returns a metatable whatever `__metatable` says, and only those that check bytecode the tree dumped load it " ..
       "(`load_binary`), which Lua does not check, and only those that run a program call it from C: any other module loads " ..
       "text with `load`, which refuses both",
   },
@@ -126,7 +126,7 @@ local requirers: {string: Restriction} = {
       "internal.build.test_closure_diagnostic_test", "internal.build.test_closure_test", "internal.build.test_worker_test", "core.load_env_test", "core.surface_test",
       "cosmic.coverage_test", "cosmic.flags_test", "lang.stdlib_test", "test.coverage_cache_test" },
     why = "only the modules that run a program or a hook as a chunk of Lua text take the globals whole, as its " ..
-      "environment: it holds `require`, which a chunk loads modules the build does not see by; any other module " ..
+      "environment: it holds `require`, which lets a chunk load modules the build does not see; any other module " ..
       "passes the chunk the few names it needs. The links read them for the names Lua has",
   },
 }

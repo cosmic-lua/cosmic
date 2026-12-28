@@ -67,14 +67,14 @@ g.txt
 n
 cp: nope: No such file or directory
 1
-cp: `d` is a directory; -r copies one
+cp: `d` is a directory; use -r to copy directories
 1
 'a' -> 'z'
 a
 f
 g.txt
 n
-cp: `a` and `a` are one file
+cp: `a` and `a` are the same file
 1
 $ mv a b; ls; mv b d; ls d; mv d dd; ls; mv nope x; echo $?; mv s n dd; ls dd; echo 1 > p; echo 2 > q; mv p q; cat q
 b
@@ -102,7 +102,7 @@ c
 d
 n
 s
-rm: `d` is a directory; -r removes one
+rm: `d` is a directory; use -r to remove directories
 1
 c
 n
@@ -156,7 +156,7 @@ $ chmod 600 a; stat -c %a a; chmod u+x,g+r a; stat -c %a a; chmod go= a; stat -c
 744
 700 d/f
 444
-chmod: `zz` is no mode; write 755, u+x or go-w
+chmod: `zz` is not a valid mode; write 755, u+x or go-w
 1
 -r--r--r--
 $ basename /a/b.c; basename /a/b.c .c; basename a/; dirname /a/b/c; dirname a; dirname /a; dirname a/b/; basename /; dirname /
@@ -249,20 +249,20 @@ end
 local function test_edges_of_the_file_commands()
   Transcript.holds([==[
 $ ln -f a a; cp -lf a a; cp -sf a a; head -1 a; ln -s a l; cp -P l a; head -1 a; cp l a; head -1 a; cp -a l m; readlink m
-ln: `a` and `a` are one file
-cp: `a` and `a` are one file
-cp: `a` and `a` are one file
+ln: `a` and `a` are the same file
+cp: `a` and `a` are the same file
+cp: `a` and `a` are the same file
 one two
-cp: `l` and `a` are one file
+cp: `l` and `a` are the same file
 one two
-cp: `l` and `a` are one file
+cp: `l` and `a` are the same file
 one two
 a
 $ mkdir e; echo old > e/f; mv -T d e; echo $?; mv a nope/x; mv a a; ls; mkdir g; mv -T d g; ls g
 mv: d to e: Directory not empty
 1
 mv: a to nope/x: No such file or directory
-mv: `a` and `a` are one file
+mv: `a` and `a` are the same file
 a
 c
 d
@@ -273,11 +273,11 @@ f
 g.txt
 $ install nope b; install a a; head -1 a; install -m 600 a b; stat -c %a b
 install: nope: No such file or directory
-install: `a` and `a` are one file
+install: `a` and `a` are the same file
 one two
 600
 $ cp -r d d/x; ls d; cp -r d h; ls h; ln -s nope q; readlink -f q | wc -l; realpath q/x; echo $?
-cp: a directory cannot be copied into itself, `d/x`
+cp: cannot copy a directory into itself: `d/x`
 f
 g.txt
 f

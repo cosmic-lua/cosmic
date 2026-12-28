@@ -33,7 +33,7 @@ function StepEnv.whole(env: {string:string}, name: string, default: integer): in
   local text = env[name]
   if text == nil or text == "" then return default, "" end
   local value = math.tointeger(tonumber(text))
-  if value == nil or value < 0 then return nil, name .. " is no whole number: " .. text end
+  if value == nil or value < 0 then return nil, name .. " is not a whole number: " .. text end
   return value, ""
 end
 

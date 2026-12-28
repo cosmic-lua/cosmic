@@ -283,7 +283,7 @@ local function staged_state(handle: work.Handle): string?, string
       "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool " ..
       "UNION SELECT path, sha256 FROM scanned)")
   if rows == nil then return nil, tostring(trouble) end
-  return assert(rows[1], "a hash query answers one row"):text(1), ""
+  return assert(rows[1], "a hash query returns one row"):text(1), ""
 end
 
 --- Closes `handle`, which the caller is giving up, and returns `trouble`.
@@ -594,8 +594,8 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     local edited = if moved then reboot.edited_reader(handle, result.own_refused or {}) else nil end
     local told = refusals.text(breaches, result.refusal_roots or {}, build_paths.resolve(handle.root).findings)
     if edited ~= nil then
-      told = told .. "\n" .. edited .. " is part of the checker and differs from HEAD, so this is taken for a fault of that change; " ..
-        "if the checker as it now stands takes what this tool refuses, run bin/zig build boot"
+      told = told .. "\n" .. edited .. " is part of the checker and differs from HEAD, so this is treated as a fault in that change; " ..
+        "if the current checker accepts what this tool refuses, run bin/zig build boot"
       moved = false
     end
     local root = handle.root
@@ -610,7 +610,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
         told = told .. "\n" .. line
       end
       if #made.written > 0 then
-        told = told .. "\nrun cosmic fix again, which builds the tree as rewritten"
+        told = told .. "\nrun cosmic fix again to build the rewritten tree"
       end
     end
     return told, moved
@@ -827,7 +827,7 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   -- A check that is made replaces a lean tool, so this one was not. What the tool lacks is no code, so the project is
   -- staged by it as it is.
   if code == nil and meta_of(writer.lean_key, seen) ~= nil then
-    log:complain("this tool is a lean one, without the docs among others, and is not built again yet: another run may hold " ..
+    log:complain("this is a lean tool (without the docs and more) and is not rebuilt yet: another run may hold " ..
         "the checkout it was built from, or that checkout may be gone")
     return 3
   end
@@ -1149,7 +1149,7 @@ function reboot.rebuild_failed(root: string, argv: {string},
     log:complain(core_refusal())
     return 3
   end
-  log:complain("the tool cannot compile the tree and its compiler or checker has moved; " ..
+  log:complain("the tool cannot compile the tree and its compiler or checker has changed; " ..
       "booting it instead of rebuilding")
   local booted, refused = boot_stale(root, argv, environment)
   -- Only a boot that failed returns: the compile failure it was to mend
@@ -1246,7 +1246,7 @@ function reboot.guard(handle: work.Handle, root: string,
       log:complain(restamp(handle, argv))
       return 3
     end
-    log:complain("the tool's database was built by other code than its own; building it again")
+    log:complain("the tool's database was built by code other than its own; rebuilding it")
     local trouble, _ = into(handle, argv, true)
     log:complain(trouble)
     return 3
@@ -1302,7 +1302,7 @@ function reboot.guard(handle: work.Handle, root: string,
     -- rebuilds, or the rebuild wrote a tool that is not the tree's.
     if not settle then
       refused = refused .. stale_reason.of(handle) ..
-        "; where a module changed after the rebuild read it, running the command again rebuilds the tool"
+        "; if a module changed after the rebuild read it, run the command again to rebuild the tool"
     end
     log:complain(closing(handle, refused))
     return 3
@@ -1312,7 +1312,7 @@ function reboot.guard(handle: work.Handle, root: string,
     return waited
   end
   if settle then
-    log:complain("the tool's database was built by other code than its own; building it again")
+    log:complain("the tool's database was built by code other than its own; rebuilding it")
     local trouble, _ = into(handle, argv, true)
     log:complain(trouble)
     return 3
@@ -1414,11 +1414,11 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   end
   local home, standing = checkout_of(seen)
   if home == nil or standing == nil then
-    log:complain("this tool is a lean one, written to build itself again, and the checkout it was built from " ..
+    log:complain("this is a lean tool meant to rebuild itself, and the checkout it was built from " ..
         "is gone; run `bin/zig build boot` there")
     return 3
   end
-  local handle, open_trouble = work.open(home, nil, "building a lean tool again before " .. (argv[1] or "the command"))
+  local handle, open_trouble = work.open(home, nil, "rebuilding a lean tool before " .. (argv[1] or "the command"))
   if handle == nil then
     log:complain(open_trouble)
     return 5
@@ -1430,13 +1430,13 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   end
   local code = reboot.guard(handle, home, argv, false, seen)
   if code == nil then
-    log:complain(closing(handle, "the checkout at " .. home .. " does not build this lean tool again; " ..
+    log:complain(closing(handle, "the checkout at " .. home .. " does not rebuild this lean tool; " ..
         "run `bin/zig build boot` there"))
     return 3
   end
   -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, `help`
   -- ([`cmd.cosmic.dispatch`] goes on with it past this), and a session.
-  log:complain("this lean tool runs nothing but `--version` and `help` until it is built again: fix what failed above, or run " ..
+  log:complain("this lean tool runs only `--version` and `help` until it is rebuilt: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
 end
@@ -1683,7 +1683,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     if code == read_on then
       local tree_named = if away ~= nil then away .. ", the checkout it was built from" else "the tree" end
       log:complain((argv[1] or "cosmic") .. ": this tool is older than " .. tree_named ..
-          ", so what it answers comes from its own older code")
+          ", so its output comes from its own older code")
       leave_unchecked(at)
       return nil
     end

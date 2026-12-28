@@ -80,7 +80,7 @@ local function derived(password: string, salt: string, log2_n: integer, r: integ
   local held = false
   if shared then
     if asked > MOST_WAITING then
-      return nil, Failure.timeout("password: " .. tostring(MOST_WAITING) .. " hashes wait for their turn already")
+      return nil, Failure.timeout("password: " .. tostring(MOST_WAITING) .. " hashes are already waiting")
     end
     asked = asked + 1
   end
@@ -162,7 +162,7 @@ function Password.verify(password: string, kept: string?): (true) | (nil, Failur
   end
   local said = read(kept)
   if said == nil then
-    return nil, Failure.new("password: the kept text is no scrypt hash this module takes " ..
+    return nil, Failure.new("password: stored hash is not a supported scrypt hash " ..
         "($scrypt$ln=15,r=8,p=3$SALT$HASH, as Password.hash makes)")
   end
   local hash, why = derived(password, said.salt, said.log2_n, said.r, said.p)

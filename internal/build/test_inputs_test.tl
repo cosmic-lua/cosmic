@@ -200,9 +200,9 @@ local function test_a_host_path_that_cannot_be_given_is_named()
     says: string
   end
   local wants: {Want} = {
-    { host = "/fixture/tree/x", says = said .. '"/fixture/tree/x": /fixture/tree/x is the tree\'s' },
-    { host = "/fixture/tree", says = said .. '"/fixture/tree": /fixture/tree is the tree\'s' },
-    { host = "/real/tree/sub/f", says = "/real/tree/sub/f is the tree's" },
+    { host = "/fixture/tree/x", says = said .. '"/fixture/tree/x": /fixture/tree/x is in the tree' },
+    { host = "/fixture/tree", says = said .. '"/fixture/tree": /fixture/tree is in the tree' },
+    { host = "/real/tree/sub/f", says = "/real/tree/sub/f is in the tree" },
     { host = "/fixture", says = "/fixture holds the tree" },
     { host = "/", says = "/ holds the tree" },
   }
@@ -230,7 +230,7 @@ local function test_a_host_directory_is_refused_but_proc(tmp: string)
   end
   local said = trouble({ dir .. "/f", dir })
   assert(said == string.format("Test.policy grant of the host path %q: %s is a directory; " ..
-      "a grant of the host names files, or /proc: grant the files the tests read", dir, dir), said)
+      "host grants must be files or /proc: grant the files the tests read", dir, dir), said)
   assert(trouble({ dir .. "/f", dir .. "/missing" }) == "")
 end
 

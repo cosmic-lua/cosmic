@@ -118,22 +118,22 @@ local function test_a_run_where_every_test_stood_says_why_none_ran()
     every = 1, shared = 0 }) == "6 tests passed (2 made no call to assert); 1 skipped; 2 n/a on this platform")
   local line = test_report.passed({ total = 5, modules = 2, ran = 0, cached = 5,
     skipped = 0, every = 0, shared = 0 }, "7 ms")
-  assert(line == "5 tests passed in 2 modules; 0 ran, 5 stood, none ran, as nothing the tests that stood " ..
-      "are keyed on changed since their verdicts (--all runs them), 7 ms", line)
+  assert(line == "5 tests passed in 2 modules; 0 ran, 5 stood, none ran, because nothing in the standing tests' " ..
+      "keys changed since their verdicts (--all runs them), 7 ms", line)
   assert(line:match("; (%d+) ran, ") == "0" and line:match(" (%d+) stood, ") == "5" and
       line:match(", (%d+) ms") == "7", line)
   assert(test_report.passed({ total = 1, modules = 1, ran = 0, cached = 1, skipped = 0, every = 0, shared = 0 }, "7 ms") ==
-      "1 test passed in 1 module; 0 ran, 1 stood, none ran, as nothing the test that stood is keyed on " ..
+      "1 test passed in 1 module; 0 ran, 1 stood, none ran, because nothing in the standing test's key " ..
       "changed since its verdict (--all runs it), 7 ms")
   assert(test_report.passed({ total = 5, modules = 1, ran = 0, cached = 4, skipped = 1, every = 0, shared = 4 }, "7 ms") ==
       "4 tests passed in 1 module; 0 ran, 4 stood, 1 skipped (this host could not check it), 4 of them on " ..
-      "another checkout's verdict, none ran, as nothing the tests that stood are keyed on changed since their " ..
+      "another checkout's verdict, none ran, because nothing in the standing tests' keys changed since their " ..
       "verdicts (--all runs them), 7 ms")
   -- A run where some ran, or none stood, says nothing of it.
   assert(not test_report.passed({ total = 5, modules = 2, ran = 1, cached = 4, skipped = 0, every = 0, shared = 0 },
-    "7 ms"):find("keyed on", 1, true))
+    "7 ms"):find("none ran", 1, true))
   assert(not test_report.passed({ total = 0, modules = 0, ran = 0, cached = 0, skipped = 0, every = 0, shared = 0 },
-    "7 ms"):find("keyed on", 1, true))
+    "7 ms"):find("none ran", 1, true))
 end
 
 --- The coverage line and a floor's failure print one figure the same way:

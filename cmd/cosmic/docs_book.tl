@@ -404,7 +404,7 @@ local function add_modules(making: Making, modules: {string}, rows: {string: {Ro
       end
     end
   end
-  making.pages["docs"] = list_page("Library", "The modules that every cosmic program can use. In a terminal, `cosmic docs` says the same.", { lines })
+  making.pages["docs"] = list_page("Library", "The modules that every cosmic program can use. In a terminal, `cosmic docs` lists the same.", { lines })
   return true
 end
 
@@ -417,7 +417,7 @@ local function add_errors(making: Making): (true) | (nil, Failure)
     local code = row:text(1)
     local title, rule, reason, fix = row:text(2):match("^([^\n]*)\nrule: ([^\n]*)\nwhy: ([^\n]*)\nfix: ([^\n]*)$")
     if title == nil or rule == nil or reason == nil or fix == nil then
-      return nil, Failure.new(code .. ": the catalog's row of it is not whole")
+      return nil, Failure.new(code .. ": the catalog row is incomplete")
     end
     local function said(text: string): string return capital(linked(text, making.names, "")) end
     local stage = STAGES[title:match("^%l+") or ""] or "cosmic"
@@ -425,7 +425,7 @@ local function add_errors(making: Making): (true) | (nil, Failure)
     making.pages[address] = {
       title = code, about = capital(link_text.unlinked(rule)) .. ".",
       markdown = "# " .. said(rule) .. "\n\n`" .. code .. "`, an error of " .. stage ..
-        ".\n\n" .. said(reason) .. ".\n\n## How to mend it\n\n" .. said(fix) .. ".\n\n## In a terminal\n\n" .. fenced("cosmic docs " .. code, "sh") .. "\n",
+        ".\n\n" .. said(reason) .. ".\n\n## How to fix it\n\n" .. said(fix) .. ".\n\n## In a terminal\n\n" .. fenced("cosmic docs " .. code, "sh") .. "\n",
     }
     called(making, code, address)
     local list: mut {string} = by[stage] or { capital((stage:gsub("^the ", ""))) }
@@ -437,7 +437,7 @@ local function add_errors(making: Making): (true) | (nil, Failure)
   for _, stage in ipairs({ "types", "declarations", "scopes", "the syntax", "the lexer", "the code generator", "the build" }) do
     sections[#sections + 1] = by[stage] or {}
   end
-  making.pages["errors"] = list_page("Errors", "What each error of cosmic means, and how to mend it. An error names its code at the end of its first line.", sections)
+  making.pages["errors"] = list_page("Errors", "What each error of cosmic means, and how to fix it. An error names its code at the end of its first line.", sections)
   return true
 end
 

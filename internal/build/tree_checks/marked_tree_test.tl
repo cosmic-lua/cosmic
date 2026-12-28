@@ -117,7 +117,7 @@ local function test_a_stale_marker_of_each_stage_is_told_and_the_fix_removes_it(
   for _, spot in ipairs({ "2: its marker holds 1 finding of not_assignable", "3: its marker holds 2 findings of not_assignable",
       "4: its marker holds 1 finding of shadows", "5: its marker holds 1 finding of float_key",
       "6: its marker holds 1 finding of call" }) do
-    wanted[#wanted + 1] = "internal/build/bad.tl:" .. spot .. " that the line no longer has; `cosmic fix` removes the marker"
+    wanted[#wanted + 1] = "internal/build/bad.tl:" .. spot .. " that the line does not have; `cosmic fix` removes the marker"
   end
   local first = told(root)
   for _, line in ipairs(wanted) do
@@ -178,7 +178,7 @@ local function test_a_declaration_file_is_held_to_its_markers(dir: string)
     "  b: integer -- scoped: shadows", "end", "return Thing")))
   assert(built(root) == "")
   local stale = told(root)
-  assert(stale == file .. ":4: its marker holds 1 finding of shadows that the line no longer has; `cosmic fix` removes the marker", stale)
+  assert(stale == file .. ":4: its marker holds 1 finding of shadows that the line does not have; `cosmic fix` removes the marker", stale)
 end
 
 --- A program under `testdata/` is no part of the build: its scopes are held to its markers, and what it requires is not
@@ -194,7 +194,7 @@ local function test_a_program_of_testdata_is_held_to_its_scopes(dir: string)
   assert(told(root, nil, { ["internal/build/importer.tl"] = true }) == "")
   assert(Fs.write(root .. "/" .. file, source("local x = 2 -- scoped: shadows", "return x")))
   local stale = told(root)
-  assert(stale == file .. ":1: its marker holds 1 finding of shadows that the line no longer has; `cosmic fix` removes the marker", stale)
+  assert(stale == file .. ":1: its marker holds 1 finding of shadows that the line does not have; `cosmic fix` removes the marker", stale)
   assert(Fs.write(root .. "/" .. file, source("local x = 2", "return x")))
   assert(told(root) == "")
   assert(Fs.write(root .. "/internal/build/late.tl", source("return 1")))

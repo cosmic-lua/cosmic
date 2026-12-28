@@ -141,7 +141,7 @@ verb.spec = {
   tests = { "cmd.cosmic.image_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`image` prints a line for each picture, and the picture where the terminal draws them; it exits 0 when it printed them all, 2 when it refuses its command line, 5 when it cannot read a file, a file is no image or shows damage (past the header, only where it is drawn), or a write fails.",
+  exits = "`image` prints a line for each picture, and the picture where the terminal draws them. It exits 0 when it prints them all, 2 when it refuses the command line, or 5 when it cannot read a file, a file is not an image or is damaged (past the header, only where it is drawn), or a write fails.",
   passthrough = "its output is the pictures, so its exit status is the verdict (cmd/cosmic/image_test.tl)",
 }
 

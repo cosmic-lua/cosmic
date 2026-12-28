@@ -112,7 +112,7 @@ function fresh_tool.stale_note(seen?: fresh_tool.Seen): string?
   local home = fresh_tool.checkout(seen)
   if home == nil then return nil end
   if fresh_tool.reads_fresh(home, seen) then return nil end
-  return "this tool may be older than " .. home .. ", the checkout it was built from, so it may answer from " ..
+  return "this tool may be older than " .. home .. ", the checkout it was built from, so it may run " ..
     "old code; `bin/cosmic fix <file>` there rebuilds it"
 end
 

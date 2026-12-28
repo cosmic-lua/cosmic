@@ -272,7 +272,7 @@ local function test_a_malformed_first_line_is_refused()
   assert(refusal("GET / HTTP/1.1 \r\n\r\n") == why)
   assert(refusal(" GET / HTTP/1.1\r\n\r\n") == why)
   assert(refusal("GET /a b HTTP/1.1\r\n\r\n") == why)
-  assert(refusal("G(T / HTTP/1.1\r\n\r\n") == "the method is no token")
+  assert(refusal("G(T / HTTP/1.1\r\n\r\n") == "the method is not a token")
   assert(refusal("GET /\1 HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
   assert(refusal("GET /\xc3\xa9 HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
   assert(refusal("GET /\t HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
@@ -300,8 +300,8 @@ local function test_a_malformed_header_line_is_refused()
   assert(refusal("GET / HTTP/1.1\r\n folded: x\r\n\r\n") == "a header line is folded (obs-fold)")
   assert(refusal("GET / HTTP/1.1\r\nA: b\r\n\tmore\r\n\r\n") == "a header line is folded (obs-fold)")
   assert(refusal("GET / HTTP/1.1\r\nno colon\r\n\r\n") == "a header line holds no ':'")
-  assert(refusal("GET / HTTP/1.1\r\nA : b\r\n\r\n") == "a header's name is no token (space before ':'?)")
-  assert(refusal("GET / HTTP/1.1\r\n: b\r\n\r\n") == "a header's name is no token (space before ':'?)")
+  assert(refusal("GET / HTTP/1.1\r\nA : b\r\n\r\n") == "a header's name is not a token (space before ':'?)")
+  assert(refusal("GET / HTTP/1.1\r\n: b\r\n\r\n") == "a header's name is not a token (space before ':'?)")
   assert(refusal("GET / HTTP/1.1\r\nA: b\0c\r\n\r\n") == "header A holds a control byte")
   assert(refusal("GET / HTTP/1.1\r\nA: b\127\r\n\r\n") == "header A holds a control byte")
   assert(assert(request("GET / HTTP/1.1\r\nA: b\tc\r\n\r\n").request).headers["a"] == "b\tc")
@@ -320,7 +320,7 @@ local function test_request_smuggling_shapes_are_refused()
   assert(refusal("POST / HTTP/1.1\r\nContent-Length: 0x4\r\n\r\nabcd") == "Content-Length is not digits")
   assert(refusal("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n") == "Content-Length is not digits")
   assert(refusal("POST / HTTP/1.1\r\nContent-Length:\r\n\r\n") == "Content-Length is empty")
-  assert(refusal("POST / HTTP/1.1\r\nContent-Length : 4\r\n\r\nabcd") == "a header's name is no token (space before ':'?)")
+  assert(refusal("POST / HTTP/1.1\r\nContent-Length : 4\r\n\r\nabcd") == "a header's name is not a token (space before ':'?)")
   assert(refusal("POST / HTTP/1.1\r\nContent-Length: 4\r\n Transfer-Encoding: chunked\r\n\r\n") ==
       "a header line is folded (obs-fold)")
   local coding = "the transfer coding is not chunked alone"
@@ -388,7 +388,7 @@ local function test_each_limit_is_held()
   assert(refusal(chunked .. "9\r\n", roomy) == "the body is longer than 8 bytes")
   assert(assert(request(chunked .. "5\r\nhello\r\n3\r\n wo\r\n0\r\n\r\n", roomy).request).body == "hello wo")
   -- Extensions, zeros before a size and trailers count against the head.
-  local spent = "a chunked body's extensions and trailers pass 64 bytes"
+  local spent = "a chunked body's extensions and trailers exceed 64 bytes"
   assert(refusal(chunked .. "1;" .. ("e"):rep(20) .. "\r\na\r\n", roomy) == spent)
   assert(refusal(chunked .. ("0"):rep(20) .. "1\r\na\r\n", roomy) == spent)
   assert(refusal(chunked .. "0\r\nT: " .. ("t"):rep(20) .. "\r\n\r\n", roomy) == spent)
@@ -534,7 +534,7 @@ local function test_chunked_framing_is_counted_to_the_byte()
   -- 4 of extension, 4 of zeros and 6 of trailer: 61 in all.
   local body = "1;abc\r\na\r\n000001\r\nb\r\n0\r\nT: t\r\n\r\n"
   assert(assert(request(head .. body, { head_bytes = 61 }).request).body == "ab")
-  assert(refusal(head .. body, { head_bytes = 60 }) == "a chunked body's extensions and trailers pass 60 bytes")
+  assert(refusal(head .. body, { head_bytes = 60 }) == "a chunked body's extensions and trailers exceed 60 bytes")
 end
 
 --- A position before the chunk's first byte reads from the first, and
@@ -701,7 +701,7 @@ local function test_fields_are_written_in_the_order_given()
   assert(why({ method = "PUT", target = "/", fields = { { name = "Transfer-Encoding", value = "chunked" } },
     headers = { ["transfer-encoding"] = "chunked" } }) == "Transfer-Encoding is given twice")
   assert(why({ method = "GET", target = "/", fields = { { name = "A B", value = "1" } } })
-      :find("its name is no token", 1, true))
+      :find("its name is not a token", 1, true))
   assert(why({ method = "GET", target = "/", fields = { { name = "A", value = "1\r\nB: 2" } } })
       :find("control byte", 1, true))
 end
@@ -745,14 +745,14 @@ local function test_parts_a_reader_would_refuse_are_not_written()
     assert(text == nil, "written: " .. tostring(text))
     return tostring(why)
   end
-  assert(request_why({ method = "G T", target = "/" }) == "the method is no token")
-  assert(request_why({ method = "", target = "/" }) == "the method is no token")
+  assert(request_why({ method = "G T", target = "/" }) == "the method is not an HTTP token")
+  assert(request_why({ method = "", target = "/" }) == "the method is not an HTTP token")
   assert(request_why({ method = "GET", target = "/a b" }) == "the target holds a byte outside visible ASCII, or a '#'")
   assert(request_why({ method = "GET", target = "/#f" }) == "the target holds a byte outside visible ASCII, or a '#'")
   assert(request_why({ method = "GET", target = "" }) == "the target holds a byte outside visible ASCII, or a '#'")
   assert(request_why({ method = "GET", target = "/\r\nX: y" }) == "the target holds a byte outside visible ASCII, or a '#'")
   assert(request_why({ method = "GET", target = "/", protocol = "HTTP/1.1\r\nX: y" }):find("name and version", 1, true))
-  assert(request_why({ method = "GET", target = "/", headers = { ["A B"] = "1" } }):find("its name is no token", 1, true))
+  assert(request_why({ method = "GET", target = "/", headers = { ["A B"] = "1" } }):find("its name is not a token", 1, true))
   assert(request_why({ method = "GET", target = "/", headers = { A = "1\r\nB: 2" } }):find("control byte", 1, true))
   assert(request_why({ method = "GET", target = "/", headers = { A = { "ok", "1\n2" } } }):find("control byte", 1, true))
   assert(request_why({ method = "PUT", target = "/", body = "abc", headers = { ["Content-Length"] = "2" } }) ==

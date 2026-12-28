@@ -193,7 +193,7 @@ local function test_the_run_tool_shows_what_a_snippet_printed_returned_and_was_r
   local mixed = tools_run("run", { code = "local mixed: {string | integer} = { \"a\", 1 }\nreturn mixed\n" }, context)
   assert(not mixed.is_error and mixed.text == "Returned: [\"a\",1]", mixed.text)
   local uncalled = tools_run("run", { code = "return function(_argv: {string}): integer print(1) return 0 end\n" }, context)
-  assert(not uncalled.is_error and uncalled.text:find("Returned: \"a function, which was not called", 1, true) == 1,
+  assert(not uncalled.is_error and uncalled.text:find("Returned: \"returned a function without calling it", 1, true) == 1,
     uncalled.text)
   local refused = tools_run("run", { code = "local n: string = 1\nreturn n\n" }, context)
   assert(refused.is_error and refused.text:find("did not run", 1, true) ~= nil and
@@ -516,9 +516,9 @@ end
 local function test_a_worker_that_answers_wrong_or_ends_is_ended_and_told()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local cases: {{string}} = {
-    { "read line; echo '{\"id\":99}'; sleep 5", "another request" },
-    { "read line; echo 'not json'; sleep 5", "no JSON object" },
-    { "read line; echo '{\"id\":99,\"call\":\"history\"}'; sleep 5", "another request" },
+    { "read line; echo '{\"id\":99}'; sleep 5", "a different request" },
+    { "read line; echo 'not json'; sleep 5", "not a JSON object" },
+    { "read line; echo '{\"id\":99,\"call\":\"history\"}'; sleep 5", "a different request" },
     { "read line; echo '{\"id\":1,\"call\":\"history\"}'; read reply; exit 0", "it ended" },
     { "read line; exit 0", "it ended" },
   }
@@ -1242,18 +1242,18 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
       "local c = Shell.find(\".\")\nreturn { a, b, c, Zork }\n"))
   local both = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
   assert(both:find("(bare_declaration)", 1, true) ~= nil, both)
-  assert(both:find("where it means these, add at its top `local Fs = require(\"cosmic.fs\")`, " ..
+  assert(both:find("If you meant these, add at the top: `local Fs = require(\"cosmic.fs\")`, " ..
       "`local Shell = require(\"cosmic.shell\")`", 1, true) ~= nil, both)
   assert(both:find("zork", 1, true) == nil, both)
   -- Where the grammar passes, each name not declared has a line of its own, and nothing is added.
   assert(Fs.write(dir .. "/top.tl", "return Fs.read(\"a\")\n"))
   local scoped = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
-  assert(scoped:find("(unknown_variable)", 1, true) ~= nil and scoped:find("where it means these", 1, true) == nil, scoped)
+  assert(scoped:find("(unknown_variable)", 1, true) ~= nil and scoped:find("If you meant these", 1, true) == nil, scoped)
   -- Nor where the grammar refused is that of a module it requires.
   assert(Fs.write(dir .. "/util.tl", "type Row = {n: integer}\nreturn {}\n"))
   assert(Fs.write(dir .. "/top.tl", "local util = require(\"util\")\nreturn { util, Fs.read(\"a\") }\n"))
   local near = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
-  assert(near:find("util.tl:1:", 1, true) ~= nil and near:find("where it means these", 1, true) == nil, near)
+  assert(near:find("util.tl:1:", 1, true) ~= nil and near:find("If you meant these", 1, true) == nil, near)
   local gone = run(w, "Host.check(\"none.tl\")\n", nil, dir)
   assert(gone["ok"] ~= true, shown(gone))
   worker_close(w)

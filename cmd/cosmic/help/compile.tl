@@ -29,7 +29,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "Teal to Lua, even with type errors",
+  about = "compile Teal to Lua, even with type errors",
   usage = "[options] <file.tl|->...",
   examples = {
     { line = "file.tl", about = "print the Lua a Teal file compiles to" },
@@ -38,7 +38,7 @@ local command: Flags.Command = {
   spec = {
     ["-o"] = { value = "dir", about = "write <name>.lua for each file in this directory" },
     ["--errors"] = { about = "list each type error and refusal, not only the count" },
-    ["--root"] = { value = "dir", about = "the directory module names are relative to (default: here)" },
+    ["--root"] = { value = "dir", about = "resolve module names relative to this directory (default: here)" },
   },
 }
 

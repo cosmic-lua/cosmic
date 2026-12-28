@@ -1072,7 +1072,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         if done == nil then
           local trouble = failed.message
           if failed.kind == "timeout" then
-            trouble = "clang gave no answer in " .. plural.count(limit_s, "second")
+            trouble = "clang did not finish in " .. plural.count(limit_s, "second")
           end
           for _, handle in ipairs(running) do
             local _, _ = handle:close()

@@ -364,7 +364,7 @@ local function fitting(wire: integer): integer
   return bits
 end
 
-local MISFIT <const> = "it has another wire type than its encoding"
+local MISFIT <const> = "its wire type does not match its encoding"
 
 --- What a reading of a record that drops holds for what it would keep: nothing is ever put in it.
 local NONE <const>: mut {Protobuf.Field} = {}

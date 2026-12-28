@@ -123,7 +123,7 @@ local function test_text_and_file_parts_are_read_and_the_file_is_spooled(tmp: st
   assert(#files_listed == 1, "one file listed: " .. tostring(#files_listed))
   local spooled = assert(files_listed[1], "expected the spooled file")
   assert(spooled:find("^%x+$") ~= nil and #spooled == 32, "a random name: " .. spooled)
-  assert(up.path == tmp .. "/" .. spooled, "the client's name is no part of the path")
+  assert(up.path == tmp .. "/" .. spooled, "the client's name is not part of the path")
   assert(stat_mode == 384, "mode 0600")
   assert(read.size > 100)
   assert(#assert(Fs.list(tmp)) == 0, "removed when the request ended")

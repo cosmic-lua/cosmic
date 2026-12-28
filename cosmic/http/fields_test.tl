@@ -128,7 +128,7 @@ local function test_sendable_takes_a_token_and_a_value_without_control_bytes()
   assert(Fields.sendable("X-Id", { "a", "b" }))
   for _, name in ipairs({ "", "X Id", "X:Id", "X\rId", "X\nId", "X\0Id", "X\"Id" }) do
     local fine, why = Fields.sendable(name, "v")
-    assert(not fine and tostring(why):find("its name is no token", 1, true) ~= nil, name)
+    assert(not fine and tostring(why):find("its name is not a token", 1, true) ~= nil, name)
   end
   for _, value in ipairs({ "a\r\nX-Evil: 1", "a\nb", "a\rb", "a\0b", "a\1b", "a\127b", "a\31b" }) do
     local fine, why = Fields.sendable("X-Id", value)

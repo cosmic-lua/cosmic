@@ -176,7 +176,7 @@ local PREFIXES <const>: {Prefix} = (function(): {Prefix}
   for _, entry in ipairs(DENY) do
     local prefix = Ip.prefix(entry.cidr, { strict = true })
     if prefix == nil or not entry.cidr:find("/", 1, true) then
-      error("relay: the refused prefix " .. entry.cidr .. " is no address/bits with none set past its bits")
+      error("relay: the refused prefix " .. entry.cidr .. " is not address/bits with no bits set past the prefix")
     end
     out[#out + 1] = { prefix = prefix, class = entry.class }
   end
@@ -319,7 +319,7 @@ local SHOWN <const> = 64
 --- `own` is the host's own addresses, from [`own_addresses`].
 function relay_address.refused(address: string, own: {{integer}}): string
   local bytes = relay_address.parse(address)
-  if bytes == nil then return "no numeric address" end
+  if bytes == nil then return "not a numeric address" end
   local class = classify(bytes, own)
   if class == nil then return "" end
   local phrase = PHRASES[class]

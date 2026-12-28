@@ -37,11 +37,11 @@ end
 --- Skips the test where the run that said `text` could fork no worker on this host.
 function fixture.needs_forks(text: string)
   if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+    Test.skip("workers ran unsandboxed, where none forks: this host cannot nest a sandbox inside this test's", "nest")
   end
   local abi, _ = confine.landlock_abi()
   if abi == nil or abi < 6 then
-    Test.skip("a worker forks where Landlock scopes signals, from ABI 6", "landlock:6")
+    Test.skip("a worker forks only when Landlock scopes signals (ABI 6 or later)", "landlock:6")
   end
 end
 

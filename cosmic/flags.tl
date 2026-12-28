@@ -516,7 +516,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       end
       for _, alias in ipairs(entry.aliases or {}) do
         if alias == "-h" or alias == "--help" then
-          error("flags: " .. name .. "'s alias " .. alias .. " is kept for help, and is no alias: `Flags.dispatch` answers it, " ..
+          error("flags: " .. name .. "'s alias " .. alias .. " is reserved for help and cannot be an alias: `Flags.dispatch` handles it, " ..
               "and `Flags.asks_help` says whether a line that `Flags.parse` reads gives it", 3)
         end
         if not nameable(alias) or named[alias] ~= nil then
@@ -1677,16 +1677,16 @@ function Flags.dispatch(argv: {string}, from: integer,
     if held == "" then
       error("flags: a topic's name is empty", 2)
     elseif commands[held] ~= nil or spelled[held] ~= nil or held == "help" or held == "docs" then
-      error("flags: the topic " .. held .. " is named as a command is", 2)
+      error("flags: the topic " .. held .. " has the same name as a command", 2)
     elseif held:sub(1, 1) == "-" then
-      error("flags: the topic " .. held .. " is named as an option is, which help takes for none", 2)
+      error("flags: the topic " .. held .. " starts with a hyphen, like an option, which help does not accept", 2)
     end
     local topic = topics[held]
     local guide = if topic ~= nil then topic.guide else nil end
     if guide ~= nil and topic ~= nil and topic.text ~= nil then
       error("flags: the topic " .. held .. " gives both a text and a guide", 2)
     elseif guide ~= nil and (guide == "" or guide:find("[./]") ~= nil) then
-      error("flags: the topic " .. held .. "'s guide is no guide's name: " .. guide, 2)
+      error("flags: the topic " .. held .. "'s guide is not a valid guide name: " .. guide, 2)
     end
     local see = if topic ~= nil then topic.see else nil end
     if see ~= nil then

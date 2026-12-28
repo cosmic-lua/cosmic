@@ -59,7 +59,7 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
     end
     -- A phone shows some forty columns.
     local last = ""
-    for word in ("`help COMMAND` says how to use one, `cosmic help` what cosmic does, and `cosmic docs` finds its library."):gmatch("%S+") do
+    for word in ("`help COMMAND` shows how to use a command, `cosmic help` lists cosmic commands, and `cosmic docs` searches its library."):gmatch("%S+") do
       if last ~= "" and #last + #word + 1 > math.max(width, 20) then
         command.out:write(last .. "\n")
         last = ""

@@ -87,9 +87,9 @@ local function undone(run: Run, why: Failure): integer
   -- What a sign-in in the browser may lack.
   if run.to.api and run.to.token ~= "" then
     if why.code == 401 then
-      run.complain("the sign-in to GitHub has ended: `cosmic agent key github` signs in again")
+      run.complain("the sign-in to GitHub has ended: run `cosmic agent key github` to sign in again")
     elseif why.code == 403 or why.code == 404 then
-      run.complain("the App that you signed in by may not be on this repository: choose it at " .. require("cosmic.agent.github_sign_in").INSTALL)
+      run.complain("the App you signed in with may not be on this repository: choose it at " .. require("cosmic.agent.github_sign_in").INSTALL)
     end
   end
   return bare.undone
@@ -155,8 +155,8 @@ local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
   end
   local remote = remote_at(run.to, url)
   if pushes and remote.github ~= nil and run.to.token == "" then
-    run.complain("GitHub takes a push only with a token: " .. (if run.to.api then
-      "`cosmic agent key github` signs in"
+    run.complain("GitHub requires a token to push: " .. (if run.to.api then
+      "run `cosmic agent key github` to sign in"
       else "set GITHUB_TOKEN (`cosmic help git` says which token)" end))
     return nil
   end
@@ -419,7 +419,7 @@ local function add(run: Run): integer
         above = above:match("^(.*)/[^/]+$")
       end
       if there.kind ~= "dir" and not tracked(repo, now, path) then
-        run.complain(assert(run.line.words[i]) .. " is ignored: a pattern of .gitignore, or of git's other ignore files, names it")
+        run.complain(assert(run.line.words[i]) .. " is ignored by .gitignore or another git ignore file")
         return bare.undone
       end
     end
@@ -435,7 +435,7 @@ end
 
 local function commit(run: Run): integer
   if #run.line.words > 0 then
-    return run.misused("commit takes no words: `git add` stages the files")
+    return run.misused("commit takes no words: run `git add` to stage files")
   end
   local message = table.concat(run.line.all["-m"] or {}, "\n\n")
   if message:match("%S") == nil then return run.misused("commit takes the message as -m <text>") end
@@ -444,7 +444,7 @@ local function commit(run: Run): integer
   local now, swhy = repo:status()
   if now == nil then return undone(run, swhy) end
   if #now.unmerged > 0 then
-    run.complain(assert(now.unmerged[1]) .. " is in conflict: mend it, then `git add` it")
+    run.complain(assert(now.unmerged[1]) .. " is in conflict: resolve it, then run `git add`")
     return bare.undone
   end
   if run.line.set["-a"] == true then
@@ -455,7 +455,7 @@ local function commit(run: Run): integer
     if now == nil then return undone(run, swhy!) end
   end
   if #now.staged == 0 then
-    run.complain("nothing is staged: `git add <path>` stages a file, and `git commit -a` every tracked one that changed")
+    run.complain("nothing is staged: run `git add <path>` to stage a file, or `git commit -a` to commit all changed tracked files")
     return bare.undone
   end
   local oid, why = repo:commit({ message = message })
@@ -474,7 +474,7 @@ local function switch(run: Run): integer
     return say(run, "on the new branch " .. plain(name))
   end
   if repo:ref_value("refs/heads/" .. name) == false and repo:ref_value("refs/remotes/origin/" .. name) == false then
-    run.complain("no branch " .. name .. ": `git switch -c` makes one, and `git fetch origin <branch>` brings one of the remote's")
+    run.complain("no branch " .. name .. ": run `git switch -c` to create one, or `git fetch origin <branch>` to fetch one from origin")
     return bare.undone
   end
   local moved, why = repo:switch(name)
@@ -503,7 +503,7 @@ local function bring(run: Run, repo: Git.Repo, refs: {string}, depth?: integer):
   if #refs == 0 then
     local branch = followed(repo)
     if branch == nil then
-      run.complain("origin is not known to have this branch: `git fetch origin <branch>` says which to bring")
+      run.complain("origin is not known to have this branch: run `git fetch origin <branch>` to specify which branch to fetch")
       return nil
     end
     refs = { branch }
@@ -562,7 +562,7 @@ local function pull(run: Run): integer
   if oid == nil then
     if repo:shallow() and repo:merge_base("HEAD", rev) == false then
       run.complain("the history here is cut before the commit that " .. plain(branch) ..
-          " and yours share: `git pull --depth <n>` with a larger n brings more")
+          " and yours share: run `git pull --depth <n>` with a larger n to fetch more")
       return bare.undone
     end
     return undone(run, how)
@@ -586,7 +586,7 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
   end
   local old = there[ref]
   if old ~= nil and old ~= new and (not repo:has(old) or repo:merge_base(old, new) ~= old) then
-    run.complain("origin's " .. branch .. " has commits yours lacks: `git pull` brings them, then push again")
+    run.complain("origin's " .. branch .. " has commits yours lacks: run `git pull`, then push again")
     return nil
   end
   if old ~= new then
@@ -623,7 +623,7 @@ end
 
 local function pr(run: Run): integer
   if #run.line.words > 0 then
-    return run.misused("pr takes no words: --title and --body say what it is")
+    return run.misused("pr takes no words: use --title and --body to describe it")
   end
   local repo = here(run)
   if repo == nil then return bare.undone end
@@ -633,7 +633,7 @@ local function pr(run: Run): integer
   if remote == nil then return bare.undone end
   local github = remote.github
   if github == nil then
-    run.complain("a pull request is opened on github.com, and origin is " .. remote.url)
+    run.complain("pull requests require github.com, but origin is " .. remote.url)
     return bare.undone
   end
   local default, _ = repo:ref_value("refs/remotes/origin/HEAD")
@@ -649,7 +649,7 @@ local function pr(run: Run): integer
     return bare.undone
   end
   if base == branch then
-    run.complain("you are on " .. branch .. ", the branch to merge into: `git switch -c <branch>` takes your commits to a new one")
+    run.complain("you are on " .. branch .. ", the branch to merge into: run `git switch -c <branch>` to move your commits to a new branch")
     return bare.undone
   end
   local tip, twhy = repo:rev("HEAD")
@@ -737,7 +737,7 @@ verb.spec = {
   tests = { "cmd.cosmic.git_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard()) end,
   bare = true,
-  exits = "`git` prints what its command did or found; it exits 0 when it did, 2 when it refuses its command line, 5 when the repository, the remote or a file stopped it.",
+  exits = "`git` prints what its command did or found. It exits 0 on success, 2 when it refuses its command line, and 5 when the repository, remote, or a file stops it.",
   passthrough = "each command needs a repository of its own (cmd/cosmic/git_test.tl)",
 }
 

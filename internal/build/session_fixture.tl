@@ -17,7 +17,7 @@ end
 --- The number of rows in the session table.
 function session_fixture.count(db: Sqlite.Handle): integer
   local rows = assert(db:rows("SELECT count(*) FROM web_sessions"))
-  local row = assert(rows[1], "a count query answers one row")
+  local row = assert(rows[1], "a count query returns one row")
   return row:integer(1)
 end
 

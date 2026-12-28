@@ -239,7 +239,7 @@ end
 local UNDECLARED_RETURN_FIX <const> = "declare the return list: `function f(): T`"
 Operands.UNDECLARED_RETURN_FIX = UNDECLARED_RETURN_FIX
 
-local UNDECLARED_CALL_FIX <const> = "; where a function that answers nothing is wanted, write the call as " ..
+local UNDECLARED_CALL_FIX <const> = "; where a function that returns nothing is wanted, write the call as " ..
   "a statement, with no `return`"
 Operands.UNDECLARED_CALL_FIX = UNDECLARED_CALL_FIX
 
@@ -329,7 +329,7 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
         text_of(ctx, default) .. "` with `(" .. text_of(ctx, node) .. ")`, which keeps only the first value, as `or` did" else
       "delete `or ...`" end
     fix = s .. " is never nil" .. (if place == "Name" or place == "Field" then " here (a test before may have narrowed it)" elseif place == "Index" then
-      " here (a loop that counts its keys, or a test or an `assert` before of it or of the length, says so, until a call " ..
+      " here (a loop that counts its keys, or an earlier test or `assert` of it or its length, shows this until a call " ..
         "or a write to what it indexes)" else
       "" end) ..
       ", so the default is never used: " .. cut
@@ -348,7 +348,7 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
         "; where it may be nil, declare it `" .. show(ctx, t) .. "?` and write the test `" .. text_of(ctx, node) .. " ~= nil`" else "" end)
     end
   end
-  report(ctx, "condition_type", node, s .. " is " .. tq(ctx, t) .. ", which is no boolean or optional, so it is no condition",
+  report(ctx, "condition_type", node, s .. " is " .. tq(ctx, t) .. ", which is not a boolean or optional, so it cannot be a condition",
     fix, { show(ctx, t) })
   return "bad"
 end

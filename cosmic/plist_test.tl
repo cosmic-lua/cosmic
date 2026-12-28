@@ -1364,14 +1364,14 @@ local function test_xml_that_is_no_property_list_is_refused()
   refused(xml("<dict><key>a</key></dict>"), "does not hold a value for each key")
   refused(xml("<dict><integer>1</integer><integer>2</integer></dict>"), "<integer> where a key goes")
   refused(xml("<dict><key>a<b/></key><true/></dict>"), "<key> where a key goes")
-  refused(xml("<dict><key>a</key><true/><key>a</key><false/></dict>"), "holds a key twice")
-  refused(xml("<dict><key>a</key><true/><key>&#x61;</key><false/></dict>"), "holds a key twice")
+  refused(xml("<dict><key>a</key><true/><key>a</key><false/></dict>"), "has a duplicate key")
+  refused(xml("<dict><key>a</key><true/><key>&#x61;</key><false/></dict>"), "has a duplicate key")
   refused(xml("<string>a<b/>c</string>"), "<string> holds an element")
   refused(xml("<true>x</true>"), "<true> holds text")
   refused(xml("<false><true/></false>"), "<false> holds an element")
-  refused(xml("<set/>"), "<set> is no element of a property list")
-  refused(xml("<key>a</key>"), "<key> is no element of a property list")
-  refused(xml("<plist><true/></plist>"), "<plist> is no element of a property list")
+  refused(xml("<set/>"), "<set> is not an element of a property list")
+  refused(xml("<key>a</key>"), "<key> is not an element of a property list")
+  refused(xml("<plist><true/></plist>"), "<plist> is not an element of a property list")
   refused(xml("<data>!!!</data>"), "data that is not base64")
   refused(xml("<data>YQ</data>"), "data that is not base64")
   refused(xml("<data>YQ==YQ==</data>"), "data that is not base64")
@@ -1528,9 +1528,9 @@ local function test_a_binary_object_ends_inside_the_objects()
   refused(bplist({ "\x23\0\0\0\0\0\0\0" }), "real that is not 4 or 8 bytes")
   refused(bplist({ "\x22\0\0\0" }), "real that is not 4 or 8 bytes")
   refused(bplist({ "\x33\0\0\0\0\0\0\0" }), "date that is not 8 bytes")
-  refused(bplist({ "\x45abcd" }), "longer than its bytes could hold")
-  refused(bplist({ "\x55abcd" }), "longer than its bytes could hold")
-  refused(bplist({ "\x62\0a\0" }), "longer than its bytes could hold")
+  refused(bplist({ "\x45abcd" }), "exceeds the remaining bytes")
+  refused(bplist({ "\x55abcd" }), "exceeds the remaining bytes")
+  refused(bplist({ "\x62\0a\0" }), "exceeds the remaining bytes")
   refused(bplist({ "\x81\x01" }), "UID that is not 1 to 8 bytes")
   refused(bplist({ "\x4F" }), "ends before its length")
   refused(bplist({ "\x4F\x11\x01" }), "ends before its length")
@@ -1538,15 +1538,15 @@ local function test_a_binary_object_ends_inside_the_objects()
   refused(bplist({ "\x4F\x09" }), "length that is not an integer")
   refused(bplist({ "\x4F\x14" .. ("\0"):rep(16) }), "length that is not an integer")
   refused(bplist({ "\x4F\x23\0\0\0\0\0\0\0\0" }), "length that is not an integer")
-  refused(bplist({ "\x4F\x12\xFF\xFF\xFF\xFFabc" }), "longer than its bytes could hold")
-  refused(bplist({ "\x5F\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFFabc" }), "longer than its bytes could hold")
-  refused(bplist({ "\x6F\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\0a" }), "longer than its bytes could hold")
-  refused(bplist({ "\x4F\x13\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFFabc" }), "longer than its bytes could hold")
-  refused(bplist({ "\xAF\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x00" }), "holds more than its bytes could")
-  refused(bplist({ "\xDF\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x00\x00" }), "holds more than its bytes could")
-  refused(bplist({ "\xDF\x13\x40\0\0\0\0\0\0\x01\x00\x00" }, { ref_size = 8 }), "holds more than its bytes could")
-  refused(bplist({ "\x09", "\xA2\x00" }, { top = 1 }), "holds more than its bytes could")
-  refused(bplist({ "\x51k", "\xD1\x00" }, { top = 1 }), "holds more than its bytes could")
+  refused(bplist({ "\x4F\x12\xFF\xFF\xFF\xFFabc" }), "exceeds the remaining bytes")
+  refused(bplist({ "\x5F\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFFabc" }), "exceeds the remaining bytes")
+  refused(bplist({ "\x6F\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\0a" }), "exceeds the remaining bytes")
+  refused(bplist({ "\x4F\x13\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFFabc" }), "exceeds the remaining bytes")
+  refused(bplist({ "\xAF\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x00" }), "exceeds the remaining bytes")
+  refused(bplist({ "\xDF\x13\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x00\x00" }), "exceeds the remaining bytes")
+  refused(bplist({ "\xDF\x13\x40\0\0\0\0\0\0\x01\x00\x00" }, { ref_size = 8 }), "exceeds the remaining bytes")
+  refused(bplist({ "\x09", "\xA2\x00" }, { top = 1 }), "exceeds the remaining bytes")
+  refused(bplist({ "\x51k", "\xD1\x00" }, { top = 1 }), "exceeds the remaining bytes")
   -- A length in an integer of each width reads, where the bytes are there.
   assert(read(bplist({ "\x4F\x10\x03abc" })).data == "abc")
   assert(read(bplist({ "\x5F\x11\x00\x03abc" })).text == "abc")
@@ -1607,14 +1607,14 @@ local function test_binary_strings_and_data_hold_no_more_bytes_than_the_input_ha
     offsets[#offsets + 1] = 51
   end
   local objects = { "\xAF\x10\x28" .. table.concat(refs), "\x4F\x10\x64" .. ("d"):rep(100) }
-  refused(bplist(objects, { offsets = offsets, count = 41 }), "strings and data hold more bytes than the input has")
+  refused(bplist(objects, { offsets = offsets, count = 41 }), "strings and data exceed the input size")
   -- Strings that overlap: each begins a byte into the one before.
   local overlapping: mut {integer} = { 8 }
   for i = 1, 40 do
     overlapping[#overlapping + 1] = 50 + i
   end
   local run = "\xAF\x10\x28" .. table.concat(refs) .. ("\x5F\x10\x50"):rep(14) .. ("s"):rep(100)
-  refused(bplist({ run }, { offsets = overlapping, count = 41 }), "strings and data hold more bytes than the input has")
+  refused(bplist({ run }, { offsets = overlapping, count = 41 }), "strings and data exceed the input size")
   -- One object referred to from every place, and an input that is nearly all one string, are read.
   local shared = { "\xAF\x10\x28" .. ("\x01"):rep(40), "\x4F\x10\x64" .. ("d"):rep(100) }
   assert(#assert(read(bplist(shared)).items) == 40)
@@ -1702,10 +1702,10 @@ local function test_binary_uids_are_one_to_eight_bytes()
 end
 
 local function test_binary_objects_no_property_list_has_are_refused()
-  refused(bplist({ "\x00" }), "object 0 is a null, which no property list holds")
-  refused(bplist({ "\xA1\x01", "\x00" }), "object 1 is a null")
+  refused(bplist({ "\x00" }), "object 0 is null, which property lists do not support")
+  refused(bplist({ "\xA1\x01", "\x00" }), "object 1 is null")
   for _, marker in ipairs({ 0x01, 0x07, 0x0A, 0x0F, 0x70, 0x71, 0x90, 0xB0, 0xC0, 0xC1, 0xE0, 0xF0, 0xFF }) do
-    refused(bplist({ string.char(marker) .. "\0\0\0\0" }), ("marker no property list has (0x%02X)"):format(marker))
+    refused(bplist({ string.char(marker) .. "\0\0\0\0" }), ("an unknown marker (0x%02X)"):format(marker))
   end
 end
 
@@ -1713,9 +1713,9 @@ local function test_a_binary_dict_has_each_string_key_once()
   refused(bplist({ "\xD1\x01\x02", "\x10\x01", "\x09" }), "object 0 has a key that is not a string")
   refused(bplist({ "\xD1\x01\x02", "\x41k", "\x09" }), "has a key that is not a string")
   refused(bplist({ "\xD1\x01\x02", "\xA0", "\x09" }), "has a key that is not a string")
-  refused(bplist({ "\xD2\x01\x01\x02\x02", "\x51k", "\x09" }), "object 0 holds a key twice")
+  refused(bplist({ "\xD2\x01\x01\x02\x02", "\x51k", "\x09" }), "object 0 has a duplicate key")
   -- The same key as two objects, one of them UTF-16.
-  refused(bplist({ "\xD2\x01\x03\x02\x02", "\x51k", "\x09", "\x61\x00k" }), "holds a key twice")
+  refused(bplist({ "\xD2\x01\x03\x02\x02", "\x51k", "\x09", "\x61\x00k" }), "has a duplicate key")
   local ordered = assert(read(bplist({ "\xD2\x01\x03\x02\x02", "\x51z", "\x09", "\x51a" })).entries)
   assert(assert(ordered[1]).key == "z" and assert(ordered[2]).key == "a")
 end
@@ -1740,7 +1740,7 @@ local function test_a_value_no_property_list_holds_is_not_written()
     unwritable(Plist.date(math.huge), "a date is not a number", opts)
     unwritable(Plist.array({ Plist.array({ Plist.uid(-1) }) }), "a UID is negative", opts)
     unwritable(Plist.dict({ { key = "a", value = Plist.integer(1) }, { key = "a", value = Plist.integer(2) } }),
-      "a dict holds a key twice", opts)
+      "a dict has a duplicate key", opts)
     unwritable(Plist.dict({ { key = "\xFF", value = Plist.integer(1) } }), "a key is not text this form can hold", opts)
     unwritable(Plist.dict({ { key = "k", value = Plist.dict({ { key = "k", value = { kind = "real" } } }) } }),
       "a real with no `real`", opts)

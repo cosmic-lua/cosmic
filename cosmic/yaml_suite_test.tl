@@ -45,7 +45,7 @@ local REFUSED <const>: {string: string} = {
   ["a key marked by ? is not read"] = "5WE3 6M2F 6PBE 7W2P A2M4 CT4Q DFF7 FRK4 GH63 JTV5 KK5P L94M M2N8 M2N8/2 M5DY RR7F RZP5 S9E8 " ..
     "V9D5 X8DW XW4D ZWK4",
   ["a tab indents this line"] = "6CA3 6HB6 DK95 Q5MG",
-  ["a key stands on one line"] = "9SA2",
+  ["a key must be on one line"] = "9SA2",
   ["a key is text"] = "LX3P Q9WF SBG9",
 }
 

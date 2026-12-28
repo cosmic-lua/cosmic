@@ -122,7 +122,7 @@ local function test_outside_a_task_a_wait_fails_at_once()
   local _, timed = listener:accept(0)
   assert(timed ~= nil and timed.kind == "timeout")
   local _, outside = listener:accept()
-  assert(outside ~= nil and outside.message:find("only in a task", 1, true) ~= nil, tostring(outside))
+  assert(outside ~= nil and outside.message:find("requires a Poll.run task", 1, true) ~= nil, tostring(outside))
   a:close()
   b:close()
 end

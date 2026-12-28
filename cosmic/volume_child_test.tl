@@ -73,11 +73,21 @@ local function test_ways_out_of_a_volume_to_a_program(tmp: string)
   end
   -- One that starts in a volume of memory does not have it, but runs.
   assert(Fs.mkdirs(tmp .. "/t"))
-  local over <close> = assert(Volume.memory())
+  local over = assert(Volume.memory())
   assert(over:mount(tmp .. "/t"))
   local outside = assert(Child.run({ program }, { cwd = tmp .. "/t", input = "", stdout = "capture", stderr = "null", timeout_ns = LONG }))
   assert(outside.ok, tostring(outside.stdout))
   assert(Fs.write(tmp .. "/v/plain", "text"))
+  -- A temporary directory that a link of the volume leads out to.
+  assert(over:close())
+  assert(Fs.symlink(tmp .. "/t", tmp .. "/v/t"))
+  local before = sys.getenv("TMPDIR")
+  assert(sys.setenv("TMPDIR", tmp .. "/v/t"))
+
+  assert(Fs.write(tmp .. "/v/run", assert(Fs.read(program)), 0x1ed))
+  assert(Fs.remove(program))
+  assert(assert(Child.run({ tmp .. "/v/run" }, { input = "", stdout = "null", stderr = "null", timeout_ns = LONG })).ok)
+  assert(sys.setenv("TMPDIR", before))
   local refused, why = Child.run({ tmp .. "/v/plain" }, { stdout = "null", timeout_ns = LONG })
   assert(refused == nil and why.errno == sys.EACCES, tostring(why))
 end

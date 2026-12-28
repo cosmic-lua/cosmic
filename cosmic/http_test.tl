@@ -293,10 +293,10 @@ end
 local function test_a_space_or_control_byte_before_the_path_is_refused_naming_it()
   local response, trouble = Http.open("http://cosmic.test\0.evil/", { timeout_ns = Clock.seconds(60), script = {} })
   assert(response == nil)
-  assert(tostring(trouble) == "http: the URL holds a NUL at byte 19, in its host, which holds none", trouble)
+  assert(tostring(trouble) == "http: the URL holds a NUL at byte 19, in its host, where none is allowed", trouble)
   local got, why = Http.get("http://us er@cosmic.test/", { timeout_ns = Clock.seconds(60), script = {} })
   assert(got == nil and tostring(why) == "http: the URL holds a space at byte 10, in its user info; " ..
-      "a user name or password goes in through Url.escape", why)
+      "escape the user name or password with Url.escape", why)
   got, why = Http.request("PUT", "cosmic\n.test/a b", { timeout_ns = Clock.seconds(60), script = {} })
   assert(got == nil and tostring(why):find("control byte 0x0a at byte 7, in its host,", 1, true) ~= nil, why)
   got, why = Http.get("http:/co smic.test/a", { timeout_ns = Clock.seconds(60), script = {} })
@@ -528,21 +528,21 @@ local function test_a_header_name_with_crlf_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil\r\nX-Injected"] = "yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its name is not a token", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_a_colon_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil: yes\r\nX-Injected"] = "yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its name is not a token", 1, true) ~= nil, trouble)
 end
 
 local function test_an_empty_header_name_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { [""] = "yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its name is not a token", 1, true) ~= nil, trouble)
 end
 
 -- Header lines a client sends hold to the rule of every line cosmic writes: a name with a space, or a value
@@ -629,7 +629,7 @@ local function test_a_header_name_with_a_nul_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-A\0junk"] = "v" }, script = { reply("200 OK", "") } })
   assert(response == nil)
-  assert(tostring(trouble):find('header "X-A\\0junk": its name is no token', 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find('header "X-A\\0junk": its name is not a token', 1, true) ~= nil, trouble)
 end
 
 local function test_a_method_with_a_nul_is_refused()
@@ -1007,7 +1007,7 @@ local function test_a_download_refuses_a_digest_of_no_known_algorithm(tmp: strin
   local options: Http.DownloadOptions = { timeout_ns = Clock.seconds(60), script = {},
     digests = { ["sha999"] = "ab" } as {Hash.Algorithm:string} } -- checked: cast_refused
   local why = Test.raises(function() local _, _ = Http.download(url, path, options) end,
-    "opts.digests names sha999, which is no Hash.Algorithm")
+    "opts.digests names sha999, which is not a Hash.Algorithm")
   assert(why:find("^cosmic%.http_test:%d+: ") ~= nil, why)
   assert(#assert(Fs.list(tmp)) == 0)
 end
@@ -1277,7 +1277,7 @@ local function test_decompress_refuses_one_coding_over_another()
   local body = encoded("zstd", encoded("gzip", "twice compressed"))
   local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
     script = { reply("200 OK", "Content-Encoding: gzip, identity,zstd\r\n", body) } })
-  assert(response == nil and tostring(trouble) == "http: the response's Content-Encoding names more than one coding, gzip and zstd; " ..
+  assert(response == nil and tostring(trouble) == "http: the response's Content-Encoding lists more than one coding, gzip and zstd; " ..
       "without opts.decompress the body comes as sent", tostring(trouble))
 end
 

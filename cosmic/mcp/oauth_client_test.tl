@@ -649,7 +649,7 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
     local cases: {Case} = {
       { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
       { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
-      { metadata = { authorization_endpoint = "https://127.1/authorize" }, said = "no address in full" },
+      { metadata = { authorization_endpoint = "https://127.1/authorize" }, said = "neither a name nor a full address" },
       { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
       { metadata = { token_endpoint = 5 }, said = "names no authorization or token endpoint" },
     }
@@ -684,7 +684,7 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
   local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
   local auth = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never })
   local here = "is on this machine, and the endpoint is not"
-  local short = "has a host that is no name"
+  local short = "has a host that is neither a name"
   for named, said in pairs({ ["http://127.0.0.1:1/x"] = here, ["https://localhost:1/x"] = here,
       ["https://LOCALHOST.:1/x"] = here, ["https://app.localhost:1/x"] = here, ["https://0.0.0.0:1/x"] = here,
       ["https://[::]:1/x"] = here, ["https://[::1]:1/x"] = here, ["https://[::ffff:0.0.0.0]:1/x"] = here,
@@ -710,7 +710,7 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
     for _, host in ipairs({ "auth.internal:8443", "https://auth.internal:8443", "auth.internal/x", "[::1]:80", "" }) do
       Test.raises(function()
         local _ = McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = { host } })
-      end, "with no port")
+      end, "without a port")
     end
     assert(McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = { "a", "::1", "[::1]", "10.0.0.1" } }))
   end

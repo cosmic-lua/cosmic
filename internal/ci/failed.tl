@@ -61,7 +61,7 @@ end
 --- GitHub keeps 10 annotations of a step.
 local KEPT <const> = 10
 --- What is true of each job of [`Said`]'s `silent` that has ended.
-local SILENT <const> = "cancelled, out of time, or failed with no line that says why"
+local SILENT <const> = "cancelled, timed out, or failed with no line that says why"
 local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
 
 --- Lines any failed command of the kind ends with, which say nothing of its cause.
@@ -143,15 +143,15 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   local failed = FailedJobs.of(client, repository, id)
   local ended = run.status == "completed"
   if #failed.jobs == 0 then
-    out[#out + 1] = if not ended then "no job of it has failed yet"
-      elseif run.conclusion == "success" then "no job of it failed"
-      else "no job of it says why it did not pass" end
+    out[#out + 1] = if not ended then "no job has failed yet"
+      elseif run.conclusion == "success" then "no job failed"
+      else "no job reported why it failed" end
     return table.concat(out, "\n") .. "\n"
   end
   local here = said_by(failed)
   local main: RunItem? = nil
   if (run.path or ""):find("/ci%.yml$") == nil then
-    out[#out + 1] = "it is no run of ci.yml, so main has no full run to compare it with"
+    out[#out + 1] = "this is not a ci.yml run, so there is no full run on main to compare it with"
   else
     main = main_run(client, repository, run)
     out[#out + 1] = if main == nil then "main has no full run to compare it with"
@@ -185,7 +185,7 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
     out[#out + 1] = "in main's run, " .. SILENT .. ": " .. table.concat(there.silent, ", ")
   end
   if #there.full > 0 then
-    out[#out + 1] = KEEPS .. "main's run may have failed more on: " .. table.concat(there.full, ", ")
+    out[#out + 1] = KEEPS .. "main's run may have more failures on: " .. table.concat(there.full, ", ")
   end
   if #here.order > 0 then
     out[#out + 1] = String.counted(#here.order, "failure") .. (if main ~= nil and tests > 0
