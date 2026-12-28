@@ -62,7 +62,8 @@
 
 local Flags = require("cosmic.flags")
 
---- `own` with the options both of `fetch`'s commands take: what to trust, and whether a downgrade is followed.
+--- Returns `own` merged with the options shared by both `fetch` commands: what to trust, and whether to follow a
+--- downgrade.
 local function fetch_spec(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
   local spec: mut {string: boolean | Flags.Option} = {
     ["--allow-downgrade"] = { about = "follow a redirect from https to http, which is refused by default" },

@@ -1,26 +1,20 @@
---- What `cosmic pack --refresh` does ([`cmd.cosmic.pack`]): a copy of a cosmic binary whose data is newer.
+--- Implements `cosmic pack --refresh` ([`cmd.cosmic.pack`]), producing a copy of a cosmic binary with newer data.
 ---
---- A binary carries data the build read from the tree -- the CA roots
---- it trusts ([`internal.build.roots`]), the time zones [`cosmic.time`] falls back
---- on -- and that data goes stale on its own schedule, not the code's.
---- This rewrites the database an executable carries ([`artifact.split`])
---- with each dataset replaced from a newer release, and puts it back
---- behind the same head -- launcher, cores and manifest byte for byte --
---- in a new file: the tool itself by default, or any program `cosmic
---- build` wrote, since both carry the same tables. The
---- binary it reads is never written.
+--- A binary carries data read from the tree: the CA roots it trusts ([`internal.build.roots`]) and the fallback time
+--- zones for [`cosmic.time`]. That data goes stale on its own schedule, separate from the code.
 ---
---- Each dataset is one entry of `datasets`: the component its
---- release is recorded under in the bill of materials ([`internal.build.bom`]),
---- how to fetch the newest release upstream, and how to read one --
---- fetched, or a file given on the command line -- into the rows the
---- binary carries. It is read with the very functions a boot reads the
---- tree's own copy with ([`roots.put`], [`work.write_zones`],
---- [`Vendor.kept`] under the PIN's rules), so a release refreshed in makes
---- the table a build from that release would have. Every row is checked
---- before anything is written: a certificate the TLS stack cannot read
---- ([`Http.check_certificate`], as [`core/trust.c`] reads each root), or a
---- zone [`cosmic.time`] cannot read, refuses the release.
+--- This module replaces each dataset in an executable's database ([`artifact.split`]) from a newer release. It writes
+--- the new database into a new file behind the exact same head (launcher, cores and manifest byte for byte). By
+--- default it reads the cosmic binary itself, or any program written by `cosmic build`, since both carry the same
+--- tables. The source binary is never modified.
+---
+--- Each entry of `datasets` defines a dataset: its component name in the bill of materials ([`internal.build.bom`]),
+--- how to fetch the newest upstream release, and how to read a fetched or command-line file into database rows.
+--- Reading uses the same functions a boot uses on the tree's own copy ([`roots.put`], [`work.write_zones`],
+--- [`Vendor.kept`] under the PIN's rules), so a refreshed release produces the same table as a build from that
+--- release. Every row is checked before anything is written. A certificate the TLS stack cannot read
+--- ([`Http.check_certificate`], as [`core/trust.c`] reads each root) or a zone [`cosmic.time`] cannot read refuses
+--- the release.
 ---
 --- The component's row records the release: its version, where it came
 --- from and its sha256. A release whose sha256 is the one already
@@ -69,9 +63,8 @@ local record refresh
     count: integer
     --- What the file holds that it leaves out, and why, one line each.
     left_out: {string}
-    --- The sha256 a release read from a directory goes by, as hex: of
-    --- its rows, as [`refresh.zones_sha256`] takes them. nil for a
-    --- release in one file, which goes by that file's.
+    --- Hex sha256 of the rows for a release read from a directory, as computed by [`refresh.zones_sha256`]. nil for a
+    --- single-file release, which uses the file's own sha256.
     sha256?: string
     --- Replaces the dataset's rows in the database `db` with these.
     write: function(db: Sqlite.Handle): boolean, string
@@ -82,19 +75,17 @@ local record refresh
     --- The component its release is recorded under, and the option
     --- (`--<name>`) that names a file to read it from.
     name: string
-    --- The newest release upstream, fetched into the directory given.
+    --- Fetches the newest upstream release into `scratch`.
     fetch: function(scratch: string): refresh.Source?, string
-    --- The release in the file (or for tzdata, the directory) at
-    --- `path`, read and checked; `scratch` is a directory it may unpack
-    --- into.
+    --- Reads and checks the release in the file (or directory, for tzdata) at `path`. `scratch` is a directory it may
+    --- unpack into.
     read: function(path: string, scratch: string): refresh.Release?, string
-    --- Why a release of version `now` does not replace the one of version `was`, or "": it is older. A release
-    --- replaces its dataset whole, so a stale or replayed copy, fetched or given, would undo what the newer one
-    --- says. nil for a dataset whose versions are not compared. The second result is what to say of a release
-    --- whose order is not known, or "".
+    --- Returns why version `now` cannot replace `was` (because it is older), or "". The second result is a note when
+    --- their order is not known, or "". nil for a dataset whose versions are not compared. A release replaces its
+    --- dataset whole, so a stale or replayed copy, fetched or given, would undo what the newer one says.
     older?: function(now: string, was: string): (string, string)
-    --- What to record as the version of a release that names none and that goes by `sha256`, over one of version
-    --- `was`. nil records the sha256 alone.
+    --- Returns the version to record for a release with no version, identified by `sha256`, when replacing `was`.
+    --- When nil, records `sha256` alone.
     unnamed?: function(sha256: string, was: string): string
   end
 
@@ -106,9 +97,8 @@ local record refresh
     drop: {string}
   end
 
-  --- The sha256 of `zones`, a zone's data by its name, as hex: of each
-  --- zone in name order, its name, a NUL, its length in decimal, a NUL
-  --- and its data. A release read from a directory goes by it.
+  --- Returns the hex sha256 of `zones` (mapping zone name to data). For each zone in name order, hashes its name, a
+  --- NUL, its decimal length, a NUL and its data. A release read from a directory uses this hash.
   zones_sha256: function(zones: {string:string}): string
 
   --- What [`vendor/tzdata/PIN`] keeps of the sdist.
@@ -124,9 +114,8 @@ local record refresh
   mut datasets: {Dataset}
 end
 
---- Where NSS's release tags are listed, and where each release's
---- certdata.txt -- Mozilla's root store, with its trust bits and
---- distrust dates -- is served by its tag.
+--- Where NSS's release tags are listed, and where each release's certdata.txt (Mozilla's root store, with its trust
+--- bits and distrust dates) is served by its tag.
 local nss_tags <const> = "https://api.github.com/repos/mozilla/nss/git/matching-refs/tags/NSS_?per_page=100"
 
 --- What GitHub's API wants of a request: it refuses one with no
@@ -151,10 +140,8 @@ local months <const>: {string:string} = {
   Jul = "07", Aug = "08", Sep = "09", Oct = "10", Nov = "11", Dec = "12",
 }
 
---- The date of the Mozilla data a bundle curl published holds, as
---- `YYYY-MM-DD` -- what names it on curl.se -- read from the line
---- `## Certificate data from Mozilla as of: Thu Aug 13 03:12:01 2026 GMT`
---- at its head; nil when it has no such line.
+--- Returns the `YYYY-MM-DD` date (as named on curl.se) of the Mozilla data in a curl-published bundle, or nil if
+--- absent. Reads it from the `## Certificate data from Mozilla as of: Thu Aug 13 03:12:01 2026 GMT` line at its head.
 function refresh.cacert_date(pem: string): string?
   local month, day, year = pem:match(
     "\n## Certificate data from Mozilla as of: %a+ (%a+) +(%d%d?) [%d:]+ (%d%d%d%d) GMT")
@@ -168,9 +155,7 @@ function refresh.cacert_date(pem: string): string?
   return ("%s-%s-%02d"):format(year, months[month], number)
 end
 
---- The URL of the page after this one, by the `Link` header GitHub
---- responds to a paginated listing with (`<url>; rel="next"`), or nil
---- on the last page.
+--- Returns the next page's URL from GitHub's `Link` header (`<url>; rel="next"`), or nil on the last page.
 function refresh.next_page(link: string?): string?
   if link == nil then
     return nil
@@ -183,15 +168,15 @@ function refresh.next_page(link: string?): string?
   return nil
 end
 
---- The NSS release [`vendor/cacert/PIN`] names, which orders NSS's releases and the bundles curl dates against each
---- other. curl makes a bundle from Firefox's release branch, which takes an NSS release weeks after it is out: a
---- bundle dated before `released` is older than the release, one dated after `shipped`, three months on, is newer, and
---- one between is either. [`cmd/cosmic/refresh_test.tl`] holds the version to the PIN; both dates move with it.
+--- The NSS release named in [`vendor/cacert/PIN`], used to order NSS releases against curl-dated bundles. curl builds
+--- a bundle from Firefox's release branch, which takes an NSS release weeks after it is out. A bundle dated before
+--- `released` is older than the release. One dated after `shipped` (three months on) is newer, and one between is
+--- either. [`cmd/cosmic/refresh_test.tl`] holds the version to the PIN. Both dates move with it.
 refresh.pinned_nss = { version = "NSS_3_135_RTM", released = "2026-12-04", shipped = "2027-03-04" }
 
---- What orders the version of a CA bundle among those of its kind: an NSS release by its numbers, a bundle curl
---- published by its date. A bundle that named no version ([`refresh.cacert_unnamed`]) has the order of the one it
---- was taken over. "" for the kind of any other, which nothing orders.
+--- Returns the kind and order of a CA bundle version among those of its kind: an NSS release by its numbers, a bundle
+--- curl publishes by its date. A bundle that names no version ([`refresh.cacert_unnamed`]) has the order of the one
+--- it was taken over. Returns "" as the kind for any other version, which has no order.
 local function cacert_order(recorded_version: string): string, integer
   local version = recorded_version:match("^sha256:%x+%+(.+)$") or recorded_version
   local major, minor, patch = version:match("^NSS_(%d+)_(%d+)_?(%d*)_RTM$")
@@ -207,9 +192,8 @@ local function cacert_order(recorded_version: string): string, integer
   return "", 0
 end
 
---- The newest NSS release among the tags `refs` lists (GitHub's
---- matching-refs JSON): the `NSS_<major>_<minor>[_<patch>]_RTM` tag of the
---- greatest version, or nil when it lists none.
+--- Returns the `NSS_<major>_<minor>[_<patch>]_RTM` tag with the greatest version in `refs` (GitHub's matching-refs
+--- JSON), or nil when `refs` lists none.
 function refresh.newest_nss(refs: string): string?
   local newest: string? = nil
   local best = -1
@@ -238,8 +222,7 @@ end
 
 local INDEX <const> = Shape.record_of("Index")
 
---- The newest sdist of `tzdata` PyPI's JSON description names: its
---- version, URL and sha256.
+--- Returns the version, URL and sha256 of the newest `tzdata` sdist in PyPI's JSON description.
 function refresh.tzdata_release(text: string): refresh.Source?, string
   local index, trouble = INDEX:decode_into(text)
   if index == nil then
@@ -267,11 +250,10 @@ refresh.tzdata_rules = {
   drop = { "**/__init__.py", "zoneinfo/tzdata.zi", "zoneinfo/leapseconds", "zoneinfo/*.tab" },
 }
 
---- How every fetch of a refresh trusts its server: by the minimal roots
---- ([`Http.minimal_roots`]), and $SSL_CERT_FILE's as every request but
---- one choosing "none" does (an intercepting proxy's CA), not every root
---- the running binary carries, since what it fetches is what a binary
---- trusts next, and nothing checks it but the connection it came over.
+--- Returns the HTTP options for refresh fetches. Uses only the minimal roots ([`Http.minimal_roots`]) and
+--- $SSL_CERT_FILE (for an intercepting proxy's CA, as every request except "none" does). It does not trust every root
+--- the running binary carries, because the fetched data becomes what the binary trusts next and only the connection
+--- checks it.
 function refresh.fetching(): Http.GetOptions
   return { timeout_ns = Http.FOREVER, roots = "minimal" }
 end
@@ -294,10 +276,10 @@ local function stale(what: string, now: string, was: string): string
     :format(what, now, was)
 end
 
---- Whether the CA bundle of `kind` and `at` ([`cacert_order`]) is older than the one of `was_kind` and `was_at`; nil
---- where nothing tells. An NSS release and a dated bundle are told apart by [`refresh.pinned_nss`] where it lies
---- between them: a release no older than it is newer than a bundle dated before its release, and one no newer is older
---- than a bundle dated after Firefox shipped it.
+--- Returns whether the CA bundle of `kind` and `at` ([`cacert_order`]) is older than `was_kind` and `was_at`, or nil
+--- when they cannot be compared. [`refresh.pinned_nss`] orders an NSS release against a dated bundle when the pin
+--- lies between them. A release at or after the pin is newer than a bundle dated before the pin's release. A release
+--- at or before the pin is older than a bundle dated after Firefox shipped the pin.
 local function cacert_before(kind: string, at: integer, was_kind: string, was_at: integer): boolean?
   if kind == "" or was_kind == "" then return nil end
   if kind == was_kind then return at < was_at end
@@ -310,10 +292,11 @@ local function cacert_before(kind: string, at: integer, was_kind: string, was_at
   return nil
 end
 
---- [`refresh.Dataset`]'s `older` of the CA roots: an older bundle would trust again a root Mozilla dropped since. A
---- file may name no version (certdata.txt names none), and an NSS release and a dated bundle may have no order
---- ([`cacert_before`]). Such a file is taken, and the line that says so says that its age is not known. So is one no
---- older than the last version known, over a binary whose own file named none: that file may be newer than both.
+--- [`refresh.Dataset`]'s `older` for CA roots. Refuses an older bundle so it cannot trust a root Mozilla dropped. A
+--- file may have no version (such as certdata.txt), or an NSS release and a dated bundle may have no order
+--- ([`cacert_before`]). In those cases it accepts the bundle with a note that its age is unknown. It also accepts
+--- with a note a bundle no older than the last known version when the binary's own file had no version, because the
+--- binary's file may be newer than both.
 function refresh.cacert_older(now: string, was: string): (string, string)
   local kind, at = cacert_order(now)
   local was_kind, was_at = cacert_order(was)
@@ -327,8 +310,8 @@ function refresh.cacert_older(now: string, was: string): (string, string)
   return if before then stale("CA bundle", now, was) else "" end, ""
 end
 
---- [`refresh.Dataset`]'s `unnamed` of the CA roots: `sha256:<digest>+<version>`, whose `<version>` is the last one
---- known, so that a bundle older than that is refused after a file that names no version was taken.
+--- [`refresh.Dataset`]'s `unnamed` for CA roots. Records `sha256:<digest>+<version>` with the last known `<version>`,
+--- so a later refresh still refuses bundles older than that version.
 function refresh.cacert_unnamed(sha256: string, was: string): string
   local known = was:match("^sha256:%x+%+(.+)$") or was
   local kind, _ = cacert_order(known)
@@ -389,10 +372,9 @@ local cacert: refresh.Dataset = {
     if #found == 0 then
       return nil, path .. ": holds no certificate"
     end
-    -- A root the TLS stack cannot read is one [`core/trust.c`] drops as it
-    -- loads them: left out here too, and named, so a bundle with one
-    -- root this build cannot read still refreshes the rest. A bundle
-    -- with none it can read would leave a binary trusting nothing.
+    -- Skip and list any root the TLS stack cannot read, matching what [`core/trust.c`] drops on load. That way a
+    -- bundle with one unreadable root still refreshes the rest. A bundle with no readable roots would leave a binary
+    -- trusting nothing.
     local distinct: mut {string:boolean} = {}
     local readable: mut {roots.Root} = {}
     local left_out: mut {string} = {}
@@ -526,8 +508,7 @@ function refresh.zones_sha256(zones: {string:string}): string
   return Hash.hex_sha256(table.concat(parts))
 end
 
---- The files of a zoneinfo directory that are no zone, which a system's
---- tzdata ships beside its zones: left out with no word.
+--- Non-zone files shipped beside zones in a system's tzdata. Skipped silently.
 local zoneinfo_extras <const>: {string:boolean} = {
   ["tzdata.zi"] = true, ["leapseconds"] = true, ["leap-seconds.list"] = true, ["SECURITY"] = true,
   ["+VERSION"] = true,
@@ -562,10 +543,9 @@ local function link_inside(link: string, target: string): boolean
   return true
 end
 
---- The zones `db` carries that `zones` lacks, as one line, or nil when
---- it lacks none: a release can hold fewer aliases than the binary's
---- (Debian puts `US/*` and others in tzdata-legacy), and a program
---- that names one would find it gone.
+--- Returns the zones in `db` that `zones` lacks as one line, or nil if none are missing. A release can hold fewer
+--- aliases than the binary (Debian puts `US/*` and others in tzdata-legacy), and a program that names one would find
+--- it gone.
 local function zones_lacking(db: Sqlite.Handle, zones: {string:string}): string?, string
   local carried, trouble = work.zoneinfo_of(db)
   if carried == nil then
@@ -603,16 +583,11 @@ local function write_zones(db: Sqlite.Handle, zones: {string:string}, left_out: 
   return work.write_zones(db, zones)
 end
 
---- The zones of the directory at `dir`, an unpacked tzdata as a system
---- keeps one (/usr/share/zoneinfo): each TZif file under it by its path
---- there, an alias a link holds as the zone it leads to ([`Fs.walk`]
---- with `follow`, as [`work.read_zoneinfo`] walks; a `posix -> .` loop
---- ends there; a link that leads out of `dir` is left out and named).
---- Its version is the `# version` line of its `tzdata.zi`, else its
---- `+VERSION` file's (macOS), or none. The `posix` and `right` trees, `localtime` (the host's own
---- zone) and `posixrules` are no zones of the database, and neither is
---- a `.tab` file or a file named in `zoneinfo_extras`; another file
---- that is no TZif one is left out and named. A TZif file
+--- Reads the zones from an unpacked tzdata directory `dir` (such as /usr/share/zoneinfo). Maps each TZif file by its
+--- relative path, following symlinks with [`Fs.walk`] (`follow`), like [`work.read_zoneinfo`]. A `posix -> .` loop
+--- stops there, and a link leading outside `dir` is skipped and listed. Its version comes from the `# version` line
+--- of `tzdata.zi`, else `+VERSION` (macOS), or none. Skips `posix`, `right`, `localtime` (the host's own zone),
+--- `posixrules`, `.tab` files and `zoneinfo_extras`. Any other non-TZif file is skipped and listed. A TZif file
 --- [`cosmic.time`] cannot read refuses the release.
 local function zoneinfo_release(dir: string): refresh.Release?, string
   local left_out: mut {string} = {}
@@ -878,12 +853,10 @@ function refresh.same_file(a: string, b: string): boolean
   return sa ~= nil and sb ~= nil and sa.dev == sb.dev and sa.ino == sb.ino
 end
 
---- The executable at `binary` with each dataset of `chosen` replaced from its
---- source (`sources[name]`, a file, or fetched upstream when that is
---- nil), written to `out`. Returns a line per dataset saying what
---- changed. With `every`, a dataset the binary records no component for
---- -- one built before cosmic carried it, whose core reads none -- is
---- passed over, saying so; else that refuses the refresh.
+--- Writes the executable at `binary` to `out`, replacing each dataset in `chosen` from `sources[name]` (a file path)
+--- or by fetching upstream when nil. Returns one line per dataset saying what changed. With `every`, a dataset with
+--- no component in the binary (built before cosmic carried it, whose core reads none) is skipped with a note.
+--- Otherwise a missing component refuses the refresh.
 function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
                         sources: {string:string}, every?: boolean,
                         held?: raw_store.ArtifactFile): {string}?, string
@@ -971,10 +944,9 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
       end
       lines[#lines + 1] = line
     end
-    -- Vacuumed, as every database a build writes is, so the file is a
-    -- function of its rows. A vacuum writes the schema cookie one past
-    -- the source's, which no row here moved: set back by one first, so
-    -- the copy carries the cookie the binary did.
+    -- Every database a build writes is vacuumed so the file is a function of its rows. A vacuum sets the schema
+    -- cookie one higher than the source's, though no row here moved it. Subtract one first so the copy keeps the
+    -- binary's cookie.
     local cookie, cookie_trouble = db:rows("PRAGMA schema_version")
     if cookie == nil then
       return done(tostring(cookie_trouble))

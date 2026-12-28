@@ -1,4 +1,4 @@
---- The models that `cosmic agent model` offers: the names that `--model` takes, of the providers there is a key of.
+--- Models that `cosmic agent model` offers: the `--model` names for providers with a key.
 
 local Agent = require("cosmic.agent")
 local Gemini = require("cosmic.agent.gemini")
@@ -16,15 +16,15 @@ local record Model
   end
 end
 
---- How many names a refusal gives.
+--- Maximum number of model names a refusal lists.
 local MOST_LIKE <const> = 8
 
 --- The short names of a provider's models, the most able first.
 local NAMES <const>: {string: {string}} = { anthropic = { "opus", "sonnet", "haiku" }, openai = { "astra", "sol", "terra", "luna" },
   gemini = { "carbon", "neon", "helium", "lite" } }
 
---- The models of the providers `signed`. `list` gives those of OpenRouter, or nil where they cannot be had: what
---- cosmic asks where none is named stands for them then.
+--- Returns the models for the providers in `signed`. `list` returns OpenRouter's models, or nil if they are
+--- unavailable; if nil, the default OpenRouter model stands in.
 function Model.rows(signed: {string}, list: function(): {string}?): {Model.Row}
   local out: mut {Model.Row} = {}
   local named: {string: {string: string}} = { openai = OpenAI.MODELS, gemini = Gemini.MODELS, anthropic = { opus = Agent.MODELS.opus,
@@ -38,7 +38,7 @@ function Model.rows(signed: {string}, list: function(): {string}?): {Model.Row}
   return out
 end
 
---- Whether one of `rows` is `name`, which may say after a colon how OpenRouter is to send it on.
+--- Returns whether `rows` includes `name`. `name` may end with a colon suffix telling OpenRouter how to send it on.
 function Model.has(rows: {Model.Row}, name: string): boolean
   local plain = name:match("^(.+/.+):[%w%-]+$") or name
   for _, row in ipairs(rows) do
@@ -47,7 +47,7 @@ function Model.has(rows: {Model.Row}, name: string): boolean
   return false
 end
 
---- Whether one of `rows` is the model `model` of `provider`.
+--- Returns whether `rows` includes `model` from `provider`.
 function Model.names(rows: {Model.Row}, model: string, provider: string): boolean
   for _, row in ipairs(rows) do
     if row.model == model and row.provider == provider then return true end
@@ -55,7 +55,8 @@ function Model.names(rows: {Model.Row}, model: string, provider: string): boolea
   return false
 end
 
---- The names of `rows` that hold `text`, as words for a person who named no model by it; "" where none does.
+--- Returns names in `rows` that contain `text`, formatted as suggestions when `text` matches no model, or "" if none
+--- match.
 function Model.like(rows: {Model.Row}, text: string): string
   local found: mut {string} = {}
   local more = 0

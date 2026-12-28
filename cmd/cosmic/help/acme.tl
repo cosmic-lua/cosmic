@@ -1,25 +1,17 @@
---- `cosmic acme <key|issue> ...`: a TLS certificate from an ACME
---- certificate authority (RFC 8555) such as Let's Encrypt. `key
---- [--rsa [--bits N]] <file|->` writes a new private key as PEM, P-256
---- by default, in a new file of mode 0600; a file that is there is
---- refused. `issue --account <file> --key <file> <name>...` asks for a
---- certificate for the DNS names under the account key, made into an
---- account on the first issue (`--agree-tos` accepts the server's
---- terms; `--contact mailto:...`, once or more), and prints the chain
---- as PEM, or writes it to `-o <file>`. A key file is PEM as `key`
---- writes it, or as OpenSSL does (SEC 1, PKCS #1 or PKCS #8). It takes
---- one way to prove each name: `--webroot <dir>` writes the http-01
---- response under `<dir>/.well-known/acme-challenge/`, which the web
---- server for the name serves on port 80; `--dns-hook <program>`
---- meets dns-01, which a wildcard needs, by running `<program> present
---- <record> <value>`, which puts the TXT record and exits 0 once the
---- zone serves it, and `<program> cleanup <record> <value>` after. The
---- directory is Let's Encrypt's production one; `--staging` takes its
---- staging one, and `--directory <url>` another server. Examples:
---- `cosmic acme key account.pem`, then `cosmic acme issue --account
---- account.pem --key site.pem --webroot /var/www --agree-tos -o
---- chain.pem example.com`. A program asks for its own with
---- [`cosmic.acme`].
+--- `cosmic acme <key|issue> ...`: gets a TLS certificate from an ACME certificate authority (RFC 8555) such as Let's
+--- Encrypt. `key [--rsa [--bits N]] <file|->` writes a new private key as PEM (P-256 by default) in a new file with
+--- mode 0600; an existing file is refused. `issue --account <file> --key <file> <name>...` requests a certificate for
+--- the DNS names under the account key and prints the chain as PEM, or writes it to `-o <file>`. The first issue
+--- registers the account (`--agree-tos` accepts the server's terms; give `--contact mailto:...` once or more). A key
+--- file is PEM as `key` or OpenSSL writes it (SEC 1, PKCS #1 or PKCS #8). Pass one way to prove each name.
+--- `--webroot <dir>` writes the http-01 response under `<dir>/.well-known/acme-challenge/`, which the web server for
+--- the name serves on port 80. `--dns-hook <program>` handles dns-01, which a wildcard needs, by running
+--- `<program> present <record> <value>`, which puts the TXT record and exits 0 once the zone serves it, and
+--- `<program> cleanup <record> <value>` after. The default directory is Let's Encrypt production.
+--- `--staging` uses Let's Encrypt staging, and `--directory <url>` uses another server. Examples:
+--- `cosmic acme key account.pem`, then
+--- `cosmic acme issue --account account.pem --key site.pem --webroot /var/www --agree-tos -o chain.pem example.com`.
+--- A program can request its own certificate with [`cosmic.acme`].
 --- @public
 
 local Flags = require("cosmic.flags")

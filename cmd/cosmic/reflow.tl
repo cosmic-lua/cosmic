@@ -1,19 +1,16 @@
---- Lays the prose of `cosmic help` out again at one width, so a text
---- edited by hand never prints with a line that runs past the width or
---- stops short of it. A verb's text (its module's overview) keeps the
---- line breaks it was written with; this joins each paragraph and each
---- list item and breaks them again at their spaces.
+--- Reflows `cosmic help` prose to one width, so hand-edited text never prints lines that run past the width or stop
+--- short of it. A verb's module overview keeps its original line breaks. This module joins each paragraph and list
+--- item and wraps them again at spaces.
 ---
 --- Three kinds of line:
 ---
---- - Prose, a line that starts in the first column, joins the prose
----   lines next to it into one paragraph.
---- - A list item starts with `- `; the lines after it indented by two
----   spaces continue it, and wrap under its first word.
+--- - Prose, a line that starts in the first column, joins the prose lines next to it into one paragraph.
+--- - A list item starts with `- `; the lines after it indented by two spaces continue it, and wrap under its first
+---   word.
 --- - Any other indented line, a command or an example, prints as it is.
 ---
---- A blank line ends a paragraph or an item. A word wider than the width
---- keeps a line of its own: no line breaks inside a word.
+--- A blank line ends a paragraph or an item. A word wider than the width keeps a line of its own: no line breaks
+--- inside a word.
 
 local record Reflow
   --- A line of a text, by what [`Reflow.lines`] makes of it.
@@ -26,13 +23,10 @@ local record Reflow
   end
 end
 
---- `text`'s words broken into lines of at most `width` characters at
---- its spaces, inside a `code` span only where the span is longer than
---- that (a longer word keeps its own line), with no line ending. A span
---- that is not broken keeps its spaces. `text` is the words, split at any
---- run of white space outside a span. `width` is the columns a line may
---- reach. `indent` is what starts each line after the first, counted in its
---- width.
+--- Wraps `text` into lines of at most `width` characters at spaces, with no trailing newline. A `code` span breaks
+--- only when it is longer than `width`, and an unbroken span keeps its spaces. A word longer than `width` keeps its
+--- own line. `text` is split at runs of white space outside a span. `indent` prefixes each line after the first and
+--- counts toward `width`.
 function Reflow.wrapped(text: string, width: integer, indent?: string): string
   local lines: mut {string} = {}
   local line = ""
@@ -96,10 +90,8 @@ function Reflow.lines(text: string): {Reflow.Line}
   return out
 end
 
---- `text` laid out again at `width`: each paragraph and list item
---- joined and wrapped, every other line as it was. `text` is a help
---- text, its lines broken where its author chose. `width` is the
---- columns a line of prose may reach.
+--- Reflows `text` to `width`, joining and wrapping each paragraph and list item while keeping every other line as
+--- written. `text` is a help text, and `width` is the maximum columns for a line of prose.
 function Reflow.text(text: string, width: integer): string
   local out: mut {string} = {}
   local words: mut {string} = {}

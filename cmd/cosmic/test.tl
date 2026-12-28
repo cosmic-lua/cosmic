@@ -1,5 +1,6 @@
---- The `test` verb: its command line and the environment's say, read once into [`internal.build.test`]'s `Options`, and the
---- run of them. The harness it runs is [`internal.build.test`], which the store, coverage and the doctests share.
+--- The `test` verb: reads the command line and environment once into [`internal.build.test`]'s `Options`, then runs
+--- the tests with them. The harness it runs is [`internal.build.test`], which the store, coverage and the doctests
+--- share.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -33,24 +34,22 @@ local timeout_variable <const>: Env.Name = "COSMIC_TEST_TIMEOUT"
 --- The variable that says how many times slower than the reference host
 --- this one runs a test ([`State.Limits.slowdown`]).
 local slowdown_variable <const>: Env.Name = "COSMIC_TEST_SLOWDOWN"
---- The most a host may say it is slower: more is a mistake, not a host.
+--- The highest slowdown factor a host may claim. Any higher value is a mistake, not a real host.
 local most_slowdown <const> = 20
 --- The variable the run's deadline (`--deadline`) is read from, in
 --- seconds from the run's start.
 local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
---- A test's deadline when neither the command line nor the
---- environment names one, in seconds: the slowest test in this tree
---- takes about a second, so this leaves a loaded CI host ample room
---- while still ending a hung test well inside any whole-run budget. It is
---- the limit CI's suites run under too, so a test that outgrows it fails
---- here before it fails there.
+--- Default test deadline in seconds when neither the command line nor the environment sets one. The slowest test in
+--- this tree takes about a second, so this leaves a loaded CI host ample room while still ending a hung test well
+--- inside any whole-run budget. CI suites run under the same limit, so a test that outgrows it fails locally before
+--- it fails in CI.
 local default_timeout_s = 10
---- The default for a checked run -- `--check-types`, or a run on the checked core -- whose checks make a test
---- slower (the checked core about 3 times over the suite and 5.5 times for a compile-heavy module). It is the limit
---- CI's checked legs run under (internal/ci/orchestration.tl's `checked_suite_test_timeout_s` and
+--- Default test deadline in seconds for a checked run (`--check-types`, or a run on the checked core). Those checks
+--- make tests slower: about 3 times over the suite on the checked core, and 5.5 times for a compile-heavy module.
+--- CI's checked legs use the same limit (internal/ci/orchestration.tl's `checked_suite_test_timeout_s` and
 --- `checked_narrowing_test_timeout_s`), so a checked run on a four-core host does not end tests at 10 s that CI's
---- checked legs pass. A `cosmic test` a test starts on the checked core has it too; one a `--check-types` run's
---- test starts on a release core does not ([`Test.environment`] passes neither variable on).
+--- checked legs pass. A `cosmic test` started by a test on the checked core uses this default too. One started by a
+--- `--check-types` test on a release core does not, because [`Test.environment`] passes neither variable on.
 local checked_timeout_s = 120
 --- The variable a fuzz property's seconds of drawing are read from
 --- (cosmic/fuzz.tl).
@@ -59,25 +58,23 @@ local fuzz_seconds_variable <const>: Env.Name = "FUZZ_SECONDS"
 local fuzz_iters_variable <const>: Env.Name = "FUZZ_ITERS"
 --- How many inputs `--fuzz-deep` asks each property for, unless FUZZ_ITERS says, as the weekly fuzz job does.
 local fuzz_deep_iters <const> = "10000"
---- How many seconds `--fuzz-deep` lets each property draw inputs for, unless FUZZ_SECONDS says: a property whose
---- inputs cost a tenth of a second or more stops there (cosmic/fuzz.tl).
+--- How many seconds `--fuzz-deep` lets each property draw inputs for, unless FUZZ_SECONDS sets it. A property whose
+--- inputs take a tenth of a second or more stops there (cosmic/fuzz.tl).
 local fuzz_deep_seconds <const> = "120"
---- How many times FUZZ_SECONDS a test's deadline is where FUZZ_SECONDS is
---- set and no deadline is named: room to draw, shrink what failed (up to
---- 2000 more checks) and report it, as fuzz.yml's 1200 s does for 120.
+--- Multiplier applied to FUZZ_SECONDS for a test's deadline when FUZZ_SECONDS is set and no deadline is given. This
+--- leaves room to draw, shrink a failure (up to 2000 more checks) and report it, matching fuzz.yml's 1200 s for 120.
 local fuzz_deadline_factor <const> = 10
 
---- How many workers run at once where `--jobs` does not say: one more than the processors. The runner is one
---- thread: while it starts a worker or records a finished test, no other worker is started or collected. With
---- one worker for each processor, about one processor in four stands idle, and the extra worker runs on it.
+--- Returns the default worker count when `--jobs` is not given: one more than the processor count. The runner is
+--- single-threaded, so while it starts a worker or records a finished test, no other worker is started or collected.
+--- With one worker per processor, about one processor in four stands idle, and the extra worker runs on it.
 local function default_jobs(): integer
   return Proc.cpu_count() + 1
 end
 
---- The run's bounds: `--timeout SECONDS` and `--jobs N` from the
---- command line's options; the deadline's default from
---- `COSMIC_TEST_TIMEOUT`, else [`checked_timeout_s`] for a `checked` run and [`default_timeout_s`] for another.
---- Nil and why for a value that is not a positive whole number.
+--- Returns the run's limits from `--timeout SECONDS` and `--jobs N`. The default deadline comes from
+--- `COSMIC_TEST_TIMEOUT`, or [`checked_timeout_s`] for a `checked` run and [`default_timeout_s`] otherwise. Returns
+--- nil and an error message if a value is not a positive whole number.
 local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?, string
   local values = parsed.values
   local limits: State.Limits = {
@@ -156,10 +153,10 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   return limits, ""
 end
 
---- How long one run of the tests of a mutant may take, in seconds: a hung run is told as timed out, not waited out.
+--- Time limit in seconds for one mutant's test run. A hung run is reported as timed out rather than waited out.
 local mutant_seconds <const> = 1800
 
---- The `--jobs` and `--timeout` the command line gave, as words for another run of tests.
+--- Returns `--jobs` and `--timeout` from the command line as arguments for another test run.
 local function limit_words(parsed: Flags.Parsed): {string}
   local words: mut {string} = {}
   for _, flag in ipairs({ "--jobs", "--timeout" }) do
@@ -172,8 +169,8 @@ local function limit_words(parsed: Flags.Parsed): {string}
   return words
 end
 
---- `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]): the file relative to the tree's root, the
---- lines it names, and the selectors and the options it passes on to each run of the tests.
+--- Runs `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]) for the file relative to the tree's
+--- root, the listed lines, and the selectors and options passed to each test run.
 local function mutation_run(argv: {string}, root: string, asked: string, parsed: Flags.Parsed): integer
   local file, listed = asked:match("^(.-):([%d,]+)$")
   if file == nil then file = asked end
@@ -225,15 +222,14 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
     passed = limit_words(parsed), seconds = mutant_seconds })
 end
 
---- What [`options_of`] read: the options to run, or the exit code to stop with and none.
+--- Result of [`options_of`]: either the options to run, or nil options with the exit code to stop with.
 local record Read
   options?: test.Options
   code: integer
 end
 
---- The command line read: where the run is, what it is told to do and
---- which tests it is told to choose, or the exit code to stop with where the run goes no further: a command
---- line it refuses, or a `--bench --against` run, which this answers itself.
+--- Parses `read` into the run's root, options and test selectors. Returns an exit code with no options when the run
+--- stops here, either for a refused command line or for a `--bench --against` run that this function runs itself.
 local function options_of(read: verb_spec.Read): Read
   local parsed, argv = read.line, read.argv
   local root, root_trouble = Fs.absolute(".")
@@ -252,7 +248,7 @@ local function options_of(read: verb_spec.Read): Read
     log:complain("test: --mutate: an empty file name")
     return { code = 2 }
   end
-  -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
+  -- A quiet run prints only one line. These flags ask for extra output.
   if parsed.set["--quiet"] == true then
     for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
       if parsed.set[flag] == true or parsed.values[flag] ~= nil or
@@ -277,8 +273,8 @@ local function options_of(read: verb_spec.Read): Read
   local shard: TestSelection.Shard? = nil
   local profile: string? = nil
   local bench: test.BenchAsk? = nil
-  -- A deep fuzz run asks each property for many inputs, for a while each, unless the environment says how many
-  -- and how long; its workers are given them as if they were set by hand, before the limits read FUZZ_SECONDS.
+  -- A deep fuzz run sets higher input and time defaults for each property unless the environment overrides them.
+  -- Workers receive these as if set by hand, before limits read FUZZ_SECONDS.
   if parsed.set["--fuzz-deep"] == true then
     if parsed.set["--bench"] == true then
       log:complain("test: --fuzz-deep and --bench are runs of their own: ask for one")
@@ -309,8 +305,8 @@ local function options_of(read: verb_spec.Read): Read
     end
   end
   if next(floor_values) ~= nil then
-    -- The floors are over every line of the tree, as the check of C functions
-    -- is, which only a run of every test settles.
+    -- The floors apply to every line of the tree, like the C function check, so only a run of every test can settle
+    -- them.
     if #parsed.words > 0 or parsed.values["--shard"] ~= nil then
       log:complain("test: --min and --min-file need a whole run: a floor is over every line of the " ..
           "tree, and a run of chosen tests (selectors, --shard) reaches only some of them")
@@ -359,31 +355,28 @@ local function options_of(read: verb_spec.Read): Read
       end
     end
   end
-  -- The checked tool runs the line itself; one that is it already has nothing to build.
+  -- The checked tool runs the command itself. If this binary is already the checked tool, it has nothing to build.
   if parsed.set["--checked"] == true and testing.configuration ~= "sanitized" then
     return { code = test_checked.all(root, argv) }
   end
   -- The names or the JSON are for a program to read, so stdout holds nothing else.
   if list or parsed.set["--json"] == true then logger.said_to = Fs.stderr end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
-  -- A run under a case reproduces one input, and must see a property check it: a verdict that stood would print
-  -- nothing of the case, so every test it selects runs.
+  -- A run under a case reproduces one input and must see a property check it. A verdict that stood would print
+  -- nothing for the case, so every selected test runs.
   local fuzz_case = Env.read("FUZZ_CASE")
   if fuzz_case == "" then fuzz_case = nil end
   if fuzz_case ~= nil then forced = true end
-  -- A run that stands on nothing another checkout reached, though it
-  -- still shares what it reaches: what settles every test is this
-  -- checkout's own evidence, or a run.
+  -- When not consulting shared verdicts, the run ignores what other checkouts reached, though it still shares what it
+  -- reaches. Only this checkout's own evidence or a run settles each test.
   local consult = not (parsed.set["--no-shared"] == true or
     Env.read("COSMIC_TEST_NO_SHARED") == "1")
   local census = parsed.set["--census"] == true
-  -- TODO: run a checked run's three tests that compare the bytecode of a
-  -- module with the binary's (internal/build/harness_epoch_test.tl,
-  -- cosmic/store_seal_test.tl, internal/build/rebuild_lock_tool_test.tl), which skip
-  -- there. A checked worker is given the checked projection (the run's `database`
-  -- below) where they read the tree's, so their bytecode is not the one they
-  -- compare it with: it waits on a way for a test to read the tree's
-  -- projection and the binary's own modules in a checked run.
+  -- TODO: run the three tests that skip in a checked run because they compare a module's bytecode with the binary's
+  -- (internal/build/harness_epoch_test.tl, cosmic/store_seal_test.tl, internal/build/rebuild_lock_tool_test.tl). A
+  -- checked worker receives the checked projection (the run's `database` below) where those tests read the tree's, so
+  -- the bytecodes do not match. This waits on a way for a test to read the tree's projection and the binary's own
+  -- modules in a checked run.
   local bail = parsed.set["--bail"] == true or Env.read("COSMIC_TEST_BAIL") == "1"
   local show_output = parsed.set["--show-output"] == true
   -- A test that stands prints nothing, so a run that names its tests' files and asks for their output runs them.
@@ -400,7 +393,8 @@ local function options_of(read: verb_spec.Read): Read
     profile_dir = Env.get("COSMIC_PROFILE")
   end
   if profile_dir ~= nil and profile_dir ~= "" then
-    -- Made with its parents, for the workers to write into: the core makes only the last name of the run's own.
+    -- Create the directory with its parents for the workers to write into. The core creates only the last name of the
+    -- run's own.
     local made, made_why = Fs.mkdirs(profile_dir, 0x1c0)
     if not made and parsed.values["--profile"] ~= nil then
       log:complain("test: --profile: " .. tostring(made_why))

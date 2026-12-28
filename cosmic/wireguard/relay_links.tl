@@ -1,7 +1,6 @@
---- A tunnel's way through a relay ([`cosmic.wireguard.relay`]), in place of
---- UDP: one WebSocket for each endpoint, which is opened again where it is
---- lost. A datagram that finds none open is dropped, as a network drops
---- one, and WireGuard sends its handshake again.
+--- Routes a tunnel through a relay ([`cosmic.wireguard.relay`]) instead of UDP. Opens one WebSocket per endpoint and
+--- reconnects if a connection is lost. Datagrams sent while no WebSocket is open are dropped, just as a network drops
+--- packets, and WireGuard retries its handshake.
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
@@ -17,57 +16,57 @@ local record Through
   --- Its URL, `wss://relay.example.com/`, with no query. Over `ws://` the
   --- token crosses the network in the clear.
   url: string
-  --- The token its owner gave (`cosmic wireguard relay --token-file`), a secret.
+  --- Secret token provided by the relay's owner (`cosmic wireguard relay --token-file`).
   token: string
 end
 
---- How long the relay may take to answer a WebSocket's handshake, and to take a message.
+--- Timeout for the relay to complete a WebSocket handshake or accept a message.
 local ANSWER_NS <const> = Clock.seconds(15)
---- How long the first wait before a lost WebSocket is opened again is, and the longest.
+--- Initial and maximum backoff before reconnecting a lost WebSocket.
 local AGAIN_NS <const>, AGAIN_MOST_NS <const> = Clock.seconds(1), Clock.seconds(30)
---- How long nothing may come back after a handshake was asked for, before the WebSocket is taken for dead: a machine
---- that slept or changed its network is told of no end. A tunnel that hears nothing asks for a handshake again and
---- again; no other message is one that the peer must answer.
+--- How long a WebSocket may stay silent after a handshake initiation before it is considered dead. A machine that
+--- sleeps or switches networks gets no close notification. A silent tunnel repeatedly initiates handshakes, which are
+--- the only messages a peer must reply to.
 local SILENCE_NS <const> = Clock.seconds(60)
---- The longest between two tries of one handshake, which the device makes 5 seconds apart, and gives up after 90. A
---- try after a longer time begins a new wait for an answer.
+--- Maximum gap between retries of a single handshake. The device retries every 5 seconds and gives up after 90
+--- seconds. An initiation after a longer gap starts a new reply timeout.
 local TRIES_NS <const> = Clock.seconds(15)
---- The type of WireGuard's message that asks for a handshake, its first byte.
+--- First byte (message type) of a WireGuard handshake initiation.
 local INITIATION <const> = 1
---- The most datagrams that wait for a WebSocket to take them; past it one is dropped.
+--- Maximum queued datagrams per WebSocket. Additional datagrams are dropped.
 local WAITING_MOST <const> = 512
---- The most bytes written in one message, less than the relay takes.
+--- Maximum bytes written in one WebSocket message, kept below the relay's limit.
 local MESSAGE_BYTES <const> = 32 * 1024
 
 --- An open WebSocket, whichever way it was opened.
 local record Link
   --- Writes `bytes` as one message.
   write: function(bytes: string): (true) | (nil, Failure)
-  --- The next bytes, or false at the end.
+  --- Reads the next bytes, or returns false at the end of the stream.
   read: function(): (string | false) | (nil, Failure)
   --- Closes it.
   close: function()
 end
 
---- The way to one endpoint.
+--- Connection state for one endpoint.
 local record Line
   --- The endpoint, as the tunnel's device names it.
   endpoint: string
-  --- The WebSocket; nil while there is none.
+  --- The active WebSocket, or nil when disconnected.
   mut link?: Link
-  --- Why there is none; nil while there is one.
+  --- The last failure when disconnected, or nil while connected.
   mut trouble?: Failure
-  --- The datagrams that wait to be written, in order, each framed.
+  --- Framed datagrams queued to be written, in order.
   mut waiting: mut {string}
-  --- Wakes the task that writes them.
+  --- Wakes the writer task when datagrams are queued.
   wake: Poll.Notifier
-  --- When the first handshake was asked for that nothing has come after; nil for none.
+  --- Timestamp of the first handshake initiation with no reply since, or nil if none is pending.
   mut unanswered_at?: integer
-  --- When the last handshake was asked for.
+  --- Timestamp of the most recent handshake initiation.
   mut asked_at?: integer
 end
 
---- The URL and the subprotocols that ask `through` for `endpoint`.
+--- Returns the URL and subprotocols to connect to `endpoint` via `through`.
 local function asking(through: Through, endpoint: string): string, {string}
   return Url.with_query(through.url, Url.encode_query({ { name = "endpoint", value = endpoint } })), Relay.protocols(through.token)
 end
@@ -90,7 +89,7 @@ local function connected(through: Through, endpoint: string): (Link) | (nil, Fai
           local began = Clock.monotonic_ns()
           local bytes, lost = stream:read()
           if bytes ~= nil then return bytes end
-          -- A stream that a write's timeout ended fails so at once, for good.
+          -- A stream ended by a write timeout fails immediately on read, so treat a fast timeout as permanent.
           if lost.kind ~= "timeout" or Clock.monotonic_ns() - began < ANSWER_NS // 2 then
             return nil, lost
           end
@@ -121,7 +120,7 @@ local function connected(through: Through, endpoint: string): (Link) | (nil, Fai
   }
 end
 
---- [`connected`], in at most `timeout_ns` in all, whatever `through`'s WebSocket does.
+--- Calls [`connected`] with an overall limit of `timeout_ns`, regardless of how `through`'s WebSocket behaves.
 local function open(through: Through, endpoint: string, timeout_ns: integer): (Link) | (nil, Failure)
   local record Made
     mut link?: Link
@@ -142,7 +141,7 @@ local function open(through: Through, endpoint: string, timeout_ns: integer): (L
   local _ <close> = Defer.new(function()
     made.late = true
     task:cancel()
-    -- One that a kill of this task kept from being handed over.
+    -- Close a link that was created before this task was cancelled and never handed over.
     local link = made.link
     if link ~= nil then link.close() end
   end)
@@ -153,21 +152,21 @@ local function open(through: Through, endpoint: string, timeout_ns: integer): (L
   return nil, made.why or Failure.within(slow or Failure.closed("the task ended"), "the relay at " .. through.url)
 end
 
---- The ways to a tunnel's endpoints.
+--- Manages relay connections to a tunnel's endpoints.
 local class Links
-  --- Internal: how long is too quiet, [`SILENCE_NS`].
+  --- Internal: silence timeout ([`SILENCE_NS`]).
   mut silence_ns: integer
   --- Internal: [`TRIES_NS`].
   mut tries_ns: integer
   --- Internal: the relay.
   through: Through
-  --- Internal: each endpoint's, by its name.
+  --- Internal: connection state for each endpoint, keyed by endpoint name.
   lines: mut {string: Line}
-  --- Internal: takes a datagram that came, and the endpoint it is from.
+  --- Internal: callback invoked with each received datagram and its source endpoint.
   take: function(datagram: string, endpoint: string)
 
-  --- Opens a WebSocket for each of `endpoints`, until `deadline`: nil and why where the relay refuses one. What it
-  --- opened then lasts until the task that keeps it ends ([`Links.keep`]), or [`close`].
+  --- Opens a WebSocket for each endpoint in `endpoints` before `deadline`. Returns nil and a failure if the relay
+  --- refuses any endpoint. Opened connections stay open until their [`Links.keep`] task ends or [`close`] is called.
   function open(self, endpoints: {string}, deadline?: integer): (true) | (nil, Failure)
     for _, endpoint in ipairs(endpoints) do
       if self.lines[endpoint] == nil then
@@ -180,7 +179,7 @@ local class Links
     return true
   end
 
-  --- Sends `datagram` to `endpoint`: whether it is on its way.
+  --- Queues `datagram` to send to `endpoint`. Returns true if it was accepted, or false if it was dropped.
   function send(self, endpoint: string, datagram: string): boolean
     local line = self.lines[endpoint]
     if line == nil or line.link == nil or #line.waiting >= WAITING_MOST or #datagram > Relay.DATAGRAM_MOST then
@@ -199,13 +198,13 @@ local class Links
     return true
   end
 
-  --- Why nothing goes to `endpoint` now; nil where it does.
+  --- Returns the current failure preventing traffic to `endpoint`, or nil if the connection is up.
   function trouble(self, endpoint: string): Failure?
     local line = self.lines[endpoint]
     return if line ~= nil then line.trouble else nil end
   end
 
-  --- Internal: reads what comes for `line` over `link` until it ends: why.
+  --- Internal: reads datagrams for `line` from `link` until the connection ends, and returns the failure.
   function read(self, line: Line, link: Link): Failure
     local frames = Relay.frames()
     while true do
@@ -253,7 +252,7 @@ local class Links
     end
   end
 
-  --- Internal: writes what waits for `line` to `link`, until a write fails or the task is cancelled.
+  --- Internal: writes queued datagrams for `line` to `link` until a write fails or the task is cancelled.
   function write(self, line: Line, link: Link)
     while line.link == link do
       if #line.waiting == 0 then
@@ -300,8 +299,9 @@ local record RelayLinks
   type Through = Through
 end
 
---- The ways through `through`, none of them open yet; `take` is given each datagram that comes and its endpoint. Nil and
---- a [`Failure`] where its URL is no `ws://` or `wss://` one with no query, or its token has the wrong form.
+--- Returns the links for `through`, none of them open yet. Calls `take` with each incoming datagram and its endpoint.
+--- Returns nil and a [`Failure`] if the URL is not `ws://` or `wss://` with no query, or if the token has the wrong
+--- form.
 function RelayLinks.new(through: Through, take: function(datagram: string, endpoint: string)): (Links) | (nil, Failure)
   local parts = Url.parse(through.url)
   if parts == nil or (parts.scheme ~= "wss" and parts.scheme ~= "ws") or parts.query ~= nil or parts.fragment ~= nil or

@@ -1,29 +1,23 @@
---- `cosmic json [options] [path] [file|-]`: settles a quick question about
---- a JSON file, with no script to write: is there a key `x` in this
---- export, what is under `users[0]`. It reads the file, or standard input
---- when the file is `-` or absent. It prints the value at the path laid
---- out for reading, as FracturedJson lays it out (what fits on a line on
---- one, rows that are alike in aligned columns: [`Json.TextLayout`]'s
---- `"fractured"`), or on one line with `--compact`. With `-r`, a string
---- prints as its text.
+--- `cosmic json [options] [path] [file|-]` settles a quick question about a JSON file without a script, such as
+--- whether a key `x` exists or what is under `users[0]`. It reads the file, or standard input when the file is `-` or
+--- absent. It prints the value at the path. By default it lays the value out for reading, as FracturedJson does
+--- ([`Json.TextLayout`]'s `"fractured"`): short values stay on one line and similar rows align in columns. Use
+--- `--compact` for a single line. With `-r`, a string prints as its text.
 ---
 --- Paths:
 ---
---- A path is a JSONPath query (RFC 9535), in the subset that
---- [`Json.query`] reads. Put it in single quotes, because a shell expands
---- `$` and `[0]`: `cosmic json '$.users[0].name' export.json`.
+--- A path is a JSONPath query (RFC 9535), in the subset that [`Json.query`] reads. Put it in single quotes, because a
+--- shell expands `$` and `[0]`: `cosmic json '$.users[0].name' export.json`.
 ---
 --- - `$` is the document, and comes first.
---- - `.key` is a key that is a word. `["a key"]` (a JSON string) or
----   `['a key']` is any key.
+--- - `.key` is a key that is a word. `["a key"]` (a JSON string) or `['a key']` is any key.
 --- - `[0]` is an index counted from 0, and `[-1]` counts from the end.
---- - A key that holds `'` is written `["it's"]`. Inside a shell's single
----   quotes, its `'` is `'\''`: `cosmic json '$["it'\''s"]'`.
---- - `*` (`.*` or `[*]`) is every member of an object or every element of
----   an array. `..key`, `..[n]` and `..*` match that selector at any
----   depth, the current level too (`$..id`, `$.users[*].name`).
---- - Filters, slices and unions are refused by name: this is a lookup,
----   not a query language. To count or sum, use `cosmic sql`.
+--- - A key that holds `'` is written `["it's"]`. Inside a shell's single quotes, its `'` is `'\''`:
+---   `cosmic json '$["it'\''s"]'`.
+--- - `*` (`.*` or `[*]`) is every member of an object or every element of an array. `..key`, `..[n]` and `..*` match
+---   that selector at any depth, the current level too (`$..id`, `$.users[*].name`).
+--- - Filters, slices and unions are refused by name: this is a lookup, not a query language. To count or sum, use
+---   `cosmic sql`.
 ---
 --- A query that can match many values prints each match as a
 --- `path = value` line, with the value as compact JSON
@@ -60,24 +54,22 @@
 ---
 --- JSON Lines:
 ---
---- With `--lines`, the text is JSON Lines (NDJSON): one JSON value to a
---- line, as [`Json.decode_lines`] reads it, blank lines skipped. The
---- path is looked up in each line, and what it finds prints in the
---- lines' order: the value at a path as compact JSON, one to a line (a
---- string as its text with `-r`), and each match of a query that can
---- match many as that query prints it alone. A line where the path is
---- not prints nothing, where jq prints `null`; a `null` that is there
---- prints as `null`. What was found before a line that is not JSON
---- prints before the complaint. `cosmic json --lines -r '$.user.screen_name'
---- tweets.ndjson` prints each tweet's user name. `--lines` takes
---- `--exists` (0 when some line holds the path), and no other mode. It
---- exits 0 when some line holds the path, and 1 when none does, with
---- `<query>: no match in any line`. It exits 5 when a line is not JSON,
---- naming that line.
+--- With `--lines`, the input is JSON Lines (NDJSON): one JSON value per line, as [`Json.decode_lines`] reads it, with
+--- blank lines skipped. `cosmic json` looks up the path in each line and prints matches in line order. A single-value
+--- path prints as compact JSON, one per line (or as its text for a string with `-r`). A many-value query prints each
+--- match in the same format it uses for a single document.
 ---
---- Without `--exists` or `--lines`, a path that is not there is told on standard error by its JSON Pointer, up to
---- the first place that is not there (`no value at pointer "/users/4"`), and a
---- many-value query that matches nothing as `<query>: no match`. A `null` value is found.
+--- A line without the path prints nothing (unlike jq, which prints `null`). A `null` value at the path prints as
+--- `null`. If a line is not valid JSON, matches found before it still print before the error. For example,
+--- `cosmic json --lines -r '$.user.screen_name' tweets.ndjson` prints each tweet's user name.
+---
+--- `--lines` works with `--exists` (exit 0 when any line holds the path) and no other mode. It exits 0 when at least
+--- one line matches, and 1 when none does, printing `<query>: no match in any line`. It exits 5 when a line is not
+--- JSON, naming that line.
+---
+--- Without `--exists` or `--lines`, a missing path writes its JSON Pointer to standard error up to the first missing
+--- segment (`no value at pointer "/users/4"`). A many-value query that matches nothing writes `<query>: no match` to
+--- standard error. A `null` value counts as found.
 --- @public
 
 local Flags = require("cosmic.flags")

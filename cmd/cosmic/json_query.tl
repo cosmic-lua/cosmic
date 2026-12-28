@@ -1,14 +1,12 @@
---- What `cosmic json` prints of a decoded JSON document beyond the
---- value at a path: every leaf as a `path = value` line ([`flatten`],
---- [`flat_line`]), and a document's shape at a glance ([`describe`]). A
---- line's place is a JSONPath query in shorthand form (`$.users[1].name`,
---- `$["a key"][0]`), which `cosmic json` reads back, and a failure names a
---- place by its JSON Pointer, as `cosmic.json`'s messages do.
+--- Extra formatting for `cosmic json` on a decoded JSON document: every leaf as a `path = value` line ([`flatten`],
+--- [`flat_line`]), and a document's shape at a glance ([`describe`]). Each line's path is a JSONPath query in
+--- shorthand form (`$.users[1].name`, `$["a key"][0]`), which `cosmic json` accepts as input. Failures name a
+--- location by its JSON Pointer, matching `cosmic.json`'s messages.
 
 local Json = require("cosmic.json")
 
 local record json_query
-  --- What `describe` may be told. Every field is optional.
+  --- Options for `describe`. Every field is optional.
   record DescribeOptions
     --- How many arrays and objects may nest in the summary before the
     --- rest is shown as `...` (default 6). 0 shows only the outermost
@@ -16,7 +14,7 @@ local record json_query
     max_depth: integer
   end
 
-  --- What `flatten` may be told. Every field is optional.
+  --- Options for `flatten`. Every field is optional.
   record FlattenOptions
     --- How many arrays and objects may nest below the value walked,
     --- 1 to [`Json.depth_limit`] (default [`Json.default_depth`], 64), as
@@ -28,9 +26,8 @@ local record json_query
   end
 end
 
---- `given`, a `max_depth`, when it is from `least` to `most` (no upper
---- bound when `most` is nil); otherwise raises, naming the caller `level`
---- frames above the function that calls this one.
+--- Returns `given` if it is from `least` to `most` (with no upper bound when `most` is nil). Otherwise raises a
+--- `max_depth` error, naming the caller `level` frames above the function that calls this one.
 local function checked_depth(given: integer, least: integer, most: integer?, level: integer): integer
   if given < least or (most ~= nil and given > most) then
     local range = if most ~= nil then "from " .. tostring(least) .. " to " .. tostring(most) else "of at least " .. tostring(least) end
@@ -39,28 +36,24 @@ local function checked_depth(given: integer, least: integer, most: integer?, lev
   return given
 end
 
---- `steps` as a JSON Pointer in quotes, for a message: `pointer "/a/0"`.
+--- Returns `steps` formatted as a quoted JSON Pointer for an error message, such as `pointer "/a/0"`.
 local function at_pointer(steps: Json.Steps): string
   local pointer, _ = Json.pointer(steps)
   if pointer == nil then return "a place no JSON Pointer names" end
   return "pointer " .. Json.quote(pointer)
 end
 
---- Every leaf of `value`, each as its steps and its value, in a list,
---- and "": a scalar, [`Json.null`], or an empty object or array, which
---- is itself a leaf (that value, whose [`flat_line`] is `{}` or `[]`).
---- The steps run from `opts.root`, so [`Json.get`] follows a leaf's from
---- the document to it. The order is fixed: an object's keys in byte
---- order, an array's elements by position, and a container's leaves
---- before the next one's, so the same value always flattens to the same
---- list. A hole in an array (a decoded `null` without `null_value`) is
---- not a leaf, and its neighbours keep their positions. A scalar `value`
---- is one leaf, at `opts.root`. nil and a message naming the place by
---- its JSON Pointer when nesting passes `max_depth` (default
---- [`Json.default_depth`]), a table contains itself, or a table's keys
---- mix strings and integers or are neither, as `encode` would refuse
---- it. Raises when `max_depth` is not from 1 to
---- [`Json.depth_limit`].
+--- Returns a list of every leaf of `value` (each with its steps and value) and "". A leaf is a scalar, [`Json.null`],
+--- or an empty object or array (whose [`flat_line`] is `{}` or `[]`). Steps run from `opts.root`, so [`Json.get`] can
+--- follow a leaf's steps from the document to its value.
+---
+--- Order is deterministic: object keys in byte order, array elements by position, and a container's leaves before the
+--- next sibling's. A hole in an array (a decoded `null` without `null_value`) is skipped, and its neighbours keep
+--- their positions. A scalar `value` produces one leaf at `opts.root`.
+---
+--- Returns nil and a message naming the location by its JSON Pointer if nesting exceeds `max_depth` (default
+--- [`Json.default_depth`]), a table contains itself, or a table's keys mix strings and integers or are neither (as
+--- `encode` refuses). Raises if `max_depth` is not from 1 to [`Json.depth_limit`].
 ---
 ---     local doc = assert(Json.decode('{"a": [1, {"b": []}]}'))
 ---     for _, leaf in ipairs((assert(json_query.flatten(doc)))) do
@@ -162,14 +155,11 @@ local function shorthand(steps: Json.Steps): string?, string
   return table.concat(parts), ""
 end
 
---- One line of `flatten`'s output: the place `steps` name as a JSONPath
---- query in shorthand form, ` = `, and `value` as compact
---- [`Json.encode`] writes it, so `$.a[0].b = 1200.5` and
---- `$["a key"] = true`. `cosmic json` reads the place back, so a line
---- found with `grep` gives its path to `cosmic json '$.a[0].b'`; the
---- place ends at the first ` = ` outside a quoted name. nil and a
---- message naming the place by its JSON Pointer when `value` cannot be
---- encoded, or a step is no step [`Json.path`] writes.
+--- Returns one line of `flatten`'s output: the path for `steps` in shorthand JSONPath form, ` = `, and `value` as
+--- compact [`Json.encode`] writes it (for example, `$.a[0].b = 1200.5` or `$["a key"] = true`). `cosmic json` accepts
+--- that path back, so a line found with `grep` can be passed to `cosmic json '$.a[0].b'`. The path ends at the first
+--- ` = ` outside a quoted name. Returns nil and an error message when `value` cannot be encoded (naming the place by
+--- its JSON Pointer) or when a step is not one [`Json.path`] writes.
 function json_query.flat_line(steps: Json.Steps, value: any): string?, string
   local path, bad = shorthand(steps)
   if path == nil then return nil, bad end
@@ -291,23 +281,22 @@ local function render(node: Node): string
   return table.concat(parts, "|")
 end
 
---- A compact summary of `value`'s shape, for exploring a document whose
---- shape is not known: `{plans: [3 x {...}], today: {id: string}}`.
---- Object keys are sorted, and a key some of the objects merged at one
---- place lack is `key?`. An array is `[length x element]`, with every
---- element folded into one shape (`number|string` for a mix, the
---- length as `min..max` when merged arrays differ, `[0]` when empty),
---- so a long array costs no more to read than a short one. Scalars are
---- `string`, `number` (integer or float), `boolean` and `null`
---- ([`Json.null`], or a hole). Past `max_depth` nesting a container is
---- `{...}` or `[n x ...]`, and `max_depth` is bounded by the stack, as
---- the walk recurses once per level. Beyond `string`, `number`, `boolean`
---- and `null`, a Lua value that is no JSON prints as its type,
---- `function` or `userdata`, and a table of mixed keys as `table`. The
---- same value always gives the same text.
---- An array with holes (a decoded `null` without `null_value`) has no
---- reliable length: decode with `null_value = Json.null` to describe one.
---- Raises when `max_depth` is under 0.
+--- Returns a compact summary of `value`'s shape, for exploring a document whose shape is not known, such as
+--- `{plans: [3 x {...}], today: {id: string}}`. The same value always produces the same text.
+---
+--- Object keys are sorted. A key missing from some objects merged at one place appears as `key?`. An array appears as
+--- `[length x element]`, with every element folded into one shape, so a long array is as short to read as a small
+--- one. Mixed element types appear as `number|string`, merged arrays of different lengths use `min..max`, and an
+--- empty array is `[0]`.
+---
+--- Scalars are `string`, `number` (integer or float), `boolean` and `null` ([`Json.null`], or a hole). A non-JSON Lua
+--- value prints as its type (`function` or `userdata`), and a table with mixed keys prints as `table`.
+---
+--- Past `max_depth` levels of nesting, a container appears as `{...}` or `[n x ...]`. The walk recurses once per
+--- level, so `max_depth` is bounded by the stack. Raises when `max_depth` is under 0.
+---
+--- An array with holes (a decoded `null` without `null_value`) has no reliable length. Decode with
+--- `null_value = Json.null` to describe one.
 ---
 ---     print(json_query.describe(assert(Json.decode('{"ids": [1, 2], "ok": true}'))))
 ---     -- {ids: [2 x number], ok: boolean}

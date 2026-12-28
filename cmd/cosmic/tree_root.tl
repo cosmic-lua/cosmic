@@ -1,17 +1,14 @@
---- Which directory a tree verb runs in when it is started below the
---- project's root: `cosmic test` in `greet/` of a project already built
---- at its root is the root's, not a new tree of `greet/`'s own, whose
+--- Chooses which directory a tree verb runs in when started below the project's root. For example, `cosmic test` in
+--- `greet/` of a project already built at its root runs at that root, not in a new tree of `greet/`'s own where
 --- `require("greet")` finds nothing.
 ---
---- [`internal.build.project_root`] says which root that is.
+--- [`internal.build.project_root`] determines which root that is.
 ---
---- A word a `test` or `todos` line gives that names an existing path
---- is taken as that path, read from where the verb was started, and not
---- as a module name or search words.
+--- A word on a `test` or `todos` command line that names an existing path is taken as that path, resolved from where
+--- the verb was started, not as a module name or search words.
 ---
---- `cosmic <file.tl>` (cmd.cosmic.dispatch's `run`) does not choose this way:
---- run in a subdirectory it builds that directory as a project, which
---- then makes it a root of its own.
+--- `cosmic <file.tl>` (cmd.cosmic.dispatch's `run`) does not choose this way. Run in a subdirectory, it builds that
+--- directory as a project, which makes that directory a root of its own.
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -31,7 +28,7 @@ local record tree_root
 
   --- What `move` decides.
   record Answer
-    --- The move, or nil where the verb runs where it was started.
+    --- The move, or nil when the verb runs where it was started.
     move?: Move
     --- Why the command line is refused (`COSMIC_TREE` names no
     --- directory), or empty.
@@ -43,30 +40,29 @@ end
 
 local paths <const> = verb_list.tree_paths
 
---- `word` read from the directory `from`, unnormalized.
+--- Returns `word` read from the directory `from`, unnormalized.
 local function joined_to(from: string, word: string): string
   if word:sub(1, 1) == "/" then return word end
   return (if from == "/" then "" else from end) .. "/" .. word
 end
 
---- `word`, read from `from`, as a path from `root`: absolute where it is
---- not within it.
+--- Returns `word`, read from `from`, as a path relative to `root`, or absolute when the path is outside `root`.
 local function from_root(word: string, from: string, root: string): string
   local absolute = narrow.lexical(joined_to(from, word))
   local relative, _ = Fs.relative(absolute, root)
   return relative or absolute
 end
 
---- `path` as a word no command line reads as an option: `../--help` names a file, which is `--help` from the root.
+--- Returns `path` in a form that no command line reads as an option, with `./` before a leading `-`. For example,
+--- `../--help` names a file that is `--help` from the root.
 local function unread_as_option(path: string): string
   return if path:sub(1, 1) == "-" then "./" .. path else path end
 end
 
---- The tree a command line's verb runs in and its command line for it,
---- or nil when it runs where it was started. `argv` is the command line, the verb
---- at slot 1. `options` is the verb's options, as [`cmd.cosmic.cli`] names them
---- in `verbs`. `home` is the home directory, or nil for none, where the climb
---- ends. `named`: `COSMIC_TREE`, or nil: the root, `.` for the working directory.
+--- Decides the tree a verb runs in and its rewritten command line, or leaves `move` nil when the verb runs where it
+--- was started. `argv` is the command line, with the verb at slot 1. `options` is the verb's options, as
+--- [`cmd.cosmic.cli`] lists them in `verbs`. `home` is the home directory where the climb ends, or nil for none.
+--- `named` is `COSMIC_TREE` (the root, or `.` for the working directory), or nil.
 function tree_root.move(argv: {string},
                         options: {string:boolean | Flags.Option}, home: string?,
                         named?: string): tree_root.Answer
@@ -111,7 +107,7 @@ function tree_root.move(argv: {string},
       local name = word
       if argv[1] == "test" then name = word:match("^(.-):[^:/]*$") or word end
       local takes = kind == "all" or (kind == "rest" and seen > 1)
-      -- `todos`' first word names its command, which is no path; a line that names none takes no word.
+      -- The first word of `todos` names its command, not a path. A line that names no command takes no word.
       if not takes and kind == "named" and not (argv[1] == "todos" and seen == 1) then
         local there_status, _ = Fs.status(name)
         local there = there_status ~= nil and there_status.exists

@@ -1,14 +1,15 @@
---- The question of `cosmic agent chat`: a command of the session was refused a connection to a host that no grant
---- names, and the person at the terminal says whether it may be made ([`Child.Options.ask_connect`]). Each host and
---- port is asked about until it is answered: the answer, yes or no, holds until the chat ends. A yes opens that host
---- and port alone, and the relay's address checks hold after it: a name that leads to a private or metadata address is
---- still refused. (Behind an `https_proxy` the proxy resolves the name, and only it can refuse the address.)
+--- Handles interactive connection prompts for `cosmic agent chat`. When a session command tries to connect to an
+--- ungranted host, the person at the terminal decides whether to allow it ([`Child.Options.ask_connect`]). Each host
+--- and port is prompted until answered, and the yes or no answer holds until the chat ends. Allowing a connection
+--- opens only that host and port, and the relay's address checks still apply: a name resolving to a private or
+--- metadata address is still refused. (Behind an `https_proxy`, the proxy resolves the name and only the proxy can
+--- refuse the address.)
 ---
---- The process that asks is the one nearest the terminal that holds the session. On Linux that is the agent's starter,
---- outside the session's own sandbox, so the session cannot answer for the person: the starter's relay asks, and
---- [`cosmic.sandbox.term_relay`] shows the question and reads the answer. The session's relay for the commands then asks the
---- starter's ([`Ask.through`]). Where the session runs unheld (macOS, an MCP server that runs unsandboxed or at a socket), the chat
---- itself asks, and reads the answer among the lines typed while the model works.
+--- The process nearest the terminal that holds the session asks the question. On Linux, that is the agent's starter
+--- outside the session's sandbox, so the session cannot answer on the person's behalf. The starter's relay asks,
+--- [`cosmic.sandbox.term_relay`] displays the prompt and reads the answer, and the session's command relay queries
+--- the starter's relay ([`Ask.through`]). When the session runs unheld (on macOS, or with an MCP server running
+--- unsandboxed or on a socket), the chat itself asks and reads the answer from lines typed while the model works.
 
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -20,47 +21,49 @@ local String = require("cosmic.string")
 local TerminalText = require("cosmic.terminal_text")
 local Url = require("cosmic.url")
 
---- How long a question is open before a line answers it, so that one typed at another question, or at none, does not.
+--- Minimum time a question must be open before a typed line can answer it, so input meant for an earlier question or
+--- no question is ignored.
 local READ_NS <const> = Clock.seconds(1)
 
---- How long the starter's relay may take to answer: a little more than a relay lets a question wait.
+--- Timeout for the starter's relay to respond: slightly longer than a relay lets a question wait.
 local ANSWER_NS <const> = Clock.seconds(310)
 
---- The most bytes of the head of the starter's relay's answer.
+--- Maximum size in bytes of the starter relay's response header.
 local MOST_HEAD <const> = 16 * 1024
 
---- The most of the judge's reason that a question shows, in bytes: the host stays in sight.
+--- Maximum bytes of the judge's reason shown in a question, keeping the host visible.
 local MOST_WHY <const> = 200
 
---- A target asked about, or a file or directory, and how many wait for its answer.
+--- A pending question for a target, file, or directory, and how many callers wait for its answer.
 local record Question
   target: string
-  --- What it asks to do: `a command wants to connect to a.test:443`.
+  --- The requested action, such as `a command wants to connect to a.test:443`.
   does: string
-  --- What a yes is for: `Allow it in this chat?`.
+  --- The prompt asking for approval and its scope, such as `Allow it in this chat?`.
   ends: string
-  --- Why it is the person's to answer: what the judge of auto mode ([`cmd.cosmic.agent_auto`]) said, say.
+  --- Why the person is being asked, such as what the auto mode judge ([`cmd.cosmic.agent_auto`]) said.
   why?: string
   mut waiting: integer
   --- Wakes them.
   told: Poll.Notifier
 end
 
---- The questions of one chat, and what was answered.
+--- Pending questions and recorded answers for one chat.
 local class Asker
-  --- What each target was answered, by its `host:port`.
+  --- Recorded yes or no answers, keyed by `host:port`.
   answers: mut {string: boolean}
-  --- What waits to be answered, the first of them the one shown.
+  --- Questions waiting for an answer; the first item is the one currently shown.
   queue: mut {Question}
   --- When the open question was shown ([`Clock.monotonic_ns`]).
   mut since: integer
-  --- How many questions were for one time alone.
+  --- Count of one-time questions asked so far.
   mut times: integer
-  --- Shows a question, where nothing else shows the open one; nil where the terminal's relay does.
+  --- Displays a question when nothing else does; nil when the terminal relay handles display.
   show?: function(text: string)
 
-  --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks: waits for the answer
-  --- where the target was not answered yet. A wait that is cancelled takes its question back. `why` is shown with it.
+  --- Returns whether a program may connect to `host` on `port`, matching [`Child.Options.ask_connect`]. Waits for an
+  --- answer if the target has not been answered yet, showing `why` if given. Cancelling the wait withdraws the
+  --- question.
   function decide(self, host: string, port: integer, why?: string): Child.Approval?
     local target = Ip.authority(host, port)
     local said = self:ask(target, "a command wants to connect to " .. target, "Allow it in this chat?",
@@ -68,18 +71,18 @@ local class Asker
     return if said == true then "run" else nil end
   end
 
-  --- Whether the agent may do what `does` says, asked for this time alone, `ends` the question itself; nil where the wait
-  --- was cancelled.
+  --- Asks once whether the agent may perform `does`, using `ends` as the prompt question. Returns the answer, or nil
+  --- if the wait is cancelled.
   function once(self, does: string, ends: string, why?: string): boolean?
     self.times = self.times + 1
-    -- No other's answer is this one's.
+    -- Use a unique key so this question never shares an answer with another.
     local target = "\0" .. tostring(self.times)
     local said = self:ask(target, does, ends, why)
     self.answers[target] = nil
     return said
   end
 
-  --- What the person answers, or did, about `target`: nil where the wait was cancelled.
+  --- Returns the recorded or newly prompted answer for `target`, or nil if the wait is cancelled.
   function ask(self, target: string, does: string, ends: string, why?: string): boolean?
     if self.answers[target] == nil then
       local found: Question? = nil
@@ -102,7 +105,7 @@ local class Asker
     return self.answers[target]
   end
 
-  --- The open question's text, nil where none is open.
+  --- Returns the text of the currently open question, or nil if none is open.
   function open(self): string?
     local first = self.queue[1]
     if first == nil then return nil end
@@ -111,8 +114,8 @@ local class Asker
     return "cosmic: agent: " .. first.does .. reason .. ". " .. first.ends .. " [y/n] "
   end
 
-  --- Takes `line` as the answer to the open question: false where none is open, or `line` is neither yes nor no, or
-  --- the question was not there long enough to be read.
+  --- Applies `line` as the answer to the open question and returns true if accepted. Returns false if no question is
+  --- open, `line` is neither yes nor no, or the question has not been shown long enough to be read.
   function answer(self, line: string): boolean
     local first = self.queue[1]
     if first == nil or Clock.monotonic_ns() - self.since < READ_NS then return false end
@@ -125,7 +128,7 @@ local class Asker
     return true
   end
 
-  --- Takes `question` out of the queue, and shows the next where it was the open one.
+  --- Removes `question` from the queue, and shows the next one if it was the open question.
   function drop(self, question: Question)
     for at, queued in ipairs(self.queue) do
       if queued == question then
@@ -149,14 +152,15 @@ local record Ask
   type Asker = Asker
 end
 
---- The questions of a chat, none asked yet. `show` prints a question where the caller has no terminal relay to.
+--- Creates an empty [`Asker`] for a chat. `show` displays questions when the caller has no terminal relay.
 function Ask.new(show?: function(text: string)): Asker
   return { answers = {}, queue = {}, since = 0, times = 0, show = show }
 end
 
---- Whether the relay that a held session reaches the network by lets it connect to `host` at `port`, which is asked by
---- a CONNECT made and closed: the relay asks the person, and answers once they did. Nil where it says 403, that the
---- target is not granted or, after a yes, that its name leads to an address no yes opens; "run" for any other answer, so that a target that is down is told as one.
+--- Checks whether a held session's network relay allows connecting to `host` on `port` by opening and closing a
+--- CONNECT request. The relay prompts the person and responds once they answer. Returns nil on 403 (the target is not
+--- granted, or after a yes its name resolves to an address no yes opens), and "run" for any other response so a
+--- target that is down is reported as down.
 function Ask.through(host: string, port: integer): Child.Approval?
   local proxy, _ = Url.parse(Env.get("https_proxy") or "")
   local at = if proxy ~= nil then proxy.port else nil end
