@@ -46,7 +46,26 @@ class Become extends Error {
 }
 const refuse = errno => { throw new Refusal(errno); };
 /** Notes that what `node` holds changed now. */
-const touched = node => { node.time = node.changed = Date.now(); node.names?.tell(node); };
+const touched = node => { node.time = node.changed = Date.now(); node.names?.tell(node); recall(node); };
+/** The lock of a database that a program in a worker keeps between two reads (core/wasm/leases.c): what `fd_advise` is given to ask for a lease or
+ *  give it back, and to take the lock again, and the answer that grants it. A lease is a word of memory that the program shares with its host, so
+ *  that neither has to ask the other: nobody reads by it, somebody does, or somebody does and is to give the lock up afterwards. */
+const LEASE = {give: 64, take: 65, granted: 100, most: 16, free: 0, idle: 1, taken: 2, wanted: 3};
+/** Takes back the locks of `node` that are only kept, and has a program that reads by one give it up after that. `leases` has the words
+ *  and the place of each program's. */
+function recall(node) {
+  for (const [pid, [words, i]] of node.leases ?? []) {
+    // The program may begin or end a read between the two.
+    for (;;) {
+      if (Atomics.compareExchange(words, i, LEASE.idle, LEASE.free) === LEASE.idle) {
+        node.leases.delete(pid);
+        node.locks = node.locks.filter(lock => lock.owner !== pid);
+        break;
+      }
+      if (Atomics.compareExchange(words, i, LEASE.taken, LEASE.wanted) !== LEASE.idle) break;
+    }
+  }
+}
 /** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
 
@@ -332,9 +351,11 @@ const CALL_MOST = 1 << 20, CALL_BESIDE = 1 << 16;
 /** A program's worker, which runs this function's text alone. The program's calls go to its host: the bytes that they name are laid out in memory that
  *  both share, and the thread stands still until the host has answered. */
 function seat() {
-  let shapes, names, flags, words, bytes, memory, origin, program, shared, soon, most;
+  let shapes, names, flags, words, bytes, memory, origin, program, shared, soon, most, LEASE, leases;
   /** The files that this program has sought in, which are plain files; and those of them, by their descriptors, that are its own database, whose bytes are here. */
   const plain = new Set(), read_here = new Set();
+  /** Where in `leases` that of a descriptor is. */
+  const leased = new Map();
   /** The last seek, which the host is told of with the next call: `fd` is -1 for none. */
   const sought = {fd: -1, at: 0};
   // `late` counts the calls in a row that the host was late to take. After `LATE_MOST` nobody looks for `rest` ms, twice as long each time.
@@ -466,16 +487,31 @@ function seat() {
     if (!errno && flags[6]) read_here.add(new DataView(memory.buffer).getUint32(given.at(-1), true));
     return errno;
   };
+  const advise = (fd, at, length, advice) => {
+    const place = leased.get(fd), [from, to] = advice === LEASE.take ? [LEASE.idle, LEASE.taken] : [LEASE.taken, LEASE.idle];
+    if (advice !== LEASE.take && advice !== LEASE.give) return 0;
+    if (place !== undefined) {
+      if (Atomics.compareExchange(leases, place, from, to) === from) return LEASE.granted;
+      leased.delete(fd);
+      if (Atomics.load(leases, place) === LEASE.wanted) return 6;
+    }
+    const errno = advice === LEASE.take ? 6 : call('fd_advise', [fd, at, length, advice]);
+    if (errno) return errno;
+    // One that had this place before lost it.
+    for (const [other, one] of leased) if (one === flags[7]) leased.delete(other);
+    leased.set(fd, flags[7]);
+    return LEASE.granted;
+  };
   /** A descriptor that names nothing now, or something else. */
   const gone = (name, ...fds) => {
     const errno = call(name, fds);
-    for (const fd of fds) { plain.delete(fd); read_here.delete(fd); }
+    for (const fd of fds) { plain.delete(fd); read_here.delete(fd); leased.delete(fd); }
     return errno;
   };
   const run = async ({module, args, env}) => {
     const sizes = list => (count, size) => { u32(count, list.length); u32(size, list.reduce((sum, one) => sum + one.length, 0)); return 0; };
     const copy = list => (at, to) => { for (const one of list) { u32(at, to); heap().set(one, to); at += 4; to += one.length; } return 0; };
-    const own = {args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env), sched_yield: () => 0, fd_advise: () => 0,
+    const own = {args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env), sched_yield: () => 0, fd_advise: advise,
       clock_res_get: (clock, at) => { u64(at, 1000); return 0; },
       clock_time_get: (clock, precision, at) => { u64(at, clock === 0 ? BigInt(Math.round(date() * 1e3)) * 1000n : BigInt(Math.round(now() * 1e6))); return 0; },
       random_get: (at, length) => { for (let i = 0; i < length; i += 65536) crypto.getRandomValues(heap().subarray(at + i, at + Math.min(i + 65536, length))); return 0; },
@@ -497,8 +533,8 @@ function seat() {
     return status;
   };
   globalThis.onmessage = ({data}) => {
-    ({shapes, origin, program, shared, soon, most} = data);
-    names = Object.keys(shapes); plain.clear(); read_here.clear(); late = 0; rest = REST_MS;
+    ({shapes, origin, program, shared, soon, most, LEASE, leases} = data);
+    names = Object.keys(shapes); plain.clear(); read_here.clear(); leased.clear(); late = 0; rest = REST_MS;
     flags = new Int32Array(data.calls, 0, 8); words = new BigInt64Array(data.calls, 32, 12); bytes = new Uint8Array(data.calls, 128);
     const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit, size: memory.buffer.byteLength}); memory = null; };
     run(data).then(ends, error => error.exit === undefined ? postMessage({error: String(error.stack ?? error)}) : ends(error.exit));
@@ -1521,8 +1557,34 @@ export class Host {
   }
   /** Changes the locks of `node`, a list, to what `work` makes of it. */
   locks(node, work) { if (node.bytes instanceof SharedBytes) node.bytes.locks(this.pid, work); else node.locks = work(node.locks ?? []); }
-  lock(node, owner, kind, start, end) { this.locks(node, list => locked(list, owner, kind, start, end)); }
-  unlock(node, gone) { if (node.locks?.length || node.bytes instanceof SharedBytes) this.locks(node, list => list.filter(lock => !gone(lock))); }
+  lock(node, owner, kind, start, end) {
+    if (kind === 'w' && node.locks?.some(lock => node.leases?.has(lock.owner) && lock.start < end && lock.end > start)) recall(node);
+    this.locks(node, list => locked(list, owner, kind, start, end));
+    this.lapse(node);
+  }
+  unlock(node, gone) {
+    if (node.locks?.length || node.bytes instanceof SharedBytes) this.locks(node, list => list.filter(lock => !gone(lock)));
+    this.lapse(node);
+  }
+  /** Lets this program keep its shared lock of the database `fd` while it does not read ([`LEASE`]), and says where. */
+  lease(fd) {
+    const {node} = this.file(fd), words = this.leases ?? refuse(E.NOSYS);
+    if (node.bytes instanceof SharedBytes) refuse(E.NOSYS);
+    if (!node.locks?.some(lock => lock.owner === this.pid && !lock.alone)) refuse(E.INVAL);
+    const place = node.leases?.get(this.pid)?.[1] ?? words.indexOf(LEASE.free);
+    if (place < 0) refuse(E.AGAIN);
+    (node.leases ??= new Map()).set(this.pid, [words, place]);
+    Atomics.store(words, place, LEASE.idle);
+    return place;
+  }
+  /** Ends the leases of `node` whose program has no lock of it now. */
+  lapse(node) {
+    for (const [pid, [words, i]] of node.leases ?? []) {
+      if (node.locks.some(lock => lock.owner === pid)) continue;
+      Atomics.store(words, i, LEASE.free);
+      node.leases.delete(pid);
+    }
+  }
 
   /** Refuses with `errno` what a policy that holds this program does not allow. */
   obey(allows, errno = E.ACCES) { if (!this.policies.every(allows)) refuse(errno); }
@@ -1670,6 +1732,7 @@ export class Host {
     const calls = this.calls(), names = Object.keys(SHAPES), list = all => all.map(word => encoder.encode(word + '\0'));
     let asks, again = false;
     this.memory = {buffer: ours.buffer};
+    this.leases = new Int32Array(new SharedArrayBuffer(4 * LEASE.most));
     try {
       return await new Promise((done, failed) => {
         this.unseat = failed;
@@ -1696,13 +1759,14 @@ export class Host {
           for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
           try {
             const came = name === 'wait' ? this.wait(0).then(() => E.OK) : name === 'settle' ? E.OK : calls[name](...values);
+            if (name === 'fd_advise') flags[7] = this.leased;
             if (name === 'path_open') flags[6] = came === E.OK && shared.own && !shared.flags[0] && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
             if (came.then) { shared.owed = true; came.then(answer).catch(failed); } else answer(came);
           } catch (error) { shared.owed = true; failed(error); }
           return true;
         };
         shared.seats.add(asks);
-        held.postMessage({module, program: shared.flags[0] ? undefined : shared.own?.bytes, shared: shared.flags, soon: SOON_MS, most: REST_MOST_MS, calls: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+        held.postMessage({module, program: shared.flags[0] ? undefined : shared.own?.bytes, shared: shared.flags, soon: SOON_MS, most: REST_MOST_MS, LEASE, leases: this.leases, calls: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
       });
     } finally {
       this.unseat = null;
@@ -2234,7 +2298,7 @@ export class Host {
       },
       fd_fdstat_set_flags: (fd, flags) => { (this.descriptors.get(fd) ?? refuse(E.BADF)).flags = flags; },
       fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(this.pid); }, fd_datasync: fd => table.fd_sync(fd),
-      fd_advise: () => {}, fd_allocate: (fd, at, length) => {
+      fd_advise: (fd, at, length, advice) => { if (advice === LEASE.give) this.leased = this.lease(fd); }, fd_allocate: (fd, at, length) => {
         const {node} = this.file(fd, ALLOCATES), size = place(at) + place(length);
         if (size > node.bytes.size) { node.bytes.resize(size); touched(node); }
       },

@@ -615,6 +615,14 @@ run without its mode EACCES
     // A program serves files, which another uses.
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['directories']), [0, 'has body ctl event, first\n/windows/ctl: no such command\nfollows\ntold an event\nevent 0\n' +
       'has body ctl event, by a child, twice\n/windows/ctl: no such command\nfollows\nsignal 130\nholds by a child, twice, and itself reads by a child, twice\n']);
+    if (Host.PAUSES || workers) {
+      let locks = 0, reading = true;
+      const watches = (host, said) => { const process = Host.prototype.process; host.process = function (what) { if (reading &&= !Buffer.concat(said).includes('read')) locks += what.startsWith('lock:'); return process.call(this, what); }; };
+      assert.deepEqual(await run({PWD: '/data'}, undefined, ['readers'], watches), [0, 'read\ncounted 120\nby another handle 7\nand back 8\nalone again 9\ntaken back 9\n']);
+      // 200 reads one after another take the lock once.
+      if (workers) assert(locks < 60, `${locks} calls for locks`);
+      assert.deepEqual(await run({PWD: '/data'}, undefined, ['halves']), [0, 'whole 0 0 0\nundone 0 0 0\nonly read refused refused refused\nread 0\nby the same name 0 0 0\nthe same descriptor true\nmany\n']);
+    }
     if (Host.PAUSES || workers) assert.deepEqual(await run({PWD: '/data'}, undefined, ['turns']), [0, "the child's turn true 0\nstopped 130\n"]);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
@@ -1120,6 +1128,49 @@ async function keysOfHosts() {
   await assert.rejects(Keys.open('other'), error => error.message === 'other is no file of keys');
 }
 
+/** A lock that a program keeps between two reads goes back to the host once another wants to write, or writes with no lock. */
+function leases() {
+  const host = new Host({files: {'/db': new Uint8Array(100)}}), node = host.nodes.get('/db'), words = host.leases = new Int32Array(16), P = 0x40000000;
+  const [IDLE, TAKEN, WANTED] = [1, 2, 3], owners = () => node.locks.map(lock => lock.owner), other = 7;
+  const fd = host.descriptor({kind: 'file', node, path: '/db', at: 0, rights: 0x1fffffffn});
+  const reads = () => { host.lock(node, host.pid, 'r', P + 2, P + 512); return host.lease(fd); };
+  const writes = () => host.lock(node, other, 'w', P + 2, P + 512);
+  assert.throws(() => host.lease(fd), {errno: 28}, 'a lease of no lock');
+  const at = reads();
+  assert.equal(words[at], IDLE);
+  // Another reader, and the one who is about to write, leave it.
+  host.lock(node, other, 'r', P + 2, P + 512);
+  host.lock(node, other, 'w', P, P + 2);
+  assert.equal(words[at], IDLE);
+  writes();
+  assert.deepEqual([words[at], [...new Set(owners())]], [0, [other]]);
+  host.unlock(node, lock => lock.owner === other);
+  // One that reads meanwhile keeps its lock until it has read.
+  words[reads()] = TAKEN;
+  assert.throws(writes, {errno: 6});
+  assert.equal(words[at], WANTED);
+  assert.throws(writes, {errno: 6});
+  host.lock(node, host.pid, 'u', 0, Infinity);
+  assert.equal(words[at], 0);
+  writes();
+  host.unlock(node, lock => lock.owner === other);
+  // One that ends its read just as the host looks.
+  words[reads()] = TAKEN;
+  const swap = Atomics.compareExchange;
+  Atomics.compareExchange = (all, i, from, to) => { const was = swap(all, i, from, to); if (from === IDLE && was === TAKEN) swap(all, i, TAKEN, IDLE); return was; };
+  try { writes(); } finally { Atomics.compareExchange = swap; }
+  assert.deepEqual([words[at], [...new Set(owners())]], [0, [other]]);
+  host.unlock(node, lock => lock.owner === other);
+  // A write past the locks, and a close.
+  host.memory = new WebAssembly.Memory({initial: 1});
+  reads();
+  assert.equal(host.calls().fd_filestat_set_size(fd, 50n), 0);
+  assert.deepEqual([words[at], owners()], [0, []]);
+  reads();
+  host.release(fd);
+  assert.deepEqual([words[at], owners(), node.leases.size], [0, [], 0]);
+}
+
 /** A program that a page starts by itself, as js/core.js does, has its sleep in C done when the call returns. */
 function sleeps() {
   const host = new Host(), memory = host.memory = new WebAssembly.Memory({initial: 1}), view = new DataView(memory.buffer), began = performance.now();
@@ -1129,6 +1180,7 @@ function sleeps() {
 }
 
 sleeps();
+leases();
 await agrees();
 await asks();
 await keysOfHosts();

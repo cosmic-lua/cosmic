@@ -162,6 +162,165 @@ local function two_writers(): integer
   return 0
 end
 
+--- How many children count in one database at a time, and how far each counts.
+local COUNTERS <const> = 3
+local COUNTS <const> = 40
+
+--- The number in the database that several programs count in.
+local function counted(db: Sqlite.Handle): integer
+  return assert(db:one("SELECT n FROM counted")):integer(1)
+end
+
+--- Adds one to that number, `COUNTS` times, and reads it between two changes.
+local function counts(): integer
+  local db <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
+  local before = counted(db)
+  for _ = 1, COUNTS do
+    assert(db:run("UPDATE counted SET n = n + 1"))
+    local now = counted(db)
+    assert(now > before, "a program read what was there before its own change")
+    before = now
+  end
+  return 0
+end
+
+--- A program keeps its lock of a database that it only reads, and still sees each change: those of others, and those
+--- of another handle of its own.
+local function reads_and_counts(): integer
+  local db <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
+  assert(db:exec("CREATE TABLE counted (n INTEGER NOT NULL); INSERT INTO counted VALUES (0)"))
+  for _ = 1, 200 do
+    assert(counted(db) == 0)
+  end
+  print("read")
+  local running = COUNTERS
+  Poll.run(function()
+    for _ = 1, COUNTERS do
+      Poll.spawn(function()
+        assert(child("counts", { timeout_ns = Clock.seconds(60) }).code == 0)
+        running = running - 1
+      end)
+    end
+    local before = 0
+    while running > 0 do
+      local now = counted(db)
+      assert(now >= before, "a number that only grows was less")
+      before = now
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+  end)
+  print("counted " .. tostring(counted(db)))
+  do
+    local other <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
+    assert(other:run("UPDATE counted SET n = 7"))
+    print("by another handle " .. tostring(counted(db)))
+    assert(db:run("UPDATE counted SET n = 8"))
+    print("and back " .. tostring(counted(other)))
+  end
+  assert(db:run("UPDATE counted SET n = 9"))
+  print("alone again " .. tostring(counted(db)))
+  -- A change that is taken back leaves a journal to be read first.
+  assert(db:exec("BEGIN; UPDATE counted SET n = 10; ROLLBACK"))
+  print("taken back " .. tostring(counted(db)))
+  return 0
+end
+
+--- How many rows a change that stops halfway touches. SQLite holds few pages of them, so it writes some before its end.
+local HALF_ROWS <const> = 1000
+
+--- Changes all rows of a database, and waits before the end to be killed.
+local function stops_halfway(): integer
+  local db <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
+  assert(db:exec("PRAGMA cache_size = 10; BEGIN; UPDATE half SET n = 1"))
+  assert(Fs.write("/tmp/half.ready", ""))
+  assert(Clock.sleep(Clock.seconds(60)))
+  return 1
+end
+
+--- The sum of the rows' numbers, `times` times: 0 where each change that stopped halfway was undone.
+local function sums(db: Sqlite.Handle, times: integer): string
+  local all: mut {string} = {}
+  for i = 1, times do
+    local row = db:one("SELECT sum(n) FROM half")
+    all[i] = "refused"
+    if row ~= nil then all[i] = tostring(row:integer(1)) end
+  end
+  return table.concat(all, " ")
+end
+
+--- A program that keeps its locks between two reads undoes what another left half done, says so where it may not
+--- write, keeps no descriptor open by them, and has more databases than there are places for such locks.
+local function reads_after_halves(): integer
+  local db <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
+  assert(db:exec("CREATE TABLE half (n INTEGER NOT NULL, x TEXT NOT NULL)"))
+  assert(db:run("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ?)" ..
+      " INSERT INTO half SELECT 0, hex(randomblob(400)) FROM c", { HALF_ROWS }))
+  assert(db:exec("PRAGMA cache_size = 10"))
+  print("whole " .. sums(db, 3))
+  Poll.run(function()
+    local writer <close> = assert(Child.start({ Proc.executable()!, "halfway" }, { timeout_ns = Clock.seconds(60) }))
+    while not Fs.status("/tmp/half.ready")!.exists do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(writer:stop())
+  end)
+  local base, journal = assert(Fs.read("/tmp/half.db")), assert(Fs.read("/tmp/half.db-journal"))
+  print("undone " .. sums(db, 3))
+  -- The same half, for a program that may not undo it.
+  assert(Fs.write("/tmp/half2.db", base))
+  assert(Fs.write("/tmp/half2.db-journal", journal))
+  do
+    local reader <close> = assert(Sqlite.open("/tmp/half2.db"))
+    print("only read " .. sums(reader, 3))
+  end
+  -- Another database gets the name of one that is being read, and has a journal.
+  assert(db:exec("BEGIN"))
+  print("read " .. sums(db, 1))
+  assert(sys.rename("/tmp/half.db", "/tmp/half3.db"))
+  assert(Fs.write("/tmp/half.db", base))
+  assert(Fs.write("/tmp/half.db-journal", journal))
+  do
+    local other <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
+    print("by the same name " .. sums(other, 3))
+  end
+  assert(db:exec("COMMIT"))
+  local first, last = 0, 0
+  for i = 1, 50 do
+    -- Half of them are closed during a read.
+    if i % 2 == 0 then assert(db:exec("BEGIN")) end
+    sums(db, 1)
+    local fd = assert(sys.open("/tmp/half3.db", sys.O_RDWR))
+    assert(sys.close(fd))
+    if i % 2 == 0 then assert(db:exec("COMMIT")) end
+    if i == 1 then first = fd end
+    last = fd
+  end
+  print("the same descriptor " .. tostring(first == last))
+  sums(db, 1)
+  local onto, other_file = assert(sys.open("/tmp/half3.db", sys.O_RDWR)), assert(sys.open("/tmp/half.ready", sys.O_RDWR))
+  assert(sys.dup2(other_file, onto))
+  assert(sys.close(onto))
+  assert(sys.close(other_file))
+  local many: mut {Sqlite.Handle} = {}
+  for i = 1, 20 do
+    local one = assert(Sqlite.open("/tmp/many" .. tostring(i), { writable = true }))
+    assert(one:exec("CREATE TABLE half (n INTEGER NOT NULL); INSERT INTO half VALUES (" .. tostring(i) .. ")"))
+    many[i] = one
+  end
+  for _ = 1, 3 do
+    for i, one in ipairs(many) do
+      assert(sums(one, 2) == tostring(i) .. " " .. tostring(i))
+    end
+  end
+  for i, one in ipairs(many) do
+    assert(one:run("UPDATE half SET n = n + 1"))
+    assert(sums(one, 1) == tostring(i + 1))
+    assert(one:close())
+  end
+  print("many")
+  return 0
+end
+
 --- Three children that make pipes at the same time, where each has a worker.
 local function pipes(): integer
   local made = 0
@@ -559,6 +718,10 @@ local function main(words: {string}): integer
   if word == "watches" then return watches() end
   if word == "directories" then return serves_directory() end
   if word == "directory" then return uses_directory() end
+  if word == "readers" then return reads_and_counts() end
+  if word == "halves" then return reads_after_halves() end
+  if word == "halfway" then return stops_halfway() end
+  if word == "counts" then return counts() end
   if word == "turns" then return two_writers() end
   if word == "turn" then
     local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))
