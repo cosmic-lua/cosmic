@@ -177,14 +177,14 @@ local class Waiting
   names: mut {string: boolean}
   mut named: integer
 
-  --- Writes buffered measurements. Anything that cannot be written stays buffered for the next write.
+  --- Writes buffered measurements. Anything that cannot be written stays buffered for the next write, if there is one.
   function write(self, last: boolean)
     self.wrote = Clock.monotonic_ns()
     if #self.events == 0 and next(self.times) == nil then return end
     -- Do not measure the flush itself; no other task runs until it finishes.
     local tell = Measured.tell
     Measured.tell = nil
-    if self.keeper.put(self.events, self.times, last) then
+    if self.keeper.put(self.events, self.times, last) or last then
       self.events, self.times = {}, {}
     end
     if not last then Measured.tell = tell end
