@@ -29,7 +29,7 @@
 ---
 --- Each table keeps its newest 20,000 rows, and `time` keeps its newest hour whole.
 ---
---- Measurements are written at most once a second, on the next measured call, and when the program ends. A program
+--- Measurements are written at most once a second, on the next measured call, by [`Measure.flush`], and when the program ends. A program
 --- stopped by a signal may lose buffered measurements.
 ---
 --- In the desktop of use.cosmic.as, each user program is measured from its start into the desktop's own measures
@@ -89,6 +89,20 @@ end
 --- Waiting limit for a file that another process writes, at [`Measure.begin`] and at the last write.
 local WAITS <const> = Clock.seconds(1)
 
+--- Writes what is left when the program ends. Finalizers run from the newest object to the oldest, so this one is made
+--- after the database handle, which is then still open.
+local class Ending
+  --- Whether the file is still in use.
+  mut live: boolean
+
+  function __gc(self)
+    local flush = Measured.flush
+    if not self.live or flush == nil then return end
+    flush()
+    Measured.flush = nil
+  end
+end
+
 --- A file for measurements, opened by `open` or by the first write.
 local class File
   path: string
@@ -98,6 +112,7 @@ local class File
   --- The id of this run's "start" event.
   mut start: integer
   mut writes: integer
+  mut ending?: Ending
 
   --- Opens the file and records the "start" event. Waits up to `waits` ns for other processes.
   function open(self, waits: integer): (Sqlite.Handle) | (nil, Failure)
@@ -112,7 +127,7 @@ local class File
       local _, _ = db:close()
       return nil, why2
     end
-    self.db, self.start = db, start
+    self.db, self.start, self.ending = db, start, { live = true }
     return db
   end
 
@@ -145,6 +160,8 @@ local class File
   end
 
   function shut(self)
+    local ending = self.ending
+    if ending ~= nil then ending.live = false end
     local db = self.db
     if db ~= nil then local _, _ = db:close() end
   end
@@ -307,7 +324,7 @@ function Measure.begin(path?: string): (true) | (nil, Failure)
   else
     -- The program can change its directory before the first write.
     local folder, _ = sys.getcwd()
-    local kept: File = { path = if folder ~= nil and file:sub(1, 1) ~= "/" then folder .. "/" .. file else file end, began = Clock.now_ns() // 1000000, db = nil, start = 0, writes = 0 }
+    local kept: File = { path = if folder ~= nil and file:sub(1, 1) ~= "/" then folder .. "/" .. file else file end, began = Clock.now_ns() // 1000000, db = nil, start = 0, writes = 0, ending = nil }
     if path ~= nil then
       local opened, why = kept:open(WAITS)
       if opened == nil then return nil, why end
@@ -326,6 +343,13 @@ function Measure.begin(path?: string): (true) | (nil, Failure)
   end
   Measured.flush = function() now:write(true) end
   return true
+end
+
+--- Writes buffered measurements now, without waiting for the next measured call. If another process is writing the
+--- file, they stay buffered.
+function Measure.flush()
+  local kept = state.kept
+  if kept ~= nil then kept:write(false) end
 end
 
 --- Flushes buffered measurements and stops measuring.
@@ -368,7 +392,8 @@ end
 function Measure.add(work: Work)
   local kept = state.kept
   if kept == nil then return end
-  local name, ms, failed = kept:short(work.name), work.ms, work.failed == true
+  -- The database refuses a time that is no number, and everything else in that write with it.
+  local name, ms, failed = kept:short(work.name), if work.ms == work.ms then work.ms else nil end, work.failed == true
   if ms ~= nil then kept:count(work.kind, name, ms, failed) end
   if ms == nil or ms >= SLOW_MS or work.more ~= nil then
     local more: mut {string: string | number | boolean} = {}

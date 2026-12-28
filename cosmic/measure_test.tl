@@ -111,6 +111,17 @@ local function test_the_variable_opens_the_file_with_the_first_write(tmp: string
   Env.set("COSMIC_MEASURE", nil)!
 end
 
+local function test_a_flush_writes_all_of_a_batch(tmp: string)
+  local path = tmp .. "/m.db"
+  Measure.begin(path)!
+  for i = 1, 5 do
+    Measure.add({ kind = "frame", name = "n" .. tostring(i), ms = if i == 2 then 0 / 0 else 1 end })
+  end
+  Measure.flush()
+  assert(rows(path, "SELECT count(*) FROM summary") == "4", rows(path, KINDS))
+  Measure.stop()
+end
+
 local function test_the_library_tells_of_its_work(tmp: string)
   local path = tmp .. "/m.db"
   local db <close> = Sqlite.memory()!
