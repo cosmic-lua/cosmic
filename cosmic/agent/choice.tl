@@ -1,8 +1,7 @@
 --- @public
 --- Stores the default model set by `cosmic agent model` for runs without `--model`. It is saved as
---- `agent: model NAME` in the `settings` file beside the keys ([`cosmic.agent.keys`]), alongside desktop window
---- defaults ([`cosmic.settings`]). The name uses the same form as `--model`, so `opus` continues to track the latest
---- Opus.
+--- the line `agent: model NAME` in the `settings` file beside the keys ([`cosmic.agent.keys`]). The name uses the same
+--- form as `--model`, so `opus` continues to track the latest Opus.
 ---
 ---     local path = assert(Choice.path(Env.get))
 ---     assert(Choice.keep(path, "haiku"))
@@ -15,7 +14,7 @@ local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
-local Settings = require("cosmic.settings")
+local String = require("cosmic.string")
 
 local record Choice
 end
@@ -60,12 +59,42 @@ local function text_of(path: string): (string) | (nil, Failure)
   return Fs.read(path)
 end
 
+--- Returns the model that `line` of the settings file names, or nil if it is another line. A trailing comment starts
+--- with a `#` between spaces.
+local function model_in(line: string): string?
+  local bare = (line .. " "):gsub("%s#%s.*$", " ")
+  local name = bare:match("^%s*agent%s*:%s*model%s+(.*)$")
+  return if name ~= nil then String.trim(name) else nil end
+end
+
+--- Returns `text` with its model set to `name`, or without one if `name` is nil. The first line that names a model
+--- keeps its place and its comment, and later ones are removed. Other lines stay unchanged.
+local function with_model(text: string, name?: string): string
+  local wanted = if name ~= nil then "agent: model " .. name else nil end
+  local lines: mut {string} = {}
+  for line in String.lines(text) do
+    if model_in(line) == nil then
+      lines[#lines + 1] = line
+    elseif wanted ~= nil then
+      lines[#lines + 1] = wanted .. ((line .. " "):match("(%s+#%s.-)%s*$") or "")
+      wanted = nil
+    end
+  end
+  if lines[#lines] == "" then lines[#lines] = nil end
+  if wanted ~= nil then lines[#lines + 1] = wanted end
+  return if #lines == 0 then "" else table.concat(lines, "\n") .. "\n" end
+end
+
 --- Returns the model name from `path`, or false if none is set. Returns nil and a failure if the file cannot be read
 --- or holds an invalid model name.
 function Choice.read(path: string): (string | false) | (nil, Failure)
   local text, why = text_of(path)
   if text == nil then return nil, why end
-  local name = Settings.kept(text, "agent", "model")
+  local name: string? = nil
+  for line in String.lines(text) do
+    -- The last line that names a model counts.
+    name = model_in(line) or name
+  end
   if name == nil then return false end
   if not is_name(name) then
     return nil, Failure.new("the line agent: model of " .. path .. " does not hold the name of a model")
@@ -79,7 +108,7 @@ function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
   if name ~= nil and not is_name(name) then return nil, Failure.new("not the name of a model") end
   local text, why = text_of(path)
   if text == nil then return nil, why end
-  local now = Settings.keep(text, "agent", "model", name)
+  local now = with_model(text, name)
   if now == text then return true end
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, made_why end
