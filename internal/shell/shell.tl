@@ -48,6 +48,8 @@ local record Launch
   beside: boolean
   --- What `ulimit` holds it to, by the letter of each.
   limits: {string: sys.Limits}
+  --- Whether the shell has nothing to do after it, so that the program may take the shell's place.
+  last: boolean
 end
 
 --- What the shells of one session share.
@@ -235,6 +237,8 @@ local class Shell
   mut calls: integer
   --- Above 0 where a failure is a test, which `set -e` lets pass.
   mut tested: integer
+  --- Whether the shell ends with what it is about to run. What runs a part takes it back, and gives it to its own last part.
+  mut last: boolean
   mut captured?: integer
   mut line: integer
   --- Where in a word of joined options `getopts` is.
@@ -757,7 +761,7 @@ local class Shell
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
       pid = if own == true then Jobs.shells + self.session.shells else self.pid end, parent = if own == true then self.pid else self.parent end,
-      mask = self.mask, limits = limits, origin = if own == true then nil else self.origin or self end, killed = nil, closing = self.closing, apart = own ~= true and self.apart, caught = {}, main = false, beside_terminal = self.beside_terminal or tasks ~= nil,
+      mask = self.mask, limits = limits, origin = if own == true then nil else self.origin or self end, killed = nil, closing = self.closing, apart = own ~= true and self.apart, caught = {}, main = false, last = false, beside_terminal = self.beside_terminal or tasks ~= nil,
     }
   end
 
@@ -834,8 +838,8 @@ local class Shell
     error(trouble, 0)
   end
 
-  --- Reads and runs `text`.
-  function source(self, text: string): integer
+  --- Reads and runs `text`. The shell ends with it where `last` is true.
+  function source(self, text: string, last?: boolean): integer
     local lines = Syntax.lines(text, self.aliases)
     local status = 0
     while self.leaving == nil do
@@ -843,7 +847,10 @@ local class Shell
       if read.why ~= nil then Flow.leave(2, "syntax: " .. read.why) end
       if read.list == nil then break end
       -- `set -n` reads and runs nothing.
-      if self.options["n"] ~= true or self.interactive then status = self:run(read.list) end
+      if self.options["n"] ~= true or self.interactive then
+        self.last = last == true and read.last
+        status = self:run(read.list)
+      end
     end
     return status
   end
@@ -890,8 +897,11 @@ local class Shell
   end
 
   function step(self, node: Syntax.Node): integer
+    -- A `trap` runs after the last command.
+    local ends = self.last and next(self.traps) == nil
+    self.last = false
     if node.kind == "simple" then
-      return self:checked(self:simple(node))
+      return self:checked(self:simple(node, ends))
     elseif node.kind == "list" then
       local status = 0
       for i, part in ipairs(node.parts) do
@@ -899,6 +909,7 @@ local class Shell
           self:beside(part)
           status = 0
         else
+          self.last = ends and i == #node.parts
           status = self:run(part)
         end
         if self.leaving ~= nil then break end
@@ -913,6 +924,7 @@ local class Shell
         local op = node.ops[i - 1]
         if (op == "&&") == (status == 0) then
           local part = Array.at(node.parts, i)
+          self.last = ends and i == last
           status = if i == last then self:run(part) else self:test(part) end
         end
       end
@@ -925,14 +937,21 @@ local class Shell
         self.tested = self.tested - 1
         return if status == 0 then 1 else 0 end
       end
+      self.last = ends and #node.stages == 1
       return self:checked(self:pipeline(node.stages))
     elseif node.kind == "if" then
       for i, test in ipairs(node.tests) do
         local status = self:test(test)
         if self.leaving ~= nil then return status end
-        if status == 0 then return self:run(Array.at(node.bodies, i)) end
+        if status == 0 then
+          self.last = ends
+          return self:run(Array.at(node.bodies, i))
+        end
       end
-      if node.otherwise ~= nil then return self:run(node.otherwise) end
+      if node.otherwise ~= nil then
+        self.last = ends
+        return self:run(node.otherwise)
+      end
       return 0
     elseif node.kind == "loop" then
       return self:looped(function(): boolean
@@ -959,17 +978,24 @@ local class Shell
           on = Pattern.matches(self:pattern(pattern), subject)
         end
         if on then
+          self.last = ends and arm.ending ~= ";&"
           status = self:run(arm.body)
           if arm.ending ~= ";&" or self.leaving ~= nil then break end
         end
       end
       return status
     elseif node.kind == "group" then
-      if not node.apart then return self:run(node.body) end
+      if not node.apart then
+        self.last = ends
+        return self:run(node.body)
+      end
       local inner = self:fork({})
       local status = 0
       self:deeper(function()
-        status = inner:finish(function(): integer return inner:run(node.body) end)
+        status = inner:finish(function(): integer
+          inner.last = ends
+          return inner:run(node.body)
+        end)
       end)
       return self:checked(status)
     elseif node.kind == "function" then
@@ -1205,7 +1231,8 @@ local class Shell
     end)
   end
 
-  function simple(self, node: Syntax.Simple): integer
+  --- Runs one command, with which the shell ends where `ends` is true.
+  function simple(self, node: Syntax.Simple, ends: boolean): integer
     self.line = node.line
     self.captured = nil
     if node.test then return self:double(node) end
@@ -1245,10 +1272,10 @@ local class Shell
       end
       -- The program stands in the shell's place, and so no `trap` is left.
       self.traps["EXIT"] = nil
-      Flow.leave(self:invoke(Commands.after(argv, 1), true))
+      Flow.leave(self:invoke(Commands.after(argv, 1), true, ends))
     end
     return self:redirected(node.redirects, function(): integer
-      if #node.assigns == 0 then return self:invoke(argv) end
+      if #node.assigns == 0 then return self:invoke(argv, false, ends) end
       -- The variables before a command are the command's alone.
       local was: mut {string: Variable | false} = {}
       for _, one in ipairs(node.assigns) do
@@ -1260,7 +1287,7 @@ local class Shell
         self:export(one.name)
       end
       local status = 0
-      local ok, trouble = pcall(function() status = self:invoke(argv) end)
+      local ok, trouble = pcall(function() status = self:invoke(argv, false, ends) end)
       self:restore(was)
       if not ok then error(trouble, 0) end
       return status
@@ -1288,18 +1315,18 @@ local class Shell
   end
 
   --- Runs a command with the shell's streams: a function, one of the shell's own, or a program. `plain` leaves out the
-  --- functions.
-  function invoke(self, argv: {string}, plain?: boolean): integer
+  --- functions. The shell ends with the command where `ends` is true.
+  function invoke(self, argv: {string}, plain?: boolean, ends?: boolean): integer
     local name = argv[1] or ""
     if plain ~= true then
       local body = self.functions[name]
-      if body ~= nil then return self:call(body, argv) end
+      if body ~= nil then return self:call(body, argv, ends) end
     end
     local builtin = self.builtins[name]
     local applet = if builtin == nil and not (#argv == 1 and self.session.alone(name)) then self.applet(name) else nil end
     self:ready()
     return self:attempt(name, applet, function(command: Commands.Command): integer
-      return if builtin ~= nil then builtin(self, command) elseif applet ~= nil then applet.run(command) else self:program(argv) end
+      return if builtin ~= nil then builtin(self, command) elseif applet ~= nil then applet.run(command) else self:program(argv, ends) end
     end, Commands.after(argv, 1))
   end
 
@@ -1340,7 +1367,7 @@ local class Shell
     return 1
   end
 
-  function call(self, body: Syntax.Node, argv: {string}): integer
+  function call(self, body: Syntax.Node, argv: {string}, ends?: boolean): integer
     local args, locals, loops, letter = self.args, self.locals, self.loops, self.letter
     self.args = Commands.after(argv, 1)
     local own: mut {string: Variable | false} = {}
@@ -1348,7 +1375,10 @@ local class Shell
     self.loops = 0
     local status = 0
     local ok, trouble = pcall(function()
-      self:deeper(function() status = self:run(body) end)
+      self:deeper(function()
+        self.last = ends == true
+        status = self:run(body)
+      end)
     end)
     if self.leaving == "return" then
       self.leaving = nil
@@ -1362,8 +1392,8 @@ local class Shell
     return status
   end
 
-  --- Runs a program, or a file of commands.
-  function program(self, argv: {string}): integer
+  --- Runs a program, or a file of commands. The program takes the shell's place where `ends` is true and it can.
+  function program(self, argv: {string}, ends?: boolean): integer
     local name = argv[1] or ""
     if name == "" then
       self:say("empty command name")
@@ -1372,7 +1402,8 @@ local class Shell
     for _, fd in ipairs({ 1, 2 }) do
       self:writes(fd):flush()
     end
-    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits })
+    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
+      last = ends == true and next(self.session.jobs) == nil })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
       local there, why = Fs.stat(self:place(name))
@@ -1394,7 +1425,7 @@ local class Shell
         for _, word in ipairs(argv) do
           words[#words + 1] = word
         end
-        return self:program(words)
+        return self:program(words, ends)
       end
       return self:script(name, Commands.after(argv, 1))
     end
@@ -1511,7 +1542,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
     session = session, builtins = start.builtins, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
     options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
-    locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, beside_terminal = false,
+    locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, last = false, beside_terminal = false,
   }
 end
 

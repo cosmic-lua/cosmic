@@ -311,7 +311,13 @@ thread blocks. Processes then run in parallel, a page can offer files in
 any browser, and a signal can stop a busy process. A call that the host
 answers at once takes about 3 µs, because the host and the program each
 look for the other's word for a moment before their thread sleeps.
-Reading the program's own database needs no host call. When a process
+Reading the program's own database needs no host call. A process keeps
+its shared lock of up to 16 other SQLite databases between two reads,
+as a lease. A read then calls the host only for pages that it does not
+hold: to take the lock and look for a journal is about twenty calls. A
+database whose bytes several pages share has no lease. The host takes a lease back by
+itself when another process asks to write
+([`core/wasm/leases.c`]). When a process
 ends, its worker runs the next one. A signal stops a waiting process or
 wakes one that catches it ([`cosmic/signal.tl`]), except for a process
 running elsewhere, which it always stops.
@@ -361,10 +367,13 @@ makes multi-file changes atomic, so a closed tab or power loss leaves
 either the old state or the new. A write reserves its space in the
 browser's quota before it is accepted and is refused when the quota is
 full, so accepted bytes can be committed, and files can still be read,
-changed, and removed. Reserved space that no commit used is zeros at the
-end of a file. A database in shared memory (`SharedFiles`) reserves only
-at the commit. Each block is sealed with
-XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
+changed, and removed. The journal of a database reserves 1 MiB with its
+first write and keeps them, because SQLite needs a journal to remove what
+fills a disk. A volume deletes a large file in several transactions, each
+with a short journal. Reserved space that no commit used is zeros at the end of a
+file. A database in shared memory (`SharedFiles`) reserves only at the
+commit. Each block is sealed with XChaCha20-Poly1305 and bound to its
+pool, file, and offset. This does
 not hide or detect file counts, file lengths, rollback to an older copy
 of a file or block, or file truncation. Other code in the same origin is
 trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
@@ -2525,6 +2534,7 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
+[`core/wasm/leases.c`]: ../core/wasm/leases.c
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c

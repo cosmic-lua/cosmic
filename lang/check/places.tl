@@ -1,4 +1,4 @@
---- The places the facts of the flow hold for (a local, or a path of fixed fields from one), and how two flows merge.
+--- Places that flow facts apply to (a local, or a path of fixed fields from one), and how two flows merge.
 
 local Ast = require("lang.ast")
 local Flow = require("lang.flow")
@@ -17,7 +17,7 @@ local peel = Ast.peel
 local member_types = Fields.member_types
 local put_in = Lookup.put_in
 
---- A place the facts may hold: a local, or a path of fixed fields from one.
+--- A place that flow facts may apply to: a local, or a path of fixed fields from one.
 local record Place
   key: string
   --- What the program declared it with.
@@ -29,17 +29,18 @@ local record Places
   PLACE_KINDS: {Scopes.Kind: boolean}
 end
 
---- The union `t` without a member that is below another, so that the join of two facts is the wider one (`{T}` for
---- `mut {T} | {T}`, a class for the interface it lists): a fact never carries a type its edges' do not need.
+--- Returns the union `t` without any member that is below another. Joining two facts then keeps the wider type (`{T}`
+--- for `mut {T} | {T}`, or the interface for a class that lists it). A fact never carries a type its edges do not
+--- need.
 function Places.subsume(ctx: Ctx, t: Type): Type
   if not ((t.tag == "union")) then
     return t
   end
   local members = members_of(ctx.store, t)
-  -- A record or a class is below another record or class only when that is its own declaration ([`lang.relation`]).
-  -- Members that are all records and classes of declarations apart (a tagged union is one), and `nil`, are below none
-  -- of each other, and the pairs need not be asked: for a union of many members that is all the cost of a join, and a
-  -- left fold of joins asks every pair of every union it makes.
+  -- A record or class is below another only when both share a declaration ([`lang.relation`]). If all members are
+  -- `nil` or records and classes with distinct declarations (such as a tagged union), none is below another, so pair
+  -- checks are skipped. For a large union, that is all the cost of a join: a left fold of joins otherwise checks
+  -- every pair in every union it builds.
   local declared: mut {Decl: boolean} = {}
   local apart = true
   for _, m in ipairs(members) do
@@ -77,7 +78,7 @@ function Places.subsume(ctx: Ctx, t: Type): Type
   return t
 end
 
---- The states `a` and `b` meet in.
+--- The state where `a` and `b` meet.
 function Places.merge(ctx: Ctx, a: Flow.State, b: Flow.State): Flow.State
   return Flow.join(a, b, ctx.unite, ctx.covers)
 end
@@ -108,11 +109,12 @@ local PLACE_KINDS <const>: {Scopes.Kind: boolean} = {
 }
 Places.PLACE_KINDS = PLACE_KINDS
 
---- The place the expression `e` names in the state `f`, or nil: a local, or `a.b.c` from one with each field fixed
---- (not declared `mut`) of a record, class or interface, read through the type the facts hold of what is before it.
---- A global, a `mut` field, an index and a field of anything else are not places: code that runs between a test and a
---- use can change them. Nor is a local that any function assigns ([`Scopes.Var.closure_assigned`], known for the whole
---- scope before the first test, wherever the function is made): a call between a test and a use may run the assignment.
+--- Returns the place that `e` names in state `f`, or nil. A place is a local, or a path `a.b.c` of fixed (non-`mut`)
+--- fields of a record, class, or interface from a local. Each field is looked up through the flow type of what
+--- precedes it. Globals, `mut` fields, indexes, and fields of other types are not places, because code between a test
+--- and a use can change them. A local assigned by any function ([`Scopes.Var.closure_assigned`]) is also not a place,
+--- because a call between a test and a use may run the assignment. That flag is known for the whole scope before the
+--- first test, wherever the function is made.
 function Places.place_of(ctx: Ctx, f: Flow.State, e: Ast.Node): Place?
   local at = peel(e)
   if (at.kind == "Name") then

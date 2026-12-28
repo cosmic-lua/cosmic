@@ -63,9 +63,10 @@ function MeasureTables.under(ms: number): number
 end
 
 --- The database at `path`, made where there is none. One that holds something else is refused, or, where `anew`, removed.
-function MeasureTables.open(path: string, anew: boolean): (Sqlite.Handle) | (nil, Failure)
+--- It waits for another process that writes for `waits` ns at most.
+function MeasureTables.open(path: string, anew: boolean, waits: integer): (Sqlite.Handle) | (nil, Failure)
   -- What was measured last may be lost with the machine's power.
-  local options: Sqlite.OpenOptions = { writable = true, synchronous = "off", busy_timeout_ns = Clock.seconds(2) }
+  local options: Sqlite.OpenOptions = { writable = true, synchronous = "off", busy_timeout_ns = waits }
   local db, why = Sqlite.open(path, options)
   local held = if db ~= nil then db:one("SELECT (SELECT user_version FROM pragma_user_version), (SELECT count(*) FROM sqlite_schema), (SELECT application_id FROM pragma_application_id)") else nil end
   if db ~= nil and held ~= nil and held:integer(1) == VERSION and held:integer(3) == MARK then

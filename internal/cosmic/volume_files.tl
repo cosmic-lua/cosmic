@@ -116,6 +116,13 @@ local PIECE_BITS <const> = 24
 --- How long a file with no name is kept for other programs that may read it still, in nanoseconds.
 local UNNAMED_FOR <const> = 10000000000
 
+--- How many pieces of files with no name one transaction deletes at first, and in each try after it where the disk is too full for
+--- its journal: a page's disk has room for a short one (`ROOM` in core/wasm/host.mjs).
+local SWEPT_AT_ONCE <const>: {integer} = { 256, 16, 1 }
+
+--- The `changed` of a file of which some pieces are deleted already: nobody can read it any more. Statements below have it as it is.
+local GOING <const> = -1
+
 --- Errnos that Linux, macOS and WASI's libc agree on, or that [`cosmic.sys`] does not name.
 local EIO <const> = 5
 local EBUSY <const> = 16
@@ -215,6 +222,8 @@ local class VolumeFiles is MountedFiles.Files
   held_locks: mut {integer: mut {Holder: boolean}}
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
+  --- Whether the change that is made found files with no name for [`sweep`].
+  mut unswept: boolean
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
   --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
@@ -224,6 +233,7 @@ local class VolumeFiles is MountedFiles.Files
   function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
     if self.snapshot ~= nil then return false, refused(EROFS) end
     local refusal: Refusal = { why = "", errno = 0 }
+    self.unswept = false
     local done, why = self.db:transact(function(): (true) | (nil, Failure)
       local said, errno = work(self.db)
       if said == nil then return true end
@@ -233,6 +243,7 @@ local class VolumeFiles is MountedFiles.Files
     if done then
       local told = self.told
       if told ~= nil then told() end
+      if self.unswept then self:sweep() end
       return true
     end
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
@@ -274,7 +285,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- The file `id`, which may have lost its name; ENOENT where it is gone for good.
   function held(self, id: integer): (Node) | (nil, string, integer)
-    local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE id = ?1", { id })
+    local row, why = self.db:one("SELECT id, path, kind, mode, size, modified, changed, target FROM file WHERE id = ?1 AND changed <> ?2", { id, GOING })
     if row ~= nil then return node_of(row) end
     if why ~= nil then return nil, broken(why) end
     return nil, refused(sys.ENOENT)
@@ -376,7 +387,7 @@ local class VolumeFiles is MountedFiles.Files
     return made!
   end
 
-  --- Takes the name off every file that `where` names, for `path` and `past`, and deletes those that nobody can have open.
+  --- Takes the name off what is at `path`, and with `tree` off all under it. [`change`] then deletes what nobody can have open.
   function unname(self, path: string, tree: boolean, at: integer): (string, integer) | (nil)
     local db = self.db
     local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = max(?2, changed + 1) WHERE path = ?1", { path, at })
@@ -388,7 +399,10 @@ local class VolumeFiles is MountedFiles.Files
     end
     local lost, errno = self:claim_all()
     if lost ~= nil then return lost, errno end
-    return self:sweep(at)
+    local due, due_why = db:one("SELECT 1 FROM file WHERE path IS NULL AND changed < ?1 LIMIT 1", { self:unnamed_before(at) })
+    if due == nil and due_why ~= nil then return broken(due_why) end
+    self.unswept = due ~= nil
+    return nil
   end
 
   --- Claims each file that is open here and has no name.
@@ -429,25 +443,86 @@ local class VolumeFiles is MountedFiles.Files
     return not alone
   end
 
-  --- Deletes the files that lost their name long enough ago, but for those that a program has open.
-  function sweep(self, at: integer): (string, integer) | (nil)
+  --- Up to when a file must have lost its name, for it to go at the time `at`.
+  function unnamed_before(self, at: integer): integer
+    return if self.locks == nil then math.maxinteger else at - UNNAMED_FOR end
+  end
+
+  --- Deletes `most` pieces at most of the files `ids` from the one at `first` on, in one transaction, and each file that has none
+  --- left. Returns the place of the next to go on with. A file that did not lose its name before `before` is left alone, and so is
+  --- one that a program has told that it has open, but for one that is half gone.
+  function delete_some(self, ids: {integer}, before: integer, first: integer, most: integer): (integer) | (nil, Failure)
     local db = self.db
-    local before = if self.locks == nil then math.maxinteger else at - UNNAMED_FOR end
-    local rows, why = db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
-    if rows == nil then return broken(why) end
-    for _, row in ipairs(rows) do
-      local id = row:integer(1)
-      if self.opens[id] == nil and not self:claimed(id) then
-        local done, delete_why = db:run("DELETE FROM file WHERE id = ?1", { id })
-        if not done then return broken(delete_why) end
-        if self.locks ~= nil then
-          for _, suffix in ipairs({ "", "-open", "-db", "-db-shm" }) do
-            local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
+    local deleted: mut {integer} = {}
+    local at = first
+    local done, why = db:transact(function(): (true) | (nil, Failure)
+      local left = most
+      while left > 0 and at <= #ids do
+        local id = ids[at]!
+        if self:claimed(id) then
+          local whole, _, _ = self:held(id)
+          if whole ~= nil then
+            at = at + 1
+            continue
           end
+        end
+        -- Before its pieces go, so that the newest snapshot keeps the file, and not pieces, where it had no name there either.
+        local marked, mark_why = db:run("UPDATE file SET changed = ?2 WHERE id = ?1 AND path IS NULL AND changed < ?3", { id, GOING, before })
+        if not marked then return nil, mark_why end
+        if db:changes() == 0 then
+          at = at + 1
+          continue
+        end
+        local base = id << PIECE_BITS
+        local cut, cut_why = db:run("DELETE FROM piece WHERE id IN (SELECT id FROM piece WHERE id >= ?1 AND id < ?2 ORDER BY id LIMIT ?3)",
+          { base, base + (1 << PIECE_BITS), left })
+        if not cut then return nil, cut_why end
+        local pieces = db:changes()
+        -- There may be more.
+        if pieces >= left then return true end
+        local gone, gone_why = db:run("DELETE FROM file WHERE id = ?1", { id })
+        if not gone then return nil, gone_why end
+        deleted[#deleted + 1] = id
+        left = left - math.max(pieces, 1)
+        at = at + 1
+      end
+      return true
+    end)
+    if not done then return nil, why end
+    if self.locks ~= nil then
+      for _, id in ipairs(deleted) do
+        for _, suffix in ipairs({ "", "-open", "-db", "-db-shm" }) do
+          local _, _ = sys.unlink(self.locks .. tostring(id) .. suffix)
         end
       end
     end
-    return nil
+    return at
+  end
+
+  --- Deletes the files that lost their name long enough ago, but for those that a program has open. It takes a few pieces in each
+  --- transaction, so that a full disk has room for the journal of one. What it cannot delete now goes with a later change.
+  function sweep(self)
+    local before = self:unnamed_before(now())
+    local rows, _ = self.db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
+    local ids: mut {integer} = {}
+    for _, row in ipairs(rows or {}) do
+      local id = row:integer(1)
+      if self.opens[id] == nil then ids[#ids + 1] = id end
+    end
+    local first, try = 1, 1
+    while first <= #ids do
+      -- A volume in memory has no journal on a disk.
+      local most = if self.locks == nil then math.maxinteger else SWEPT_AT_ONCE[try] end
+      if most == nil then return end
+      local next_one, why = self:delete_some(ids, before, first, most)
+      if next_one ~= nil then
+        first = next_one
+      elseif why.code == SQLITE_FULL then
+        try = try + 1
+      else
+        return
+      end
+    end
   end
 
   --- Removes the file or the link at `path`.
@@ -553,7 +628,7 @@ local class VolumeFiles is MountedFiles.Files
     return self:change(function(db: Files): (string, integer) | (nil)
       local values: {Sqlite.Param} = { id, mode or Sqlite.NULL, modified or Sqlite.NULL, now() }
       local done, why = db:run(
-        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = max(?4, changed + 1) WHERE id = ?1", values)
+        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = max(?4, changed + 1) WHERE id = ?1 AND changed <> -1", values)
       if not done then return broken(why) end
       if db:changes() == 0 then return refused(sys.ENOENT) end
       return nil
@@ -567,7 +642,7 @@ local class VolumeFiles is MountedFiles.Files
     local base = id << PIECE_BITS
     local final = math.min(first + (at % PIECE + count - 1) // PIECE, (1 << PIECE_BITS) - 1)
     local rows, why = self.db:rows(
-      "SELECT size, piece.id, bytes FROM file LEFT JOIN piece ON piece.id BETWEEN ?2 AND ?3 WHERE file.id = ?1 ORDER BY piece.id",
+      "SELECT size, piece.id, bytes FROM file LEFT JOIN piece ON piece.id BETWEEN ?2 AND ?3 WHERE file.id = ?1 AND changed <> -1 ORDER BY piece.id",
       { id, base + first, base + final })
     if rows == nil then return nil, broken(why) end
     local head = rows[1]
@@ -606,7 +681,7 @@ local class VolumeFiles is MountedFiles.Files
     -- One statement, so what it reads is of one moment. A zero as the last byte comes first, as SQLite runs the parts of a
     -- UNION ALL in order, and gives the file its size: the pieces go over it, and one that is missing is a hole.
     local put, why = self.db:write_rows(fd,
-      "SELECT size - 1, x'00' FROM file WHERE id = ?1 AND size > 0 UNION ALL SELECT (id - ?2) * ?4, bytes FROM piece WHERE id BETWEEN ?2 AND ?3",
+      "SELECT size - 1, x'00' FROM file WHERE id = ?1 AND size > 0 AND changed <> -1 UNION ALL SELECT (id - ?2) * ?4, bytes FROM piece WHERE id BETWEEN ?2 AND ?3 AND EXISTS (SELECT 1 FROM file WHERE id = ?1 AND changed <> -1)",
       { id, base, base + (1 << PIECE_BITS) - 1, PIECE })
     if put then return true end
     if why.kind == "system" then return nil, refused(why.errno) end
@@ -733,9 +808,8 @@ local class VolumeFiles is MountedFiles.Files
     if claim ~= nil then local _, _ = sys.close(claim) end
     local node, _, _ = self:held(id)
     if node == nil or node.path ~= nil then return true end
-    return self:change(function(_: Files): (string, integer) | (nil)
-      return self:sweep(now())
-    end)
+    self:sweep()
+    return true
   end
 end
 
@@ -753,7 +827,7 @@ Module.EIO = EIO
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.
@@ -771,8 +845,12 @@ function Module.placeholder(db: Files, device: integer): VolumeFiles
   return files
 end
 
---- Makes the root of a new volume.
+--- Makes the root of a new volume. One that has its root is only read: a program opens its volumes as it starts, and a
+--- write would wait for every other one.
 function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
+  local there, why = files.db:one("SELECT 1 FROM file WHERE path = '/'")
+  if there ~= nil then return true end
+  if why ~= nil then return nil, why end
   local at = now()
   return files.db:run("INSERT INTO file (path, kind, mode, modified, changed) SELECT '/', 'dir', 493, ?1, ?1 " ..
       "WHERE NOT EXISTS (SELECT 1 FROM file WHERE path = '/')", { at })

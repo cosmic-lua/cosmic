@@ -41,9 +41,9 @@ end
 --- How many members a `field_unknown` fix lists when no name is near the one written.
 local FIELDS_SHOWN <const> = 8
 
---- The integer enum declared as `name` inside `decl`, a record or class with no type parameters, whose table holds the
---- enum's table under that name ([`lang.codegen`]'s `record_table`); nil where it declares none. A declaration of
---- another module is asked of the store's loader.
+--- Returns the integer enum declared as `name` inside `decl`, or nil if none is declared. `decl` must be a record or
+--- class with no type parameters, whose table holds the enum's table under `name` ([`lang.codegen`]'s
+--- `record_table`). Declarations from other modules are requested from the store's loader.
 local function nested_integer_enum(ctx: Ctx, decl: Decl, name: string): Decl?
   -- TODO: read an integer enum nested in a nested record (`M.Inner.E`), once a nested record is a value: the code
   -- generator writes its table, and no read reaches it today.
@@ -60,7 +60,7 @@ local function nested_integer_enum(ctx: Ctx, decl: Decl, name: string): Decl?
   if found == nil and loader ~= nil then
     local text = loader(decl.module, path)
     if text ~= nil then
-      -- A text the store refuses declares nothing it can read, as a missing one does.
+      -- A declaration text that the store refuses is treated like a missing one.
       local made, _refused = store:decode_declaration(text)
       found = made
     end
@@ -100,8 +100,8 @@ function Fields.declared(decl: Decl, name: string): Types.Field?
   return nil
 end
 
---- Reports a read of the field `name` of `t` where that is a declaration used as a value, to which no statement of its
---- module gives the field: it may be nil. Returns whether it is one.
+--- Reports a read of field `name` on `t` when `t` is a declaration used as a value and no statement in its module
+--- assigns that field, so it may be nil. Returns whether it reported an error.
 function Fields.never_given(ctx: Ctx, node: Ast.Node, t: Named, name: string): boolean
   local decl: Decl = t.decl
   local absent = (ctx.program.absent[decl] or {})[name]
@@ -213,8 +213,8 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
     declare = "add the member `" .. name .. " = n` to " .. owner
   end
   if (t.tag == "named") and Naming.fixed(ctx, t.decl.module) then
-    -- A record of the language or of cosmic's own modules is the binary's to a program, which cannot declare a field in
-    -- it: what it has is told here, so the next try needs no lookup.
+    -- A record from the language or cosmic's own modules belongs to the binary, so a program cannot declare a field
+    -- in it. Its members are shown here so the next try needs no lookup.
     told = Naming.members_told(ctx, t, name, close)
     declare = told or ("`cosmic docs " .. (if Naming.language(t.decl.module) then Naming.owner(t.decl) else t.decl.module end) ..
       "` lists what " .. owner .. " has")
@@ -241,8 +241,8 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
 end
 local field_unknown = Fields.field_unknown
 
---- How a message names the static `name` of `decl` that a statement of the module has yet to give, and that statement:
---- a `function R.m(...)`, or an `R.f = v`.
+--- Returns how a message names the static `name` of `decl` before its defining statement runs, and the form of that
+--- statement (`function R.m(...)` or `R.f = v`).
 function Fields.static_words(ctx: Ctx, decl: Decl, name: string): string, string
   local owner = decl.name .. "." .. name
   if (ctx.given[decl] or {})[name] == true then
@@ -252,14 +252,15 @@ function Fields.static_words(ctx: Ctx, decl: Decl, name: string): string, string
 end
 local static_words = Fields.static_words
 
---- Notes that `node` reads the field `name` of the table of `t`'s declaration: a read that runs as the module loads, before
---- the statement that gives the field, is reported, and one in a function is kept for the calls that reach it.
+--- Records that `node` reads the field `name` of `t`'s declaration table. A read that runs as the module loads,
+--- before the statement that defines the field, is reported. A read in a function is kept for the calls that reach
+--- it.
 function Fields.read_of_table(ctx: Ctx, node: Ast.Node, t: Named, name: string)
   local decl = t.decl
   local waiting = ctx.pending[decl]
   if waiting ~= nil and waiting[name] == true then
     if ctx.within == 0 then
-      -- The module's own code that runs as it loads reads the static before the statement that defines it has run.
+      -- Module code running as the module loads reads the static before its defining statement runs.
       local what, statement = static_words(ctx, decl, name)
       report(ctx, "static_before_definition", node, subject(ctx, node) .. " reads " .. what ..
           " before the statement that defines it has run",
@@ -274,19 +275,22 @@ function Fields.read_of_table(ctx: Ctx, node: Ast.Node, t: Named, name: string)
   end
 end
 
---- The type of the field or method `name` of the value of type `t`, reported where it has none. `node` is the
---- expression that reads it; it holds the overloads of the field in `ctx.cands` when it has several.
+--- Returns the type of the field or method `name` on a value of type `t`, and reports an error if `t` has none.
+--- `node` is the expression that reads the member. When the member has several overloads, this function stores them
+--- in `ctx.cands`.
 function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Type
   local store = ctx.store
   ctx.member_module, ctx.member_node = "", node
-  -- A method call on an enum value is a call in `string`, which each enum is below; the read of a member as a value is not.
+  -- A method call on an enum value resolves in `string`, which each enum is below. Reading a member as a value does
+  -- not.
   local called = (node.kind == "MethodCall")
   if (t.tag == "named") and not (is_enum(t) and called) then
     local decl = t.decl
     ctx.member_module = decl.module
     if Naming.fixed(ctx, decl.module) then ctx.given_by[Context.base_of(node).id] = decl.module end
-    -- A function of the record that takes its value first, which a method call on a value calls on the declaration's
-    -- table ([`Check.Checked`]'s `receivers`): read before the statement that defines it has run, as a static is.
+    -- A record function that takes a record value first can be called as a method on that value through the
+    -- declaration's table ([`Check.Checked`]'s `receivers`). Like a read of a static, a read of it before
+    -- its defining statement has run is reported.
     local receiving: Member? = nil
     if called and not t.value and member_types(ctx, t, name) == nil and Declarations.reaches_table(ctx.program, ctx.input.module, decl) then
       local index = members_index(ctx, decl, false)
@@ -310,8 +314,8 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     local first = assert(list[1])
     if t.decl.kind == "interface" and not called and not first.method and ctx.probes[node.id] ~= true and
         takes_receiver(ctx, t.decl, first.type) then
-      -- The implementation depends on the receiver, which agreement fixes to the implementing type: read as a value, it
-      -- would be called with another implementer.
+      -- The implementation depends on the receiver, which agreement fixes to the implementing type. If read as a
+      -- value, the method could be called with another implementer.
       local receiver = if node.kind == "Field" then text_of(ctx, node.object) else "v" end
       local fix = "call it as `" .. receiver .. ":" .. name .. "(...)`"
       if nilable(first.type) then
@@ -334,7 +338,8 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     end
     return put_in(ctx, t, list[1]!.type)
   elseif (t.tag == "union") then
-    -- Read as a value, the member is the union of their types; a call is typed by `union_method` in [`lang.check.generic_calls`] and not by this.
+    -- When read as a value, the member is the union of their types. A call is typed by `union_method` in
+    -- [`lang.check.generic_calls`] instead.
     local key = tostring(t.id) .. "." .. name
     local held = ctx.union_fields[key]
     if held ~= nil then
@@ -414,8 +419,8 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
   return ctx.invalid
 end
 
---- Checks that `key`, of type `kt`, may index a collection keyed by `want`: an `integer` where that is wanted, never
---- a `number`.
+--- Checks that `key`, of type `kt`, can index a collection keyed by `want`. Rejects `number` when `want` is
+--- `integer`.
 function Fields.key_ok(ctx: Ctx, key_node: Ast.Node, kt: Type, want: Type, of: string): boolean
   if want.tag == "any" or below(ctx, kt, want) then
     -- A read of `{any: any}` by any key is sound: what the table does not hold reads as nil.
@@ -430,7 +435,7 @@ function Fields.key_ok(ctx: Ctx, key_node: Ast.Node, kt: Type, want: Type, of: s
   return expect(ctx, key_node, kt, want, " as the key of " .. of)
 end
 
---- The field names a key of type `kt` stands for when it is a string literal or an enum, or nil.
+--- Returns the field names that `key` (of type `kt`) stands for when `key` is a string literal or an enum, or nil.
 function Fields.key_names(key: Ast.Exp, kt: Type): {string}?
   local literal = peel(key)
   if (literal.kind == "String") then

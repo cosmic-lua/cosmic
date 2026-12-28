@@ -8,7 +8,7 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 
 local record Programs
-  --- What lowering one source gave, with the errors of the parser and the scope builder that came first.
+  --- The result of lowering a source, including any errors from the parser and scope builder.
   record Result
     lowered: Declarations.Lowered
     parse_errors: {Parser.Error}
@@ -23,7 +23,7 @@ local record Programs
   --- Declares `source` as the module `module` of `program` without lowering it.
   declare: function(program: Declarations.Program, module: string, source: string, dialect?: Ast.Dialect)
 
-  --- The codes of the errors of `lowered`, space separated, in order.
+  --- Returns the error codes of `lowered` in order, separated by spaces.
   codes: function(lowered: Declarations.Lowered): string
 
   --- The sources of the declarations of [`lang.types_programs`]'s fixture: the module "cosmic.stream" and

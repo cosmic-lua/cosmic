@@ -248,7 +248,21 @@ local function held(launch: Shells.Launch): Shells.Launch
   for i, one in ipairs(launch.argv) do
     argv[#argv + 1] = if i == 1 then found(one, launch) or one else one end
   end
-  return { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {} }
+  return { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {}, last = false }
+end
+
+--- Has the program take the place of this process, the shell, which has nothing to do after it: in WebAssembly the shell
+--- would hold its memory for as long as the program runs. `standard` has the descriptors for its input, output and errors,
+--- which must be the shell's own. Returns where it cannot, and the shell then starts the program and waits for it. The page
+--- refuses too: a program that it runs itself, and while a signal waits for the shell.
+local function become(words: {string}, env: {string: string}, cwd: string, standard: {integer: integer})
+  for fd = 0, 2 do
+    if standard[fd] ~= fd then return end
+  end
+  local there, _, _ = sys.chdir(cwd)
+  if there then
+    local _ = Proc.exec(words, { env = env })
+  end
 end
 
 local function start(asked: Shells.Launch): integer?
@@ -300,6 +314,9 @@ local function start(asked: Shells.Launch): integer?
     if at == nil then continue end
     if fd <= 2 then standard[fd] = at elseif fds[fd] == nil then fds[fd] = at end
   end
+  if launch.last and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
+    become(words, env or launch.env, launch.cwd, standard)
+  end
   local child, why = Child.start(words, {
     env = env or launch.env, cwd = launch.cwd, fds = fds, timeout_ns = Child.FOREVER, process_group = launch.beside,
     stdin = if standard[0] ~= nil then standard[0] else "null" end, stdout = if standard[1] ~= nil then standard[1] else "null" end,
@@ -327,14 +344,14 @@ function Programs.launch(launch: Shells.Launch): integer?
   local asked = launch
   if in_page and (name == "vi" or name == "vim" or name == "nano") then
     -- A page has no terminal to draw on; it edits a file in a window.
-    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits }
+    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
   end
   if STANDS_IN[name] == true and on_path(name, launch.env["PATH"] or "", launch.cwd) == nil then
     local argv: mut {string} = { "cosmic" }
     for _, word in ipairs(launch.argv) do
       argv[#argv + 1] = word
     end
-    asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits }
+    asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
   end
   return start(asked)
 end

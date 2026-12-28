@@ -390,8 +390,8 @@ end
 
 --- [`listens`] under the profile `text_of` makes for a free loopback port. Each
 --- child has a port of its own: where the child that listens is the first to
---- close a connection, macOS refuses its port to the next listener ("Address in
---- use") until TIME_WAIT ends (core/socket.h).
+--- close a connection, the connection holds the port until TIME_WAIT ends, and a
+--- profile may refuse what taking it again needs (`taken_again`, core/socket.c).
 local function listens_on_its_own_port(program: string, text_of: function(port: integer): string): string
   local probe = assert(listener("127.0.0.1", 0))
   local port = port_of(probe.address)

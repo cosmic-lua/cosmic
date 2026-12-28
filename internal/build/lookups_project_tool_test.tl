@@ -251,7 +251,9 @@ local function test_a_call_through_a_class_value_is_a_use_of_the_method_it_calls
   for use in looked_up(root, tmp, { "uses", "add" }):gmatch("[^\n]+\n") do
     if use:sub(1, 7) == "cosmic/" or use:sub(1, 16) == "internal/cosmic/" then
       assert(use:match(": cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil or
-          use:match(": internal%.cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil, use)
+          use:match(": internal%.cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil or
+          -- a link in a doc comment
+          use:match(": link cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil, use)
     else
       of_the_project[#of_the_project + 1] = use
     end

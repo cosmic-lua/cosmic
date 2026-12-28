@@ -35,10 +35,7 @@ local function listener_at(path: string?): Net.Address
 end
 
 --- Whether the listener that was at `address` is closed: its socket file is
---- gone, or a connection to its port is refused. The port is not listened at
---- again to tell: macOS keeps a port held while connections the server had
---- are in TIME_WAIT, which the core's listeners, without SO_REUSEADDR there
---- (core/socket.c), do not step over. A listener still open takes the probe
+--- gone, or a connection to its port is refused. A listener still open takes the probe
 --- connection, which is closed at once.
 local function released(address: Net.Address): boolean
   if address.kind == "unix" then return not assert(Fs.status(assert(address.path))).exists end

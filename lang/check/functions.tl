@@ -24,7 +24,7 @@ local unknown_lists = Names.unknown_lists
 local record Functions
 end
 
---- The return alternatives a written return list stands for, from the types the lowering gave its items.
+--- Returns the return alternatives for `rets`, using the lowered types of its items.
 function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   local alts: mut {Alt} = {}
   for l, list in ipairs(rets.lists) do
@@ -50,7 +50,7 @@ function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
 end
 local alts_of_rets = Functions.alts_of_rets
 
---- The one function type of `expected`, or nil: the type itself, or the function of an optional.
+--- Returns the function type of `expected` (directly or unwrapped from an optional), or nil.
 local function expected_function(ctx: Ctx, expected: Type?): Fn?
   if expected == nil then
     return nil
@@ -62,9 +62,9 @@ local function expected_function(ctx: Ctx, expected: Type?): Fn?
   return nil
 end
 
---- The type of the function written as `fn`. Its parameters are typed by its annotations, and by `expected` where a
---- literal leaves one out; a return list it leaves out is the one `expected` has. A parameter with neither is
---- `invalid` and reported.
+--- Returns the type of `fn`. Parameters take their types from annotations, or from `expected` when a function literal
+--- omits an annotation. If `fn` omits its return list, it uses the return list from `expected`. A parameter with
+--- neither annotation nor expected type is `invalid` and reported.
 function Functions.function_type(ctx: Ctx, fn: Ast.Fn, expected: Type?, name: string): Type
   local ex = expected_function(ctx, expected)
   local lowered = ctx.lowered.types[fn.id]
@@ -122,9 +122,9 @@ local function may_end(alts: {Alt}): boolean
   return false
 end
 
---- A value that the first condition of `at` reads, and the members of it that reach the end of the function, whose last
---- statement `at` is: `v` and `C`, where the branches for `A` and `B` return. Nil where `at` is no `if`, has an `else`, or every
---- member may reach the end.
+--- Returns a value read by the first condition of `at` (the function's last statement) and the members of it that
+--- reach the function's end. For example, it returns `v` and `C` when the branches for `A` and `B` return. Returns
+--- nil if `at` is not an `if`, has an `else`, or every member may reach the end.
 local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
   if at.kind ~= "If" or at.else_body ~= nil then return nil, nil end
   local place, left: string?, Type? = nil, nil
@@ -145,9 +145,9 @@ local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
   return place, left
 end
 
---- The fix for the local `name` of type `t` that is read before it is assigned. A function declared ahead for a
---- function that calls it before it is defined is the functions of a record, which one body may call before another is
---- defined.
+--- Returns the fix message for reading the local `name` (of type `t`) before it is assigned. When a function is
+--- declared ahead for another function that calls it before its definition, the fix suggests putting the functions on
+--- a record, where one body may call another before it is defined.
 function Functions.assign_fix(ctx: Ctx, name: string, t: Type, own: boolean): string
   if (t.tag == "fn") and own then
     return "declare " .. quoted(name) .. " where it is defined, `local function " .. name .. "(...)`, which a function " ..
@@ -162,8 +162,8 @@ function Functions.assign_fix(ctx: Ctx, name: string, t: Type, own: boolean): st
 end
 local assign_fix = Functions.assign_fix
 
---- Notes that making the function `fn_id` reads each local of the code around it that it names, and reports one that no
---- path has assigned yet, unless no path makes the function.
+--- Records that creating the function `fn_id` reads each outer local it names. Reports any such local that no path
+--- has assigned yet, unless no path creates the function.
 local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
   local list = ctx.reads[fn_id]
   if list == nil or ctx.flow.unsets == 0 then
@@ -208,8 +208,8 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
         if f ~= nil then
           given = f.params[j]
         end
-        -- A function literal's parameter that takes its type from the context (`table.sort(t, function(a, b) ... end)`)
-        -- is held to it as one the program writes: whoever calls the function was promised that type. One named `_` is
+        -- A function literal parameter that takes its type from context (`table.sort(t, function(a, b) ... end)`) is
+        -- held to that type like an annotated parameter: the caller was promised that type. A parameter named `_` is
         -- never read, so there is nothing to hold.
         if given ~= nil and given.type.tag ~= "any" and binding.name ~= "self" and
             (p.type ~= nil or binding.name ~= "_") then
@@ -287,11 +287,11 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   end
 end
 
---- Checks a function body: its parameters are the variables of the types in `ft`, its `return`s are checked against
---- `ft`'s return list. `names` are the type parameters of a generic function, for display. The body starts from the
---- facts of the code around it that hold inside it ([`Flow.State`]'s `enter`), and a function that returns values
---- reaches its end only where the flow does not. A quiet walk reports nothing, so it asks a body only for the types it
---- gives the tables around it that have none yet ([`Unfilled.asked_of_body`]).
+--- Checks a function body. Its parameters take their types from `ft`, and its `return`s are checked against `ft`'s
+--- return list. `names` holds the type parameter names of a generic function for display. The body starts from the
+--- outer flow facts that hold inside it ([`Flow.State`]'s `enter`). For a function that must return values, or
+--- is declared `never`, an end that control can reach is reported (`missing_return`). A quiet walk reports nothing, so it asks the body only for
+--- the types it gives outer tables that have none yet ([`Unfilled.asked_of_body`]).
 function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
                                  declared: boolean, fn_id: integer, owner: string)
   read_at_creation(ctx, fn_id, whole)

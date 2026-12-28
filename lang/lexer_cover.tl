@@ -1,35 +1,29 @@
---- Whether the tokens of a lexing tile their source: the check that a file
---- is written back from its tokens and comments to the same bytes. It holds
---- for any source, whatever errors the lexing found.
+--- Checks whether the tokens of a lexing tile their source, so that writing the file back from its tokens and
+--- comments produces the same bytes. This holds for any source, whatever errors the lexing found.
 ---
---- The tokens and the comments before them, in order, hold each byte of the
---- source at the `offset` and `length` they give, with `text` equal to
---- those bytes and `y`, `x`, `yend` and `xend` naming the places of the
---- first and last byte, each a place on a line that exists and within it
---- (the last byte of a token may be one of a line break). The line table
---- holds the offset of each line of the source.
---- Between two of them lies whitespace and nothing else; before the first lies
---- whitespace, or a `#!` first line, which is no token and no comment; so too is a `#!` line right after a byte order
---- mark that is the first token. The `$EOF$` token
---- is empty and at the end. An error lies within the source and carries its
---- code, its message and its fix.
+--- In order, the tokens and the comments before them hold their bytes of the source at the `offset` and `length` they
+--- give. Each has `text` equal to those bytes. Their `y`, `x`, `yend` and `xend` give the places of the first and
+--- last byte, each on an existing line and within it. The last byte of a token may be part of a line break. The line
+--- table holds the offset of each line of the source.
+---
+--- Between any two tokens or comments lies only whitespace. Before the first lies only whitespace, or a `#!` first
+--- line, which is neither a token nor a comment. The same holds for a `#!` line right after a byte order mark that is
+--- the first token. The `$EOF$` token is empty and at the end. Every error lies within the source and carries its
+--- code, message and fix.
 local Lexer = require("lang.lexer")
 
 local find = string.find
 local byte: function(string, integer): integer? = string.byte
 
 local record Cover
-  --- Whether `lexed` tiles `source`, or `false` and the first place it does
-  --- not.
+  --- Returns whether `lexed` tiles `source`, or `false` and the first place it does not.
   check: function(source: string, lexed: Lexer.Lexed): boolean, string
 end
 
---- Where the lines of `source` are: the 1-based offset of the first byte of
---- each, and how many columns a place on each may have. A line break is
---- `\n`, `\r`, `\r\n` or `\n\r`, each one, as in Lua. A place may be one past
---- the line's last byte, its break not counted; the last byte of a token
---- may be a byte of the break, which an unterminated long string or comment
---- can end in, so `wide` counts those too.
+--- Where the lines of `source` are: the 1-based offset of each line's first byte, and how many columns a place on
+--- each line may have. A line break is `\n`, `\r`, `\r\n` or `\n\r`, as in Lua. A place may be one past the line's
+--- last byte, not counting the break. The last byte of a token may be a byte of the break, as in an unterminated long
+--- string or comment, so `wide` counts those too.
 local record Lines
   starts: {integer}
   columns: {integer}
@@ -59,7 +53,7 @@ end
 
 local BLANK <const>: {integer: boolean} = { [32] = true, [9] = true, [10] = true, [13] = true, [11] = true, [12] = true }
 
---- Whether only whitespace lies in `source` from `from` to `to`.
+--- Returns whether only whitespace lies in `source` from `from` to `to`.
 local function blank(source: string, from: integer, to: integer): boolean
   local gap = to - from + 1
   if gap <= 0 then
@@ -72,8 +66,8 @@ local function blank(source: string, from: integer, to: integer): boolean
   return e ~= nil and e >= to
 end
 
---- Whether `y`:`x` is a place of `lines` and where in the source it is, or
---- -1. `ending` allows the break bytes.
+--- Returns the source offset of `y`:`x` in `lines`, or -1 if it is not a valid place in `lines`. When `ending` is
+--- true, break bytes are allowed.
 local function placed(lines: Lines, y: integer, x: integer, ending: boolean): integer
   local start = lines.starts[y]
   local last = (if ending then lines.wide[y] else nil end) or lines.columns[y]

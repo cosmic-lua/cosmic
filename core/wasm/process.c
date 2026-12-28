@@ -25,6 +25,7 @@
 #include "coverage.h"
 #include "fail.h"
 #include "lauxlib.h"
+#include "leases.h"
 #include "portable.h"
 #include "process.h"
 #include "sqlite.h"
@@ -451,7 +452,10 @@ int cosmic_sys_dup2 (lua_State *L) {
   cosmic_files_shared();
   if (fd == to) return fstat(fd, &st) == 0 ? cosmic_ok(L) : cosmic_fail_effect(L, errno);
   /* A copy put on `to` closes it, which would end its lock at once. */
-  if (fstat(to, &st) == 0 && cosmic_unix_holds(&st)) return cosmic_fail_effect(L, EBUSY);
+  if (fstat(to, &st) == 0 && cosmic_unix_holds(&st)) {
+    cosmic_wasm_end_lease(to);
+    if (cosmic_unix_holds(&st)) return cosmic_fail_effect(L, EBUSY);
+  }
   char what[32];
   snprintf(what, sizeof what, "dup:%d", fd);
   int copy = ask(what, O_RDWR);

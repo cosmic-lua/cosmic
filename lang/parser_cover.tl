@@ -1,29 +1,27 @@
---- Whether a parse is well formed, whatever the source and the errors found
---- in it: the check that the syntax tree is a tree over the tokens, as
---- [`lang.lexer_cover`] checks the tokens tile the source.
+--- Checks that a parse is well formed, regardless of the source or the errors found in it. Just as
+--- [`lang.lexer_cover`] checks that the tokens tile the source, this module checks that the syntax tree is a tree
+--- over those tokens.
 ---
---- Each node names tokens that exist: `first` to `last`, or an empty range
---- (`first` one past `last`) where a failed production skipped nothing. A
---- child lies within its parent and the children of one node come in source
---- order, none beginning before its elder sibling ends. The statements of a
---- block tile it: the first begins where the block does, each begins at the
---- token after the one before it ends (past the `;` that ends it, which is no
---- node, as in Lua), and the last is followed by the
---- terminator that ends the block, which is the block's `last` and `close`, or
---- just after its `last` where the construct around the block did not close. The
---- chunk spans every token. Ids are 1 for the chunk and count up in a
---- pre-order walk, and every require names a node. Every error has a code, a
---- message and a fix, lies within the source and comes in source order.
+--- Each node spans existing tokens from `first` to `last`, or an empty range (`first` one past `last`) when a failed
+--- production skipped nothing. A child lies within its parent, and a node's children appear in source order, with no
+--- child beginning before the previous sibling ends.
+---
+--- The statements of a block tile the block. The first begins where the block begins. Each following statement begins
+--- at the token after the previous one ends, skipping any trailing `;` (which is not a node, as in Lua). The last
+--- statement is followed by the block's terminator, which is both `last` and `close`, or just after `last` if the
+--- construct around the block did not close.
+---
+--- The chunk spans every token. Node ids start at 1 for the chunk and count up in a pre-order walk, and every require
+--- names a node. Errors appear in source order, and each lies within the source and has a code, a message and a fix.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 
 local record Cover
-  --- Whether `parsed`, the parse of `source`, is well formed, or `false` and
-  --- the first way it is not.
+  --- Returns `true` if `parsed`, the parse of `source`, is well formed, or `false` and the first problem found.
   check: function(source: string, parsed: Parser.Parsed): boolean, string
 
-  --- The parse of `source`, of the dialect `tl` by default, which must be well formed.
+  --- Returns the parse of `source`, which must be well formed. `dialect` defaults to `tl`.
   parsed: function(source: string, dialect?: Ast.Dialect): Parser.Parsed
 end
 
@@ -38,7 +36,7 @@ end
 
 local base_of <const> = Ast.base
 
---- Records the first problem of the node `node` and of what is below it.
+--- Records the first problem found in `node` or its descendants.
 local function walk(node: Ast.Node, parent: Ast.Node, state: Walk)
   if state.problem ~= "" then
     return

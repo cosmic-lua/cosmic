@@ -1,55 +1,56 @@
---- The calls of `__fact` that check what [`lang.check`] concluded of a read at run time: the arguments a caller of
---- [`lang.codegen`] gives as its `wraps`. Each read of a place whose type a test narrowed ([`Check.Narrowed`]) is written
---- `__fact(v, taken, place, strings, classes, tag, tags, at)` (after a definition on the first line of the chunk that returns
---- `v` where no hook is defined), where
+--- Builds `__fact` calls that check [`lang.check`]'s conclusions about reads at run time, passed as `wraps` to
+--- [`lang.codegen`]. Each read of a place narrowed by a test ([`Check.Narrowed`]) is written as
+--- `__fact(v, taken, place, strings, classes, tag, tags, at)`, after a definition on the first line of the chunk that
+--- returns `v` when no hook is defined:
 ---
---- * `taken` is the kinds of value (`type`'s words) the checker took the read to have none of, joined by ",";
---- * `place` is the place as the program writes it;
---- * `strings`, `classes`, and `tag` and `tags` are what it concluded of an enum, of the classes (their tables, whose
----   metatable a value there has) and of the field and values that tell a union's members apart, each nil where it
----   concluded nothing (`tags` is the values joined by ",", a string constant a hook keeps the set of). Where no tag tells
----   the members apart but a field each alone has does, `tag` is "" and `tags` those fields: a table
----   there has one of them;
---- * `at` is `<file>:<line>:<column>` of the read, since the place cannot be found from the call: a read at a `return`
----   is a tail call, which leaves no frame to ask.
+--- * `taken` is the value kinds (`type`'s words) the checker excluded for the read, joined by ",".
+--- * `place` is the place as written in the program.
+--- * `strings`, `classes`, and `tag` and `tags` hold what the checker concluded about an enum, classes (their tables,
+---   whose metatable a value there has), and the field and values that distinguish a union's members. Each is nil if
+---   nothing was concluded (`tags` is the values joined by ",", a string constant a hook keeps the set of). If no tag
+---   distinguishes the members but each has a unique field, `tag` is "" and `tags` lists those fields; a table there
+---   has one of them.
+--- * `at` is `<file>:<line>:<column>` of the read. The location cannot be found from the call itself because a read
+---   in a `return` is a tail call, which leaves no stack frame to inspect.
 ---
---- A narrowing is checked once, not at every read ([`FactWraps.once`]): the reads of the same narrowing of the same place
---- that follow a checked one, in a region it dominates, with no call, write or loop between, carry no call of `__fact`. The
---- read of a tag (`x.kind`) is a read of a narrowed place like another, but for one in a test against a string, which takes
---- nothing of the narrowing. A read that runs a metamethod (`__index`) is not a
---- call to the walk: a second read through one that returns differently is not checked again.
+--- A narrowing is checked once, not at every read ([`FactWraps.once`]). Later reads of the same narrowing of the same
+--- place carry no `__fact` call when the checked read dominates their region and no call, write or loop comes between
+--- them. Reading a tag (`x.kind`) counts as a read of a narrowed place, except in a test against a string, which does
+--- not rely on the narrowing. A read that runs a metamethod (`__index`) does not count as a call to the walk, so a
+--- second read through one that returns a different value is not checked again.
 ---
---- The hook returns `v`, or raises where the conclusion is false of it ([`internal.build.test_worker`]'s `install_checks` defines
---- one for a checked run; [`lang.check_programs`] defines another for the tests of the checker). A chunk with wraps begins,
---- on its first line, by defining one that returns `v` where there is none ([`lang.codegen`]), so the program that runs wrapped
---- code before the worker installs the hook (the worker's own libraries) or in a process that defines none (a relay, a
---- process a test starts) gets the value all the same.
+--- The hook returns `v`, or raises when the conclusion is false for `v`. [`internal.build.test_worker`]'s
+--- `install_checks` defines a hook for a checked run, and [`lang.check_programs`] defines another for the checker's
+--- tests. On its first line, a chunk with wraps defines a fallback hook that returns `v` when none is set
+--- ([`lang.codegen`]). Wrapped code that runs before the worker installs the hook (the worker's own libraries) or in
+--- a process without one (a relay, or a process a test starts) still gets `v`.
 --
--- A wrapped read is the result of a call, so an error Lua raises at it does not name the place: `x + 1` of a wrapped `x`
--- says "attempt to perform arithmetic on a nil value" and no "(local 'x')". The hook, where there is one, raises first
--- and names the place for a value that breaks what it checks. No test of the suite reads the name in the error of another.
+-- A wrapped read is the result of a call, so a Lua error at that read does not name the place. For a wrapped `x`,
+-- `x + 1` says "attempt to perform arithmetic on a nil value" without "(local 'x')". When a hook is installed, it
+-- raises first and names the place for any value that breaks its check. No test in the suite checks for the place
+-- name in an error from any other value.
 --
--- The checks of parameters, return values and record fields are [`lang.boundary_checks`]'s.
+-- [`lang.boundary_checks`] handles checks of parameters, return values and record fields.
 local Ast = require("lang.ast")
 local Check = require("lang.check")
 local Lexer = require("lang.lexer")
 
 local record FactWraps
-  --- The arguments after the value of the call of `__fact` that wraps the read `n`, which is at `at`.
+  --- Returns the arguments after the value in the `__fact` call that wraps the read `n` at `at`.
   arguments: function(n: Check.Narrowed, at: string): string
 
-  --- The arguments of every read of `narrowed` (the reads of a module named `file`), by the id of the node of the read:
-  --- the `wraps` of [`lang.codegen`]'s `generate`.
+  --- Returns the wrap arguments for each read in `narrowed` (from the module `file`), keyed by the read node's id,
+  --- for the `wraps` argument of [`lang.codegen`]'s `generate`.
   of: function(narrowed: {Check.Narrowed}, file: string, chunk?: Ast.Chunk): {integer: string}
 
-  --- The reads of `narrowed` (the reads of the module `chunk`) that a run checks: the first read of a narrowing, where
-  --- nothing since the last read of it can have changed what it holds, in place of every read of it.
+  --- Returns the reads in `narrowed` (from `chunk`) that a run checks. Keeps only the first read of a narrowing when
+  --- nothing between reads can have changed the value it holds.
   once: function(narrowed: {Check.Narrowed}, chunk: Ast.Chunk): {Check.Narrowed}
 end
 
 local quoted = Lexer.lua_string
 
---- The Lua text of the strings of `list`, as a table.
+--- Returns `list` formatted as a Lua table of string literals.
 local function lua_strings(list: {string}): string
   local out = ""
   for i, v in ipairs(list) do
@@ -61,7 +62,7 @@ local function lua_strings(list: {string}): string
   return "{" .. out .. "}"
 end
 
---- The Lua text of `list`, or `nil` where it is.
+--- Returns the Lua text of `list`, or `nil` when `list` is nil.
 local function strings_or_nil(list: {string}?): string
   if list == nil then
     return "nil"
@@ -69,8 +70,8 @@ local function strings_or_nil(list: {string}?): string
   return lua_strings(list)
 end
 
---- The values of `list` joined by "," as a Lua string literal, or `nil` where it is none: the form a hook finds a set of by
---- text, which a table written at each read would cost an allocation and a scan of the list for. A value has no ",".
+--- Returns the values of `list` joined by "," as a Lua string literal, or `nil` when `list` is nil. A hook looks up a
+--- set by this string, avoiding the allocation and scan a table at each read would cost. Values contain no ",".
 local function joined_or_nil(list: {string}?): string
   if list == nil then
     return "nil"
@@ -78,7 +79,7 @@ local function joined_or_nil(list: {string}?): string
   return quoted(table.concat(list, ","))
 end
 
---- The Lua text of `text`, or `nil` where it is.
+--- Returns the Lua text of `text`, or `nil` when `text` is nil.
 local function quoted_or_nil(text: string?): string
   if text == nil then
     return "nil"
@@ -88,18 +89,18 @@ end
 
 -- What the walk of [`FactWraps.once`] keeps.
 local record Walk
-  --- The narrowed reads, by the id of the node of the read, and the text that says which narrowing and which place each is.
+  --- The narrowed reads by read node id, and the key text naming each read's narrowing and place.
   want: {integer: Check.Narrowed}
   mut keys: {integer: string}
-  --- How many writes and calls the walk has passed: a narrowing noted at one count holds at the same count only.
+  --- Count of writes and calls the walk has passed. A narrowing noted at one count holds only at that same count.
   mut epoch: integer
   --- The count at which each narrowing was last noted as checked.
   marks: mut {string: integer}
-  --- The narrowings noted in each region the walk is in, innermost last: the code of a region may not run, so what it
-  --- noted is dropped as the walk leaves it.
+  --- The narrowings noted in each enclosing region, innermost last. A region's code may not run, so its notes are
+  --- dropped when the walk leaves it.
   log: mut {mut {string}}
-  --- The reads that are the object of a read of their own tag in a test against a string, `x.kind == "a"`: the test
-  --- takes nothing of the narrowing, and every read that does is checked; not one whose narrowing is a single member.
+  --- Reads that are the object of a tag read tested against a string (`x.kind == "a"`). The test does not rely on the
+  --- narrowing, and every read that does is checked. Excludes reads narrowed to a single member.
   mut exempt: mut {integer: boolean}
   --- The reads that an earlier read in the same run covers.
   skip: mut {integer: boolean}
@@ -118,8 +119,8 @@ local function leave(w: Walk)
   end
 end
 
---- The read `id`: skipped where the same narrowing of the same place was checked since the last write or call, in a region the
---- read is in, and noted otherwise.
+--- Handles the read `id`: skips it if the same narrowing of the same place was already checked in an enclosing region
+--- since the last write or call, and notes it otherwise.
 local function read(w: Walk, id: integer)
   local key = w.keys[id]
   if key == nil then
@@ -181,7 +182,8 @@ local function walk_node(w: Walk, n: Ast.Node)
     end
     w.epoch = w.epoch + 1
   elseif (n.kind == "Binary") and (n.op == "and" or n.op == "or") then
-    -- `a and b and c` runs `c` only where `a` and `b` ran, and so does `or`: the operands after the first are one region.
+    -- `a and b and c` runs `c` only when `a` and `b` ran, and `or` works the same way. The operands after the first
+    -- form one region.
     local rest: mut {Ast.Node} = {}
     local at: Ast.Node = n
     while (at.kind == "Binary") and at.op == n.op do
@@ -195,17 +197,17 @@ local function walk_node(w: Walk, n: Ast.Node)
     end
     leave(w)
   elseif (n.kind == "Binary") and (n.op == "==" or n.op == "~=") then
-    -- A test of the tag of a narrowed place against a string (every test of a chain `if x.kind == "a" ... elseif x.kind == "b"`)
-    -- uses the tag alone, whatever `x` was narrowed to: the narrowing is checked at the read that stores the tag, or that
-    -- reads a field of `x`, which is where it is relied on.
+    -- Testing a narrowed place's tag against a string (such as `if x.kind == "a" ... elseif x.kind == "b"`) uses only
+    -- the tag, regardless of what `x` was narrowed to. The narrowing is checked where code relies on it: at a read
+    -- that stores the tag or reads a field of `x`.
     local sides: {Ast.Exp} = { n.left, n.right }
     for i = 1, 2 do
       local side = assert(sides[i])
       local other = assert(sides[3 - i])
       if (side.kind == "Field") and (other.kind == "String") then
         local object = w.want[side.object.id]
-        -- A narrowing to one member is the last test of a chain, whose false side is empty: the checker relies on that
-        -- (a function that ends there returns on every path), and nothing else reads the place.
+        -- A narrowing to one member is the last test in a chain, with an empty false branch. The checker relies on
+        -- that (a function ending there returns on every path), and nothing else reads the place.
         if object ~= nil and object.tag == side.name and #object.taken == 0 and object.strings == nil and
             object.classes == nil and #(object.tags or {}) > 1 then
           w.exempt[side.object.id] = true
@@ -309,7 +311,8 @@ function FactWraps.once(narrowed: {Check.Narrowed}, chunk: Ast.Chunk): {Check.Na
   end
   local roots: mut {integer: integer} = {}
   local w: Walk = { want = want, keys = {}, exempt = {}, epoch = 0, marks = {}, log = {}, skip = {} }
-  -- The place of each read is told by the variable it starts at: a name that is another variable is another place.
+  -- Each read's place is identified by its root variable, so the same name bound to another variable is a different
+  -- place.
   Ast.walk(chunk, function(n: Ast.Node): boolean
     if want[n.id] ~= nil then
       roots[n.id] = root_of(n)

@@ -1,5 +1,5 @@
---- What an entry point returns ([`Declarations.Input.entry`]), held to the call a run makes of it: with the command line's
---- words, `{string}`, and with what it returns read as the exit code.
+--- Checks what an entry point returns ([`Declarations.Input.entry`]) against how a run calls it: passing the
+--- command-line words as `{string}` and reading its return value as the exit code.
 
 local Ast = require("lang.ast")
 local Generics = require("lang.generics")
@@ -20,9 +20,9 @@ local tq = Context.tq
 local record Entry
 end
 
---- The function `f` as a call of it with the words infers it: `f` itself where it is not generic, else its instance. A type
---- parameter that no word gives a type is `invalid` in it. Nil where the words conflict with its type, or do not meet a
---- bound.
+--- Returns `f` as inferred for a call with the command-line words: `f` itself if it is not generic, or its
+--- instantiated type. Any type parameter not inferred from the words becomes `invalid`. Returns nil if the words
+--- conflict with `f`'s type or fail a bound.
 local function called(ctx: Ctx, f: Fn): Fn?
   if #f.tparams == 0 then
     return f
@@ -52,8 +52,7 @@ local function called(ctx: Ctx, f: Fn): Fn?
   return Relation.specialize(store, f, given)
 end
 
---- Whether a call of `f` with the words is one it takes. They come in a `mut` table, so `f` may write
---- them.
+--- Whether `f` accepts a call with the command-line words. They come in a `mut` table, so `f` may write to them.
 local function takes_words(ctx: Ctx, f: Fn): boolean
   local store = ctx.store
   for i = 2, #f.params do
@@ -68,8 +67,8 @@ local function takes_words(ctx: Ctx, f: Fn): boolean
     below(ctx, store:array(store.string, true), wanted) or below(ctx, store:map(store.integer, store.string, true), wanted)
 end
 
---- Holds the function `overloads`, which `what` names, to the call: the first overload that takes the words is the one
---- called, and what it returns is read. `fix` says how to declare it.
+--- Checks `overloads` (described by `what`) against the entry-point call. The first overload that accepts the words
+--- is the one called, and what it returns is read. `fix` says how to declare it.
 local function hold(ctx: Ctx, node: Ast.Exp, overloads: {Type}, what: string, fix: string)
   local store = ctx.store
   local first = overloads[1]
@@ -78,7 +77,7 @@ local function hold(ctx: Ctx, node: Ast.Exp, overloads: {Type}, what: string, fi
   end
   for _, each in ipairs(overloads) do
     if each.tag == "union" then
-      -- A `main` that may be one of several functions: the first the run would refuse is named.
+      -- When `main` may be one of several functions, report only the first one the run would refuse.
       local before = #ctx.errors
       for _, member in ipairs(each.members) do
         if #ctx.errors == before then
@@ -111,14 +110,14 @@ local function hold(ctx: Ctx, node: Ast.Exp, overloads: {Type}, what: string, fi
       " take the command line's words, `{string}`", fix .. ", or take no parameters")
 end
 
---- Reports the value `node`, of type `got`, that an entry point returns, where the run would refuse it: cmd/cosmic/dispatch.tl's
---- `run` calls a function, or a record's `main`, with the command line's words, and reads what it returns as the exit code
---- (internal/build/exit_status.tl: nil, a whole number or text naming one); a built program's main module must be a
---- function (core/main.c). Of a value that may be one of several (`A | B`), each is held.
+--- Reports an entry point's return value `node` (of type `got`) if the run would refuse it. `run` in
+--- cmd/cosmic/dispatch.tl calls a function or a record's `main` with the command-line words and reads its return
+--- value as the exit code (internal/build/exit_status.tl: nil, a whole number or text naming one). A built program's
+--- main module must be a function (core/main.c). For a union (`A | B`), each member is checked.
 function Entry.returned(ctx: Ctx, node: Ast.Exp, got: Type)
   local store = ctx.store
   local program = ctx.input.module:match("^cmd%.[^.]+%.main$") ~= nil
-  -- A file run alone that returns nil is a run that calls nothing; a built program refuses one.
+  -- A file run alone that returns nil calls nothing. A built program refuses nil.
   local value = if program then got else store:non_nil(got) end
   local members = Context.members_of(store, value)
   local functions = true
@@ -132,7 +131,7 @@ function Entry.returned(ctx: Ctx, node: Ast.Exp, got: Type)
     local before = #ctx.errors
     local which = if #members == 1 then "the" else "a" end
     for _, member in ipairs(members) do
-      -- One mistake is one error: the first member the run would refuse is named.
+      -- Report one error per mistake: only the first member the run would refuse.
       if #ctx.errors == before and member.tag == "fn" then
         hold(ctx, node, { member }, which .. " function this entry point returns", "declare it `function(argv: {string}): integer`")
       elseif #ctx.errors == before and member.tag == "named" then
