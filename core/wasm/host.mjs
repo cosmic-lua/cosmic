@@ -1074,7 +1074,13 @@ class PooledBytes {
     }
     this.kept = end;
     this.length = Math.max(this.length, end);
-    for (const [number, sealed] of blocks) this.put(sealed, BYTES + number * (BLOCK + SEAL));
+    // Blocks that follow one another go in one write: each is a request to the browser's own process, which takes far longer than its bytes do.
+    const row = blocks.toSorted(([one], [other]) => one - other);
+    for (let from = 0, next; from < row.length; from = next) {
+      next = from + 1;
+      while (next < row.length && row[next][0] === row[next - 1][0] + 1) next++;
+      this.put(joined(row.slice(from, next).map(([, sealed]) => sealed)), BYTES + row[from][0] * (BLOCK + SEAL));
+    }
     this.handle.flush();
   }
 }

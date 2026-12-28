@@ -163,7 +163,7 @@ local function test_a_caught_signal_ends_a_download_that_waits(tmp: string)
   local ok, why = Http.download(url, target, { timeout_ns = Clock.seconds(60) })
   local _, _ = Fs.stdout:write(tostring(ok) .. " " .. tostring(why))
 ]], function(conn: Net.Conn, _head: string)
-  assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n" .. ("part"):rep(50000)))
+  assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\n\r\n" .. ("part"):rep(500000)))
   for _ = 1, 2000 do
     for _, name in ipairs((assert(Fs.list(tmp)))) do
       local st, _ = Fs.stat(tmp .. "/" .. name)
