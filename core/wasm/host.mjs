@@ -786,7 +786,6 @@ class PooledBytes {
   /** Takes the place of `size` bytes in the storage, and of the log, before any of them is accepted: a full one refuses here, and a
    *  commit has what it needs. */
   takes(size) {
-    if (size > this.size + GROWTH_MOST) refuse(E.NOSPC);
     const end = this.end(size);
     if (end > this.length) {
       this.pool.logs();
@@ -851,6 +850,7 @@ class PooledBytes {
     return done;
   }
   write(from, at) {
+    if (at + from.length > this.size + GROWTH_MOST) refuse(E.NOSPC);
     this.takes(at + from.length);
     if (at > this.size) this.resize(at);
     let done = 0;
@@ -866,6 +866,7 @@ class PooledBytes {
     return done;
   }
   resize(size) {
+    if (size > this.size + GROWTH_MOST) refuse(E.NOSPC);
     this.takes(size);
     if (size < this.size) {
       this.granted = this.end(size);

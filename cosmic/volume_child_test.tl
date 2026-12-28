@@ -10,7 +10,7 @@ local _ = require("internal.build.volume_child_fake")
 
 local LONG <const> = Clock.seconds(30)
 
---- The child, on the disk: no file of a volume can be run.
+--- The child, on the disk.
 local function child(tmp: string): string
   return assert(Fake.build(tmp .. "/bin", "internal.build.volume_child_fake"))
 end
@@ -34,6 +34,50 @@ local function test_a_child_has_the_volumes_and_the_directory_of_its_parent(tmp:
   assert(out.stdout == "in " .. assert(Fs.absolute(tmp)) .. "\nb\n", out.stdout)
   assert(Fs.read("again") == "b")
   assert(sys.chdir(before))
+end
+
+local function test_a_program_in_a_volume_runs(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  -- A checked program is 66 MB, and the directory of a test has no room for three: the one outside goes first.
+  local built = child(tmp)
+  assert(Fs.write(tmp .. "/v/run", assert(Fs.read(built)), 0x1ed))
+  assert(Fs.remove(built))
+  local before = sys.getenv("TMPDIR")
+  assert(Fs.mkdirs(tmp .. "/t"))
+  assert(sys.setenv("TMPDIR", tmp .. "/t"))
+  local started = assert(Child.start({ "../run", "made" }, { cwd = tmp .. "/v/d", stdin = "null", stdout = "null", stderr = "null", timeout_ns = LONG }))
+  -- A volume over the directory of the copies does not hide them from what removes them.
+  local over = assert(Volume.memory())
+  assert(over:mount(tmp .. "/t"))
+  assert(assert(started:wait()).ok and Fs.read(tmp .. "/v/d/made") == "")
+  assert(sys.setenv("TMPDIR", before))
+  assert(over:close())
+  assert(#assert(Fs.list(tmp .. "/t")) == 0)
+end
+
+--- Ways that lead out of a volume to a program, one that starts in a volume of memory, and a file that is no program.
+local function test_ways_out_of_a_volume_to_a_program(tmp: string)
+  local program = child(tmp)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(Fs.symlink(program, tmp .. "/v/link"))
+  assert(assert(Child.run({ tmp .. "/v/link", "linked" }, { cwd = tmp .. "/v/d", input = "", stdout = "null", timeout_ns = LONG })).ok)
+  assert(Fs.symlink(Fs.dirname(program), tmp .. "/v/tools"))
+  for _, path in ipairs({ tmp .. "/v/tools/" .. Fs.basename(program), "../../bin/" .. Fs.basename(program) }) do
+    assert(assert(Child.run({ path, "led" }, { cwd = tmp .. "/v/d", input = "", stdout = "null", timeout_ns = LONG })).ok, path)
+  end
+  -- One that starts in a volume of memory does not have it, but runs.
+  assert(Fs.mkdirs(tmp .. "/t"))
+  local over <close> = assert(Volume.memory())
+  assert(over:mount(tmp .. "/t"))
+  local outside = assert(Child.run({ program }, { cwd = tmp .. "/t", input = "", stdout = "capture", stderr = "null", timeout_ns = LONG }))
+  assert(outside.ok, tostring(outside.stdout))
+  assert(Fs.write(tmp .. "/v/plain", "text"))
+  local refused, why = Child.run({ tmp .. "/v/plain" }, { stdout = "null", timeout_ns = LONG })
+  assert(refused == nil and why.errno == sys.EACCES, tostring(why))
 end
 
 --- Files of a volume as the standard streams of a program, whether or not it knows of volumes.

@@ -12,44 +12,48 @@ what [web apps](web.md) says about routes and templates.
 ## the pieces
 
 - A **hub** ([`Sse.new_hub`]) holds subscriptions by topic and a short
-  replay ring of the last events of each. `publish` never waits, and a
-  slow client costs only its own queue: when the queue is full the
-  subscription is cut off and the browser reconnects.
+  replay ring of the last events for each topic. `publish` never waits,
+  and a slow client affects only its own queue. When a queue is full,
+  the hub cuts off the subscription and the browser reconnects.
 - A **stream** ([`Sse.EventStream`]) responds to a request with a
-  `text/event-stream` body read from a subscription. It ends as soon
-  as its client leaves, and sends a heartbeat so a proxy
-  keeps the connection open.
-- An **event** names itself (`event:`), may carry an id (`id:`) and has
-  data. [`Sse.html`] makes one whose data is markup, typed
+  `text/event-stream` body read from a subscription. It ends as soon as
+  its client leaves and sends a heartbeat so a proxy keeps the
+  connection open.
+- An **event** names itself (`event:`), may carry an id (`id:`), and has
+  data. [`Sse.html`] makes an event whose data is markup, typed
   [`Html.SafeHtml`] so a handler cannot send an unescaped string.
-- The app is given the hub in `hubs`, which closes its streams when the
-  server stops, so shutting down does not wait for streams that never end.
-- The app holds at most `max_streams` streams and WebSockets open (half
-  the server's connections by default), and one client at most
-  `max_streams_per_client` (a quarter of that). Past either, a stream
-  answers 503 with `Retry-After`, and the browser tries again. A client is its address, an
-  IPv6 one by its /64; behind a proxy, name it in `trusted_proxy` so each
-  visitor is counted apart.
+- Pass the hub to the app in `hubs`. The app closes the hub's streams
+  when the server stops, so shutdown does not wait for streams that
+  never end.
+- The app holds at most `max_streams` open streams and WebSockets (half
+  the server's connections by default), and at most
+  `max_streams_per_client` per client (a quarter of that). Past either
+  limit, a stream responds with 503 and `Retry-After`, and the browser
+  tries again. A client is identified by its address (or its /64 for
+  IPv6). Behind a proxy, list the proxy in `trusted_proxy` so each
+  visitor is counted separately.
 
 ## reconnection
 
-A browser that loses its stream reconnects by itself and says where it
-stopped in `Last-Event-ID`. The route passes it to `subscribe` with
-[`Sse.last_event_id`]. If the hub's ring still holds that event, the stream
-resumes with the events after it. If it does not (the ring is shorter than
-the gap, or the process restarted), the stream begins with a `reset` event,
-on which the page fetches its state anew. The hub gives each event an id
-unless it has one, in the order published.
+A browser that loses its stream reconnects by itself and sends where it
+stopped in `Last-Event-ID`. The route passes that id to `subscribe` with
+[`Sse.last_event_id`]. If the hub's ring still holds that event, the
+stream resumes with the events after it. If the ring does not hold that
+event (the ring is shorter than the gap, or the process restarted), the
+stream begins with a `reset` event, and the page fetches its state anew.
+The hub assigns each event an id in publish order, unless the event
+already has one.
 
 ## the page
 
 `rows.tmpl` is the list. The page opens a stream with `sse-connect` and
-swaps in whatever the server sends under the event name `notes`; on `reset`
-it fetches the list from `/notes`. [`Htmx.head`] with `sse = true` loads the
-extension that reads these attributes, from the binary like htmx itself.
-The page is a whole document, and `{{.head}}` is what [`Htmx.head`] wrote:
-its script tags carry an `integrity` the binary computed, which no
-template slot could.
+swaps in whatever the server sends under the event name `notes`. On
+`reset`, it fetches the list from `/notes`. [`Htmx.head`] with
+`sse = true` loads the extension that reads these attributes. The
+extension comes from the binary, like htmx itself. The page is a whole
+document, and `{{.head}}` is what [`Htmx.head`] returns. Its script tags
+carry an `integrity` that the binary computes, which no template slot
+can.
 
 ```teal file=pages/data.tl
 local Html = require("cosmic.html")
@@ -168,11 +172,11 @@ return Board
 
 ## the tests
 
-A stream needs an event loop, so the tests run under [`Web.with_client`],
-which runs the lifespan and a loop around them; `stream = true` leaves the
-body unread in `reply.stream`, and `read()` waits for the next chunk. The
-first chunk of a stream is `retry: 3000`, the delay a browser waits before
-it reconnects.
+A stream needs an event loop, so the tests run under
+[`Web.with_client`], which runs the lifespan and a loop around them.
+Setting `stream = true` leaves the body unread in `reply.stream`, and
+`read()` waits for the next chunk. The first chunk of a stream is
+`retry: 3000`, the delay a browser waits before it reconnects.
 
 ```teal file=board_test.tl
 local Board = require("board")

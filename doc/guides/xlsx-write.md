@@ -1,12 +1,12 @@
 # writing a spreadsheet
 
-An `.xlsx` file is a zip of XML parts, and the fewest a spreadsheet
-program opens are five: the content types, the package's relationships,
-the workbook, the workbook's relationships, and a sheet. This guide writes
-a workbook of one sheet, with text, numbers, a boolean and a date, using
-[`cosmic.zip`], [`cosmic.xml`] and [`cosmic.time`], and then reads it back
-to show what it holds. [reading a spreadsheet](xlsx.md) reads one in
-full.
+An `.xlsx` file is a zip of XML parts. A spreadsheet program needs at
+least five parts to open one: the content types, the package's
+relationships, the workbook, the workbook's relationships, and a sheet.
+This guide uses [`cosmic.zip`], [`cosmic.xml`] and [`cosmic.time`] to
+write a one-sheet workbook with text, numbers, a boolean and a date. It
+then reads the file back to show what it holds. See [reading a
+spreadsheet](xlsx.md) to read one in full.
 
 ## the rows
 
@@ -87,14 +87,16 @@ assert(zip:add_file("xl/_rels/workbook.xml.rels", wrapped("Relationships", { xml
 
 ## a date's style
 
-A date is a number, the days since 1899-12-30, and only its style says it
-is a date. That count holds from 1900-03-01 on: Excel counts 1900 as a
-leap year, so an earlier date is a day off, as [reading a
-spreadsheet](xlsx.md) says. The styles part lists the styles a cell's `s`
-indexes: here style 0 is plain and style 1 shows built-in format 14, a
-date. The fonts, fills and borders are the fewest a spreadsheet program
-asks for, and the `Normal` style each style is based on keeps a reader
-from warning that the workbook has none.
+A date is a number, the days since 1899-12-30, and only its style says
+it is a date. That count holds from 1900-03-01 on. Excel counts 1900 as
+a leap year, so an earlier date is a day off, as [reading a
+spreadsheet](xlsx.md) says.
+
+The styles part lists the styles that a cell's `s` indexes. Here style 0
+is plain, and style 1 shows built-in format 14, a date. The fonts, fills
+and borders are the fewest a spreadsheet program asks for. Each style is
+based on the `Normal` style so a reader does not warn that the workbook
+has none.
 
 ```teal continue
 assert(zip:add_file("xl/styles.xml", wrapped("styleSheet", { xmlns = main }, {
@@ -122,14 +124,17 @@ end
 
 ## the sheet
 
-A cell's `r` names its place: its column's letters and its row's number.
-Text is written in the cell as an inline string, which needs no shared
-strings part; a number goes in `v`, in the fewest digits that read back
-to it; a boolean is `t="b"` and 0 or 1; a
-date is its serial with style 1.
+A cell's `r` gives its place as column letters and a row number. Each
+value type is written differently:
 
-A sheet can be large, so it is written with [`Xml.writer`], a row at a
-time, straight into its entry in the zip: [`Zip.Writer`]'s `file_writer`
+- Text is written in the cell as an inline string, which needs no shared
+  strings part.
+- A number goes in `v`, in the fewest digits that read back to it.
+- A boolean is `t="b"` and 0 or 1.
+- A date is its serial with style 1.
+
+A sheet can be large, so [`Xml.writer`] writes it a row at a time
+straight into its entry in the zip. [`Zip.Writer`]'s `file_writer`
 returns a [`Stream.Writer`] that compresses the body as it comes, so the
 sheet is never held whole. Closing the XML writer closes the entry.
 
@@ -200,8 +205,9 @@ assert(zip:close())
 
 ## reading it back
 
-The workbook is read back from the zip's bytes: each row of the sheet,
-each cell as its text or its `v`, with its style where it has one.
+The next block reads the workbook back from the zip's bytes. It prints
+each row of the sheet, showing each cell's text or `v`, with its style
+where it has one.
 
 ```teal continue
 local book = assert(Zip.open_string(out:result()))

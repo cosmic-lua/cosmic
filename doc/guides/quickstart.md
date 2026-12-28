@@ -277,9 +277,10 @@ cosmic git commit -a -m "Fix a typo"
 cosmic git pr
 ```
 
-`pr` pushes the branch and opens the pull request. GitHub takes both
-only with a token, in `GITHUB_TOKEN`: `cosmic help git` says which. A
-program does the same with [`Git.clone`] and [`Github.create_pull`].
+`pr` pushes the branch and opens the pull request. Both operations need
+a GitHub token in `GITHUB_TOKEN`. `cosmic help git` says which
+permissions the token needs. A program does the same with [`Git.clone`]
+and [`Github.create_pull`].
 
 ## more quick tools
 

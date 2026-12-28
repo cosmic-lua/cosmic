@@ -1,40 +1,42 @@
 # calling a rate-limited api politely
 
-A rate-limited API responds to too many requests in a row with 429 or 503,
-and often says when to come back. This guide fetches a list of items
-from one with [`cosmic.http`]: a pacer spaces the requests out, `retry`
-waits out the refusals that still come, and the loop stops cleanly when
-the server will not serve it or the user presses Ctrl-C.
+A rate-limited API responds to too many requests in a row with 429 or
+503, and often says when to come back. This guide shows how to fetch a
+list of items from a rate-limited API with [`cosmic.http`]. A pacer
+spaces the requests out, and `retry` waits out the refusals that still
+arrive. The loop stops cleanly when the server will not serve it or the
+user presses Ctrl-C.
 
 ## a loop over items
 
-A request is paced by passing the same [`Http.pacer`] to each call as
-`pace`. The pacer holds the time of the last request it let start, and
-each request sent with it first waits until its interval has passed. The
-first request does not wait. Make one pacer per API, before the loop, and
-share it: two pacers know nothing of each other's requests.
+To pace requests, pass the same [`Http.pacer`] to each call as `pace`.
+The pacer holds the time of the last request it let start, and each
+request sent with it waits until its interval has passed. The first
+request does not wait. Make one pacer per API before the loop and share
+it. Two pacers know nothing of each other's requests.
 
-A call is one request to the pacer, and so is each attempt `retry` makes.
-The redirects a call follows are not paced ([every redirect
-hop](#every-redirect-hop) says how to pace them), and a request that fails to
-connect still counts as a start, since it loaded the API.
+A call counts as one request to the pacer, and so does each attempt
+`retry` makes. Redirects that a call follows are not paced (see [every
+redirect hop](#every-redirect-hop)). A request that fails to connect
+still counts as a start, because it loaded the API.
 
 `retry` is the other half. When a response's status is 429 or 503 and
-attempts are left, the request is sent again after a wait, the pacer
-spacing that attempt too. `attempts` counts the first request: 3 is one
-request and up to two more.
+attempts are left, the call sends the request again after a wait, and
+the pacer spaces that attempt too. `attempts` counts the first request:
+3 means one request and up to two retries.
 
 The examples run without a network, in one program from top to bottom,
-and print at the end of the page. Their requests get replies from `script`, one canned
-reply per connection: each call starts its script over, and with `retry`
-attempt N reads entry N. `fetch` takes its `script` as an argument and
-leaves it out in a real program, and the loops take the function that
-fetches, so the code to copy has no canned replies in it.
+and print at the end of the page. Their requests get replies from
+`script`, one canned reply per connection. Each call starts its script
+over, and with `retry`, attempt N reads entry N. `fetch` takes `script`
+as an argument and omits it in a real program. The loops take the fetch
+function as an argument, so the code you copy has no canned replies in
+it.
 
-The examples also shorten what would be long. A real API gets an
-interval of a few hundred milliseconds and the default `backoff_ns` of 1
-second. Here they are 20 and 50 milliseconds, and the run asserts that
-the waits happened.
+The examples also use shorter waits. A real API uses an interval of a
+few hundred milliseconds and the default `backoff_ns` of 1 second. Here
+they are 20 and 50 milliseconds, and the run asserts that the waits
+happened.
 
 ```teal
 local Clock = require("cosmic.clock")
@@ -87,21 +89,21 @@ assert(Clock.monotonic_ns() - began >= backoff_ns + interval_ns)
 
 ## every redirect hop
 
-A call that follows redirects follows them inside one open, so the
-pacer sees one request for the whole chain. To pace each hop, pass
+A call that follows redirects follows them inside one open, so the pacer
+sees one request for the whole chain. To pace each hop, pass
 `follow = false` and follow `Location` by hand, each hop through the
 same pacer. [`Url.resolve`] turns a `Location`, which may be relative,
 into the next URL.
 
-This follows only what a GET needs: a 301, 302, 303, 307 or 308 with a
-`Location` sends a GET again, and a GET stays a GET. It does not
-reimplement the rules curl follows for other methods or bodies, and it
-does not drop credentials when a hop leaves the host. So any credential
-header (`Authorization`, `Cookie`, an API-key header) must be left off a
-request whose redirects may cross hosts: the loop would send it to
-whatever host a `Location` names. `follow = false` also skips
-`redirect_protocols`, so the example refuses a change of scheme from
-https to http itself.
+This loop handles only what a GET needs. On a 301, 302, 303, 307 or 308
+response with a `Location` header, it sends a GET again, keeping the
+method as GET. It does not reimplement the rules curl follows for other
+methods or bodies, and it does not drop credentials when a hop leaves
+the host. Leave any credential header (`Authorization`, `Cookie`, or an
+API-key header) off a request whose redirects may cross hosts.
+Otherwise, the loop sends that header to whatever host `Location` names.
+`follow = false` also skips `redirect_protocols`, so the example refuses
+a change of scheme from https to http itself.
 
 ```teal continue
 local Url = require("cosmic.url")
@@ -153,19 +155,19 @@ print(landed.status, landed.body)
 
 ## what retry waits for
 
-The wait before a retry is the response's `Retry-After`, in seconds or
-as an HTTP date (a date in the past is no wait). Without one, or with
-one the module cannot read, it is `backoff_ns`, twice as long with each
-retry, never more than `max_wait_ns` (60 seconds by default). The
-example above has no `Retry-After`, so it waited the 50 milliseconds.
-The next one gives a date in the past, which is no wait, so that the run
-stays quick.
+The wait before a retry comes from the response's `Retry-After` header,
+in seconds or as an HTTP date (a date in the past means no wait).
+Without `Retry-After`, or if the module cannot read it, the wait starts
+at `backoff_ns`. It doubles with each retry and never exceeds
+`max_wait_ns` (60 seconds by default). The example above has no
+`Retry-After`, so it waits 50 milliseconds. The next example gives a
+date in the past, which means no wait, so the run stays quick.
 
-A `Retry-After` longer than `max_wait_ns` is not waited out: the
-response comes back at once, as it is, so that the caller decides. So
-does the last response when the attempts run out. A 429 or 503 is a
-response, not a failure, like any other status, so `assert` on the call
-passes and the loop reads `status`.
+If `Retry-After` is longer than `max_wait_ns`, the call does not wait.
+It returns the response at once so the caller can decide. It also
+returns the last response when the attempts run out. A 429 or 503 is a
+normal response, not a failure, so `assert` on the call passes and the
+loop reads `status`.
 
 ```teal continue
 local past = "Retry-After: Wed, 21 Oct 2015 07:28:00 GMT\r\n"
@@ -183,10 +185,10 @@ local too_long = assert(Http.get("http://api.test/items/9", { timeout_ns = Clock
 print(sent_again.status, gave_up.status, too_long.status, too_long.headers["retry-after"])
 ```
 
-What the loop does with a 429 or 503 that comes back is its own
-decision, since the server has refused after the waits it was given.
-Stopping is the polite one: keep what was fetched, say where it stopped
-and what the server asked, and let the next run start from there.
+What the loop does with a returned 429 or 503 is up to you, because the
+server refused even after the waits. Stopping is the polite choice. Keep
+what you fetched, report where the loop stopped and what the server
+asked, and let the next run start from there.
 
 ```teal continue
 local function refused(id: integer, got: Http.Reply): string?
@@ -216,28 +218,28 @@ print(#kept, stopped_because)
 ## what retry sends again
 
 `retry` sends the whole request again, body included, whatever its
-method. A POST given a `retry` is posted again after a 429 or 503. A
-429 says the server refused the request, but a 503 may come from a
-gateway in front of a server that did the work, so neither proves it did
-not act. Give a POST a `retry` only when sending it twice is harmless:
-the API takes an idempotency key (a header the server uses to ignore the
-second copy), or the POST only asks something. Otherwise leave `retry`
-off and decide from the status.
+method. A POST with `retry` is sent again after a 429 or 503. A 429 says
+the server refused the request, but a 503 can come from a gateway in
+front of a server that already did the work. Neither proves the server
+did not act. Give a POST a `retry` only when sending it twice is
+harmless. That is true when the API takes an idempotency key (a header
+the server uses to ignore the second copy), or when the POST only asks
+something. Otherwise, leave `retry` off and decide from the status.
 
 ## the server's own count
 
 A server often says how much room is left in a header, such as
-`x-ratelimit-remaining` and `x-ratelimit-reset`. The module does not read
-them, and their names, units and meaning differ between APIs. This
+`x-ratelimit-remaining` and `x-ratelimit-reset`. The module does not
+read them, and their names, units and meaning differ between APIs. This
 recipe reads the requests left in this window and the seconds until it
 resets, as delta-seconds. It holds off for the rest of the window once
 one request is left, rather than spending it and being refused.
 
-It reads digits only: a header that is missing or malformed (`0x10`, a
-date, a fraction) means no hold-off. A value too large is capped at the
-longest hold the caller names, `max_ns`, so that a header read wrongly
-cannot sleep for years. `second_ns` is the length of a second, which a
-real program passes as `Clock.seconds(1)`, and the example shortens.
+It reads digits only. A missing or malformed header (`0x10`, a date, a
+fraction) means no hold-off. It caps large values at `max_ns`, the
+longest hold the caller allows, so a misread header cannot sleep for
+years. `second_ns` is the length of a second. A real program passes
+`Clock.seconds(1)`, and the example uses a shorter value.
 
 ```teal continue
 local function digits(text: string?): integer?
@@ -266,16 +268,16 @@ local nothing_sent = hold_off({}, one_second, longest)
 print(nearly_out // Clock.ms(1), plenty, nothing_sent, huge // Clock.ms(1), hex)
 ```
 
-Some APIs, GitHub's among them, send `x-ratelimit-reset` as the time of
-the reset, in seconds since 1970, not the seconds until it. For one of
-those the recipe changes by a line, in `hold_off`, after `reset` is read:
+Some APIs, such as GitHub's, send `x-ratelimit-reset` as the reset time
+in seconds since 1970, not as seconds until the reset. For those APIs,
+add one line in `hold_off` after reading `reset`:
 `if reset ~= nil then reset = math.max(reset - os.time(), 0) end`.
 
-The wait is the caller's, so it sleeps in short slices that the
-caller's `stopped` can end, as the module's own waits end. The loop gains
-a `wait` after each response, and none after the last item, where there
-is nothing to wait for. `stopped` and `each`, a call after every item,
-are for the next section.
+The caller owns the wait, so `wait` sleeps in short slices that
+`stopped` can end, as the module's own waits do. The loop calls `wait`
+after each response except the last item, where there is nothing left to
+wait for. The next section uses `stopped` and `each` (a call run after
+every item).
 
 ```teal continue
 local function wait(ns: integer, stopped: function(): boolean): boolean
@@ -324,11 +326,12 @@ print(#fetched, finished == "")
 
 ## stopping on ctrl-c
 
-[`Signal.guard`] catches SIGHUP, SIGINT and SIGTERM until it closes, so that the
-program can end its work before the signal ends it. A program opens one
-for the length of its work. The best way to close it is a `<close>`
-variable, `local g <close> = assert(Signal.guard())`, which closes on
-every way out of the block. These examples close it by hand:
+[`Signal.guard`] catches SIGHUP, SIGINT and SIGTERM until it closes, so
+the program can finish its work before the signal ends the process. A
+program opens one for the length of its work. The best way to close it
+is a `<close>` variable, `local g <close> = assert(Signal.guard())`,
+which closes on every exit from the block. These examples close it by
+hand:
 
 ```teal continue
 local function fetch_all(ids: {integer}): {string}, string
@@ -342,34 +345,31 @@ end
 assert(type(fetch_all) == "function")
 ```
 
-Closing the guard delivers the signal again, so that the process ends as
-it would have, after the loop has had its say.
+Closing the guard delivers the signal again, so the process ends as it
+would have, after the loop finishes.
 
-While the innermost guard has caught a signal during a wait of `retry`
-or `pace`, the wait ends and the call fails with "interrupted", and so
-does an open still waiting for its response. The failure is the loop's
-cue to stop and report: the same `nil` and failure as any other, told apart
-by its kind, "cancelled".
+If the innermost guard catches a signal during a `retry` or `pace` wait,
+the wait ends and the call fails with "interrupted". An open request
+still waiting for its response fails the same way. The loop uses this
+failure as its cue to stop and report. It is the same `nil` and failure
+as any other, distinguished by its kind, "cancelled".
 
-A signal caught before the call ends it too, if nothing has read the
-guard since: the wait and the open each fail with "interrupted" at once,
-and so does every read of a body, data at hand or not. A loop that
-reads the guard itself, as `crawl_slowly` does through `stopped` at the
-top of each round, takes that signal as its own, so the calls after it
-no longer see it.
+A signal caught before the call also ends the call, if nothing has read
+the guard since. The wait, the open, and every body read (whether data
+is ready or not) each fail at once with "interrupted". A loop that reads
+the guard itself, as `crawl_slowly` does through `stopped` at the top of
+each round, consumes that signal, so later calls do not see it.
 
-The example below sends the process SIGINT after the first item, as a
-keystroke would, and ends the guard with `release` in place of the
-`close` above. `release` keeps the signal instead of delivering it, and
-only so that the test survives it. The signal stops the hold-off after
-the first item.
+The example below sends SIGINT to the process after the first item, as a
+keystroke would, and ends the guard with `release` instead of `close`.
+`release` keeps the signal instead of delivering it, so the test
+survives. The signal stops the hold-off after the first item.
 
-The example needs SIGINT not to be ignored: a process started with it
-ignored, such as a background job of a non-interactive shell, never
-catches it ([`cosmic.signal`]). That is a property of the process the
-example runs in, not something it can make true, so it relies on the
-test runner, whose workers do not ignore it, as the module's own tests
-do.
+The example requires SIGINT not to be ignored. A process started with
+SIGINT ignored, such as a background job of a non-interactive shell,
+never catches it ([`cosmic.signal`]). That is a property of the process,
+not something the example can change. Like the module's own tests, the
+example relies on the test runner, whose workers do not ignore SIGINT.
 
 ```teal continue
 local function ctrl_c(id: integer)
@@ -397,17 +397,17 @@ print(none == nil, interrupted)
 
 ## what is not retried
 
-`retry` sends the request again after a 429 or 503. A request that fails (`nil` and a failure: a
-refused or reset connection, a timeout, a reply that is not HTTP) is not
-retried, since the server may have acted on it, and sending it again is
-the caller's decision.
+`retry` sends the request again after a 429 or 503. It does not retry a
+request that fails with `nil` and a failure, such as a refused or reset
+connection, a timeout, or a reply that is not HTTP. The server may have
+acted on that request, so the caller decides whether to send it again.
 
-Only an idempotent request is safe to send again blindly: GET, HEAD, PUT
-and DELETE do the same thing twice as once. A POST that creates something
-may create it twice. `send_again` is for those alone. It counts its
-tries, doubles its wait between them, and ends on "interrupted", which is
-not a transport failure. Each try goes through the same `pace`, so the
-pacer spaces them too.
+Only an idempotent request is always safe to send again. GET, HEAD, PUT
+and DELETE have the same effect whether they run once or twice. A POST
+that creates something may create it twice. Use `send_again` only for
+idempotent requests. It counts its tries, doubles its wait between them,
+and stops on "interrupted", which is not a transport failure. Each try
+goes through the same `pace`, so the pacer spaces them too.
 
 ```teal continue
 -- Sends a request again when it fails with no response, `tries` in all, waiting
