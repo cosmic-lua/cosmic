@@ -251,6 +251,14 @@ async function tool() {
     [['sh', '-i'], 0, /hello/, 'echo hello\nexit\n'],
     [['machine'], 0, /"output":"Mgo=".*"exit":0/s, '{"id":"1","start":{"words":["-e","print(1 + 1)"]}}\n', /"(exit|error)"/]];
   for (const [words, code, says, input, last] of runs) { assert.equal(await run(words, input, last), code, said); assert.match(said, says); slow(words[0], late); }
+  // The last program of a shell takes its place, with its number, streams and directory, where the shell has nothing to do after it.
+  const pid = 'cosmic -e \'print(require("cosmic.proc").pid(), require("cosmic.env").get("X"), require("cosmic.sys").getcwd())\'';
+  for (const [line, same, says] of [[pid, true, '\tnil\t/work\n'], [`f() { (mkdir /in && cd /in && X=1 ${pid} "$@"); }; f a`, true, '\t1\t/in\n'], [`true && if true; then { ${pid} 2>&1; }; fi`, true, '\tnil\t/work\n'], [`exec ${pid}\n\n`, true, '\tnil\t/work\n'],
+    [`${pid}; echo after`, false, '\tnil\t/work\nafter\n'], [`(${pid}); echo after`, false, '\tnil\t/work\nafter\n'], [`trap 'echo bye' EXIT; (${pid})`, false, '\tnil\t/work\nbye\n'], [`! ${pid}`, false, '\tnil\t/work\n', 1], [`${pid} | cat`, false, '\tnil\t/work\n'], [`x=$(${pid}); echo "$x"`, false, '\tnil\t/work\n'],
+    [`{ sleep 0.1; echo late; } & ${pid}`, false, '\tnil\t/work\nlate\n'], [`f() { ${pid}; echo in; }; f`, false, '\tnil\t/work\nin\n'], [`for i in 1; do ${pid}; done`, false, '\tnil\t/work\n'], [`{ ${pid}; } 3>&1 1>&2 2>&3`, false, '\tnil\t/work\n']]) {
+    assert.equal(await run(['sh', '-c', `echo $$; ${line}`]), line.startsWith('!') ? 1 : 0, said);
+    const [, shell, program, rest] = /^(\d+)\n(\d+)([^]*)$/.exec(said) ?? assert.fail(`${line}: ${said}`); assert.deepEqual([line, shell === program, rest], [line, same, says]);
+  }
   assert(index.start < count / 4, `a page waits for ${index.start} of ${count} parts`);
   assert.equal(bytes.read(whole, 0), index.size); assert.equal(crypto.createHash('sha256').update(whole).digest('hex'), index.sha256);
 }
