@@ -87,6 +87,8 @@ local interface Files
   set: function(Files, id: integer, mode: integer?, modified: integer?): (true) | (false, string, integer)
   --- At most `count` bytes of the file `id` from `at` on; "" at its end.
   read: function(Files, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
+  --- Copies the file `id`, a program, to the descriptor `to` of the system.
+  copy: function(Files, id: integer, to: integer): (true) | (nil, string, integer)
   --- Writes `data` at `at`, or at the end where that is nil, and returns where it ends.
   write: function(Files, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
   --- Makes the file `id` `size` bytes long, with zeros where it grows.

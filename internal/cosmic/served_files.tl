@@ -369,6 +369,11 @@ local class ServedFiles is MountedFiles.Files
     return handle:whole():sub(at + 1, at + count)
   end
 
+  function copy(self, _: integer, _: integer): (true) | (nil, string, integer)
+    -- No file here is a program.
+    return nil, refused(sys.EACCES)
+  end
+
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
     local handle = self.handles[id]
     if handle == nil then return nil, refused(sys.EBADF) end
