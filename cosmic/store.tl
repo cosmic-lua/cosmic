@@ -3,15 +3,11 @@
 --- bytes, its source, its imports, or the binary's own tables. An
 --- ordinary program has no use for it.
 
--- The raw module behind this one lives under `internal.cosmic.`, a
--- reserved namespace that never satisfies an ordinary `require` for
--- any caller: `require` caches a result under the name it was asked
--- for, and a value that must be checked on every access can never be
--- that cached value, or the first caller's access would decide for
--- every caller after it. The searcher hands it here directly instead,
--- as the second argument `require` always passes a loader -- present
--- only because this module was itself loaded, trusted, from the
--- binary's own tree. Boot mode, before any such check exists, falls
+-- The raw module behind this one lives under `internal.cosmic.`, a reserved namespace that never satisfies an
+-- ordinary `require`. `require` caches results by name, so a value that must be checked on every access cannot be
+-- cached there; otherwise the first caller's access would decide for every caller after it. Instead, the searcher
+-- hands the raw module here directly as the second argument `require` passes a loader. That argument is present only
+-- because this module was loaded, trusted, from the binary's own tree. Boot mode, before any such check exists, falls
 -- back to requiring it by name, which only boot's own preload resolves.
 
 local type raw_store = require("internal.cosmic.store")
@@ -33,7 +29,7 @@ else
   store = require("internal.cosmic.store")
 end
 
---- What a query of the binary's database answered, read as a read of one module ([`raw_store`]'s `observed_as`).
+--- What a query of the binary's database returned, treated as a read of one module ([`raw_store`]'s `observed_as`).
 local record Read
   rows: {Sqlite.Row}?
   trouble: string
@@ -112,34 +108,30 @@ local record Store
     text: string
   end
 
-  --- A module [`Store.seal`] is handed rather than finds: what a row of
-  --- the store holds of one, its compiled chunk and its source.
+  --- A module passed to [`Store.seal`] instead of found in the store. It holds the same fields as a store row: the
+  --- compiled chunk and its source.
   record Extra
     --- The module's name, which a `require` of it asks for.
     name: string
-    --- The chunk `string.dump` writes, which the core loads for the
-    --- name, and which returns the module's value, a function for a main.
-    --- [`Store.seal`] stores it as it is.
+    --- The chunk `string.dump` writes and the core loads for the name. It returns the module's value, or a function
+    --- for a main. [`Store.seal`] stores it as it is.
     bytecode: string
     --- The text the chunk was compiled from, which an error's line is
     --- read from.
     source: string
-    --- The modules it requires by a literal name, kept where they are
-    --- among the sealed names, as the `imports` rows of the rest are.
+    --- The modules this module requires by literal name. Entries that are among the sealed names are kept, like the
+    --- `imports` rows of other modules.
     requires: {string}
   end
 end
 
 --- Opens a projected module database and searches it ahead of every other.
 ---
---- The database's modules are loaded as the bytecode it holds, which nothing
---- checks: Lua has no bytecode verifier, so bytecode that lies about its
---- own types runs as the program the user chose to run. `opts.unchecked_bytecode`
---- must be `true`, or this raises naming it, so each caller says it takes
---- that. A project build refuses an attach without that literal option, and
---- refuses [`Store.attach`] used as a value: that is a gate on checked code,
---- not a boundary against code that is not checked, which can call this
---- itself.
+--- The store loads the database's modules as the bytecode it holds, without checking it. Lua has no bytecode
+--- verifier, so bytecode that lies about its own types runs as the program the user chose to run.
+--- `opts.unchecked_bytecode` must be `true`, or [`Store.attach`] raises naming it, so each caller acknowledges it. A
+--- project build refuses an attach without that literal option, and refuses [`Store.attach`] used as a value. That
+--- gate applies only to checked code. Unchecked code can still call [`Store.attach`] directly.
 function Store.attach(path: string, opts?: Store.AttachOptions): (true) | (nil, Failure)
   if opts == nil or opts.unchecked_bytecode ~= true then
     error("store: attach: the database's bytecode is loaded unchecked; " ..
@@ -150,22 +142,19 @@ function Store.attach(path: string, opts?: Store.AttachOptions): (true) | (nil, 
   return true
 end
 
---- One module's compiled bytes, as `string.dump` wrote them, for a caller
---- that must load the chunk in an environment of its own; nil and a Failure for
---- none. A database stores them as they are, or deflated where an older
---- build wrote it, and this returns them inflated.
+--- Returns a module's compiled bytes, as written by `string.dump`, for a caller that must load the chunk in its own
+--- environment. Returns nil and a Failure if no such module exists. A database stores the bytes raw, or deflated if
+--- an older build wrote it. This function always returns them inflated.
 function Store.bytecode(name: string): (string) | (nil, Failure)
   local value, why = store.bytecode(name)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
 
---- One entry of the meta table, which is where a build records what it
---- decided. Nil when no database holds that key. Raises for a key the
---- store withholds: a test's store names the rows it leaves out in its
---- `withheld_meta` row (one key a line), and a read of one of them is an
---- error, not a result, since a caller would take a nil for a missing
---- row and carry on.
+--- Returns one entry from the meta table, where a build records what it decided, or nil if no database holds `key`.
+--- Raises if the store withholds `key`. A test's store lists the rows it leaves out in its `withheld_meta` row, one
+--- key per line. Reading a withheld key raises instead of returning nil, so a caller does not mistake it for a
+--- missing row.
 function Store.meta(key: string): string?
   local withheld = store.meta("withheld_meta")
   if withheld ~= nil and key ~= "withheld_meta" then
@@ -179,19 +168,17 @@ function Store.meta(key: string): string?
   return store.meta(key)
 end
 
---- One module's Teal source, or a declaration's, from the binary's own
---- database and no other: what a checker building another tree needs
---- to type a `require` of this one's modules. Stored deflated, it is
---- inflated here; nil and a Failure when there is no such row, the row
---- carries no source ([`Store.withheld`]) or it will not inflate.
+--- Returns the Teal source of a module or declaration from the binary's own database, and no other. A checker
+--- building another tree uses this to type a `require` of this binary's modules. The source is stored deflated and
+--- inflated here. Returns nil and a Failure if the row does not exist, carries no source ([`Store.withheld`]), or
+--- fails to inflate.
 function Store.source(name: string): (string) | (nil, Failure)
   local value, why = store.source(name)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
 
---- The store's connections, each as the handle [`cosmic.sqlite`] reads
---- it through, in search order.
+--- Returns the store's connections in search order, each as a handle for [`cosmic.sqlite`].
 local function borrowed(): {Sqlite.Handle}
   local out: mut {Sqlite.Handle} = {}
   for index, connection in ipairs(store.databases()) do
@@ -200,12 +187,10 @@ local function borrowed(): {Sqlite.Handle}
   return out
 end
 
---- The reason [`Store.source`] gave no text for `name` when the binary's
---- database holds its row without the source (a test's pure store);
---- `false` for a name it holds a source of or no row of, and where there
---- is no database. It tells a module that is present but withheld from one
---- that is absent, where [`Store.source`] alone returns a failure in
---- both cases. Nil and a Failure when the query failed.
+--- Returns the reason [`Store.source`] gave no text for `name` when the binary's database holds its row without
+--- source (such as a test's pure store). Returns `false` if the database holds the source, has no row for `name`, or
+--- does not exist. This distinguishes a withheld module from an absent one, since [`Store.source`] fails in both
+--- cases. Returns nil and a Failure if the query fails.
 function Store.withheld(name: string): (string | false) | (nil, Failure)
   local databases = borrowed()
   local binary = databases[#databases]
@@ -225,11 +210,9 @@ function Store.withheld(name: string): (string | false) | (nil, Failure)
   return why
 end
 
---- Whether the binary's database holds a module or a declaration named
---- `name`, with its source or without it: false for a name it has no row
---- of, which is the one case [`Store.source`] fails because the name is
---- absent; false too where the binary carries no database (a boot), which
---- holds nothing. Nil and a Failure where the query failed.
+--- Returns whether the binary's database holds a module or declaration named `name`, with or without its source.
+--- Returns false if no row matches (the case where [`Store.source`] fails because the name is absent) or if the
+--- binary carries no database (a boot). Returns nil and a Failure if the query fails.
 function Store.holds(name: string): (boolean) | (nil, Failure)
   local databases = borrowed()
   local binary = databases[#databases]
@@ -244,19 +227,19 @@ function Store.holds(name: string): (boolean) | (nil, Failure)
   return #rows > 0
 end
 
---- Whether no database this store reads records a `boot_hash`: true in a boot, whose code is the tree's own, and in a
---- test's closure store or any program whose database a build did not write as a tool's.
+--- Returns true if no database in the store records a `boot_hash`. This is true during a boot (whose code comes from
+--- the tree), in a test's closure store, and in any program whose database was not built as a tool.
 function Store.booting(): boolean
   return Store.meta("boot_hash") == nil
 end
 
---- Whether the binary's database carries stamps of its own rows: its `stamp_of` row is the digest of the rows its
---- stamps are functions of. False where it carries none, or no database (a boot).
+--- Returns whether the binary's database carries stamps of its own rows, where its `stamp_of` row is the digest of
+--- the rows those stamps depend on. Returns false if it carries no stamps or has no database (a boot).
 ---
---- The digest reads every module's source hash, but a test that runs this program is told it read no module for it
---- ([`Store.stub`] reads one by name). That rests on the build's invariant: it writes the stamps with the rows they
---- digest, so for a binary it wrote the answer is the same whatever the modules hold. A stamp read after it stands for
---- the modules it is of: one of every module is told so ([`Store.reads`]).
+--- Computing the digest reads every module's source hash, but a test running this program is told it read no modules
+--- ([`Store.stub`] records a read by name). This relies on a build invariant: the build writes the stamps together
+--- with the rows they digest, so the result is the same regardless of module contents. A stamp read after this check
+--- stands for the modules it covers. A stamp of every module reports that through [`Store.reads`].
 function Store.stamped(): boolean
   local databases = borrowed()
   local binary = databases[#databases]
@@ -273,17 +256,18 @@ function Store.stamped(): boolean
   end)
 end
 
---- Tells a test that started this process what it read of the program through a value that stands for modules, as a
---- stamp of their rows does, which the store cannot see: the modules `names`, and with `every`, why it read all of
---- them. It only adds to what the test is told, so the test runs again for an edit to any module it names.
+--- Records module reads for a test that started this process, when the program reads a value that stands for modules
+--- (such as a stamp of their rows) that the store cannot observe directly. Pass the module `names`, and optionally
+--- `every` to explain why all modules were read. This only adds to the recorded reads, so the test reruns when any
+--- listed module changes.
 function Store.reads(names: {string}, every?: string)
   store.observe(names)
   if every ~= nil then store.observe_all(every) end
 end
 
---- The stub the binary carries for the standard-library module `name`, which the checker reads in place of its
---- source, where no declaration names it: false for a name it holds no such stub of, and where the binary carries no
---- database (a boot). Read as a read of `name` alone. Nil and a Failure where the query failed.
+--- Returns the stub the binary carries for the standard-library module `name`, which the checker reads in place of
+--- source when no declaration exists for `name`. Returns false if no such stub exists or if the binary carries no
+--- database (a boot). Recorded as a read of `name` alone. Returns nil and a Failure if the query fails.
 function Store.stub(name: string): (string | false) | (nil, Failure)
   local databases = borrowed()
   local binary = databases[#databases]
@@ -300,29 +284,25 @@ function Store.stub(name: string): (string | false) | (nil, Failure)
   return row:bytes(1)
 end
 
---- The names the binary's own `imports` table records the module
---- `name` requiring, sorted: none for a name it holds no row of. Nil
---- and a Failure when the query failed.
---- This walks the binary's module graph without a handle on every
---- module's rows (`databases`).
+--- Returns the sorted module names that `name` requires according to the binary's own `imports` table, or an empty
+--- list if no row exists. Returns nil and a Failure if the query fails. This walks the binary's module graph without
+--- a handle on every module's rows (`databases`).
 function Store.requires(name: string): ({string}) | (nil, Failure)
   local value, why = store.requires(name)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
 
---- Every database `require` searches, in search order: a project's
---- own ahead of the binary's, which is always last. Each is a handle
---- [`cosmic.sqlite`] reads through and never closes -- what a verb that
---- asks about the shipped tables (`docs`, `uses`, `catalog`) queries.
+--- Returns every database `require` searches, in search order. A project's own database comes ahead of the binary's,
+--- which is always last. Each handle is read through [`cosmic.sqlite`] and never closed. Verbs that inspect the
+--- shipped tables (`docs`, `uses`, `catalog`) query these handles.
 function Store.databases(): {Sqlite.Handle}
   return borrowed()
 end
 
---- The module `name` as the first database in search order holds it: the
---- file it was compiled from and its Teal source, which an uncaught error's
---- line is read from ([`Errors.position`]). Nil where none holds it with its
---- source.
+--- Returns the file path and Teal source of `name` from the first database in search order that holds it with source.
+--- [`Errors.position`] reads this source to show an uncaught error's line. Returns nil if no database holds `name`
+--- with source.
 function Store.module_source(name: string): Store.Source?
   local found = store.observed_as({ name }, function(): {Store.Source}
     for _, handle in ipairs(borrowed()) do
@@ -339,20 +319,18 @@ function Store.module_source(name: string): Store.Source?
   return found[1]
 end
 
---- One time zone's TZif file (RFC 8536), by IANA name, from the copy
---- of the tz database the binary's own database carries: the only zone
---- rules [`cosmic.time`] reads. Nil and a Failure when it carries no such zone
---- or the query failed; [`zone_names`] tells the two apart.
+--- Returns the TZif file (RFC 8536) for the IANA time zone `name` from the binary's own tz database. These are the
+--- only zone rules [`cosmic.time`] reads. Returns nil and a Failure if the zone is missing or the query fails. Use
+--- [`zone_names`] to tell the two apart.
 function Store.zoneinfo(name: string): (string) | (nil, Failure)
   local value, why = store.zoneinfo(name)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
 
---- One file of the browser-side libraries the binary carries for
---- [`cosmic.web`] to serve (`htmx.min.js`, `htmx-ext-sse.min.js`), with its
---- hashes and version, from the binary's own database. Nil and a Failure when it
---- carries no such file or the query failed.
+--- Returns a browser-side library file (`htmx.min.js`, `htmx-ext-sse.min.js`) with its hashes and version from the
+--- binary's own database, for [`cosmic.web`] to serve. Returns nil and a Failure if the file is missing or the query
+--- fails.
 function Store.web_asset(name: string): (Store.WebAsset) | (nil, Failure)
   local databases = borrowed()
   -- The binary's own database is always the last of them.
@@ -368,29 +346,24 @@ function Store.web_asset(name: string): (Store.WebAsset) | (nil, Failure)
     sha256 = row:text(2), sha384 = row:text(3), version = row:text(4) }
 end
 
---- Every time zone name the binary's own database carries, as a set,
---- or nil and a Failure when the query failed.
+--- Returns every time zone name in the binary's own database as a set, or nil and a Failure if the query fails.
 function Store.zone_names(): ({string:boolean}) | (nil, Failure)
   local names, why = store.zone_names()
   if names == nil then return nil, Failure.new(why) end
   return names
 end
 
---- The paths of the files the runtime holds open for the store, and no
---- other file: each database [`Store.databases`] hands out that is a
---- file, then its write-ahead log (`-wal`) and shared-memory file
---- (`-shm`), which SQLite opens beside it whether or not they exist yet.
---- What [`Sandbox.restrict`] grants on macOS, where Seatbelt checks a path
---- at every open.
+--- Returns the file paths the runtime holds open for the store, and no others. For each file-backed database from
+--- [`Store.databases`], this includes the database file, its write-ahead log (`-wal`), and its shared-memory file
+--- (`-shm`), which SQLite opens beside it whether or not they exist yet. [`Sandbox.restrict`] grants these paths on
+--- macOS, where Seatbelt checks a path at every open.
 function Store.paths(): {string}
   return store.paths()
 end
 
---- The commit this program was built from, which `cosmic build --stamp`
---- recorded in its own database (`cosmic help build`); nil for a program
---- built without `--stamp`, and for code that runs from source, as `-e` or
---- as a test. A program that wants a word for no stamp, such as
---- `unstamped`, says it itself.
+--- Returns the commit this program was built from, as recorded in its database by `cosmic build --stamp`
+--- (`cosmic help build`). Returns nil for a program built without `--stamp`, or for code running from source, `-e`,
+--- or a test. A program that wants a label for an unstamped build, such as `unstamped`, supplies it itself.
 ---
 ---     local stamp = Store.stamp()
 ---     print(if stamp ~= nil then stamp.version else "unstamped" end)
@@ -406,10 +379,9 @@ function Store.stamp(): Store.Stamp?
   return { commit = commit, day = day, modified = rest == "+modified", version = value }
 end
 
---- The database this program carries, as bytes, as [`Store.seal`] wrote
---- it: what [`Store.host_program`] takes, so a program made portable can
---- make a native one of itself. Nil and a Failure for a bare core started
---- on a database, which carries none.
+--- Returns the database bytes this program carries, as written by [`Store.seal`]. Pass these bytes to
+--- [`Store.host_program`] so a portable program can build a native one of itself. Returns nil and a Failure for a
+--- bare core started on a database, which carries no database of its own.
 ---
 ---     local program = assert(Store.host_program(assert(Store.own_database())))
 ---     assert(Fs.write("self-host", program, tonumber("755", 8)))
@@ -419,19 +391,15 @@ function Store.own_database(): (string) | (nil, Failure)
   return database
 end
 
---- A program of the running core and `database`, as bytes, laid out as
---- `cosmic build --host` lays one out: the core first, which the kernel
---- runs directly, with no launcher and no shell, then the database it
---- runs (its `main`). It runs only where this core runs. Write it with
---- [`Fs.write`] and mode 0755 to start it. In a web page, whose core is no
---- file, the program is `database` alone. `database` is a SQLite
---- database's bytes, as [`Store.seal`] writes one; nil and a Failure
---- when it is not one, or when this process has no artifact of its own
---- to take its core from (a bare core started on a database).
+--- Returns a program combining the running core and `database`, as bytes, laid out like `cosmic build --host`. The
+--- core comes first, which the kernel runs directly with no launcher or shell, followed by the database it runs (its
+--- `main`). It runs only where this core runs. Write it with [`Fs.write`] and mode 0755 to run it. In a web page,
+--- where the core is not a file, the program is `database` alone. `database` must be a SQLite database's bytes, as
+--- [`Store.seal`] writes them. Returns nil and a Failure if `database` is not a SQLite database, or if this process
+--- has no artifact of its own to take its core from (a bare core started on a database).
 ---
---- The program's modules run as the binary's own, trusted, raw bindings
---- included, whatever their names: make a program only of a database the
---- user chose to run, as [`Store.seal`] says of what it seals.
+--- The program's modules run as the binary's own, trusted and with raw bindings included, whatever their names. Make
+--- a program only from a database the user chose to run, as [`Store.seal`] says of what it seals.
 ---
 ---     local names = Store.closure({ "hello" })
 ---     assert(Store.seal(names, "hello.db", { main = "hello" }))
@@ -449,10 +417,9 @@ function Store.host_program(database: string): (string) | (nil, Failure)
   return program
 end
 
---- Calls `fn` searching only the binary's own database, as a process
---- that attached none would -- `require`, `meta`, `source` and
---- `databases` included -- then puts every other back where it was,
---- whether `fn` returned or raised. Nothing can be attached meanwhile.
+--- Calls `fn` while searching only the binary's own database, as if no other database were attached. This applies to
+--- `require`, `meta`, `source`, and `databases`. When `fn` returns or raises, every other database is restored to its
+--- place. Nothing can be attached while `fn` runs.
 function Store.alone(fn: function())
   store.alone(fn)
 end
@@ -463,17 +430,15 @@ local function text(value: string): Sqlite.Value
   return { text = value }
 end
 
---- Whether the searcher resolves `name` from the binary's own database
---- ahead of any other: everything under `cosmic.*` and `internal.cosmic.*`, and each wrapper of
---- a raw binding, which the searcher alone knows (it hands such a
---- module a second value when it loads). It takes the store's searcher
---- to be the last of `package.searchers`, where the core installs it.
+--- Returns whether the searcher resolves `name` from the binary's own database ahead of any other. This holds for
+--- everything under `cosmic.*` and `internal.cosmic.*`, and for each wrapper of a raw binding. Only the searcher
+--- knows the wrappers, because it hands a wrapper a second value when it loads it. Assumes the store's searcher is
+--- the last entry of `package.searchers`, where the core installs it.
 local function reserved(name: string): boolean
   if LibraryNames.has(name) then
     return true
   end
-  -- Only the binary's own tree has wrappers, and the searcher loads the
-  -- chunk it returns, which a name outside it need not be one.
+  -- Only the binary's own tree has wrappers. Calling the searcher loads the returned chunk, so skip other names.
   if name:sub(1, 15) ~= "internal.build." then
     return false
   end
@@ -482,8 +447,8 @@ local function reserved(name: string): boolean
   return raw is table
 end
 
---- The database whose row of `name` the search order finds; nil
---- and why when none holds one or a query failed.
+--- Returns the database whose row for `name` the search order finds. Returns nil and an error message if no database
+--- holds `name` or if a query fails.
 local function locate(name: string, required?: string): Handle?, string
   local databases = Store.databases()
   local count = #databases
@@ -504,8 +469,8 @@ local function locate(name: string, required?: string): Handle?, string
     (if required ~= nil then ", required by " .. required else "" end)
 end
 
---- [`locate`], raising where it fails: a name no database holds is a
---- degenerate argument, naming `name` and who `required` it.
+--- Calls [`locate`] and raises if it fails. A name no database holds is an invalid argument. The error names `name`
+--- and who `required` it.
 local function located(name: string, required?: string): Handle
   local db, trouble = locate(name, required)
   if db == nil then
@@ -514,12 +479,10 @@ local function located(name: string, required?: string): Handle
   return db
 end
 
---- The names `name` requires according to `db`'s `imports` rows. With
---- `types` false, an edge is dropped when the importer's bytecode lacks
---- the required name as a string constant, which is what Teal leaves of
---- a type-only require: the rule internal/build/test_key.tl's `erased` holds
---- its closures to, so a sealed program's modules are those the tests of
---- it ran against. Keep the two in step.
+--- Returns the names `name` requires according to `db`'s `imports` rows. When `types` is false, drops an edge if the
+--- importer's bytecode lacks the required name as a string constant (what Teal leaves of a type-only require). This
+--- matches the `erased` rule in internal/build/test_key.tl, so a sealed program holds the same modules its tests ran
+--- against. Keep the two in step.
 local function requires_of(db: Handle, name: string, types: boolean): {string}
   local read = store.observed_as({ name }, function(): Read
     local rows, trouble = db:rows(
@@ -541,20 +504,19 @@ local function requires_of(db: Handle, name: string, types: boolean): {string}
   return out
 end
 
---- Every module `roots` name and every module they require, directly or
---- not, sorted, over the `imports` rows of the databases the store
---- searches, each module's from the database the search finds it in
---- ([`Store.databases`], so a test declares `store`). A `local type`
---- require, which Teal erases and the program never loads, is left out
---- unless `opts.types` is true; the rows do not mark it, so it is told
---- by the importer's bytecode not holding the name (the rule the test
---- runner's closures follow), and a name that is also a string
---- there is followed. Only the `imports` rows are edges, and they hold
---- the literal names handed to `require` and to `pcall(require, ...)`.
---- A name computed at run time is none: the build refuses one
---- (`computed_require`), and a program that gets one past it fails when
---- it runs sealed. Raises naming a root, or a module a root requires,
---- that no searched database holds.
+--- Returns every module in `roots` and every module they require, directly or indirectly, sorted. Reads each module's
+--- `imports` rows from the database the search order finds it in ([`Store.databases`], so a test declares `store`).
+---
+--- Omits `local type` requires unless `opts.types` is true, because Teal erases them and the program never loads
+--- them. Because `imports` rows do not mark them, a require is treated as erased when the importer's bytecode does
+--- not contain the name (the rule the test runner's closures follow). If the name also appears as a string constant
+--- in that bytecode, the edge is followed.
+---
+--- Only `imports` rows count as edges, and they hold only literal names passed to `require` and
+--- `pcall(require, ...)`. A name computed at run time is not an edge. The build refuses one (`computed_require`), and
+--- a program that gets one past the build fails when it runs sealed.
+---
+--- Raises if no searched database holds a root or a module a root requires, naming the missing module.
 ---
 ---     local names = Store.closure({ "cosmic.json" })
 ---     print(#names, names[1])
@@ -585,10 +547,9 @@ function Store.closure(roots: {string}, opts?: Store.ClosureOptions): {string}
   return names
 end
 
---- Copies every row `query` yields from `from`, bound to `values`, into
---- `table_name` of `into`, column for column and each value as the
---- kind it was read as. `columns` names the destination's, in
---- `query`'s order. False and why when a statement fails.
+--- Copies every row `query` yields from `from` (bound to `values`) into `table_name` in `into`, preserving each
+--- value's type. `columns` lists the destination columns in `query`'s order. Returns false and an error message if a
+--- statement fails.
 local function copy_rows(from: Handle, into: Handle, table_name: string,
                          columns: {string}, query: string,
                          values?: {Sqlite.Value}): boolean, string
@@ -615,14 +576,16 @@ local function copy_rows(from: Handle, into: Handle, table_name: string,
   return true, ""
 end
 
---- The tables of a program database, as the core reads them
---- (core/store.c): module rows, their requires, every edge a type
---- checker follows from each (which a compile of a project reads of a
---- standard-library module it imports), declaration sources (empty here:
---- only a type checker reads one), the zones and CA roots
---- it falls back on, and what was decided at the writing. Their
---- columns are internal/build/schema.tl's, so a database written here and one
---- written by the build give the same rows for the same queries.
+--- The tables of a program database as the core reads them (core/store.c):
+---
+--- - module rows and their requires
+--- - every edge a type checker follows (which a project compile reads for imported standard-library modules)
+--- - declaration sources (empty here; only a type checker reads them)
+--- - fallback time zones and CA roots
+--- - metadata recorded when writing
+---
+--- Their columns match internal/build/schema.tl, so a database written here and one written by the build return the
+--- same rows for the same queries.
 local seal_schema: {string} = {
   "PRAGMA page_size = 4096",
   "PRAGMA auto_vacuum = 0",
@@ -653,9 +616,8 @@ local record MetaRow
   value: string
 end
 
---- Writes the database of `names` at `file` (see [`Store.seal`]), with
---- `identity`, the meta rows to record, and `main`. False and why on a
---- failure.
+--- Writes the database for `names` at `file` (see [`Store.seal`]), with the `identity` meta rows and `main`. Returns
+--- false and an error message on failure.
 local function write_database(names: {string}, file: string, main: string?,
                               identity: {MetaRow}, script: Store.Extra?,
                               data: boolean): boolean, string
@@ -686,20 +648,18 @@ local function write_database(names: {string}, file: string, main: string?,
         if source == nil then
           return nil, Failure.new(name .. ": " .. locate_trouble)
         end
-        -- The key is the compile's, which only the tree that compiled the
-        -- module can use, and `tests` names the tree's tests, which a
-        -- program never runs: both left empty, so the bytes are a
-        -- function of what the program runs and of its source.
+        -- Leave `key` and `tests` empty so the bytes depend only on what the program runs and its source. `key` is
+        -- usable only by the tree that compiled the module, and `tests` lists the tree's tests, which a program never
+        -- runs.
         local copied, why = copy_rows(source, db, "modules", module_columns,
           "SELECT path, file, kind, source_hash, X'', bytecode, '', source " ..
             "FROM modules WHERE path = ?1", { text(name) })
         if not copied then
           return nil, Failure.new(why)
         end
-        -- Every edge, within the set or not, as the database it came from
-        -- holds them: a compile that resolves the module follows each. A
-        -- database the core reads need not have the table (one attached
-        -- by hand), and gives none.
+        -- Copy every edge from the source database, whether in the set or not, because a compile that resolves the
+        -- module follows each one. A database the core reads (such as one attached by hand) need not have this table
+        -- and contributes no edges.
         local has_edges, has_trouble = source:rows(
           "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decl_imports'")
         if has_edges == nil then
@@ -714,8 +674,8 @@ local function write_database(names: {string}, file: string, main: string?,
             return nil, Failure.new(edges_why)
           end
         end
-        -- Only edges within the set: one left out (by type alone) would
-        -- dangle, and a closure of the sealed program would raise on it.
+        -- Copy only edges within the set. An edge to a module left out (such as a type-only import) would dangle, and
+        -- a closure of the sealed program would raise on it.
         local edges, edge_trouble = source:rows(
           "SELECT requires FROM imports WHERE path = ?1 ORDER BY requires",
           { text(name) })
@@ -758,9 +718,8 @@ local function write_database(names: {string}, file: string, main: string?,
           end
         end
       end
-      -- The zones cosmic.time falls back on where the host has none, and
-      -- the roots core/trust.c trusts and the files cosmic.web serves: carried
-      -- only for a program that holds the module that reads them.
+      -- Carry the time zones cosmic.time falls back on (when the host has none), the CA roots core/trust.c trusts,
+      -- and the files cosmic.web serves only when the program holds the module that reads them.
       if zones then
         local copied, why = copy_rows(binary_db, db, "zoneinfo", { "name", "data" },
           "SELECT name, data FROM zoneinfo ORDER BY name")
@@ -769,7 +728,7 @@ local function write_database(names: {string}, file: string, main: string?,
         end
       end
       if web then
-        -- A binary from before the table has none to carry.
+        -- A binary without this table has no files to carry.
         local has_web, has_trouble = binary_db:rows(
           "SELECT 1 FROM sqlite_master WHERE name = 'web_assets'")
         if has_web == nil then
@@ -827,56 +786,46 @@ local function write_database(names: {string}, file: string, main: string?,
   return true, ""
 end
 
---- Writes a database holding exactly the modules `names` and returns its
---- digest, the SHA-256 of its bytes in hex: a program's own store, which
---- a process started on it searches in place of the tree's. Each
---- module's row is the one the store's search order finds
---- (attached databases first, but the binary's own for `cosmic.*` and
---- the wrappers of raw bindings), carried with the `imports` rows of
---- those modules, and the `meta` rows a program needs to run: its
---- `core_sha256` (the digest of the core that seals, which a core started
---- on the file refuses to run unless it is its own), `runtime_basis` and
---- `image_hash` (a store that withholds it from a test seals its
---- `withheld_meta` row in its place, not the value), and `main` when `opts.main` names
---- the module to run (one of `names`). Only the `imports` rows between
---- the names given go along. Nothing else of the store goes
---- along -- no docs, tests, catalog or notices -- except the time zones,
---- only when `names` holds [`cosmic.time`], and the CA roots, only when
---- it holds [`cosmic.http`] or [`cosmic.tls`]'s own reader of them (which the closure of that
---- module has, and so that of [`cosmic.net`]). `names` is taken as the whole program, so it
---- is usually [`Store.closure`]'s result: a module it requires but
---- leaves out is one the program cannot load.
+--- Writes a database holding exactly the modules in `names` and returns the hex SHA-256 digest of its bytes. A
+--- process started on this database searches it in place of the tree's store.
 ---
---- The bytes depend only on the rows (written in order, then vacuumed),
---- so sealing the same names twice, in any checkout of the same tree run
---- by the same core (its SQLite version is in the file's header), writes
---- the same file. A module's `source` is among the rows -- an error's
---- line is read from it -- so an edit to a comment moves the digest; the
---- tests that name a module, and its compile key, do not. It is written whole or not at all.
---- It is written at `path`: the caller owns it, and removes it once no
---- run needs it.
+--- Each module's row comes from the database the search order finds it in: attached databases first, or the binary's
+--- own database for `cosmic.*` and wrappers of raw bindings. The sealed database carries only the `imports` rows
+--- between modules in `names`, plus the `meta` rows a program needs to run:
 ---
---- `opts.data = false` leaves out the time zones, CA roots and web files
---- that `names` would otherwise carry.
+--- - `core_sha256`: the digest of the sealing core (a core started on the file refuses to run unless it matches).
+--- - `runtime_basis` and `image_hash` (if the store withholds `image_hash` from a test, it seals `withheld_meta` in
+---   its place).
+--- - `main`, when `opts.main` names the module to run (must be in `names`).
 ---
---- `opts.extra` adds one module the store does not hold, a script compiled
---- this run, as the main (kind `main`, after the others): `names` may then
---- be empty, and nothing else of the row is the store's. Its name is none
---- of the sealed names, nor a module any searched database holds, nor under
---- `cosmic.`: it raises rather than shadow one.
+--- Nothing else from the store is included (no docs, tests, catalog, or notices), with two exceptions. Time zones are
+--- included only when `names` contains [`cosmic.time`]. CA roots are included only when `names` contains
+--- [`cosmic.http`] or [`cosmic.tls`]'s own reader (which the closures of [`cosmic.tls`] and [`cosmic.net`] include).
 ---
---- `opts.extra` is bytecode the caller made, which nothing checks as
---- [`Store.attach`] explains: it also needs `opts.unchecked_bytecode = true`,
---- or this raises naming it. A project build refuses `extra`.
+--- `names` is treated as the whole program, so callers usually pass the result of [`Store.closure`]. The program
+--- cannot load any required module left out of `names`.
 ---
---- The modules of a sealed database are the program's own, and run with
---- the trust any program the user can read runs with, raw bindings
---- included: seal only what the user chose to run. Raises when `names`
---- is empty, names a module no searched database holds,
---- or `opts.main` is not among them; otherwise nil and a Failure for a failure
---- to write, when the store records no `runtime_basis`, or when this process
---- has no core digest to record (one run from source, with no core of its
---- own).
+--- The file's bytes depend only on the rows, which are written in order and vacuumed. Sealing the same names twice in
+--- any checkout of the same tree writes the same file, as long as the same core runs it. The core's SQLite version is
+--- in the file's header. A module's `source` is among the rows because an error's line is read from it. An edit to a
+--- comment therefore moves the digest, while the tests that name a module and its compile key do not. The file is
+--- written at `path`, whole or not at all. The caller owns it and removes it once no run needs it.
+---
+--- `opts.data = false` leaves out the time zones, CA roots and web files that `names` would otherwise carry.
+---
+--- `opts.extra` adds one module the store does not hold, a script compiled this run, as the main module (kind `main`,
+--- after the others). `names` may then be empty, and nothing else in the row comes from the store. Sealing raises
+--- rather than shadow a sealed name, a module in any searched database, or a name under `cosmic.`.
+---
+--- `opts.extra` is bytecode the caller made, which nothing checks (as [`Store.attach`] explains). It also needs
+--- `opts.unchecked_bytecode = true`, or sealing raises and names it. A project build refuses `extra`.
+---
+--- The modules in a sealed database run with the same trust as any program the user can read, including raw bindings.
+--- Seal only what the user chose to run.
+---
+--- Raises if `names` is empty, if `names` includes a module no searched database holds, or if `opts.main` is not
+--- among them. Returns nil and a Failure if writing fails, if the store records no `runtime_basis`, or if this
+--- process has no core digest to record (such as a process run from source).
 ---
 ---     local names = Store.closure({ "cosmic.json" })
 ---     local digest = assert(Store.seal(names, "json.db"))
@@ -937,9 +886,8 @@ function Store.seal(names: {string}, path: string,
   end
   local identity: mut {MetaRow} = {
     { key = "core_sha256", value = core }, { key = "runtime_basis", value = basis } }
-  -- The rows are read raw, as the store holds them: a test's store that
-  -- withholds `image_hash` (its `withheld_meta` row names it) seals the
-  -- same marker in its place, and one that holds the value seals the value.
+  -- Read the rows raw as the store holds them. A test store that withholds `image_hash` (via its `withheld_meta` row)
+  -- seals that marker in its place. A store that holds the value seals the value.
   local withheld = store.meta("withheld_meta")
   local image = store.meta("image_hash")
   if withheld ~= nil then

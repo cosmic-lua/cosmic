@@ -1,8 +1,6 @@
---- Worked examples for [`cosmic.github`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table. A test has no network, so
---- each request goes to a stand-in for GitHub, [`Github.Options.request`];
---- a real call leaves `request` out.
+--- Worked examples for [`cosmic.github`], shown by `cosmic docs` under each demonstrated symbol and run by
+--- `cosmic test` like any other test (see doc/design.md's `examples` table). Tests have no network, so each request
+--- uses [`Github.Options.request`] as a stand-in for GitHub. A real call omits `request`.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -14,7 +12,7 @@ local Json = require("cosmic.json")
 local record Example
 end
 
---- The options of a call that GitHub answers with `status` and `body`.
+--- Returns options for a stubbed call that responds with `status` and `body`.
 local function answering(status: integer, body: string): Github.Options
   return { timeout_ns = Clock.seconds(30),
     request = function(method: string, url: string, _how: Http.RequestOptions): (Http.Reply) | (nil, Failure)

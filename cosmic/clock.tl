@@ -1,20 +1,16 @@
---- Clocks, sleeping, and spans of exact time, every one in nanoseconds,
---- so nothing above this module carries a unit it has to remember. It
---- needs nothing but [`cosmic.sys`]: a module that only reads a clock, waits
---- or builds a timeout takes this one rather than [`cosmic.time`], whose
---- calendar and time zone code it would otherwise depend on.
+--- Clocks, sleeping, and exact time spans, all in nanoseconds so callers never track units. It depends only on
+--- [`cosmic.sys`]: a module that only reads a clock, waits, or builds a timeout uses this module instead of
+--- [`cosmic.time`], avoiding calendar and time zone code.
 ---
---- A span is an integer of nanoseconds, which [`ms`], [`seconds`],
---- [`minutes`] and [`hours`] make from a count (`Clock.seconds(5)`) and
---- [`ceil`] counts back in a coarser unit. [`cosmic.time`] names a moment and
---- a span of the calendar.
+--- A span is an integer count of nanoseconds. [`ms`], [`seconds`], [`minutes`] and [`hours`] build a span from a
+--- count (`Clock.seconds(5)`), and [`ceil`] converts it back to a coarser unit. [`cosmic.time`] handles calendar
+--- moments and calendar spans.
 ---
---- [`span`] times a stretch of code by name, and [`report`] lists the names
---- by the time spent in each, to find where a program spends it. Under
---- `COSMIC_PROFILE` ([doc/performance.md](../doc/performance.md)) a span is a span of the profile too,
---- and [`phase`] marks a stretch for the profile alone.
+--- [`span`] times a stretch of code by name, and [`report`] lists the names by time spent. Under `COSMIC_PROFILE`
+--- ([doc/performance.md](../doc/performance.md)), each span also records a profile span, and [`phase`] marks a
+--- stretch for the profile alone.
 ---
---- A test of code that waits holds the clock with [`cosmic.clock.testing`], and so does not wait.
+--- A test of code that waits can hold the clock with [`cosmic.clock.testing`] so the test does not wait.
 
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -33,8 +29,8 @@ end
 --- Totals by span name.
 local type Spans = mut {string: Total}
 
---- `clock` read for a span's close, raising at the code the span ends where
---- it cannot be read: [`Clock.span`] read it when the span opened, so it can.
+--- Reads `clock` when a span closes, raising at the scope where the span ends if the read fails. [`Clock.span`]
+--- already read this clock when the span opened.
 local function closing_reading(clock: integer, name: string): integer
   local ns, trouble = sys.clock_gettime(clock)
   if ns == nil then
@@ -110,11 +106,9 @@ end
 
 local NS <const> = 1000000000
 
---- The wall clock in nanoseconds, which can step backwards when the host
---- adjusts it. Unlike os.time, it is not calendar seconds:
---- [`cosmic.time`]'s `civil` and `format_rfc3339` name it on the UTC
---- calendar. Raises when the clock cannot be read, which a host that runs
---- cosmic at all never refuses.
+--- Returns the wall clock in nanoseconds. It can step backwards when the host adjusts the clock. Unlike os.time, it
+--- is not calendar seconds: [`cosmic.time`]'s `civil` and `format_rfc3339` convert it to the UTC calendar. Raises
+--- when the clock cannot be read, which does not happen on a host that runs cosmic.
 function Clock.now_ns(): integer
   local reading, trouble = sys.clock_gettime(sys.CLOCK_REALTIME)
   if reading == nil then
@@ -123,11 +117,9 @@ function Clock.now_ns(): integer
   return reading
 end
 
---- A clock that only moves forward, for measuring elapsed duration in
---- nanoseconds. Use it for elapsed time in place of os.clock; it measures wall
---- duration, so load from other processes counts: [`cpu_ns`] measures the CPU
---- time of the calling thread. Raises when the clock cannot
---- be read, which a host that runs cosmic at all never refuses.
+--- Returns a reading in nanoseconds from a clock that only moves forward. Use it for elapsed time in place of
+--- os.clock. It measures wall duration, so load from other processes counts. For the CPU time of the calling thread,
+--- use [`cpu_ns`]. Raises when the clock cannot be read, which a host that runs cosmic never refuses.
 function Clock.monotonic_ns(): integer
   local reading, trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
   if reading == nil then
@@ -136,18 +128,16 @@ function Clock.monotonic_ns(): integer
   return reading
 end
 
---- The CPU time the calling thread has used, in nanoseconds: time it spent
---- running, which a sleep, a wait, load from other processes and the time of
---- other threads of this process do not advance. Use it to time work on this
---- thread against other work, where [`monotonic_ns`] would count a stretch in
---- which the host ran something else. Its zero is not a moment: only the
---- difference of two readings on one thread means anything, and a reading
---- taken on another thread is no reading of this one. Its resolution is the
---- host's, which can be a microsecond or a tick coarser than [`monotonic_ns`],
---- so time work long enough to read. Raises, saying so, when the host has no
---- CPU clock for a thread, since a wall clock in its place would time the load
---- on the host as well as the work: time the work with [`monotonic_ns`] then,
---- knowing what it counts.
+--- Returns the CPU time the calling thread has used, in nanoseconds. Only time spent running advances it. Sleep,
+--- waits, load from other processes, and other threads of this process do not. Use it to time work on this thread
+--- when [`monotonic_ns`] would count time the host ran something else.
+---
+--- Its zero is not a wall time. Only the difference of two readings on one thread has meaning, and a reading from
+--- another thread does not apply to this one. Its resolution is the host's, which can be a microsecond or a tick
+--- coarser than [`monotonic_ns`], so time work long enough to read.
+---
+--- Raises, saying so, when the host has no CPU clock for a thread, because a wall clock in its place would time host
+--- load as well as the work. In that case, time the work with [`monotonic_ns`], knowing what it counts.
 function Clock.cpu_ns(): integer
   local reading, trouble = sys.clock_gettime(sys.CLOCK_THREAD_CPUTIME_ID)
   if reading == nil then
@@ -157,11 +147,11 @@ function Clock.cpu_ns(): integer
   return reading
 end
 
---- Waits `ns` nanoseconds. In a task of [`Poll.run`] only that task waits, and the others run; anywhere else the
---- process sleeps, resuming the sleep when a signal interrupts it, so the whole time passes. A task the run is
---- killing, or one under a C call it cannot yield across (a `table.sort` comparator), sleeps the process too.
---- Returns true once the time has passed, or nil and a Failure: of kind "cancelled" where the task was cancelled
---- first, or the system's reason where it refused the sleep. Raises when `ns` is negative or not an integer.
+--- Waits `ns` nanoseconds. In a task of [`Poll.run`], only that task waits and the other tasks run. Anywhere else,
+--- the process sleeps and resumes if a signal interrupts it, so the full time passes. A task that the run is killing,
+--- or one inside a C call it cannot yield across (such as a `table.sort` comparator), sleeps the process too. Returns
+--- true once the time has passed, or nil and a Failure. The Failure has kind "cancelled" if the task was cancelled
+--- first, or the system's reason if the system refused the sleep. Raises when `ns` is negative or not an integer.
 ---
 ---     assert(Clock.sleep(Clock.ms(250)))
 function Clock.sleep(ns: integer): (true) | (nil, Failure)
@@ -179,9 +169,8 @@ function Clock.sleep(ns: integer): (true) | (nil, Failure)
   return true
 end
 
---- `n` units of `unit_ns` nanoseconds each, for the constructors below;
---- raises, blaming their caller, for a span that is not a whole number of
---- nanoseconds an integer holds.
+--- Returns `n` units of `unit_ns` nanoseconds each, for the constructors below. Raises at the constructor's caller if
+--- the result is not a whole number of nanoseconds that fits in an integer.
 local function span(n: number, unit_ns: integer, name: string): integer
   local kind = math.type(n)
   if kind == "integer" then
@@ -204,39 +193,32 @@ local function span(n: number, unit_ns: integer, name: string): integer
   end
 end
 
---- `n` milliseconds as nanoseconds: `Clock.ms(250)` is 250000000. A float
---- is as good as an integer when the span is a whole number of
---- nanoseconds, to within the rounding of the product (`Clock.ms(0.5)` is
---- 500000, and `Clock.seconds(1.005)` is 1005000000). Raises for anything
---- else: a span with a fraction of a nanosecond, or one outside what an
---- integer holds.
+--- Returns `n` milliseconds in nanoseconds: `Clock.ms(250)` is 250000000. Accepts a float when the span is a whole
+--- number of nanoseconds within product rounding (`Clock.ms(0.5)` is 500000, and `Clock.seconds(1.005)` is
+--- 1005000000). Raises if the span has a fractional nanosecond or does not fit in an integer.
 function Clock.ms(n: number): integer
   return span(n, 1000000, "Clock.ms")
 end
 
---- A timeout or a deadline's length: `Clock.seconds(5)` is 5000000000
---- nanoseconds. A count is held to what [`ms`] holds one to.
+--- `n` seconds as nanoseconds, for a timeout or a deadline: `Clock.seconds(5)` is 5000000000. Takes and refuses the
+--- same counts as [`ms`].
 function Clock.seconds(n: number): integer
   return span(n, NS, "Clock.seconds")
 end
 
---- Minutes as nanoseconds: `Clock.minutes(1.5)` is 90000000000. A
---- count is held to what [`ms`] holds one to.
+--- `n` minutes as nanoseconds, by the rules of [`ms`]: `Clock.minutes(1.5)` is 90000000000.
 function Clock.minutes(n: number): integer
   return span(n, 60 * NS, "Clock.minutes")
 end
 
---- Hours as nanoseconds: `Clock.hours(1)` is 3600000000000. A count is
---- held to what [`ms`] holds one to.
+--- Hours as nanoseconds: `Clock.hours(1)` is 3600000000000. [`ms`] says which `n` raise.
 function Clock.hours(n: number): integer
   return span(n, 3600 * NS, "Clock.hours")
 end
 
---- The count of `unit` nanoseconds that covers `ns`, rounded up, for a
---- raw call that takes its span as a count of one unit: `Clock.ceil(ns,
---- Clock.ms(1))` is the milliseconds a poll waits, and 1 for a single
---- nanosecond, where rounding down would make 0, no wait at all.
---- Raises for a `unit` below 1.
+--- Returns the number of `unit`-nanosecond steps that cover `ns`, rounded up. Use it for a raw call that takes a span
+--- in one unit: `Clock.ceil(ns, Clock.ms(1))` gives the milliseconds a poll waits, returning 1 for a single
+--- nanosecond instead of rounding down to 0 (no wait). Raises if `unit` is below 1.
 function Clock.ceil(ns: integer, unit: integer): integer
   if unit < 1 then
     error("clock: unit must be above 0", 2)
@@ -244,8 +226,8 @@ function Clock.ceil(ns: integer, unit: integer): integer
   return ns // unit + (if ns % unit ~= 0 then 1 else 0 end)
 end
 
---- When a wait of `timeout_ns` from now ends, on [`monotonic_ns`]: `nil` for a wait with no end, which a timeout of
---- `nil` means, and one too long for the clock to count (over 200 years). [`left`] says what is left of it.
+--- Returns the [`monotonic_ns`] reading when a wait of `timeout_ns` from now ends. Returns `nil` when `timeout_ns` is
+--- `nil` (no end) or too long for the clock to count (over 200 years). Use [`left`] to get the remaining time.
 function Clock.deadline(timeout_ns?: integer): integer?
   if timeout_ns == nil then return nil end
   local now = Clock.monotonic_ns()
@@ -253,57 +235,51 @@ function Clock.deadline(timeout_ns?: integer): integer?
   return now + timeout_ns
 end
 
---- What is left of a wait that ends at `deadline` on [`monotonic_ns`], from 0: `nil` for a wait with no end, as a
---- timeout of `nil` means. Take the deadline once (`Clock.deadline(limit)`) and pass `Clock.left(deadline)`
---- to each wait, so that all of them together end within `limit`.
+--- Returns the nanoseconds remaining until `deadline` on [`monotonic_ns`], clamped at 0, or `nil` when `deadline` is
+--- `nil` (no end). Compute the deadline once with `Clock.deadline(limit)` and pass `Clock.left(deadline)` to each
+--- wait so all waits together end within `limit`.
 function Clock.left(deadline?: integer): integer?
   if deadline == nil then return nil end
   return math.max(deadline - Clock.monotonic_ns(), 0)
 end
 
---- Times the code from here to the end of the block, by name: hold the
---- result in a `<close>` variable (`local _t <close> = Clock.span(spans,
---- "parse")`). When the block ends (at its `end`, a `return`, a `break`
---- or an error), the wall time ([`monotonic_ns`]) and the CPU time of this
---- thread ([`cpu_ns`]) since this call are added to `spans[name]`, and its
---- count goes up by one. In a loop's body each pass is a span. Spans nest:
---- an outer span's time holds the inner's, and a span inside one of the
---- same name adds its time to that name a second time. Both clocks are
---- read here, so a host with no CPU clock for a thread raises here, as
---- [`cpu_ns`] does, before the code it would time runs.
+--- Times the code from this call to the end of the block under `name`. Hold the result in a `<close>` variable
+--- (`local _t <close> = Clock.span(spans, "parse")`). When the block ends (at `end`, `return`, `break`, or an error),
+--- it adds the elapsed wall time ([`monotonic_ns`]) and thread CPU time ([`cpu_ns`]) to `spans[name]` and increments
+--- its count by one.
+---
+--- In a loop body, each pass is a span. Spans nest: an outer span includes the inner span's time, and a nested span
+--- with the same name adds its time to that name again. This call reads both clocks, so a host with no CPU clock for
+--- a thread raises here, as [`cpu_ns`] does, before the timed code runs.
 function Clock.span(spans: Clock.Spans, name: string): Clock.Span
   local opened: Span = { spans = spans, name = name, wall_ns = Clock.monotonic_ns(), cpu_ns = Clock.cpu_ns(),
     token = sys.profile_span_open(name) }
   return opened
 end
 
---- Marks the code from here to the end of the block as the phase `name`
---- of the profile `COSMIC_PROFILE` takes: hold the result in a `<close>`
---- variable (`local p <close> = Clock.phase("test.keying")`). Each sample
---- taken in it stands under `[name]`, and the profile totals its wall and
---- CPU time. [`Phase.next`] ends it and opens the next in its place, for
---- steps that follow each other. With no profile taken, it does nothing.
+--- Marks the code from this call to the end of the block as phase `name` in the profile taken by `COSMIC_PROFILE`.
+--- Hold the result in a `<close>` variable (`local p <close> = Clock.phase("test.keying")`). Each sample taken in the
+--- block is recorded under `[name]`, and the profile totals its wall and CPU time. [`Phase.next`] ends this phase and
+--- opens the next one for sequential steps. If no profile is active, it does nothing.
 function Clock.phase(name: string): Clock.Phase
   local opened: Phase = { token = sys.profile_span_open(name) }
   return opened
 end
 
---- Milliseconds of `ns`, to three places, as [`report`] shows them.
+--- Formats `ns` as milliseconds to three decimal places, as [`report`] shows them.
 local function ms_of(ns: integer): string
   return ("%.3f ms"):format(ns / 1000000)
 end
 
---- How many characters `name` shows as: its UTF-8 characters, or its
---- bytes where it is no valid UTF-8.
+--- Returns the display width of `name` in UTF-8 characters, or its byte length if it is not valid UTF-8.
 local function shown_width(name: string): integer
   return utf8.len(name) or #name
 end
 
---- The totals of `spans`, one line a name, the name that took the most wall
---- time first (by name where two took the same): the name, the count of
---- its spans, and their wall and CPU time in milliseconds, as in
---- `parse  12 spans, 35.201 ms wall, 30.002 ms cpu`. Names are padded to
---- the longest, so the counts line up when the lines are printed.
+--- Formats the totals of `spans` as one line per name, sorted by wall time descending (and by name on ties). Each
+--- line shows the name, span count, wall time, and CPU time in milliseconds, as in
+--- `parse  12 spans, 35.201 ms wall, 30.002 ms cpu`. Names are padded to the longest name so the counts align when
+--- printed.
 function Clock.report(spans: Clock.Spans): {string}
   local record Row
     name: string

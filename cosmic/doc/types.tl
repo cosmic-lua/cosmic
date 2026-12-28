@@ -1,14 +1,14 @@
---- The records [`cosmic.doc`] answers with: a view, its entries, lookups, examples, answers and uses. [`cosmic.doc`]
---- names each of them ([`Doc.View`] is this module's [`View`]); they are declared here so its parts share them.
+--- The records [`cosmic.doc`] returns: a view, its entries, lookups, examples, answers and uses. [`cosmic.doc`]
+--- re-exports each of them ([`Doc.View`] is this module's [`View`]). They are declared here so its parts share them.
 
 local Sqlite = require("cosmic.sqlite")
 local alias_members = require("internal.cosmic.alias_members")
 
 local record Types
-  --- A command of the view's program, which a row of `docs` describes: `cosmic test`, documented by the
-  --- overview of [`cmd/cosmic/help/test.tl`]. A lookup of `name` that also names a module points to the command,
-  --- its row's page shows its `usage`, `about`, `options` and `examples` under it, and a search reads them with
-  --- the row's own text.
+  --- A command of the view's program, described by a row of `docs` (for example, `cosmic test`, documented by the
+  --- overview of [`cmd/cosmic/help/test.tl`]). When `name` also names a module, a lookup points to the command. Its
+  --- row's page shows `usage`, `about`, `options` and `examples` under it, and search reads them with the row's own
+  --- text.
   record Command
     --- The word that runs it.
     name: string
@@ -30,21 +30,19 @@ local record Types
   record View
     --- The databases, in the order they are read.
     databases: {Sqlite.Handle}
-    --- Which databases are public sources, by index: one covers only
-    --- the modules it records as public ([`symbols.public_modules`]),
-    --- the standard library's in the binary a project builds with, which
-    --- is what the project sees of it. A project's own database, and
-    --- every database inside cosmic's own tree, cover everything.
+    --- Which databases are public sources, by index. A public source covers only the modules it records as public
+    --- ([`symbols.public_modules`]), such as the standard library in the binary a project builds with, which is what
+    --- the project sees of it. A project's own database, and every database inside cosmic's own tree, cover
+    --- everything.
     public: {integer: boolean}
     --- The index of the database that covers each module: the first that holds it.
     owners: {string: integer}
-    --- Which databases hold the last good rows of modules the tree's own lacks, by index: those a broken file kept
-    --- out of its last build. The links to those modules are there too, whichever file makes them.
+    --- Which databases, by index, hold the last good rows for modules that a broken file kept out of the tree's last
+    --- build. Links to those modules are there too, whichever file makes them.
     kept?: {integer: boolean}
-    --- How many places refer to a module/symbol pair, keyed by
-    --- `use_key` -- computed on demand, once per command, by
-    --- `effective_counts`, and cached here so several entries or
-    --- renders naming the same symbol query `uses` only once.
+    --- How many places refer to a module/symbol pair, keyed by `use_key`. Computed on demand once per command by
+    --- `effective_counts`, and cached here so several entries or renders naming the same symbol query `uses` only
+    --- once.
     use_counts: mut {string: integer}
     --- How many links name a module/symbol pair, as `use_counts`.
     link_counts: mut {string: integer}
@@ -60,17 +58,16 @@ local record Types
     mut bound?: {string: string}
     --- The commands of the documented program, none unless the caller sets them.
     mut commands: {Command}
-    --- The documented program, as its user types it, where it is not the tool ([`cosmic.doc.program`]): a page's
-    --- hints name its `docs` command, and no page counts the uses and links of a symbol, a program having no
-    --- command that lists them. Nil for the tool.
+    --- The documented program as its user types it, when it is not the tool ([`cosmic.doc.program`]). When set, a
+    --- page's hints name its `docs` command, and pages do not count a symbol's uses and links because a program has
+    --- no command that lists them. Nil for the tool.
     mut program?: string
-    --- Who alone may require each module of a database of the tree's own, by module, as [`Summary`]'s
-    --- `closed` says it: what the list of every module marks. Nil marks none.
+    --- Maps each module in a database of the tree's own to who alone may require it, as [`Summary`]'s `closed` says
+    --- it. Used for the marks in the list of every module. Nil marks none.
     mut marks?: function(db: Sqlite.Handle): {string: string}
   end
 
-  --- One worked example, matched to a symbol by content rather than by
-  --- name -- see `examples_for`.
+  --- One worked example, matched to a symbol by content rather than by name (see `examples_for`).
   record Example
     --- The example function's name.
     name: string
@@ -108,9 +105,8 @@ local record Types
     mut uses: integer
     --- How many links in their comments name it (`links`).
     mut links: integer
-    --- How many worked examples match it -- see `examples_for`. A
-    --- listing count, not the examples themselves: `render` fetches
-    --- those separately, only for the one entry it is showing.
+    --- How many worked examples match it (see `examples_for`). This is a listing count, not the examples themselves:
+    --- `render` fetches those separately, only for the one entry it shows.
     examples: integer
     --- Examples whose comments or checked source matched a free-text
     --- search. Kept on the result only; the database remains unchanged.
@@ -118,20 +114,19 @@ local record Types
   end
 
   record Lookup is {Entry}
-    --- Whether the query names its entries, which a search's entries only relate to.
+    --- Whether the query names the entries, rather than only relating to them.
     exact: boolean
-    --- How many entries, from the first, are named by the query; any
-    --- after them stand in for a raw binding it named (see `stand_ins`).
+    --- How many leading entries the query names. Any after them stand in for a raw binding the query named (see
+    --- `stand_ins`).
     named: integer
     --- Whether no entry carries every word of the query, and these carry
     --- some of them (see `closest`).
     closest: boolean
-    --- The query as it was looked up, where a word of it that no documentation holds was taken for the
-    --- nearest word one does; nil where the query was looked up as given.
+    --- The query as looked up, when a word that no documentation holds is replaced with the nearest word that some
+    --- documentation holds. Nil when the query is looked up as given.
     mut respelled?: string
-    --- The verb `cosmic <query>` when the query names a library module of
-    --- the same name: `page` in [`cosmic.doc`] ends the module's entries with a line
-    --- pointing to it, and it is not one of the entries. Nil otherwise.
+    --- The verb `cosmic <query>` when the query names a library module of the same name, or nil otherwise. `page` in
+    --- [`cosmic.doc`] ends the module's entries with a line pointing to it, and it is not one of the entries.
     mut verb?: Entry
     --- How many entries, from the first, are the modules the query names;
     --- the line for `verb` follows them. 0 when there are none.
@@ -145,15 +140,14 @@ local record Types
     lines: {string}
     --- Whether every word found something: the run's pass.
     found: boolean
-    --- What the summary counts ("2 named", "7 found"), led, when a
-    --- word found nothing, by the words that found nothing.
+    --- What the summary counts ("2 named", "7 found"). When any word found nothing, those words come first.
     said: string
   end
 
-  --- One entry of `cosmic docs --json`, a JSON object a line once encoded: see [`cosmic.doc.records`] for each
-  --- field. An optional field that is nil is absent from the object.
+  --- One entry of `cosmic docs --json`, encoded as one JSON object per line (see [`cosmic.doc.records`] for each
+  --- field). An optional field that is nil is absent from the object.
   record Record
-    --- The word the entry answers.
+    --- The query word this entry matches.
     query: string
     --- Whether the word names the entry, not only relates to it.
     exact: boolean
@@ -169,7 +163,7 @@ local record Types
     text: string
     --- Who alone may require its module, where only some may.
     closed?: string
-    --- True where the lookup reads the last build, the tree not building as it stands.
+    --- True when the lookup reads the last build because the tree does not build as it stands.
     stale?: boolean
     --- The file that declares it, from the root.
     file?: string
@@ -197,10 +191,13 @@ local record Types
     module: string
     --- The first sentence of its documentation; "" when it has none.
     text: string
-    --- Who alone may require it: "private to rules/returns/" for a module of a closed directory, "internal to
-    --- app/" for one an `internal` directory scopes, "for this tree alone" for one that says `--- @tree`, "" for one any
-    --- module may. [`cosmic.doc.index`] leaves it "": only
-    --- the list of every module judges it, by the view's `marks`.
+    --- Who alone may require this module:
+    --- - "private to rules/returns/" for a module in a closed directory
+    --- - "internal to app/" for one scoped by an `internal` directory
+    --- - "for this tree alone" for one marked `--- @tree`
+    --- - "" when any module may require it
+    ---
+    --- [`cosmic.doc.index`] leaves this field "". Only the list of every module sets it, using the view's `marks`.
     closed: string
   end
 
@@ -226,8 +223,8 @@ local record Types
     text: string
   end
 
-  --- An exported function no file but its own uses, tests and `main` left out ([`cosmic.doc.unused`]), with where
-  --- it is used.
+  --- An exported function that no other file uses, except tests ([`cosmic.doc.unused`]), with where it is used. A
+  --- `main` is never one.
   record Unused
     --- The module that declares it.
     module: string
@@ -237,16 +234,15 @@ local record Types
     file: string
     --- The line of `file` that declares it.
     line: integer
-    --- Whether code of its own file uses it: false and `tests` false is used nowhere, which is dead or reached by
-    --- name.
+    --- Whether code in its own file uses it. When both `own_file` and `tests` are false, nothing refers to the
+    --- function directly, so it is dead or reached by name.
     own_file: boolean
     --- Whether a test uses it.
     tests: boolean
   end
 
-  --- One row of `uses`, or of `links` (`link`): a link names the
-  --- symbol `module` and `symbol` name, or the file at `path` and, when
-  --- it is not "", the heading `anchor` of it.
+  --- One row of `uses`, or of `links` when `link` is true. A link targets either the symbol given by `module` and
+  --- `symbol`, or the file at `path` (and its heading `anchor` when `anchor` is not "").
   record Use
     --- The module that declares what is referred to; "" for a link to a file.
     module: string

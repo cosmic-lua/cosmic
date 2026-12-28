@@ -48,6 +48,7 @@ pub const left_out = [_][]const u8{
     "address.c", "boot.c",         "cache_owner.c",   "namespace_calls.c",
     "profile.c", "sandbox_root.c", "sandbox_rules.c", "socket.c",
     "spawn.c",   "startup.c",      "syscalls.c",
+    "watch.c",
 };
 
 fn leaves(names: []const []const u8, name: []const u8) bool {

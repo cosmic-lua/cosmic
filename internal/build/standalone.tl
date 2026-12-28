@@ -57,6 +57,7 @@ local CodeText = require("internal.build.code_text")
 local type Driver = require("internal.build.driver")
 local type Checker = require("internal.build.pipeline")
 local Globals = require("internal.cosmic.globals")
+local Loading = require("internal.cosmic.loading")
 local exit_status = require("internal.build.exit_status")
 local type importer = require("internal.build.importer")
 local log = require("internal.build.logger").log
@@ -170,6 +171,11 @@ local function loaded_in(file: string, code: string, env: mut {string: any}): st
     return nil, file .. ": " .. tostring(chunk_trouble)
   end
   return chunk, ""
+end
+
+--- Gives the program that is to run `loader`, which loads a file by the checker, for [`cosmic.load`].
+function standalone.lend(loader: function(asked: Loading.Asked): Loading.Loaded)
+  Loading.loader = loader
 end
 
 --- `code`, Lua the checker wrote of `file`, loaded as `file`'s chunk, with a `require` that resolves each of

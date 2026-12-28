@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.bigint`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.bigint`]. `cosmic docs` shows each one under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Bigint = require("cosmic.bigint")
 local Codec = require("cosmic.codec")
@@ -23,9 +22,8 @@ local prime = assert(Codec.unhex(
     "15728e5a8aacaa68ffffffffffffffff"
 ))
 
---- Whether `public`, as a peer sent it, is a value to compute with:
---- short enough to be a number here, and from 2 to the prime less 2, so
---- that the shared secret is not one the peer chose.
+--- Reports whether a peer's `public` value is valid to compute with. It must be short enough to be a number here and
+--- from 2 to the prime less 2, so the peer cannot choose the shared secret.
 local function acceptable(public: string): boolean
   if #public > Bigint.modulus_bytes then return false end
   local below = assert(Bigint.sub(prime, "\1"))
@@ -75,10 +73,8 @@ function Example.sub()
   assert(negative == nil and tostring(why) == "bigint: the difference is negative")
 end
 
---- The same arithmetic on secrets: the modulus is the last argument,
---- nothing is added before a subtraction, and each result is as wide as
---- the modulus, so neither the time taken nor a result's length says
---- anything of a value.
+--- The same arithmetic on secrets. The modulus is the last argument, nothing is added before a subtraction, and each
+--- result is as wide as the modulus. Neither the time taken nor a result's length reveals a value.
 function Example.secret_submod()
   local m = "\0\101"
   local a, b = "\7", "\200"
@@ -88,9 +84,8 @@ function Example.secret_submod()
   assert(difference == "\0\9" and back == "\0\7")
 end
 
---- A value blinded and unblinded, as a protocol hides one in transit:
---- multiplied by a mask modulo the prime, then by the mask's inverse,
---- which Fermat gives as the mask to the power of the prime less 2.
+--- A value blinded and unblinded, as a protocol hides one in transit. Multiply by a mask modulo the prime, then by
+--- the mask's inverse (by Fermat, the mask to the power of the prime less 2).
 function Example.secret_mulmod()
   local value = assert(Rand.entropy(32))
   local mask = assert(Rand.entropy(#prime))
@@ -101,10 +96,8 @@ function Example.secret_mulmod()
   assert(unblinded == assert(Bigint.pad(value, #prime)))
 end
 
---- A number below a modulus from a hash wider than it, as a signature
---- scheme derives a secret scalar: the 64 bytes are reduced whole, with
---- none cut off, and the scalar is as wide as the modulus whatever its
---- value.
+--- Derives a secret scalar below a modulus from a wider hash, as a signature scheme does. All 64 bytes are reduced
+--- without truncation, and the scalar is as wide as the modulus whatever its value.
 function Example.secret_mod()
   local order = assert(Codec.unhex("ffffffffffffffffffffffffffffffffbaaedce6af48a03bbfd25e8cd0364141"))
   local wide = Hash.digest("sha512", "a seed that is kept secret")
@@ -113,11 +106,9 @@ function Example.secret_mod()
   assert(#Bigint.reveal(scalar) == #order)
 end
 
---- A Diffie-Hellman exchange whose shared number is hidden as well as
---- the exponents: each side raises what it received to its secret with
---- [`Bigint.secret_powmod`], and the number both arrive at is as wide as the
---- prime whatever its value. The public values are [`Bigint.powmod`]'s:
---- a public base, and a result that is sent.
+--- A Diffie-Hellman exchange that hides the shared number as well as the exponents. Each side raises what it received
+--- to its secret with [`Bigint.secret_powmod`], and the shared number is as wide as the prime whatever its value.
+--- [`Bigint.powmod`] computes the public values, which use a public base and are sent.
 function Example.secret_powmod()
   local alice_secret = Bigint.hide((assert(Rand.entropy(32))))
   local bob_secret = Bigint.hide((assert(Rand.entropy(32))))
@@ -129,9 +120,8 @@ function Example.secret_powmod()
   assert(#alice_shared == #prime and Hash.equal(alice_shared, bob_shared))
 end
 
---- A secret split into two shares, neither of which says anything of
---- it alone: one is drawn, the other is the secret less it, and their
---- sum modulo the prime is the secret again, at the prime's width.
+--- A secret split into two shares, neither of which reveals the secret alone. One share is random, the other is the
+--- secret minus the first share, and their sum modulo the prime recovers the secret at the prime's width.
 function Example.secret_addmod()
   local secret = assert(Rand.entropy(32))
   local first = assert(Rand.entropy(#prime))
@@ -154,9 +144,8 @@ function Example.secret_add()
   assert(#Bigint.reveal(exponent) == 49 and apart == assert(Bigint.pad(together, #prime)))
 end
 
---- An exponent that is a product and a sum of secrets, as SRP's client
---- raises to `a + u*x`: the product is as wide as `u` and `x` together,
---- so the exponent's width is fixed by the three lengths.
+--- An exponent that is a product and a sum of secrets, as SRP's client computes `a + u*x`. The product is as wide as
+--- `u` and `x` together, so the three lengths fix the exponent's width.
 function Example.secret_mul()
   local a = assert(Rand.entropy(64))
   local u, x = Hash.digest("sha256", "public values"), Hash.digest("sha256", "salt and password")
@@ -170,10 +159,9 @@ function Example.secret_mul()
   assert(#Bigint.reveal(scaled) == 64 and #Bigint.reveal(exponent) == 65 and parts == assert(Bigint.pad(shared, #prime)))
 end
 
---- A secret kept as one from the moment it is drawn: the checker
---- refuses it to a function whose time shows a value
---- (`Bigint.mul(exponent, "\2")` does not compile), and
---- [`Bigint.reveal`] marks the one place its bytes leave, to be hashed.
+--- A secret kept as a secret from the moment it is drawn. The checker refuses to pass it to a function whose timing
+--- depends on values (`Bigint.mul(exponent, "\2")` does not compile). [`Bigint.reveal`] marks the one place its bytes
+--- leave, to be hashed.
 function Example.hide()
   local exponent = Bigint.hide((assert(Rand.entropy(32))))
   local public = Bigint.powmod("\2", exponent, prime)
