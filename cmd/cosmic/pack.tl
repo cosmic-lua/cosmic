@@ -267,7 +267,12 @@ local function make_app(dir: string, name: string, online: {string}): integer?, 
   if there == nil then return nil, tostring(unlisted) end
   -- A name with a mistake would have every visitor keep what it was to leave out.
   for _, path in ipairs(online) do
-    if left_out[path] ~= true then
+    local covered = left_out[path] == true
+    -- The walk does not enter a folder that is left out.
+    for _, other in ipairs(online) do
+      if other ~= path and Fs.within(path, other) then covered = true end
+    end
+    if not covered then
       return nil, "--online: " .. dir .. " has no " .. path .. " to leave out; name a file or folder as files.json does, such as docs/a.html"
     end
   end
@@ -400,7 +405,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   if #parsed.words > 1 then return refuse("it takes one file") end
   if parsed.words[1] == "" then return refuse("an empty file name") end
-  for _, option in ipairs({ "-o", "--page", "--online", "--cacert", "--onecrl", "--tzdata" }) do
+  for _, option in ipairs({ "-o", "--page", "--cacert", "--onecrl", "--tzdata" }) do
     if parsed.values[option] == "" then return refuse(option .. ": an empty file name") end
   end
   local out = parsed.values["-o"]
@@ -443,6 +448,9 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   if not app and parsed.values["--online"] ~= nil then
     return refuse("--online names what an app does not keep, and goes with --app")
+  end
+  if parsed.values["--online"] ~= nil and #online == 0 then
+    return refuse("--online: no file or folder")
   end
   if out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
