@@ -1,13 +1,13 @@
---- What a snippet of `cosmic agent` asks to have opened to the sandbox ([`Host.request_access`]): a file or directory
---- outside the working directory. The session is held in a sandbox of its own, which nothing in it can widen, so its
---- starter decides, outside of it: the judge of auto mode ([`cmd.cosmic.agent_auto`]) or the person. After a yes the
---- session ends between two requests to the model, and its starter starts it again with one more `--grant`; it then goes
---- on with the same turn. The grant ends with the run.
+--- Requests from a `cosmic agent` snippet to open a file or directory outside the working directory to the sandbox
+--- ([`Host.request_access`]). Because nothing inside the session's sandbox can widen it, the starter decides outside
+--- it, using the auto-mode judge ([`cmd.cosmic.agent_auto`]) or asking the person. After approval, the session exits
+--- between two model requests, and the starter restarts it with one more `--grant` to continue the same turn. The
+--- grant lasts only for that run.
 ---
---- The judge decides alone on reading, and running programs of, what lies beneath the home and has no hidden name on its
---- way (one below it opens with it). The rest is the person's to answer, each path to be written too: what is written
---- there (a script, a git hook) may run outside the sandbox later. What a `--grant` may not reach (the agent's own files,
---- its keys and MCP config) is refused as ever.
+--- The judge decides alone on reading or running programs under the home directory when no path component leading to
+--- the target is hidden. Hidden entries beneath the granted path open with it. Everything else goes to the person,
+--- including any write request: a file written there (a script, a git hook) may run outside the sandbox later. Paths
+--- that `--grant` cannot reach (the agent's own files, its keys, and MCP config) are always refused.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -19,14 +19,14 @@ local record AgentGrant
   record Wanted
     --- The real path, no link in it.
     path: string
-    --- What to do there: of `rwxc`, in this order.
+    --- Access letters from `rwxc`, in that order.
     letters: string
     --- The act in words, for the judge and the person: `read, write the directory "/home/ada/data" and all in it`.
     does: string
-    --- Why the judge may not say yes, so that the person is asked; nil where it may.
+    --- Why the judge cannot approve the request and must ask the person. Nil if the judge may approve it.
     left?: string
   end
-  --- Why the judge may not open a path that it may open to read.
+  --- Why the judge cannot approve write access to a path it may approve to read.
   WRITTEN: string
 end
 
@@ -38,7 +38,7 @@ local WORDS <const>: {{string}} = { { "r", "read" }, { "w", "write" }, { "x", "r
 --- The longest path that is shown to someone who decides, in bytes.
 local MOST_PATH <const> = 500
 
---- Why the judge may not open `path` with `letters`; nil where it may.
+--- Returns why the judge cannot open `path` with `letters`, or nil if the judge may.
 local function left_of(path: string, letters: string, home?: string): string?
   if home == nil or path == home or not Fs.within(path, home) then
     return "it is outside your home directory"
@@ -51,8 +51,8 @@ local function left_of(path: string, letters: string, home?: string): string?
   return nil
 end
 
---- What a request for `path` with `letters` in the working directory `cwd` asks for. Nil and why where
---- nobody is asked.
+--- Returns what a request for `path` with `letters` in the working directory `cwd` asks for. Returns nil and a
+--- failure if the request is refused without asking anyone.
 function AgentGrant.wanted(path: string, letters: string, cwd: string, home?: string): (AgentGrant.Wanted) | (nil, Failure)
   local real, why = Fs.absolute(path)
   if real == nil then return nil, why end
@@ -81,7 +81,7 @@ function AgentGrant.wanted(path: string, letters: string, cwd: string, home?: st
       does[#does + 1] = word
     end
   end
-  -- A start refuses these, so they are refused with what to ask for.
+  -- A start refuses these combinations, so refuse them here and say what to ask for.
   local function has(letter: string): boolean return kept:find(letter, 1, true) ~= nil end
   if has("x") and not has("r") then return nil, Failure.new("x needs r too") end
   if has("c") and not has("w") then return nil, Failure.new("c needs w too") end

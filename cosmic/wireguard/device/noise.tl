@@ -1,21 +1,15 @@
---- WireGuard's messages and its handshake, Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s,
---- byte for byte as wireguard-go (Tailscale's fork) writes and reads
---- them: the handshake initiation and response, the cookie reply, the
---- transport header, mac1 and mac2. Every step takes its randomness
---- (ephemeral keys, indices, nonces) and its time as arguments, so fixed
---- inputs give fixed bytes; [`cosmic.wireguard.device`] draws them and
---- runs the protocol around these steps.
+--- WireGuard's messages and handshake (Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s), byte for byte as wireguard-go
+--- (Tailscale's fork) writes and reads them. Covers the handshake initiation and response, cookie reply, transport
+--- header, mac1 and mac2. Every step takes its randomness (ephemeral keys, indices, nonces) and its time as
+--- arguments, so fixed inputs give fixed bytes. [`cosmic.wireguard.device`] supplies those values and runs the
+--- protocol around these steps.
 ---
---- A handshake is hybrid where both peers agree (Tailscale's
---- Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s): the initiation
---- carries an ML-KEM-768 encapsulation key and the response a ciphertext
---- to it, mixed into the keys, so a recording of the handshake stays
---- private against a quantum computer. Neither peer falls back to the
---- other kind.
+--- A handshake is hybrid when both peers agree (Tailscale's Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s). The
+--- initiation carries an ML-KEM-768 encapsulation key and the response carries a ciphertext for it, mixed into the
+--- keys so a recorded handshake stays private against a quantum computer. Neither peer falls back to the other kind.
 ---
---- The handshake steps fail, with nil and why, on a message that does not
---- authenticate and on a peer's key of low order. They never raise on a
---- message's bytes.
+--- The handshake steps return nil and a reason when a message fails authentication or a peer's key has low order.
+--- They never raise on a message's bytes.
 
 local Cipher = require("cosmic.cipher")
 local Hash = require("cosmic.hash")
@@ -165,30 +159,27 @@ local function type_word(kind: integer, retry: boolean): string
   return string.pack("<I4", kind | bit)
 end
 
---- The type of `message` and whether it has the retry bit; nil where it
---- is shorter than a word.
+--- Returns the type of `message` and whether it has the retry bit, or nil if `message` is shorter than a word.
 function Noise.kind(message: string): (integer, boolean) | (nil)
   if #message < 4 then return nil end
   local word = string.unpack("<I4", message)
   return word & ~RETRY_BIT, (word & RETRY_BIT) ~= 0
 end
 
---- The 32 bytes this side's static key `secret` shares with a peer's
---- static `public` key, computed once for a peer: nil where the peer's
---- key is of low order, which leaves the peer unable to handshake, as in
+--- Returns the 32-byte shared secret between this side's static key `secret` and a peer's static key `public`,
+--- computed once per peer. Returns nil if `public` has low order, leaving the peer unable to handshake, as in
 --- wireguard-go.
 function Noise.static_static(secret: Key.Secret, public: string): string?
   local shared = secret:agree(x25519(public))
   return shared
 end
 
---- The key mac1 is computed under, for messages to the holder of
---- `public` (32 bytes).
+--- Returns the key used to compute mac1 for messages to the holder of `public` (32 bytes).
 function Noise.mac1_key(public: string): string
   return blake2s(LABEL_MAC1 .. public)
 end
 
---- The key a cookie reply to the holder of `public` is sealed under.
+--- Returns the key used to seal a cookie reply to the holder of `public`.
 function Noise.cookie_key(public: string): string
   return blake2s(LABEL_COOKIE .. public)
 end
@@ -198,10 +189,8 @@ local function mac(key: string, data: string): string
   return Hash.blake2s(data, { key = key, size = 16 })
 end
 
---- `message`, a handshake message whose last 32 bytes are placeholders,
---- with its mac1 under `mac1_key` and its mac2 under `cookie` (zeros
---- without one). Returns the message and its mac1, which a cookie reply
---- to it is bound to.
+--- Fills the 32 placeholder bytes at the end of handshake `message` with its mac1 under `mac1_key` and its mac2 under
+--- `cookie` (zeros if `cookie` is nil). Returns the message and its mac1, which a cookie reply binds to.
 function Noise.add_macs(message: string, mac1_key: string, cookie?: string): (string, string)
   local body = message:sub(1, #message - 32)
   local mac1 = mac(mac1_key, body)
@@ -210,29 +199,27 @@ function Noise.add_macs(message: string, mac1_key: string, cookie?: string): (st
   return body .. mac1 .. mac2, mac1
 end
 
---- Whether `message`'s mac1 is right under `mac1_key`, this side's own.
+--- Returns whether `message`'s mac1 is valid under this side's `mac1_key`.
 function Noise.check_mac1(message: string, mac1_key: string): boolean
   local n = #message
   if n < 32 then return false end
   return Hash.equal(mac(mac1_key, message:sub(1, n - 32)), message:sub(n - 31, n - 16))
 end
 
---- The cookie of `source` (the bytes naming where a message came from)
---- under the 32-byte `secret`.
+--- Returns the cookie for `source` (the bytes identifying where a message came from) under the 32-byte `secret`.
 function Noise.cookie(secret: string, source: string): string
   return mac(secret, source)
 end
 
---- Whether `message`'s mac2 is right for `cookie`.
+--- Returns whether `message`'s mac2 is valid for `cookie`.
 function Noise.check_mac2(message: string, cookie: string): boolean
   local n = #message
   if n < 32 then return false end
   return Hash.equal(mac(cookie, message:sub(1, n - 16)), message:sub(n - 15, n))
 end
 
---- A cookie reply to `message`, a handshake message whose sender chose
---- `receiver`: `cookie` sealed with XChaCha20-Poly1305 under `cookie_key`
---- (this side's own) and the 24-byte `nonce`, bound to the message's mac1.
+--- Returns a cookie reply to handshake `message`, whose sender chose `receiver`. Seals `cookie` with
+--- XChaCha20-Poly1305 under this side's `cookie_key` and the 24-byte `nonce`, bound to `message`'s mac1.
 function Noise.cookie_reply(message: string, receiver: integer, cookie_key: string, cookie: string,
                             nonce: string): string
   local n = #message
@@ -241,9 +228,8 @@ function Noise.cookie_reply(message: string, receiver: integer, cookie_key: stri
     Cipher.seal("xchacha20-poly1305", cookie_key, nonce, cookie, mac1)
 end
 
---- The receiver index of a cookie reply, a response or a transport
---- message: the second word for the first and last, the third for a
---- response. Nil where the message is too short to hold it.
+--- Returns the receiver index of a cookie reply, response or transport message: the third word for a response, and
+--- the second word for the others. Returns nil if `message` is too short to hold it.
 function Noise.receiver(message: string): integer?
   local kind = Noise.kind(message)
   local at = if kind == Noise.RESPONSE then 9 else 5 end
@@ -251,9 +237,8 @@ function Noise.receiver(message: string): integer?
   return (string.unpack("<I4", message, at))
 end
 
---- The cookie in `reply`, opened under `cookie_key` (the peer's) and
---- bound to `last_mac1`, the mac1 of the message it answers; nil where
---- it does not open.
+--- Returns the cookie in `reply`, opened under the peer's `cookie_key` and bound to `last_mac1` (the mac1 of the
+--- message `reply` answers). Returns nil if it does not open.
 function Noise.open_cookie(reply: string, cookie_key: string, last_mac1: string): string?
   if #reply ~= Noise.COOKIE_REPLY_SIZE then return nil end
   -- After the type (4 bytes) and the receiver index (4), the nonce, then the sealed cookie.
@@ -262,9 +247,8 @@ function Noise.open_cookie(reply: string, cookie_key: string, last_mac1: string)
   return cookie
 end
 
---- The handshake initiation `input` describes, with zero macs for
---- [`Noise.add_macs`], and the initiator's state. Nil and why where the
---- responder's key is of low order.
+--- Returns the handshake initiation described by `input` (with zero macs for [`Noise.add_macs`]) and the initiator's
+--- state. Returns nil and a reason if the responder's key is of low order.
 function Noise.initiation(input: InitiationInput): (string, Handshake) | (nil, string)
   local kem = input.kem
   local hybrid = kem ~= nil
@@ -287,10 +271,9 @@ function Noise.initiation(input: InitiationInput): (string, Handshake) | (nil, s
   }
 end
 
---- The first half of reading an initiation, as far as the sender's
---- static key: the responder's state so far, and the sender's static
---- public key (32 bytes), by which the caller finds the peer. Nil and why
---- where it does not open. `message` is a whole initiation of either size.
+--- Reads the first half of an initiation up to the sender's static key. Returns the responder's state so far,
+--- including the sender's 32-byte static public key so the caller can find the peer. `message` is a whole initiation
+--- of either size. Returns nil and a reason if it does not open.
 function Noise.read_initiation(static: Key.Secret, message: string): (Handshake) | (nil, string)
   local hybrid = #message == Noise.HYBRID_INITIATION_SIZE
   if not hybrid and #message ~= Noise.INITIATION_SIZE then
@@ -322,10 +305,8 @@ function Noise.read_initiation(static: Key.Secret, message: string): (Handshake)
   }
 end
 
---- The second half of reading an initiation: `handshake` from
---- [`Noise.read_initiation`] advanced past the timestamp, and the
---- timestamp, 12 bytes. Nil and why where it does not open, in which
---- case `handshake` is as it was.
+--- Reads the second half of an initiation, advancing `handshake` (from [`Noise.read_initiation`]) past the timestamp
+--- and returning the 12-byte timestamp. Returns nil and a reason if it does not open, leaving `handshake` unchanged.
 function Noise.finish_initiation(handshake: Handshake, message: string, static_static: string): (string) | (nil, string)
   if static_static == ZERO32 then return nil, "the peer's key is of low order" end
   local state = handshake.state:copy()
@@ -337,9 +318,8 @@ function Noise.finish_initiation(handshake: Handshake, message: string, static_s
   return timestamp
 end
 
---- The response to the initiation `handshake` read, with zero macs, and
---- `handshake` advanced to its end. Nil and why where a key is of low
---- order, in which case `handshake` is as it was.
+--- Builds the response (with zero macs) to the initiation that `handshake` read, and advances `handshake` to its end.
+--- Returns nil and a reason if a key is of low order, leaving `handshake` unchanged.
 function Noise.response(handshake: Handshake, input: ResponseInput): (string) | (nil, string)
   local state = handshake.state:copy()
   local ephemeral = input.ephemeral.public.bytes
@@ -371,10 +351,9 @@ function Noise.response(handshake: Handshake, input: ResponseInput): (string) | 
     string.rep("\0", 32)
 end
 
---- Reads `message`, a response to the initiation `handshake` began, with
---- the initiator's static key and the preshared key: `handshake` advanced
---- to its end, with the responder's index. Nil and why where it does not
---- authenticate, in which case `handshake` is as it was.
+--- Reads `message`, a response to the initiation that `handshake` began, using the initiator's `static` key and the
+--- preshared key `psk`. Advances `handshake` to its end with the responder's index and returns true. Returns nil and
+--- a reason if it does not authenticate, leaving `handshake` unchanged.
 function Noise.read_response(handshake: Handshake, static: Key.Secret, message: string,
                              psk: string): (true) | (nil, string)
   local size = if handshake.hybrid then Noise.HYBRID_RESPONSE_SIZE else Noise.RESPONSE_SIZE end
@@ -408,25 +387,23 @@ function Noise.read_response(handshake: Handshake, static: Key.Secret, message: 
   return true
 end
 
---- The two transport keys of a finished handshake: the initiator's
---- sending key, then its receiving key (the responder's the other way
---- round).
+--- Returns the two transport keys of a finished handshake: the initiator's sending key, then its receiving key
+--- (reversed for the responder).
 function Noise.keys(handshake: Handshake): (string, string)
   local first, second = handshake.state:split()
   return first, second
 end
 
---- The 12-byte TAI64N label of `unix_ns`, nanoseconds since 1970, as
---- wireguard-go writes it: the nanoseconds cut to multiples of 2^24, so
---- the time a handshake was sent is not told finer than about 17 ms.
+--- Returns the 12-byte TAI64N label for `unix_ns` (nanoseconds since 1970), matching wireguard-go. Truncates the
+--- nanoseconds to a multiple of 2^24, so handshake times are no finer than about 17 ms.
 function Noise.tai64n(unix_ns: integer): string
   local seconds = unix_ns // 1000000000
   local nanos = unix_ns % 1000000000
   return string.pack(">I8I4", 0x400000000000000a + seconds, nanos & ~0xffffff)
 end
 
---- How many zero bytes pad a plaintext of `size` bytes, as wireguard-go
---- pads it: to a multiple of 16, but never past `mtu`.
+--- Returns the number of zero bytes needed to pad a plaintext of `size` bytes, matching wireguard-go: up to a
+--- multiple of 16, but never past `mtu`.
 function Noise.padding(size: integer, mtu: integer): integer
   local last = size
   if last > mtu then last = last % mtu end
@@ -435,9 +412,8 @@ function Noise.padding(size: integer, mtu: integer): integer
   return padded - last
 end
 
---- A transport message: `plaintext`, then bytes `first` to `last` of
---- `rest` (all of it where nil), then `pad` zero bytes, sealed under
---- `key` with `counter`, to the peer's `receiver` index.
+--- Returns a transport message sealed under `key` with `counter` for the peer's `receiver` index. The payload is
+--- `plaintext`, followed by bytes `first` to `last` of `rest` (all of `rest` if nil), then `pad` zero bytes.
 function Noise.transport(key: string, receiver: integer, counter: integer, plaintext: string,
                          rest?: string, first?: integer, last?: integer, pad?: integer): string
   local header = string.pack("<I4I4i8", Noise.TRANSPORT, receiver, counter)
@@ -445,8 +421,8 @@ function Noise.transport(key: string, receiver: integer, counter: integer, plain
     pad)
 end
 
---- The plaintext of the transport message `message` under `key`, and its
---- counter; nil where it does not open.
+--- Returns the plaintext and counter of the transport message `message` opened under `key`. Returns nil if it does
+--- not open.
 function Noise.open_transport(key: string, message: string): (string, integer) | (nil)
   if #message < Noise.KEEPALIVE_SIZE then return nil end
   local counter = string.unpack("<i8", message, 9)

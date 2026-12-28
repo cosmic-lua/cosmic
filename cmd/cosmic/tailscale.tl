@@ -1,71 +1,59 @@
---- `cosmic tailscale`: the machine's own Tailscale node from the command
---- line, through [`cosmic.tailscale`], with no `tailscale` binary: what
---- a program would ask the daemon, asked by hand.
+--- `cosmic tailscale` talks to the machine's own Tailscale node from the command line through [`cosmic.tailscale`],
+--- without a `tailscale` binary.
 ---
---- `cosmic tailscale status` prints this node and each peer, one line
---- each: its first address, its MagicDNS name, its owner (its tags, for
---- a tagged node), its OS and how traffic reaches it. A node that is not
---- running says its state first, and exits 1, as `tailscale status` does.
+--- `cosmic tailscale status` prints this node and each peer, one line each. Each line shows the node's first address,
+--- MagicDNS name, owner (or tags, for a tagged node), OS, and how traffic reaches it. If the node is not running,
+--- `status` prints its state first and exits 1, as `tailscale status` does.
 ---
---- `cosmic tailscale whois <address>` prints the node an address of the
---- tailnet belongs to, the user it acts for and the capabilities the
---- tailnet policy's grants give it on this node, one line each. An
---- address no node has exits 1. `whois` and `ping` take a node's name
---- too (its MagicDNS name, the name's first label or its host name),
---- which `status` turns into the node's first address.
+--- `cosmic tailscale whois <address>` prints the node a tailnet address belongs to, the user it acts for, and the
+--- capabilities the tailnet policy grants it on this node, one line each. `whois` exits 1 if no node has the
+--- address. Both `whois` and `ping` also take a node's name (its MagicDNS name, that name's first label, or its host
+--- name), which `status` resolves to the node's first address.
 ---
---- `cosmic tailscale cert [domain]` gets the certificate of one of the
---- node's names ([`Status.cert_domains`], the first by default) and its
---- key, and writes them to `<domain>.crt` and `<domain>.key`, as the
---- `tailscale cert` command does, or to `--cert-file` and `--key-file`
---- (`-`: standard output, the key first where both go there). The key
---- file gets mode 0600. Each is written to `<file>.new` and renamed over
---- its name once both are written, so a failed write leaves the old
---- pair as it was. `--min-validity
+--- `cosmic tailscale cert [domain]` fetches the certificate and key for one of the node's names
+--- ([`Status.cert_domains`], the first by default). It writes them to `<domain>.crt` and `<domain>.key`, as
+--- `tailscale cert` does, or to `--cert-file` and `--key-file`. Use `-` for standard output; if both go to standard
+--- output, the key comes first. The key file gets mode 0600. Each file is written to `<file>.new` and renamed into
+--- place once both succeed, so a failed write leaves the old pair intact. `--min-validity
 --- <duration>` (`30d`, `12h`) has the daemon renew first a certificate
 --- that expires sooner.
 ---
---- `cosmic tailscale ping <address>` prints the round trip to a peer over
---- the tailnet, and the path the reply took; `--kind` picks the ping
---- (`disco`, `ICMP`, `TSMP` or `peerapi`).
+--- `cosmic tailscale ping <address>` prints the round-trip time to a peer over the tailnet and the path the reply
+--- took. `--kind` chooses the ping type (`disco`, `ICMP`, `TSMP` or `peerapi`).
 ---
---- `cosmic tailscale file` sends and takes files with Taildrop. `file
---- targets` lists the nodes a file can go to; `file send <file|->
+--- `cosmic tailscale file` sends and receives files with Taildrop. `file targets` lists the nodes a file can go to.
+--- `file send <file|->
 --- <target>` sends one, streamed, to a target named by its MagicDNS name,
---- the name's first label, its host name, an address or its stable id,
---- under the file's own name or `--name` (which standard input needs,
---- and which is read whole first: a send names its size before its bytes).
---- `file list` lists the files sent to this node that wait, with their
---- sizes; `file get <dir>` writes each into the directory, through a
---- temporary file renamed into place, prints the path it wrote, and has
---- the daemon drop it (`--keep` leaves it waiting). A file whose name is
---- taken is skipped and waits on, exiting 1, unless `--conflict
---- overwrite` writes over it or `--conflict rename` writes `name (1).ext`.
---- `--wait` waits for a file when none waits yet.
+--- the name's first label, its host name, an address or its stable id. It uses the file's own name or `--name`.
+--- Standard input requires `--name` and is read in full first, because a send must state its size before its bytes.
+--- `file list` lists the waiting files sent to this node, with their sizes. `file get <dir>` writes each file into
+--- `<dir>` through a temporary file renamed into place, prints the path it wrote, and removes the file from the
+--- daemon (`--keep` leaves it waiting). If a file's name already exists, `file get` skips it, leaves it waiting, and
+--- exits 1. Pass `--conflict overwrite` to replace it, or `--conflict rename` to write `name (1).ext`. `--wait` waits
+--- for a file when none is waiting.
 ---
---- `cosmic tailscale proxy`, `browse`, `run`, `connect` and `forward` ask
---- no daemon: they join a tailnet as a node of their own
---- ([`cmd/cosmic/tailnet.tl`], loaded for them alone).
+--- `cosmic tailscale proxy`, `browse`, `run`, `connect` and `forward` do not use a daemon. They join a tailnet as
+--- their own node ([`cmd/cosmic/tailnet.tl`], loaded only for them).
 ---
---- `--json` prints the result of `status`, `whois` or `ping` as a JSON
---- object, the fields of [`cosmic.tailscale`]'s record, and `file targets`
---- and `file list` as an object a line. `--socket
+--- `--json` prints the result of `status`, `whois` or `ping` as a JSON object with the fields of
+--- [`cosmic.tailscale`]'s record. For `file targets` and `file list`, it prints one JSON object per line. `--socket
 --- <path>` names the daemon's socket, where it is not where
---- [`Tailscale.connect`] looks; those that ask no daemon take neither.
+--- [`Tailscale.connect`] looks. Subcommands that do not use a daemon accept neither flag.
 ---
---- Each node chooses its own names, OS and tags, so the text a command
---- prints, and each complaint, has its control bytes, C1 controls, bidi
---- and other invisible format characters ([`bare.spoofing`]) and bytes
---- that are not UTF-8 written as `\xHH`; `--json` writes each of those
---- characters as a `\uXXXX` escape.
+--- Each node chooses its own names, OS and tags, so text output and error messages write control bytes, C1 controls,
+--- bidi and other invisible format characters ([`bare.spoofing`]), and non-UTF-8 bytes as `\xHH`. `--json` writes
+--- each of those characters as a `\uXXXX` escape.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a node that is
---- not running, an address or name no node has, a node with no name for a
---- certificate, or a file that waits on a name already there, 2 a command
---- line it refuses, 5 a daemon that could not be asked or refused, or a
---- read or a write that failed. Those that ask no daemon exit
---- as [`cmd.cosmic.help.tailscale`] says. Complaints go to standard error as
---- `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Like `cosmic json`, it prints no summary. Exit codes:
+---
+--- - `0`: success.
+--- - `1`: the node is not running, no node has the given address or name, the node has no name for a certificate, or
+---   a waiting file collides with an existing name.
+--- - `2`: invalid command line.
+--- - `5`: the daemon could not be reached or refused the request, or a read or write failed.
+---
+--- Subcommands that do not use a daemon exit as [`cmd.cosmic.help.tailscale`] describes. Errors go to standard error
+--- as `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
 local Clock = require("cosmic.clock")
@@ -89,33 +77,31 @@ local record verb
     reader: Stream.Reader
     size: integer
   end
-  --- Where `run` writes and which daemon it asks: what a test stands in
-  --- for.
+  --- Where `run` writes and which daemon it connects to, so tests can replace them.
   record Io is bare.Io
     --- Writes a file whole with a mode: [`Fs.write`].
     write: function(path: string, data: string, mode: integer): boolean, string
     --- Renames a file over another: [`Fs.rename`].
     rename: function(from: string, to: string): boolean, string
-    --- A file to read as it is sent, and its size: [`Stream.open`] and
-    --- [`Fs.stat`]; a directory is refused.
+    --- Opens a file for sending and returns its reader and size ([`Stream.open`] and [`Fs.stat`]). Refuses
+    --- directories.
     open: function(path: string): verb.Opened?, string
     --- Standard input: [`bare.stdin`].
     stdin: bare.Stdin
-    --- A file written through a temporary neighbour, renamed into place
-    --- on `close`: [`Stream.create`].
+    --- Creates a file through a temporary neighbor, renamed into place on `close` ([`Stream.create`]).
     create: function(path: string): Stream.Writer?, string
-    --- Whether a path is there, as [`Fs.status`] finds it.
+    --- Reports whether `path` exists, using [`Fs.status`].
     exists: function(path: string): boolean?, string
-    --- Whether a path is a directory there.
+    --- Reports whether `path` is a directory.
     is_dir: function(path: string): boolean
-    --- The client of the daemon: [`Tailscale.connect`].
+    --- Connects to the daemon ([`Tailscale.connect`]).
     connect: function(opts: Tailscale.Daemon): Tailscale.Client?, string
-    --- Runs a command that asks no daemon (`proxy`, `run`): the exit code.
+    --- Runs a command that does not use a daemon (`proxy`, `run`) and returns its exit code.
     join: function(read: verb_spec.Read): integer
   end
 end
 
---- Refuses the line on `complain`: why, then the usage line of the subcommand the words name, outermost first.
+--- Reports `why` to `complain`, followed by the usage line for the named subcommand (outermost first).
 local function refuse(complain: function(line: string), why: string, ...: string): integer
   return Flags.refuser(Verb, "cosmic tailscale", complain)(why, ...)
 end
@@ -173,20 +159,18 @@ local standard: verb.Io = {
     if client == nil then return nil, tostring(why) end
     return client, ""
   end,
-  -- Loaded here: the node's WireGuard and network stack are no part of asking the daemon.
+  -- Loaded lazily: querying the daemon does not need the node's WireGuard and network stack.
   join = function(read: verb_spec.Read): integer return require("cmd.cosmic.tailnet").run(read) end,
 }
 
---- `text` safe to print: its control bytes, C1 controls, bidi and other
---- invisible format characters and bytes that are not UTF-8 as `\xHH`
---- ([`bare.escape`]). Every name, OS and tag the
---- daemon reports is what the node that owns it chose, so a peer could
+--- Returns `text` safe to print, with control bytes, C1 controls, bidi and other invisible format characters, and
+--- non-UTF-8 bytes escaped as `\xHH` ([`bare.escape`]). Each node chooses its own name, OS and tags, so a peer could
 --- otherwise write escape sequences to the terminal.
 local function safe(text: string): string
   return bare.escape(text, { strict_utf8 = true })
 end
 
---- `text` with a `-` for nothing, so a column is never blank.
+--- Returns `text`, or `-` when `text` is empty, so a column is never blank.
 local function shown(text: string): string
   return if text == "" then "-" else text end
 end
@@ -197,17 +181,15 @@ local record Miss
   why: string
 end
 
---- Whether `word` is an IP address, alone or with a port, as the
---- LocalAPI takes one: digits and dots, or a colon in it.
+--- Reports whether `word` looks like an IP address (alone or with a port) as the LocalAPI accepts it: only digits and
+--- dots, or containing a colon.
 local function numeric(word: string): boolean
   return word:match("^[%d.]+$") ~= nil or word:find(":", 1, true) ~= nil
 end
 
---- The address `word` names: itself where it is an IP address, else the
---- first address of the peer (or this node) whose MagicDNS name, its
---- first label or its host name it is. Nil and a [`Miss`] otherwise:
---- [`bare.failed`] for no such node, [`bare.undone`] when the daemon could
---- not be asked.
+--- Returns the address that `word` names: `word` itself if it is an IP address, or the first address of the peer (or
+--- this node) matching its MagicDNS name, that name's first label, or its host name. Returns nil and a [`Miss`]
+--- otherwise: [`bare.failed`] if no node matches, or [`bare.undone`] if the daemon cannot be reached.
 local function address_of(ts: Tailscale.Client, word: string): string?, Miss
   if numeric(word) then return word, { code = bare.ok, why = "" } end
   local status, why = ts:status()
@@ -239,10 +221,9 @@ local function address_of(ts: Tailscale.Client, word: string): string?, Miss
   return nil, { code = bare.failed, why = "no node of the tailnet is named " .. word }
 end
 
---- `value` as one line of JSON and a newline, each [`bare.spoofing`]
---- character as `\uXXXX`: JSON escapes the C0 controls but writes these
---- as they are, and a terminal shown the JSON obeys them. The encoder
---- writes valid UTF-8, so each lead byte starts a whole character.
+--- Encodes `value` as one line of JSON with a trailing newline, escaping each [`bare.spoofing`] character as
+--- `\uXXXX`. JSON escapes C0 controls but leaves these characters raw, and a terminal obeys them. The encoder writes
+--- valid UTF-8, so each lead byte starts a full character.
 local function json_line(value: Json.Value): string
   local text = assert(Json.encode(value)):gsub("[\194-\244][\128-\191]*", function(char: string): string
     local c = assert(utf8.codepoint(char), "the encoder writes valid UTF-8")
@@ -253,7 +234,7 @@ local function json_line(value: Json.Value): string
   return text .. "\n"
 end
 
---- `list` as a JSON array, an empty one too.
+--- Returns `list` as a JSON array, even when empty.
 local function strings(list: {string}): {Json.Value}
   local out: mut {Json.Value} = {}
   for _, item in ipairs(list) do
@@ -262,7 +243,7 @@ local function strings(list: {string}): {Json.Value}
   return Json.array(out)
 end
 
---- `list` as a JSON array, an empty one too.
+--- Returns `list` as a JSON array, even when empty.
 local function values_of(list: {Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
   for _, item in ipairs(list) do
@@ -292,8 +273,8 @@ local function peer_json(peer: Tailscale.Peer): Json.Value
   return out
 end
 
---- `lines`, each a list of columns, made [`safe`], as text whose columns
---- line up: two spaces between, the last column unpadded.
+--- Returns `lines`, each a list of columns, made [`safe`] and aligned as text. Two spaces separate columns, and the
+--- last column is unpadded.
 local function aligned(raw: {{string}}): string
   local lines: mut {{string}} = {}
   for _, columns in ipairs(raw) do
@@ -320,8 +301,7 @@ local function aligned(raw: {{string}}): string
   return table.concat(out)
 end
 
---- How traffic reaches `peer`, as `tailscale status` says it: `-` for
---- an idle one that is online.
+--- Returns how traffic reaches `peer`, formatted like `tailscale status` (`-` for an online, idle peer).
 local function reached(peer: Tailscale.Peer): string
   if not peer.online then
     local seen = peer.last_seen
@@ -355,8 +335,7 @@ local function peer_line(status: Tailscale.Status, peer: Tailscale.Peer, state: 
   return { peer.addresses[1] or "-", shown(peer.dns_name), owner, shown(peer.os), state }
 end
 
---- `status` as JSON: its users keyed by id as text, since JSON's keys
---- are.
+--- Returns `status` as JSON, with `users` keyed by string IDs because JSON object keys are strings.
 local function status_json(status: Tailscale.Status): Json.Value
   local users: mut {string: Json.Value} = {}
   for id, user in pairs(status.users) do
@@ -471,8 +450,8 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
   return bare.written(complain, to.out(aligned(lines)))
 end
 
---- `--min-validity`'s duration as nanoseconds: hours, minutes and
---- seconds, and days of 24 hours. Nil and why it is refused otherwise.
+--- Parses a `--min-validity` duration into nanoseconds (hours, minutes, seconds, and 24-hour days). Returns nil and
+--- an error message if `text` is invalid.
 local function validity(text: string): integer?, string
   local d, why = Time.parse_duration(text)
   if d == nil then return nil, "--min-validity: " .. tostring(why) end
@@ -548,9 +527,8 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
     complain((tostring(why):gsub("^tailscale: ", "")))
     return bare.undone
   end
-  -- Each file is written beside itself first and renamed over its name
-  -- only once both are written, so a write that fails leaves a key and a
-  -- certificate that were a pair as they were, never one new and one old.
+  -- Write each file beside its target first, then rename both into place only after both writes succeed. That way a
+  -- failed write leaves the existing key and certificate pair intact, never half-updated.
   local chain_file = cert_file or (name .. ".crt")
   local files: {Output} = {
     { path = key_file or (name .. ".key"), data = pair.key, mode = OWNER_ONLY },
@@ -618,9 +596,8 @@ local function show_ping(to: verb.Io, complain: function(line: string), ts: Tail
   return bare.written(complain, to.out(safe("pong from " .. address .. " via " .. via .. " in " .. ms) .. "\n"))
 end
 
---- The file target `word` names: its node's stable id, MagicDNS name,
---- the name's first label, its host name or one of its addresses. Nil and
---- why for none, or for a name two targets share.
+--- Returns the file target matching `word` by stable id, MagicDNS name, that name's first label, host name, or
+--- address. Returns nil and an error message if no target matches or more than one does.
 local function target_of(targets: {Tailscale.FileTarget}, word: string): Tailscale.FileTarget?, string
   local wanted = word:lower():gsub("%.$", "")
   local found: mut {Tailscale.FileTarget} = {}
@@ -757,8 +734,8 @@ end
 --- How long `file get --wait` asks the daemon to hold each call.
 local WAIT_NS <const> = 3600 * 1000000000
 
---- `name` with ` (n)` before its extension, for the nth file of that
---- name: `report (1).pdf`, as `tailscale file get --conflict=rename` names it.
+--- Returns `name` with ` (n)` inserted before its extension (for example, `report (1).pdf`), matching
+--- `tailscale file get --conflict=rename`.
 local function numbered(name: string, n: integer): string
   local stem, extension = name:match("^(.+)(%.[^.]+)$")
   if stem == nil or extension == nil then return name .. " (" .. tostring(n) .. ")" end
@@ -789,8 +766,7 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
     end
     files = got
     if #files > 0 or parsed.set["--wait"] ~= true then break end
-    -- A daemon that responds at once, as one that holds no call does, is
-    -- asked again a second later, not at once.
+    -- If the daemon responds at once, as one that holds no call does, wait a second before asking again.
     if Clock.monotonic_ns() - asked < 1000000000 then
       local _, _ = Clock.sleep(1000000000)
     end
@@ -859,7 +835,7 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
   return code
 end
 
---- A command line read against the subcommand it names: the `file` action too, where it names `file`.
+--- A command line parsed for its subcommand, including the `file` action when the subcommand is `file`.
 local record Line
   flags: Flags.Parsed
   command: string
@@ -876,7 +852,7 @@ local function file_action(to: verb.Io, complain: function(line: string), ts: Ta
   return assert(FILE_ACTIONS[parsed.action])(to, complain, ts, parsed.flags)
 end
 
---- The line Flags.dispatch read (`read`), with the subcommand and the `file` action its path names.
+--- Returns the line Flags.dispatch read (`read`), with the subcommand and `file` action from its path.
 local function line_of(read: verb_spec.Read): Line
   return { flags = read.line, command = read.path[1] or "", action = read.path[2] or "" }
 end
@@ -890,11 +866,9 @@ local JOINING <const>: {string: boolean} = {
   proxy = true, browse = true, run = true, connect = true, forward = true, exec = true, machine = true,
 }
 
---- Runs the subcommand Flags.dispatch read (`read`): asks the daemon, or
---- joins the tailnet for a command of `JOINING`, and returns the exit code as the
---- module's header says: 0 ok, 1 a fault in what it asked about, 2 a
---- command line it refuses, 5 a daemon that could not be asked or
---- refused, or a read or a write that failed.
+--- Runs the subcommand Flags.dispatch read (`read`). It asks the daemon, or joins the tailnet for a command in
+--- `JOINING`. Returns the exit code as the module's header says: 0 ok, 1 a fault in what it asked about, 2 a refused
+--- command line, 5 a daemon that could not be asked or refused, or a failed read or write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if JOINING[read.path[1] or ""] == true then return to.join(read) end
   local said = bare.complainer("tailscale", to.err)
@@ -918,8 +892,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
 end
 
 --- `cosmic tailscale <status|whois|cert|ping|file|proxy|...> ...`: returns the exit code, as [`run_read`] says.
---- `argv` is the command line, `tailscale` at slot 1. `io` is where output goes and which daemon is asked; the
---- process's own when nil.
+--- `argv` is the command line with `tailscale` at slot 1. `io` sets where output goes and which daemon is asked, or
+--- uses the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("tailscale", Verb, argv, function(read: verb_spec.Read): integer

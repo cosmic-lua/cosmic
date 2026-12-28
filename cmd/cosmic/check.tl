@@ -1,5 +1,5 @@
---- The `check` verb: what a [`cmd.cosmic.fix`] of the same paths would find or change, writing nothing
---- ([`internal.build.fix`]'s `check`), and the check of files that stand alone, which builds no tree.
+--- The `check` verb: reports what [`cmd.cosmic.fix`] would find or change on the same paths without writing anything
+--- ([`internal.build.fix`]'s `check`). Also checks standalone files without building a tree.
 
 local Env = require("cosmic.env")
 local ErrorRender = require("internal.build.error_render")
@@ -27,9 +27,10 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- Whether each of `files` is checked alone with no option asking for it: the working directory is no tree a build
---- established and not cosmic's own, `COSMIC_TREE` names none, and each word is a Teal file that a run would run alone
---- ([`standalone.runs_alone`]). Its links are not checked: a link names what a tree holds. Any other line builds the working directory's tree.
+--- Returns true when `files` can be checked standalone without an option asking for it. This holds when the working
+--- directory is neither an established build tree nor cosmic's own tree, `COSMIC_TREE` names no tree, and each entry
+--- is a Teal file that runs alone ([`standalone.runs_alone`]). Links are not checked, since a link names what a tree
+--- holds. Any other command builds the working directory's tree.
 local function stand_alone(files: {string}): boolean
   if #files == 0 or (Env.get("COSMIC_TREE") or "") ~= "" then return false end
   local here, _ = Fs.absolute(".")
@@ -50,8 +51,8 @@ local function stand_alone(files: {string}): boolean
   return standing ~= nil and not standing.own
 end
 
---- Checks each of `files` against this binary's standard library alone, and with `layout` that it is laid out. Builds
---- and writes nothing but the cache of compiled files ([`standalone.code`]). Returns the exit code.
+--- Checks each file in `files` against this binary's standard library alone, and checks its layout when `layout` is
+--- true. Builds and writes nothing except the compiled-file cache ([`standalone.code`]). Returns the exit code.
 local function check_alone(files: {string}, layout: boolean): integer
   local started = Clock.monotonic_ns()
   voice.verb = "check"
@@ -120,7 +121,7 @@ local function check_alone(files: {string}, layout: boolean): integer
       (if layout then "types and layout, no links" else "types only" end) .. "), 0 to fix"
   end
   voice.summary(table.concat(said, ", ") .. ", " .. clock.took(started))
-  -- A file that could not be read leaves no answer.
+  -- A file that could not be read leaves no verdict.
   return if unread then Flags.UNDONE elseif refused + unlaid > 0 then Flags.FAILED else 0 end
 end
 

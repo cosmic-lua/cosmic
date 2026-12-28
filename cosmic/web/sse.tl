@@ -1,8 +1,6 @@
---- Server-sent events for [`cosmic.web`]: [`Sse.EventStream`] responds to
---- a request with a stream of them, and [`Sse.Hub`] fans events out to the
---- streams of many clients, with a replay ring for a browser that
---- reconnects. [`cosmic.http.sse`] writes one event in the wire format,
---- and reads a stream.
+--- Server-sent events for [`cosmic.web`]. [`Sse.EventStream`] responds to a request with a stream of events.
+--- [`Sse.Hub`] fans events out to many client streams, with a replay ring for a browser that reconnects.
+--- [`cosmic.http.sse`] writes one event in the wire format and reads a stream.
 ---
 ---     local hub = Sse.new_hub{}
 ---     local app = Web.app{
@@ -19,11 +17,9 @@
 ---     }
 ---     hub:publish("orders", Sse.text("order-added", "order 17"))
 ---
---- A stream is a chunked `text/event-stream` reply whose body is read as it
---- is sent. The hub never makes a publisher wait: a subscriber that cannot
---- keep up is settled by its overflow policy, and a slow client costs only
---- its own queue. Everything runs in the tasks of one [`Poll.run`], so
---- nothing here is locked.
+--- A stream is a chunked `text/event-stream` reply whose body is read as it is sent. The hub never makes a publisher
+--- wait. A subscriber that cannot keep up is settled by its overflow policy, and a slow client costs only its own
+--- queue. Everything runs in the tasks of one [`Poll.run`], so nothing here is locked.
 --- @public
 
 local Channel = require("cosmic.channel")
@@ -39,33 +35,28 @@ local Failure = require("cosmic.failure")
 local Share = require("internal.cosmic.web_share")
 
 local record Sse
-  --- One event ([`HttpSse.Event`]); a field that holds a line ending where the wire format could not
-  --- carry it raises in [`HttpSse.format`].
+  --- One event ([`HttpSse.Event`]). A field with a line ending where the wire format cannot carry it raises in
+  --- [`HttpSse.format`].
   type Event = HttpSse.Event
 
   --- Where a stream gets its events from.
   interface EventSource
-    --- The next event, waiting at most `timeout_ns` (no limit when nil):
-    --- `false` at the end of the stream, nil and a [`Failure`] of kind
-    --- "timeout" when none came in time, and nil and another Failure
-    --- when it failed, which also ends the stream. The stream asks with
-    --- a timeout no longer than its next heartbeat or its end
-    --- (`max_age_ns`), and none when it has neither: the server closes the stream of a client that leaves
-    --- ([`cosmic.http.server.Reply`]'s `until_gone`), which closes the
-    --- source and wakes the wait. A source whose `close` does not wake its `next` holds such
-    --- a stream open until the server kills its task.
+    --- Returns the next event, waiting at most `timeout_ns` (no limit when nil). Returns `false` at the end of the
+    --- stream. Returns nil and a [`Failure`] of kind "timeout" when no event arrives in time. Returns nil and another
+    --- Failure when it fails, which also ends the stream. The stream asks with a timeout of at most its next
+    --- heartbeat or its end (`max_age_ns`), and no timeout when it has neither. The server closes the stream of a
+    --- client that leaves ([`cosmic.http.server.Reply`]'s `until_gone`), which closes the source and wakes the wait.
+    --- A source whose `close` does not wake its `next` holds such a stream open until the server kills its task.
     next: function(EventSource, timeout_ns?: integer): (Event | false) | (nil, Failure)
-    --- Ends the source: a `next` that waits wakes and returns the end.
-    --- Safe to call twice, and never waits (the stream calls it from the
-    --- app's stop and from a killed task's `<close>`).
+    --- Ends the source. A waiting `next` wakes and returns the end. Safe to call twice, and never waits (the stream
+    --- calls it from the app's stop and from a killed task's `<close>`).
     close: function(EventSource)
   end
 
   --- What [`Sse.EventStream`] takes.
   record EventStreamOptions
-    --- A heartbeat comment every this many nanoseconds without an event
-    --- (15 seconds when nil; 0 sends none), so a proxy between keeps the
-    --- connection open. A client that left is found without it, at once.
+    --- Nanoseconds between heartbeat comments when no event is sent (15 seconds when nil, 0 sends none), so a proxy
+    --- in between keeps the connection open. A client that leaves is detected at once without heartbeats.
     heartbeat_ns?: integer
     --- The `retry:` sent first, in milliseconds (3000 when nil; 0 sends
     --- none).
@@ -75,26 +66,25 @@ local record Sse
     --- Headers added to the response, replacing one of the same name; a
     --- list writes one line per element.
     headers?: {string: string | {string}}
-    --- The longest the stream lives, in nanoseconds (none when nil): it
-    --- ends cleanly then, and the browser reconnects with its
-    --- `Last-Event-ID`. How a deploy rotates streams, and a session is
-    --- checked again.
+    --- The longest the stream lives, in nanoseconds (no limit when nil). The stream ends cleanly at that point, and
+    --- the browser reconnects with its `Last-Event-ID`. Use this to rotate streams on a deploy and check a session
+    --- again.
     max_age_ns?: integer
-    --- Called once when the stream is over, with why: "end" (the source
-    --- or `max_age_ns` ended it, also the app stopping), "client" (the
-    --- client left, seen at once (on macOS within about 250 ms), a half-close of its
-    --- sending side counted as leaving, or the server closed it
-    --- unfinished: the task was killed) or "failed: <why>" (the source
-    --- failed). For a log line or a counter.
+    --- Called once when the stream ends, for a log line or a counter. `why` is one of:
+    ---
+    --- - "end": the source or `max_age_ns` ended the stream, or the app is stopping.
+    --- - "client": the client left, or the server closed the stream unfinished because the task was killed. A client
+    ---   leaving is seen at once (within about 250 ms on macOS), and a half-close of its sending side counts as
+    ---   leaving.
+    --- - "failed: <why>": the source failed.
     on_close?: function(why: string)
   end
 
   --- A hub's subscription to some topics: an [`Sse.EventSource`] holding
   --- the events published since it began, in order.
   interface Subscription is EventSource
-    --- True when the `after` it was given was not in the replay ring
-    --- (older than it holds, or from before a restart): its first event is
-    --- a synthetic `reset`, on which the page should fetch its state anew.
+    --- True when `after` was not in the replay ring (older than the ring holds, or from before a restart). The
+    --- subscription's first event is then a synthetic `reset`, signaling the page to fetch its state anew.
     gap: boolean
     --- Whether the subscription is over: closed, or cut off by its
     --- overflow policy. Its queued events are still delivered.
@@ -105,20 +95,15 @@ local record Sse
 
   --- Fan-out of events to the subscriptions of topics.
   interface Hub is Types.Closable
-    --- Delivers `ev` to every subscription of `topic`, keeping it in the
-    --- topic's replay ring, and returns how many it reached. Never waits.
-    --- An event without an id, or with an empty one, gets the hub's next
-    --- (a count, as text): an empty id would reset the client's, and the
-    --- event could not be resumed after.
-    --- Raises for an event [`HttpSse.format`] refuses and one whose data
-    --- is over `max_event_bytes`: a fault of the program.
+    --- Delivers `ev` to every subscription of `topic`, keeping it in the topic's replay ring, and returns how many
+    --- subscriptions it reached. Never waits. An event with no id or an empty id gets the hub's next id (a count, as
+    --- text). An empty id would reset the client's id, so the event could not be resumed after. Raises for an event
+    --- [`HttpSse.format`] refuses or one whose data is over `max_event_bytes`, as both are program faults.
     publish: function(Hub, topic: string, ev: Event): integer
-    --- A subscription to `topics`, starting after the event with id
-    --- `opts.after` (the request's [`Sse.last_event_id`]) when a ring of
-    --- one of the topics still holds it, else `gap` is set and it starts
-    --- with a `reset` event. Without `after` it starts with the next
-    --- publish. Nil and a [`Failure`] when over a limit (message "full")
-    --- or the hub is closed ("closed").
+    --- Returns a subscription to `topics`. When `opts.after` (the request's [`Sse.last_event_id`]) is still in one of
+    --- the topics' replay rings, the subscription starts after that event. Otherwise, `gap` is set and the
+    --- subscription starts with a `reset` event. Without `after`, it starts with the next publish. Returns nil and a
+    --- [`Failure`] when over a limit (message "full") or when the hub is closed ("closed").
     subscribe: function(Hub, topics: {string}, opts?: SubscribeOptions): (Subscription) | (nil, Failure)
     --- How many subscriptions are open, to `topic` when given.
     subscribers: function(Hub, topic?: string): integer
@@ -139,11 +124,9 @@ local record Sse
     --- Each subscription's queue, in events (256 when nil), beside the
     --- events its replay queues first.
     queue?: integer
-    --- What a full queue does: "close" (the default: the subscription is
-    --- cut off once it has delivered what it holds, and the browser
-    --- reconnects and replays), "drop_oldest" (a view that wants only
-    --- the latest) or "drop_newest". "block" is not offered: it would
-    --- make a publisher wait.
+    --- Policy when a queue is full: "close" (the default), "drop_oldest" (for a view that wants only the latest), or
+    --- "drop_newest". With "close", the subscription is cut off once it delivers what it holds, and the browser
+    --- reconnects and replays. "block" is not offered because it would make a publisher wait.
     overflow?: Channel.Overflow
     --- Subscriptions per topic (no limit when nil).
     max_per_topic?: integer
@@ -151,14 +134,11 @@ local record Sse
     max_total?: integer
     --- The most bytes of data one event may hold (65536 when nil).
     max_event_bytes?: integer
-    --- How long, in nanoseconds, the replay ring of a topic is kept once
-    --- it has no subscriber and nothing publishes to it (an hour when
-    --- nil), counted from its last publish or the leaving of its last
-    --- subscriber, whichever is later. A hub keyed by user or order would
-    --- otherwise keep a ring for each name it has seen. A client whose
-    --- `after` is older than the newest event of a dropped ring gets a
-    --- gap, whatever its topics, as the hub no longer knows which topics
-    --- that ring was for.
+    --- How long, in nanoseconds, a topic's replay ring is kept with no subscribers and no publishes (an hour when
+    --- nil). This is counted from the last publish or the leaving of the last subscriber, whichever is later. Without
+    --- this limit, a hub keyed by user or order would keep a ring for each name it has seen. A client whose `after`
+    --- is older than the newest event of a dropped ring gets a gap, whatever its topics. The hub does not know which
+    --- topics that ring was for.
     idle_ns?: integer
     --- The monotonic clock in nanoseconds, for a test.
     now?: function(): integer
@@ -332,10 +312,9 @@ function Body.read(self: Body, max_bytes?: integer): (string | false) | (nil, Fa
     local ev: Sse.Event | false = false
     local trouble: Failure? = nil
     do
-      -- The guard covers only a wait in `source:next`: a task killed there
-      -- would otherwise leave the stream open, as the server closes a body
-      -- only once it has sent or abandoned the reply. A wait that returns
-      -- clears `waiting` first, so the guard then does nothing.
+      -- The guard covers only a wait in `source:next`. A task killed there would otherwise leave the stream open,
+      -- because the server closes a body only once it has sent or abandoned the reply. A wait that returns clears
+      -- `waiting` first, so the guard then does nothing.
       self.waiting = true
       local _guard <close> = assert(self.guard)
       local got, why = self.source:next(timeout)
@@ -376,7 +355,7 @@ function Body.close(self: Body): (true) | (nil, Failure)
   return true
 end
 
---- Why `value` is under `least`; nil when it is not, or nil.
+--- Returns an error message if `value` is under `least`, or nil when `value` is nil or at least `least`.
 local function not_counted(what: string, value: integer?, least: integer): string?
   if value ~= nil and value < least then
     return ("sse: %s must be an integer of at least %d"):format(what, least)
@@ -395,25 +374,23 @@ local function refused(source: Sse.EventSource, why: string): Types.Response
   return Response.text(why, { status = 503, headers = { ["Retry-After"] = "5" } })
 end
 
---- A streaming SSE response for `req`, fed by `source`, which it takes
---- over (it closes it when the stream ends, whatever the way). Status
---- 200 with `Content-Type: text/event-stream`, `Cache-Control: no-cache,
---- no-transform` and `X-Accel-Buffering: no`; chunked, since a stream has
---- no length. The first chunk holds `retry:` and the `initial` events at
---- once, so the proxy sees the reply begin.
+--- Returns a streaming SSE response for `req`, fed by `source`. The stream takes ownership of `source` and closes it
+--- when the stream ends, however it ends. The response is 200 with `Content-Type: text/event-stream`,
+--- `Cache-Control: no-cache, no-transform`, and `X-Accel-Buffering: no`. It is chunked because a stream has no
+--- length. The first chunk holds `retry:` and the `initial` events at once, so the proxy sees the reply begin.
 ---
---- Returns a 503 with `Retry-After: 5` instead, closing `source`, when the
---- app already has `max_streams` open (half the server's connections by
---- default), when the request's client already has
---- `max_streams_per_client` open, or when the app is stopping. The stream
---- ends cleanly when the app begins to stop; a task killed at the grace
---- has it released by a `<close>` guard. Compression middleware must leave
---- `text/event-stream` alone.
+--- Closes `source` and returns a 503 with `Retry-After: 5` instead when:
 ---
---- The stream takes its slot of `max_streams` when the server starts to
---- read it, and its client's share when it is made. A response a handler
---- or middleware drops instead is closed, with its source, once the
---- request is done. A raise for a bad option closes `source` too.
+--- - the app already has `max_streams` open (half the server's connections by default),
+--- - the request's client already has `max_streams_per_client` open, or
+--- - the app is stopping.
+---
+--- The stream ends cleanly when the app begins to stop. If a task is killed at the grace, a `<close>` guard releases
+--- the stream. Compression middleware must leave `text/event-stream` alone.
+---
+--- The stream takes its slot of `max_streams` when the server starts to read it, and its client's share when it is
+--- made. A response a handler or middleware drops instead is closed, with its source, once the request is done. A
+--- raise for a bad option closes `source` too.
 local function event_stream(req: Types.Request, source: Sse.EventSource,
                             opts?: Sse.EventStreamOptions): Types.Response
   local function bad(why: string?)
@@ -543,17 +520,15 @@ local function topic_of(self: State, name: string): Topic
   return topic
 end
 
---- The event the ring of `topic` holds at `at`, which lies from `first` to
---- `last`, where it holds one for each.
+--- Returns the event in `topic`'s ring at `at` (from `first` to `last`, where every slot holds an event).
 local function entry_at(topic: Topic, at: integer): Entry
   local entry = topic.ring[at]
   assert(entry, "sse: a topic's ring holds an event at each position from first to last")
   return entry
 end
 
---- Forgets the topic `name` when it has no subscriber and holds no event,
---- so a name only ever subscribed to (or published to with no ring) costs
---- nothing once it is left.
+--- Forgets the topic `name` when it has no subscriber and holds no event. A topic only subscribed to (or published to
+--- with no ring) then costs nothing.
 local function release(self: State, name: string)
   local topic = self.topics[name]
   if topic ~= nil and next(topic.subs) == nil and topic.last < topic.first then
@@ -561,12 +536,9 @@ local function release(self: State, name: string)
   end
 end
 
---- Forgets each topic that has had no subscriber and no publish for the
---- hub's `idle_ns`, ring and all, and marks the newest event it dropped
---- in `dropped`, which [`replayed`] holds a resume to. It looks at most
---- twice per `idle_ns`, so a ring is kept from `idle_ns` to one and a
---- half times it, and the work of a sweep is spread over what came
---- between.
+--- Drops each topic and its ring after the hub's `idle_ns` with no subscriber and no publish. Records the newest
+--- dropped event in `dropped`, which [`replayed`] checks on resume. Runs at most twice per `idle_ns`. A ring stays
+--- from `idle_ns` to one and a half times `idle_ns`, and sweep work spreads over the time between.
 local function sweep(self: State)
   local now = self.now()
   if now < self.sweep_at then return end
@@ -631,8 +603,7 @@ function State.publish(self: State, name: string, ev: Sse.Event): integer
   return reached
 end
 
---- The events of the rings of `names` after the one with id `after`:
---- nil where no ring holds it.
+--- Returns the events in the rings of `names` after the event with id `after`, or nil if no ring holds it.
 local function replayed(self: State, names: {string}, after: string): mut {Sse.Event}?
   local found: integer? = nil
   for _, name in ipairs(names) do
@@ -672,7 +643,7 @@ local function replayed(self: State, names: {string}, after: string): mut {Sse.E
   return events
 end
 
---- The id of the newest event the rings of `names` hold.
+--- Returns the id of the newest event in the rings of `names`.
 local function head_id(self: State, names: {string}): string?
   local best: Entry? = nil
   for _, name in ipairs(names) do
@@ -785,8 +756,7 @@ function State.attach(self: State, app: Types.App)
   app:on_stop(function() self:close() end)
 end
 
---- A hub with no subscribers and no events kept. Raises for an option out
---- of range.
+--- Returns a new hub with no subscribers and no stored events. Raises if an option is out of range.
 local function new_hub(opts?: Sse.HubOptions): Sse.Hub
   local given: Sse.HubOptions = opts or {}
   counted("replay", given.replay, 0)

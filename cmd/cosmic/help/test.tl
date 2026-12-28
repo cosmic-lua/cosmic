@@ -22,50 +22,36 @@
 ---       assert(Tally.words("a b  c") == 3)
 ---     end
 ---
---- `cosmic test tally_test.tl` runs that file's tests, and `cosmic test
---- tally_test.tl:test_words` runs that one test. A selector narrows the
---- run to the modules it names: a file, a module name (`tally_test`) or a
---- directory. `<file or module>:<name>` narrows it to the one test of that
---- name, a `test_*` or an example's, and a name that no test there has is
---- refused. A selector that names no module or path is a test's name:
---- `cosmic test test_words`, or `cosmic test words`, runs each test of
---- that name in any module, and exits 4 when any file of the tree did not
---- compile, since that file may hold one too. With `--against`, a test is
---- named with its file. `--list` prints the tests that the selectors choose,
---- each as the selector that runs it, and runs none.
+--- `cosmic test tally_test.tl` runs that file's tests, and `cosmic test tally_test.tl:test_words` runs that one test.
+--- A selector narrows the run to the modules it names: a file, a module name (`tally_test`) or a directory.
+--- `<file or module>:<name>` narrows the run to one `test_*` or example of that name, and refuses a name that no test
+--- there has. A selector that names no module or path is treated as a test name. `cosmic test test_words` or
+--- `cosmic test words` runs each matching test in any module. It exits 4 if any file in the tree did not compile,
+--- because that file may define a matching test. With `--against`, a test is named with its file. `--list` prints the
+--- selected tests as selectors and does not run them.
 ---
---- It exits 1 when a test failed, and 4 when a module that the run needs
---- did not compile, even when tests failed too: they ran on a tree that is
---- not whole.
+--- `cosmic test` exits 1 when a test fails, and 4 when a module that the run needs does not compile. Status 4 wins
+--- even when tests also fail, because they ran on an incomplete tree.
 ---
---- Each test runs in a process of its own. It fails when it runs past its
---- timeout (`--timeout`; a module's `Test.policy { timeout = n }` makes it
---- longer). What a failing test printed is shown beneath it, and
---- `--show-output` shows what a passing test printed too.
+--- Each test runs in its own process and fails if it exceeds its timeout (`--timeout`, or longer with
+--- `Test.policy { timeout = n }`). Output from a failing test appears beneath it. `--show-output` shows output from
+--- passing tests too.
 ---
---- Each run reports its line coverage, and coverage alone never fails a
---- run. `--min PCT` and `--min-file PCT` hold a whole run to a floor, for
---- the tree and for each file. A run below the floor fails (status 1) and
---- names what fell short. Each run writes its line coverage to the
---- `coverage` view of build.db, which `cosmic sql --build` reads.
+--- Each run reports its line coverage, and coverage alone never fails a run. `--min PCT` and `--min-file PCT` hold a
+--- whole run to a floor, for the tree and for each file. A run below the floor fails (status 1) and lists what fell
+--- short. Each run writes its line coverage to the `coverage` view of build.db, which `cosmic sql --build` reads.
 ---
---- A test function is given a fresh directory, `<scratch>/tmp`. TMPDIR is
---- its scratch directory, `<scratch>`, so [`Fs.mkdtemp`] makes a sibling of
---- it. The scratch directory is removed after a pass. After a failure of
---- an unsandboxed test, it is kept.
+--- A test function is given a fresh directory, `<scratch>/tmp`. TMPDIR is its scratch directory, `<scratch>`, so
+--- [`Fs.mkdtemp`] makes a sibling of it. The scratch directory is removed after a pass. After an unsandboxed test
+--- fails, the scratch directory is kept.
 ---
 --- The sandbox:
 ---
---- Where the kernel can sandbox (Linux), each test runs sandboxed. It
---- is given its module's import closure and what the module declares
---- with [`Test.policy`]
---- (`cosmic docs cosmic.test`), and nothing else of the tree or the host.
---- A test that starts a host program, such as /bin/sh or `sleep`, grants
---- it by its absolute path. When a test fails because its sandbox left out
---- something at an absolute path (a program it started, a file it read),
---- the report beneath it says so and names what to declare. It does the
---- same for a test that read a file of the tree by a relative path without
---- a grant.
+--- Where the kernel can sandbox (Linux), each test runs sandboxed. It is given its module's import closure and what
+--- the module declares with [`Test.policy`] (`cosmic docs cosmic.test`), and nothing else of the tree or the host. A
+--- test that starts a host program, such as /bin/sh or `sleep`, grants it by its absolute path. When a test fails
+--- because its sandbox omitted an absolute path (a program it started or a file it read), the report beneath it says
+--- so and lists what to declare. It does the same when a test reads a tree file by a relative path without a grant.
 ---
 --- What runs again:
 ---
@@ -93,13 +79,15 @@
 ---
 --- The tree:
 ---
---- The tree is the working directory, with one exception. When no build
---- of the working directory has written its projection (cosmic.db in its
---- build directory, as `run` names it), and an ancestor below the home
---- directory has one whose build read Teal or Markdown in the working
---- directory or beneath it, the tree is that ancestor. Then the tree is named on stderr, and paths are read
---- from the working directory. COSMIC_TREE=<dir> names the tree outright,
---- with `.` for the working directory.
+--- The tree is the working directory, with one exception. The tree is an ancestor below the home directory when both
+--- hold:
+---
+--- - No build of the working directory has written its projection (cosmic.db in its build directory, as `run` names
+---   it).
+--- - That ancestor has a projection whose build read Teal or Markdown in the working directory or beneath it.
+---
+--- In that case, cosmic prints the tree on stderr and reads paths from the working directory. COSMIC_TREE=<dir> names
+--- the tree outright, with `.` for the working directory.
 --- @public
 
 local Flags = require("cosmic.flags")

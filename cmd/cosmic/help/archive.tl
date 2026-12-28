@@ -1,43 +1,33 @@
---- `cosmic archive list|extract|create`: reads and writes the zip and
---- tar files that a release ships, with no script. See also
---- `cosmic json`.
+--- `cosmic archive list|extract|create`: reads and writes the zip and tar files that a release ships, with no script.
+--- See also `cosmic json`.
 ---
 --- Commands:
 ---
---- - `list <file>|-` prints one entry a line: path (a symlink's
----   `path -> target`), size, mode in octal, and type, separated by
----   tabs, with control bytes, bytes that are not UTF-8 and invisible
----   characters escaped. With `--json`, it prints an object
----   a line (path, type, size, mode as the same octal string, mtime,
----   and a symlink's linkpath) for `cosmic json --lines`.
---- - `extract <file>|- [-C dir] [member...]` unpacks into dir (default
----   the working directory) and prints the paths it wrote. A member is a
----   path in the archive, and takes what is under it.
---- - `create <out> <path>...` packs the paths and what is under them,
----   sorted by name ([`Archive.create`]). An out that exists is refused
----   unless `--force` is given.
+--- - `list <file>|-` prints one tab-separated entry per line: path (or `path -> target` for a symlink), size, mode in
+---   octal, and type. Control bytes, non-UTF-8 bytes and invisible characters are escaped. With `--json`, it prints
+---   one JSON object per line (path, type, size, mode as the same octal string, mtime, and linkpath for a symlink)
+---   for `cosmic json --lines`.
+--- - `extract <file>|- [-C dir] [member...]` unpacks into dir (default the working directory) and prints the paths it
+---   wrote. A member is a path in the archive, and takes what is under it.
+--- - `create <out> <path>...` packs the paths and what is under them, sorted by name ([`Archive.create`]). An
+---   existing out is refused unless `--force` is given.
 ---
 --- Formats:
 ---
---- - `extract` reads the format from the file's first bytes, not its
----   name: zip, tar, or tar under gzip, xz, bzip2 or zstd.
---- - `create` picks the format from the extension of out: `.zip`;
----   `.tar.gz` or `.tgz`; `.tar.zst` or `.tzst`; `.tar.xz` or `.txz`;
----   `.tar.bz2`, `.tbz2` or `.tbz`; or `.tar`.
+--- - `extract` reads the format from the file's first bytes, not its name: zip, tar, or tar under gzip, xz, bzip2 or
+---   zstd.
+--- - `create` picks the format from the extension of out: `.zip`; `.tar.gz` or `.tgz`; `.tar.zst` or `.tzst`;
+---   `.tar.xz` or `.txz`; `.tar.bz2`, `.tbz2` or `.tbz`; or `.tar`.
 ---
 --- Extracting safely ([`Archive.extract`]):
 ---
---- - An absolute path, a `..`, or a symlink out of the target is
----   refused. Replacing an existing path is refused unless `--force` is
----   given.
---- - That refusal and a member not in the archive write nothing.
---- - An unsafe entry, a damaged one, or a file past the size limits
----   stops the extraction. From a file, the entries before it may stay
----   written, and the refused file itself is not left. From standard
----   input, nothing is written.
---- - `--max-entry-bytes` (1 GiB by default) caps one file and
----   `--max-bytes` (8 GiB) all of them, each counted as the bytes are
----   written.
+--- - An absolute path, a `..`, or a symlink out of the target is refused. Replacing an existing path is refused
+---   unless `--force` is given.
+--- - Refusing to replace an existing path, or naming a member not in the archive, writes nothing.
+--- - An unsafe entry, a damaged one, or a file past the size limits stops the extraction. From a file, the entries
+---   before it may stay written, and the refused file itself is not left. From standard input, nothing is written.
+--- - `--max-entry-bytes` (1 GiB by default) caps one file and `--max-bytes` (8 GiB) all of them, each counted as the
+---   bytes are written.
 ---
 --- Creating:
 ---

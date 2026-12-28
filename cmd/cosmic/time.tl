@@ -1,52 +1,40 @@
---- `cosmic time`: the clock and the calendar the same on every host, for
---- the ten-second question ("what is this timestamp in Tokyo?", "how many
---- days from then to now?") that GNU and BSD `date` settle in different
---- dialects. Zones come from the tz database the binary carries and the
---- arithmetic from [`cosmic.time`], so a command means one thing on Linux,
---- macOS and Windows; only the default zone (the host's own, which
---- `TZ` and /etc/localtime name) is the host's.
+--- `cosmic time` gives the same clock and calendar on every host, for quick questions ("what is this timestamp in
+--- Tokyo?", "how many days from then to now?") that GNU and BSD `date` handle in different dialects. Zones come from
+--- the binary's tz database and arithmetic comes from [`cosmic.time`], so a command means the same thing on Linux,
+--- macOS and Windows. Only the default zone comes from the host, via `TZ` and /etc/localtime.
 ---
---- Like `cosmic json` it prints no summary: its standard output is
---- data for a pipe or a `$(...)`, and complaints go to standard error.
---- Its exit status is the verdict: 0 done, 1 an `add` whose result does
---- not exist (the day its month lacks, a moment outside what the calendar
---- holds, a result in a gap a zone skipped, under `--disambiguate
---- reject`), 2 a command line, a time, a duration or a zone it cannot
---- read, 5 a failed write. So a local time a zone skipped or repeated that the user typed,
---- read under `reject`, is bad input (2), while one an `add` lands in is
---- a result that does not exist (1). cmd/cosmic/dispatch.tl's `bare` names
---- the verb.
+--- Like `cosmic json`, it prints no summary. Standard output is data for a pipe or `$(...)`, and errors go to
+--- standard error. Exit status:
 ---
---- Local times a zone skips or repeats: `YYYY-MM-DDTHH:MM[:SS]` read in a
---- zone that had no such time (a spring-forward gap) or two (a fall-back
---- overlap) is resolved by `--disambiguate`, "compatible" by default: a
---- time in a gap lands after the gap (02:30 in a gap from 02:00 to 03:00
---- is 03:30, the offset before the change applied), and a time in an
---- overlap is the earlier of its two moments. "earlier" and "later" take
---- the moment before or after in both cases; "reject" refuses it.
+--- - 0: done.
+--- - 1: an `add` whose result does not exist (a day its month lacks, a moment outside the calendar's range, or a
+---   result in a skipped gap under `--disambiguate reject`).
+--- - 2: a command line, time, duration or zone it cannot read.
+--- - 5: a failed write.
 ---
---- `--json` prints one object. `now`, `convert` and `add` print the moment:
---- `epoch` (whole seconds, floored), `rfc3339`, `zone` (the IANA name,
---- "UTC", or an offset like "+05:30"), `offset` (seconds east of UTC),
---- `abbreviation`, `dst`, and the civil fields `year`, `month`, `day`,
---- `hour`, `minute`, `second`, `nanosecond`, `weekday` (1 Monday) and
---- `yday`. `between` prints `unit` ("days", "months", "seconds" or
---- "duration"), `value` (a number, or the duration text) and the moments
---- `from` and `to` as above.
+--- Under `reject`, a skipped or repeated local time that you typed is bad input (2), while one that an `add` lands in
+--- is a result that does not exist (1). cmd/cosmic/dispatch.tl's `bare` names the verb.
 ---
---- `between` counts calendar days and months on the calendar of `--zone`,
---- else of the first time's own zone (else the host's); `--seconds` is
---- elapsed time and ignores the calendar. Its default duration reads
---- months as `--clamp` does (a day the month lacks is its last), so
---- feeding it back to `add` may need `--clamp`.
+--- A local time `YYYY-MM-DDTHH:MM[:SS]` in a zone that skipped it (a spring-forward gap) or repeated it (a fall-back
+--- overlap) is resolved by `--disambiguate`. The default is "compatible": a time in a gap moves after the gap using
+--- the pre-change offset (02:30 in a 02:00 to 03:00 gap becomes 03:30), and a time in an overlap takes the earlier
+--- moment. "earlier" and "later" pick the moment before or after in both cases. "reject" refuses it.
 ---
---- `add` moves years and months first, keeping the day of the month and
---- the local time of day, then days along the calendar, then the exact
---- hours, minutes and seconds. A month with no such day (January 31 plus
---- 1mo) is refused, [`cosmic.time`]'s rule; `--clamp` takes the month's last
---- day instead (February 28 or 29). A date plus years, months and days
---- alone prints as a date unless `--format` or `--json` is given; hours, minutes or
---- seconds make it a time.
+--- `--json` prints one object. `now`, `convert` and `add` print the moment: `epoch` (whole seconds, floored),
+--- `rfc3339`, `zone` (the IANA name, "UTC", or an offset like "+05:30"), `offset` (seconds east of UTC),
+--- `abbreviation`, `dst`, and the civil fields `year`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond`,
+--- `weekday` (1 Monday) and `yday`. `between` prints `unit` ("days", "months", "seconds" or "duration"), `value` (a
+--- number, or the duration text) and the moments `from` and `to` as above.
+---
+--- `between` counts calendar days and months on the calendar of `--zone`, or the first time's own zone, or the
+--- host's. `--seconds` counts elapsed time and ignores the calendar. Its default duration reads months as `--clamp`
+--- does (a day a month lacks becomes its last day), so feeding that duration back to `add` may need `--clamp`.
+---
+--- `add` moves years and months first, keeping the day of the month and the local time of day, then days along the
+--- calendar, then the exact hours, minutes and seconds. A month with no such day (January 31 plus 1mo) is refused,
+--- following [`cosmic.time`]. `--clamp` takes the month's last day instead (February 28 or 29). A date plus years,
+--- months and days alone prints as a date unless `--format` or `--json` is given. Adding hours, minutes or seconds
+--- makes it a time.
 ---
 --- `now` is the clock in whole seconds wherever a time is read.
 
@@ -64,8 +52,8 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
-  --- A moment the verb read: its epoch and the zone the text named, none for
-  --- an epoch or a date, which name an instant and no zone.
+  --- A moment the verb read: its epoch and the zone the text named. `zone` is nil for an epoch or a date, which name
+  --- an instant and no zone.
   record Moment
     ns: integer
     zone?: Time.Zone
@@ -131,13 +119,13 @@ local DATE <const> = "^%d%d%d%d%-%d%d%-%d%d$"
 local INPUT_FORMS <const> = "expected RFC 3339 (2026-09-25T04:09:21Z), a date (2026-09-25), " ..
   "a local time (2026-09-25T04:09[:21]), @<epoch seconds> or now"
 
---- A failure of [`cosmic.time`] less its leading "time: ": the verb's
---- complaint opens `cosmic: time: ` already.
+--- Returns `why` without its leading "time: " from [`cosmic.time`], because the verb's message already starts with
+--- `cosmic: time: `.
 local function plain(why: string): string
   return (why:gsub("^time: ", ""))
 end
 
---- [`verb.parse_input`] less the forms' names in its failures.
+--- Parses a time like [`verb.parse_input`], without prepending the accepted forms to failure messages.
 local function read_input(text: string, zone: Time.Zone?,
                           how: Time.Disambiguation): verb.Moment?, string
   if text:sub(1, 1) == "@" then
@@ -194,7 +182,7 @@ local function read_input(text: string, zone: Time.Zone?,
     local read, refusal = Time.parse_rfc3339_zoned(minutes .. ":00" .. rest)
     zoned = read
     if read == nil then
-      -- The text parsed had ":00" at bytes 17 to 19: a byte past them is 3 earlier in the user's.
+      -- The parsed text had ":00" inserted at bytes 17 to 19, so a byte past them is 3 earlier in the input.
       why = tostring(refusal):gsub("byte (%d+)", function(n: string): string
         local at = math.tointeger(n) or 0
         return "byte " .. tostring((if at >= 17 then at - 3 else at end))
@@ -209,23 +197,21 @@ local function read_input(text: string, zone: Time.Zone?,
   return { ns = zoned.ns, zone = zoned.zone }, ""
 end
 
---- The moment a user's text names, in whichever form they wrote it, or
---- nil and why: RFC 3339 as [`Time.parse_rfc3339_zoned`] reads it, whose
---- zone is the suffix's, or else the text's own offset (`Z` is UTC); a
---- date `2026-09-25`, its first moment on the calendar of `zone` (UTC's
---- when nil), as [`Time.parse_date`] has it; a local time
---- `2026-09-25T04:09` or `2026-09-25T04:09:21.5`, without `Z` or an
---- offset, on the calendar of `zone`, resolved as `how` says
---- ("compatible" when absent, as a wall clock would: a time in a gap
---- lands after the gap, and a time passed twice is the earlier); and `@`
---- and seconds since 1970, an integer with an optional sign and
---- fraction, `@1700000000`, `@-1.5`. Seconds are optional in the clock
---- of RFC 3339 text as in local text (`2026-09-25T04:09Z`), and a failure
---- names the forms, then the fault; one of a time only "reject" refuses
---- is the fault alone. The zone returned is nil for the
---- last three, which name none. `now`, which the forms name too, is the
---- verb's to read: it needs a clock. Any text gives a moment or a failure.
---- Raises for a `zone` no function of [`cosmic.time`] made.
+--- Returns the moment `text` names, or nil and a failure message. Accepted forms:
+---
+--- - RFC 3339 as [`Time.parse_rfc3339_zoned`] reads it, with optional seconds (`2026-09-25T04:09Z`). Its zone is the
+---   suffix's zone, or else the text's own offset (`Z` is UTC).
+--- - A date (`2026-09-25`): its first moment on the calendar of `zone` (UTC when nil), as [`Time.parse_date`] reads
+---   it.
+--- - A local time (`2026-09-25T04:09` or `2026-09-25T04:09:21.5`) without `Z` or an offset, on the calendar of
+---   `zone`. Resolved according to `how` ("compatible" when nil, as a wall clock would: a time in a gap lands after
+---   the gap, and a time passed twice is the earlier).
+--- - `@` and seconds since 1970: an integer with an optional sign and fraction (`@1700000000`, `@-1.5`).
+---
+--- The returned zone is nil for dates, local times and `@` epochs, which name no zone. A failure lists the accepted
+--- forms, then the fault. If only "reject" refuses the time, the failure is the fault alone. The accepted forms also
+--- list `now`, which the verb reads itself because it needs a clock. Any text returns a moment or a failure. Raises
+--- if `zone` was not made by [`cosmic.time`].
 function verb.parse_input(text: string, zone?: Time.Zone, how?: Time.Disambiguation): verb.Moment?, string
   local zoned, why = read_input(text, zone, how or "compatible")
   if zoned == nil then
@@ -295,7 +281,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   -- The option's choices, which Flags.parse holds it to, are these four.
   local disambiguation = assert(choices[how], "--disambiguate takes only its choices")
 
-  -- The host's zone once asked for, which is asked for once.
+  -- Caches the host's zone after the first lookup.
   local host: mut {Time.Zone} = {}
   local function local_zone(): Time.Zone?
     if host[1] == nil then
@@ -308,9 +294,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     return host[1]
   end
-  --- The zone an option names, and when it is not given the host's, or UTC
-  --- where not `needed`, when no zone changes the answer: a host whose zone
-  --- cannot be read is then answered all the same. Nil after a complaint.
+  --- Returns the zone named by `name`. When `name` is not given, returns the host's zone if `needed`, or UTC
+  --- otherwise (when the zone does not affect the result, so a host whose zone cannot be read still succeeds).
+  --- Returns nil after writing an error.
   local function zone_of(name: string, needed: boolean): Time.Zone?
     local text = parsed.values[name]
     if text == nil then return if needed then local_zone() else Time.UTC end end
@@ -453,10 +439,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return written(tostring(value) .. "\n")
 end
 
---- `cosmic time [subcommand] ...`: prints what it is asked and returns the
---- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
---- cannot read, 5 a failed write. `argv` is the command line, `time` at slot 1. `io`
---- is where the text is written and the clock read; the process's own when nil.
+--- Runs `cosmic time [subcommand] ...` and returns an exit code: 0 on success, 1 when `add` has no result, 2 when the
+--- command line or an input cannot be read, and 5 when a write fails. `argv` is the command line with `time` at
+--- slot 1. `io` is where text is written and the clock is read, defaulting to the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("time", Verb, argv, function(read: verb_spec.Read): integer

@@ -1,24 +1,20 @@
---- The web page of `cosmic agent serve`: a [`cosmic.web`] app that shows one
---- `cosmic agent rpc` session in a browser on this machine.
+--- The web page of `cosmic agent serve`: a [`cosmic.web`] app that shows one `cosmic agent rpc` session in a browser
+--- on this machine.
 ---
---- The app signs no request and runs no tool. The rpc child does both, held to
---- the sandbox its command line names; the app only passes the page's
---- commands to the child's standard input and the child's events (one JSON
---- object a line) to the page, as server-sent events. A page that loads
---- late, or comes back, gets the events kept so far first.
+--- The app signs no request and runs no tool. The rpc child does both, under the sandbox its command line names. The
+--- app only passes the page's commands to the child's standard input and streams the child's events (one JSON object
+--- per line) to the page as server-sent events. A page that loads late or reconnects gets the events kept so far
+--- first.
 ---
---- Who may use the page: whoever holds the token that `serve` printed in
---- its URL, after the `#`, which a browser sends to no server. The page
---- keeps it for its tab and sends it as the header `x-agent-token` with
---- each request for the events and each command. The page itself, which
---- holds nothing of the session, is anyone's. No cookie is set: a browser
---- sends one to every port of its host. A request must name this machine's
---- loopback as its Host, and a command must come with this server's Origin.
+--- Access requires the token that `serve` prints in its URL after `#`, which a browser never sends to a server. The
+--- page keeps the token for its tab and sends it in the `x-agent-token` header with each event stream request and
+--- each command. The page itself holds nothing of the session and needs no token. The server sets no cookie, because
+--- a browser sends cookies to every port on the same host. Every request must use this machine's loopback as its
+--- Host, and every command must carry this server's Origin.
 ---
---- A prompt or a follow-up may carry images and sounds, as `ask --image`
---- and `--audio` do: the page sends each file's bytes in base64, and the
---- rpc child holds them to its own limits. The page is told that a message
---- carries one, not its bytes.
+--- A prompt or a follow-up may carry images and sounds, as `ask --image` and `--audio` do. The page sends each file's
+--- bytes in base64, and the rpc child enforces its own limits. Events tell the page that a message carries an image
+--- or sound, not its bytes.
 
 local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
@@ -44,8 +40,8 @@ local record Serve
   record Options
     --- The secret of the URL that `serve` prints: its holder reads the events and sends commands.
     token: string
-    --- Passes one JSON line to the rpc child's standard input: true, or
-    --- false and why not (the child has ended).
+    --- Writes one JSON line to the rpc child's standard input. Returns true on success, or false and a reason if the
+    --- child has ended.
     send: function(line: string): boolean, string
     --- The port the page is served at, which its Origin names.
     port: integer
@@ -56,44 +52,45 @@ local record Serve
     app: Web.App
     --- Takes one line of the child's standard output.
     feed: function(line: string)
-    --- Tells the page that the child ended, and with what text.
+    --- Tells the page that the child ended, with `why`.
     finish: function(why: string)
-    --- How many events are kept for a page that loads.
+    --- Returns how many events are kept for a page that loads.
     kept: function(): integer
   end
 
   --- The commands a page may send, and whether each takes text.
   COMMANDS: {string: boolean}
-  --- The most events kept for a page that loads late.
+  --- Maximum number of events kept for a page that loads late.
   KEPT: integer
-  --- The most bytes of events kept.
+  --- Maximum total bytes of events kept.
   KEPT_BYTES: integer
-  --- The longest event the page is sent whole.
+  --- Maximum event size sent whole to the page.
   MAX_EVENT: integer
   --- The longest command the page may send: a prompt with its images and sounds.
   MAX_COMMAND: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
-  --- How long the session may take to write its first line before serve refuses it, where `main` is given no other.
+  --- Default timeout for the session to write its first line before serve refuses it, used when `main` receives no
+  --- `start_ns`.
   START_NS: integer
 
   build: function(options: Serve.Options): Serve.Built
-  --- What writes lines to the session's standard input `to` until `ended`: false and why where one was not written.
-  --- Each line is written by a task of its own, after the one before it. A prompt of many megabytes waits on the
-  --- pipe, where another command would land in its middle, and a request that ends meanwhile would leave half of it.
+  --- Returns a function that writes lines to the session's standard input `to` until `ended` is true, returning false
+  --- and a reason if a line is not written. Each line runs in its own task after the previous one finishes. A large
+  --- prompt can block on the pipe, so separate serialized tasks keep other commands from interleaving and keep a
+  --- canceled request from leaving a partial line.
   sender: function(to: Stream.Writer, ended: function(): boolean): function(line: string): boolean, string
-  --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` of `host` (127.0.0.1 where nil) until
-  --- it ends or a signal comes. `say` writes a line to the person. The session has `start_ns` (START_NS) to write its
-  --- first line, before which no URL is printed. A `host` that is not the loopback is said, since any machine that
-  --- reaches it may try the token: it is for a container whose port is published to the host's loopback. The URL
-  --- printed, and the Host and Origin the page takes, stay 127.0.0.1 and `port`.
+  --- Runs `command` (`cosmic agent rpc ...`) and serves its session on `host` (default 127.0.0.1) and `port` until
+  --- the session ends or a signal arrives. `say` writes a line to the person. The session has `start_ns` (default
+  --- START_NS) to write its first line before the URL is printed. If `host` is not loopback, serve reports it,
+  --- because any machine that reaches it can try the token; this is for a container whose port is published to the
+  --- host's loopback. The printed URL, and the Host and Origin the page accepts, stay 127.0.0.1 and `port`.
   main: function(command: {string}, port: integer, say: function(line: string), start_ns?: integer,
                  host?: string): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false, clear = false }
--- The media a session holds at most, in base64, and room for the prompt's words, the JSON around them and an image
--- that is made smaller.
+-- Maximum media a session holds in base64, plus room for the prompt text, JSON wrapper, and a resized image.
 Serve.MAX_COMMAND = Attachment.SESSION_MAX + 8 * 1024 * 1024
 Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
@@ -373,11 +370,11 @@ abort.addEventListener("click", () => command({ type: "abort" }));
 local TOPIC <const> = "agent"
 --- The paths that need no token: the page, before its script can send one.
 local OPEN <const>: {string: boolean} = { ["/"] = true, ["/app.js"] = true, ["/app.css"] = true }
---- The longest line of the session's output: a prompt's message holds its images and sounds, and its words, which JSON
---- may write longer than the page did.
+--- Maximum line length for the session's output. A prompt message holds its images, sounds, and text, which JSON
+--- encoding may make longer than what the page sent.
 local MAX_LINE <const> = 2 * Serve.MAX_COMMAND
 
---- An event whose line is too long for the page, as a small one that says so.
+--- Returns a small placeholder event for `line` when `line` is too long for the page.
 local function stub(line: string): string
   local object, _ = Json.decode_object(line)
   local kind = if object ~= nil then object["type"] else nil end
@@ -385,7 +382,8 @@ local function stub(line: string): string
   return text or '{"type":"large"}'
 end
 
---- `block` of a message, an image or a sound without its bytes, and a tool's result with each of its blocks so.
+--- Returns `block` with media bytes stripped: an image or sound keeps only its type, and a tool result has each of
+--- its blocks stripped the same way.
 local function without_media(block: Json.Value): Json.Value
   local held = Json.object_of(block)
   if held == nil then return block end
@@ -405,8 +403,8 @@ local function without_media(block: Json.Value): Json.Value
   return out
 end
 
---- `line`, an event of the session, as the page is sent it: one that holds an image or a sound without the bytes, which
---- the page does not show, and one still too long as [`stub`] tells it.
+--- Formats session event `line` for the page. Strips image and sound bytes, which the page does not show, and
+--- replaces any event still too long with [`stub`].
 local function shown(line: string): string
   local text = line
   if line:find('"type":"image"', 1, true) ~= nil or line:find('"type":"input_audio"', 1, true) ~= nil then
@@ -427,12 +425,12 @@ local function shown(line: string): string
   return if #text > Serve.MAX_EVENT then stub(text) else text end
 end
 
---- The page, as a response of its own type and a cache of none.
+--- Returns `body` as a response with `content_type` and no caching.
 local function asset(body: string, content_type: string): Web.Response
   return Web.text(body, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
 end
 
---- A new random text: 24 bytes as base64url.
+--- Returns 24 random bytes encoded as base64url.
 local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
 end
@@ -492,8 +490,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
-      -- A page that loads fresh is given all that is kept, and joins the hub
-      -- in the same step, so that nothing is between.
+      -- A newly loaded page gets all kept events and subscribes to the hub in the same step, so no event is missed in
+      -- between.
       local initial: {Sse.Event} = {}
       if after == nil then
         local copy: mut {Sse.Event} = {}
@@ -535,8 +533,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       if attachments ~= nil and Json.array_of(attachments) == nil then
         return Web.text("attachments must be a list of base64-encoded files\n", { status = 400 })
       end
-      -- The body as it came, not encoded again, since it may be many megabytes. It is JSON, so a line break in it is
-      -- space between tokens, never in a string.
+      -- Forward the raw body without re-encoding, since it may be many megabytes. Because it is JSON, line breaks
+      -- only appear as whitespace between tokens, never inside a string.
       local ok, trouble = options.send(if body:find("[\r\n]") ~= nil then (body:gsub("[\r\n]", " ")) else body end)
       if not ok then
         return Web.text("the session has ended: " .. trouble .. "\n", { status = 503 })
@@ -618,9 +616,9 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     return 5
   end
   local stdin = assert(child.stdin_stream)
-  -- The session's first line comes once it has started: held to its sandbox, with a database and a credential. Only
-  -- then is the URL printed, so that a session that cannot start (a kernel with no Landlock) is refused before anyone
-  -- opens the page; it says why on standard error, which it shares.
+  -- The session writes its first line once it has started with its sandbox, database, and credential. Only then does
+  -- serve print the URL, so a session that cannot start (such as on a kernel without Landlock) fails before anyone
+  -- opens the page. The child writes the reason to shared standard error.
   local lines = Stream.lines(assert(child.stdout_stream), MAX_LINE)
   local read_line: string? = nil
   local first_why: Failure? = nil
@@ -640,7 +638,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local opening = read_line
   if opening == nil then
     local _, _ = stdin:close()
-    -- A session that ended its output may still run: it is ended either way.
+    -- A session that closed its output may still be running, so stop it either way.
     local _, _ = child:stop()
     local result = child:wait()
     local _, _ = child:close()
@@ -671,8 +669,8 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
           built.feed(line)
         end
         over = true
-        -- A line past the most `lines` holds ends the read with the rest unread, and a
-        -- child left writing to a pipe nobody reads never ends: stop it first.
+        -- A line longer than `lines` allows ends the read with data still unread. Stop the child first, because a
+        -- child writing to an unread pipe never exits.
         local cut = lines:failure()
         if cut ~= nil then local _, _ = child:stop() end
         local result = child:wait()
@@ -680,10 +678,10 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
         built.finish(if cut ~= nil then ("its output stopped: " .. tostring(cut) .. "; " .. ended) else ended end)
         code = if result ~= nil and result.code ~= nil and cut == nil then result.code else 5 end
-        -- The page reads the exit event before the server goes.
+        -- Let the page read the exit event before the server stops.
         local _, _ = Clock.sleep(Serve.LINGER_NS)
         server:stop()
-        -- The server returns once every task has ended, and no signal may come to end this one.
+        -- The server returns once every task ends, and a signal may never arrive to end this task.
         local waiting = watcher
         if waiting ~= nil then waiting:cancel() end
       end)

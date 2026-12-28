@@ -1,13 +1,14 @@
---- The help of every verb: how to load its command, and the sections and order that `cosmic help` prints them in. It loads
---- no verb's own module, so a verb may read it; [`cmd.cosmic.verb_list`] adds to each what runs it.
+--- The help for every verb: how to load its command, and the sections and order that `cosmic help` prints them in.
+--- This module loads no verb's own module, so any verb may read it. [`cmd.cosmic.verb_list`] pairs each verb with
+--- what runs it.
 
 local type Flags = require("cosmic.flags")
 
 local record verb_help
   --- How to load each verb's command, by the verb: cmd/cosmic/help/<verb>.tl.
   commands: {string: function(): Flags.Command}
-  --- The help index's sections, each a title and the verbs under it, in
-  --- order. Together they name every verb once, and set its place.
+  --- The help index's sections, each a title and the verbs under it, in order. Together they list every verb once and
+  --- set its place.
   groups: {{string}}
   --- Every verb, in the order of [`verb_help.groups`]: the order help prints them in.
   order: {string}
@@ -21,7 +22,7 @@ verb_help.groups = {
   { "This binary", "pack", "bom", "release", "cache" },
 }
 
---- The verbs of `groups` in turn: slot 1 of a group is its title, and its verbs follow.
+--- Returns the verbs of `groups` in order. Slot 1 of each group is its title, and its verbs follow.
 local function order_of(groups: {{string}}): {string}
   local out: mut {string} = {}
   for _, group in ipairs(groups) do

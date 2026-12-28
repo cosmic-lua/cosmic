@@ -17,7 +17,7 @@ end
 --- The most a secret's file holds.
 local SECRET_MOST <const> = 1 << 20
 
---- Where `text`, the value of `--listen`, says to listen, or nil and why it is refused.
+--- Returns where `text` (the value of `--listen`) says to listen, or nil and why it is refused.
 function ProxyLine.listen(text: string): ProxyLine.At?, string
   local bytes, port = Ip.endpoint(text)
   if bytes == nil or port == 0 then
@@ -38,7 +38,7 @@ function ProxyLine.secret(path: string): string?, string
   return text, ""
 end
 
---- The password in the file at `path`, its first line, as `read` reads it; nil and why where it holds none.
+--- Returns the password from the first line of `path`, read with `read`, or nil and why if it holds none.
 function ProxyLine.password(read: function(path: string): (string?, string), path: string): string?, string
   local text, why = read(path)
   if text == nil then return nil, why end
