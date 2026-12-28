@@ -1090,10 +1090,12 @@ export class PrivateFiles {
    *  The pool is sealed with `key`, 32 bytes, by the cipher of `module`, a compiled cosmic program: names and bytes
    *  are read and changed with that key alone, and a changed byte is an I/O error. What it does not hide is how many
    *  files there are and how long each is. What it does not notice is an older copy of a file or a part of one put back
-   *  in its place, or a file cut short. */
-  static async open(name, {key, module, spare = 32, wait = 0}) {
+   *  in its place, or a file cut short.
+   *
+   *  `measure({kind: 'commit', at, ms, bytes})` hears of each commit: when it began, how long it took, and how much it wrote. */
+  static async open(name, {key, module, spare = 32, wait = 0, measure}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, imaged: false, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], held: new Map(), logged: [], turn: 0, waiting: 0, ready: false, gathers: false, closed: false,
+    Object.assign(files, {title: name, measure, imaged: false, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], held: new Map(), logged: [], turn: 0, waiting: 0, ready: false, gathers: false, closed: false,
       cipher: await Cipher.open(key, module), dirty: new Set()});
     files.sealer = await crypto.subtle.importKey('raw', key, 'HKDF', false, ['deriveKey']);
     const root = await navigator.storage.getDirectory();
@@ -1244,6 +1246,7 @@ export class PrivateFiles {
    *  each block goes, and in a file of which id, so that one made since is left alone. */
   commit() {
     if (!this.dirty.size) return;
+    const start = Date.now(), began = performance.now();
     this.outdates();
     // A log whose blocks are not all in place yet is the only whole copy of them, and stays until they are.
     this.settle();
@@ -1268,6 +1271,7 @@ export class PrivateFiles {
     }
     this.dirty.clear();
     this.waiting = 0;
+    this.measure?.({kind: 'commit', at: start, ms: performance.now() - began, bytes: log.length});
   }
   /** Writes the blocks of the log in place. */
   settle() {
@@ -1635,9 +1639,14 @@ export class Host {
    *  of a private network: a function that reaches one refuses it. `policies` are those of one that holds it. `away` may have the page run
    *  what this program starts somewhere else, such as in a worker of its own ([`Host.leave`]). With `workers`, true or what makes a worker of the text of its
    *  script, each program runs in one: all go on at once, and one that computes ends by a signal. That needs `SharedArrayBuffer`, which a page has where
-   *  its headers keep it apart (`crossOriginIsolated`). */
-  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null, workers = false} = {}) {
+   *  its headers keep it apart (`crossOriginIsolated`).
+   *
+   *  `measure(what)` hears how long programs take: `{kind: 'load', at, ms, args, env}` at the first call of one, `ms` after it was started, which only one
+   *  with a worker tells; and `{kind: 'program', at, ms, idle, calls, args, env, code, signal}` at its end. `at` is when it was started, `idle` how
+   *  long it waited of `ms`, and `calls` how many calls it made: both are 0 without a worker. One that became another (`exec`) has no `code`. */
+  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null, workers = false, measure} = {}) {
     Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
+    this.shared.measure = measure;
     if (workers) {
       this.shared.worker = typeof workers === 'function' ? workers : worker;
       // Whether the first program's own file was written, whether the host looks for calls, and until when nobody looks (`asked` of `seat`).
@@ -1908,6 +1917,8 @@ export class Host {
   async live() {
     let module = this.module ?? this.shared.module, end;
     while (!end) {
+      const {args, env, shared: {measure}} = this, one = this.measured = {at: Date.now(), began: performance.now(), idle: 0, calls: 0};
+      const told = how => measure?.({kind: 'program', at: one.at, ms: performance.now() - one.began, idle: one.idle, calls: one.calls, args, env, ...how});
       try {
         this.stopped = null;
         end = {code: await this.instance(module), signal: -1};
@@ -1917,10 +1928,13 @@ export class Host {
         else if (error instanceof Become) module = this.become(error.request);
         else if (error instanceof Exit) end = {code: error.status, signal: error.signal ?? -1};
         else {
-          this.over({code: -1, signal: 6});
+          const crashed = {code: -1, signal: 6};
+          told(crashed);
+          this.over(crashed);
           throw error;
         }
       }
+      told(end);
     }
     this.over(end);
     return end;
@@ -1985,6 +1999,7 @@ export class Host {
     if (shared.spares.length === 0) shared.spares.push(made());
     const flags = new Int32Array(memory, 0, 8), words = new BigInt64Array(memory, 32, 12), theirs = new Uint8Array(memory, 128), ours = new Uint8Array(theirs.length);
     const calls = this.calls(), names = Object.keys(SHAPES), list = all => all.map(word => encoder.encode(word + '\0'));
+    const one = this.measured, idle = async wait => { const began = performance.now(); await wait; one.idle += performance.now() - began; };
     let asks, again = false;
     this.memory = {buffer: ours.buffer};
     this.leases = new Int32Array(new SharedArrayBuffer(4 * LEASE.most));
@@ -2008,13 +2023,14 @@ export class Host {
         asks = () => {
           if (this.stopped || Atomics.load(flags, 0) !== 1) return false;
           Atomics.store(flags, 0, 2);
+          if (one.calls++ === 0) shared.measure?.({kind: 'load', at: one.at, ms: performance.now() - one.began, args: this.args, env: this.env});
           const name = names[flags[4]], values = [];
           ours.set(theirs.subarray(0, flags[2]));
           const sought = this.descriptors.get(flags[5]);
           if (sought) sought.at = Number(words[11]);
           for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
           try {
-            const came = name === 'wait' ? this.wait(0).then(() => shared.saving ? SAVES : E.OK) : name === 'settle' ? E.OK : calls[name](...values);
+            const came = name === 'wait' ? idle(this.wait(0)).then(() => shared.saving ? SAVES : E.OK) : name === 'settle' ? E.OK : calls[name](...values);
             if (name === 'fd_advise') flags[7] = this.leased;
             if (name === 'path_open') flags[6] = came === E.OK && shared.own && !shared.flags[0] && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
             if (came.then) { shared.owed = true; came.then(answer).catch(failed); } else answer(came);
