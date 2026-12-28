@@ -5,6 +5,18 @@
 ---     local Markdown = require("cosmic.markdown")
 ---     Html.raw(Markdown.html("a **bold** claim")) -- "<p>a <strong>bold</strong> claim</p>\n"
 ---
+--- A program that shows a text as it grows, or that has to know which byte a letter on the page is, reads the text
+--- into blocks and writes each by itself:
+---
+---     local page = Markdown.read(text)
+---     for _, block in ipairs(page.blocks) do
+---       print(Html.raw(Markdown.write(block.node)))
+---     end
+---     page = Markdown.read(text .. more, page) -- a block that did not change has the same node as before
+---
+--- A [`Markdown.Node`] says where it stands in its block, down to each run of text. [`Markdown.write`] takes a
+--- function that may write a node in another way.
+---
 --- The result is an [`Html.SafeHtml`], so a template takes it as it is and
 --- a plain string cannot stand in for it. It is safe by construction, not
 --- by a filter run afterwards:
@@ -48,7 +60,8 @@
 ---
 --- Work is linear in the text: a link, a code span or an emphasis that does
 --- not close costs a bounded scan, and blocks, and images in a link's
---- text, nest at most 16 deep, then stay text. A table's row with fewer cells
+--- text, nest at most 16 deep, then stay text. Emphasis nests as deep; past
+--- that its marks are read and show nothing. A table's row with fewer cells
 --- than its header gets empty ones, up to 20,000 in a document; past that it
 --- stays short.
 --- @computes
@@ -57,10 +70,129 @@ local Html = require("cosmic.html")
 local Slots = require("cosmic.template.slots")
 
 local record Markdown
+  --- What a node is. A `text` is a run of characters, `time` a time with its zone, `code` a code span, `break` a hard
+  --- line break, `item` one of a `list`, and `summary` what a folded part (`details`) shows when it is shut.
+  enum Kind
+    "paragraph"
+    "heading"
+    "code_block"
+    "quote"
+    "list"
+    "item"
+    "table"
+    "row"
+    "cell"
+    "rule"
+    "details"
+    "summary"
+    "text"
+    "code"
+    "time"
+    "link"
+    "emphasis"
+    "strong"
+    "strike"
+    "break"
+  end
+
+  --- A block, or a part of one.
+  record Node
+    --- What it is.
+    kind: Kind
+    --- The offset of its first byte from the start of its [`Markdown.Block`], from 1.
+    offset: integer
+    --- How many bytes of the source it takes, its marks among them.
+    length: integer
+    --- What it holds, in order. The runs of text in it, at any depth, are in the order of the source.
+    kids: {Node}
+    --- The characters that a `text` or a `time` shows, or the whole of a [`code_block`]. Where a `text` is as long as its
+    --- `length`, each byte of it is the byte of the source at the same distance from `offset` (a line break or
+    --- a tab may show as a space, and a `\r` as a `\n`). Where it is not, the whole of it stands for those bytes: a tab shown as spaces, `&lt;` in
+    --- a summary, a NUL.
+    text?: string
+    --- The level of a `heading`, 1 to 6.
+    level?: integer
+    --- The language of a fenced [`code_block`], where it has one of letters, digits and `_+#.-`.
+    language?: string
+    --- All that stands behind the first marks of a fenced [`code_block`], such as `form task`.
+    info?: string
+    --- Where a `link` leads, with its backslash escapes read. It may be any URL, `javascript:` too: a page may hold only
+    --- what [`Html.href`] makes of it.
+    dest?: string
+    --- The title of a `link`.
+    title?: string
+    --- The first number of a `list` that has numbers.
+    start?: integer
+    --- The alignment of a `cell`: "left", "center" or "right".
+    align?: string
+    --- Whether a `cell` is one of the table's head.
+    head?: boolean
+    --- Whether a `details` is open.
+    open?: boolean
+    --- Whether a `paragraph` is one of a tight list's item, with no space around it.
+    mut tight?: boolean
+  end
+
+  --- A block that stands in no other.
+  record Block
+    --- The offset in the text of the first byte of its first line, from 1. The offsets of its nodes count from here, so
+    --- a change ahead of a block leaves its node as it is.
+    offset: integer
+    --- The block.
+    node: Node
+  end
+
+  --- A text that was read.
+  record Document
+    --- The text.
+    text: string
+    --- Its blocks, in order.
+    blocks: {Block}
+  end
+
+  --- Writes one node in place of the usual HTML. `usual(node)` is that HTML, in which the node's kids are written by this
+  --- function again.
+  type Draw = function(node: Node, usual: function(node: Node): Html.SafeHtml): Html.SafeHtml
 end
 
+local type Node = Markdown.Node
+local type Kind = Markdown.Kind
+local type Block = Markdown.Block
+local type Document = Markdown.Document
+
+--- The first line of a block of code: the spaces ahead of its marks, the character they are and how many, and what stands
+--- behind them.
+local record Fence
+  ind: integer
+  ch: string
+  n: integer
+  info: string
+end
+
+--- A `<details>` with no end so far: the number of its line among those read with it, the offset in the text of that
+--- line's last byte, how many are open with it, and the one around it.
+local record Opened
+  line: integer
+  stop: integer
+  depth: integer
+  up?: Opened
+end
+
+--- How the lines before one left the search for folded parts: the width of the list's item that the line may be in, or 0,
+--- the fence it is in, and the last `<details>` with no end so far. That of a block has the empty cells that tables may
+--- still be given after it.
+local record Mark
+  item: integer
+  fence?: Fence
+  opened?: Opened
+  padding: integer
+end
+
+--- The mark of each block of a document, for [`Markdown.read`] to go on from.
+local MARKS: mut {Document: {Mark}} = setmetatable({}, { __mode = "k" })
+
 --- The deepest nesting of quotes and lists, and of images in a link's text: past it, a `>`, a marker or a `[` is
---- text.
+--- text. Emphasis past it is not shown, so a tree is never too deep to walk.
 local MAX_DEPTH <const> = 16
 
 --- The most bytes of a link's text, and of its URL or title, read before the link is given up on.
@@ -76,21 +208,63 @@ local MAX_LOOKBACK <const> = 64
 --- stays short, which HTML allows. Each costs the text nothing, so n columns over n short rows would make n * n.
 local MAX_PADDING <const> = 20000
 
---- The empty cells a document's tables may still be given.
-local record Padding
-  mut left: integer
-end
-
---- A run of emphasis characters, which may open or close emphasis; the
---- finished text between two is a plain string.
+--- A run of emphasis characters, which may open or close emphasis. `before` has the emphasis that ends at it, in order,
+--- and `after` what begins at it, the innermost first.
 local record Delimiter
   ch: string
   mut n: integer
   orig: integer
   open: boolean
   close: boolean
-  before: mut {string}
-  after: mut {string}
+  before: mut {Kind}
+  after: mut {Kind}
+end
+
+--- A part of a run of inline text before emphasis is found: the bytes `first` to `last` of it, which are a `delimiter`, a
+--- `node`, or else plain text.
+local record Piece
+  first: integer
+  mut last: integer
+  delimiter?: Delimiter
+  node?: Node
+end
+
+--- Text put together from parts of the source, such as the lines of a paragraph in a quote. Part `i` starts at byte
+--- `at[i]` of `text` and at byte `from[i]` of the source, and goes to the next part. A part with a `size` stands as a
+--- whole for so many bytes of the source; any other has a byte for each of its own.
+local record Joined
+  text: string
+  at: {integer}
+  from: {integer}
+  size?: {integer: integer}
+end
+
+--- A [`Joined`] that is being made.
+local record Joining
+  parts: mut {string}
+  mut length: integer
+  at: mut {integer}
+  from: mut {integer}
+  mut size?: mut {integer: integer}
+end
+
+--- What the blocks of one read share.
+local record Reading
+  source: string
+  --- Whether the source has a tab.
+  tabs: boolean
+  --- The offset just ahead of the block that is being read.
+  mut base: integer
+  --- The empty cells that tables may still be given.
+  mut padding: integer
+end
+
+--- The lines of a document or of a container's body: each with the marks of what it is in taken off its start, and the
+--- offset of its last byte in the source. What is taken off or made spaces is always at the start, so the place of any
+--- byte after a line's indent is known from the end.
+local record Lines
+  text: {string}
+  stop: {integer}
 end
 
 --- Where each whole run of backticks in a text starts, by its length, in order: read once, so a code span's
@@ -124,23 +298,22 @@ local function next_run(runs: Runs, n: integer, from: integer): integer?
   return starts[lo]
 end
 
+--- A link's parts: the first and the last byte of its label and of its target as written, and the byte after it.
 local record Link
-  label: string
+  label_first: integer
+  label_last: integer
+  dest_first: integer
+  dest_last: integer
   dest: string
   title: string
   stop: integer
 end
 
-local record Fence
-  ind: integer
-  ch: string
-  n: integer
-  info: string
-end
-
+--- A heading's text is the bytes `first` to `last` of its line.
 local record Heading
   level: integer
-  text: string
+  first: integer
+  last: integer
 end
 
 local record Marker
@@ -161,12 +334,136 @@ local function at(lines: {string}, i: integer): string
   return lines[i] or ""
 end
 
-local function trim(s: string): string
-  local from = s:find("%S")
-  if from == nil then return "" end
-  local to = #s
+--- The bytes `first` to `last` of `s` with no blanks at their ends, as a first and a last byte.
+local function bounds(s: string, first: integer, last: integer): integer, integer
+  local from = s:find("%S", first)
+  if from == nil or from > last then return first, first - 1 end
+  local to = last
   while s:find("^%s", to) do to = to - 1 end
-  return s:sub(from, to)
+  return from, to
+end
+
+local function trim(s: string): string
+  return s:sub(bounds(s, 1, #s))
+end
+
+--- `s` with each NUL made U+FFFD.
+local function shown(s: string): string
+  if s:find("\0", 1, true) == nil then return s end
+  return (s:gsub("%z", "\u{FFFD}"))
+end
+
+--- Nothing in it: what every node that holds nothing shares.
+local NONE <const>: {Node} = {}
+
+local function joining(): Joining
+  return { parts = {}, length = 0, at = {}, from = {} }
+end
+
+--- Puts `text`, which stands at `from` in the source, at the end of `j`. With a `size`, it stands as a whole for so many
+--- bytes of the source.
+local function join(j: Joining, text: string, from: integer, size?: integer)
+  if text == "" then return end
+  local n = #j.at
+  local start = j.length + 1
+  j.parts[#j.parts + 1] = text
+  j.length = j.length + #text
+  local sizes = j.size
+  if size == nil and n > 0 and (sizes == nil or sizes[n] == nil) and from - (j.from[n] or 0) == start - (j.at[n] or 0) then
+    return
+  end
+  j.at[#j.at + 1] = start
+  j.from[#j.from + 1] = from
+  if size ~= nil then
+    if sizes == nil then j.size = { [n + 1] = size } else sizes[n + 1] = size end
+  end
+end
+
+local function joined(j: Joining): Joined
+  return { text = table.concat(j.parts), at = j.at, from = j.from, size = j.size }
+end
+
+local ONE <const>: {integer} = { 1 }
+
+--- `text`, which stands at `from` in the source, by itself.
+local function alone(text: string, from: integer): Joined
+  return { text = text, at = ONE, from = { from } }
+end
+
+--- The part of `j` that byte `p` of its text is in; the first for a byte ahead of it.
+local function part_of(j: Joined, p: integer): integer
+  local lo, hi = 1, #j.at
+  while lo < hi do
+    local mid = (lo + hi + 1) // 2
+    if (j.at[mid] or 0) <= p then lo = mid else hi = mid - 1 end
+  end
+  return lo
+end
+
+--- The bytes of the source that part `i` of `j` stands for as a whole, or nil.
+local function size_of(j: Joined, i: integer): integer?
+  local sizes = j.size
+  return if sizes ~= nil then sizes[i] else nil end
+end
+
+--- The first and the last byte of the source that byte `p` of `j`'s text stands for.
+local function place(j: Joined, p: integer): integer, integer
+  local i = part_of(j, p)
+  local from, size = j.from[i] or 1, size_of(j, i)
+  if size ~= nil then return from, from + size - 1 end
+  local offset = from + p - (j.at[i] or 1)
+  return offset, offset
+end
+
+--- Puts the bytes `first` to `last` of `from`'s text at the end of `j`.
+local function join_part(j: Joining, from: Joined, first: integer, last: integer)
+  local i = part_of(from, first)
+  local pos = first
+  while pos <= last do
+    local stop = math.min(last, (from.at[i + 1] or (last + 1)) - 1)
+    join(j, from.text:sub(pos, stop), (from.from[i] or 1) + (if size_of(from, i) ~= nil then 0 else pos - (from.at[i] or 1) end), size_of(from, i))
+    pos = stop + 1
+    i = i + 1
+  end
+end
+
+--- A node of the bytes `first` to `last` of `j`'s text.
+local function span(kind: Kind, j: Joined, first: integer, last: integer, kids: {Node}): Node
+  local from = place(j, first)
+  local _, to = place(j, last)
+  return { kind = kind, offset = from, length = to - from + 1, kids = kids }
+end
+
+--- Adds the bytes `first` to `last` of `j`'s text to `kids`, as few runs. With `code`, a line break is a space.
+local function runs_to(kids: mut {Node}, j: Joined, first: integer, last: integer, code: boolean)
+  local i = part_of(j, first)
+  local pos = first
+  while pos <= last do
+    local stop = math.min(last, (j.at[i + 1] or (last + 1)) - 1)
+    local from, size = j.from[i] or 1, size_of(j, i)
+    local text = j.text:sub(pos, stop)
+    if code then text = text:gsub("\n", " ") end
+    local offset = from + pos - (j.at[i] or 1)
+    if size ~= nil then
+      local whole = shown(text)
+      kids[#kids + 1] = { kind = "text", offset = from, length = size, kids = NONE, text = whole }
+    elseif text:find("\0", 1, true) == nil then
+      kids[#kids + 1] = { kind = "text", offset = offset, length = #text, kids = NONE, text = text }
+    else
+      for piece, nul in text:gmatch("(%Z*)(%z?)") do
+        if piece ~= "" then
+          kids[#kids + 1] = { kind = "text", offset = offset, length = #piece, kids = NONE, text = piece }
+        end
+        offset = offset + #piece
+        if nul ~= "" then
+          kids[#kids + 1] = { kind = "text", offset = offset, length = 1, kids = NONE, text = "\u{FFFD}" }
+          offset = offset + 1
+        end
+      end
+    end
+    pos = stop + 1
+    i = i + 1
+  end
 end
 
 local function is_blank(l: string): boolean
@@ -234,25 +531,25 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
     end
   end
   if depth ~= 0 or p > limit or text:sub(p + 1, p + 1) ~= "(" then return nil end
-  local label = text:sub(open + 1, p - 1)
+  local label_last = p - 1
   local q = p + 2
   local _, spaces = text:find("^[ \n]*", q)
   q = (spaces or (q - 1)) + 1
-  local dest = ""
+  local dest_first, dest_last = q, q - 1
   if text:sub(q, q) == "<" then
     local close = text:find("[\\<>\n]", q + 1)
     while close ~= nil and text:sub(close, close) == "\\" and close - q <= MAX_PART do
       close = text:find("[\\<>\n]", close + (if is_punct(text:byte(close + 1)) then 2 else 1 end))
     end
     if close == nil or text:sub(close, close) ~= ">" or close - q > MAX_PART then return nil end
-    dest = text:sub(q + 1, close - 1)
+    dest_first, dest_last = q + 1, close - 1
     q = close + 1
   else
     local depth_paren = 0
     local start = q
     while q <= #text and q - start <= MAX_PART do
       local b = text:byte(q) or 0
-      if b <= 32 then break end
+      if b <= 32 and b ~= 0 then break end
       if b == 92 and is_punct(text:byte(q + 1)) then
         q = q + 2
       else
@@ -266,7 +563,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
       end
     end
     if q - start > MAX_PART then return nil end
-    dest = text:sub(start, q - 1)
+    dest_first, dest_last = start, q - 1
   end
   local _, more = text:find("^[ \n]*", q)
   local after = (more or (q - 1)) + 1
@@ -291,14 +588,20 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
     after = (rest or r) + 1
   end
   if text:sub(after, after) ~= ")" then return nil end
-  return { label = label, dest = unescape(dest), title = unescape(title), stop = after + 1 }
+  return {
+    label_first = open + 1,
+    label_last = label_last,
+    dest_first = dest_first,
+    dest_last = dest_last,
+    dest = shown(unescape(text:sub(dest_first, dest_last))),
+    title = shown(unescape(title)),
+    stop = after + 1,
+  }
 end
 
---- The bytes `from` to `to` of `all`, in which nothing is markup, as HTML with each time in it a `<time>`.
-local function timed(all: string, from_byte: integer, to: integer): string
+--- Adds the bytes `from_byte` to `to` of `all`, in which nothing is markup, to `pieces`: each time in them is a node.
+local function timed(pieces: mut {Piece}, j: Joined, base: integer, all: string, from_byte: integer, to: integer)
   local text = all:sub(from_byte, to)
-  if text:find("%dT%d") == nil then return esc(text) end
-  local out: mut {string} = {}
   local pos, from = 1, 1
   while true do
     local first, last = text:find("%f[%w]%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d", from)
@@ -315,26 +618,110 @@ local function timed(all: string, from_byte: integer, to: integer): string
     local after = if zone ~= nil then all:sub(from_byte + zone, from_byte + zone + 3) else "" end
     if zone ~= nil and before:find("[/=&?+%%@#.-]$") == nil and before:find("%w\\?_+$") == nil and
         after:find("^[/=&?+%%@#-]") == nil and after:find("^[.:]%w") == nil and after:find("^\\?_+%w") == nil then
-      local time = text:sub(first, zone)
-      table.insert(out, esc(text:sub(pos, first - 1)) .. '<time datetime="' .. time .. '">' .. time .. "</time>")
+      local stop = from_byte + zone - 1
+      if first > pos then
+        pieces[#pieces + 1] = { first = from_byte + pos - 1, last = start - 1 }
+      end
+      local kids: mut {Node} = {}
+      runs_to(kids, j, base + start, base + stop, false)
+      local bare = span("time", j, base + start, base + stop, kids)
+      local time: Node = { kind = "time", offset = bare.offset, length = bare.length, kids = kids, text = text:sub(first, zone) }
+      pieces[#pieces + 1] = { first = start, last = stop, node = time }
       pos = zone + 1
     end
     from = (zone or whole) + 1
   end
-  return table.concat(out) .. esc(text:sub(pos))
+  if pos <= #text then pieces[#pieces + 1] = { first = from_byte + pos - 1, last = to } end
 end
 
---- The HTML of one run of inline text (no block structure in it). `in_link` is true inside a link's text,
---- where another link may not open and an image is only its text. `depth` is how many links' texts hold it: at
---- `MAX_DEPTH` a `[` is text.
-local function inline(text: string, in_link: boolean, depth: integer): string
-  local nodes: mut {string | Delimiter} = {}
+--- What `pieces`, the parts of the text that stands in `j` after byte `base`, are: runs of text, with the emphasis
+--- that the delimiters among them make around it.
+local function nested(pieces: {Piece}, j: Joined, base: integer): {Node}
+  --- An emphasis that is open: where it began, and what was read in what it is in.
+  local record Open
+    first: integer
+    around: mut {Node}
+  end
+  local kids: mut {Node} = {}
+  local open: mut {Open} = {}
+  -- Plain text that goes on over pieces is one run.
+  local first, last = 1, 0
+  local function flush()
+    if first <= last then runs_to(kids, j, base + first, base + last, false) end
+    first, last = 1, 0
+  end
+  local function plain(from: integer, to: integer)
+    if to < from then return end
+    if first <= last and last + 1 == from then
+      last = to
+    else
+      flush()
+      first, last = from, to
+    end
+  end
+  for _, piece in ipairs(pieces) do
+    local d, whole = piece.delimiter, piece.node
+    if whole ~= nil then
+      flush()
+      kids[#kids + 1] = whole
+    elseif d == nil then
+      plain(piece.first, piece.last)
+    else
+      local next_byte = piece.first
+      for _, kind in ipairs(d.before) do
+        flush()
+        next_byte = next_byte + (if kind == "emphasis" then 1 else 2 end)
+        local one = table.remove(open)
+        if one ~= nil and one.around ~= kids then
+          local around = one.around
+          local node = span(kind, j, base + one.first, base + next_byte - 1, kids)
+          around[#around + 1] = node
+          kids = around
+        end
+      end
+      plain(next_byte, next_byte + d.n - 1)
+      next_byte = next_byte + d.n
+      for i = #d.after, 1, -1 do
+        flush()
+        open[#open + 1] = { first = next_byte, around = kids }
+        if #open <= MAX_DEPTH then kids = {} end
+        next_byte = next_byte + (if d.after[i] == "emphasis" then 1 else 2 end)
+      end
+    end
+  end
+  flush()
+  return kids
+end
+
+--- What the bytes `first` to `last` of `j`'s text, one run of inline text (no block structure in it), hold. `in_link` is
+--- true inside a link's text, where another link may not open and an image is only its text. `depth` is how many links'
+--- texts hold it: at `MAX_DEPTH` a `[` is text.
+local function inline(j: Joined, first_byte: integer, last_byte: integer, in_link: boolean, depth: integer): {Node}
+  local text = j.text:sub(first_byte, last_byte)
+  local base = first_byte - 1
+  local pieces: mut {Piece} = {}
   local pos = 1
   local len = #text
   local fails = 0
+  local marks = false
   local runs = runs_of(text)
-  local function words(first: integer, last: integer): string
-    return if in_link then esc(text:sub(first, last)) else timed(text, first, last) end
+  local times = not in_link and text:find("%dT%d") ~= nil
+  local function plain(first: integer, last: integer)
+    if last < first then return end
+    local before = pieces[#pieces]
+    if before ~= nil and before.last + 1 == first and before.node == nil and before.delimiter == nil then
+      before.last = last
+    else
+      pieces[#pieces + 1] = { first = first, last = last }
+    end
+  end
+
+  local function words(first: integer, last: integer)
+    if times then timed(pieces, j, base, text, first, last) else plain(first, last) end
+  end
+
+  local function add(first: integer, last: integer, node: Node)
+    pieces[#pieces + 1] = { first = first, last = last, node = node }
   end
 
   local function skip_spaces(from: integer): integer
@@ -345,64 +732,70 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   while pos <= len do
     local hit = text:find("[`\\*_~%[!<\n]", pos)
     if hit == nil then
-      nodes[#nodes + 1] = words(pos, len)
+      words(pos, len)
       break
     end
     local c = text:sub(hit, hit)
-    local seg = text:sub(pos, hit - 1)
     local began = pos
     pos = hit + 1
     if c == "\n" then
-      local k = #seg
-      while k > 0 and seg:byte(k) == 32 do k = k - 1 end
-      nodes[#nodes + 1] = words(began, began + k - 1) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
+      local k = hit - 1
+      while k >= began and text:byte(k) == 32 do k = k - 1 end
+      words(began, k)
+      if hit - 1 - k >= 2 then
+        add(k + 1, hit, span("break", j, base + k + 1, base + hit, NONE))
+      else
+        plain(hit, hit)
+      end
       pos = skip_spaces(pos)
     else
-      if seg ~= "" then nodes[#nodes + 1] = words(began, hit - 1) end
+      words(began, hit - 1)
       if c == "\\" then
         local nx = text:sub(pos, pos)
         if nx == "\n" then
-          nodes[#nodes + 1] = "<br>\n"
+          add(hit, pos, span("break", j, base + hit, base + pos, NONE))
           pos = skip_spaces(pos + 1)
         elseif nx ~= "" and is_punct(nx:byte()) then
-          nodes[#nodes + 1] = esc(nx)
+          plain(pos, pos)
           pos = pos + 1
         else
-          nodes[#nodes + 1] = "\\"
+          plain(hit, hit)
         end
       elseif c == "`" then
         local ticks = text:match("^`+", hit) or "`"
         local n = #ticks
         pos = hit + n
         local found_at = next_run(runs, n, pos)
-        local found_end = if found_at ~= nil then found_at + n - 1 else 0 end
         if found_at == nil then
-          nodes[#nodes + 1] = ticks
+          plain(hit, pos - 1)
         else
-          local inner = text:sub(pos, found_at - 1):gsub("\n", " ")
-          if inner:sub(1, 1) == " " and inner:sub(-1) == " " and inner:find("[^ ]") ~= nil then
-            inner = inner:sub(2, -2)
+          local first, last = pos, found_at - 1
+          if last > first and text:find("^[ \n]", first) ~= nil and text:find("^[ \n]", last) ~= nil then
+            local other = text:find("[^ \n]", first)
+            if other ~= nil and other <= last then first, last = first + 1, last - 1 end
           end
-          nodes[#nodes + 1] = "<code>" .. esc(inner) .. "</code>"
-          pos = found_end + 1
+          local kids: mut {Node} = {}
+          runs_to(kids, j, base + first, base + last, true)
+          pos = found_at + n
+          add(hit, pos - 1, span("code", j, base + hit, base + pos - 1, kids))
         end
       elseif c == "*" or c == "_" or c == "~" then
-        local run = text:match("^%" .. c .. "+", hit) or c
-        local n = #run
+        local n = #(text:match("^%" .. c .. "+", hit) or c)
         pos = hit + n
-        if c == "~" and n ~= 2 then
-          nodes[#nodes + 1] = run
+        local before = if hit > 1 then text:byte(hit - 1) else nil end
+        local after = text:byte(pos)
+        local left = not is_space(after) and (not is_punct(after) or is_space(before) or is_punct(before))
+        local right = not is_space(before) and (not is_punct(before) or is_space(after) or is_punct(after))
+        local opens, closes = left, right
+        if c == "_" then
+          opens = left and (not right or is_punct(before))
+          closes = right and (not left or is_punct(after))
+        end
+        if (c == "~" and n ~= 2) or not (opens or closes) then
+          plain(hit, pos - 1)
         else
-          local before = if hit > 1 then text:byte(hit - 1) else nil end
-          local after = text:byte(pos)
-          local left = not is_space(after) and (not is_punct(after) or is_space(before) or is_punct(before))
-          local right = not is_space(before) and (not is_punct(before) or is_space(after) or is_punct(after))
-          local opens, closes = left, right
-          if c == "_" then
-            opens = left and (not right or is_punct(before))
-            closes = right and (not left or is_punct(after))
-          end
-          nodes[#nodes + 1] = { ch = c, n = n, orig = n, open = opens, close = closes, before = {}, after = {} }
+          marks = true
+          pieces[#pieces + 1] = { first = hit, last = pos - 1, delimiter = { ch = c, n = n, orig = n, open = opens, close = closes, before = {}, after = {} } }
         end
       elseif (c == "!" and text:sub(pos, pos) == "[") or c == "[" then
         local open = if c == "!" then pos else hit end
@@ -412,39 +805,66 @@ local function inline(text: string, in_link: boolean, depth: integer): string
           if link == nil then fails = fails + 1 end
         end
         if link == nil then
-          nodes[#nodes + 1] = c
+          plain(hit, hit)
         else
-          local label = inline(link.label, true, depth + 1)
-          if c == "!" and in_link then
-            nodes[#nodes + 1] = label
-          else
-            local shown = if label == "" then esc(link.dest) else label end
-            local open_tag = '<a href="' .. href(link.dest) .. '"' ..
-              (if link.title ~= "" then ' title="' .. esc_attr(link.title) .. '"' else "" end) ..
-              ' rel="noopener noreferrer">'
-            nodes[#nodes + 1] = open_tag .. shown .. "</a>"
-          end
+          local kids = inline(j, base + link.label_first, base + link.label_last, true, depth + 1)
           pos = link.stop
+          if c == "!" and in_link then
+            for _, kid in ipairs(kids) do
+              add(hit, pos - 1, kid)
+            end
+          else
+            if #kids == 0 and link.dest ~= "" then
+              -- The target as it reads, with no backslash of an escape.
+              local shows: mut {Node} = {}
+              local target, ahead = text:sub(link.dest_first, link.dest_last), link.dest_first - 1
+              local from, look, last = link.dest_first, link.dest_first, link.dest_last
+              while from <= last do
+                local escape = target:find("\\%p", look - ahead)
+                local stop = if escape ~= nil and ahead + escape < last then ahead + escape - 1 else last end
+                if from <= stop then runs_to(shows, j, base + from, base + stop, false) end
+                if stop == last then break end
+                from, look = stop + 2, stop + 3
+              end
+              kids = shows
+            end
+            local whole = span("link", j, base + hit, base + pos - 1, kids)
+            add(hit, pos - 1, {
+              kind = "link",
+              offset = whole.offset,
+              length = whole.length,
+              kids = kids,
+              dest = link.dest,
+              title = if link.title ~= "" then link.title else nil end,
+            })
+          end
         end
       elseif c == "<" then
         local url = text:match(AUTOLINK, hit)
-        if url ~= nil then
-          nodes[#nodes + 1] = if in_link then esc(url) else
-            '<a href="' .. href(url) .. '" rel="noopener noreferrer">' .. esc(url) .. "</a>" end
+        if url == nil then
+          plain(hit, hit)
+        elseif in_link then
+          plain(hit + 1, hit + #url)
           pos = hit + #url + 2
         else
-          nodes[#nodes + 1] = "&lt;"
+          pos = hit + #url + 2
+          local kids: mut {Node} = {}
+          runs_to(kids, j, base + hit + 1, base + hit + #url, false)
+          local whole = span("link", j, base + hit, base + pos - 1, kids)
+          add(hit, pos - 1, { kind = "link", offset = whole.offset, length = whole.length, kids = kids, dest = shown(url) })
         end
       else
-        nodes[#nodes + 1] = esc(c)
+        plain(hit, hit)
       end
     end
   end
+  if not marks then return nested(pieces, j, base) end
 
   -- Emphasis: each closer takes the nearest opener of its character, as CommonMark's delimiter stack does.
   local stack: mut {Delimiter} = {}
-  for _, d in ipairs(nodes) do
-    if d is Delimiter then
+  for _, piece in ipairs(pieces) do
+    local d = piece.delimiter
+    if d ~= nil then
       if d.close then
         while d.n > 0 do
           local found = 0
@@ -462,9 +882,9 @@ local function inline(text: string, in_link: boolean, depth: integer): string
           local o = if found > 0 then stack[found] else nil end
           if o == nil then break end
           local use = if o.n >= 2 and d.n >= 2 then 2 else 1 end
-          local tag = if d.ch == "~" then "del" elseif use == 2 then "strong" else "em" end
-          table.insert(o.after, "<" .. tag .. ">")
-          table.insert(d.before, "</" .. tag .. ">")
+          local kind: Kind = if d.ch == "~" then "strike" elseif use == 2 then "strong" else "emphasis" end
+          table.insert(o.after, kind)
+          table.insert(d.before, kind)
           o.n = o.n - use
           d.n = d.n - use
           while #stack > found do table.remove(stack) end
@@ -474,21 +894,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
       if d.open and d.n > 0 then stack[#stack + 1] = d end
     end
   end
-
-  local out: mut {string} = {}
-  for _, d in ipairs(nodes) do
-    if d is string then
-      out[#out + 1] = d
-    else
-      table.insert(out, table.concat(d.before))
-      table.insert(out, d.ch:rep(d.n))
-      for i = #d.after, 1, -1 do
-        local tag = d.after[i]
-        if tag ~= nil then table.insert(out, tag) end
-      end
-    end
-  end
-  return table.concat(out)
+  return nested(pieces, j, base)
 end
 
 --- `l` with the tabs among the spaces and `>` that start it as spaces, to 4-column stops.
@@ -541,14 +947,14 @@ local function atx(l: string): Heading?
   local hashes, rest = l:match("^ *(#+)(.*)$")
   if hashes == nil or rest == nil or #hashes > 6 then return nil end
   if rest ~= "" and rest:find("^[ \t]") == nil then return nil end
-  local text = trim(rest)
+  local first, last = bounds(l, #l - #rest + 1, #l)
   -- A closing run of `#` goes when it is all the text or follows a blank.
-  local stop = #text
-  while text:byte(stop) == 35 do stop = stop - 1 end
-  if stop == 0 or (stop < #text and text:find("^[ \t]", stop) ~= nil) then
-    text = trim(text:sub(1, stop))
+  local stop = last
+  while stop >= first and l:byte(stop) == 35 do stop = stop - 1 end
+  if stop < first or (stop < last and l:find("^[ \t]", stop) ~= nil) then
+    first, last = bounds(l, first, stop)
   end
-  return { level = #hashes, text = text }
+  return { level = #hashes, first = first, last = last }
 end
 
 local function quote_body(l: string): string?
@@ -601,30 +1007,55 @@ local function marker(l: string): Marker?
   return { bullet = bullet, ch = ch, num = num, width = width, rest = rest }
 end
 
-local function split_cells(l: string): {string}
-  local s = trim(l)
-  if s:sub(1, 1) == "|" then s = s:sub(2) end
-  if s:sub(-1) == "|" and s:sub(-2, -2) ~= "\\" then s = s:sub(1, -2) end
-  local cells: mut {string} = {}
-  local piece: mut {string} = {}
-  local pos = 1
-  while pos <= #s do
-    local hit = s:find("[|\\]", pos)
-    local before = s:sub(pos, (hit and (hit - 1)) or #s)
-    piece[#piece + 1] = before
-    if hit == nil then break end
-    if s:sub(hit, hit) == "|" then
-      cells[#cells + 1] = trim(table.concat(piece))
-      piece = {}
-      pos = hit + 1
+--- A table's cell: the bytes `first` to `last` of `text`.
+local record Cell
+  text: Joined
+  first: integer
+  last: integer
+end
+
+--- The cells of the row `whole`, which is a line.
+local function split_cells(whole: Joined): {Cell}
+  local l = whole.text
+  local first, last = bounds(l, 1, #l)
+  if first <= last and l:byte(first) == 124 then first = first + 1 end
+  if first <= last and l:byte(last) == 124 and (last == first or l:byte(last - 1) ~= 92) then
+    last = last - 1
+  end
+  local cells: mut {Cell} = {}
+  local start, pos = first, first
+  -- The backslashes ahead of a `|` in this cell, which are no part of its text.
+  local cuts: mut {integer} = {}
+  local function finish(stop: integer)
+    if #cuts == 0 then
+      local a, b = bounds(l, start, stop)
+      cells[#cells + 1] = { text = whole, first = a, last = b }
+      return
+    end
+    local parts = joining()
+    local next_byte = start
+    for _, cut in ipairs(cuts) do
+      join_part(parts, whole, next_byte, cut - 1)
+      next_byte = cut + 1
+    end
+    join_part(parts, whole, next_byte, stop)
+    cuts = {}
+    local text = joined(parts)
+    local a, b = bounds(text.text, 1, #text.text)
+    cells[#cells + 1] = { text = text, first = a, last = b }
+  end
+  while pos <= last do
+    local hit = l:find("[|\\]", pos)
+    if hit == nil or hit > last then break end
+    if l:byte(hit) == 124 then
+      finish(hit - 1)
+      start, pos = hit + 1, hit + 1
     else
-      local nx = s:sub(hit + 1, hit + 1)
-      local kept = if nx == "|" then "|" else "\\" .. nx end
-      piece[#piece + 1] = kept
+      if hit < last and l:byte(hit + 1) == 124 then cuts[#cuts + 1] = hit end
       pos = hit + 2
     end
   end
-  cells[#cells + 1] = trim(table.concat(piece))
+  finish(last)
   return cells
 end
 
@@ -632,7 +1063,8 @@ end
 local function table_aligns(l: string): {string}?
   if l:find("|", 1, true) == nil or l:find("^[%s|:%-]+$") == nil then return nil end
   local aligns: mut {string} = {}
-  for _, cell in ipairs(split_cells(l)) do
+  for _, one in ipairs(split_cells(alone(l, 1))) do
+    local cell = one.text.text:sub(one.first, one.last)
     if cell:find("^:?%-+:?$") == nil then return nil end
     local left = cell:sub(1, 1) == ":"
     local right = cell:sub(-1) == ":"
@@ -641,15 +1073,11 @@ local function table_aligns(l: string): {string}?
   return aligns
 end
 
-local function code_class(info: string): string
+--- The language that a fence's `info` names, or nil.
+local function language_of(info: string): string?
   local lang = unescape(info:match("^[^ \t]+") or "")
-  if lang == "" or #lang > 32 or lang:find("^[%w_+#.%-]+$") == nil then return "" end
-  return ' class="language-' .. lang .. '"'
-end
-
---- A paragraph's inline HTML: it has a `<p>` unless it is in a tight list's item.
-local record Paragraph
-  text: string
+  if lang == "" or #lang > 32 or lang:find("^[%w_+#.%-]+$") == nil then return nil end
+  return lang
 end
 
 local record Walk
@@ -664,57 +1092,193 @@ local function interrupts(l: string): boolean
   return m ~= nil and m.rest ~= "" and (m.bullet or m.num == 1)
 end
 
---- The list that begins at line `i` with marker `m`: its HTML and the next line.
-local function list(lines: {string}, first: integer, depth: integer, start: Marker, padding: Padding): string, integer
-  local items: mut {{string | Paragraph}} = {}
+--- The offset in the block being read of the first byte of line `i`; one of its indent only where that has no tab.
+local function start_of(r: Reading, lines: Lines, i: integer): integer
+  return (lines.stop[i] or 0) - #at(lines.text, i) + 1 - r.base
+end
+
+--- The offset of the first byte of line `i` after its indent.
+local function mark_of(r: Reading, lines: Lines, i: integer): integer
+  local l = at(lines.text, i)
+  local spaces = indent(l)
+  if not r.tabs or l:byte(spaces + 1) ~= 62 then return start_of(r, lines, i) + spaces end
+  -- Tabs after a `>` were made spaces too, so it is found from the end by how many follow it.
+  local _, last = l:find("^[ >]*")
+  local _, count = l:sub(1, last):gsub(">", "")
+  local offset = (lines.stop[i] or 0) - #l + (last or 0)
+  while true do
+    if r.source:byte(offset) == 62 then count = count - 1 end
+    if count <= 0 or offset <= 1 then return offset - r.base end
+    offset = offset - 1
+  end
+end
+
+--- How many bytes of the source, from `offset`, there are up to the end of line `last`.
+local function reach(r: Reading, lines: Lines, offset: integer, last: integer): integer
+  return (lines.stop[last] or 0) - r.base - offset + 1
+end
+
+--- Puts the line break after line `i` at the end of `j`, where the text goes on with another line.
+local function join_break(r: Reading, j: Joining, lines: Lines, i: integer)
+  local stop = lines.stop[i] or 0
+  local size = if r.source:find("^\r\n", stop + 1) ~= nil then 2 else nil end
+  join(j, "\n", stop + 1 - r.base, size)
+end
+
+--- Puts `text`, the end of line `i`, at the end of `j`. Where a tab at the line's start was made
+--- spaces, those stand as a whole for the blanks of the source.
+local function join_line(r: Reading, j: Joining, lines: Lines, i: integer, text: string)
+  local stop = lines.stop[i] or 0
+  local from = stop - #text + 1
+  if not r.tabs or r.source:sub(math.max(1, from), stop) == text then
+    join(j, text, from - r.base)
+    return
+  end
+  local lead = text:match("^[ >]*") or ""
+  local _, marks = lead:gsub(">", "")
+  local after = from + #lead
+  local first = after
+  while first > 1 do
+    local b = r.source:byte(first - 1)
+    if b == 62 and marks > 0 then
+      marks = marks - 1
+    elseif (b ~= 32 and b ~= 9) or (marks == 0 and lead:byte(1) == 62) then
+      break
+    end
+    first = first - 1
+  end
+  for spaces, mark in lead:gmatch("( *)(>?)") do
+    local blanks = r.source:match("^[ \t]*", first) or ""
+    if spaces ~= "" then
+      join(j, spaces, first - r.base, if blanks ~= spaces then #blanks else nil end)
+    end
+    first = first + #blanks
+    if mark ~= "" then join(j, mark, first - r.base) end
+    first = first + #mark
+  end
+  join(j, text:sub(#lead + 1), after - r.base)
+end
+
+--- Line `i` with its places.
+local function line_of(r: Reading, lines: Lines, i: integer): Joined
+  local l = at(lines.text, i)
+  if not r.tabs then return alone(l, start_of(r, lines, i)) end
+  local j = joining()
+  join_line(r, j, lines, i, l)
+  return joined(j)
+end
+
+--- The text of a block of code as its kids. It ends with a line break, which is no part of the block unless `closed`.
+local function code_block(r: Reading, j: Joining, lines: Lines, last: integer, closed: boolean, offset: integer, stop: integer, info?: string): Node
+  if last > 0 then
+    if closed then
+      join_break(r, j, lines, last)
+    else
+      join(j, "\n", (lines.stop[last] or 0) + 1 - r.base, 0)
+    end
+  end
+  local text = joined(j)
+  local kids: mut {Node} = {}
+  runs_to(kids, text, 1, #text.text, false)
+  -- Of an indented block, the spaces past the fourth are code.
+  local first_run = kids[1]
+  local start = if first_run ~= nil then math.min(offset, first_run.offset) else offset end
+  return {
+    kind = "code_block",
+    offset = start,
+    length = reach(r, lines, start, stop),
+    kids = kids,
+    text = shown(text.text),
+    language = if info ~= nil then language_of(info) else nil end,
+    info = if info ~= nil then shown(info) else nil end,
+  }
+end
+
+--- The list that begins at line `i` with marker `m`, and the next line.
+local function list(r: Reading, lines: Lines, first: integer, depth: integer, start: Marker): Node, integer
+  local items: mut {Node} = {}
   local loose = false
   local i = first
   local m = start
-  local n = #lines
+  local n = #lines.text
+  local last = first
   while true do
-    local body: mut {string} = { m.rest }
+    local text: mut {string} = { m.rest }
+    local stop: mut {integer} = { lines.stop[i] or 0 }
     local width = m.width
+    local offset = mark_of(r, lines, i)
+    last = i
     i = i + 1
     local blanks = 0
     while i <= n do
-      local l = at(lines, i)
+      local l = at(lines.text, i)
       if is_blank(l) then
         blanks = blanks + 1
         i = i + 1
-      elseif indent(l) >= width and not (blanks > 0 and #body == 1 and body[1] == "") then
-        for _ = 1, blanks do
-          body[#body + 1] = ""
+      elseif indent(l) >= width and not (blanks > 0 and #text == 1 and text[1] == "") then
+        for b = i - blanks, i - 1 do
+          text[#text + 1] = ""
+          stop[#stop + 1] = lines.stop[b] or 0
         end
         blanks = 0
-        body[#body + 1] = l:sub(width + 1)
+        text[#text + 1] = l:sub(width + 1)
+        stop[#stop + 1] = lines.stop[i] or 0
+        last = i
         i = i + 1
       else
         break
       end
     end
-    local blocks, apart = Walk.blocks(body, depth + 1, padding)
-    items[#items + 1] = blocks
+    local kids, apart = Walk.blocks(r, { text = text, stop = stop }, depth + 1)
+    items[#items + 1] = { kind = "item", offset = offset, length = reach(r, lines, offset, last), kids = kids }
     -- A blank line inside one block of an item, such as a list in it, leaves this list tight.
     if apart then loose = true end
-    local nm = if i <= n and not is_thematic(at(lines, i)) then marker(at(lines, i)) else nil end
+    local nm = if i <= n and not is_thematic(at(lines.text, i)) then marker(at(lines.text, i)) else nil end
     if nm == nil or nm.bullet ~= m.bullet or nm.ch ~= m.ch then break end
     if blanks > 0 then loose = true end
     m = nm
   end
-  local out: mut {string} = {}
-  local tag = if start.bullet then "ul" else "ol" end
-  out[1] = if not start.bullet and start.num ~= 1 then "<ol start=\"" .. tostring(start.num) .. "\">\n" else "<" .. tag .. ">\n" end
-  for _, blocks in ipairs(items) do
-    local html = Walk.html(blocks, not loose)
-    out[#out + 1] = "<li>" .. (html:gsub("\n$", "")) .. "</li>\n"
+  if not loose then
+    for _, item in ipairs(items) do
+      for _, kid in ipairs(item.kids) do
+        if kid.kind == "paragraph" then kid.tight = true end
+      end
+    end
   end
-  out[#out + 1] = "</" .. tag .. ">\n"
-  return table.concat(out), i
+  local offset = mark_of(r, lines, first)
+  return {
+    kind = "list",
+    offset = offset,
+    length = reach(r, lines, offset, last),
+    kids = items,
+    start = if start.bullet then nil else start.num end,
+  }, i
 end
 
---- `text` of a summary, with the entities in it that a writer needs for any text.
-local function plain(text: string): string
-  return (text:gsub("&(%a+);", { lt = "<", gt = ">", amp = "&" }))
+--- What a summary shows, in which the entities that a writer needs for any text are read: the bytes `first` to `last` of
+--- line `i`.
+local function summary_of(r: Reading, lines: Lines, i: integer, first: integer, last: integer): Node
+  local l = at(lines.text, i)
+  local from = start_of(r, lines, i)
+  local j = joining()
+  local pos = first
+  while pos <= last do
+    local open, close, name = l:find("&(%a+);", pos)
+    if open == nil or close == nil or close > last then break end
+    local char = if name == "lt" then "<" elseif name == "gt" then ">" elseif name == "amp" then "&" else nil end
+    if char == nil then
+      join(j, l:sub(pos, close), from + pos - 1)
+    else
+      join(j, l:sub(pos, open - 1), from + pos - 1)
+      join(j, char, from + open - 1, close - open + 1)
+    end
+    pos = close + 1
+  end
+  join(j, l:sub(pos, last), from + pos - 1)
+  local text = joined(j)
+  local kids: mut {Node} = {}
+  runs_to(kids, text, 1, #text.text, false)
+  return { kind = "summary", offset = from + first - 1, length = last - first + 1, kids = kids }
 end
 
 --- What stands behind the `<details>` that `l` begins with, and whether it is open; nil where `l` begins no folded part.
@@ -725,14 +1289,25 @@ local function folds(l: string): string?, boolean
   return rest, how ~= ""
 end
 
+--- Where a text begins.
+local START <const>: Mark = { item = 0, padding = MAX_PADDING }
+
 --- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither,
---- nor is one in a list's item, whose blocks are walked by themselves.
-local function folded(lines: {string}): {integer: integer}
+--- nor is one in a list's item, whose blocks are walked by themselves. The lines are read on from `mark`, and `marks` gets
+--- how each line is reached. The last result is the outermost folded part of `mark` that ends in these lines.
+local function folded(lines: Lines, mark: Mark, marks?: mut {Mark}): {integer: integer}, Opened?
   local ends: mut {integer: integer} = {}
-  local open: mut {integer} = {}
-  local fence: Fence? = nil
-  local item = 0
-  for i, l in ipairs(lines) do
+  local opened, fence, item = mark.opened, mark.fence, mark.item
+  local here = if opened ~= nil then opened.depth else 0 end
+  local ended: Opened? = nil
+  local now = mark
+  for i, l in ipairs(lines.text) do
+    if marks ~= nil then
+      if now.opened ~= opened or now.fence ~= fence or now.item ~= item then
+        now = { opened = opened, fence = fence, item = item, padding = 0 }
+      end
+      marks[#marks + 1] = now
+    end
     if fence ~= nil then
       if closes_fence(l, fence) then fence = nil end
       continue
@@ -741,184 +1316,475 @@ local function folded(lines: {string}): {integer: integer}
     local m = if is_thematic(l) then nil else marker(l) end
     item = if m ~= nil then m.width else 0 end
     if l:find("^ ? ? ?</details>[ \t]*$") ~= nil then
-      local start = table.remove(open)
-      if start ~= nil then ends[start] = i end
+      if opened ~= nil then
+        if opened.depth <= here then
+          here = opened.depth - 1
+          ended = opened
+        else
+          ends[opened.line] = i
+        end
+        opened = opened.up
+      end
     elseif folds(l) ~= nil then
-      open[#open + 1] = i
+      opened = { line = i, stop = lines.stop[i] or 0, depth = (if opened ~= nil then opened.depth else 0 end) + 1, up = opened }
     else
       fence = open_fence(l)
     end
   end
-  return ends
+  return ends, ended
 end
 
---- The HTML of `blocks`, those of a tight list's item or others.
-function Walk.html(blocks: {string | Paragraph}, tight: boolean): string
-  local out: mut {string} = {}
-  for _, block in ipairs(blocks) do
-    if block is string then
-      out[#out + 1] = block
-    else
-      out[#out + 1] = if tight then block.text .. "\n" else "<p>" .. block.text .. "</p>\n" end
-    end
-  end
-  return table.concat(out)
-end
-
---- The blocks of the lines of a document or of a container's body, whose tables draw on the document's `padding`, and
---- whether a blank line stands between two of them.
-function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string | Paragraph}, boolean
-  local out: mut {string | Paragraph} = {}
+--- The blocks of a container's body, and whether a blank line stands between two of them.
+function Walk.blocks(r: Reading, lines: Lines, depth: integer): {Node}, boolean
+  local out: mut {Node} = {}
   local apart = false
   local i = 1
-  local n = #lines
-  local ends: {integer: integer} = if depth < MAX_DEPTH then folded(lines) else {} end
+  local n = #lines.text
+  local ends: {integer: integer} = {}
+  if depth < MAX_DEPTH then ends = folded(lines, START) end
   while i <= n do
-    local l = at(lines, i)
-    local fence = open_fence(l)
-    local stop = ends[i]
-    local heading = atx(l)
-    local quoted = quote_body(l)
-    local m = if depth < MAX_DEPTH and quoted == nil and not is_thematic(l) then marker(l) else nil end
-    if not is_blank(l) and #out > 0 and is_blank(at(lines, i - 1)) then apart = true end
-    if is_blank(l) then
+    if is_blank(at(lines.text, i)) then
       i = i + 1
-    elseif stop ~= nil then
-      local summary, open = folds(l)
-      i = i + 1
-      if summary == "" and i < stop then
-        summary = at(lines, i):match("^[ \t]*(<summary>.*</summary>)[ \t]*$")
-        if summary ~= nil then i = i + 1 end
-      end
-      local head = (summary or ""):match("^<summary>(.*)</summary>$")
-      local body: mut {string} = {}
-      for j = i, stop - 1 do
-        table.insert(body, at(lines, j))
-      end
-      out[#out + 1] = (if open then "<details open>\n" else "<details>\n" end) ..
-        (if head ~= nil then "<summary>" .. esc(plain(trim(head))) .. "</summary>\n" else "" end) ..
-        Walk.html(Walk.blocks(body, depth + 1, padding), false) .. "</details>\n"
-      i = stop + 1
-    elseif fence ~= nil then
-      local body: mut {string} = {}
-      i = i + 1
-      while i <= n and not closes_fence(at(lines, i), fence) do
-        local line = at(lines, i)
-        body[#body + 1] = line:sub(math.min(indent(line), fence.ind) + 1)
-        i = i + 1
-      end
-      i = i + 1
-      out[#out + 1] = "<pre><code" .. code_class(fence.info) .. ">" ..
-        (if #body > 0 then esc(table.concat(body, "\n") .. "\n") else "" end) .. "</code></pre>\n"
-    elseif indent(l) >= 4 then
-      local body: mut {string} = {}
-      while i <= n and (is_blank(at(lines, i)) or indent(at(lines, i)) >= 4) do
-        body[#body + 1] = at(lines, i):sub(5)
-        i = i + 1
-      end
-      while #body > 0 and is_blank(body[#body]) do table.remove(body) end
-      out[#out + 1] = "<pre><code>" .. esc(table.concat(body, "\n") .. "\n") .. "</code></pre>\n"
-    elseif heading ~= nil then
-      local tag = "h" .. tostring(heading.level)
-      out[#out + 1] = "<" .. tag .. ">" .. inline(heading.text, false, 0) .. "</" .. tag .. ">\n"
-      i = i + 1
-    elseif is_thematic(l) then
-      out[#out + 1] = "<hr>\n"
-      i = i + 1
-    elseif depth < MAX_DEPTH and quoted ~= nil then
-      local body: mut {string} = {}
-      while i <= n do
-        local q = quote_body(at(lines, i))
-        if q == nil then break end
-        body[#body + 1] = q
-        i = i + 1
-      end
-      out[#out + 1] = "<blockquote>\n" .. Walk.html(Walk.blocks(body, depth + 1, padding), false) .. "</blockquote>\n"
-    elseif m ~= nil then
-      local html, next_line = list(lines, i, depth, m, padding)
-      out[#out + 1] = html
-      i = next_line
     else
-      local aligns = if i < n and l:find("|", 1, true) ~= nil then table_aligns(at(lines, i + 1)) else nil end
-      local head: {string} = if aligns ~= nil then split_cells(l) else {} end
-      if aligns ~= nil and #head == #aligns then
-        local rows: mut {string} = { "<table>\n<thead>\n<tr>\n" }
-        local function row(cells: {string}, cell: string)
-          for c = 1, #aligns do
-            if c > #cells then
-              if padding.left <= 0 then break end
-              padding.left = padding.left - 1
-            end
-            local a = aligns[c] or ""
-            local content = inline(cells[c] or "", false, 0)
-            rows[#rows + 1] = "<" .. cell .. (if a ~= "" then ' align="' .. a .. '"' else "" end) .. ">" ..
-              content .. "</" .. cell .. ">\n"
-          end
-        end
-        row(head, "th")
-        rows[#rows + 1] = "</tr>\n</thead>\n"
-        i = i + 2
-        local opened = false
-        while i <= n and ends[i] == nil and not interrupts(at(lines, i)) do
-          if not opened then rows[#rows + 1] = "<tbody>\n" end
-          opened = true
-          rows[#rows + 1] = "<tr>\n"
-          row(split_cells(at(lines, i)), "td")
-          rows[#rows + 1] = "</tr>\n"
-          i = i + 1
-        end
-        if opened then rows[#rows + 1] = "</tbody>\n" end
-        rows[#rows + 1] = "</table>\n"
-        out[#out + 1] = table.concat(rows)
-      else
-        local para: mut {string} = { (l:gsub("^ +", "")) }
-        local setext = 0
-        i = i + 1
-        while i <= n do
-          local nx = at(lines, i)
-          if indent(nx) <= 3 and nx:find("^ *=+ *$") ~= nil then
-            setext = 1
-            i = i + 1
-            break
-          elseif indent(nx) <= 3 and nx:find("^ *%-+ *$") ~= nil then
-            setext = 2
-            i = i + 1
-            break
-          elseif ends[i] ~= nil or interrupts(nx) then
-            break
-          end
-          para[#para + 1] = (nx:gsub("^ +", ""))
-          i = i + 1
-        end
-        local text = inline(trim(table.concat(para, "\n")), false, 0)
-        if setext > 0 then
-          local tag = "h" .. tostring(setext)
-          out[#out + 1] = "<" .. tag .. ">" .. text .. "</" .. tag .. ">\n"
-        else
-          local paragraph: Paragraph = { text = text }
-          out[#out + 1] = paragraph
-        end
-      end
+      if #out > 0 and is_blank(at(lines.text, i - 1)) then apart = true end
+      out[#out + 1], i = Walk.block(r, lines, ends, i, depth)
     end
   end
   return out, apart
 end
 
---- `text` with a NUL made U+FFFD and each line break (`\r\n` or `\r`) a `\n`; `text` itself, uncopied, where it has none.
-local function cleaned(text: string): string
-  if text:find("[%z\r]") == nil then return text end
-  return (text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))
+--- The block that begins at line `first`, which is not blank, and the line after it. `ends` are the lines that end folded
+--- parts.
+function Walk.block(r: Reading, lines: Lines, ends: {integer: integer}, first: integer, depth: integer): Node, integer
+  local i = first
+  local n = #lines.text
+  local l = at(lines.text, i)
+  local offset = mark_of(r, lines, i)
+  local fence = open_fence(l)
+  local stop = ends[i]
+  if stop ~= nil then
+    local summary, open = folds(l)
+    local kids: mut {Node} = {}
+    local on = i
+    i = i + 1
+    if summary == "" and i < stop then
+      summary = at(lines.text, i):match("^[ \t]*(<summary>.*</summary>)[ \t]*$")
+      if summary ~= nil then
+        on = i
+        i = i + 1
+      end
+    end
+    if summary ~= nil and summary ~= "" then
+      local whole = at(lines.text, on)
+      local from = (whole:find("<summary>", 1, true) or 1) + 9
+      local a, b = bounds(whole, from, from + #summary - 20)
+      kids[1] = summary_of(r, lines, on, a, b)
+    end
+    local text: mut {string} = {}
+    local stops: mut {integer} = {}
+    for k = i, stop - 1 do
+      text[#text + 1] = at(lines.text, k)
+      stops[#stops + 1] = lines.stop[k] or 0
+    end
+    for _, kid in ipairs((Walk.blocks(r, { text = text, stop = stops }, depth + 1))) do
+      kids[#kids + 1] = kid
+    end
+    return { kind = "details", offset = offset, length = reach(r, lines, offset, stop), kids = kids, open = open }, stop + 1
+  end
+  if fence ~= nil then
+    local j = joining()
+    i = i + 1
+    while i <= n and not closes_fence(at(lines.text, i), fence) do
+      local line = at(lines.text, i)
+      if i > first + 1 then join_break(r, j, lines, i - 1) end
+      join_line(r, j, lines, i, line:sub(math.min(indent(line), fence.ind) + 1))
+      i = i + 1
+    end
+    local last = if i > first + 1 then i - 1 else 0 end
+    return code_block(r, j, lines, last, i <= n, offset, math.min(i, n), fence.info), i + 1
+  end
+  if indent(l) >= 4 then
+    local last = i
+    while i <= n and (is_blank(at(lines.text, i)) or indent(at(lines.text, i)) >= 4) do
+      if not is_blank(at(lines.text, i)) then last = i end
+      i = i + 1
+    end
+    local j = joining()
+    for k = first, last do
+      if k > first then join_break(r, j, lines, k - 1) end
+      join_line(r, j, lines, k, at(lines.text, k):sub(5))
+    end
+    return code_block(r, j, lines, last, false, offset, last), i
+  end
+  local heading = atx(l)
+  if heading ~= nil then
+    local kids = inline(alone(l, start_of(r, lines, i)), heading.first, heading.last, false, 0)
+    return { kind = "heading", offset = offset, length = reach(r, lines, offset, i), kids = kids, level = heading.level }, i + 1
+  end
+  if is_thematic(l) then
+    return { kind = "rule", offset = offset, length = reach(r, lines, offset, i), kids = NONE }, i + 1
+  end
+  if depth < MAX_DEPTH then
+    local body = quote_body(l)
+    if body ~= nil then
+      local text: mut {string} = {}
+      local stops: mut {integer} = {}
+      while body ~= nil do
+        text[#text + 1] = body
+        stops[#stops + 1] = lines.stop[i] or 0
+        i = i + 1
+        body = if i <= n then quote_body(at(lines.text, i)) else nil end
+      end
+      local kids = Walk.blocks(r, { text = text, stop = stops }, depth + 1)
+      return { kind = "quote", offset = offset, length = reach(r, lines, offset, i - 1), kids = kids }, i
+    end
+    local m = marker(l)
+    if m ~= nil then return list(r, lines, i, depth, m) end
+  end
+  local aligns = if i < n and l:find("|", 1, true) ~= nil then table_aligns(at(lines.text, i + 1)) else nil end
+  if aligns ~= nil then
+    local head = split_cells(line_of(r, lines, i))
+    if #head == #aligns then
+      local rows: mut {Node} = {}
+      local function row(cells: {Cell}, line: integer, is_head: boolean)
+        local kids: mut {Node} = {}
+        local from = mark_of(r, lines, line)
+        local length = reach(r, lines, from, line)
+        for c = 1, #aligns do
+          local cell = cells[c]
+          local a = aligns[c] or ""
+          local align = if a ~= "" then a else nil end
+          if cell == nil then
+            if r.padding <= 0 then break end
+            r.padding = r.padding - 1
+            kids[#kids + 1] = { kind = "cell", offset = from + length, length = 0, kids = NONE, align = align, head = is_head }
+          else
+            local start = place(cell.text, cell.first)
+            local _, past = place(cell.text, cell.last)
+            kids[#kids + 1] = {
+              kind = "cell",
+              offset = start,
+              length = if cell.last < cell.first then 0 else past - start + 1 end,
+              kids = inline(cell.text, cell.first, cell.last, false, 0),
+              align = align,
+              head = is_head,
+            }
+          end
+        end
+        rows[#rows + 1] = { kind = "row", offset = from, length = length, kids = kids }
+      end
+      row(head, i, true)
+      i = i + 2
+      while i <= n and ends[i] == nil and not interrupts(at(lines.text, i)) do
+        row(split_cells(line_of(r, lines, i)), i, false)
+        i = i + 1
+      end
+      return { kind = "table", offset = offset, length = reach(r, lines, offset, i - 1), kids = rows }, i
+    end
+  end
+  local setext = 0
+  local j = joining()
+  join_line(r, j, lines, i, l:sub(indent(l) + 1))
+  i = i + 1
+  while i <= n do
+    local nx = at(lines.text, i)
+    if indent(nx) <= 3 and nx:find("^ *=+ *$") ~= nil then
+      setext = 1
+      i = i + 1
+      break
+    elseif indent(nx) <= 3 and nx:find("^ *%-+ *$") ~= nil then
+      setext = 2
+      i = i + 1
+      break
+    elseif ends[i] ~= nil or interrupts(nx) then
+      break
+    end
+    join_break(r, j, lines, i - 1)
+    join_line(r, j, lines, i, nx:sub(indent(nx) + 1))
+    i = i + 1
+  end
+  local text = joined(j)
+  local a, b = bounds(text.text, 1, #text.text)
+  local kids = inline(text, a, b, false, 0)
+  offset = place(text, a)
+  local length = reach(r, lines, offset, i - 1)
+  if setext > 0 then
+    return { kind = "heading", offset = offset, length = length, kids = kids, level = setext }, i
+  end
+  return { kind = "paragraph", offset = offset, length = length, kids = kids }, i
 end
 
---- The lines of `text`, one to a line break (`\n`, `\r\n` or `\r`), with a NUL made U+FFFD and leading tabs made spaces.
-local function lines_of(text: string): {string}
-  local clean = cleaned(text)
+--- The lines of `text` from byte `from` on, one to a line break (`\n`, `\r\n` or `\r`), with leading tabs made spaces, and
+--- the offset of the first byte of each.
+local function lines_of(text: string, from: integer): Lines, {integer}
   local lines: mut {string} = {}
-  if clean:sub(-1) ~= "\n" then clean = clean .. "\n" end
-  for l in clean:gmatch("([^\n]*)\n") do
-    lines[#lines + 1] = detab(l)
+  local stops: mut {integer} = {}
+  local starts: mut {integer} = {}
+  local breaks = if text:find("\r", from, true) ~= nil then "[\r\n]" else "\n" end
+  local pos = from
+  while pos <= #text do
+    local hit = text:find(breaks, pos) or (#text + 1)
+    local line = detab(text:sub(pos, hit - 1))
+    lines[#lines + 1] = line
+    stops[#stops + 1] = hit - 1
+    starts[#starts + 1] = pos
+    pos = if text:find("^\r\n", hit) ~= nil then hit + 2 else hit + 1 end
   end
-  return lines
+  return { text = lines, stop = stops }, starts
+end
+
+--- How many bytes `a` and `b` have alike at their start.
+local function alike(a: string, b: string): integer
+  local lo, hi = 0, math.min(#a, #b)
+  if a:sub(1, hi) == b:sub(1, hi) then return hi end
+  while lo < hi do
+    local mid = (lo + hi + 1) // 2
+    if a:sub(lo + 1, mid) == b:sub(lo + 1, mid) then lo = mid else hi = mid - 1 end
+  end
+  return lo
+end
+
+--- How many blocks of `before` stand in `text` as they are, whatever follows them: those whose next block has its first
+--- line, or all of a folded part, in `text` too.
+local function kept(before: Document, text: string): integer
+  if #(MARKS[before] or {}) ~= #before.blocks then return 0 end
+  local same = alike(before.text, text)
+  local blocks = before.blocks
+  for i = #blocks, 2, -1 do
+    local block = blocks[i]
+    if block.offset <= same then
+      -- A folded part may end a paragraph only because it has an end itself.
+      local node = block.node
+      local size = if node.kind == "details" then node.offset + node.length - 1 else 0 end
+      local stop = before.text:find("[\r\n]", block.offset + size)
+      if stop ~= nil and stop <= same then return i - 1 end
+    end
+  end
+  return 0
+end
+
+--- Whether `a` in `one` and `b` in `other` are read from the same bytes in the same way.
+local function is_same(one: string, a: Block, other: string, b: Block): boolean
+  local size = a.node.offset + a.node.length - 1
+  return a.node.kind == b.node.kind and size == b.node.offset + b.node.length - 1 and
+    one:sub(a.offset, a.offset + size - 1) == other:sub(b.offset, b.offset + size - 1)
+end
+
+--- How many empty cells the tables of block `i` were given. `first` is what was left ahead of the first block.
+local function padded(marks: {Mark}, i: integer, first: integer): integer
+  local mark, ahead = marks[i], marks[i - 1]
+  return (if ahead ~= nil then ahead.padding else first end) - (if mark ~= nil then mark.padding else 0 end)
+end
+
+--- `text` read into blocks, each with its place in the text, for a program that writes them one by one
+--- ([`Markdown.write`]).
+---
+--- With `before`, a document that was read from an earlier `text`, a block that is as it was has the same
+--- [`Markdown.Node`] as there, the same table: a program that keeps what it drew by the node draws only the others again.
+--- What stands ahead of the first change is not read again, so a line at the end of a long text costs what the last
+--- block does. The result is the same as with no `before`.
+function Markdown.read(text: string, before?: Document): Document
+  if before ~= nil and before.text == text then return before end
+  local old: {Block} = if before ~= nil then before.blocks else {} end
+  local old_marks: {Mark} = if before ~= nil then MARKS[before] or {} else {} end
+  local keep = if before ~= nil then kept(before, text) else 0 end
+  local from, mark = 1, START
+  local lines, starts, marks, ends: Lines, {integer}, mut {Mark}, {integer: integer}
+  while true do
+    local next_block = if keep > 0 then old[keep + 1] else nil end
+    if next_block ~= nil then
+      from, mark = next_block.offset, old_marks[keep + 1] or START
+    else
+      from, mark = 1, START
+    end
+    lines, starts = lines_of(text, from)
+    marks = {}
+    local ended: Opened?
+    ends, ended = folded(lines, mark, marks)
+    if ended == nil then break end
+    -- A folded part that was open, and so was text, ends now: read from the block that has its first line.
+    while keep > 0 and ended.stop < (old[keep + 1]!).offset do keep = keep - 1 end
+  end
+
+  local last_kept = if keep > 0 then old_marks[keep] else nil end
+  local r: Reading = {
+    source = text,
+    tabs = text:find("\t", from, true) ~= nil,
+    base = 0,
+    padding = if last_kept ~= nil then last_kept.padding else MAX_PADDING end,
+  }
+  local padding = r.padding
+  local read: mut {Block} = {}
+  local read_marks: mut {Mark} = {}
+  local i = 1
+  while i <= #lines.text do
+    if is_blank(at(lines.text, i)) then
+      i = i + 1
+    else
+      local offset, here = starts[i] or 1, marks[i] or START
+      r.base = offset - 1
+      local node: Node
+      node, i = Walk.block(r, lines, ends, i, 0)
+      read[#read + 1] = { offset = offset, node = node }
+      read_marks[#read_marks + 1] = { item = here.item, fence = here.fence, opened = here.opened, padding = r.padding }
+    end
+  end
+  local blocks: mut {Block} = table.move(old, 1, #old, 1, {})
+  while #blocks > keep do table.remove(blocks) end
+  local block_marks: mut {Mark} = table.move(old_marks, 1, #old_marks, 1, {})
+  while #block_marks > keep do table.remove(block_marks) end
+  -- What was read again and is as it was keeps its node: a block ahead of the change or, counted from the end, after it.
+  local was = if before ~= nil then before.text else "" end
+  local first, last = 1, #read
+  local function same(k: integer, of: integer): boolean
+    local block, other = read[k], old[of]
+    return block ~= nil and other ~= nil and is_same(text, block, was, other) and
+      padded(read_marks, k, padding) == padded(old_marks, of, MAX_PADDING)
+  end
+  while first <= last and same(first, keep + first) do first = first + 1 end
+  local shift = #old - #read
+  while last >= first and last + shift >= keep + first and same(last, last + shift) do
+    last = last - 1
+  end
+  for k, block in ipairs(read) do
+    local other = if k < first then old[keep + k] elseif k > last then old[k + shift] else nil end
+    block_marks[#block_marks + 1] = read_marks[k] or START
+    blocks[#blocks + 1] = if other == nil then block else { offset = block.offset, node = other.node } end
+  end
+  local document: Document = { text = text, blocks = blocks }
+  MARKS[document] = block_marks
+  return document
+end
+
+local record Writer
+end
+
+--- The element of each kind that is one element around its kids.
+local ELEMENTS <const>: {Kind: string} = {
+  code = "code", emphasis = "em", strong = "strong", strike = "del",
+}
+
+--- Adds the usual HTML of `node` to `out`, with its kids as `draw` writes them.
+function Writer.usual(out: mut {string}, node: Node, draw?: Markdown.Draw)
+  local kind, kids = node.kind, node.kids
+  local function put(s: string)
+    out[#out + 1] = s
+  end
+  local element = ELEMENTS[kind]
+  if kind == "text" then
+    put(esc(node.text or ""))
+  elseif element ~= nil then
+    put("<" .. element .. ">")
+    Writer.all(out, kids, draw)
+    put("</" .. element .. ">")
+  elseif kind == "link" then
+    local title = node.title
+    put('<a href="' .. href(node.dest or "") .. '"' ..
+        (if title ~= nil then ' title="' .. esc_attr(title) .. '"' else "" end) .. ' rel="noopener noreferrer">')
+    Writer.all(out, kids, draw)
+    put("</a>")
+  elseif kind == "time" then
+    put('<time datetime="' .. esc_attr(node.text or "") .. '">')
+    Writer.all(out, kids, draw)
+    put("</time>")
+  elseif kind == "break" then
+    put("<br>\n")
+  elseif kind == "paragraph" then
+    local tight = node.tight == true
+    if not tight then put("<p>") end
+    Writer.all(out, kids, draw)
+    put(if tight then "\n" else "</p>\n" end)
+  elseif kind == "heading" then
+    local tag = "h" .. tostring(node.level or 1)
+    put("<" .. tag .. ">")
+    Writer.all(out, kids, draw)
+    put("</" .. tag .. ">\n")
+  elseif kind == "code_block" then
+    local language = node.language
+    put(if language ~= nil then '<pre><code class="language-' .. esc_attr(language) .. '">' else "<pre><code>" end)
+    Writer.all(out, kids, draw)
+    put("</code></pre>\n")
+  elseif kind == "rule" then
+    put("<hr>\n")
+  elseif kind == "quote" then
+    put("<blockquote>\n")
+    Writer.all(out, kids, draw)
+    put("</blockquote>\n")
+  elseif kind == "list" then
+    local start = node.start
+    put(if start == nil then "<ul>\n" elseif start == 1 then "<ol>\n" else '<ol start="' .. tostring(start) .. '">\n' end)
+    Writer.all(out, kids, draw)
+    put(if start == nil then "</ul>\n" else "</ol>\n" end)
+  elseif kind == "item" then
+    put("<li>")
+    local from = #out
+    Writer.all(out, kids, draw)
+    if #out > from then
+      local last = table.remove(out) or ""
+      out[#out + 1] = if last:sub(-1) == "\n" then last:sub(1, -2) else last end
+    end
+    put("</li>\n")
+  elseif kind == "details" then
+    put(if node.open == true then "<details open>\n" else "<details>\n" end)
+    Writer.all(out, kids, draw)
+    put("</details>\n")
+  elseif kind == "summary" then
+    put("<summary>")
+    Writer.all(out, kids, draw)
+    put("</summary>\n")
+  elseif kind == "table" then
+    put("<table>\n<thead>\n")
+    local rows: mut {Node} = {}
+    for k, row in ipairs(kids) do
+      if k == 1 then Writer.all(out, { row }, draw) else rows[#rows + 1] = row end
+    end
+    put("</thead>\n")
+    if #rows > 0 then
+      put("<tbody>\n")
+      Writer.all(out, rows, draw)
+      put("</tbody>\n")
+    end
+    put("</table>\n")
+  elseif kind == "row" then
+    put("<tr>\n")
+    Writer.all(out, kids, draw)
+    put("</tr>\n")
+  elseif kind == "cell" then
+    local tag = if node.head == true then "th" else "td" end
+    local align = node.align
+    put("<" .. tag .. (if align ~= nil then ' align="' .. esc_attr(align) .. '"' else "" end) .. ">")
+    Writer.all(out, kids, draw)
+    put("</" .. tag .. ">\n")
+  end
+end
+
+--- Adds the HTML of `kids` to `out`.
+function Writer.all(out: mut {string}, kids: {Node}, draw?: Markdown.Draw)
+  if draw == nil then
+    for _, kid in ipairs(kids) do
+      Writer.usual(out, kid)
+    end
+    return
+  end
+  local function usual(node: Node): Html.SafeHtml
+    local inner: mut {string} = {}
+    Writer.usual(inner, node, draw)
+    return Html.trust(table.concat(inner))
+  end
+  for _, kid in ipairs(kids) do
+    local drawn = Html.raw(draw(kid, usual))
+    out[#out + 1] = drawn
+  end
+end
+
+--- `node` as HTML that is safe to put in a page as it is. A block ends with a newline.
+---
+--- `draw` writes `node` and each node in it, from outside in. It gives the HTML that it wants, and `usual(node)` for the
+--- rest: a place on each run of text, a link around a word, or a picture for a block of code of some language.
+function Markdown.write(node: Node, draw?: Markdown.Draw): Html.SafeHtml
+  local out: mut {string} = {}
+  Writer.all(out, { node }, draw)
+  return Html.trust(table.concat(out))
 end
 
 --- `text` as HTML blocks, safe to put in a page as it is.
@@ -927,14 +1793,22 @@ end
 --- an attribute or a script the dialect does not make (see the module's
 --- text). The work is linear in `#text`. `text`: Markdown, UTF-8.
 function Markdown.html(text: string): Html.SafeHtml
-  return Html.trust(Walk.html(Walk.blocks(lines_of(text), 0, { left = MAX_PADDING }), false))
+  local out: mut {string} = {}
+  for _, block in ipairs(Markdown.read(text).blocks) do
+    Writer.usual(out, block.node)
+  end
+  return Html.trust(table.concat(out))
 end
 
 --- `text` as inline HTML alone, with no `<p>` and no block: for a title, a
 --- label or one line of a table. A `#` or a `>` at its start is text.
 --- Line breaks in `text` stay line breaks. `text`: Markdown, UTF-8.
 function Markdown.inline(text: string): Html.SafeHtml
-  return Html.trust(inline(trim(cleaned(text)), false, 0))
+  local clean = if text:find("\r", 1, true) == nil then text else (text:gsub("\r\n?", "\n")) end
+  local first, last = bounds(clean, 1, #clean)
+  local out: mut {string} = {}
+  Writer.all(out, inline(alone(clean, 1), first, last, false, 0))
+  return Html.trust(table.concat(out))
 end
 
 return Markdown

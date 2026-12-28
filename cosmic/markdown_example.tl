@@ -20,4 +20,33 @@ function Example.links()
   assert(out:find("javascript", 1, true) == nil)
 end
 
+--- A text that grows is read on from what was read before, and only a block with a new node has to be drawn again.
+function Example.read()
+  local text = "# Log\n\nFirst line.\n"
+  local before = Markdown.read(text)
+  local after = Markdown.read(text .. "\nSecond line.\n", before)
+  assert(#after.blocks == 3)
+  assert(after.blocks[2]!.node == before.blocks[2]!.node)
+  assert(after.blocks[3]!.offset == #text + 2)
+end
+
+--- A function writes each run of text with its place in the source, and a block of code called `chart` in its own way.
+function Example.write()
+  local text = "Up *10* %\n\n```chart\n1 2\n```"
+  local out: mut {string} = {}
+  for _, block in ipairs(Markdown.read(text).blocks) do
+    local function draw(node: Markdown.Node, usual: function(node: Markdown.Node): Html.SafeHtml): Html.SafeHtml
+      if node.language == "chart" then
+        return Html.escape("(a chart of " .. (node.text or ""):gsub("\n", "") .. ")")
+      end
+      if node.kind ~= "text" then return usual(node) end
+      local place = tostring(block.offset + node.offset - 1)
+      return Html.trust('<span data-at="' .. place .. '">' .. Html.raw(usual(node)) .. "</span>")
+    end
+    out[#out + 1] = Html.raw(Markdown.write(block.node, draw))
+  end
+  assert(table.concat(out) == '<p><span data-at="1">Up </span><em><span data-at="5">10</span></em>' ..
+      '<span data-at="8"> %</span></p>\n(a chart of 1 2)')
+end
+
 return Example
