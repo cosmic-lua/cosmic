@@ -834,7 +834,7 @@ end
 --- unless [`ResolveOptions.complete`] requires all families or none. A caller that checks addresses connects only to
 --- those returned and never looks the name up again. A numeric IPv4 or IPv6 address (as [`Net.tcp`] takes) resolves
 --- to itself without a query. `HOSTALIASES` is ignored. A name with fewer dots than resolv.conf's ndots may be tried
---- under `search` domains first, so a single-label name can resolve under one. `LOCALDOMAIN` names others. With
+--- under `search` domains first, so a single-label name can resolve under one. `LOCALDOMAIN` replaces them. With
 --- neither set, there are no search domains, and the host's own name supplies none. Each server is queried twice
 --- regardless of resolv.conf's `attempts`. On macOS, resolv.conf holds only the default resolver's servers.
 --- Domain-specific servers from a VPN or /etc/resolver (listed by `scutil --dns`) are not queried. `servers` and

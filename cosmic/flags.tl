@@ -1515,7 +1515,7 @@ end
 --- Raises on invalid definitions regardless of the input, so caller mistakes fail on the first run:
 ---
 --- - `commands` is empty
---- - a topic is named "", has a command's name or the word one is typed as, or starts with "-" like an option
+--- - a topic is named "", "help" or "docs", has a command's name or the word one is typed as, or starts with "-" like an option
 --- - a command's `see` names itself, or names neither a command in `commands` ("help" counts whether defined or not)
 ---   nor a topic in `documented`
 --- - a topic's `see` names itself, or names neither a command nor a topic
