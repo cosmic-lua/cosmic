@@ -551,6 +551,33 @@ local function test_a_window_burst_over_derp_is_held_whole()
   end)
 end
 
+--- The DERP writer takes 12 datagrams of data at a time, or 4 ACKs, in
+--- order, so that the relay's queue of 32 holds what they bring.
+local function test_derp_writer_takes_small_bursts()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local key = keys().node.public.bytes
+    local data, ack = ("d"):rep(1240), ("a"):rep(92)
+    local c = sock:conn(900)
+    local queue: mut {{string}} = {}
+    for _ = 1, 5 do
+      queue[#queue + 1] = { key, ack }
+    end
+    for _ = 1, 14 do
+      queue[#queue + 1] = { key, data }
+    end
+    c.queue = queue
+    local first, first_cost = sock:take_burst(c, 12)
+    assert(#first == 4 and first_cost == 12)
+    local mixed, mixed_cost = sock:take_burst(c, 12)
+    assert(#mixed == 10 and mixed[1]![2] == ack and mixed[2]![2] == data and mixed_cost == 12, tostring(#mixed))
+    assert(#sock:take_burst(c, 3) == 3)
+    assert(#sock:take_burst(c, 12) == 2 and #c.queue == 0)
+    assert(#sock:take_burst(c, 12) == 0)
+    sock:close()
+  end)
+end
+
 --- The DERP writer sends a whole burst, and a write that failed leaves
 --- its datagrams queued before newer ones, the oldest dropped past the
 --- queue's size.
@@ -573,6 +600,15 @@ local function test_derp_writer_sends_a_burst_and_keeps_a_failed_one()
       assert(sock:send("datagram " .. tostring(i), b_pub))
     end
     eventually(function(): boolean return server.sent == 212 end, "the whole burst at the server")
+
+    -- Datagrams that come a few at a time are held to one burst a millisecond too.
+    local began = Clock.monotonic_ns()
+    for i = 1, 240 do
+      assert(sock:send("datagram " .. ("d"):rep(1200), b_pub))
+      if i % 6 == 0 then assert(Clock.sleep(0)) end
+    end
+    eventually(function(): boolean return server.sent == 452 end, "the short bursts at the server")
+    assert(Clock.monotonic_ns() - began >= Clock.ms(18), "20 bursts take 18 ms at the least")
 
     local failed: mut {{string}} = {}
     for i = 1, 200 do
