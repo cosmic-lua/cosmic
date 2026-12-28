@@ -6,9 +6,12 @@
 ---     bin/cosmic cmd/polish/main.tl apply edits.jsonl            # writes them
 ---
 --- Read the edits, or the diff, before you commit: the tool keeps code spans, links and numbers, but it cannot tell
---- whether a sentence still means the same. To drop an edit, delete its line. `ask` needs GEMINI_API_KEY.
+--- whether a sentence still means the same. To drop an edit, delete its line. `ask` needs GEMINI_API_KEY. With
+--- `--via agy` it runs Google's Antigravity CLI instead, on the subscription of the person who is signed in to it, and
+--- stops when a tenth of the weekly limit is left.
 --- @tree
 
+local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -18,7 +21,9 @@ local Gemini = require("cosmic.agent.gemini")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
+local Signal = require("cosmic.signal")
 local String = require("cosmic.string")
 local Text = require("internal.polish.text")
 
@@ -47,14 +52,21 @@ Return only the texts that you change, each with its id and its full new text. T
 
 ]]
 
---- About how many words of prose go in one request, and how many requests run at once.
+--- About how many words of prose go in one request, and how many requests run at once: fewer where each is a process.
 local BATCH_WORDS <const> = 1500
 local AT_ONCE <const> = 16
+local AGY_AT_ONCE <const> = 8
 local TIMEOUT_NS <const> = Clock.seconds(900)
 
 --- How long a request waits after status 429, and how many times: three hours in all.
 local WAIT_NS <const> = Clock.seconds(60)
 local MOST_WAITS <const> = 180
+
+--- What part of each limit of the subscription `--via agy` leaves to the person. While the five-hour limit is below
+--- that, a request looks again after so many sleeps.
+local LEFT_OVER <const> = 0.1
+local LOOKS <const> = 150
+local LOOK_NS <const> = Clock.seconds(2)
 
 --- What is not this tree's own prose, or is tested as it stands.
 local SKIPPED <const> = { "^vendor/", "^testdata/", "/testdata/", "^internal/ci/fixtures/", "^eval/task/" }
@@ -138,10 +150,14 @@ local function list(got: Flags.Parsed): integer
   return 0
 end
 
---- What a request used, in tokens.
+--- One `ask`: what it used, in tokens, and how the account stands.
 local record Used
   mut input: integer
   mut output: integer
+  --- Whether requests wait at a limit now.
+  mut waiting: boolean
+  --- Whether a limit or a signal ended the run: then no other request is sent.
+  mut limited: boolean
 end
 
 --- One of the model's rewrites.
@@ -151,8 +167,11 @@ local record Rewrite
 end
 local REWRITE <const> = Shape.record_of("Rewrite")
 
---- The request for `batch`.
-local function body_of(batch: {Found}, rules: string, effort: string): string
+--- Asks the model for a batch: its rewrites, or nil and what went wrong. It raises for a reply that is cut or no JSON.
+local type Send = function(batch: {Found}): ({Rewrite}) | (nil, string)
+
+--- The texts of `batch`, as the model reads them.
+local function texts_of(batch: {Found}): string
   local texts: mut {string} = {}
   for id, one in ipairs(batch) do
     texts[#texts + 1] = ("<text id=%d kind=%s file=%s>\n%s\n</text>\n<near id=%d>\n%s\n</near>"):format(id,
@@ -161,9 +180,23 @@ local function body_of(batch: {Found}, rules: string, effort: string): string
       texts[#texts + 1] = ("<refused id=%d>\nYour earlier rewrite was refused: %s.\n</refused>"):format(id, one.refused)
     end
   end
+  return table.concat(texts, "\n\n")
+end
+
+--- The rewrites in `items`, decoded from the model's JSON.
+local function rewrites_of(items: {Json.Value}): {Rewrite}
+  local rewrites: mut {Rewrite} = {}
+  for _, item in ipairs(items) do
+    rewrites[#rewrites + 1] = assert(REWRITE:into(item))
+  end
+  return rewrites
+end
+
+--- The request of the Gemini API for `batch`.
+local function body_of(batch: {Found}, rules: string, effort: string): string
   return assert(Json.encode({
     systemInstruction = { parts = { { text = TASK .. rules } } },
-    contents = { { role = "user", parts = { { text = table.concat(texts, "\n\n") } } } },
+    contents = { { role = "user", parts = { { text = texts_of(batch) } } } },
     generationConfig = {
       thinkingConfig = { thinkingLevel = effort:upper() },
       responseMimeType = "application/json",
@@ -190,11 +223,147 @@ local function read_reply(body: string, used: Used): {Rewrite}
     local text = (Json.object_of(part) or {})["text"]
     if text is string then said[#said + 1] = text end
   end
-  local rewrites: mut {Rewrite} = {}
-  for _, item in ipairs(assert(Json.decode_array(table.concat(said)))) do
-    rewrites[#rewrites + 1] = assert(REWRITE:into(item))
+  return rewrites_of(assert(Json.decode_array(table.concat(said))))
+end
+
+--- Asks through the Gemini API, with the key of the environment.
+local function by_api(model: string, effort: string, rules: string, used: Used): (Send) | (nil, string)
+  local url = Gemini.base_url(Env.get) .. "/models/" .. (Gemini.MODELS[model] or model) .. ":generateContent"
+  local sign, no_key = Gemini.sign(Env.get)
+  if sign == nil then return nil, tostring(no_key) end
+  return function(batch: {Found}): ({Rewrite}) | (nil, string)
+    local headers: mut {string: string} = { ["Content-Type"] = "application/json" }
+    for name, value in pairs(assert(sign())) do
+      headers[name] = value
+    end
+    local body = body_of(batch, rules, effort)
+    local function post(): (Http.Reply) | (nil, Failure)
+      return Http.request("POST", url, { headers = headers, body = body, timeout_ns = TIMEOUT_NS, low_speed_bytes = 0 })
+    end
+    local reply, why = post()
+    -- 429 is the account's rate limit: wait until Google takes requests again.
+    for _ = 1, MOST_WAITS do
+      if reply == nil or reply.status ~= 429 then break end
+      if not used.waiting then complain("the rate limit is reached; waiting") end
+      used.waiting = true
+      local _, _ = Clock.sleep(WAIT_NS)
+      reply, why = post()
+    end
+    if reply == nil then return nil, tostring(why) end
+    used.waiting = reply.status == 429
+    -- It waited to the end, or the account has no credit (402).
+    used.limited = used.limited or used.waiting or reply.status == 402
+    if reply.status ~= 200 then
+      return nil, "status " .. tostring(reply.status) .. ": " .. reply.body:sub(1, 400)
+    end
+    return read_reply(reply.body, used)
   end
-  return rewrites
+end
+
+--- The agent that `agy` runs, before its instructions. With no tool but `finish`, which returns the answer, it can
+--- neither read nor change a file.
+local AGENT <const> = [[
+---
+name: polish
+description: Rewrites text.
+excludeDefaultComponents: true
+tools: [finish]
+mainAgent: true
+subagent: false
+---
+]]
+
+--- The JSON Schema of its answer.
+local ANSWER <const> = [[{"type":"object","required":["edits"],"properties":{"edits":{"type":"array","items":{"type":"object","required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string"}}}}}}]]
+
+--- The last line that `agy` prints: how the run went, as an object.
+local function result_of(output: string): {string: Json.Value}
+  local last = ""
+  for line in output:gmatch("[^\n]+") do
+    last = line
+  end
+  local event = assert(Json.decode_object(last))
+  return Json.object_of(event["result"]) or event
+end
+
+--- Asks through the Antigravity CLI. Each batch is a process of its own, since the prompts of one process share a
+--- conversation. `dir` is an empty directory for it to run in, and `guard` catches the signal that ends the run.
+local function by_agy(model: string, effort: string, rules: string, used: Used, dir: string, guard: Signal.Guard): (Send) | (nil, string)
+  local agy, missing = Proc.find("agy")
+  if agy == nil then return nil, "the Antigravity CLI is not on PATH: " .. tostring(missing) end
+  assert(Fs.mkdirs(dir .. "/.agents/agents"))
+  assert(Fs.write(dir .. "/.agents/agents/polish.md", AGENT .. TASK .. rules))
+  local id = (Gemini.MODELS[model] or model) .. "-" .. effort
+
+  local function run(argv: {string}, input: string): (Child.Result) | (nil, Failure)
+    return Child.run(argv, { cwd = dir, input = input, stdout = "capture", stderr = "capture", timeout_ns = TIMEOUT_NS })
+  end
+
+  --- What is left of the five-hour and the weekly limit of the Gemini models, from 0 to 1.
+  local function left(): number, number
+    local ran = assert(run({ agy, "usage", "--json" }, ""))
+    if not ran.ok then error("agy usage: " .. (ran.stderr or ""):sub(1, 400), 0) end
+    local command = Json.object_of(assert(Json.decode_object(ran.stdout or ""))["command"]) or {}
+    local five_hours, week: number?, number?
+    for _, group in ipairs(Json.array_of((Json.object_of(command["data"]) or {})["groups"]) or {}) do
+      for _, one in ipairs(Json.array_of((Json.object_of(group) or {})["buckets"]) or {}) do
+        local bucket = Json.object_of(one) or {}
+        local fraction = bucket["remaining_fraction"]
+        if fraction is number then
+          if bucket["id"] == "gemini-5h" then five_hours = fraction end
+          if bucket["id"] == "gemini-weekly" then week = fraction end
+        end
+      end
+    end
+    return assert(five_hours, "agy usage names no five-hour limit"), (assert(week, "agy usage names no weekly limit"))
+  end
+
+  --- Ends the run, for `why`.
+  local function stop(why: string): (nil, string)
+    used.limited = true
+    return nil, why
+  end
+
+  return function(batch: {Found}): ({Rewrite}) | (nil, string)
+    while true do
+      if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
+      if used.limited then return nil, "the run ended" end
+      local five_hours, week = left()
+      if week < LEFT_OVER then return stop("a tenth of the weekly limit is left") end
+      if five_hours >= LEFT_OVER then break end
+      if not used.waiting then
+        complain("a tenth of the five-hour limit is left; waiting for the next five hours")
+      end
+      used.waiting = true
+      -- In short sleeps, so that a signal ends the wait.
+      for _ = 1, LOOKS do
+        if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
+        local _, _ = Clock.sleep(LOOK_NS)
+      end
+    end
+    used.waiting = false
+    if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
+    local prompt = assert(Json.encode({ event = "user", message = { content = texts_of(batch) } })) .. "\n"
+    local ran, why = run({ agy, "--agent", "polish", "--model", id, "--input-format", "stream-json", "--output-format",
+      "stream-json", "--json-schema", ANSWER }, prompt)
+    -- A signal ends every run, and the batches that they had are lost.
+    if guard:cancelled() ~= 0 then used.limited = true end
+    if ran == nil then return nil, tostring(why) end
+    if ran.timed_out then return nil, "agy: no answer in time" end
+    local printed = ran.stdout or ""
+    if printed == "" then return nil, "agy: " .. (ran.stderr or ""):sub(1, 400) end
+    local result = result_of(printed)
+    local usage = Json.object_of(result["usage"]) or {}
+    local input, output = usage["input_tokens"], usage["output_tokens"]
+    if input is integer then used.input = used.input + input end
+    if output is integer then used.output = used.output + output end
+    local answer = Json.object_of(result["structured_output"])
+    if not ran.ok or answer == nil then
+      local fault = result["error"]
+      return nil, "agy: " .. (if fault is string then fault:sub(1, 400) else "the reply has no structured output" end)
+    end
+    return rewrites_of(assert(Json.array_of(answer["edits"])))
+  end
 end
 
 --- `all` in requests of about [`BATCH_WORDS`] words.
@@ -214,54 +383,35 @@ local function batches_of(all: {Found}): {{Found}}
   return batches
 end
 
-local function ask(got: Flags.Parsed): integer
+--- Rewrites the files that `got` names: through the Antigravity CLI where `dir` and `guard` are given ([`by_agy`]).
+local function ask_with(got: Flags.Parsed, dir?: string, guard?: Signal.Guard): integer
   local model, effort = got.values["--model"] or "neon", got.values["--effort"] or "medium"
-  local url = Gemini.base_url(Env.get) .. "/models/" .. (Gemini.MODELS[model] or model) .. ":generateContent"
-  local sign, no_key = Gemini.sign(Env.get)
-  if sign == nil then
-    complain(tostring(no_key))
-    return 3
-  end
   local rules = assert(Fs.read(RULES))
   local output = assert(got.values["-o"])
+  local used: Used = { input = 0, output = 0, waiting = false, limited = false }
+  local send, unable: Send?, string?
+  if dir ~= nil and guard ~= nil then
+    send, unable = by_agy(model, effort, rules, used, dir, guard)
+  else
+    send, unable = by_api(model, effort, rules, used)
+  end
+  if send == nil then
+    complain(tostring(unable))
+    return 3
+  end
   local batches = batches_of(found_in(files_of(got.words), got.values["--kind"]))
   -- Before any request is paid for: a path that cannot be written fails here.
   assert(Fs.write(output, ""))
-  local used: Used = { input = 0, output = 0 }
   local next_batch, failed, refused, made = 1, 0, 0, 0
-  -- Whether a request waits at the rate limit, and whether one waited to the end or found the
-  -- account without credit (402): then no other is sent.
-  local waiting, limited = false, false
 
   --- Asks for `batch`, and once more for each text whose rewrite was refused, with the reason.
   local function rewrite(index: integer, batch: {Found}, again: boolean): string?
-    local headers: mut {string: string} = { ["Content-Type"] = "application/json" }
-    for name, value in pairs(assert(sign())) do
-      headers[name] = value
-    end
-    local body = body_of(batch, rules, effort)
-    local function send(): (Http.Reply) | (nil, Failure)
-      return Http.request("POST", url, { headers = headers, body = body, timeout_ns = TIMEOUT_NS, low_speed_bytes = 0 })
-    end
-    local reply, why = send()
-    -- 429 is the account's rate limit: wait until Google takes requests again.
-    for _ = 1, MOST_WAITS do
-      if reply == nil or reply.status ~= 429 then break end
-      if not waiting then complain("the rate limit is reached; waiting") end
-      waiting = true
-      local _, _ = Clock.sleep(WAIT_NS)
-      reply, why = send()
-    end
-    if reply == nil then return tostring(why) end
-    waiting = reply.status == 429
-    limited = limited or waiting or reply.status == 402
-    if reply.status ~= 200 then
-      return "status " .. tostring(reply.status) .. ": " .. reply.body:sub(1, 400)
-    end
+    local rewrites, why = send(batch)
+    if rewrites == nil then return why end
     local out: mut {string} = {}
     local rest: mut {Found} = {}
     local seen: mut {integer: boolean} = {}
-    for _, one in ipairs(read_reply(reply.body, used)) do
+    for _, one in ipairs(rewrites) do
       local source = batch[one.id]
       if source == nil then
         complain(("request %d: the reply has a text that was not sent"):format(index))
@@ -298,9 +448,9 @@ local function ask(got: Flags.Parsed): integer
   end
 
   Poll.run(function()
-    for _ = 1, AT_ONCE do
+    for _ = 1, if dir ~= nil then AGY_AT_ONCE else AT_ONCE end do
       Poll.spawn(function()
-        while next_batch <= #batches and not limited do
+        while next_batch <= #batches and not used.limited do
           local index = next_batch
           next_batch = next_batch + 1
           local batch = assert(batches[index])
@@ -309,7 +459,7 @@ local function ask(got: Flags.Parsed): integer
             local ok, why = pcall(rewrite, index, batch, false)
             if ok and why == nil then break end
             complain(("request %d of %d, try %d: %s"):format(index, #batches, try, tostring(why)))
-            if try == 2 or limited then
+            if try == 2 or used.limited then
               failed = failed + 1
               break
             end
@@ -323,6 +473,18 @@ local function ask(got: Flags.Parsed): integer
   complain(("%d edits, %d refused, %d of %d requests failed; %d input and %d output tokens"):format(made, refused,
     failed, #batches, used.input, used.output))
   return if failed > 0 then 1 else 0 end
+end
+
+local function ask(got: Flags.Parsed): integer
+  if got.values["--via"] ~= "agy" then return ask_with(got) end
+  -- The guard closes last, and the signal it caught then ends this process: after the directory is gone.
+  local guard <close> = assert(Signal.guard())
+  local dir = assert(Fs.mkdtemp("polish-"))
+  local ok, code = pcall(ask_with, got, dir, guard)
+  local gone, why = Fs.remove_tree(dir)
+  if gone == nil then complain(tostring(why)) end
+  if not ok then error(code, 0) end
+  return code
 end
 
 local function apply(got: Flags.Parsed): integer
@@ -367,6 +529,8 @@ local commands: {string: Flags.Command} = {
     spec = {
       ["--kind"] = KIND,
       ["-o"] = { value = "file", about = "where to write the edits, one JSON object a line", required = true },
+      ["--via"] = { value = "way", about = "the Gemini API (default), or the Antigravity CLI on your subscription",
+        choices = { "api", "agy" } },
       ["--model"] = { value = "name", about = "the Gemini model (default: neon)" },
       ["--effort"] = { value = "level", about = "how hard the model thinks (default: medium)",
         choices = { "low", "medium", "high" } },
