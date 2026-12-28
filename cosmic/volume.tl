@@ -64,6 +64,8 @@ local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Mounts = require("internal.cosmic.mounts")
+local Packed = require("internal.cosmic.packed")
+local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
@@ -252,13 +254,17 @@ end
 --- this module before its main one where it has that variable (core/main.c).
 local function inherit(text: string)
   local pipe, rest = text:match("^([^;]*);(.*)$")
-  local fields = volume_calls.unpacked(rest or "")
+  local fields = Packed.unpack(rest or "")
   local keys = keys_in(pipe or "")
   local at = 1
   local locked = false
   for i = 2, #fields - 4, 5 do
     local directory, resolved, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4]
     if directory == nil or resolved == nil or path == nil or snapshot == nil then break end
+    if sealed == "served" then
+      volume_calls.adopt(served_files.at(path), directory, resolved)
+      continue
+    end
     local key: string? = nil
     if sealed == "key" then
       key = keys:sub(at, at + 31)

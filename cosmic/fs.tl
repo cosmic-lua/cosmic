@@ -699,9 +699,9 @@ end
 --- up to `max_bytes`, not a read that never reaches its end.
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local held <close>: Descriptor = { fd = -1 }
-  local fd, _, errno = sys.open(path, sys.O_RDONLY)
+  local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
-    return nil, Failure.system(errno, path)
+    return nil, Failure.of_errno(errno, why, path)
   end
   held.fd = fd
   local data, trouble = read_fd(fd, path, max_bytes)
@@ -1191,8 +1191,8 @@ end
 --- is there). A link is followed: this describes what it leads to, and
 --- [`Fs.lstat`] the link itself.
 function Fs.stat(path: string): (sys.Stat) | (nil, Failure)
-  local st, _, errno = sys.stat(path)
-  if st == nil then return nil, Failure.system(errno, path) end
+  local st, why, errno = sys.stat(path)
+  if st == nil then return nil, Failure.of_errno(errno, why, path) end
   return st
 end
 
@@ -1200,8 +1200,8 @@ end
 --- where `path` is one (`kind` is "link"), whether or not what it names
 --- is there.
 function Fs.lstat(path: string): (sys.Stat) | (nil, Failure)
-  local st, _, errno = sys.lstat(path)
-  if st == nil then return nil, Failure.system(errno, path) end
+  local st, why, errno = sys.lstat(path)
+  if st == nil then return nil, Failure.of_errno(errno, why, path) end
   return st
 end
 
@@ -1256,12 +1256,12 @@ function Fs.mkdirs(path: string, mode?: integer): (true) | (nil, Failure)
   if path == "" then
     return true
   end
-  local st, _, errno = sys.stat(path)
+  local st, why, errno = sys.stat(path)
   if st ~= nil and st.kind == "dir" then
     return true
   end
   if st == nil and errno ~= sys.ENOENT and errno ~= sys.ENOTDIR then
-    return nil, Failure.system(errno, path)
+    return nil, Failure.of_errno(errno, why, path)
   end
   local parent = path:match("^(.*)/[^/]+$")
   if parent ~= nil and parent ~= "" then
@@ -1466,11 +1466,11 @@ end
 --- empty one, which Lua's `os.remove` takes. [`Fs.remove_tree`] removes a
 --- directory.
 function Fs.remove(path: string): (true) | (nil, Failure)
-  local gone, _, number = sys.unlink(path)
+  local gone, why, number = sys.unlink(path)
   if gone or number == sys.ENOENT or number == sys.ENOTDIR then
     return true
   end
-  return nil, Failure.system(number, path)
+  return nil, Failure.of_errno(number, why, path)
 end
 
 --- Removes a path and, when it is a directory, everything under it:
@@ -1484,8 +1484,8 @@ end
 --- fails the call, with what was removed gone. So does anything more than
 --- 1000 levels below `path`, with the errno `ENAMETOOLONG`.
 function Fs.remove_tree(path: string): (true) | (nil, Failure)
-  local removed, _, number = sys.remove_tree(path)
-  if not removed then return nil, Failure.system(number, path) end
+  local removed, why, number = sys.remove_tree(path)
+  if not removed then return nil, Failure.of_errno(number, why, path) end
   return true
 end
 
@@ -1502,8 +1502,8 @@ end
 --- The entries of a directory, sorted, without `.` and `..`: `ls -A`, or
 --- `readdir`.
 function Fs.list(path: string): ({string}) | (nil, Failure)
-  local entries, _, errno = sys.readdir(path)
-  if entries == nil then return nil, Failure.system(errno, path) end
+  local entries, why, errno = sys.readdir(path)
+  if entries == nil then return nil, Failure.of_errno(errno, why, path) end
   return sorted_names(entries)
 end
 
@@ -1647,8 +1647,8 @@ end
 
 --- A path with no link and no `..` left in it: `realpath`.
 function Fs.absolute(path: string): (string) | (nil, Failure)
-  local resolved, _, errno = sys.realpath(path)
-  if resolved == nil then return nil, Failure.system(errno, path) end
+  local resolved, why, errno = sys.realpath(path)
+  if resolved == nil then return nil, Failure.of_errno(errno, why, path) end
   return resolved
 end
 
@@ -1656,8 +1656,9 @@ end
 --- to os.rename, or `mv -T` within one file system. A failure names both:
 --- its path is `from`, and its message begins "rename to" and `to`.
 function Fs.rename(from: string, to: string): (true) | (nil, Failure)
-  local moved, _, number = sys.rename(from, to)
+  local moved, why, number = sys.rename(from, to)
   if not moved then
+    if number == 0 then return nil, Failure.of_words("rename to " .. to .. ": " .. why, from) end
     return nil, Failure.system(number, from, "rename to " .. to .. ": " .. sys.errno_message(number))
   end
   return true
@@ -1777,9 +1778,9 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   -- A source swapped for a link, a named pipe or a terminal since its
   -- lstat is refused rather than followed, waited on for a writer, or
   -- taken as this process's terminal.
-  local input, _, open_errno = sys.open(from,
+  local input, open_why, open_errno = sys.open(from,
     sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK | sys.O_NOCTTY)
-  if input == nil then return nil, Failure.system(open_errno, from) end
+  if input == nil then return nil, Failure.of_errno(open_errno, open_why, from) end
   local st, _, stat_errno = sys.fstat(input)
   if st == nil or st.kind ~= "file" then
     local _, _ = sys.close(input)
@@ -1844,11 +1845,11 @@ end
 --- device, a socket, a named pipe) stops the copy with its path, and a
 --- copy that stops leaves what it made so far in place.
 function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
-  local present, _, number = sys.lstat(to)
+  local present, absent, number = sys.lstat(to)
   if present ~= nil then
     return nil, Failure.system(sys.EEXIST, to)
   elseif number ~= sys.ENOENT then
-    return nil, Failure.system(number, to)
+    return nil, Failure.of_errno(number, absent, to)
   end
   -- The first copy of each file with more than one name, by its source's
   -- device and inode, which a later name of it links to.
@@ -1870,8 +1871,8 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
     return nil, Failure.system(own_errno, target)
   end
   local function copy(source: string, target: string): (true) | (nil, Failure)
-    local st, _, stat_errno = sys.lstat(source)
-    if st == nil then return nil, Failure.system(stat_errno, source) end
+    local st, stat_why, stat_errno = sys.lstat(source)
+    if st == nil then return nil, Failure.of_errno(stat_errno, stat_why, source) end
     local permissions = st.mode & 0x3ff
     local identity = tostring(st.dev) .. ":" .. tostring(st.ino)
     if st.kind == "dir" and made_dirs[identity] == true then return true end
@@ -1899,8 +1900,8 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
       local changed, chmod_why = Fs.chmod(target, permissions)
       if not changed then return nil, chmod_why end
     elseif st.kind == "dir" then
-      local entries, _, list_errno = sys.readdir(source)
-      if entries == nil then return nil, Failure.system(list_errno, source) end
+      local entries, list_why, list_errno = sys.readdir(source)
+      if entries == nil then return nil, Failure.of_errno(list_errno, list_why, source) end
       local made, _, mkdir_errno = sys.mkdir(target, 0x1c0)
       if not made then return nil, Failure.system(mkdir_errno, target) end
       local made_st, _, made_errno = sys.lstat(target)
