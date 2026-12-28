@@ -1,17 +1,17 @@
---- SQLite, typed: cosmic's embedded SQL database, a `db` in one file or in
---- memory, with no server and nothing to install.
+--- SQLite, typed: cosmic's embedded SQL database, a `db` in one file or in memory, with no server and nothing to
+--- install.
 ---
---- Values keep their type: text and bytes are different, and a parameter
---- is bound by naming what it is. A handle's methods give the shapes a
---- caller wants: a query that yields rows, all at once (`db:rows`) or
---- one at a time (`db:query`), a statement run once (`db:run`), and a
---- transaction that rolls back when the work inside it fails
---- (`db:transact`); each returns nil and a [`Failure`] when
---- SQLite refuses.
+--- Values keep their type: text and bytes are different, and a parameter is bound by naming what it is. A handle's
+--- methods cover the common shapes:
+--- - `db:rows` runs a query and returns all rows at once.
+--- - `db:query` runs a query and yields one row at a time.
+--- - `db:run` runs a statement once.
+--- - `db:transact` runs a transaction and rolls back if the work inside it fails.
 ---
---- Parameters are a list of values, one per `?N`, in order; a result
---- row is read a column at a time by the type the caller expects, from
---- 1:
+--- Each returns nil and a [`Failure`] when SQLite refuses.
+---
+--- Parameters are a list of values, one per `?N`, in order. A result row is read one column at a time by the expected
+--- type, starting at 1:
 ---
 ---     local db = assert(Sqlite.open("notes.db", { writable = true }))
 ---     assert(db:exec("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, body TEXT)"))
@@ -21,33 +21,26 @@
 ---     local row = rows[1]!
 ---     print(row:integer(1), row:text(2)) -- 1  hi
 ---
---- An integer, a float, a string (as text) and a boolean (as 1 or 0) bind
---- as themselves; `Sqlite.blob(b)` binds bytes as a blob and [`Sqlite.NULL`]
---- binds NULL ([`Sqlite.Param`]), as `{ note or Sqlite.NULL }` does for a
---- `note: string?` that is nil. A [`Sqlite.Row`] is not a list:
---- `row:text(2)`, `row:integer(2)`, `row:number(2)` and `row:blob(2)` return
---- column 2 when it holds that type, and raise when it does not;
---- [`Handle.map`] turns each row into a record of such reads.
+--- An integer, a float, a string (as text) and a boolean (as 1 or 0) bind as themselves. `Sqlite.blob(b)` binds bytes
+--- as a blob, and [`Sqlite.NULL`] binds NULL ([`Sqlite.Param`]), as `{ note or Sqlite.NULL }` does for a nil
+--- `note: string?`.
 ---
---- To query a database file from the shell, `cosmic sql '<statement>'
---- notes.db` runs one read-only statement; no `sqlite3` binary or
---- other language is needed.
+--- A [`Sqlite.Row`] is not a list. `row:text(2)`, `row:integer(2)`, `row:number(2)` and `row:blob(2)` return column 2
+--- when it holds that type, and raise when it does not. [`Handle.map`] turns each row into a record of such reads.
 ---
---- To copy tables between database files, open the target writable and
---- `ATTACH` the other file; [the SQL guide](../doc/guides/sql.md) has the
---- sections "copying tables between files" and "prepared statements".
---- `cosmic sql` cannot attach.
+--- To query a database file from the shell, run `cosmic sql '<statement>' notes.db`. It runs one read-only statement
+--- and needs no `sqlite3` binary or other language.
 ---
---- SQLite's JSON functions read JSON5 always, and in cosmic's copy `#`
---- line comments too, as `cosmic.json` does given `hash_comments`: a
---- text in YAML's flow style reads the same through either.
+--- To copy tables between database files, open the target writable and `ATTACH` the other file. See "copying tables
+--- between files" and "prepared statements" in [the SQL guide](../doc/guides/sql.md). `cosmic sql` cannot attach.
 ---
---- Every handle has the SQL functions, virtual tables and
---- collations [the SQL guide](../doc/guides/sql.md) lists, and only those:
---- SQLite's own, its math and percentile functions, cosmic's (`REGEXP`
---- is [`cosmic.regex`]'s engine), and the extensions from SQLite's
---- `ext/misc/` the core is built with (`generate_series`, `decimal`,
---- `uuid`, `base64`, ...).
+--- SQLite's JSON functions always read JSON5. In cosmic's copy, they also read `#` line comments, as `cosmic.json`
+--- does with `hash_comments`. Text in YAML's flow style reads the same through either.
+---
+--- Every handle has only the SQL functions, virtual tables and collations that [the SQL guide](../doc/guides/sql.md)
+--- lists. These are SQLite's own, its math and percentile functions, cosmic's (`REGEXP` uses [`cosmic.regex`]'s
+--- engine), and the extensions from SQLite's `ext/misc/` built into the core (`generate_series`, `decimal`, `uuid`,
+--- `base64`, ...).
 
 -- The raw module behind this one lives under the reserved
 -- `internal.cosmic.` namespace, which only cosmic's own tree may require
@@ -71,21 +64,17 @@ local enum Kind
   "blob"
 end
 
---- One result row. Every accessor is positional, so a `SELECT` whose
---- columns are reordered still type-checks and reads the wrong column:
---- [`Handle.map`] keeps the column order beside the reads, in one
---- function, and is the way to read rows rather than numbering columns
---- at each call.
+--- One result row. Every accessor is positional, so reordering columns in a `SELECT` still type-checks and reads the
+--- wrong column. [`Handle.map`] keeps the column order beside the reads in one function. Use it instead of numbering
+--- columns at each call.
 ---
---- A row is read a column at a time. A column is its position
---- from 1; the accessor names the type the caller expects, and a
---- column of any other type raises, as does a position the row has no
---- column at, so a query that does not yield what the reader assumed
---- fails where it is read, not later. A row is no list: it has no
---- numeric keys, and `#row` is not its length (use `count`). Code the
---- checker does not see (a cast, an `any`, a Lua chunk) that indexes a row
---- reads the row's internal slots, kinds mixed with values, and nothing
---- refuses it: read a row only through its accessors.
+--- Read a row one column at a time, by 1-based position. The accessor names the expected type. It raises if the
+--- column holds another type or if the position is out of range. A query that yields an unexpected shape fails where
+--- it is read, not later.
+---
+--- A row is not a list. It has no numeric keys, and `#row` is not its length (use `count`). Code the checker does not
+--- see (a cast, an `any` or a Lua chunk) can index a row and read its internal slots, with kinds mixed with values,
+--- without error. Read a row only through its accessors.
 ---
 ---     local db = assert(Sqlite.memory())
 ---     local rows = assert(db:rows("SELECT 7, 'seven', NULL, x'ff'"))
@@ -122,10 +111,8 @@ local interface Row
   --- Every column as `text` returns it, in order, as a new list. A
   --- column of another type raises.
   texts: function(Row): {string}
-  --- Every column as [`as_text`] shows it, in order, as a new list, with
-  --- "" for NULL: how a row of any types is shown whole, as a test or a
-  --- listing prints it. A program that reads a column reads it by its
-  --- type instead.
+  --- Every column as [`as_text`] shows it, in order, as a new list, with "" for NULL. Use this to show a row of any
+  --- types whole, as a test or a listing prints it. A program that reads a column reads it by its type instead.
   as_texts: function(Row): {string}
   --- The parameter that binds this column back as it is, of the type
   --- `kind` names: `{ integer = n }`, `{ number = x }`, `{ text = s }`,
@@ -163,9 +150,8 @@ local function kind_of(stored: any): Kind
   return "null"
 end
 
---- The kind and value of column `index` of `row`, which `name` reads.
---- Raises, blaming the caller of the accessor that called this, unless
---- `index` is a position the row has a column at.
+--- Returns the kind and value of column `index` of `row`, which `name` reads. Raises at the accessor's caller if
+--- `index` is out of range.
 local function cell_at(row: Stored, index: integer, name: string): Kind, any
   local count = #row // 2
   if index < 1 or index > count then
@@ -176,9 +162,7 @@ local function cell_at(row: Stored, index: integer, name: string): Kind, any
   return kind_of(row[at]), row[at + 1]
 end
 
---- The failure of reading column `index` as `wants` when it holds a
---- cell of kind `kind`, blaming the caller of the accessor that raises
---- it.
+--- Returns the error message for reading column `index` as `wants` when it holds `kind`.
 local function mismatch(name: string, index: integer, kind: Kind, wants: string): string
   return "sqlite: row:" .. name .. "(" .. tostring(index) .. "): column " .. tostring(index) .. " is " ..
     described(kind) .. ", not " .. wants ..
@@ -289,11 +273,12 @@ local CANTOPEN <const> = 14
 local FIRST_PAUSE <const> = 1000000
 local LONGEST_PAUSE <const> = 50000000
 
---- How a call the core returned BUSY for without waiting goes on: "again"
---- once this task has paused, "blocks" where the caller cannot park
---- (no task of [`Poll.run`], or one being killed), "spent" once the
---- handle's wait has passed, and "cancelled" where the task was
---- cancelled in a pause.
+--- How a call proceeds after the core returns BUSY without waiting:
+---
+--- - "again": the task has paused and can retry.
+--- - "blocks": the caller cannot park (outside [`Poll.run`] or being killed).
+--- - "spent": the handle's wait limit has elapsed.
+--- - "cancelled": the task was cancelled during a pause.
 local enum Turn
   "again"
   "blocks"
@@ -319,8 +304,7 @@ local function pause_for(wait_ns: integer): Pause
   return { deadline = now_ns() + wait_ns, ns = FIRST_PAUSE }
 end
 
---- One pause of `pause`, where the task parks and the others run, and
---- how the call goes on after it ([`Turn`]).
+--- Parks the task for one interval of `pause` so other tasks can run, and returns the next [`Turn`].
 local function paused(pause: Pause): Turn
   local parks, delay = Waits.parks, Waits.delay
   if parks == nil or delay == nil or not parks() then return "blocks" end
@@ -334,10 +318,9 @@ end
 
 local CANCELLED_WAIT <const> = "sqlite: the task was cancelled while it waited at a lock"
 
---- `again` run until it no longer parks: a call of `statement` that
---- parked with `first`, waited out by parking the task, so the others
---- run, for as long as the handle waits ([`Handle.busy_timeout`]).
---- `again` takes whether the core is to wait itself, holding the thread.
+--- Retries `again` until it stops parking or `statement`'s wait limit ([`Handle.busy_timeout`]) expires. Between
+--- retries, the task parks so other tasks can run. If the wait expires, returns `first`. The boolean passed to
+--- `again` tells the core whether to block the thread itself.
 local function waited<T>(statement: raw_sqlite.Statement, first: raw_sqlite.ExecResult,
                          again: function(boolean): (string | raw_sqlite.ExecResult, T?)):
     string | raw_sqlite.ExecResult, T?
@@ -366,9 +349,8 @@ local function stepped(statement: raw_sqlite.Statement, key?: string): string | 
   return after
 end
 
---- Steps `statement` once, waiting at a lock as [`stepped`] does: the row
---- it stands on, nil and nil when the statement is done, or nil and why
---- when the step failed.
+--- Steps `statement` once, waiting at a lock as [`stepped`] does. Returns the current row, nil and nil when done, or
+--- nil and a failure if the step fails.
 local function step_row(statement: raw_sqlite.Statement): Row?, Failure?
   local state, row = statement:step_row(false, row_mt)
   if state is string then return row, nil end
@@ -380,9 +362,8 @@ local function step_row(statement: raw_sqlite.Statement): Row?, Failure?
   return nil, failed(after)
 end
 
---- Every row of `statement`, which has yielded none yet, read in one call
---- of the core, which waits at a lock as [`stepped`] does: the rows, or
---- nil and why a step failed.
+--- Reads all rows of `statement` (which has not yet yielded any) in one core call, waiting at a lock as [`stepped`]
+--- does. Returns the rows, or nil and a failure if a step fails.
 local function all_rows(statement: raw_sqlite.Statement): ({Row}) | (nil, Failure)
   local state, rows = statement:rows_result(false, row_mt)
   if state is string then return assert(rows) end
@@ -397,9 +378,8 @@ end
 -- How an object of this module is made: see the note on objects in
 -- cosmic/stream.tl.
 
---- SQLite's result codes this module's functions return of their own: a
---- library routine used against its contract, and a parameter at no
---- position the statement has.
+--- SQLite result codes returned directly by this module: a library routine used against its contract, and an
+--- out-of-range parameter position.
 local MISUSE <const> = 21
 local RANGE <const> = 25
 local OK <const> = 0
@@ -413,21 +393,22 @@ local enum Begin
   "exclusive"
 end
 
---- The statement that begins a transaction each [`Begin`] names.
+--- The SQL statement for each [`Begin`] mode.
 local BEGINS <const>: {Begin: string} = {
   deferred = "BEGIN DEFERRED", immediate = "BEGIN IMMEDIATE", exclusive = "BEGIN EXCLUSIVE",
 }
 
---- How hard SQLite works to keep a commit through a power loss: its
---- `PRAGMA synchronous`. "extra", the default, keeps every commit. "full"
---- keeps them in write-ahead mode; without it, a power loss can undo the
---- last. In write-ahead mode "normal" syncs only at a checkpoint, so a
---- commit costs a tenth, and a power loss can undo the last ones but never
---- corrupts the file. "off" never syncs, and a power loss can corrupt it.
---- A database that `ATTACH` adds is at "full", whatever its pragma says,
---- until `PRAGMA name.synchronous = EXTRA` sets it.
---- On macOS a sync ends at the drive, which may lose what is still in its
---- own cache; `PRAGMA fullfsync = ON` empties that too.
+--- Controls how hard SQLite works to keep a commit through a power loss (`PRAGMA synchronous`):
+---
+--- - "extra" (default): keeps every commit.
+--- - "full": keeps every commit in write-ahead mode. Without write-ahead mode, a power loss can undo the last commit.
+--- - "normal": in write-ahead mode, syncs only at a checkpoint, so a commit costs a tenth. A power loss can undo
+---   recent commits but never corrupts the file.
+--- - "off": never syncs. A power loss can corrupt the file.
+---
+--- A database added by `ATTACH` uses "full", whatever its pragma says, until `PRAGMA name.synchronous = EXTRA` sets
+--- it. On macOS, a sync ends at the drive, which may lose data still in its own cache. `PRAGMA fullfsync = ON`
+--- empties that cache too.
 local enum Synchronous
   "off"
   "normal"
@@ -454,8 +435,7 @@ local function check_key(key: string, of: string)
   if type(key) ~= "string" or #key ~= 32 then error("sqlite: " .. of .. ": key is 32 bytes", 3) end
 end
 
---- How many temporary names [`Handle.snapshot`] has tried in this
---- process, a part of the next one.
+--- Number of temporary names [`Handle.snapshot`] has tried in this process, included in the next name.
 local snapshots = 0
 
 --- One step of [`Handle.migrate`]: SQL that [`Handle.exec`] runs, or work
@@ -464,10 +444,9 @@ local type Migration = string | function(Handle): (true) | (nil, Failure)
 
 --- How [`Handle.migrate`] brings a database up to date.
 local record MigrateOptions
-  --- SQL that makes a new database at the last step's version at once,
-  --- in place of running every step: run only on a database at version
-  --- 0 that holds no schema yet. [`Sqlite.check_fresh`] holds it to the
-  --- schema the steps make.
+  --- SQL that creates a new database directly at the latest step's version instead of running every step. It runs
+  --- only on a database at version 0 with no schema yet. [`Sqlite.check_fresh`] checks that it matches the schema the
+  --- steps produce.
   fresh?: string
 end
 
@@ -481,7 +460,7 @@ local record Running
   began: integer
 end
 
---- Those that run, by their statement: one whose caller raised goes with it.
+--- Running statements keyed by statement. Weak keys remove an entry if its caller raises.
 local running: mut {raw_sqlite.Statement: Running} = setmetatable({}, { __mode = "k" })
 
 --- Notes that `statement` begins to run.
@@ -490,7 +469,7 @@ local function begins(statement: raw_sqlite.Statement, sql: string)
   if now ~= nil then running[statement] = { sql = sql, began = now } end
 end
 
---- Tells of `statement`, which has run, where the program measures itself.
+--- Reports that `statement` has run when measurement is active.
 local function has_run(statement: raw_sqlite.Statement, bad: boolean)
   local tell, one = Measured.tell, running[statement]
   if tell == nil or one == nil then return end
@@ -498,8 +477,8 @@ local function has_run(statement: raw_sqlite.Statement, bad: boolean)
   tell("sql", one.sql, one.began, bad)
 end
 
---- Whether a [`Statement`] is still open: a query on it rewinds it as
---- the query ends, unless it was closed first.
+--- Tracks whether a [`Statement`] is open. A query on it rewinds the statement when the query ends, unless the
+--- statement was closed first.
 local record Kept
   --- Whether the statement is closed.
   mut closed: boolean
@@ -507,9 +486,9 @@ local record Kept
   mut busy: boolean
 end
 
---- Ends `query`'s statement, once: a statement a [`Statement`] holds
---- is rewound for its next run, unless that was closed, and any other
---- goes back to the handle's kept statements ([`raw_sqlite.Statement.release`]).
+--- Ends `query`'s statement at most once. A statement held by a [`Statement`] is rewound for its next run unless the
+--- [`Statement`] is closed. Any other statement goes back to the handle's kept statements
+--- ([`raw_sqlite.Statement.release`]).
 local function finish(query: Query)
   if not query.open then return end
   query.open = false
@@ -517,9 +496,8 @@ local function finish(query: Query)
   if kept ~= nil then kept.busy = false end
   if kept ~= nil and kept.closed then return end
   local statement = query.statement
-  -- Ended early, on a row: a write (`INSERT ... RETURNING`) in
-  -- autocommit commits at this reset, and a failure there (a deferred
-  -- foreign key, a full disk) is the query's.
+  -- Ended early on a row. In autocommit, a write (`INSERT ... RETURNING`) commits at this reset, so a commit failure
+  -- (such as a deferred foreign key or a full disk) fails the query.
   if not query.ended and query.failed == nil then
     local reset = statement:reset_result()
     if reset is raw_sqlite.ExecResult then query.failed = failed(reset) end
@@ -539,9 +517,8 @@ local class Query
   --- Internal: whether the query still holds the statement. No caller
   --- reads or writes it.
   mut open: boolean
-  --- Internal: the [`Statement`] that holds the statement, where one
-  --- does, so the end of the rows rewinds it rather than releasing it.
-  --- No caller reads or writes it.
+  --- Internal: the [`Statement`] that holds the statement, if any, so the end of the rows rewinds it instead of
+  --- releasing it. No caller reads or writes it.
   kept?: Kept
   --- Internal: whether the last row has been read. No caller reads or
   --- writes it.
@@ -550,8 +527,8 @@ local class Query
   --- writes it; [`Query.failure`] returns it.
   mut failed?: Failure
 
-  --- The next row; `false` after the last; nil and why when stepping
-  --- failed, the same again on every later read.
+  --- Returns the next row, `false` after the last row, or nil and a failure when stepping fails. After a failure,
+  --- every later call returns the same failure.
   function next(self): (Row | false) | (nil, Failure)
     local earlier = self.failed
     if earlier ~= nil then return nil, earlier end
@@ -576,8 +553,8 @@ local class Query
     return nil, failure
   end
 
-  --- An iterator for a `for` loop over the rows still to come. It
-  --- ends at the last one or at a failure, which `failure` then says.
+  --- Returns an iterator for a `for` loop over the remaining rows. It stops after the last row or on a failure, which
+  --- `failure` then returns.
   function each(self): function(): Row?
     return function(): Row?
       local row, _ = self:next()
@@ -586,22 +563,18 @@ local class Query
     end
   end
 
-  --- Why the rows ended early, or nil when they have not: after an
-  --- `each` loop that ran out, nil means every row was read. A `break`,
-  --- or a `close` inside the loop, ends it early with no failure of its
-  --- own; a statement that writes, closed so, can fail as it commits,
-  --- which this then returns.
+  --- Returns the failure that ended the query early, or nil if none occurred. After an `each` loop finishes, nil
+  --- means every row was read. A `break` or `close` inside the loop ends the loop early without a failure of its own.
+  --- Closing a writing statement early can still fail on commit, and `failure` returns that failure.
   function failure(self): Failure?
     return self.failed
   end
 
-  --- Gives the statement back to the handle, so the handle can close; the last
-  --- row, a failure and a `<close>` variable each do it too. A read
-  --- afterward fails. Returns `true`, or nil and why the rows
-  --- failed ([`Query.failure`]): a write that returns rows
-  --- (`INSERT ... RETURNING`) closed before its last row commits here
-  --- in autocommit, and can fail. Closing again returns the same. A
-  --- `<close>` variable drops that result: close such a write by hand.
+  --- Releases the statement back to the handle so the handle can close. Reading the last row, a failure, or a
+  --- `<close>` variable also closes the query, and any read afterward fails. Returns `true`, or nil and the query's
+  --- failure ([`Query.failure`]). In autocommit, closing a write that returns rows (`INSERT ... RETURNING`) before
+  --- its last row commits the write here and can fail. Closing again returns the same result. A `<close>` variable
+  --- discards that result, so close such a write by hand.
   function close(self): (true) | (nil, Failure)
     finish(self)
     local failure = self.failed
@@ -617,24 +590,22 @@ end
 --- The values of a statement given none: each parameter it has is unbound.
 local NO_VALUES <const>: {raw_sqlite.Param} = {}
 
---- Why [`raw_sqlite.Statement.bind_all`] refused a value at `at`, in
---- words: position 0 is the list as a whole, which holds a key past the
---- last parameter or no position at all. With SQLite's code it is a
---- Failure; with none, the caller of the public method raises it.
+--- Formats the reason [`raw_sqlite.Statement.bind_all`] refused a value at `at`. Position 0 refers to the parameter
+--- list as a whole, such as a key past the last parameter or a non-positional key. With a SQLite code the caller
+--- wraps it in a Failure; without one, the public method raises it.
 local function bind_refusal(at: integer, why: string?): string
   if at == 0 then return "sqlite: " .. tostring(why) end
   return "sqlite: parameter " .. tostring(at) .. tostring(why)
 end
 
---- `sql` prepared on `handle` with `values` bound, or nil and why; a
---- statement that does not bind is released. A kept statement whose table
---- has gone fails with "no such table" at its step, after its binding, and
---- not at its prepare.
+--- Prepares `sql` on `handle` with `values` bound, returning the statement or nil and a failure. Releases the
+--- statement if binding fails. A kept statement whose table is gone fails with "no such table" when stepped, after
+--- binding, not when prepared.
 local function prepared(handle: raw_sqlite.Handle, sql: string,
                         given?: {raw_sqlite.Param}, unbound?: boolean,
                         cached?: boolean): (raw_sqlite.Statement) | (nil, Failure)
-  -- `cached`, the statement is one the handle kept from a `release` of
-  -- the same SQL where it kept one, which skips SQLite's prepare.
+  -- When `cached` is true, reuse a statement the handle kept from an earlier `release` of the same SQL to skip
+  -- SQLite's prepare.
   local prepare = handle.prepare_result
   if cached == true then prepare = handle.prepare_cached_result end
   -- Reading the schema can meet a lock too: wait as `stepped` does.
@@ -662,8 +633,8 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
   error(said, 3)
 end
 
---- `sql`, one statement that binds nothing and yields no row, run once
---- on `handle` through its kept statements: nil, or why it failed.
+--- Runs `sql` once on `handle` using its kept statements, for a single statement that binds nothing and yields no
+--- rows. Returns nil on success, or the failure.
 local function executed(handle: raw_sqlite.Handle, sql: string): Failure?
   local statement, trouble = prepared(handle, sql, nil, true, true)
   if statement == nil then return trouble end
@@ -675,10 +646,9 @@ local function executed(handle: raw_sqlite.Handle, sql: string): Failure?
   return nil
 end
 
---- `values` bound to `statement`, which a [`Statement`] holds, or why
---- not: nil where every value is bound. A refusal rewinds the statement,
---- its bindings cleared; a value of no shape a parameter takes raises at
---- the caller of the method that calls this.
+--- Binds `values` to `statement` (held by a [`Statement`]), returning nil if every value binds or a failure
+--- otherwise. A refusal rewinds `statement` and clears its bindings. An invalid parameter value raises at the caller
+--- of the method that calls this.
 local function bound_to(statement: raw_sqlite.Statement, sql: string, values?: {raw_sqlite.Param}): Failure?
   if Measured.tell ~= nil then begins(statement, sql) end
   local at, why, code = statement:bind_all(values or NO_VALUES)
@@ -689,9 +659,8 @@ local function bound_to(statement: raw_sqlite.Statement, sql: string, values?: {
   error(said, 3)
 end
 
---- Why `kept`'s statement cannot run now: a query on it is still
---- reading, and a run would rebind or step the rows under it. Nil where
---- it can.
+--- Returns a failure if a query on `kept`'s statement is still reading, or nil if the statement can run. Running it
+--- now would rebind or step the rows under the open query.
 local function held_by_query(kept: Kept): Failure?
   if kept.busy then
     return Failure.coded("sqlite: the statement's query is still open: read it to its end or close it first",
@@ -700,22 +669,18 @@ local function held_by_query(kept: Kept): Failure?
   return nil
 end
 
---- Rewinds `statement` after a run that stood on `row`, its bindings
---- cleared: why the run failed where it stopped before its end and, in
---- autocommit, committed at this rewind.
+--- Rewinds `statement` and clears its bindings after a run that stopped on `row`. Returns the failure if the run
+--- stopped early and failed to commit in autocommit mode, or nil otherwise.
 local function rewound(statement: raw_sqlite.Statement, row: boolean): Failure?
   local reset = statement:reset_result()
   if row and reset is raw_sqlite.ExecResult then return failed(reset) end
   return nil
 end
 
---- One statement compiled once and run many times with new values, as
---- [`Handle.prepare`] returns it: for a loop that runs the same SQL so
---- often that preparing it each time shows. Each call binds every
---- parameter from its `values`, as [`Handle.run`]'s contract says, and
---- leaves the statement rewound with no value bound. Close it when done,
---- or hold it in a `<close>` variable; the handle cannot close while one
---- is open.
+--- A statement compiled once and run many times with new values, returned by [`Handle.prepare`]. Use it in a loop
+--- that runs the same SQL often enough that preparing it each time matters. Each call binds every parameter from
+--- `values` (see [`Handle.run`]) and leaves the statement rewound with no bindings. Close it when done, or hold it in
+--- a `<close>` variable. The handle cannot close while a statement is open.
 ---
 ---     local insert <close> = assert(db:prepare("INSERT INTO t (owner, n) VALUES (?1, ?2)"))
 ---     for n = 1, 3 do
@@ -732,7 +697,7 @@ local class Statement
   --- caller reads or writes it.
   kept: Kept
 
-  --- Runs the statement, as [`Handle.run`] does: `true`, or nil and why.
+  --- Runs the statement as [`Handle.run`] does. Returns `true`, or nil and a failure.
   function run(self, values?: {raw_sqlite.Param}): (true) | (nil, Failure)
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
@@ -751,8 +716,7 @@ local class Statement
     return true
   end
 
-  --- Every row the statement yields, as [`Handle.rows`] reads them: the
-  --- rows, or `nil` and why.
+  --- Returns every row the statement yields, as [`Handle.rows`] does, or `nil` and a failure.
   function rows(self, values?: {raw_sqlite.Param}): ({Row}) | (nil, Failure)
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
@@ -766,8 +730,8 @@ local class Statement
     return out
   end
 
-  --- The first row the statement yields, as [`Handle.one`] reads it: the
-  --- row, `nil` alone where it yields none, or `nil` and why.
+  --- Returns the first row the statement yields, as [`Handle.one`] does. Returns `nil` alone if there are no rows, or
+  --- `nil` and a failure.
   function one(self, values?: {raw_sqlite.Param}): (Row) | (nil, Failure?)
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
@@ -782,11 +746,9 @@ local class Statement
     return nil, failure
   end
 
-  --- The statement's rows read one at a time, as [`Handle.query`] reads
-  --- them. Until the query ends or is closed the statement is running,
-  --- and another call on it fails, saying why ([`Sqlite.MISUSE`]);
-  --- closing the statement first ends the query, whose next read fails,
-  --- saying why.
+  --- Returns a query that reads the statement's rows one at a time, as [`Handle.query`] does. While the query is
+  --- open, another call on the statement fails with [`Sqlite.MISUSE`]. Closing the statement first ends the query,
+  --- and the query's next read fails.
   function query(self, values?: {raw_sqlite.Param}): (Query) | (nil, Failure)
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
@@ -798,14 +760,13 @@ local class Statement
     return q
   end
 
-  --- How many values a run takes: the highest parameter index, counting
-  --- the gaps a `?NNN` leaves.
+  --- Returns how many values a run takes: the highest parameter index, including gaps left by `?NNN`.
   function parameters(self): integer
     return self.statement:parameters()
   end
 
-  --- The name of each column a row has, in order: its `AS` alias, or what
-  --- SQLite calls it without one. Known before any row.
+  --- Returns the name of each column in order: its `AS` alias, or the default name SQLite assigns without one. Known
+  --- before any row is read.
   function names(self): {string}
     local statement = self.statement
     local out: mut {string} = {}
@@ -827,25 +788,19 @@ local class Statement
   end
 end
 
---- An open database, as [`Sqlite.open`] and [`Sqlite.memory`] return it.
---- Every method that can fail returns nil and a [`Failure`]
---- with SQLite's codes (`code` and `extended_code`, and the kind
---- "cancelled" for a wait or call the handle's guard stopped, and
---- "timeout" for one past [`Handle.time_limit`]). A call on a
---- closed handle raises. Hold it in a `<close>` variable to close it on
---- the way out of a block.
+--- An open database, returned by [`Sqlite.open`] and [`Sqlite.memory`]. Every method that can fail returns nil and a
+--- [`Failure`] carrying SQLite's `code` and `extended_code`. The failure kind is "cancelled" when the handle's guard
+--- stops a wait or call, and "timeout" when a call passes [`Handle.time_limit`]. A call on a closed handle raises.
+--- Hold the handle in a `<close>` variable to close it when leaving a block.
 local class Handle
   --- Internal: the connection the core holds. No caller reads or
   --- writes it.
   connection: raw_sqlite.Handle
 
-  --- Runs every statement in `sql`, discarding any rows, with no
-  --- parameter binding: schema DDL, PRAGMAs, or several `;`-separated
-  --- statements in one call, which [`Handle.run`], [`Handle.rows`] and
-  --- the others cannot do, since each prepares exactly one statement.
-  --- No statement is retried: an earlier statement may already have
-  --- changed the database when a later one fails. For SQL holding a NUL
-  --- it returns nil and why ([`Sqlite.MISUSE`]).
+  --- Runs every statement in `sql` without parameter binding and discards any rows. Use it for schema DDL, PRAGMAs,
+  --- or multiple `;`-separated statements; [`Handle.run`], [`Handle.rows`], and the other query methods each prepare
+  --- only one statement. No statement is retried, so an earlier statement may already have changed the database when
+  --- a later one fails. If `sql` contains a NUL, returns nil and a [`Sqlite.MISUSE`] failure.
   function exec(self, sql: string): (true) | (nil, Failure)
     local tell = Measured.tell
     local began: integer? = nil
@@ -859,17 +814,13 @@ local class Handle
     return true
   end
 
-  --- Runs a statement that yields no rows: it returns `true`, or
-  --- nil and why.
+  --- Runs a statement that yields no rows. Returns `true`, or nil and a failure.
   ---
-  --- `values` is a dense list of [`Sqlite.Param`] indexed by SQLite's
-  --- parameter index, through its highest index: `{ 1, "a" }` for `?1`
-  --- and `?2`. Repeated named parameters share an index, and a gap in
-  --- `?NNN` numbers still needs an entry (use [`Sqlite.NULL`]). A missing
-  --- entry or a position past the last parameter makes it return nil
-  --- and why ([`Sqlite.RANGE`]). A value of no type a parameter takes (a
-  --- function, a malformed [`Sqlite.Value`]) raises, as does a key that
-  --- is no position from 1; the statement is released first.
+  --- `values` is a dense list of [`Sqlite.Param`] indexed by SQLite's parameter index through its highest index:
+  --- `{ 1, "a" }` for `?1` and `?2`. Repeated named parameters share an index, and a gap in `?NNN` numbers still
+  --- needs an entry (use [`Sqlite.NULL`]). A missing entry or an index past the last parameter returns nil and a
+  --- [`Sqlite.RANGE`] failure. An unsupported parameter value (such as a function or a malformed [`Sqlite.Value`]) or
+  --- a key that is not a position from 1 raises after releasing the statement.
   function run(self, sql: string, values?: {raw_sqlite.Param}): (true) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
@@ -889,13 +840,11 @@ local class Handle
     return true
   end
 
-  --- The first row a query yields, as [`Handle.rows`] reads it: the row,
-  --- `nil` alone where the query yields none, or `nil` and why; an
-  --- `assert` of a query that yields none fails with no message. A query
-  --- stops at the first row, so rows past it are never read; a write with
-  --- `RETURNING` makes all its changes, and its first row is returned.
-  --- A failure where the statement commits (a deferred foreign key) is
-  --- why. `values` follows [`Handle.run`]'s contract.
+  --- Returns the first row a query yields, as [`Handle.rows`] reads it. Returns `nil` alone when there are no rows,
+  --- or `nil` and a failure; calling `assert` on a query with no rows fails with no message. The query stops at the
+  --- first row, so later rows are never read. A write with `RETURNING` makes all its changes and returns its first
+  --- row, or returns a failure if the commit fails (such as a deferred foreign key). `values` follows
+  --- [`Handle.run`]'s contract.
   ---
   ---     local row = assert(db:one("SELECT count(*) FROM t"))
   ---     print(row:integer(1))
@@ -919,9 +868,8 @@ local class Handle
     return nil, failure
   end
 
-  --- Every row a query yields, each a [`Sqlite.Row`] that keeps its
-  --- columns' SQLite types. Returns the rows, or `nil` and why. `values`
-  --- follows [`Handle.run`]'s contract.
+  --- Returns every row a query yields, each as a [`Sqlite.Row`] that keeps its columns' SQLite types, or `nil` and a
+  --- failure. `values` follows [`Handle.run`]'s contract.
   function rows(self, sql: string, values?: {raw_sqlite.Param}): ({Row}) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
@@ -932,9 +880,9 @@ local class Handle
     return out
   end
 
-  --- Internal: writes to the file `fd` what each row of a query says: the bytes of its second column, at the place in the
-  --- file that its first gives. No string is made of the bytes, so this is several times faster than to read the rows and
-  --- write them. Returns `true`, or nil and why, a Failure of kind "system" where a write failed.
+  --- Internal: for each row of a query, writes the bytes of the second column to the file `fd`, at the offset that the
+  --- first column gives. No string is made of the bytes, so this is several times faster than reading the rows and
+  --- writing them. Returns true, or nil and a Failure, of kind "system" if a write fails.
   function write_rows(self, fd: integer, sql: string, values?: {raw_sqlite.Param}): (true) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
@@ -956,13 +904,10 @@ local class Handle
     return true
   end
 
-  --- Every row a query yields as `project` makes it: the list of what
-  --- `project` returned for each row in turn, or `nil` and why.
-  --- `project` reads the row's columns (`r:text(1)`) and returns one
-  --- value, which is how a caller builds a record per row; a nil raises. A
-  --- raise inside `project`, such as a column of another type than it
-  --- read, leaves nothing open and reaches the caller. `values` follows
-  --- [`Handle.run`]'s contract, and is nil where the query takes none.
+  --- Returns the list of values produced by calling `project` on each row in turn, or `nil` and a failure. `project`
+  --- reads the row's columns (`r:text(1)`) and returns one non-nil value to build a record per row; returning nil
+  --- raises. If `project` raises, such as when a column has an unexpected type, nothing is left open and the error
+  --- reaches the caller. `values` follows [`Handle.run`]'s contract, and is nil when the query takes no parameters.
   ---
   ---     local record Named
   ---       name: string
@@ -1001,24 +946,18 @@ local class Handle
     end
   end
 
-  --- A query whose rows are read one at a time, as `rows` gives them
-  --- but never all held at once: nil and why when the statement does
-  --- not prepare or bind (`values` follows [`Handle.run`]'s contract).
-  --- Its statement is one the handle kept from an earlier run of the same
-  --- SQL where it kept one, so a table dropped since fails at the first
-  --- read, not here.
-  --- The statement stays open, and the handle cannot close, until the
-  --- last row is read, a step fails, or the query is closed; hold it in
-  --- a `<close>` variable to close it on a `break` or an error too.
+  --- Returns a query whose rows are read one at a time, like `rows` but without holding all rows in memory. Returns
+  --- nil and a failure if the statement fails to prepare or bind (`values` follows [`Handle.run`]'s contract). If the
+  --- handle kept a statement from an earlier run of the same SQL, this reuses it, so a table dropped since fails on
+  --- the first read rather than here. The statement stays open, and the handle cannot close, until the last row is
+  --- read, a step fails, or the query is closed. Hold the query in a `<close>` variable so it also closes on a
+  --- `break` or an error.
   ---
-  --- An open query holds SQLite's read lock on a file database between
-  --- reads, so a writer on another connection waits for it (in rollback
-  --- mode, up to the busy timeout, then fails): read it out promptly. A
-  --- write on the same connection to a table the query reads may be
-  --- read back by it, without end for an insert into a table scanned
-  --- whole; collect what to write first. The statement runs at the
-  --- first read, not before: [`Handle.run`] is for one that yields no
-  --- rows.
+  --- An open query holds SQLite's read lock on a file database between reads, so a writer on another connection waits
+  --- for it (in rollback mode, up to the busy timeout, then fails). Read the query out promptly. Writing on the same
+  --- connection to a table the query is reading may cause the query to read the new rows back, and an insert into a
+  --- table that the query scans whole can loop without end; collect what to write first. The statement runs at the
+  --- first read, not here. Use [`Handle.run`] for a statement that yields no rows.
   ---
   ---     local q <close> = assert(db:query("SELECT id, body FROM t"))
   ---     for row in q:each() do print(row:integer(1), row:text(2)) end
@@ -1030,43 +969,34 @@ local class Handle
     return q
   end
 
-  --- Brings the database's schema up to date: `steps[k]` makes version
-  --- `k` from version `k - 1`, as SQL that [`Handle.exec`] runs (any
-  --- number of statements) or as work on the handle. The version is the
-  --- database's `PRAGMA user_version`. A database at `#steps` returns at
-  --- once, with no lock taken. Otherwise the steps past its version run
-  --- in order in one transaction ([`Handle.transact`]: two processes that
-  --- open the database at once take turns, and the second finds the
-  --- first's work done), which then sets the version to `#steps`.
-  --- Returns that version, or `nil` and why, with nothing changed, for:
+  --- Brings the database's schema up to date. Each `steps[k]` turns version `k - 1` into version `k`, either as SQL
+  --- that [`Handle.exec`] runs (any number of statements) or as a function on the handle. The version is the
+  --- database's `PRAGMA user_version`. If the database is already at `#steps`, this returns `#steps` at once without
+  --- taking a lock. Otherwise, the remaining steps run in order inside one [`Handle.transact`] transaction, which
+  --- then sets `PRAGMA user_version` to `#steps`. Two processes that open the database at once take turns, and the
+  --- second finds the first's work done. Returns that version, or `nil` and a failure with nothing changed, for:
   ---
-  --- - a step that fails, named by its number, with the step's code
-  ---   (one that raises rolls back too, and its error is raised again);
-  --- - a version past `#steps` (a newer program's database), or below 0;
-  --- - version 0 on a database that holds a schema already (a table,
-  ---   index, view or trigger): another program's, or one made before it
-  ---   used `migrate`. Set its `user_version` to the step it is at, once,
-  ---   to adopt it;
-  --- - an empty database, or one at an earlier step, on a read-only
-  ---   handle, where no step and no `fresh` ever runs. So a program that
-  ---   only reads calls `migrate` too, to check that the database is at
-  ---   the version it knows. A writable handle since held to queries
-  ---   ([`Handle.reads_only`]) fails with [`Sqlite.AUTH`] instead.
+  --- - a step that fails, named by its number with the step's code. A step that raises also rolls back and raises its
+  ---   error again;
+  --- - a version past `#steps` (a newer program's database) or below 0;
+  --- - version 0 on a database that already holds a schema (a table, index, view or trigger), such as another
+  ---   program's database or one made before it used `migrate`. Set its `user_version` once to the step it is at to
+  ---   adopt it;
+  --- - an empty database, or one at an earlier step, on a read-only handle. No step and no `fresh` runs on a
+  ---   read-only handle, so a program that only reads can call `migrate` to check that the database is at the version
+  ---   it knows. A writable handle held to queries ([`Handle.reads_only`]) fails with [`Sqlite.AUTH`] instead.
   ---
-  --- A refusal of the database has no `code`. Add steps only at the
-  --- end: a step that has run on a database never runs on it again, so
-  --- a changed step changes nothing there. A step runs inside the
-  --- transaction, so it must not `BEGIN`, `COMMIT` or `ROLLBACK` (one
-  --- that ends the transaction fails, named), its `PRAGMA user_version`
-  --- is overwritten, and what SQLite refuses or ignores inside a
-  --- transaction (`VACUUM`, `PRAGMA foreign_keys`) is no step: set
+  --- A refusal of the database has no `code`. Add new steps only at the end. A step that has already run on a
+  --- database never runs on it again, so editing an earlier step changes nothing there.
+  ---
+  --- Each step runs inside the transaction, so it must not run `BEGIN`, `COMMIT` or `ROLLBACK`. A step that ends the
+  --- transaction fails and is named by its number. Any `PRAGMA user_version` a step sets is overwritten. Statements
+  --- that SQLite refuses or ignores inside a transaction (`VACUUM`, `PRAGMA foreign_keys`) cannot be steps. Turn
   --- `foreign_keys` off around the call to rebuild a table.
   ---
-  --- `opts.fresh` is SQL that makes a new database at `#steps` in one
-  --- go: on a database at version 0 with no schema, it runs in place of
-  --- every step, in the same transaction, and the version is then set to
-  --- `#steps`. It never runs on a database with a version or a schema. A
-  --- test holds it to the steps with [`Sqlite.check_fresh`], or the two
+  --- `opts.fresh` is SQL that builds a new database at `#steps` at once. On a database at version 0 with no schema,
+  --- it runs instead of every step in the same transaction, which then sets the version to `#steps`. It never runs on
+  --- a database with a version or a schema. Test it against the steps with [`Sqlite.check_fresh`] so the two do not
   --- drift apart. A `fresh` that is not a string raises.
   ---
   ---     local version, why = db:migrate({
@@ -1102,9 +1032,8 @@ local class Handle
           "WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
       if objects == nil then return nil, objects_why end
       if objects == 0 then return 0 end
-      -- Outside a transaction another handle's migrate may commit
-      -- between the two reads, its schema and version together: a 0 read
-      -- after the schema is a true one.
+      -- Outside a transaction, another handle's migrate can commit its schema and version between the two reads.
+      -- Reading 0 again after seeing the schema confirms the version is truly 0.
       local again, again_why = counted("PRAGMA user_version")
       if again == nil then return nil, again_why end
       if again ~= 0 then return version() end
@@ -1171,43 +1100,31 @@ local class Handle
     return self.connection:in_transaction()
   end
 
-  --- Runs `work` inside a transaction and commits when it returns
-  --- `true`. When `work` returns nil and a [`Failure`], or the
-  --- commit fails, the transaction rolls back and this returns nil
-  --- and that failure (one that says the work gave no why, where it gave
-  --- none). When `work` raises, the transaction rolls back and the same
-  --- error is raised again.
+  --- Runs `work` inside a transaction and commits when `work` returns `true`. If `work` returns nil and a
+  --- [`Failure`], or if the commit fails, the transaction rolls back and `transact` returns nil and that failure (or
+  --- a failure noting that `work` gave no reason). If `work` raises, the transaction rolls back and the same error is
+  --- raised again.
   ---
-  --- On a writable handle the transaction begins `IMMEDIATE`: it takes
-  --- the write lock at once, waiting for it as [`Handle.busy_timeout`]
-  --- says, so work that reads and then writes never fails part way with
-  --- [`Sqlite.BUSY`] because another connection wrote between the two,
-  --- which a deferred transaction in write-ahead mode can, without
-  --- waiting. On a read-only handle it begins `DEFERRED`, which takes a
-  --- read snapshot at its first read. `begin` names another
-  --- ("deferred", "immediate" or "exclusive"; any other raises): work
-  --- that only reads on a writable handle passes "deferred", so it does
-  --- not wait behind a writer. A handle held to queries
-  --- ([`Handle.reads_only`]) refuses every transaction.
+  --- On a writable handle, the transaction begins `IMMEDIATE` and takes the write lock at once, waiting as
+  --- [`Handle.busy_timeout`] sets. That keeps work that reads and then writes from failing part way with
+  --- [`Sqlite.BUSY`] when another connection writes in between. In write-ahead mode, a deferred transaction can fail
+  --- that way without waiting. On a read-only handle, the transaction begins `DEFERRED` and takes a read snapshot at
+  --- its first read. Pass `begin` ("deferred", "immediate" or "exclusive"; any other value raises) to choose another
+  --- mode. Work that only reads on a writable handle can pass "deferred" so it does not wait behind a writer. A
+  --- handle held to queries ([`Handle.reads_only`]) refuses every transaction.
   ---
-  --- Called while a transaction is open on the handle, inside another
-  --- `transact` or after a `BEGIN`, it nests: the work runs inside a
-  --- `SAVEPOINT`, which a failure rolls back alone, and which commits
-  --- with the transaction around it. So a function that writes in a
-  --- transaction of its own can be called from inside a caller's. A
-  --- nested call ignores `begin`: the outer transaction has begun, and
-  --- holds the locks its own mode took.
+  --- If a transaction is already open on the handle, inside another `transact` or after a `BEGIN`, the call nests in
+  --- a `SAVEPOINT`. A failure rolls back only the savepoint, and a success commits with the outer transaction. This
+  --- lets a function with its own transaction run inside a caller's transaction. A nested call ignores `begin`
+  --- because the outer transaction already holds its locks.
   ---
-  --- Work must not end its transaction itself, with a `COMMIT` or
-  --- `ROLLBACK`: this returns nil and says so. Some failures end
-  --- it too (`INSERT OR ROLLBACK`, a trigger's `RAISE(ROLLBACK)`, a
-  --- full disk). Where either ends the transaction around a nested call,
-  --- the nested call raises, so the caller's work stops before what it
-  --- writes after commits on its own.
+  --- Work must not end its transaction with `COMMIT` or `ROLLBACK`. If it does, `transact` returns nil and a failure.
+  --- Some failures end the transaction too (`INSERT OR ROLLBACK`, a trigger's `RAISE(ROLLBACK)`, a full disk). If
+  --- either ends the outer transaction during a nested call, the nested call raises. This stops the caller before
+  --- later writes commit on their own.
   ---
-  --- `DETACH` of an attached database fails with "database X is locked"
-  --- while a transaction that read that database is open. `ATTACH` it,
-  --- `transact`, and `DETACH` once the transaction has committed.
+  --- `DETACH` of an attached database fails with "database X is locked" while a transaction that read that database
+  --- is open. `ATTACH` it, `transact`, and `DETACH` once the transaction has committed.
   ---
   ---     local ok, why = db:transact(function(): (true) | (nil, Failure)
   ---       local a, trouble = db:run("INSERT INTO t (body) VALUES (?1)", { "a" })
@@ -1248,11 +1165,9 @@ local class Handle
       undo()
       error(ok, 0)
     end
-    -- Some failures roll back the whole transaction (`INSERT OR
-    -- ROLLBACK`, a trigger's RAISE(ROLLBACK), a full disk), and work can
-    -- end it with a COMMIT or ROLLBACK of its own. Nested, that ends the
-    -- caller's transaction under it, and what the caller writes after
-    -- would commit at once: raise, so the caller's work stops.
+    -- Some failures roll back the whole transaction (`INSERT OR ROLLBACK`, a trigger's RAISE(ROLLBACK), a full disk),
+    -- and work can also end it with COMMIT or ROLLBACK. In a nested call, that ends the caller's transaction, so
+    -- later writes would commit at once. Raise so the caller's work stops.
     local open = connection:in_transaction()
     if nested and not open then
       local cause = if ok then "the work ended it with a COMMIT or ROLLBACK of its own" else tostring(why) end
@@ -1273,10 +1188,9 @@ local class Handle
     return true
   end
 
-  --- `sql`, which must hold exactly one statement, compiled once for a
-  --- loop that runs it many times with new values: a [`Sqlite.Statement`],
-  --- or nil and why. [`Handle.run`] and the others keep the statements of
-  --- their recent SQL too; a [`Statement`] skips even finding it again.
+  --- Compiles `sql`, which must hold exactly one statement, for a loop that runs it many times with new values.
+  --- Returns a [`Sqlite.Statement`], or nil and a failure. [`Handle.run`] and the other query methods cache
+  --- statements for recent SQL too; a [`Statement`] skips even looking it up again.
   ---
   ---     local insert <close> = assert(db:prepare("INSERT INTO t (owner, n) VALUES (?1, ?2)"))
   ---     for n = 1, 3 do
@@ -1290,23 +1204,17 @@ local class Handle
     return kept
   end
 
-  --- Switches the main database to write-ahead mode (`PRAGMA
-  --- journal_mode = WAL`), so readers of the file read beside a writer.
-  --- The switch needs the file to itself for a moment, and SQLite can
-  --- refuse it as busy without waiting, so a busy refusal is tried again
-  --- until the handle's wait ([`Handle.busy_timeout`]) has passed, or a
-  --- signal the innermost guard caught stops it (a failure of kind
-  --- "cancelled"). A memory or temporary database ([`Sqlite.memory()`], a
-  --- path of `""`) has no file to keep a log beside, keeps the journal it
-  --- has, and returns true too. Returns nil and why when the switch
-  --- failed: a read-only handle's file that is not in WAL mode returns
-  --- SQLite's `SQLITE_READONLY` (8), and an immutable one says the mode stayed as it
-  --- was. A borrowed handle raises.
+  --- Switches the main database to write-ahead mode (`PRAGMA journal_mode = WAL`), so readers can read beside a
+  --- writer. The switch needs exclusive access to the file for a moment, and SQLite can refuse it as busy without
+  --- waiting. This call retries a busy refusal until [`Handle.busy_timeout`] passes or a signal caught by the
+  --- innermost guard stops it (a failure of kind "cancelled"). A memory or temporary database ([`Sqlite.memory()`], a
+  --- path of `""`) has no file to keep a log beside, keeps its current journal mode, and returns true. Returns nil
+  --- and a failure if the switch fails. A read-only handle whose file is not in WAL mode returns SQLite's
+  --- `SQLITE_READONLY` (8), and an immutable database reports that the mode stayed unchanged. A borrowed handle
+  --- raises.
   ---
-  --- The handles of the file share its `-shm` file, mapped into memory: a
-  --- program that may write that file can end this one with SIGBUS, by
-  --- making the file shorter. So keep a database in this mode where only
-  --- programs you trust can write.
+  --- All handles to the file share its memory-mapped `-shm` file. Any program that can write to that file can crash
+  --- this process with SIGBUS by shrinking it. Keep a WAL database where only programs you trust can write.
   ---
   ---     local db = assert(Sqlite.open(path, { writable = true }))
   ---     assert(db:wal())
@@ -1319,15 +1227,12 @@ local class Handle
     return true
   end
 
-  --- Empties the main database in place: every table, index and row
-  --- goes, and the file stays, an empty database. It reads none of the
-  --- pages it drops, so it also empties a file whose pages are damaged
-  --- ([`Sqlite.CORRUPT`]), which `DROP TABLE` cannot; one whose header is
-  --- no database's may fail ([`Sqlite.open`] refuses most). SQLite's own locks hold,
-  --- waited for as [`Handle.busy_timeout`] says, so a file another
-  --- connection has open is safe to erase, where removing it is not. It
-  --- cannot be undone. Returns nil and why in a transaction, on a
-  --- read-only handle, or past the wait. A borrowed handle raises.
+  --- Empties the main database in place, removing every table, index and row while keeping the file as an empty
+  --- database. It does not read the pages it drops, so it can empty a file with damaged pages ([`Sqlite.CORRUPT`]),
+  --- which `DROP TABLE` cannot. A file whose header is not a valid database header can still fail ([`Sqlite.open`]
+  --- refuses most). It uses SQLite's own locks and waits as [`Handle.busy_timeout`] sets, so erasing a file that
+  --- another connection has open is safe, unlike removing the file. This cannot be undone. Returns nil and a failure
+  --- in a transaction, on a read-only handle, or if the wait times out. A borrowed handle raises.
   ---
   ---     local db = assert(Sqlite.open(path, { writable = true, create = false }))
   ---     assert(db:erase())
@@ -1337,72 +1242,60 @@ local class Handle
     return true
   end
 
-  --- Waits up to `timeout_ns` at locks, rounded up to milliseconds,
-  --- checking the innermost guard's unread signal without taking it: a
-  --- signal stops the wait, and the call returns a failure of kind
-  --- "cancelled" with SQLite's code, usually [`Sqlite.BUSY`] (no
-  --- rollback is implied). Each call shares one budget across its
-  --- locking events, starting at the first contention. Zero never
-  --- sleeps. A negative or noninteger duration raises, as does a
-  --- borrowed handle. Without a guard, only the time limits it. A
-  --- handle waits so for a minute until this sets another wait.
-  --- `PRAGMA busy_timeout` reads zero for this handler; writing that
-  --- pragma replaces it, and calling this again reinstalls it. SQLite
-  --- can refuse a lock without calling any busy handler.
+  --- Waits up to `timeout_ns` at locks, rounded up to milliseconds, while checking the innermost guard's unread
+  --- signal without taking it. A signal stops the wait, and the call returns a failure of kind "cancelled" with
+  --- SQLite's code, usually [`Sqlite.BUSY`] (with no rollback implied). Each call shares one budget across its
+  --- locking events, starting at the first contention. Zero never sleeps. A negative or noninteger duration raises,
+  --- as does a borrowed handle. Without a guard, only the time limit applies. A handle defaults to a one-minute wait
+  --- until this sets another limit. `PRAGMA busy_timeout` reads zero for this handler. Writing that pragma replaces
+  --- this handler, and calling this method again reinstalls it. SQLite can still refuse a lock without calling any
+  --- busy handler.
   ---
-  --- In a task of [`Poll.run`], a query, a run, a prepare and the
-  --- begin and commit of a [`Handle.transact`] that meet a lock wait by
-  --- parking the task, so the other tasks run, for as long as this sets;
-  --- a task cancelled in the wait fails of kind "cancelled". While one
-  --- task waits so, another task's run or query on the same handle waits
-  --- its turn behind it, and its `db:exec` fails [`Sqlite.BUSY`] at once.
-  --- These hold the thread while they wait, as outside a task: a step
-  --- after a query's first row, a PRAGMA (a checkpoint yields its busy
-  --- row where the wait is declined), `db:exec`, a commit at the reset
-  --- of a statement stopped on a row, [`Handle.wal`] and a borrowed
-  --- handle. A write in rollback mode that parks gives up its claim on
-  --- the lock between its tries, so steady readers can outlast its wait;
-  --- in WAL mode ([`Handle.wal`]) readers take no such lock.
+  --- In a task of [`Poll.run`], a query, a run, a prepare, and the begin and commit of [`Handle.transact`] park the
+  --- task when they meet a lock so other tasks can run, up to this limit. A task cancelled during the wait fails with
+  --- kind "cancelled". While one task waits, another task's run or query on the same handle waits behind it, and
+  --- `db:exec` fails with [`Sqlite.BUSY`] at once. These operations hold the thread while waiting, as outside a task:
+  ---
+  --- - a step after a query's first row;
+  --- - a PRAGMA (a checkpoint yields its busy row when the wait is declined);
+  --- - `db:exec`;
+  --- - a commit at the reset of a statement stopped on a row;
+  --- - [`Handle.wal`];
+  --- - a borrowed handle.
+  ---
+  --- A write in rollback mode that parks gives up its claim on the lock between tries, so steady readers can outlast
+  --- its wait. In WAL mode ([`Handle.wal`]), readers take no such lock.
   function busy_timeout(self, timeout_ns: integer)
     self.connection:busy_timeout(timeout_ns)
   end
 
-  --- Stops each later call that runs past `limit_ns` from its start,
-  --- checked every 1000 of SQLite's steps, within a long step of a `csv`
-  --- table, and within the functions known to take much longer than it
-  --- takes to read their arguments (`LIKE`, `GLOB`, `REGEXP`, `instr`,
-  --- `replace`, `trim`, `unhex`, `json_patch`, `decimal_mul`,
-  --- `decimal_pow2`, and FTS5's `highlight` and `snippet`); any other
-  --- function runs to its end. The call returns a failure of
-  --- kind "timeout" with code [`Sqlite.INTERRUPT`]. `rows`, of the
-  --- handle or a [`Statement`], reads all its rows under one limit;
-  --- [`Handle.map`] and a query have one for each row. While a limit is
-  --- set, a signal the innermost guard catches stops a call too, of
-  --- kind "cancelled". An interrupted write rolls back its transaction;
-  --- a read leaves it open. Nil removes the limit, and a signal still
-  --- stops a call. A negative duration raises, as does a borrowed
-  --- handle.
+  --- Stops each later call that runs past `limit_ns` from its start. The limit is checked every 1000 SQLite steps,
+  --- within a long step of a `csv` table, and within functions known to take much longer than reading their arguments
+  --- (`LIKE`, `GLOB`, `REGEXP`, `instr`, `replace`, `trim`, `unhex`, `json_patch`, `decimal_mul`, `decimal_pow2`, and
+  --- FTS5's `highlight` and `snippet`). Any other function runs to its end. A timed-out call returns a failure of
+  --- kind "timeout" with code [`Sqlite.INTERRUPT`]. `rows`, on the handle or a [`Statement`], reads all its rows
+  --- under one limit. [`Handle.map`] and a query apply a limit to each row. While a limit is set, a signal caught by
+  --- the innermost guard also stops a call, with kind "cancelled". An interrupted write rolls back its transaction,
+  --- while a read leaves it open. Nil removes the limit, and a signal still stops a call. A negative duration or a
+  --- borrowed handle raises.
   function time_limit(self, limit_ns: integer?)
     self.connection:time_limit(limit_ns)
   end
 
-  --- Holds the handle to queries, for good: for SQL that someone else
-  --- wrote, a person's at a prompt or a model's. Each statement is
-  --- refused as it is prepared unless it is a `SELECT` (with the
-  --- functions it calls and `WITH RECURSIVE`) or a PRAGMA that reads:
-  --- the lists of tables, columns, indexes and foreign keys,
-  --- `integrity_check` and `quick_check`, and a setting read without a
-  --- value (`PRAGMA user_version`, not `PRAGMA user_version = 2`).
-  --- `VACUUM` and `VACUUM INTO` are refused too. Behind that, `PRAGMA
-  --- query_only` is set, so no write reaches a database as a statement
-  --- runs, and nothing may be attached; raising the `"attached"` limit
-  --- after raises. No SQL makes or writes a file, but SQLite itself may:
-  --- opening a database in write-ahead mode makes its `-wal` and `-shm`
-  --- files beside it where they are missing (`immutable` opens none).
-  --- A refusal returns [`Sqlite.AUTH`] and says what was refused. Returns
-  --- true, or nil and why; calling it again does nothing. A borrowed
-  --- handle, such as the store's, raises: the store holds its own to
-  --- queries already. [`Sqlite.open`]'s `reads_only` does this as it opens.
+  --- Restricts the handle to queries permanently, for SQL written by someone else, such as a person at a prompt or a
+  --- model. Preparation refuses every statement except `SELECT` (including the functions it calls and
+  --- `WITH RECURSIVE`) and read-only PRAGMAs. Allowed PRAGMAs are the lists of tables, columns, indexes and foreign
+  --- keys, `integrity_check`, `quick_check`, and setting reads without a value (`PRAGMA user_version`, not
+  --- `PRAGMA user_version = 2`). `VACUUM` and `VACUUM INTO` are also refused.
+  ---
+  --- It also sets `PRAGMA query_only`, so no statement can write to a database, and prevents attaching databases.
+  --- Raising the `"attached"` limit afterward raises. No SQL statement creates or writes a file, though SQLite itself
+  --- may. Opening a database in write-ahead mode creates missing `-wal` and `-shm` files beside it (`immutable` opens
+  --- none). A refusal returns [`Sqlite.AUTH`] and says what was refused.
+  ---
+  --- Returns true, or nil and a failure. Calling it again does nothing. A borrowed handle, such as the store's,
+  --- raises because the store already restricts its handle to queries. [`Sqlite.open`] with `reads_only` applies this
+  --- on open.
   ---
   ---     local db = assert(Sqlite.open("notes.db", { reads_only = true }))
   ---     assert(db:rows("SELECT count(*) FROM t"))
@@ -1414,26 +1307,21 @@ local class Handle
     return true
   end
 
-  --- Writes a consistent copy of the main database to `path`, as of one
-  --- moment, while other connections go on writing: `VACUUM INTO` a new
-  --- file beside `path`, then a move onto it, so `path` is never a
-  --- partial copy. The copy is compact, holds the commits made before
-  --- it began and none after, and has no `-wal` file. The new file is
-  --- made empty with an exclusive create and given `opts.mode` (0x180,
-  --- 0600, by default: a copy holds what the database holds) through
-  --- its descriptor before a byte is written, and synced before the
-  --- move; the directory is not synced. Where `path` is there, the copy
-  --- fails with EEXIST (`why.errno == sys.EEXIST`) unless `opts.replace`
-  --- is true, which renames onto it. Without `replace` the move is
-  --- [`sys.rename_new`], so a file made at `path` meanwhile is never
-  --- replaced. Returns true, or nil and why, naming `path`, with the new
-  --- file removed; a crash part way can leave it beside `path` as
-  --- `<path>.snapshot.*`.
+  --- Writes a consistent copy of the main database to `path` as of one moment, while other connections keep writing.
+  --- It runs `VACUUM INTO` a new file beside `path` and then moves it into place, so `path` is never partial. The
+  --- copy is compact, includes commits made before it began and none after, and has no `-wal` file.
   ---
-  --- It takes a read-only handle or a writable one. A handle held to
-  --- queries ([`Handle.reads_only`]) refuses it, and so does one inside
-  --- a transaction. `opts.mode` that is not an integer from 0 to 0x1ff
-  --- with the owner's read and write bits (0x180) raises.
+  --- The new file is created empty with an exclusive create. It is given `opts.mode` (0x180, 0600, by default,
+  --- because the copy holds the database's data) through its descriptor before any byte is written, and is synced
+  --- before the move. The directory is not synced. If `path` already exists, the copy fails with EEXIST
+  --- (`why.errno == sys.EEXIST`) unless `opts.replace` is true, which renames onto it. Without `replace`, the move
+  --- uses [`sys.rename_new`], so a file created at `path` in the meantime is never replaced. Returns true, or nil and
+  --- a failure naming `path`, with the new file removed. A crash partway through can leave the temporary file beside
+  --- `path` as `<path>.snapshot.*`.
+  ---
+  --- Works on a read-only or writable handle. A handle restricted to queries ([`Handle.reads_only`]) or inside a
+  --- transaction refuses it. Raises if `opts.mode` is not an integer from 0 to 0x1ff with the owner's read and write
+  --- bits (0x180).
   ---
   --- The copy of an encrypted database is encrypted with the same key.
   --- `opts.key` gives it another, or encrypts the copy of a plain database,
@@ -1460,14 +1348,13 @@ local class Handle
             :format(SEALED_PAGE, size:integer(1)), path)
       end
     end
-    -- SQLite reads a name that begins `file:` as a URI on a handle opened
-    -- with them (an `immutable` one): `./` keeps it a file's name.
+    -- SQLite treats a name starting with `file:` as a URI on a handle opened with URIs (such as `immutable`).
+    -- Prefixing `./` keeps it a file path.
     local named = if path:sub(1, 5) == "file:" then "./" .. path else path end
     local temporary = ""
     local fd: integer? = nil
     local errno = 0
-    -- A name that a crash, or another process with this pid, left there
-    -- is passed over for the next.
+    -- Skips any name left behind by a crash or another process with this pid.
     for _ = 1, 100 do
       snapshots = snapshots + 1
       temporary = ("%s.snapshot.%d.%d.%d"):format(named, sys.getpid(), now_ns() % 1000000007, snapshots)
@@ -1517,56 +1404,47 @@ local class Handle
     return true
   end
 
-  --- Closes the connection: true, or nil and why, [`Sqlite.BUSY`] as
-  --- SQLite returns it, while a statement or query is still open.
-  --- Closing one already closed does nothing. A borrowed handle, such as
-  --- the store's, only lets go of it.
+  --- Closes the connection. Returns true, or nil and a failure with [`Sqlite.BUSY`] if a statement or query is still
+  --- open. Closing an already closed connection does nothing. A borrowed handle, such as the store's, only lets go of
+  --- it.
   function close(self): (true) | (nil, Failure)
     local closed, why = self.connection:close()
     if not closed then return nil, Failure.coded("sqlite: " .. why, BUSY) end
     return true
   end
 
-  --- How many rows the most recent INSERT, UPDATE or DELETE on this
-  --- connection changed: not the whole database's, and not another
-  --- connection's.
+  --- Returns the number of rows changed by the most recent INSERT, UPDATE or DELETE on this connection, not on the
+  --- whole database or another connection.
   function changes(self): integer
     return self.connection:changes()
   end
 
-  --- The rowid SQLite assigned the most recent successful INSERT on
-  --- this connection: 0 before any has run on it, and a table declared
-  --- `WITHOUT ROWID` never changes it.
+  --- Returns the rowid SQLite assigned to the most recent successful INSERT on this connection. Returns 0 before any
+  --- INSERT runs, and a `WITHOUT ROWID` table never changes it.
   function last_insert_rowid(self): integer
     return self.connection:last_insert_rowid()
   end
 
-  --- Sets one of the connection's limits, named as SQLite's
-  --- `SQLITE_LIMIT_*` without the prefix, lower-cased (`"attached"`,
-  --- `"sql_length"`, `"length"`, `"column"`, `"expr_depth"`,
-  --- `"compound_select"`, `"vdbe_op"`, `"function_arg"`,
-  --- `"like_pattern_length"`, `"variable_number"`, `"trigger_depth"`,
-  --- `"worker_threads"`, `"parser_depth"`, `"schema"`, `"trigger_steps"`,
-  --- `"ctes"`), and returns the value it had. A negative
-  --- `value` changes nothing, so it reads the limit. A value above the
-  --- library's own ceiling raises, naming the ceiling, as does an
-  --- unknown name. `"attached"` starts at 10 and may be raised to 125; at
-  --- 0 the handle's SQL opens no file, neither by `ATTACH` nor as a `csv`
-  --- table's;
-  --- parser_depth, schema, trigger_steps and ctes start at their ceilings.
-  --- `"ctes"` (50000) bounds, roughly, the cursors a statement has made
-  --- as each common table expression is expanded, so a value refuses a
-  --- statement of that many CTEs or fewer; it keeps SQL a caller did
-  --- not write from nesting CTE joins into exponentially many cursors.
-  --- 0 turns it off, which a handle held to queries
-  --- ([`Handle.reads_only`]) refuses. `"schema"` bounds the objects
-  --- (tables, indexes, triggers, views, sqlite_schema itself) of each
-  --- database, main, temp and attached alike, as its schema is read: a
-  --- lower value makes a file that holds more unreadable, and 0 reads
-  --- none. `"trigger_steps"` bounds the statements of one trigger, those
-  --- a schema already holds included. `"parser_depth"` acts as 50 below
-  --- 50, though it reads back as set. A borrowed handle's limits are only
-  --- read: a value of 0 or more raises.
+  --- Sets one of the connection's limits and returns its previous value. `name` is SQLite's `SQLITE_LIMIT_*` without
+  --- the prefix, in lower case: `"attached"`, `"sql_length"`, `"length"`, `"column"`, `"expr_depth"`,
+  --- `"compound_select"`, `"vdbe_op"`, `"function_arg"`, `"like_pattern_length"`, `"variable_number"`,
+  --- `"trigger_depth"`, `"worker_threads"`, `"parser_depth"`, `"schema"`, `"trigger_steps"` or `"ctes"`. A negative
+  --- `value` leaves the limit unchanged and returns the current value. An unknown `name` or a `value` above the
+  --- library's ceiling raises, naming the ceiling. A borrowed handle's limits can only be read. A `value` of 0 or
+  --- more raises.
+  ---
+  --- `"attached"` starts at 10 and may be raised to 125. At 0, the handle's SQL opens no file, neither by `ATTACH`
+  --- nor as a `csv` table. parser_depth, schema, trigger_steps and ctes start at their ceilings.
+  ---
+  --- - `"ctes"` (50000) roughly bounds the cursors a statement creates as each common table expression is expanded,
+  ---   so a limit refuses a statement of that many CTEs or fewer. It keeps SQL a caller did not write from nesting
+  ---   CTE joins into exponentially many cursors. 0 turns it off, which a handle restricted to queries
+  ---   ([`Handle.reads_only`]) refuses.
+  --- - `"schema"` bounds the objects (tables, indexes, triggers, views, sqlite_schema itself) of each database (main,
+  ---   temp and attached) as its schema is read. A lower value makes a file with more objects unreadable, and 0 reads
+  ---   none.
+  --- - `"trigger_steps"` bounds the statements of one trigger, including those a schema already holds.
+  --- - `"parser_depth"` acts as 50 below 50, though it reads back as set.
   function limit(self, name: string, value: integer): integer
     return self.connection:limit(name, value)
   end
@@ -1604,8 +1482,8 @@ end
 --- Each declared type a column was read with, as [`type_spelled`] spells it.
 local spelled_types: mut {string: string} = {}
 
---- The declared type `declared` as two that read the same spell it: in capitals, with one space between words and
---- none at a parenthesis or comma.
+--- Normalizes `declared` so equivalent types match: upper case, one space between words, and no space next to a
+--- parenthesis or comma.
 local function type_spelled(declared: string): string
   local known = spelled_types[declared]
   if known ~= nil then return known end
@@ -1615,17 +1493,17 @@ local function type_spelled(declared: string): string
   return spelled
 end
 
---- The user tables of `handle`'s main database and their columns, read in one statement: the tables' names in order
---- of name, and each one's columns, in order, by its name in lower case (SQLite's names are without case). With
---- `only`, the tables of those names alone: a table this process cannot read (a virtual table of a module it lacks) is
---- then no failure unless it is one of them.
+--- Returns the user tables of `handle`'s main database and their columns in one statement: the sorted table names,
+--- and a map from each lower-cased table name (SQLite names are case-insensitive) to its columns in order. With
+--- `only`, reads only those tables, so an unreadable table (such as a virtual table whose module is missing) fails
+--- only if it is in `only`.
 local function tables_of(handle: Handle, only?: {string}): ({string}, {string: {Column}}) | (nil, Failure)
   local sql = 'SELECT m.name, p.name, p.type, p."notnull", p.pk, p.hidden ' ..
     "FROM main.sqlite_schema AS m, pragma_table_xinfo(m.name, 'main') AS p " ..
     "WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' "
   local values: {raw_sqlite.Param} = {}
   if only ~= nil then
-    -- As a JSON array of strings: a name of SQL holds no control character, so `"` and `\` are all to escape.
+    -- Encoded as a JSON array of strings: an SQL name holds no control characters, so only `"` and `\` need escaping.
     local listed: mut {string} = {}
     for _, name in ipairs(only) do
       listed[#listed + 1] = '"' .. (name:gsub('[\\"]', "\\%0")) .. '"'
@@ -1655,7 +1533,7 @@ local function tables_of(handle: Handle, only?: {string}): ({string}, {string: {
   return names, columns
 end
 
---- `columns` as the open failure names them: `(id INTEGER PRIMARY KEY 1, body TEXT NOT NULL)`.
+--- Formats `columns` as shown in an open failure: `(id INTEGER PRIMARY KEY 1, body TEXT NOT NULL)`.
 local function column_list(columns: {Column}): string
   local parts: mut {string} = {}
   for _, column in ipairs(columns) do
@@ -1712,12 +1590,12 @@ local function tables_made(handle: Handle): (SchemaTables) | (nil, Failure)
   return { names = names, made = made }
 end
 
---- A memory database `schema`'s DDL was run in: raises, naming why, when SQLite refuses it.
+--- Runs `schema`'s DDL in a memory database and returns the handle. Raises with the reason if SQLite refuses it.
 local function run_ddl(schema: Schema): Handle
   local opened = sqlite.open_result(":memory:", true, nil, nil, true)
   if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
   local handle = handle_of(opened.handle)
-  -- Nothing but this memory database is written and no file read: an `ATTACH` fails, and a `csv` table's file.
+  -- Prevent writing outside this memory database or reading any file: `ATTACH` and `csv` table files both fail.
   local _ = handle:limit("attached", 0)
   local ran, why = handle:exec(schema.ddl)
   if not ran then
@@ -1727,9 +1605,8 @@ local function run_ddl(schema: Schema): Handle
   return handle
 end
 
---- What `schema`'s DDL creates, read by running it in a memory
---- database the first time: raises, naming why, when SQLite refuses it
---- or it creates no table.
+--- Returns the tables `schema`'s DDL creates, caching the result after running the DDL in a memory database. Raises
+--- with the reason if SQLite refuses it or it creates no table.
 local function declared(schema: Schema): SchemaTables
   local known = declared_tables[schema]
   if known ~= nil then return known end
@@ -1740,13 +1617,50 @@ local function declared(schema: Schema): SchemaTables
   return found
 end
 
+--- What SQLite keeps a statement as, after CREATE and before the name, whatever else was written there. A virtual
+--- table is not here: it makes tables of its own, which are to be checked.
+local MADE_AS <const>: {string} = { "TABLE", "INDEX", "UNIQUE INDEX", "VIEW", "TRIGGER" }
+
+--- Whether `ddl` is, one after another, statements that `handle`'s main database keeps, a table's among them, read from
+--- the texts alone: SQLite keeps each statement as it was written, from the name on. So a program that opens a file
+--- made before runs no DDL. False says nothing: the DDL then has to run to tell.
+local function made_by(handle: Handle, ddl: string): (boolean) | (nil, Failure)
+  local rows, why = handle:rows("SELECT sql, lower(tbl_name) FROM main.sqlite_schema " ..
+      "WHERE typeof(sql) = 'text' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
+  if rows == nil then return nil, why end
+  local lower, at, tables = ddl:lower(), 1, 0
+  local seen: mut {string: boolean} = {}
+  for _, row in ipairs(rows) do
+    local made, on = row:text(1), row:text(2)
+    for _, kind in ipairs(MADE_AS) do
+      local head = "CREATE " .. kind .. " "
+      if made:sub(1, #head) == head then
+        local _, before = lower:find("^[%s;]*create%s+" .. kind:lower():gsub(" ", "%%s+") .. "%s+", at)
+        if before ~= nil then
+          local _, unless = lower:find("^if%s+not%s+exists%s+", before + 1)
+          local from = (unless or before) + 1
+          local after = from + #made - #head
+          -- What follows the last bracket, such as STRICT, is a part of the statement.
+          local ends = lower:find("^%s*;", after) or lower:find("^%s*$", after)
+          local own = kind == "TABLE" or kind == "VIEW"
+          if ends ~= nil and ddl:sub(from, after - 1) == made:sub(#head + 1) and (own or seen[on] == true) then
+            at = after
+            seen[on] = true
+            if kind == "TABLE" then tables = tables + 1 end
+          end
+        end
+      end
+    end
+  end
+  return tables > 0 and ddl:find("^[%s;]*$", at) ~= nil
+end
+
 --- Gives `handle`'s database the tables of `schema`, or checks that it
 --- holds them. A database with no schema object at all is new: a
 --- writable handle runs the DDL on it, in one transaction. Then each
 --- table the DDL creates must be in the file with the same columns, in
 --- the same order, of the same declared type, NOT NULL and key.
 local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (true) | (nil, Failure)
-  local wanted = declared(schema)
   local function objects(): (integer) | (nil, Failure)
     local row, why = handle:one("SELECT count(*) FROM main.sqlite_schema")
     if row == nil then return nil, why or Failure.new("sqlite: schema: the count gave no row") end
@@ -1756,6 +1670,8 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
     local count, why = objects()
     if count == nil then return nil, why end
     if count == 0 then
+      -- One that SQLite refuses raises before the file is touched.
+      local _ = declared(schema)
       -- Counted again under the write lock: two processes that open a
       -- new file at once take turns, and the second finds the tables.
       local made, made_why = handle:transact(function(): (true) | (nil, Failure)
@@ -1772,6 +1688,10 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
       if not made then return nil, made_why end
     end
   end
+  local whole, whole_why = made_by(handle, schema.ddl)
+  if whole == nil then return nil, whole_why end
+  if whole then return true end
+  local wanted = declared(schema)
   -- A table made by the same statement has the same columns, so they are read only where one differs.
   local there, there_why = tables_made(handle)
   if there == nil then return nil, there_why end
@@ -1837,7 +1757,7 @@ local record Sqlite
   --- A parameter at no position the statement has, or a position with
   --- no parameter.
   RANGE: integer
-  --- A statement a handle held to queries refused ([`Handle.reads_only`]).
+  --- A handle held to queries refused the statement ([`Handle.reads_only`]).
   AUTH: integer
   --- A database this program may not write: a read-only handle or file.
   READONLY: integer
@@ -1848,40 +1768,28 @@ local record Sqlite
   CONSTRAINT: integer
   --- An `extended_code`: a `CHECK` of the table refused a value.
   CONSTRAINT_CHECK: integer
-  --- An `extended_code`: a foreign key names a row that is not
-  --- there, or a row that others name was to go.
+  --- An `extended_code`: a foreign key names a missing row, or a referenced row cannot be removed.
   CONSTRAINT_FOREIGNKEY: integer
   --- An `extended_code`: a `NOT NULL` column was given NULL.
   CONSTRAINT_NOTNULL: integer
-  --- An `extended_code`: a row has the primary key already. A
-  --- duplicate row fails with this code or with
-  --- [`Sqlite.CONSTRAINT_UNIQUE`], so a program that asks for a
-  --- duplicate asks for both.
+  --- An `extended_code`: a row already has this primary key. A duplicate row fails with this code or
+  --- [`Sqlite.CONSTRAINT_UNIQUE`], so check for both.
   CONSTRAINT_PRIMARYKEY: integer
-  --- An `extended_code`: a row has the values of a `UNIQUE`
-  --- column or index already. A duplicate row fails with this code or
-  --- with [`Sqlite.CONSTRAINT_PRIMARYKEY`], so a program that asks for a
-  --- duplicate asks for both.
+  --- An `extended_code`: a row already has the values of a `UNIQUE` column or index. A duplicate row fails with this
+  --- code or [`Sqlite.CONSTRAINT_PRIMARYKEY`], so check for both.
   CONSTRAINT_UNIQUE: integer
 
-  --- One parameter value, as a statement's `values` list holds it. An
-  --- integer, a float or a string binds as itself, a string as text; a
-  --- boolean binds as 1 or 0. A [`Sqlite.Value`] says what SQLite is told
-  --- the value is: [`Sqlite.blob`] for bytes, [`Sqlite.NULL`] for SQL
-  --- NULL, and the lists that `carray(?N)` reads. A `nil` in the list
-  --- leaves its position with no value, which makes the call fail,
-  --- saying why ([`Sqlite.RANGE`]): use [`Sqlite.NULL`].
+  --- One parameter value in a statement's `values` list. An integer, a float or a string binds as itself, with a
+  --- string bound as text. A boolean binds as 1 or 0. A [`Sqlite.Value`] sets the SQLite type explicitly:
+  --- [`Sqlite.blob`] for bytes, [`Sqlite.NULL`] for SQL NULL, and the lists that `carray(?N)` reads. A `nil` in the
+  --- list leaves its position unbound and fails with [`Sqlite.RANGE`]. Use [`Sqlite.NULL`] instead.
   type Param = raw_sqlite.Param
 
-  --- One tagged parameter value. Its field says what SQLite is told it
-  --- is, so bytes bind as a blob and not as text. At most one field is
-  --- allowed; an empty table explicitly binds SQL NULL. A value of
-  --- another shape, or a table with a metatable (but [`Sqlite.NULL`]),
-  --- raises where it is bound. A list in `integers`,
-  --- `numbers`, `texts` or `blobs` is bound as an array that only
-  --- `carray(?N)` reads, as a table of its elements: `x IN carray(?1)`
-  --- tests membership in it. Used as a value, compared, stored or
-  --- returned, it is NULL.
+  --- One tagged parameter value. Its field sets the SQLite type, so bytes bind as a blob instead of text. Set at most
+  --- one field; an empty table binds SQL NULL. Any other shape, or a table with a metatable other than
+  --- [`Sqlite.NULL`], raises when bound. A list in `integers`, `numbers`, `texts` or `blobs` binds as an array that
+  --- only `carray(?N)` reads as a table of its elements, such as `x IN carray(?1)`. Used as a value, compared, stored
+  --- or returned, that array is NULL.
   type Value = raw_sqlite.Value
 
   --- The SQLite storage class of a result cell: see [`Sqlite.Row.kind`].
@@ -1914,8 +1822,8 @@ local record Sqlite
     --- [`Sqlite.open`]. Nil leaves them as they are, and a new file gets
     --- 0644 less the umask.
     mode?: integer
-    --- Opens read-only a database that nothing will change while it is
-    --- open: see [`Sqlite.open`]. Giving it with `writable` raises.
+    --- Opens a database read-only when nothing will change it while open: see [`Sqlite.open`]. Giving it with
+    --- `writable` raises.
     immutable?: boolean
     --- False turns SQLite's defensive mode off, for a caller that writes
     --- the schema itself, as `PRAGMA schema_version = N` does: see
@@ -1975,9 +1883,8 @@ local record Sqlite
   type Connection = raw_sqlite.Handle
 end
 
---- Sets the permission bits of the file `side`, a resolved path, to
---- `mode`, without opening it ([`file_mode`] says why) and with no link
---- at its name followed: true, or false and the errno.
+--- Sets the permission bits of the resolved path `side` to `mode`, without opening it ([`file_mode`] says why) and
+--- without following a symlink at its name. Returns true, or false and the errno.
 local function side_mode(side: string, mode: integer): boolean, integer
   local st, _, errno = sys.lstat(side)
   if st == nil then return false, errno end
@@ -1993,24 +1900,20 @@ local function side_mode(side: string, mode: integer): boolean, integer
   return set, if set then 0 else set_errno end
 end
 
---- Gives the database file at `path` the permission bits `mode`
---- before it opens. A missing one, where `create`, is made empty with an
---- exclusive create (which follows no link) and set to `mode` through
---- its descriptor, so the umask takes no bit; until then it has `mode`
---- less the umask, never more. An existing regular file is set to
---- `mode` by name, following a link as the open does, unless it has
---- those bits already. Then any `-wal`, `-shm` or `-journal` file
---- beside the file a link leads to, where SQLite keeps them, and which
---- may outlive the file they were made for, is set to `mode` by name,
---- no link followed: one that is a link, or no regular file, fails.
---- No file already there is opened here, even to read: SQLite's locks are
---- fcntl locks, and closing any descriptor of a file drops every one
---- this process holds on it, those of its other connections to the same
---- database among them.
---- A link to a missing file fails, where `create`: SQLite would make
---- its target with the umask's bits. Anything else that is not there to
---- set, or is no regular file, is left for the open to refuse with
---- SQLite's code.
+--- Sets the permission bits of the database file at `path` to `mode` before SQLite opens it.
+---
+--- When `create` is true and `path` is missing, creates an empty file exclusively (following no symlink) and sets
+--- `mode` through its descriptor so the umask clears no bit. Until then the file has `mode` less the umask, never
+--- more. An existing regular file is set to `mode` by name, following symlinks as the open does, unless it already
+--- has those bits. Any `-wal`, `-shm` or `-journal` file beside the resolved file (where SQLite keeps them, and which
+--- may outlive the database file) is then set to `mode` by name without following symlinks. If such a side file is a
+--- symlink or not a regular file, the call fails.
+---
+--- No existing file is opened here, even to read. SQLite uses fcntl locks, and closing any descriptor for a file
+--- drops every lock this process holds on it, including those of other connections to the same database.
+---
+--- When `create` is true, a symlink to a missing file fails because SQLite would create its target with the umask's
+--- bits. Anything else that is missing or not a regular file is left for the open to refuse with SQLite's code.
 local function file_mode(path: string, mode: integer, create: boolean): (true) | (nil, Failure)
   local made = false
   if create then
@@ -2050,9 +1953,8 @@ local function file_mode(path: string, mode: integer, create: boolean): (true) |
   return true
 end
 
---- What more to say of an open SQLite refused with CANTOPEN, which it
---- answers for every cause: why there is no file at `path`, and what
---- would make one. "" where a file is there.
+--- Returns extra detail when SQLite refuses an open with CANTOPEN, which SQLite returns for every cause: why no file
+--- exists at `path`, and what would create one. Returns "" when a file exists.
 local function missing_file(path: string, writable: boolean, create: boolean): string
   local st, _, errno = sys.stat(path)
   if st ~= nil or errno ~= sys.ENOENT then return "" end
@@ -2076,74 +1978,54 @@ local function open_refusal(outcome: raw_sqlite.Outcome, path: string, writable:
   return Failure.coded(why.message .. more, outcome.code, outcome.extended_code, why.kind, path)
 end
 
---- Opens the database file at `path`: read-only unless `opts.writable`
---- is true, in which case a missing file is created unless `opts.create`
---- is false. Returns the handle, or `nil` and why, naming `path`, with
---- SQLite's codes ([`Failure`]'s `code` and `extended_code`):
---- [`Sqlite.NOTADB`] for a file that does not begin as a database does.
---- An empty file is an empty database. With no option that runs a
---- statement (`wal`, `synchronous`, `schema`), the open reads no more
---- than that, so the first statement is what fails on a file damaged
---- further on, on one a writer holds locked before its first page is
---- written, and on a directory opened read-only. `opts` that is not a table raises.
---- SQLite's special empty and `:memory:` paths still open temporary
---- databases, including with `create = false`.
+--- Opens the database file at `path`. The handle is read-only unless `opts.writable` is true, which creates a missing
+--- file unless `opts.create` is false. Returns the handle, or `nil` and a [`Failure`] naming `path` with SQLite's
+--- `code` and `extended_code`. A file that does not begin like a database fails with [`Sqlite.NOTADB`]. An empty file
+--- is an empty database. Without an option that runs a statement (`wal`, `synchronous`, `schema`), the open reads no
+--- further. In that case, the first statement is what fails on a file damaged further on, a file locked by a writer
+--- before its first page is written, or a directory opened read-only. A non-table `opts` raises. SQLite's special
+--- empty and `:memory:` paths still open temporary databases, even with `create = false`.
 ---
---- `opts.immutable` opens a database that nothing will change while it
---- is open, read-only and with no lock: no `-wal`, `-shm` or journal file
---- is made beside it, and a running statement holds nothing a writer
---- waits on. A `-wal` is never read, so commits still in one do not
---- show: open a database that is being written without `immutable`.
---- Giving `immutable` with `writable` raises.
+--- `opts.immutable` opens a database read-only with no locks, assuming nothing will change it while open. No `-wal`,
+--- `-shm` or journal file is created beside it, and a running statement does not block writers. A `-wal` file is
+--- never read, so commits still in it do not show. Do not use `immutable` on a database that is being written. Giving
+--- `immutable` with `writable` raises.
 ---
---- A call waits up to a minute at another connection's lock, and a signal
---- the innermost guard catches stops the wait: `opts.busy_timeout_ns` sets another
---- wait, in nanoseconds ([`Handle.busy_timeout`]). `opts.wal` switches a
---- writable database to write-ahead mode ([`Handle.wal`]), and
---- `opts.synchronous` sets how hard a commit is kept through a power
---- loss. Every commit is kept unless it says otherwise: a cache in
---- write-ahead mode, which may lose its last commits, opens as
+--- A call waits up to a minute at another connection's lock, and a signal caught by the innermost guard stops the
+--- wait. `opts.busy_timeout_ns` sets another wait in nanoseconds ([`Handle.busy_timeout`]). `opts.wal` switches a
+--- writable database to write-ahead mode ([`Handle.wal`]), and `opts.synchronous` sets how hard a commit is kept
+--- through a power loss. Every commit is kept by default. A cache in write-ahead mode, which may lose its last
+--- commits, opens as
 ---
 ---     local db = assert(Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" }))
 ---
---- Every handle is in SQLite's defensive mode, so no SQL it runs can
---- corrupt the file on purpose: a write to `sqlite_schema` or to the shadow tables
---- of an FTS5 or R*Tree table fails, even after `PRAGMA writable_schema
---- = ON`, and `PRAGMA schema_version = N` and `PRAGMA journal_mode = OFF`
---- run but change nothing (`MEMORY` keeps the journal off the disk
---- instead, for a file that is thrown away if the process stops while
---- writing it). Each cell is checked against its page as it is read
---- (`PRAGMA cell_size_check`, on in every connection the core opens), so a damaged or crafted file fails with
---- [`Sqlite.CORRUPT`] rather than being read past its end.
---- `opts.defensive = false` turns defensive mode off, for code that
---- writes the schema itself.
+--- Every handle starts in SQLite's defensive mode, so SQL cannot corrupt the file on purpose. A write to
+--- `sqlite_schema` or to the shadow tables of an FTS5 or R*Tree table fails, even after
+--- `PRAGMA writable_schema = ON`. `PRAGMA schema_version = N` and `PRAGMA journal_mode = OFF` run without effect. Use
+--- `MEMORY` to keep the journal off disk for a file that is discarded if the process stops while writing it. Every
+--- connection the core opens also enables `PRAGMA cell_size_check`, which checks each cell against its page as it is
+--- read. A damaged or crafted file therefore fails with [`Sqlite.CORRUPT`] instead of being read past its end.
+--- `opts.defensive = false` turns defensive mode off for code that writes the schema itself.
 ---
---- Every handle adds these SQL functions, each returning NULL for a NULL
---- argument:
+--- Every handle adds these SQL functions, each returning NULL for a NULL argument:
 ---
 --- - `sha256(X)`: the 32-byte digest of a text or blob.
---- - `digest(A, X)`: the digest of X under the algorithm A names (a
----   [`cosmic.hash`] `Algorithm`).
+--- - `digest(A, X)`: the digest of X under the algorithm A names (a [`cosmic.hash`] `Algorithm`).
 --- - `hmac(A, K, X)`: the HMAC of X under the key K over A.
---- - `deflate(X)`: the raw deflate of X, as `Compress.encode("raw", X)`
----   writes it; `inflate(X)` decodes such a stream, to a blob.
---- - `chunk(X)`: a module's bytecode as `string.dump` wrote it, where X
----   is how a database stores it ([`cosmic.store`]): as it is, or
----   raw-deflated by an older build.
+--- - `deflate(X)`: the raw deflate of X, as `Compress.encode("raw", X)` writes it; `inflate(X)` decodes such a stream
+---   to a blob.
+--- - `chunk(X)`: a module's bytecode as `string.dump` wrote it, where X is how a database stores it
+---   ([`cosmic.store`]): as it is, or raw-deflated by an older build.
 ---
---- `opts.mode` keeps the file its owner's alone, with `0x180` (0600),
---- or gives it other permission bits. A missing file is made empty
---- with those bits before SQLite opens it, by an exclusive create that
---- follows no link (until its bits are set the umask may hold back
---- some, never add one), and an existing file is set to them. So is
---- any `-wal`, `-shm` or `-journal` file already beside it, following
---- no link: one that is a link, or no regular file, fails. The locks this
---- process's other connections to the file hold stay held. SQLite gives the
---- `-wal`, `-shm` and journal files it makes later the main file's
---- bits. A failed create or `chmod` is nil and why, naming the path.
---- `mode` that is not an integer from 0 to 0x1ff with the owner's read
---- and write bits (0x180), without `writable`, or with a temporary
---- database (`""` or `:memory:`) raises.
+--- `opts.mode` sets the file's permission bits, such as `0x180` (0600) to restrict it to its owner. If the file is
+--- missing, an exclusive create makes it empty with those bits before SQLite opens it, without following links. Until
+--- the bits are set, the umask may clear bits, never add one. If the file exists, its bits are set, and the same
+--- applies to any `-wal`, `-shm` or `-journal` file already beside it without following links. If any of those is a
+--- link or not a regular file, opening fails. Locks held by this process's other connections to the file stay held.
+--- SQLite gives `-wal`, `-shm` and journal files it creates later the main file's bits. A failed create or `chmod`
+--- returns nil and a Failure naming the path. Opening raises if `mode` is not an integer from 0 to 0x1ff with the
+--- owner's read and write bits (0x180), if `writable` is not set, or if the database is temporary (`""` or
+--- `:memory:`).
 ---
 ---     local db = assert(Sqlite.open(path, { writable = true, mode = 0x180, wal = true }))
 ---
@@ -2248,10 +2130,8 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   return handle
 end
 
---- A schema: the tables a database holds, as the DDL that creates
---- them. A program declares one with `local schema`, which names a
---- type and a value, and gives the value to [`Sqlite.open`] or
---- [`Sqlite.memory`] as `schema`:
+--- A schema describes the tables a database holds as the DDL that creates them. Declare one with `local schema`,
+--- which defines both a type and a value, and pass the value to [`Sqlite.open`] or [`Sqlite.memory`] as `schema`:
 ---
 ---     local schema Notes [[
 ---       CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
@@ -2259,63 +2139,51 @@ end
 ---     ]]
 ---     local db = assert(Sqlite.open("notes.db", { writable = true, schema = Notes }))
 ---
---- The DDL may be written `local schema Notes = A .. B`, which joins
---- string literals, `<const>` locals of the same block, and the `ddl`
---- of another schema (`Other.ddl`, `module.Other.ddl`).
---- The value is a [`Schema`] of the DDL, which the checker has read:
---- a load of the module runs no database, and the first open or
---- [`Sqlite.hold`] of it reads its tables. The type, `Notes`, is a
---- class of the handles that hold its tables: `open` and `memory`
---- give a `Notes` for `{ schema = Notes }`, as [`Sqlite.hold`] does for
---- a handle opened without it, and a `Notes` is a
---- [`Handle`] wherever one is wanted, but a handle is no `Notes`. A
---- module exports the schema with `type Notes = Notes` in its record,
---- whose table then holds the value too: another module opens a
---- handle of it with `{ schema = Store.Notes }`. A field typed
---- [`Schema`] holds a schema of no known tables, which opens a plain
---- handle.
+--- The DDL can be written `local schema Notes = A .. B`. It joins string literals, `<const>` locals in the same
+--- block, and the `ddl` of another schema (`Other.ddl`, `module.Other.ddl`). The value is a [`Schema`] of that DDL,
+--- already checked by the checker. Loading the module runs no database. The first open or [`Sqlite.hold`] of the
+--- schema reads its tables.
 ---
---- A writable open of a new file (one with no table, index, view or
---- trigger) runs the DDL on it, in one transaction. Every open then
---- checks that the file holds each table the DDL creates, with the
---- same columns in the same order, each of the same name and declared
---- type (in capitals or not), NOT NULL and primary key place, and fails
---- naming what differs: an old file fails at open, not at a read deep
---- inside. Tables the DDL does not create, indexes, views, triggers,
---- `STRICT` and `WITHOUT ROWID` are not checked; a virtual table's own
---- tables are, as SQLite makes them. The schema is the database's final
---- state: to bring an old file to it, open the file without the schema
---- and [`Handle.migrate`] it.
+--- The type `Notes` is the type of handles that hold those tables. `open` and `memory` return a `Notes` for
+--- `{ schema = Notes }`, and [`Sqlite.hold`] does the same for a handle opened without a schema. A `Notes` works
+--- wherever a [`Handle`] is expected, but a plain handle is not a `Notes`. A module exports the schema with
+--- `type Notes = Notes` in its record, which also puts the value in the module's table. Another module then opens a
+--- handle with `{ schema = Store.Notes }`. A field typed [`Schema`] holds a schema with no known tables and opens a
+--- plain handle.
 ---
---- The first open or [`Sqlite.hold`] of a schema runs its DDL in
---- a memory database, to read the tables, and raises when SQLite
---- refuses it or it creates no table, as [`Sqlite.schema`] does at once.
---- So the DDL creates and does nothing else: an `ATTACH` in it fails
---- there, and a `BEGIN` fails at the open that runs it on a file. The
---- checker runs the DDL too, and reads the SQL a program sends to a
---- handle of the schema's type against it, wherever the handle goes (a
---- local, a parameter, a field): a table or column it does not create,
---- or a values list of another length than the SQL binds, is refused
---- where it is written. So is a read of a row from that SQL past its
---- last column, or one that raises on every cell its column may hold:
---- in a `STRICT` table, any read but that of the declared type
---- (`row:text(1)` of an `INTEGER` column); in another, which keeps a
---- text it cannot convert in any column, `integer` and `number` of a
---- text column and `integer` of a `REAL` one. So is a read of a column
---- its table declares neither `NOT NULL` nor a key, where the SQL is
---- one plain `SELECT` that names it after no `WHERE`, `ON`, `USING` or
---- `HAVING`, and the module asks no row for `null`, `kind`, [`as_text`] or
---- `value` of a column of that number: each read raises on a NULL. The
---- NULLs that an outer join adds are not told, nor those of a view, a
---- virtual table or a generated column. A compound select (`UNION`) and
---- an expression are not read. SQL is read where it is a literal or
---- joins literals, until a handle of the schema is sent SQL that may
---- make a table or attach a database, or is migrated: the
---- rest of the module reads that schema's SQL no more. SQL sent in
---- another module is not seen. A row is read where it is a
---- local given `db:one`, an element of a local given `db:rows`, the
---- variable of `for _, row in ipairs(rows)`, or the parameter of the
---- function `db:map` takes.
+--- A writable open of a new file (one with no table, index, view or trigger) runs the DDL in one transaction. Every
+--- open then checks that the file holds each table the DDL creates, with the same columns in the same order. Each
+--- column must match in name, declared type (case-insensitive), NOT NULL and primary key position. If anything
+--- differs, opening fails and names what differs, so an old file fails at open rather than on a later read. Tables
+--- the DDL does not create, indexes, views, triggers, `STRICT` and `WITHOUT ROWID` are not checked. A virtual table's
+--- own tables are checked, as SQLite creates them. The schema is the database's final state. To bring an old file to
+--- it, open the file without the schema and run [`Handle.migrate`].
+---
+--- The first open or [`Sqlite.hold`] of a schema runs its DDL in a memory database to read the tables. It raises if
+--- SQLite refuses the DDL or if the DDL creates no table. [`Sqlite.schema`] runs this check at once. The DDL must
+--- only create schema objects: an `ATTACH` fails in the memory check, and a `BEGIN` fails when an open runs the DDL
+--- on a file. A file that keeps the DDL's statements word for word, as a file that this DDL made does, opens without
+--- that run.
+---
+--- The checker also runs the DDL and checks SQL sent to any handle of that schema's type, whether in a local, a
+--- parameter or a field. It refuses:
+---
+--- - A table or column the DDL does not create.
+--- - A values list whose length does not match the SQL bindings.
+--- - A row read past the query's last column.
+--- - A row read that raises on every value its column can hold. In a `STRICT` table, that is any read other than the
+---   declared type (`row:text(1)` on an `INTEGER` column). In any other table, which can store unconverted text in
+---   any column, that is `integer` or `number` on a text column and `integer` on a `REAL` column.
+--- - A row read of a column declared neither `NOT NULL` nor a key, when the SQL is one plain `SELECT` that does not
+---   name it after a `WHERE`, `ON`, `USING` or `HAVING`, and the module never calls `null`, `kind`, [`as_text`] or
+---   `value` on that column number. Each such read raises on a NULL.
+---
+--- The checker does not track NULLs from outer joins, views, virtual tables or generated columns. It does not check
+--- compound selects (`UNION`) or expressions. It checks SQL only where it is a literal or joins literals. Checking of
+--- that schema's SQL stops for the rest of the module once a handle of that schema runs SQL that may create a table
+--- or attach a database, or is migrated. SQL sent in another module is not seen. A row is checked when it is a local
+--- from `db:one`, an element of a local from `db:rows`, the variable of `for _, row in ipairs(rows)`, or the
+--- parameter of the function passed to `db:map`.
 function Sqlite.schema(ddl: string): Sqlite.Schema
   if ddl:find("\0", 1, true) ~= nil then error("sqlite: a schema's DDL cannot hold a NUL", 2) end
   local schema: Sqlite.Schema = { ddl = ddl }
@@ -2324,18 +2192,13 @@ function Sqlite.schema(ddl: string): Sqlite.Schema
   return schema
 end
 
---- `db` as a handle of `schema`, once its database holds the tables.
---- This is what [`Sqlite.open`] does for `{ schema = S }`, for a handle
---- opened first. On a writable handle of a database with no schema
---- object, it runs the DDL in one transaction. So a program can set a
---- pragma that must come before the first table, then hold the schema:
---- SQLite fixes `page_size`, `auto_vacuum` and `encoding` of a new file
---- once a transaction writes it. Then each table the DDL creates must
---- be in the database as `open` checks it, or this fails naming what
---- differs. A read-only handle, and one held to queries
---- ([`Handle.reads_only`]), only check. The checker reads the answer as
---- a handle of `schema`'s type where `schema` is a `local schema`. It
---- is `db` itself, so closing either closes both.
+--- Returns `db` as a handle of `schema` once its database holds the schema's tables. This does what [`Sqlite.open`]
+--- does for `{ schema = S }`, but for an already-open handle. On a writable handle of a database with no schema
+--- objects, it runs the DDL in one transaction. That lets a program set a pragma before the first table, because
+--- SQLite fixes `page_size`, `auto_vacuum` and `encoding` of a new file once a transaction writes it. It then checks
+--- that each table the DDL creates is in the database, as `open` does, and fails naming what differs. A read-only
+--- handle or a [`Handle.reads_only`] handle only checks. When `schema` is a `local schema`, the checker types the
+--- returned handle as that schema's type. The returned handle is `db` itself, so closing either closes both.
 ---
 ---     local db = assert(Sqlite.open(path, { writable = true }))
 ---     assert(db:exec("PRAGMA page_size = 4096"))
@@ -2346,18 +2209,17 @@ function Sqlite.hold(db: Sqlite.Handle, schema: Sqlite.Schema): (Sqlite.Handle) 
   return db
 end
 
---- `bytes` as a parameter value that binds as a blob: a plain string
---- binds as text, which compares unequal to the same bytes as a blob.
+--- Returns `bytes` as a parameter value that binds as a blob. A plain string binds as text, which compares unequal to
+--- the same bytes as a blob.
 ---
 ---     db:run("INSERT INTO files VALUES (?1, ?2)", { name, Sqlite.blob(data) })
 function Sqlite.blob(bytes: Codec.Bytes): Sqlite.Value
   return { blob = bytes }
 end
 
---- `name` quoted as an SQL identifier, for a table or column name that
---- comes from data: in double quotes, each `"` in it doubled, so any
---- name is read as that one name and never as SQL. A name that holds a
---- NUL raises: SQLite ends the statement's text there.
+--- Returns `name` quoted as an SQL identifier, for a table or column name that comes from data. It wraps `name` in
+--- double quotes and doubles each `"` inside it, so SQLite reads it as one name and never as SQL. Raises if `name`
+--- contains a NUL, because SQLite ends the statement text there.
 ---
 ---     db:exec("CREATE TABLE " .. Sqlite.identifier('my "notes"') .. " (body)")
 function Sqlite.identifier(name: string): string
@@ -2365,10 +2227,9 @@ function Sqlite.identifier(name: string): string
   return '"' .. name:gsub('"', '""') .. '"'
 end
 
---- `text` quoted as an SQL string literal, each `'` in it doubled, for a
---- statement that cannot take a `?` parameter: a column's `DEFAULT`, a
---- view, a virtual table's arguments. Where SQL takes a parameter, bind
---- the value instead ([`Handle.run`]):
+--- Returns `text` quoted as an SQL string literal, with each `'` doubled. Use this for statements that cannot take a
+--- `?` parameter, such as a column's `DEFAULT`, a view or a virtual table's arguments. Where SQL takes a parameter,
+--- bind the value instead ([`Handle.run`]):
 ---
 ---     db:run("SELECT body FROM notes WHERE title = ?1", { title })
 ---
@@ -2378,34 +2239,26 @@ function Sqlite.literal(text: string): string
   return "'" .. text:gsub("'", "''") .. "'"
 end
 
---- Disowns every connection this process has open: for a process that is a
---- copy of another, forked from it, to call before anything else.
---- SQLite has a connection used by the process that opened it alone: a
---- copy holds none of its locks, and shares its descriptors. So a copy that
---- reads a database opens it again. Every handle and statement opened
---- before raises on any use after, saying so, and its close acts as if it
---- closed, and closes nothing (a handle's returns true); one opened after
---- is the process's own. The connections of the program's store are not
---- disowned: the runtime reads its modules through them, in a copy as in
---- the process.
+--- Disowns every connection this process has open. A forked child process calls this before anything else. Only the
+--- process that opened an SQLite connection can use it, because a forked child holds none of its locks and shares its
+--- descriptors. A child that needs a database opens it again. Every handle and statement opened before this call
+--- raises on any later use, saying so. Closing one closes nothing and acts as if it succeeded (a handle's close
+--- returns true). Any handle opened after this call belongs to this process. Connections to the program's store are
+--- not disowned, because the runtime reads its modules through them in both parent and child.
 function Sqlite.disown()
   sqlite.disown()
 end
 
---- A writable database held in memory: it is gone when the handle
---- closes. With `schema` it starts with that schema's tables
---- ([`Sqlite.schema`]). Returns nil and a Failure when SQLite cannot open
---- it or make the tables.
+--- Opens a writable database in memory. It is gone when the handle closes. With `schema`, it starts with that
+--- schema's tables ([`Sqlite.schema`]). Returns nil and a Failure when SQLite cannot open it or create the tables.
 function Sqlite.memory(opts?: Sqlite.MemoryOptions): (Sqlite.Handle) | (nil, Failure)
   return Sqlite.open(":memory:", { writable = true, schema = opts and opts.schema })
 end
 
---- `sql` as one spelling of its tokens: comments and spaces between
---- tokens dropped, one space between two words, and the quotes gone
---- from a quoted name that needs none (letters, digits, `_` and `$`,
---- not first a digit); a name that needs them is kept in double quotes.
---- Case is kept, as in a bare `DEFAULT` word, which is a value. SQL
---- that differs only in spacing, comments and quotes spells the same.
+--- Returns `sql` in a canonical token form. Comments and spaces between tokens are dropped, with one space kept
+--- between two words. Quotes are removed from a quoted name that does not need them (letters, digits, `_` and `$`,
+--- not starting with a digit). A name that needs quotes stays in double quotes. Case is kept, as in a bare `DEFAULT`
+--- word, which is a value. SQL that differs only in spacing, comments and quotes produces the same string.
 local function sql_spelled(sql: string): string
   local out: mut {string} = {}
   local last_word = false
@@ -2466,8 +2319,8 @@ local function sql_spelled(sql: string): string
   return table.concat(out)
 end
 
---- Each schema object of `db`'s main database but SQLite's own, as a
---- line of its type, name and SQL ([`sql_spelled`]), as a set.
+--- Returns a set of lines, one per schema object in `db`'s main database excluding SQLite's own. Each line holds the
+--- object's type, name and canonical SQL ([`sql_spelled`]).
 local function shape_of(db: Sqlite.Handle): ({string: boolean}) | (nil, Failure)
   local rows, why = db:rows("SELECT type, name, ifnull(sql, '') FROM main.sqlite_schema " ..
       "WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
@@ -2479,20 +2332,15 @@ local function shape_of(db: Sqlite.Handle): ({string: boolean}) | (nil, Failure)
   return lines
 end
 
---- Checks that `fresh` makes the schema `steps` make, for a test of a
---- program that gives both to [`Handle.migrate`]: it migrates one
---- database in memory through every step and another with `fresh`,
---- then compares each table, index, view and trigger by its SQL as
---- SQLite keeps it in `sqlite_schema` (where an `ALTER TABLE` step
---- adds a column to the end of its table's `CREATE TABLE`, and a
---- rename rewrites each use of the name), up to spacing, comments and
---- quotes around names. So `fresh` writes each object as the steps
---- leave it: its columns in the order they were added, each with the
---- words its step gave it, in the same case. Only the schema is
---- compared: rows a step inserts, and pragmas it sets, are not.
---- Returns true, or nil and a [`Failure`] that lists the objects that
---- differ, or why a step or `fresh` failed. No steps raises, as
---- [`Handle.migrate`] does with `fresh`.
+--- Checks that `fresh` produces the same schema as `steps`, for testing a program that passes both to
+--- [`Handle.migrate`]. It migrates one in-memory database through every step and another with `fresh`. It then
+--- compares each table, index, view and trigger by its SQL in `sqlite_schema`, ignoring spacing, comments and quotes
+--- around names. In `sqlite_schema`, an `ALTER TABLE` step adds a column to the end of its table's `CREATE TABLE`,
+--- and a rename rewrites each use of the name. Because of that, `fresh` must write each object as the steps leave it:
+--- its columns in the order they were added, with the same words and case each step used. Only the schema is
+--- compared. Rows a step inserts and pragmas it sets are not. Returns true, or nil and a [`Failure`] listing the
+--- differing objects or why a step or `fresh` failed. Raises if `steps` is empty, as [`Handle.migrate`] does with
+--- `fresh`.
 ---
 ---     assert(Sqlite.check_fresh(STEPS, FRESH))
 function Sqlite.check_fresh(steps: {Sqlite.Migration}, fresh: string): (true) | (nil, Failure)

@@ -246,6 +246,13 @@ loopback port. A stream is that connection's own descriptor, so waiting
 on it is a wait of the system, and its server notices when a reader
 ends.
 
+[`cosmic.watch`] waits for files to change, with one queue of the system
+([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
+stream that the host fills. A mounted volume adds its files to the same
+queue. The system tells of a write to the volume's log, whoever makes
+it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
+file's time of change, which moves on with every change.
+
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
 the log and the journal, as it goes to disk, bound to its place. A
@@ -439,8 +446,8 @@ build. Because it is unstripped, every runner builds it at one fixed
 path so no runner's path appears in its bytes.
 
 The C layer is POSIX plus a declared platform seam. There is no
-signalfd, inotify, epoll, or procfs outside modules guarded as
-Linux-only.
+signalfd, epoll, or procfs outside modules guarded as Linux-only, and
+inotify has a kqueue beside it in one file ([`core/watch.c`]).
 
 ### the line between C and Teal
 
@@ -1863,6 +1870,14 @@ database holds is no edge, and a probe of it returns false when it runs.
 A `.d.tl` file imports only with `local type T = require("m")`, whose
 name is a literal already.
 
+[`cosmic.load`] is the one way for a program to run a Teal file that the
+build does not see. It is no `require`: the program names the type that
+the file must return, the checker of the `cosmic` that runs the program
+checks the file, and the program gets a value of that type or a failure
+([`internal.build.loading`]). No built program holds the checker, so the
+call fails there, and nothing that a build carries, keys or lists
+depends on a file loaded so.
+
 `require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
 pcall's first argument. A parenthesised literal counts as a literal. Any
@@ -2477,6 +2492,7 @@ with the status `proposed`.
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
 [`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
+[`core/watch.c`]: ../core/watch.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2500,6 +2516,7 @@ with the status `proposed`.
 [`cosmic.http.server`]: ../cosmic/http/server.tl
 [`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
+[`cosmic.load`]: ../cosmic/load.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.password`]: ../cosmic/password.tl
@@ -2519,6 +2536,7 @@ with the status `proposed`.
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
 [`cosmic.volume`]: ../cosmic/volume.tl
+[`cosmic.watch`]: ../cosmic/watch.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
@@ -2539,6 +2557,7 @@ with the status `proposed`.
 [`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
+[`internal.build.loading`]: ../internal/build/loading.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl

@@ -1,17 +1,12 @@
---- Checks a decoded value against a declared shape, and hands it back as
---- a typed record. What `cosmic.json` decodes, or a loaded chunk returns,
---- is `any`, and reading a field from it costs a cast that nothing checks.
---- `into` walks the value against a [`Spec`] once, and returns a new value
---- holding what the spec names and nothing else, so every read after it is
---- an ordinary typed read. A `Spec<T>` is the shape of a `T`. The functions
---- that build one give it the type of the check they make, so `into`
---- returns a `T`, with no annotation between the two.
+--- Checks a decoded value against a declared shape and returns it as a typed record. `cosmic.json` and loaded chunks
+--- return `any`, where reading a field requires an unchecked cast. `into` walks the value against a [`Spec`] once and
+--- returns a new value holding only what the spec describes, so every read after it is an ordinary typed read. A
+--- `Spec<T>` describes the shape of a `T`. Each builder function types its spec for the check it makes, so `into`
+--- returns `T` without extra annotations.
 ---
---- A record's spec is made by [`record_of`], which the build reads off the
---- record's own declaration, so a field added to the record is checked
---- from then on. Its parts are built from the others: `list`, `map`,
---- `optional`, [`one_of`], [`sparse_list`], and the leaves `string`, `number`,
---- `integer`, `boolean` and `any`.
+--- [`record_of`] builds a record's spec from the record's declaration at build time, so adding a field to the record
+--- checks it automatically. Other specs are built from `list`, `map`, `optional`, [`one_of`], [`sparse_list`], and
+--- the leaves `string`, `number`, `integer`, `boolean`, and `any`.
 ---
 ---     local record Server
 ---       host: string
@@ -26,14 +21,11 @@
 ---
 ---     local server, err = decode_into(text, SERVER.spec)
 ---
---- A field that is one of several records has a shape where each record
---- requires a field no other declares: the value is the record whose
---- field it holds, and `is` tells them apart after `into`
---- (`grants: {Path | Calls}`, where only `Path` declares `path` and only
---- `Calls` declares `calls`). Any other union of more than one type is
---- refused when the module is built. Write it as a tagged record, with a
---- `kind` enum and an optional field for each kind, and test `kind` after
---- `into`:
+--- A union of records is valid when each record requires a field that no other record in the union declares. The
+--- value matches the record whose field it holds, and `is` tells them apart after `into` (for example,
+--- `grants: {Path | Calls}`, where only `Path` declares `path` and only `Calls` declares `calls`). Any other union of
+--- multiple types is refused at build time. Write it instead as a tagged record with a `kind` enum and an optional
+--- field for each kind, then test `kind` after `into`:
 ---
 ---     local record Event
 ---       enum Kind
@@ -45,46 +37,31 @@
 ---       key?: string
 ---     end
 ---
---- An array holds every index from 1, so a list that may have a missing
---- element is not a `{T}`: `list(optional(x))` does not compile
---- (`array_of_optional`), and [`sparse_list`] returns `{integer: T}`.
+--- An array holds every index from 1, so a list that may have a missing element is not a `{T}`: `list(optional(x))`
+--- does not compile (`array_of_optional`), and [`sparse_list`] returns `{integer: T}`.
 ---
---- A record's check is generated, not walked. For each record that
---- [`record_of`] names, the build writes a Teal function that builds the record
---- field by field, from the checks of its fields' types. So the checker types
---- it as any other code, and a hand-written one must return a `T` or fail to
---- compile.
+--- A record's check is generated, not walked. For each record that [`record_of`] names, the build generates a Teal
+--- function that builds the record field by field from its field checks. The type checker checks it like any other
+--- code, and a hand-written check must return `T` or fail to compile.
 ---
 --- The rules, fixed here:
 ---
---- - The result is a copy. A record keeps only the fields its spec
----   names, so a key the payload grew is dropped rather than refused
----   ([`Typed.strict`] refuses it instead), and the value handed in is
----   never written to.
---- - JSON is the decoder in mind. A missing key and [`Json.null`], which
----   `Json.decode(text, { null_value = Json.null })` puts where the text
----   says `null`, are the same thing: `optional` admits either and
----   returns nil. A list returns a JSON array ([`Json.is_array`]), so an
----   empty one encodes as `[]`, and a map or record refuses one.
---- - Nothing is converted, with one exception: `integer` takes a float
----   with no fraction, like the `8080.0` another language's encoder
----   writes, and returns the integer. `number` refuses `"1"`.
---- - A failure names the first value that does not fit by its path from
----   the root `$`, list indices counted from 0 as the JSON document
----   counts them: `$.rows[1].id: want string, got integer`. A key that
----   is not an identifier is quoted as JSON quotes it, `$["a b"]`, and
----   a value that is not there, or [`Json.null`], is `$.rows[1].id: missing`. A failure of
----   [`record_of`]'s `into` starts with the record's name, as
----   `Envelope: $.rows[1].id: missing`. A record's
----   fields and a map's keys are reported in byte order, and a list's
----   elements in index order, so the same value
----   always reports the same failure. Only the first is returned: a
----   config file whose author wants every mistake sees them one at a
----   time, re-running after each fix. [`Spec.misses`] finds them all.
---- - `into` never raises on a value, whatever it holds.
+--- - The result is a copy. A record keeps only the fields its spec names, so extra keys in the payload are dropped
+---   rather than refused ([`Typed.strict`] refuses them instead). The input value is never modified.
+--- - The rules follow JSON. A missing key and [`Json.null`] (which `Json.decode(text, { null_value = Json.null })`
+---   produces for `null`) are treated the same: `optional` accepts either and returns nil. A list returns a JSON
+---   array ([`Json.is_array`]), so an empty list encodes as `[]`, while a map or record refuses an array.
+--- - Nothing is converted, with one exception: `integer` accepts a whole-number float, such as `8080.0`, and returns
+---   the integer. `number` refuses `"1"`.
+--- - A failure reports the first invalid value by its path from the root `$`, with 0-based list indices matching
+---   JSON: `$.rows[1].id: want string, got integer`. A key that is not an identifier is JSON-quoted, such as
+---   `$["a b"]`. A missing value or [`Json.null`] reports `$.rows[1].id: missing`. A failure from [`record_of`]'s
+---   `into` starts with the record's name, such as `Envelope: $.rows[1].id: missing`. Record fields and map keys are
+---   checked in byte order, and list elements in index order, so the same input always reports the same failure.
+---   `into` returns only the first failure. [`Spec.misses`] returns all of them.
+--- - `into` never raises on any input value.
 ---
---- [`Typed.lenient`] reads a payload of a service that is not the
---- program's own as far as it fits:
+--- [`Typed.lenient`] reads an external service's payload as far as it fits:
 ---
 ---     local record Artist
 ---       name: string
@@ -102,8 +79,8 @@ local record Shape
   --- A table of anything, which [`Shape.Build.object`] returns for the generated code to read fields from.
   type Table = {any: any}
 
-  --- How a record's check reads what it is given: "plain" as [`record_of`] returns it, "strict" refusing a key the
-  --- record does not name ([`Typed.strict`]), "lenient" passing over what does not fit where it can ([`Typed.lenient`]).
+  --- How a record's check reads its input. "plain" is what [`record_of`] returns. "strict" refuses keys the record
+  --- does not declare ([`Typed.strict`]). "lenient" skips values that do not fit where it can ([`Typed.lenient`]).
   enum Mode
     "plain"
     "strict"
@@ -124,9 +101,9 @@ local record Shape
     "union"
   end
 
-  --- What the build read of a record's declaration, for what needs its structure: [`Input.bind_strings`] binds the
-  --- fields of a record from flat strings and [`Typed.strict`] describes a strict one. It checks nothing: a [`Spec`]'s
-  --- `check` does, and runs over whatever is bound last.
+  --- The structure of a record's declaration, recorded by the build for callers that need it. [`Input.bind_strings`]
+  --- binds a record's fields from flat strings, and [`Typed.strict`] describes a strict record. A node checks nothing
+  --- itself. A [`Spec`]'s `check` runs last on the bound value.
   record Node
     --- Which check this node is.
     kind: Shape.Kind
@@ -136,23 +113,26 @@ local record Shape
     of?: Node
     --- The fields' nodes, for "record".
     fields?: {string: Node}
-    --- Whether a key `fields` does not name is refused, for "record".
+    --- Whether a key not in `fields` is refused, for "record".
     strict?: boolean
     --- The values admitted, for "one_of".
     values?: {string | number | boolean}
-    --- The records a "union" is one of, each told by the field of `by` at its index, which only it declares.
+    --- The member records of a "union". Each arm is identified by the field at the same index in `by`, which only
+    --- that arm declares.
     arms?: {Node}
-    --- For "union", the field that tells each of `arms`: a value is the one whose field it holds, and one that holds
-    --- none or two is refused.
+    --- The identifying field for each arm in `arms`, for "union". A value matches the arm whose field it contains. A
+    --- value with none or more than one of these fields is refused.
     by?: {string}
-    --- What the doc comment of the field says, on one line. Only for a field that a record of the module that calls
-    --- [`record_of`] declares: one of a record of another module, or that the record has from an interface, has none.
+    --- The field's doc comment on one line. Set only for fields declared on a record in the module that calls
+    --- [`record_of`]. Fields from another module's record or from an interface have none.
     about?: string
   end
 
-  --- What a [`Miss`] is about, named as [`cosmic.web`] names the error of a form's field: "required" for a missing value,
-  --- "unknown" for a key a strict record does not name, "integer", "number", "boolean" and "one_of" for a value that is
-  --- not what the shape of that name admits, and "type" for one that is of another kind than its shape.
+  --- The kind of error in a [`Miss`], using the same names as form field errors in [`cosmic.web`]:
+  --- - "required": a missing value.
+  --- - "unknown": a key a strict record does not declare.
+  --- - "integer", "number", "boolean", "one_of": a value that fails that shape.
+  --- - "type": a value of a different kind than its shape expects.
   enum MissCode
     "required"
     "unknown"
@@ -169,28 +149,28 @@ local record Shape
     code: Shape.MissCode
     --- What is wrong with the value there, for a person: `missing`, `want string, got integer`.
     message: string
-    --- The steps from the value checked to the one that does not fit: a member's name, or an element's index from 1, as
-    --- [`Json.pointer`] takes them. Whatever checks a value inside another puts its own step first.
+    --- The path from the checked value to the one that failed: a member name or a 1-based index, in the form
+    --- [`Json.pointer`] takes. Each enclosing check prepends its own step.
     steps: {string | integer}
   end
 
-  --- A shape, and the type `T` of what it checks: a value that passes it is a `T`. It is a check, and nothing else:
-  --- `check` returns a `T` or why the value is not one, so a spec written by hand is a function the checker holds to its
-  --- type, and `T` is true of whatever it passes. The functions below build one from another's check, so `T` follows
-  --- from how it was built, and [`into`] returns it with no annotation to disagree. A record's spec is made by
-  --- [`Shape.record_of`], from the record's own declaration.
+  --- A shape that checks a value and produces type `T`. `check` returns a `T` or a miss, so the type checker holds
+  --- hand-written specs to `T`. The functions below build specs from other checks so `T` follows automatically, and
+  --- [`into`] returns `T` with no separate annotation. [`Shape.record_of`] builds a record's spec from its
+  --- declaration.
   record Spec<T>
-    --- `value` checked: true and it as a `T`, or false and the first thing that did not fit. A missing value (nil or
-    --- [`Json.null`]) gets true and nil from an optional spec, and a "required" miss from any other.
+    --- Checks `value` and returns true and the value as a `T`, or false and the first miss. For a missing value (nil
+    --- or [`Json.null`]), an optional spec returns true and nil, and any other spec returns a "required" miss.
     check: function(value: any): (true, T) | (false, Shape.Miss)
-    --- The node of a record's spec, for what reads its structure. It only advises: what those return is run through
-    --- `check` last, so a `describe` that lies cannot make a value of the wrong type.
+    --- Returns the node of a record's spec for callers that inspect its structure. This is advisory only: callers
+    --- still run the result through `check` last, so an inaccurate `describe` cannot produce a value of the wrong
+    --- type.
     describe?: function(): Node
-    --- Everything in `value` that `check` refuses, in the order it looks, so that the first is the one `check` returns;
-    --- none where it fits. At most [`Shape.MOST_MISSES`], and fewer where their paths and messages are long, since a map's
-    --- key in each path is the value's own text. A record's plain and strict specs have it; a lenient one, which passes
-    --- over what it can, does not. It walks all of the value, which costs a few times what
-    --- `check` does with one that fits: call it once `check` has refused.
+    --- Returns every miss in `value` in the order `check` inspects it, so the first matches what `check` returns.
+    --- Returns an empty list if `value` fits. Caps the result at [`Shape.MOST_MISSES`], or fewer when paths and
+    --- messages are long (since map keys come from `value`). Plain and strict record specs provide this function,
+    --- while lenient specs do not. Call it only after `check` fails, because walking the whole value costs several
+    --- times more than a passing `check`.
     misses?: function(value: any): {Shape.Miss}
   end
 
@@ -201,71 +181,68 @@ local record Shape
     --- The record's name, as [`record_of`] was given it. A failure of
     --- `into` or [`decode_into`] starts with it: `Envelope: $.items[3].name: missing`.
     name: string
-    --- The record's check in each [`Mode`]; what the build generated for it.
+    --- Returns the record's spec for the given [`Mode`], generated by the build.
     make: function(mode: Shape.Mode): Spec<T>
     --- What the build read of the record's fields.
     node: Node
-    --- [`into`] over `spec`, returning a `T`.
+    --- Runs [`into`] with `spec`, returning a `T`.
     into: function(self: Typed<T>, value: any): (T) | (nil, Failure)
-    --- [`decode_into`] over `spec`, returning a `T`.
+    --- Runs [`decode_into`] with `spec`, returning a `T`.
     decode_into: function(self: Typed<T>, text: string, opts?: Json.DecodeOptions): (T) | (nil, Failure)
-    --- This record's shape, refusing every key a record in it does not name (`{"prot": 8080}` fails with `$.prot: unknown
-    --- key` where the record has `port`), for a config file where a misspelled key should fail rather than vanish.
+    --- Returns a strict version of this shape that refuses keys not declared by any record in it. For example,
+    --- `{"prot": 8080}` fails with `$.prot: unknown key` when the record declares `port`. Use this for config files
+    --- where a misspelled key must fail instead of being ignored.
     strict: function(self: Typed<T>): Typed<T>
     --- The result of `strict`, kept by it.
     mut stricter?: Typed<T>
-    --- This record's shape, passing over what does not fit where it can, in it and in every record below it: an
-    --- optional field that does not fit reads as nil, a list keeps the elements that fit and a map the values that fit,
-    --- and a required field that is missing or does not fit fails the record, or drops it from a list or map it is
-    --- in. A list's elements kept are numbered from 1 again, so an index no longer names the payload's element.
-    --- Nothing is converted: a `"3"` does not fit an integer here either. A record is lenient or strict, not both:
-    --- `lenient` of a strict record raises, as `strict` of a lenient one does.
+    --- Returns a lenient version of this shape that skips values that do not fit, recursively across nested records:
+    --- - An optional field that does not fit becomes nil.
+    --- - A list keeps only the elements that fit, renumbered from 1 (so indices do not match the original payload).
+    --- - A map keeps only the values that fit.
+    --- - A missing or invalid required field fails the record, or drops it from an enclosing list or map.
+    ---
+    --- No values are converted: `"3"` still fails an integer check. A record cannot be both lenient and strict.
+    --- Calling `lenient` on a strict record or `strict` on a lenient record raises.
     lenient: function(self: Typed<T>): Typed<T>
     --- The result of `lenient`, kept by it.
     mut lenienter?: Typed<T>
   end
 
-  --- What the code the build generates for [`record_of`] calls. Nothing else has a use for them.
+  --- Helpers called by code that the build generates for [`record_of`]. Not for direct use.
   record Build
-    --- `value` as the table of a record of `names`, or false and why it is none: a missing value, a value that is no
-    --- table or is a JSON array, and, in the "strict" mode, a key the record does not name.
+    --- Checks that `value` is a record table with fields `names`, returning true and the table, or false and a miss.
+    --- Fails on a missing value, a non-table, a JSON array, or (in "strict" mode) a key not in `names`.
     object: function(value: any, names: {string}, mode: Shape.Mode): (true, Shape.Table) | (false, Shape.Miss)
-    --- [`Shape.optional`] in `mode`; in "lenient", a value `of` refuses reads as nil.
+    --- Returns [`Shape.optional`] for `mode`. In "lenient" mode, a value that `of` refuses reads as nil.
     optional: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<A?>
-    --- [`Shape.list`] in `mode`; in "lenient", an element that `of` refuses or reads as nothing is dropped.
+    --- Returns [`Shape.list`] for `mode`. In "lenient" mode, elements that `of` refuses or reads as nil are dropped.
     list: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<{A}>
-    --- [`Shape.map`] in `mode`; in "lenient", a value that `of` refuses or reads as nothing is dropped.
+    --- Returns [`Shape.map`] for `mode`. In "lenient" mode, values that `of` refuses or reads as nil are dropped.
     map: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<{string: A}>
-    --- The field `name` of the table `object` returned.
+    --- Returns field `name` from the table `t` returned by `object`.
     get: function(t: Shape.Table, name: string): any
-    --- `miss`, of the value one `step` inside another, as the other's.
+    --- Returns `miss` with `step` prepended to its path.
     under: function(miss: Shape.Miss, step: string | integer): Shape.Miss
-    --- The miss of an enumeration, as [`one_of`] words it.
+    --- Returns the enumeration miss for `value`, formatted as [`one_of`] does.
     not_one_of: function(value: any, ...: string): Shape.Miss
-    --- The arm of a union that `value` is: the index in `names` of the first field it holds, each a field one
-    --- record alone declares; false and why where it is no table, a JSON array, or holds none or two of them.
+    --- Identifies which union arm `value` matches. Returns true and the index in `names` of the matching field, where
+    --- each field is declared by only one arm. Returns false and a miss if `value` is not a table, is a JSON array,
+    --- or has none or more than one of the fields in `names`.
     arm: function(value: any, names: {string}): (true, integer) | (false, Shape.Miss)
   end
 
-  --- The most that [`Spec.misses`] returns (100), however much of a value does not fit.
+  --- The maximum number of misses [`Spec.misses`] returns (100).
   MOST_MISSES: integer
 
-  --- `value` checked against `spec`, as a new value holding what the spec
-  --- names. nil and the first thing that did not fit, named by its path,
-  --- when it does not. The result's type is the spec's, which follows from
-  --- how the spec was built. A spec whose value may
-  --- be nil ([`optional`], `any`) does not compile here, since nil says the
-  --- value did not fit: call its `check`. `spec` is the shape it must have.
+  --- Checks `value` against `spec` and returns a new value of `spec`'s type holding what `spec` describes. If `value`
+  --- does not fit, returns nil and a failure naming the path to the first miss. A spec whose value may be nil
+  --- ([`optional`], `any`) does not compile here because nil signals failure. Call its `check` instead.
   into: function<T is Some>(value: any, spec: Spec<T>): (T) | (nil, Failure)
 
-  --- The JSON `text` holds, checked against `spec` as `into` does. nil and
-  --- a [`Failure`] when it does not: [`Json.decode`]'s own, which names
-  --- the line and column, when the text is not JSON, or `into`'s, naming
-  --- the path to the first value that does not fit, when it is JSON of
-  --- another shape. `opts` are [`Json.decode`]'s, forwarded as they are
-  --- (`json5`, `null_value`, `max_depth`). The result's type is the spec's,
-  --- as `into`'s is. Text that is `null` decodes to [`Json.null`], a
-  --- missing value, so it returns nil and `$: missing`.
+  --- Decodes JSON from `text` and checks it against `spec`, like `into`. On failure, returns nil and a [`Failure`]:
+  --- [`Json.decode`]'s error with line and column for invalid JSON, or `into`'s error with the path to the first miss
+  --- for a shape mismatch. Forwards `opts` (`json5`, `null_value`, `max_depth`) directly to [`Json.decode`]. JSON
+  --- `null` decodes to [`Json.null`], which is a missing value, so it fails with `$: missing`.
   ---
   ---     local SERVER <const> = Shape.record_of("Server")
   ---     local server, err = decode_into(text, SERVER.spec)
@@ -273,28 +250,24 @@ local record Shape
   ---     -- '$.port: want integer, got string'
   decode_into: function<T is Some>(text: string, spec: Spec<T>, opts?: Json.DecodeOptions): (T) | (nil, Failure)
 
-  --- A list whose every element has shape `of`: a table whose every key
-  --- is a positive integer, the empty table included, returned as `{A}`. An index
-  --- missing below the highest is a missing element, and so is one that `of` reads as nothing: a list of optional
-  --- elements has holes, which an array cannot hold, so `list(optional(x))` does not compile
-  --- (`array_of_optional`) and fails at run time where an element is missing. [`sparse_list`] types it as `{integer: A}`.
-  --- The result is marked a JSON array, so an empty one still encodes as `[]`.
+  --- Returns a shape for a list whose elements have shape `of`: a table with only positive integer keys (including an
+  --- empty table), returned as `{A}`. Any gap below the highest index, or an element that `of` reads as nil, is a
+  --- missing element. Arrays cannot hold holes, so `list(optional(x))` fails to compile (`array_of_optional`) and
+  --- fails at run time if an element is missing. Use [`sparse_list`] for `{integer: A}`. The result is marked as a
+  --- JSON array so an empty list encodes as `[]`.
   list: function<A>(of: Spec<A>): Spec<{A}>
 
-  --- A list whose elements may be missing or [`Json.null`], returned as a map from each index that is there:
-  --- `[1, null, 3]` against `sparse_list(Shape.optional(Shape.integer))` is `{[1] = 1, [3] = 3}`. The result is marked
-  --- a JSON array of that length ([`Json.with_holes`]). `{integer: A}` is a map, so a read of an index is optional.
+  --- Returns a shape for a list whose elements may be missing or [`Json.null`], producing a map of present indices.
+  --- For example, `[1, null, 3]` with `sparse_list(Shape.optional(Shape.integer))` produces `{[1] = 1, [3] = 3}`. The
+  --- result is marked as a JSON array of that length ([`Json.with_holes`]). Because `{integer: A}` is a map, indexing
+  --- it returns an optional value.
   sparse_list: function<A>(of: Spec<A?>): Spec<{integer: A}>
 
-  --- A table whose every key is a string and every value has shape `of`,
-  --- the empty table included. The values are checked in no fixed order, and
-  --- the failure is that of the first key in byte order. Returns the map's
-  --- shape.
+  --- Returns a shape for a table whose keys are strings and whose values have shape `of`, including the empty table.
+  --- Values are checked in no fixed order, and a failure reports the first failing key in byte order.
   map: function<A>(of: Spec<A>): Spec<{string: A}>
 
-  --- The shape `of`, which a missing value, or [`Json.null`], also
-  --- satisfies; either reads back as nil. `of` is the shape a present
-  --- value must have.
+  --- Returns a shape that accepts `of`, nil, or [`Json.null`]. A missing value or [`Json.null`] reads as nil.
   optional: function<A>(of: Spec<A>): Spec<A?>
 
   --- Exactly one of `values`, compared with `==`: the members of an
@@ -302,9 +275,9 @@ local record Shape
   --- Raises when given none.
   one_of: function(...: string): Spec<string>
 
-  --- The check of the Teal record `name`, written by the build off the record's own declaration and returned with the
-  --- record's type, so a record and its shape are one declaration: `into` and [`decode_into`] return a `T`, and no
-  --- annotation can say another.
+  --- Returns a check for the Teal record `name`. The build writes the check from the record's declaration and gives
+  --- it the record's type, so a record and its shape are one declaration. `into` and [`decode_into`] return a `T`,
+  --- and no annotation can name another.
   ---
   ---     local record Server
   ---       host: string
@@ -313,31 +286,25 @@ local record Shape
   ---     local SERVER <const> = Shape.record_of("Server")
   ---     local server, err = SERVER:into(decoded)
   ---
-  --- `name` is a string literal: `Record` for a record declared above the
-  --- call, in a block the call is in (a test's, or an example's, too), or
-  --- `module.Record` for one declared inside the module `module`'s record,
-  --- which the calling module requires at its top level. A record may hold
-  --- strings, integers, numbers, booleans and `any`; arrays and
-  --- string-keyed maps of those; an enum; records of those; and a field typed
-  --- `T | nil`, which may be missing. A JSON object inside the payload, such as
-  --- `{"cfg": {"x": 2}}`, is a field typed by another record (`cfg: Settings`),
-  --- with both records declared at the module's top level: the check the build
-  --- writes there cannot name a record that a function declares. A union of records each told by a field it alone
-  --- declares is the one whose field the payload holds. A function, any other union of more
-  --- than one type, a generic, an interface and a record that holds itself
-  --- are refused when the module is built, naming the field. A field of type
-  --- `any` may be missing, since `any` holds nil: a payload that
-  --- lacks its key is accepted and the field is nil, where a field of any other
-  --- type must be there. To refuse a missing key, test the field after `into`.
-  --- The record keeps its fields only: a key the payload grew is dropped.
+  --- `name` is a string literal: `Record` for a record declared above the call in an enclosing block (including a
+  --- test or example), or `module.Record` for one declared inside `module`'s record when the calling module requires
+  --- `module` at its top level. A record may hold strings, integers, numbers, booleans, `any`, arrays and
+  --- string-keyed maps of those, enums, records of those, and fields typed `T | nil` (which may be missing). A JSON
+  --- object inside the payload, such as `{"cfg": {"x": 2}}`, is a field typed by another record (`cfg: Settings`).
+  --- Both records must be declared at the module's top level, because the check the build writes there cannot name a
+  --- record declared inside a function. A union of records is accepted when each record declares a field unique to
+  --- it; the check picks the record whose field the payload holds. The build refuses a function, any other union of
+  --- more than one type, a generic, an interface, or a record that holds itself, naming the field. A field of type
+  --- `any` may be missing because `any` holds nil: a payload without its key is accepted with a nil field, while a
+  --- field of any other type must be present. To refuse a missing key, test the field after `into`. The record keeps
+  --- only its own fields; extra keys in the payload are dropped.
   ---
-  --- The build, not the program, writes the check: it puts after `name` a function
-  --- that builds the record and the node that describes its fields, which are `make` and
-  --- `node` (write neither). Anything a program passes there is a function the
-  --- checker types, so it returns a `T` or does not compile; a call the build did
-  --- not complete (through another name, with a computed name, in a chunk loaded
-  --- by hand, or in a script run with `--standalone`, which has no build) raises
-  --- here. Such a script runs as `cosmic script.tl`, which builds the tree around it.
+  --- The build, not the program, writes the check. After `name`, it passes `make` (a function that builds the record)
+  --- and `node` (the node describing its fields); pass neither yourself. The checker types any `make` a program
+  --- passes, so it either returns a `T` or fails to compile. A call the build did not complete raises an error. This
+  --- happens when called through another name, with a computed name, in a chunk loaded by hand, or in a script run
+  --- with `--standalone` (which has no build). Run such a script as `cosmic script.tl`, which builds the tree around
+  --- it.
   record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 
   --- What the generated code calls.
@@ -347,8 +314,7 @@ local record Shape
   string: Spec<string>
   --- Any number, integer or float.
   number: Spec<number>
-  --- An integer, or a float with no fractional part that fits in one,
-  --- which reads back as that integer.
+  --- An integer, or a float with no fractional part that fits in an integer, returned as that integer.
   integer: Spec<integer>
   --- true or false.
   boolean: Spec<boolean>
@@ -359,7 +325,7 @@ end
 local quoted = FieldPath.quote
 
 local MOST_MISSES <const> = 100
---- The bytes of paths and messages past which [`Shape.Spec.misses`] looks for no more.
+--- The byte limit on paths and messages past which [`Shape.Spec.misses`] stops.
 local MOST_BYTES <const> = 16384
 
 --- A miss at the value checked.
@@ -374,7 +340,7 @@ end
 
 --- [`Shape.Build.under`].
 local function under(miss: Shape.Miss, step: string | integer): Shape.Miss
-  -- A copy: a spec written by hand may answer one miss each time.
+  -- A copy: a hand-written spec may return the same miss each time.
   local steps: mut {string | integer} = { step }
   table.move(miss.steps, 1, #miss.steps, #steps + 1, steps)
   return { code = miss.code, message = miss.message, steps = steps }
@@ -389,9 +355,8 @@ local function worded(miss: Shape.Miss): string
   return path .. ": " .. miss.message
 end
 
---- What a value is, for a message: the Lua type, with integer and float
---- told apart, and arrays and big numbers ([`Json.Number`]) by their JSON
---- names.
+--- Returns a value's type name for a message: the Lua type, distinguishing integer and float, and using JSON names
+--- for arrays and big numbers ([`Json.Number`]).
 local function kind_of(v: any): string
   -- A number is an integer or a float, so `math.type` returns which one.
   if v is number then
@@ -403,7 +368,7 @@ local function kind_of(v: any): string
   return type(v)
 end
 
---- A value, spelled out for a message about which one it was.
+--- Formats a value for a message.
 local function shown(v: any): string
   if v is string then
     if #v > 40 then return quoted(v:sub(1, 40)) .. "..." end
@@ -423,7 +388,7 @@ local function mismatch(code: Shape.MissCode, want: string, v: any): Shape.Miss
   return miss_of(code, ("want %s, got %s"):format(want, kind_of(v)))
 end
 
---- What `values` ask for, for a message.
+--- Formats `values` as a list for a message.
 local function wanted(values: {string}): string
   local parts: mut {string} = {}
   for i, v in ipairs(values) do
@@ -483,10 +448,9 @@ local function refusal(kind: string, key: any): Shape.Miss
   return miss_of("type", ("want %s, got %s"):format(kind, key_named(key)))
 end
 
---- What a strict record of `names` refuses in `t`, before any field is looked at: a key that is not a string, named
---- where the record stands, or else the string keys it does not name, in byte order, each named where that key is
---- (`$.prot: unknown key`), at most `most` of them. A key that is not a string takes precedence, so a strict record
---- fails where it stands or at its keys.
+--- Returns what a strict record of `names` refuses in `t`, before checking any field. A non-string key fails the
+--- record at its own path and takes precedence. Otherwise, returns up to `most` unknown string keys in byte order,
+--- each at its key path (`$.prot: unknown key`).
 local function unknown_keys(t: {any: any}, names: {string}, most: integer): {Shape.Miss}
   local members = Json.members(t)
   if members.layout ~= "object" then
@@ -514,8 +478,8 @@ local function as_table(v: any): Shape.Table?
   return nil
 end
 
---- `v` as the `T` the caller says. The one cast of the module, for [`Shape.list`], which types as an array the dense table of
---- what its element spec checked, before [`Json.array`] marks it.
+--- Casts `v` to `T`. This is the module's only cast: [`Shape.list`] uses it to type a dense table of checked elements
+--- as an array before [`Json.array`] marks it.
 local function trust<T>(v: any): T
   return v as T -- checked: cast_refused
 end
@@ -541,8 +505,8 @@ end
 
 local NO_KEYS <const>: {integer | string} = {}
 
---- How many elements `t` holds, where its keys are 1 to that and a walk meets them in order, as it does those of an
---- array that [`Json.decode`] or a loop filled; nil where the walk meets any other key, which tells nothing of `t`.
+--- Returns the element count of `t` when keys 1 through its length are visited in order, as with an array filled by
+--- [`Json.decode`] or a loop. Returns nil if the walk meets any other key, which tells nothing about `t`.
 local function dense_length(t: Shape.Table): integer?
   local n = 0
   for k in next, t do
@@ -600,8 +564,8 @@ local function mapped(value: any): (true, Listed) | (false, Shape.Miss)
   return true, { t = t, keys = members.keys, count = #members.keys }
 end
 
---- The elements of the list `value`, each checked by `of`, in index order: a map from each index there is,
---- and the first missing index below the highest (a hole) when `sparse` is false.
+--- Checks the elements of `value` with `of` in index order and returns a map of present indices. When `sparse` is
+--- false, fails at the first missing index below the highest (a hole).
 local function list_of<A>(value: any, of: Shape.Spec<A?>, sparse: boolean): (true, {integer: A}) | (false, Shape.Miss)
   local fine, list = listed(value)
   if not fine then return false, list end
@@ -694,8 +658,8 @@ local function map<A>(of: Shape.Spec<A>): Shape.Spec<{string: A}>
   return map_of(of)
 end
 
---- `of`, reading as nothing where it refuses a value: a lenient record's field, element or value that does not
---- fit is passed over rather than failing what holds it.
+--- Wraps `of` to return nil when a value does not fit: a lenient record passes over a field, element or value that
+--- does not fit instead of failing its container.
 local function passing<A>(of: Shape.Spec<A>): Shape.Spec<A?>
   return {
     check = function(value: any): (true, A?) | (false, Shape.Miss)
@@ -715,7 +679,7 @@ local function optional<A>(of: Shape.Spec<A>): Shape.Spec<A?>
   }
 end
 
---- The miss of a `value` that is none of an enumeration's, which `want` spells.
+--- Returns the miss for a `value` that does not match any of the enumeration values listed in `want`.
 local function not_one_of(want: string, value: any): Shape.Miss
   if value is string or value is number or value is boolean then
     return miss_of("one_of", ("want %s, got %s"):format(want, shown(value)))
@@ -910,7 +874,8 @@ local class Misses
     return #self.found >= MOST_MISSES or self.bytes > MOST_BYTES
   end
 
-  --- Adds `miss`, whose steps lead on from where the walk stands; one after the first that is too long ends the walk.
+  --- Adds `miss` with steps relative to the current path. After the first miss, one that exceeds the byte limit ends
+  --- the walk.
   function add(self, miss: Shape.Miss?)
     if miss == nil or self:full() then return end
     local whole: mut {string | integer} = {}
@@ -924,7 +889,7 @@ local class Misses
     self.found[#self.found + 1] = { code = miss.code, message = miss.message, steps = whole }
   end
 
-  --- The field names of the record `node`, sorted once a walk.
+  --- Returns the field names of `node`, sorted once per walk.
   function names_of(self, node: Shape.Node): {string}
     local held = self.names[node]
     if held ~= nil then return held end
@@ -937,14 +902,14 @@ local class Misses
     return names
   end
 
-  --- Gathers from `value`, one `step` further, of the shape `of`.
+  --- Gathers misses from `value` of shape `of`, one `step` deeper.
   function below(self, step: string | integer, of: Shape.Node, value: any)
     self.steps[#self.steps + 1] = step
     self:gather(of, value)
     self.steps[#self.steps] = nil
   end
 
-  --- Adds what [`Shape.Spec.misses`] finds in `value`, of the shape `node`, which stands where the walk does.
+  --- Adds the misses that [`Shape.Spec.misses`] finds in `value` of shape `node` at the current path.
   function gather(self, node: Shape.Node, value: any)
     if node.optional and absent(value) then return end
     local kind = node.kind
@@ -968,7 +933,7 @@ local class Misses
       if node.strict == true then
         for _, miss in ipairs(unknown_keys(t, names, MOST_MISSES)) do
           self:add(miss)
-          -- A key that is no name fails the record where it stands.
+          -- A non-string key fails the record at its own path.
           if #miss.steps == 0 then return end
         end
       end
@@ -1019,7 +984,7 @@ local class Misses
   end
 end
 
---- `node` and every record below it refusing a key it does not name.
+--- Returns a copy of `node` where it and every record below it refuse unknown keys.
 local function strict_node(node: Shape.Node): Shape.Node
   local fields: {string: Shape.Node}? = nil
   if node.fields ~= nil then

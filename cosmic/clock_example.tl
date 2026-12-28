@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.clock`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.clock`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs it like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 
@@ -17,9 +16,8 @@ function Example.sleep()
   assert(waited >= Clock.ms(1), tostring(waited))
 end
 
---- A count of milliseconds as the nanoseconds every function here takes.
---- A fraction is fine while the span is a whole number of nanoseconds,
---- and one that is not is refused.
+--- Converts milliseconds to nanoseconds, the unit used across this module. Fractions work when the span is a whole
+--- number of nanoseconds; other values raise.
 function Example.ms()
   print(Clock.ms(250), Clock.ms(0.5))
   assert(Clock.ms(250) == 250000000 and Clock.ms(0.5) == 500000)
@@ -72,9 +70,8 @@ function Example.ceil()
   assert(not ok)
 end
 
---- Where a loop spends its time: each pass of the loop is a span, the
---- part of it inside is another, and the report lists the names by the
---- wall time they took, the most first.
+--- Times a loop with nested spans: each pass is a span, and the inner work is another. The report lists the names by
+--- wall time, longest first.
 function Example.span()
   local spans: Clock.Spans = {}
   for _ = 1, 3 do

@@ -1,14 +1,13 @@
---- Worked examples for [`cosmic.dns`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.dns`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Codec = require("cosmic.codec")
 local Dns = require("cosmic.dns")
 
 local record Example end
 
---- A query for a host's IPv4 address, as the bytes to send a server. The id is 0x1234 here so that the bytes
---- are the same each run: a real query draws one that cannot be guessed.
+--- A query for a host's IPv4 address, encoded as bytes to send to a server. The id is 0x1234 so the bytes are the
+--- same on each run. A real query uses an unpredictable id.
 function Example.query()
   local query = Dns.query("example.com", Dns.A, 0x1234)
   local bytes = assert(Dns.encode(query))
@@ -31,8 +30,8 @@ function Example.multicast_query()
   assert(question.name == "printer.local" and question.type == Dns.ANY and question.unicast_response)
 end
 
---- A response as a server sends it, with the names of its two answer records compressed to a pointer at the
---- question's: decode follows the pointer, and reads the data of each record by its type.
+--- A server response whose two answer names are compressed to a pointer at the question name. Decode follows the
+--- pointer and reads each record's data by its type.
 function Example.decode()
   local bytes = "\x12\x34\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00" ..
     "\x07example\x03com\x00\x00\x01\x00\x01" ..
@@ -49,16 +48,16 @@ function Example.decode()
   assert(assert(response.answers[2]).address == "2001:db8::1")
 end
 
---- Bytes that are no message are a failure to handle, never a raise: here the header counts an answer record that
---- the bytes do not hold.
+--- Invalid message bytes fail instead of raising. Here the header counts an answer record that the bytes do not
+--- contain.
 function Example.decode_refuses()
   local message, why = Dns.decode("\x00\x00\x81\x80\x00\x00\x00\x01\x00\x00\x00\x00")
   print(why)
   assert(message == nil and tostring(why) ~= "")
 end
 
---- A server's response to a query: [`Dns.reply`] repeats what a response repeats, and each record is written from
---- the field of its type, so no caller assembles the bytes of a record's data. A record that is read holds the
+--- A server response to a query. [`Dns.reply`] copies the fields a response repeats from the query. Each record
+--- encodes from the field for its type, so the caller does not assemble record data bytes. A decoded record holds the
 --- same field.
 function Example.reply()
   local asked = assert(Dns.encode(Dns.query("example.com", Dns.ANY, 7)))
@@ -121,7 +120,7 @@ function Example.reply()
   assert(lines[9] == "example.com ns1.example.com hostmaster.example.com 2024010101")
 end
 
---- A record of a type this module has no field for is its `rdata`, read and written as it is. Type 99 is one.
+--- A record type with no dedicated field uses `rdata`, which is read and written unchanged. Type 99 is one.
 function Example.rdata()
   local spf: Dns.Record = { name = "example.com", type = 99, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
     rdata = "\x0bv=spf1 -all" }
@@ -142,15 +141,15 @@ function Example.name()
   assert(#labels == 4 and labels[1] == "Front Desk. Printer" and labels[4] == "local")
 end
 
---- A name that is no name is refused with the reason, here a label over 63 bytes.
+--- An invalid name fails with a reason. Here a label is over 63 bytes.
 function Example.labels_refuses()
   local labels, why = Dns.labels(("a"):rep(64) .. ".example.com")
   print(why)
   assert(labels == nil and tostring(why) ~= "")
 end
 
---- The strings of a TXT record as the keys and values a service describes itself with (RFC 6763): keys in
---- lower case, the first of a key given twice, and "" for a key with no `=`.
+--- TXT record strings as service key-value pairs (RFC 6763): keys are in lower case, duplicate keys keep their first
+--- value, and a key with no `=` has value "".
 function Example.attributes()
   local attributes = Dns.attributes({ "txtvers=1", "Color=T", "Duplex", "color=F" })
   print(attributes["txtvers"], attributes["color"], attributes["duplex"] == "")

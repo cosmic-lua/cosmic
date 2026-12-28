@@ -1,6 +1,6 @@
---- The source of a declaration, read from files as they are now, with no database: what [`cosmic.doc`]'s `source` gives.
---- It goes by layout, as `cosmic fix` lays a file out: a declaration ends at the first `end` of its own indent, or
---- where the lines that carry it on do.
+--- Reads the source of a declaration directly from files, without a database. This backs [`cosmic.doc`]'s `source`.
+--- It relies on `cosmic fix` layout: a declaration ends at the first `end` with the same indent, or at the end of its
+--- continuation lines.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -12,14 +12,14 @@ local record Declared
   type Source = Source
 end
 
---- How many bytes of space `line` begins with.
+--- Returns the number of leading spaces in `line`.
 local function indent_of(line: string): integer
   return #(line:match("^ *") or "")
 end
 
---- The name `line` declares, qualified as it is written there ([`Shell.grep`], [`Held:close`], `Hit`), and whether what
---- it declares ends with an `end`; nil where it declares none. A variable is told only where it is a file's own, at
---- no indent.
+--- Returns the name `line` declares, qualified as written ([`Shell.grep`], [`Held:close`], `Hit`), and whether the
+--- declaration closes with `end`. Returns nil when `line` declares nothing. Variables are matched only at the file's
+--- top level, with no indent.
 local function declared(line: string): string?, boolean
   local code = line:match("^%s*local%s+(.*)$") or line:match("^%s*global%s+(.*)$") or line:match("^%s*(.*)$") or ""
   local name = code:match("^function%s+([%w_.:]+)")
@@ -33,7 +33,8 @@ local function declared(line: string): string?, boolean
   return line:match("^local%s+([%a_][%w_]*)%s*[,:=<]"), false
 end
 
---- Which lines of `text` begin inside a long string or a long comment: what looks like code there is none.
+--- Returns which lines of `text` begin inside a long string or a long comment. Text that looks like code there is not
+--- code.
 local function within(text: string): {integer: boolean}
   local out: mut {integer: boolean} = {}
   local line, at = 1, 1
@@ -66,8 +67,8 @@ local function within(text: string): {integer: boolean}
   end
 end
 
---- The name line `at` of `lines` declares, after the names of what holds it ([`Shell.Hit`]), and whether it ends with an
---- `end`; nil where it declares none.
+--- Returns the name declared on line `at` of `lines`, prefixed by its enclosing names ([`Shell.Hit`]), and whether
+--- the declaration ends with `end`. Returns nil if the line declares nothing.
 local function full_name(lines: {string}, inside: {integer: boolean}, at: integer): string?, boolean
   local line = lines[at] or ""
   local name, ended = declared(line)
@@ -86,15 +87,17 @@ local function full_name(lines: {string}, inside: {integer: boolean}, at: intege
   return dotted, ended
 end
 
---- The first line of the comment just above line `at` of `lines`, at its indent; `at` where there is none.
+--- Returns the first line of the comment directly above line `at` of `lines` at the same indent, or `at` if there is
+--- none.
 local function doc_start(lines: {string}, at: integer): integer
   local mark = (" "):rep(indent_of(lines[at] or "")) .. "--"
   while at > 1 and lines[at - 1]!:sub(1, #mark) == mark do at = at - 1 end
   return at
 end
 
---- The last line of the declaration that begins at line `at` of `lines`: its `end` where it is `ended`, else the last
---- of the lines that go deeper, close a bracket or are of a long string (`inside`, as [`within`] gives them).
+--- Returns the last line of the declaration starting at line `at` of `lines`. When `ended` is true, it is the
+--- matching `end`. Otherwise, it is the last line that indents deeper, closes a bracket, or belongs to a long string
+--- (`inside`, as [`within`] returns).
 local function last_line(lines: {string}, inside: {integer: boolean}, at: integer, ended: boolean): integer
   local head = lines[at] or ""
   local indent = indent_of(head)

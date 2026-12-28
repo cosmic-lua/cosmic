@@ -1,39 +1,30 @@
---- A command line's options and the words among them. A spec names each
---- option and whether it takes a value; everything else that begins with
---- "-" is refused, so a mistyped option is never read as a path. A
---- program whose first word is a command (`ledger report <file>`) reads
---- it with [`Flags.dispatch`], which hands each command the words after
---- it: `Flags.parse(argv, 1, spec)` reads no command, and would take
---- "report" for the file. `cosmic docs Flags.dispatch` shows such a
---- program whole.
+--- A command line's options and the words among them. A spec lists each option and whether it takes a value.
+--- Everything else that begins with "-" is refused, so a mistyped option is never read as a path. A program whose
+--- first word is a command (`ledger report <file>`) reads it with [`Flags.dispatch`], which passes each command the
+--- words after it. `Flags.parse(argv, 1, spec)` reads no command and would take "report" for the file.
+--- `cosmic docs Flags.dispatch` shows such a program whole.
 ---
---- The command line is the plain `{string}` a program's entry point is handed
---- (`return function(argv: {string}): integer`): the words after the
---- program's name. Slot 0, where the runtime puts the name, is not read; a
---- function that prints the name, as [`Flags.dispatch`] does in help, takes it
---- as an argument of its own.
+--- The command line is the `{string}` handed to a program's entry point (`return function(argv: {string}): integer`):
+--- the words after the program's name. Slot 0, where the runtime puts the name, is not read. A function that prints
+--- the name, as [`Flags.dispatch`] does in help, takes it as its own argument.
 ---
 ---     local got, why = Flags.parse(argv, 2, { ["--check"] = false, ["--jobs"] = true })
 ---     -- prog fix --check --jobs 4 a.tl
 ---     --   => got.set["--check"] == true, got.values["--jobs"] == "4", got.words = { "a.tl" }
 ---
---- An option that takes no value is read from `set`, one that takes a value
---- from `values` (`all` when it may be repeated).
+--- An option that takes no value is read from `set`, and one that takes a value is read from `values` (or `all` when
+--- it may be repeated).
 ---
---- A spec may describe its options rather than only name them -- `{
---- ["--jobs"] = { value = "n", about = "run n at once" } }` -- and
---- [`Flags.help`] writes a command's help from it. [`Flags.dispatch`] reads a
---- command first -- `prog build --jobs 4` -- parses the rest with that
---- command's own spec, and returns the help for `--help` from the same
---- descriptions.
---- A [`Flags.Documented`] adds what a program's help holds beyond its
---- commands -- topics, the order of its groups, the text around its
---- index -- for [`Flags.dispatch`] and [`Flags.program_help`] alike.
---- [`Flags.main`] runs a program's whole line with them, writing its help
---- and refusals and returning its exit status.
+--- A spec may describe its options rather than only list them, such as
+--- `{ ["--jobs"] = { value = "n", about = "run n at once" } }`. [`Flags.help`] writes a command's help from those
+--- descriptions. [`Flags.dispatch`] reads a command first (such as `prog build --jobs 4`), parses the rest with that
+--- command's spec, and returns the help for `--help` from the same descriptions. A [`Flags.Documented`] adds what a
+--- program's help holds beyond its commands (topics, group order, and text around its index) for both
+--- [`Flags.dispatch`] and [`Flags.program_help`]. [`Flags.main`] runs a program's command line with them, writes its
+--- help and refusals, and returns its exit status.
 ---
---- A test of such a program requires [`cosmic.flags.testing`]: it runs `main`
---- with what it writes caught, and holds each command to the rules of help.
+--- A test of such a program requires [`cosmic.flags.testing`]. It runs `main` with its output captured and checks
+--- each command against the help rules.
 
 local Distance = require("internal.cosmic.distance")
 local Failure = require("cosmic.failure")
@@ -86,21 +77,20 @@ local record Flags
     --- The values the option takes, for one that takes a value. [`Flags.parse`] refuses any other
     --- ("--level takes L, M, Q or H, not Z"), and help lists them after what the option does.
     choices?: {string}
-    --- That the value is a whole number, within the range's bounds: [`Flags.parse`] refuses any
-    --- other ("-n takes a whole number from 1 to 100, not 0"), holds it in [`Flags.Parsed`]'s
-    --- `integers`, and help shows the bounds.
+    --- Requires the value to be a whole number within the range's bounds. [`Flags.parse`] refuses any other value
+    --- ("-n takes a whole number from 1 to 100, not 0") and stores it in [`Flags.Parsed`]'s `integers`. Help shows
+    --- the bounds.
     integer?: Range
-    --- The value the option has when the line gives none, for one that takes a value. [`Flags.parse`]
-    --- puts it in `values` (and `integers`), but not in `all` or `given`, which hold what the line
-    --- gave; help shows it ("default: M"). One that the option's `choices` or `integer` refuse, or
-    --- one on a `required` option, raises.
+    --- The value used when the line omits an option that takes a value. [`Flags.parse`] puts it in `values` (and
+    --- `integers`), not in `all` or `given`, which hold what the line gave. Help shows it ("default: M"). A value
+    --- that the option's `choices` or `integer` refuses, or a default on a `required` option, raises.
     default?: string
-    --- Where an option that is gone went, for a line that still gives it: [`Flags.parse`] refuses it with
-    --- this after its name ("no such option: --read; `prog read` reads one back"), and help leaves it out.
+    --- Where a removed option moved, for a line that still gives it. [`Flags.parse`] refuses the option with this
+    --- text after its name ("no such option: --read; `prog read` reads one back"), and help leaves the option out.
     moved?: string
-    --- That the option's value may be "-" in place of a file: "input" for standard input, "output" for
-    --- standard output. The command reads or writes it with [`Flags.read`], [`Flags.reader`] or
-    --- [`Flags.write`], and help says so ("-: standard input").
+    --- Allows "-" in place of a file as the option's value: "input" for standard input, or "output" for standard
+    --- output. The command reads or writes it with [`Flags.read`], [`Flags.reader`] or [`Flags.write`], and help
+    --- notes it ("-: standard input").
     dash?: Dash
   end
 
@@ -125,21 +115,21 @@ local record Flags
     --- Each option given with a value, by name; the last one given wins. An option the line does
     --- not give holds its `default`, where its spec gives one.
     values: mut {string:string}
-    --- The value of each option in `values` whose spec says it is an `integer`, as one.
+    --- The value of each option in `values` whose spec marks it as an `integer`, parsed as an integer.
     integers: mut {string:integer}
     --- Each option given with a value, by name: every value it was
     --- given, in order, for an option that may be repeated.
     all: mut {string: mut {string}}
-    --- Every option given, by name, in order, once each time it was
-    --- given: what counts a repeat, or tells which came first.
+    --- Every option given, by name, in order, with one entry per occurrence. Use this to count repeats or check which
+    --- option came first.
     given: mut {string}
-    --- How many of `words` the line held before each of `given`: what a command that ties an option to the
-    --- word it follows reads (`prog a.txt --as csv b.txt`).
+    --- How many `words` appeared before each entry in `given`. A command reads this to tie an option to the word it
+    --- follows (`prog a.txt --as csv b.txt`).
     after: mut {integer}
     --- Every other word, in order.
     words: mut {string}
-    --- The words the command keeps for itself, unread, in order: set by [`Flags.dispatch`] for a command that
-    --- says which they are ([`Flags.Command`]'s `rest`), nil for any other and from [`Flags.parse`].
+    --- The unread words the command keeps for itself, in order. [`Flags.dispatch`] sets this for a command that
+    --- defines `rest` on [`Flags.Command`]. It is nil for other commands and from [`Flags.parse`].
     mut rest?: {string}
   end
 
@@ -153,7 +143,7 @@ local record Flags
     help: string
   end
 
-  --- One line a command can be typed as, for its help to show.
+  --- An example command line to show in a command's help.
   record Example
     --- What follows the command's name on the line ("--jobs 4 src");
     --- "" for the command alone.
@@ -175,46 +165,43 @@ local record Flags
     --- Lines to type, each with what it does, for help to show under
     --- "examples:" in the order given; none when nil.
     examples?: {Example}
-    --- Other commands of the program, or its topics, by name, for help
-    --- to end "see also:" with, in the order given; none when nil.
-    --- [`Flags.dispatch`] raises for a name that is not another of its
-    --- commands, "help" among them, or one of its [`Flags.Topic`]s.
+    --- Names of other commands or topics to list under "see also:" in help, in the order given; none when nil.
+    --- [`Flags.dispatch`] raises if a name is neither another command (including "help") nor one of its
+    --- [`Flags.Topic`]s.
     see?: {string}
-    --- The section of the program's help the command is listed under
-    --- ("Reports"); under "commands:" when nil or "", or "other
-    --- commands:" where another command names a section.
+    --- The help section the command is listed under ("Reports"). When nil or "", it appears under "commands:", or
+    --- under "other commands:" if another command names a section.
     group?: string
-    --- The word that runs the command where that is not its name in `commands`: an option's spelling
-    --- ("--version"), or "" for the command a first word that names no other runs, that word being the first
-    --- of its own (a file to run). [`Flags.dispatch`] raises where two commands are typed alike.
+    --- The word that runs the command when it is not its name in `commands`: an option's spelling ("--version"), or
+    --- "" for the fallback command that runs when the first word matches no other command. That unmatched first word
+    --- becomes the command's own first word (such as a file to run). [`Flags.dispatch`] raises if two commands are
+    --- typed the same way.
     typed?: string
-    --- The slot of the line from which the words are the command's own, read by no spec: those of a program
-    --- it starts, say, whose options are not its options. Given the line and the slot of its first word after
-    --- the command; nil where the line holds none. They are the `rest` of what `run` is given.
+    --- Returns the index in `argv` where the command's own words begin (not parsed by any spec), such as arguments
+    --- for a program it starts whose options are not its own. It receives `argv` and the index `from` of the first
+    --- word after the command, and returns nil when there are none. Those words become `rest` in the value passed to
+    --- `run`.
     rest?: function(argv: {string}, from: integer): integer?
-    --- The command's own commands, by the word that names each (`time add`, `cache clean`): each a command as
-    --- this one is, with its own `spec`, `usage`, `about` and `run`. [`Flags.dispatch`] runs the one the word
-    --- after this command names, reads the line with its spec alone, and refuses a line with that one's usage;
-    --- `prog help cmd sub` and `prog cmd sub --help` show its help. This command's help lists them under
-    --- "commands:", and its usage is `<a|b> ...` when it gives none. A command with these has no `spec` or `rest`
-    --- of its own, and holds one at least, or [`Flags.dispatch`] raises; nil for a command that has none.
+    --- Subcommands of this command, keyed by name (`time add`, `cache clean`), each with its own `spec`, `usage`,
+    --- `about` and `run`. [`Flags.dispatch`] runs the subcommand named after this command, parses the line with its
+    --- spec alone, and reports errors with its usage. Both `prog help cmd sub` and `prog cmd sub --help` show its
+    --- help. This command's help lists subcommands under "commands:", and its usage defaults to `<a|b> ...`. A
+    --- command with subcommands must have at least one and no `spec` or `rest` of its own, or [`Flags.dispatch`]
+    --- raises. Nil when the command has no subcommands.
     subcommands?: {string:Command}
-    --- That the command is one the program starts itself, or keeps for a script: it runs, and `--help` after it
-    --- shows its help, but the program's help, its parent's help and usage, and the names a refusal offers leave
-    --- it out.
+    --- Hides a command that the program starts itself or keeps for a script. It still runs and responds to `--help`,
+    --- but the program's help, its parent's help and usage, and the names a refusal lists leave it out.
     hidden?: boolean
-    --- Where a command that is gone went, for a line that still names it: [`Flags.dispatch`] refuses it with this
-    --- after its name ("no such command: draw; `prog rand` draws one"), and help and usage leave it out. Such a
-    --- command needs no other field, and none is read.
+    --- Where a removed command moved, for a line that still names it. [`Flags.dispatch`] refuses the command with
+    --- this text after its name ("no such command: draw; `prog rand` draws one"), and help and usage leave it out.
+    --- Such a command needs no other field, and none is read.
     moved?: string
-    --- Runs the command with what its line held, and returns its exit
-    --- status. None for a command only described, as the `cosmic`
-    --- verbs in cmd/cosmic/cli.tl are, which [`Flags.dispatch`] refuses to run.
+    --- Runs the command with the parsed line and returns its exit status. Nil for a command that is only described
+    --- (such as the `cosmic` verbs in cmd/cosmic/cli.tl), which [`Flags.dispatch`] refuses to run.
     run?: function(Parsed): integer
   end
 
-  --- A page of a program's help that is no command ("pairing",
-  --- "exit"): `prog help pairing` prints it, and the program's index
+  --- A help page that is not a command ("pairing", "exit"). `prog help pairing` prints it, and the program's index
   --- lists it under "topics:".
   record Topic
     --- One line on what it covers, for the index and the page's first
@@ -222,89 +209,91 @@ local record Flags
     about?: string
     --- The page: paragraphs, printed as written, so already wrapped.
     text?: string
-    --- The guide whose text is the page in place of `text`: `pairing` for `doc/guides/pairing.md`, which the
-    --- program carries as it carries every public guide of its project. [`Flags.dispatch`] reads it from the
-    --- program's documentation, and refuses `help` for the topic where that holds no such guide; it raises for a
-    --- topic that gives both, or a name that is "" or holds a "." or a "/". [`Flags.topic_help`] reads none.
+    --- The name of a guide to use as the page in place of `text` (for example, `pairing` for
+    --- `doc/guides/pairing.md`), carried by the program like every public guide of its project. [`Flags.dispatch`]
+    --- reads it from the program's documentation and refuses `help` for the topic if no such guide exists. It raises
+    --- if a topic sets both `text` and `guide`, or if `guide` is "" or contains "." or "/". [`Flags.topic_help`] does
+    --- not read guides.
     guide?: string
-    --- Commands and topics of the program, by name, for the page to end
-    --- "see also:" with, in the order given; none when nil.
-    --- [`Flags.dispatch`] raises for a name that is neither.
+    --- Names of commands and topics to list under "see also:" at the end of the page, in the order given; none when
+    --- nil. [`Flags.dispatch`] raises if a name is neither a command nor a topic.
     see?: {string}
   end
 
-  --- What [`Flags.dispatch`] reads of the program's documentation, for a program that documents its commands
-  --- as it documents its code: in doc comments, which the build indexes and the built program carries. Given
-  --- one, even an empty one, the program handles `docs`.
+  --- What [`Flags.dispatch`] reads of the program's documentation when commands are documented in doc comments, which
+  --- the build indexes and the built program carries. When this record is passed, even empty, the program handles
+  --- `docs`.
   record Documented
-    --- The module whose record documents the commands: the doc comment on its field `add` is the page of the
-    --- command `add`, shown after what [`Flags.help`] writes of it. The record may be the commands themselves,
-    --- each field a [`Flags.Command`], which the program then hands to [`Flags.dispatch`] by name. A command
-    --- with no such field has that help alone, as every command has where the documentation holds no such
-    --- module. A built program documents a module it carries that any module may require, or one under its own
-    --- `cmd/<name>/`, which it carries whether its main requires it or not (a test or an example aside); it carries
-    --- another where its main requires it, and documents the module a module it carries names as `pages` by a string
-    --- (`{ pages = "commands" }`), which it carries for that, but a test, an example, one under `internal/` and one of
-    --- another program's `cmd/<name>/`. The build follows the string through locals, fields and the modules a
-    --- `require` reaches (`{ pages = Names.pages }`), but not through what a function is given or returns, a loop,
-    --- an index that is no written string or a string made of others, for which it carries no module.
+    --- The module whose record documents the commands: the doc comment on its field `add` is the page of the command
+    --- `add`, shown after what [`Flags.help`] writes. The record may be the commands themselves, with each field a
+    --- [`Flags.Command`], which the program then passes to [`Flags.dispatch`] by name. A command with no matching
+    --- field gets only the [`Flags.help`] text, as does every command when the documentation holds no such module.
+    ---
+    --- A built program carries and documents any module under its own `cmd/<name>/` (other than a test or an example)
+    --- whether its main requires it or not. It carries other modules when its main requires them, and documents any
+    --- carried module that any module may require. It also carries and documents a module named by a string `pages`
+    --- field (`{ pages = "commands" }`) in a carried module, except a test, an example, a module under `internal/`,
+    --- or a module under another program's `cmd/<name>/`.
+    ---
+    --- The build follows that string through locals, fields, and modules reached by `require`
+    --- (`{ pages = Names.pages }`). It does not follow function arguments, return values, loops, non-literal indexes,
+    --- or strings built from other strings, and carries no module for those.
     pages?: string
-    --- The titles of the sections of the program's help ([`Flags.Command`]'s `group`), in the order to show
-    --- them; a title not among them follows, those in order by title. In order by title when nil.
+    --- The titles of the program's help sections ([`Flags.Command`]'s `group`), in display order. Any unlisted title
+    --- follows in order by title. When nil, all sections appear in order by title.
     groups?: {string}
-    --- The commands, by name, in the order to list them in their sections; one not among them follows, those
-    --- in order by name. In order by name when nil.
+    --- The command names in the order to list them within their sections. Any unlisted command follows in order by
+    --- name. When nil, all commands appear in order by name.
     order?: {string}
-    --- Whether the program's help lists each command as its line is typed, the usage [`Flags.help`] opens
-    --- with ("prog count [options] <file>"), in place of its name.
+    --- Whether the program's help lists each command by its full usage line from [`Flags.help`] ("prog count
+    --- [options] <file>") instead of its name.
     usages?: boolean
     --- What the program's help opens with, in place of its usage line.
     before?: string
     --- What the program's help ends with, in place of the lines that say how to read more.
     after?: string
-    --- The program's topics, by the word `help` takes for each, listed under "topics:" after the commands; a
-    --- topic's page may be one of the program's guides ([`Flags.Topic`]'s `guide`).
-    --- A name that is "", a command's or the word one is typed as, "help", "docs", or one that begins with
-    --- "-" raises. A program with a command named "help" handles `prog help` itself, so [`Flags.dispatch`]
-    --- prints no topic for it: that command can, with [`Flags.topic_help`].
+    --- The program's topics, keyed by the word `help` takes for each, listed under "topics:" after the commands. A
+    --- topic's page may be one of the program's guides ([`Flags.Topic`]'s `guide`). A topic name raises if it is "",
+    --- "help", "docs", starts with "-", or matches a command's name or `typed` word. A program with a command named
+    --- "help" handles `prog help` itself, so [`Flags.dispatch`] does not print topics for it; that command can use
+    --- [`Flags.topic_help`].
     topics?: {string:Topic}
-    --- The columns a line of help may reach, at least 1, for a command's examples and options and the index
-    --- alike, laid out as [`Flags.help`] lays out examples. When nil, examples keep within 80 and the rest
-    --- are not wrapped. `before`, `after` and a topic's text are printed as written.
+    --- Maximum line width in columns (at least 1) for a command's examples, its options, and the index, laid out as
+    --- [`Flags.help`] lays out examples. When nil, examples wrap to 80 columns and the rest are not wrapped.
+    --- `before`, `after`, and a topic's text are printed as written.
     width?: integer
   end
 
-  --- Where a command line writes: `out` for what was asked, `err` for
-  --- what went wrong. [`Flags.std_io`] gives the standard streams; a test
-  --- passes functions that keep the lines.
+  --- Output streams for a command: `out` for normal output and `err` for errors. [`Flags.std_io`] returns the
+  --- standard streams. A test passes functions that capture the lines.
   record Io
-    --- Writes a line of what was asked.
+    --- Writes a line of output.
     out: function(line: string)
-    --- Writes a line of what went wrong.
+    --- Writes a line of error output.
     err: function(line: string)
   end
 
-  --- What ends a command: it says why, and returns the exit code.
+  --- Ends a command: reports `why` and returns an exit code.
   type Verdict = function(why: string): integer
 
-  --- [`Flags.verdicts`]' three.
+  --- The three verdicts returned by [`Flags.verdicts`].
   record Verdicts
-    --- Says why on `err`, and returns [`Flags.FAILED`].
+    --- Writes `why` to `err` and returns [`Flags.FAILED`].
     failed: Verdict
-    --- Says why on `err`, and returns [`Flags.REFUSED`].
+    --- Writes `why` to `err` and returns [`Flags.REFUSED`].
     refused: Verdict
-    --- Says why on `err`, and returns [`Flags.UNDONE`].
+    --- Writes `why` to `err` and returns [`Flags.UNDONE`].
     undone: Verdict
   end
 
   --- The exit code of a command that failed: 1.
   FAILED: integer
-  --- The exit code of a command line refused as it was typed: 2, as
-  --- [`Flags.dispatch`]'s example gives for a word that names no command.
+  --- The exit code for a refused command line: 2. For example, [`Flags.dispatch`] uses it for a word that names no
+  --- command.
   REFUSED: integer
-  --- The exit code of a command that could not do what was asked: 5. A file it could not read or write,
-  --- a request that failed, or input data it refused. [`Flags.FAILED`] is the reply "no" (not found, a
-  --- check that did not pass); this is "could not tell".
+  --- The exit code of a command that could not complete its work: 5. Examples are an unreadable or unwritable file, a
+  --- failed request, or refused input data. [`Flags.FAILED`] means "no" (not found, or a check that did not pass).
+  --- This code means "could not tell".
   UNDONE: integer
 end
 
@@ -335,8 +324,8 @@ local function is_required(entry: boolean | Flags.Option): boolean
   return entry.required == true
 end
 
---- What a whole number within `range` is, as a refusal and help say it: "a whole number from 1
---- to 9", "at least 1", "at most 9", or none.
+--- Returns the phrase describing `range` for help and refusal messages: "a whole number from 1 to 9", "a whole
+--- number, at least 1", "a whole number, at most 9", or "a whole number".
 local function range_text(range: Flags.Range): string
   local min, max = range.min, range.max
   if min ~= nil and max ~= nil then
@@ -349,8 +338,8 @@ local function range_text(range: Flags.Range): string
   return "a whole number"
 end
 
---- Why the option `name` refuses `value`, by its `choices` or `integer`; "" when it takes it, and
---- the whole number it is when the option is an `integer`.
+--- Checks `value` against the `choices` or `integer` rule of option `name`. Returns a refusal message on mismatch, or
+--- "" when accepted. For an `integer` option, also returns the parsed integer.
 local function refusal_of(name: string, entry: Flags.Option, value: string): string, integer?
   local shown = if value == "" then "\"\"" else value end
   local choices = entry.choices
@@ -375,27 +364,22 @@ local function refusal_of(name: string, entry: Flags.Option, value: string): str
   return "", nil
 end
 
---- The names of `names` a mistyped `word` most likely meant, likeliest
---- first, at most three; none when nothing is near. The rule the
---- refusals of [`Flags.parse`] and [`Flags.dispatch`] end "did you mean"
---- by, for a program that words its own. A name is near when:
+--- Returns at most three entries from `names` that a mistyped `word` most likely meant, likeliest first, or none when
+--- nothing is near. [`Flags.parse`] and [`Flags.dispatch`] use this rule for their "did you mean" refusals, and a
+--- program can use it to word its own. A name is near when:
 ---
---- - `word` begins it and is shorter ("rep" for "report"); or
---- - it is within reach by edit distance: the fewest bytes inserted,
----   deleted or replaced, or adjacent pairs swapped, that turn one into
----   the other. The reach grows with `word`'s length, counted in
----   characters without its leading dashes: none under 3, then 1, 2
----   from 8 and 3 from 12.
----   So "biuld" is near "build" and "--chek" near "--check", and "ab"
----   is not near "ac".
+--- - `word` is a shorter prefix of it ("rep" for "report"); or
+--- - it is within reach by edit distance: the fewest byte insertions, deletions, replacements, or adjacent-pair swaps
+---   that turn one into the other. Reach grows with `word`'s length in characters without leading dashes: none under
+---   3, then 1, 2 from 8, and 3 from 12. So "biuld" is near "build", "--chek" is near "--check", and "ab" is not near
+---   "ac".
 ---
---- A name equal to `word` comes first, then the names `word` begins,
---- then the others by distance; ties go shorter first, then by name. A
---- name given twice is returned once.
+--- An exact match to `word` comes first, then names that start with `word`, then the rest by distance. Ties break by
+--- shorter length, then by name. A duplicate name is returned once.
 ---
 ---     Flags.nearest("stauts", { "start", "status", "stash" })  -- => { "status" }
 ---
---- `names` are the names it could have been.
+--- `names` lists the valid names.
 function Flags.nearest(word: string, names: {string}): {string}
   local bare = word:gsub("^%-+", "")
   local reach = Distance.reach(bare)
@@ -433,13 +417,12 @@ function Flags.nearest(word: string, names: {string}): {string}
   return out
 end
 
---- What a refusal of a mistyped `word` ends with when `names` holds any near
---- it by [`Flags.nearest`]'s rule: "; did you mean build?", or "; did you
---- mean one of build, built?". "" when none is near.
+--- Returns the "did you mean" suffix for a mistyped `word` using [`Flags.nearest`] on `names`: "; did you mean
+--- build?", or "; did you mean one of build, built?". Returns "" when no name is near.
 ---
 ---     Flags.meant("biuld", { "build", "test" })  -- => "; did you mean build?"
 ---
---- `names` are the names it could have been.
+--- `names` lists the valid names.
 function Flags.meant(word: string, names: {string}): string
   local found = Flags.nearest(word, names)
   if #found == 0 then
@@ -450,7 +433,7 @@ function Flags.meant(word: string, names: {string}): string
   return "; did you mean one of " .. table.concat(found, ", ") .. "?"
 end
 
---- `names` in order, as a list of its own.
+--- Returns a sorted copy of `names`.
 local function sorted(names: {string}): {string}
   local out: mut {string} = {}
   for _, name in ipairs(names) do
@@ -469,16 +452,15 @@ local function keys<V>(map: {string:V}): {string}
   return out
 end
 
---- [`Flags.parse`], for it and for [`Flags.dispatch`], whose commands take
---- options no spec names ("--help"): `also` holds those, for a refusal to
---- name beside the spec's when a mistyped option is near one, and `listed`
---- is what the refusal of an option that none is near ends with.
+--- Implements [`Flags.parse`] and is also called by [`Flags.dispatch`]. `also` lists extra option names not in `spec`
+--- (such as "--help") to include in "did you mean" suggestions. `listed` is the suffix appended to a refusal when no
+--- option is near.
 local function read(argv: {string}, from: integer, spec: {string:boolean | Flags.Option},
                     also: {string}, listed?: string): (Flags.Parsed) | (nil, Failure)
   local function nameable(name: string): boolean
     return name:sub(1, 1) == "-" and name ~= "-" and name ~= "--" and name:find("=", 2, true) == nil
   end
-  -- Each name a line may give, by the spec name it stands for.
+  -- Maps each option name a command line may give to its spec name.
   local named: mut {string:string} = {}
   for name in pairs(spec) do
     if not nameable(name) then
@@ -538,7 +520,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     local meant = Flags.meant(word, known)
     return "no such option: " .. shown .. (if meant ~= "" then meant else listed or "" end)
   end
-  -- Whether the spec names an option that begins with a digit ("-1"), which then is what such a word is.
+  -- True when the spec names an option that begins with a digit ("-1"); then such words are parsed as options.
   local digits = false
   for name in pairs(named) do
     if name:match("^%-%d") ~= nil then digits = true end
@@ -550,10 +532,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     parsed.given[#parsed.given + 1] = name
     parsed.after[#parsed.after + 1] = #parsed.words
   end
-  -- Records `name`'s value: `value` when the word held it, otherwise
-  -- the next word, which must not look like an option. `same` is how a
-  -- value is attached to `name` in one word, for the refusal to show.
-  -- `typed` is how the line spelled `name`, an alias or the name itself, for a refusal to show.
+  -- Records the value of `name`: `value` when attached to the same word, or the next word when it does not look like
+  -- an option. `same` is the separator used to attach a value in one word, shown in refusal messages. `typed` is how
+  -- the command line spelled `name` (the name or an alias), also for refusal messages.
   local function valued(name: string, value: string?, same: string, typed: string): string
     if value == nil then
       cursor = cursor + 1
@@ -584,9 +565,8 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     parsed.after[#parsed.after + 1] = #parsed.words
     return ""
   end
-  -- Whether `word` is a one-dash option the spec names whole, of more
-  -- than one letter, with its value after "=" ("-std=c99"): not a
-  -- cluster, as "-n=3" is.
+  -- Returns whether `word` is a multi-letter single-dash option named whole in the spec with a value after "="
+  -- ("-std=c99"), rather than a cluster like "-n=3".
   local function whole(word: string): boolean
     local name = word:match("^(%-[^=]+)=")
     return name ~= nil and #name > 2 and named[name] ~= nil
@@ -673,67 +653,56 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
   return parsed
 end
 
---- Parses command line options. Reads `argv` from slot `from` on: 1
---- for a program's own `argv`, 2 for a verb's, whose slot 1 is the verb.
---- `spec` maps each option, written as it is typed ("--check", "-v"), to
---- whether it takes a value: `true` or `false`, or a [`Flags.Option`], which
---- takes one when it names its `value`. The value is the next word, or
---- what follows "=" in the same word for a "--" option or a one-dash
---- option named whole ("--jobs=4", "-std=c99"). A lone "-" is a word, and
---- "--" ends the options: every word after it is a word even when it
---- begins with "-". A word that begins with "-" and a digit ("-5",
---- "-0.5", "-90m") is a word too, a negative number or a span of time,
---- and may be an option's value; where the spec names any option that
---- begins so ("-1"), every such word is read as an option. A file run as `cosmic
---- f.tl` gets its words as typed, a "--" among them. So for `cosmic f.tl
---- -- --email x`, Flags.parse from slot 1 reads "--email" and "x" as
---- words. Write `cosmic f.tl --email x`.
+--- Parses command line options from `argv`, starting at slot `from`: 1 for a program's own `argv`, or 2 for a verb
+--- whose slot 1 is the verb. `spec` maps each option as typed ("--check", "-v") to `true` (takes a value), `false`
+--- (takes no value), or a [`Flags.Option`] (takes a value when `value` is set).
 ---
---- A word with one "-" that the spec does not name whole is a cluster of
---- one-letter options, as getopt reads one: "-vq" is "-v -q", and a
---- letter that takes a value takes the rest of the word ("-n3", "-vn3";
---- "-n=3" is "=3", as getopt has it) or, at the word's end, the next
---- word ("-vn 3"). A letter in a cluster is one ASCII letter or digit;
---- a spec may name "-foo" or "-é" whole, and then that word is that
---- option, never a cluster.
+--- An option's value is the next word, or the text after "=" in the same word for a "--" option or a whole one-dash
+--- option ("--jobs=4", "-std=c99"). A lone "-" is a word. "--" ends the options, so every word after it is a word
+--- even when it begins with "-". A word starting with "-" and a digit ("-5", "-0.5", "-90m") is a word too, such as a
+--- negative number or a span of time, and may be an option's value. If `spec` names any option that begins with "-"
+--- and a digit ("-1"), every such word is read as an option. A file run as `cosmic f.tl` gets its words as typed,
+--- including "--". For `cosmic f.tl -- --email x`, Flags.parse from slot 1 reads "--email" and "x" as words. Write
+--- `cosmic f.tl --email x`.
 ---
---- Returns nil and why for an option the spec does not name ("no such
---- option: --chek; did you mean --check?", the names [`Flags.nearest`]
---- returns for it, when any is near), a value
---- given to one that takes none, an option the spec marks `required` that
---- the line does not give ("--jobs is required"; the first by name when
---- several are missing), or one whose value is missing: the end
---- of the line, or a next word that looks like an option -- one that
---- begins with "-" and is not a lone "-", a number `tonumber` reads
---- ("-1", "-0.5"; not "-inf") or a word that begins with "-" and a digit
---- ("-90m") -- so a mistyped option ("--jobs --chek")
---- is never read as a value. A value that begins with "-" is given in
---- the same word: "--jobs=--x", "-std=-x", "-n--x". It refuses a value
---- outside an option's `choices` or `integer` range too ("-n takes a whole
---- number from 1 to 9, not 0"). An alias is read as the option it spells,
---- and an option the line does not give holds its `default`. A spec key
---- that is not an option ("x", "-", "--"), or that holds an "=" no word
---- could reach ("--a=b"), raises, as does an [`Option`] whose `value` is
---- "", and one whose `aliases`, `choices`, `integer` or `default` the
---- [`Option`] fields' own text says raise.
+--- A word with one "-" that `spec` does not name whole is a cluster of one-letter options, as getopt reads one. "-vq"
+--- is "-v -q". A letter that takes a value takes the rest of the word ("-n3", "-vn3"; "-n=3" is "=3", as in getopt)
+--- or, at the word's end, the next word ("-vn 3"). A letter in a cluster is one ASCII letter or digit. A spec may
+--- name "-foo" or "-é" whole, and then that word is that option, never a cluster.
+---
+--- Returns nil and a failure when:
+---
+--- - the line gives an option not in `spec` ("no such option: --chek; did you mean --check?", using [`Flags.nearest`]
+---   when any name is near);
+--- - a value is given to an option that takes none;
+--- - a `required` option is missing ("--jobs is required", reporting the first missing option by name);
+--- - an option's value is missing at the end of the line, or the next word looks like an option (starts with "-", and
+---   is not a lone "-", a number `tonumber` reads like "-1" or "-0.5" but not "-inf", or a word starting with "-" and
+---   a digit like "-90m"), so a mistyped option ("--jobs --chek") is never read as a value; or
+--- - a value is outside an option's `choices` or `integer` range ("-n takes a whole number from 1 to 9, not 0").
+---
+--- Pass a value that begins with "-" in the same word: "--jobs=--x", "-std=-x", "-n--x". An alias is recorded as the
+--- option it stands for. An omitted option holds its `default`.
+---
+--- Raises when a spec key is not an option ("x", "-", "--") or contains "=" ("--a=b"), when an [`Option`] has `value`
+--- set to "", or when `aliases`, `choices`, `integer`, or `default` breaks the rules documented on [`Option`].
 function Flags.parse(argv: {string}, from: integer,
                      spec: {string:boolean | Flags.Option}): (Flags.Parsed) | (nil, Failure)
   return read(argv, from, spec, {})
 end
 
---- How many characters `text` shows as: its UTF-8 characters, or its
---- bytes when it is not UTF-8.
+--- Returns the length of `text` in UTF-8 characters, or in bytes when it is not valid UTF-8.
 local function columns(text: string): integer
   return utf8.len(text) or #text
 end
 
---- One line of a help column: what it is of, and what that does.
+--- One row of a help table: its `head` and its description (`about`).
 local record Row
   head: string
   about: string?
 end
 
---- How wide the widest head of `rows` shows.
+--- Returns the width of the widest `head` in `rows`.
 local function row_width(rows: {Row}): integer
   local width = 0
   for _, row in ipairs(rows) do
@@ -742,9 +711,8 @@ local function row_width(rows: {Row}): integer
   return width
 end
 
---- How many columns a row's lines take with its head padded to `column`:
---- what it does follows the head, and a line of it after a newline stands
---- as written, from the line's start.
+--- Returns the maximum width of `row` with its head padded to `column`. The first line of `about` follows the head;
+--- lines after a newline start at the left margin.
 local function row_reach(row: Row, column: integer): integer
   local about = row.about
   if about == nil or about == "" then
@@ -757,8 +725,7 @@ local function row_reach(row: Row, column: integer): integer
   return reach
 end
 
---- `text`'s words, in lines of at most `room` columns where a word
---- allows: a word wider than that has a line of its own.
+--- Wraps `text` into lines of at most `room` columns. A word wider than `room` goes on its own line.
 local function wrapped(text: string, room: integer): {string}
   local lines: mut {string} = {}
   local line = ""
@@ -776,12 +743,10 @@ local function wrapped(text: string, room: integer): {string}
   return lines
 end
 
---- Each of `rows` as help lists it: indented two spaces, its head padded
---- to `column` where what it does follows. With `wrap`, a row whose line
---- would pass that many columns has what it does wrapped at them, under
---- the column, beginning on a line of its own after a head wider than
---- the column; a row that fits, one whose words run over lines of their
---- own, and one that says only spaces are left as they are written.
+--- Formats `rows` for help output: each row is indented two spaces, with its head padded to `column` when `about`
+--- follows. When `wrap` is given and a row exceeds `wrap` columns, `about` wraps to fit under `column` (starting on
+--- the next line if the head is wider than `column`). Rows that fit, rows with newlines in `about`, and rows whose
+--- `about` is only spaces are left as written.
 local function row_lines(rows: {Row}, column: integer, wrap?: integer): {string}
   local lines: mut {string} = {}
   local indent = string.rep(" ", 2 + column + 2)
@@ -809,16 +774,16 @@ local function row_lines(rows: {Row}, column: integer, wrap?: integer): {string}
   return lines
 end
 
---- What [`line_count`] reads of a row, measured once for every column it is tried at.
+--- Precomputed measurements of a row for [`line_count`], measured once and reused across candidate columns.
 local record Measure
   --- The head's width.
   head: integer
-  --- Whether the row's line stands as written at any column: nothing said beside the head, words over lines of
-  --- their own, or only spaces.
+  --- Whether the row's line stays as written at any column: nothing beside the head, text on lines of its own, or
+  --- only spaces.
   whole: boolean
-  --- The width of what it does, all on one line.
+  --- The single-line width of `about`.
   first: integer
-  --- The width of each of its words, as [`wrapped`] takes them.
+  --- The width of each word in `about`, as [`wrapped`] splits them.
   words: {integer}
 end
 
@@ -840,8 +805,8 @@ local function measures(rows: {Row}): {Measure}
   return out
 end
 
---- How many lines [`row_lines`] makes of the rows `measured`, laid out at `column` within `wrap`, without making
---- them.
+--- Returns the number of lines [`row_lines`] would produce for `measured` at `column` within `wrap`, without building
+--- the strings.
 local function line_count(measured: {Measure}, column: integer, wrap: integer): integer
   local count = 0
   local room = wrap - (2 + column + 2)
@@ -866,15 +831,11 @@ local function line_count(measured: {Measure}, column: integer, wrap: integer): 
   return count
 end
 
---- The column what `rows` do starts at, counted from the end of the
---- indent, for lines that stay within `wrap` columns: the widest head
---- when `wrap` is nil or every row's line fits there. Otherwise the
---- widest head of a row whose line fits alone, so a head too wide for
---- that takes a line of its own; 0 where none fits. A column that lays
---- `rows` out in fewer lines wins over that one: another row's head
---- width, or 0. So one wide head with a short line does not push every
---- other row's line past the edge. A row with nothing said beside its
---- head moves no column.
+--- Returns the column where descriptions start (counted from the end of the indent) to keep lines within `wrap`
+--- columns. Returns the widest head when `wrap` is nil or every row fits there. Otherwise starts with the widest head
+--- of a row that fits alone (or 0 if none fits), so an overly wide head takes a line of its own. Another row's head
+--- width or 0 wins if it lays out `rows` in fewer lines, so one wide head with a short description does not push
+--- every other row past `wrap`. Rows with no description do not affect the column.
 local function row_column(rows: {Row}, wrap?: integer): integer
   local widest = row_width(rows)
   if wrap == nil then
@@ -918,14 +879,14 @@ local function row_column(rows: {Row}, wrap?: integer): integer
   return column
 end
 
---- `rows` as [`row_lines`] lays them out within `wrap` columns, or in
---- one column, unwrapped, when nil.
+--- Returns `rows` as [`row_lines`] lays them out within `wrap` columns, or in one column, unwrapped, when `wrap` is
+--- nil.
 local function laid_out(rows: {Row}, wrap?: integer): {string}
   return row_lines(rows, row_column(rows, wrap), wrap)
 end
 
---- Each option `spec` names, as help shows it -- its name and the name
---- of its value -- with what it does: sorted by name without its dashes.
+--- Returns the help rows for the options in `spec`, sorted by name without leading dashes. Each row holds an option's
+--- name, its value's name, and what it does.
 local function option_rows(spec: {string:boolean | Flags.Option}): {Row}
   local names: mut {string} = {}
   for name, entry in pairs(spec) do
@@ -980,10 +941,9 @@ local function option_rows(spec: {string:boolean | Flags.Option}): {Row}
   return rows
 end
 
---- The options `spec` names, one line each as [`Flags.help`] lists them:
---- indented two spaces, sorted, what each does in a column. "" when it
---- names none. For help of another shape that still lists options the
---- same way. Returns the lines, without a newline after the last.
+--- Returns the options in `spec`, one per line as [`Flags.help`] lists them, without a trailing newline. Each line is
+--- indented two spaces, sorted by name, with what each option does aligned in a column. Returns "" when `spec` has no
+--- options. Use this for help of another shape that still lists options the same way.
 function Flags.options(spec: {string:boolean | Flags.Option}): string
   local rows = option_rows(spec)
   return table.concat(row_lines(rows, row_width(rows)), "\n")
@@ -995,7 +955,8 @@ local record Typed
   command: Flags.Command
 end
 
---- The subcommands of `command` as they are typed, in order by word, less the hidden ones and those that are gone.
+--- Returns the subcommands of `command` as they are typed, sorted by word, excluding hidden ones and those that are
+--- gone.
 local function typed_subcommands(command: Flags.Command): {Typed}
   local listed: mut {Typed} = {}
   local subcommands = command.subcommands or {}
@@ -1010,7 +971,7 @@ local function typed_subcommands(command: Flags.Command): {Typed}
   return listed
 end
 
---- `commands` without those that moved, which are refused and not offered.
+--- Returns `commands` without the commands that moved, which are refused and not offered.
 local function standing(commands: {string:Flags.Command}): {string:Flags.Command}
   local kept: mut {string:Flags.Command} = {}
   for held, command in pairs(commands) do
@@ -1019,8 +980,8 @@ local function standing(commands: {string:Flags.Command}): {string:Flags.Command
   return kept
 end
 
---- What follows `command` in its usage line: its `usage`; else, for one with subcommands, each word that runs one
---- ("<add|now> ..."); else "[options]" where it takes any, and "" where it takes none.
+--- Returns what follows `command` in its usage line. Uses its `usage` if set. Otherwise, returns its subcommand words
+--- ("<add|now> ..."), "[options]" if it takes options, or "" if it takes none.
 local function usage_of(command: Flags.Command): string
   local given = command.usage
   if given ~= nil then return given end
@@ -1035,8 +996,8 @@ local function usage_of(command: Flags.Command): string
   return if next(command.spec or {}) ~= nil then "[options]" else "" end
 end
 
---- The line `command` is typed as, for its help: `program`, the word that runs it (`name`, or its `typed`), and
---- its usage ([`usage_of`]).
+--- Returns how `command` is typed in help: `program`, the word that runs it (`name` or its `typed`), and its usage
+--- ([`usage_of`]).
 local function typed_line(program: string, name: string, command: Flags.Command): string
   local words: mut {string} = { program }
   local typed = command.typed or name
@@ -1046,34 +1007,34 @@ local function typed_line(program: string, name: string, command: Flags.Command)
   return table.concat(words, " ")
 end
 
---- The word `command`, held as `name`, is listed by: the word that runs it, or "<" and its name and ">" for the
---- command no word names.
+--- Returns the label for `command` (held as `name`): the word that runs it, or `name` wrapped in "<" and ">" when no
+--- word runs it.
 local function shown(name: string, command: Flags.Command): string
   local typed = command.typed or name
   return if typed ~= "" then typed else "<" .. name .. ">" end
 end
 
---- What help calls `command`, held as `name`: `program` and the word that runs it, or `program` alone for the
---- command no word names.
+--- Returns how help names `command` (held as `name`): `program` followed by the word that runs it, or `program` alone
+--- when no word runs it.
 local function called(program: string, name: string, command: Flags.Command): string
   local typed = command.typed or name
   return if typed ~= "" then program .. " " .. typed else program end
 end
 
---- A command's help, written from its record: the usage line, `about`
---- when given, and each option the command's `spec` names with its
---- value's name and what it does, as a [`Flags.Option`] describes it:
---- one named `false` is listed bare, and one named `true` with
---- "<value>". An option the line must give ends "(required)". Then its
---- `subcommands`, each by its word, usage and `about` under "commands:",
---- with a line that says how to ask for one's help. Then its
---- `examples`, each line after `name` beside what it does, and its `see`
---- names after "see also:", as written: given one command, it cannot
---- tell a name that is no command. A command with neither reads as one
---- that has no such fields. Columns are
---- aligned by characters, not bytes. `run` is not read, so a program with
---- one command, or a tool that runs its command itself, describes it the
---- way [`Flags.dispatch`] describes each of its own. It ends without a newline.
+--- Returns a command's help text built from its record, with no trailing newline. It includes:
+---
+--- - the usage line and `about`, when given
+--- - each option in `spec` with its value's name and description, as [`Flags.Option`] describes: an option set to
+---   `false` is listed bare, one set to `true` is listed with "<value>", and a required option ends with "(required)"
+--- - `subcommands` under "commands:", each with its word, usage, and `about`, plus a line showing how to ask for a
+---   subcommand's help
+--- - `examples`, each shown after `name` beside what it does
+--- - `see` names after "see also:", shown as written because this function sees only one command and cannot check
+---   whether a name exists
+---
+--- If `examples` or `see` is absent, that section is omitted. Columns are aligned by characters, not bytes. `run` is
+--- not read, so a single-command program or a tool that runs its own command can format help the same way
+--- [`Flags.dispatch`] does.
 ---
 ---     usage: prog count [options] <file>...
 ---
@@ -1089,14 +1050,11 @@ end
 ---
 ---     see also: words
 ---
---- The examples keep within `width` columns where their words allow, 80
---- when nil, and so do `about` and the options where `width` is given.
---- An `about` past the width is wrapped at it, unless it runs over lines
---- of its own or says only spaces, which are left as written. Where every
---- line of a section fits beside the widest head, the section is laid out
---- as above. Otherwise what a row does is wrapped, in a column as wide as
---- the widest head of a row that fits alone, and a head wider than that
---- has a line of its own with what it does on the lines under it:
+--- Examples wrap within `width` columns (80 when nil) where word lengths allow. When `width` is given, `about` and
+--- options wrap within it too. An `about` wider than `width` is wrapped unless it spans multiple lines or contains
+--- only spaces, in which case it is left as written. If every line of a section fits beside the widest head, the
+--- section uses the layout above. Otherwise, each row's description wraps in a column as wide as the widest head of a
+--- row that fits alone. A head wider than that gets its own line, with its description on the lines under it:
 ---
 ---     examples:
 ---       prog count notes.txt  the lines of one file
@@ -1104,10 +1062,10 @@ end
 ---                             each file's count, eight at once, leaving out the
 ---                             generated files
 ---
---- `name` is what the usage line calls it: the program, and the command's own
---- word after it when it has one ("prog count"); not empty, or this raises.
---- `width` is the columns a line may reach, at least 1, or this raises: an
---- example's 80, and an option's and `about`'s unbounded, when nil.
+--- `name` is what the usage line prints for the command: the program name, followed by the command's own word when it
+--- has one ("prog count"). Raises if `name` is empty. `width` is the maximum line width in columns and must be at
+--- least 1, or this raises. When `width` is nil, examples wrap at 80 columns, while options and `about` are
+--- unwrapped.
 function Flags.help(command: Flags.Command, name: string, width?: integer): string
   if name == "" then
     error("flags: help's name is empty", 2)
@@ -1171,12 +1129,12 @@ function Flags.help(command: Flags.Command, name: string, width?: integer): stri
   return table.concat(parts, "\n")
 end
 
---- The usage line of `command`, as its help's first line and every refusal's end give it ("usage: prog count
---- [options] <file>"), or of the subcommand that `words` name, one level a word: "usage: prog time add <time>
+--- Returns the usage line of `command` as shown at the top of its help and at the end of each refusal ("usage: prog
+--- count [options] <file>"). When `words` is given, walks one subcommand level per word: "usage: prog time add <time>
 --- <duration>" for `Flags.usage(time, "prog time", { "add" })`. The walk stops at a word that names no
---- subcommand, and the line is then that of the last command reached. `name` is what its usage line calls it:
---- the program, and the command's own word after it when it has one ("prog time"); not empty, or this raises.
---- `words` are the words that name its subcommands, outermost first; none when nil.
+--- subcommand, returning the usage line of the last command reached. `name` is what the usage line prints for the
+--- command: the program name, followed by the command's own word when it has one ("prog time"). Raises if `name` is
+--- empty. `words` lists subcommand names from outermost to innermost, or none when nil.
 function Flags.usage(command: Flags.Command, name: string, words?: {string}): string
   if name == "" then
     error("flags: usage's name is empty", 2)
@@ -1191,11 +1149,9 @@ function Flags.usage(command: Flags.Command, name: string, words?: {string}): st
   return "usage: " .. (if usage ~= "" then called_as .. " " .. usage else called_as end)
 end
 
---- A topic's page, as `prog help <topic>` prints it: its name and
---- `about` ("pairing: how a device is paired with"), its `text`, and
---- its `see` names after "see also:". Each part is left out where it is
---- nil or empty, and the page ends without a newline. A topic's `guide`
---- is not read here: [`Flags.dispatch`] reads it as the topic's `text`.
+--- Returns a topic's help page as `prog help <topic>` prints it: its name and `about` ("pairing: how a device is
+--- paired with"), its `text`, and its `see` names after "see also:". Omits any part that is nil or empty, and adds no
+--- trailing newline. A topic's `guide` is not read here. [`Flags.dispatch`] reads it as the topic's `text`.
 ---
 ---     pairing: how a device is paired with
 ---
@@ -1203,7 +1159,7 @@ end
 ---
 ---     see also: pair, unpair
 ---
---- `name` is the word `help` takes for it; not empty, or this raises.
+--- `name` is the word `help` takes for the topic. Raises if `name` is empty.
 function Flags.topic_help(topic: Flags.Topic, name: string): string
   if name == "" then
     error("flags: a topic's name is empty", 2)
@@ -1221,23 +1177,21 @@ function Flags.topic_help(topic: Flags.Topic, name: string): string
   return table.concat(parts, "\n")
 end
 
---- The help of `program` as a whole, as `prog help` prints it: a usage
---- line, then each command with its `about`, under "commands:" in order by
---- name. Where any names a `group`, each group is a section under its
---- title, the sections in order by title, and the commands that name
---- none come last, under "other commands:". Where any command takes
---- options, it ends with a line that says how to ask for a command's.
+--- Returns the top-level help for `program` as `prog help` prints it: a usage line followed by each command and its
+--- `about` under "commands:", sorted by name. If any command sets `group`, each group becomes a section under its
+--- title, sorted by title, and ungrouped commands come last under "other commands:". If any command takes options,
+--- the output ends with a line showing how to ask for a command's help.
 ---
---- `documented` changes that as its fields say ([`Flags.Documented`]): the
---- sections in the order of its `groups` and the commands in its `order`,
---- each listed as typed where `usages` is set, `before` in place of the
---- usage line, its `topics` under "topics:" after the commands, by name,
---- and `after` in place of the last lines. Given at all, and where
---- `commands` holds no `docs`, the index ends with a line that says how to
---- search the documentation, which [`Flags.dispatch`] then handles. One
---- column holds every section's names, topics' among them, and where
---- `width` is given what each does is laid out within it as
---- [`Flags.help`] lays out examples; a width below 1 raises.
+--- `documented` customizes this layout ([`Flags.Documented`]):
+---
+--- - `groups` and `order` set the order of sections and commands.
+--- - `usages` lists each command as typed.
+--- - `before` replaces the usage line, and `after` replaces the trailing lines.
+--- - `topics` adds a "topics:" section after the commands, sorted by name.
+---
+--- When `documented` is given and `commands` has no `docs` command, the index ends with a line showing how to search
+--- the documentation, which [`Flags.dispatch`] handles. All sections, including topics, share one name column. When
+--- `width` is given, descriptions wrap within it as [`Flags.help`] wraps examples. Raises if `width` is below 1.
 ---
 ---     usage: prog <command> [options]
 ---
@@ -1355,11 +1309,10 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   return table.concat(lines, "\n")
 end
 
---- Whether the words from `from` on ask for a command's help: "--help"
---- or "-h" before any "--", when `spec` does not name it -- even where
---- an option's value would go, which [`Flags.parse`] refuses anyway. For
---- a program that reads its own line, as [`Flags.dispatch`] does not:
---- its refusals and its help are then the same rule's.
+--- Returns whether the words from `from` onward ask for a command's help. Matches "--help" or "-h" before any "--"
+--- when `spec` does not define that option, even where an option's value would go (which [`Flags.parse`] refuses
+--- anyway). Use this in a program that parses its own arguments instead of using [`Flags.dispatch`], so its help and
+--- refusal rules match.
 function Flags.asks_help(argv: {string}, from: integer,
                          spec: {string:boolean | Flags.Option}): boolean
   local slot = from
@@ -1373,10 +1326,10 @@ function Flags.asks_help(argv: {string}, from: integer,
   return false
 end
 
---- The program's documentation as [`cosmic.doc`] reads it: the rows of the program's own store, with each
---- command a field of the pages record documents shown, and searched, with what its help says of it: its usage
---- line, `about`, options and examples. The modules are required here, when
---- a program asks, so one that never asks loads neither; its build carries both all the same.
+--- Returns the program's documentation via [`cosmic.doc`] from the program's own store. For each command documented
+--- by a field in the pages record, includes its usage line, `about`, options, and examples for display and search.
+--- The modules are required lazily here so a program that never asks for documentation loads neither, though its
+--- build still carries both.
 local function documentation(program: string, commands: {string:Flags.Command},
                              documented: Flags.Documented): Doc.View?, string
   local library = require("cosmic.doc")
@@ -1424,7 +1377,7 @@ local function documentation(program: string, commands: {string:Flags.Command},
   return view, ""
 end
 
---- Whether the usage line `usage` leaves out an option of `spec`, one that is gone aside.
+--- Returns whether `usage` omits an option from `spec`, ignoring options that moved.
 local function unshown(spec: {string:boolean | Flags.Option}, usage: string): boolean
   local named: mut {string:boolean} = {}
   for word in usage:gmatch("%-[%w-]+") do
@@ -1438,8 +1391,8 @@ local function unshown(spec: {string:boolean | Flags.Option}, usage: string): bo
   return false
 end
 
---- The help of the command `name`: what [`Flags.help`] writes of it, then the doc comment of its field of the
---- pages record, where `documented` names one and the field has a comment.
+--- Returns the help for command `name`: the output of [`Flags.help`], followed by the doc comment of its field in the
+--- pages record when `documented` names one and that field has a comment.
 local function command_help(program: string, name: string, commands: {string:Flags.Command},
                             documented?: Flags.Documented): string?, string
   local described = assert(commands[name])
@@ -1461,15 +1414,16 @@ local function command_help(program: string, name: string, commands: {string:Fla
   return if comment ~= "" then help .. "\n\n" .. comment else help end, ""
 end
 
---- The help of the `help` command [`Flags.dispatch`] handles itself, which takes a topic too where there are any.
+--- Returns the help text for the built-in `help` command handled by [`Flags.dispatch`], including topics when any are
+--- defined.
 local function help_help(program: string, topics: boolean): string
   local what = if topics then "command or topic" else "command" end
   return "usage: " .. program .. " help [" .. what .. "]\n\n" ..
     "What a " .. what .. " is and how to use it; with none, every command there is."
 end
 
---- The page of the topic `name`: [`Flags.topic_help`]'s, its text read from its guide where it names one. Nil and
---- why where the documentation cannot be read or holds no such guide.
+--- Returns the help page for topic `name` via [`Flags.topic_help`], reading its text from its guide when it names
+--- one. Returns nil and an error message if the documentation cannot be read or has no such guide.
 local function topic_page(program: string, name: string, topic: Flags.Topic, commands: {string:Flags.Command},
                           documented: Flags.Documented): string?, string
   local guide = topic.guide
@@ -1490,15 +1444,15 @@ local function topic_page(program: string, name: string, topic: Flags.Topic, com
   return nil, "the topic " .. name .. "'s guide, doc/guides/" .. guide .. ".md, is not in the documentation"
 end
 
---- The help of the `docs` command [`Flags.dispatch`] handles itself.
+--- Returns the help text for the built-in `docs` command handled by [`Flags.dispatch`].
 local function docs_help(program: string): string
   return "usage: " .. program .. " docs [words...]\n\n" ..
     "What the program's documentation says of the words: a module or a symbol by its name, or the pages\n" ..
     "that hold the words. With no words, every module there is."
 end
 
---- What `prog docs <words...>` shows: the page [`cosmic.doc`] writes of the words from the program's own
---- documentation, or nil and why when they name and find nothing. It takes no option but `--help`.
+--- Returns the output for `prog docs <words...>` from the program's own documentation via [`cosmic.doc`], or nil and
+--- a failure when nothing matches. Accepts no option other than `--help`.
 local function docs_answer(argv: {string}, from: integer, program: string, commands: {string:Flags.Command},
                            documented: Flags.Documented): (Flags.Dispatched) | (nil, Failure)
   if Flags.asks_help(argv, from, {}) then
@@ -1527,8 +1481,8 @@ local function docs_answer(argv: {string}, from: integer, program: string, comma
   return { code = 0, help = table.concat(lines, "\n") }
 end
 
--- Whether Flags.dispatch runs one of `commands`, or help, for `word`: a refusal from there ends with
--- its own usage line.
+-- Returns whether Flags.dispatch runs one of `commands` or help for `word`. When it does, a refusal ends with that
+-- command's own usage line.
 local function reaches(commands: {string:Flags.Command}, word?: string): boolean
   if word == "help" then return true end
   local named = if word ~= nil then commands[word] else nil end
@@ -1541,96 +1495,96 @@ local function reaches(commands: {string:Flags.Command}, word?: string): boolean
   return false
 end
 
---- Runs the command named at `argv[from]`: parses the words after it
---- with that command's spec, as `Flags.parse(argv, from + 1, spec)`
---- would, and returns what its `run` returns. Returns nil and why, and
---- runs nothing, when the line names no command, one `commands` does not
---- hold -- an option before the command is one; "no such command: biuld;
---- did you mean build?" where [`Flags.nearest`] returns any, of the
---- commands and "help", as of a command's options and "--help" -- or a line the
---- command's spec refuses, or a command with no `run`. For a line the
---- spec refuses, `why` holds the command's name, the refusal and its usage
---- line -- "build: --jobs is required; usage: prog build [options] <file>"
---- -- so a program that prints `why` shows how to type the line. An option
---- it does not know and has none near, where the usage line says
---- `[options]`, is refused with the help that lists them. Only the
---- first line of a multi-line `usage` is shown. Empty
---- `commands` raises, as does a command whose `see` names itself or no
---- command of `commands` ("help" is one, held or not) or topic of
---- `documented`'s, a topic whose `see` names itself or neither, or a
---- topic named "", as a command is, or as an option is, whatever the
---- line: a caller's mistake, met by its first run. The first such
---- command by name is the one named, then the first such topic.
+--- Runs the command named at `argv[from]`. Parses the remaining arguments with that command's spec, as
+--- `Flags.parse(argv, from + 1, spec)` does, and returns what its `run` returns.
 ---
---- Help is returned rather than run -- `code` 0 and `help` for the
---- caller to print -- when the command is "--help" or "-h", or "help"
---- and `commands` holds no command of that name (`prog help build`
---- gets build's; `prog help --help` the program's), or when
---- "--help" or "-h" comes after a command whose spec does not name it,
---- before any "--" -- even as what would be an option's value, which
---- [`Flags.parse`] refuses anyway. Each command's help is [`Flags.help`]'s,
---- from its spec, `usage`, `about`, `examples` and `see`; the program's
---- lists every command's `about`, in order by name: under "commands:",
---- or, where any command names a `group`, each group under its title, the
---- titles in order, and the rest last under "other commands:", as
---- [`Flags.program_help`] writes it. `help` given more than one word is
---- refused. `prog help help` gets a page of its own, as `prog help docs`
---- does where the program handles `docs`. Where `documented` holds topics,
---- `prog help <topic>` gets [`Flags.topic_help`]'s page, its text read
---- from the program's guide where the topic names one ([`Flags.Topic`]'s
---- `guide`), and a word `help` is given that is neither is refused as "no
---- such command or topic", with the names near it of both, "help" among
---- them, and "docs" where the program handles it.
+--- Returns nil and `why`, without running anything, if:
 ---
---- A command is run by its name in `commands`, or by the word it says it is
---- typed as ([`Flags.Command`]'s `typed`), and then not by its name: an
---- option's spelling ("--version"), or no word at all, which is the command
---- a first word that names no other runs, that word being the first of its
---- own ("prog notes.txt"), and a line of no words runs it too. With such a command no first word is refused as
---- no command, a mistyped one among them, and a file named "help" is not
---- run. Help calls a command as it is typed, and `help` takes that word or
---- the name. A command's `rest` says from which slot the words are its
---- own, which its spec does not read and its `run` is given as `rest`.
---- Two commands typed alike raise, as does one typed as "help", "-h" or
---- "--help", and a `rest` that begins before the command's first word.
+--- - the line names no command
+--- - the command is not in `commands`, including when an option appears before the command (suggests "no such
+---   command: biuld; did you mean build?" when [`Flags.nearest`] matches a command or "help", just as it suggests
+---   from a command's options and "--help")
+--- - the command's spec refuses the line
+--- - the command has no `run`
 ---
---- A command with `subcommands` runs the one the word after it names, as
---- this runs one of `commands`: that one's spec reads the rest of the
---- line, and a refusal names both, with that one's usage ("time: add:
---- --days needs a value; usage: prog time add [options] <time>").
---- `prog help time add`, `prog time help add` and `prog time add --help`
---- get its help, and `prog time --help` the command's, which lists
---- them. A command with both `subcommands` and a `spec` or a `rest`
---- raises, as does one whose `subcommands` are empty; a subcommand's
---- own record is checked when the line reaches it.
+--- When the spec refuses the line, `why` includes the command's name, the refusal, and its usage line ("build: --jobs
+--- is required; usage: prog build [options] <file>"), so printing `why` shows how to type the line. For an unknown
+--- option with no close match, if the usage line includes `[options]`, the refusal includes the option help list.
+--- Only the first line of a multi-line `usage` is shown.
 ---
---- With `documented`, the program reads its own documentation, which
---- `cosmic build` carries in it ([`Flags.Documented`]). A command's help
---- ends with the doc comment of its field of the `pages` record. `docs`,
---- where `commands` holds no command of that name, shows what
---- [`cosmic.doc`] writes of the words after it: a module or a symbol the
---- program documents, by name, else the doc comments and guides that hold
---- the words, and the commands whose help does -- their `about`, usage
---- line, options and examples, shown on the command's page -- a misspelled
---- word put right; with no words, every module
---- documented. Words that name and find nothing are refused, as a command
---- that is none is. The program's help says `docs` is there, and orders
---- its sections as `groups` gives them and its commands as `order` does,
---- lists each as it is typed where `usages` is set, and opens and ends
---- with `before` and `after` where they are given, within its `width`. A test of either reads the
---- documentation, so it declares `Test.policy { store_text = true }`.
+--- Raises on invalid definitions regardless of the input, so caller mistakes fail on the first run:
+---
+--- - `commands` is empty
+--- - a topic is named "", "help" or "docs", has a command's name or the word one is typed as, or starts with "-" like
+---   an option
+--- - a command's `see` names itself, or names neither a command in `commands` ("help" counts whether defined or not)
+---   nor a topic in `documented`
+--- - a topic's `see` names itself, or names neither a command nor a topic
+---
+--- Invalid commands are reported first by name, followed by invalid topics.
+---
+--- Help is returned instead of running a command, with `code` 0 and `help` for the caller to print, in three cases:
+---
+--- - the command is "--help" or "-h"
+--- - the command is "help" and `commands` holds no command of that name (`prog help build` returns build's help;
+---   `prog help --help` returns the program's)
+--- - "--help" or "-h" appears after a command whose spec does not name it, before any "--", even in the position of
+---   an option's value (which [`Flags.parse`] refuses anyway)
+---
+--- Each command's help comes from [`Flags.help`], using its spec, `usage`, `about`, `examples` and `see`. The
+--- program's help comes from [`Flags.program_help`]. It lists every command's `about` in order by name under
+--- "commands:". When any command names a `group`, it lists each group under its title in order, with the rest last
+--- under "other commands:".
+---
+--- `help` with more than one word is refused. `prog help help` returns its own page, and `prog help docs` does the
+--- same when the program handles `docs`. When `documented` holds topics, `prog help <topic>` returns
+--- [`Flags.topic_help`]'s page, reading its text from the program's guide when the topic names one (`guide` in
+--- [`Flags.Topic`]). A word given to `help` that matches neither a command nor a topic is refused as "no such command
+--- or topic". The error suggests nearby names from both, including "help" and, when the program handles it, "docs".
+---
+--- A command is matched by its name in `commands`, or by its `typed` field ([`Flags.Command`]). When `typed` is set,
+--- the command's name in `commands` does not run it. `typed` can be an option spelling ("--version") or an empty
+--- string. A command with an empty `typed` runs when the first word matches no other command, taking that word as its
+--- own first argument ("prog notes.txt"), and also runs on an empty line. When such a command exists, no first word
+--- is refused as an unknown command, including a mistyped one, and a file named "help" is not run. Help shows each
+--- command as it is typed, and `help` accepts either the `typed` word or the command's name. A command's `rest` says
+--- from which slot the remaining words belong to the command; its spec does not parse them, and `run` receives them
+--- as `rest`. Dispatch raises if two commands are typed alike, if one is typed as "help", "-h" or "--help", or if
+--- `rest` begins before the command's first word.
+---
+--- A command with `subcommands` runs the subcommand named by the word after it, in the same way `commands` are
+--- dispatched. The subcommand's spec parses the rest of the line. A refusal names both the command and the
+--- subcommand, with the subcommand's usage: "time: add: --days needs a value; usage: prog time add [options] <time>".
+--- `prog help time add`, `prog time help add` and `prog time add --help` return the subcommand's help.
+--- `prog time --help` returns the command's help, which lists its subcommands. Dispatch raises if a command has
+--- `subcommands` along with `spec` or `rest`, or if `subcommands` is empty. A subcommand's own record is checked when
+--- the line reaches it.
+---
+--- With `documented`, the program reads the documentation that `cosmic build` embeds in it ([`Flags.Documented`]).
+--- Each command's help ends with the doc comment of its field in the `pages` record. When `commands` holds no command
+--- named `docs`, `docs` shows what [`cosmic.doc`] produces for the words after it:
+---
+--- - with no words, every documented module
+--- - a documented module or symbol, by name
+--- - otherwise, the doc comments, guides and commands whose help matches the words (a command's `about`, usage line,
+---   options and examples, shown on the command's page), correcting a misspelled word
+---
+--- Words that match and find nothing are refused, as an unknown command is. The program's help mentions `docs`. It
+--- orders its sections by `groups` and its commands by `order`, and lists each command as it is typed when `usages`
+--- is set. It opens with `before` and ends with `after` when they are given, and lays out its lines within `width`.
+--- A test of `help` or `docs` reads the documentation, so it declares `Test.policy { store_text = true }`.
 ---
 ---     local ran, why = Flags.dispatch(argv, 1, commands, "prog")
 ---     if ran == nil then local _, _ = Fs.stderr:write("prog: " .. tostring(why) .. "\n") return 2 end
 ---     if ran.help ~= "" then print(ran.help) end
 ---     return ran.code
 ---
---- `program` is what help calls the program ("prog" in `prog build --help`): not read from `argv`, which holds
---- the words after the program's name.
+--- `program` is the name help shows for the program ("prog" in `prog build --help`). It is not read from `argv`,
+--- which holds only the words after the program's name.
 function Flags.dispatch(argv: {string}, from: integer,
                         commands: {string:Flags.Command}, program: string,
                         documented?: Flags.Documented): (Flags.Dispatched) | (nil, Failure)
-  -- What a word that names a command that is gone is refused with; every other use is of the commands there are.
+  -- Refusal messages for removed commands; everything else uses only the active commands.
   local gone: mut {string:string} = {}
   for held, command in pairs(commands) do
     if command.moved ~= nil then gone[held] = command.moved end
@@ -1639,7 +1593,7 @@ function Flags.dispatch(argv: {string}, from: integer,
   if next(commands) == nil then
     error("flags: dispatch needs a command to choose among", 2)
   end
-  -- The module the program names as its pages, which a run from source reads an error's guidance from.
+  -- Record the pages module so a run from source can read error guidance from it.
   if documented ~= nil and documented.pages ~= nil and source_run.script ~= nil then
     source_run.pages = documented.pages
   end
@@ -1707,7 +1661,7 @@ function Flags.dispatch(argv: {string}, from: integer,
     if asked == nil then
       return { code = 0, help = Flags.program_help(program, commands, documented) }
     end
-    -- A command is asked about by the word that runs it, or by its name: the command no word runs has no other.
+    -- Match a `typed` word to its command name; an empty `typed` has no word to match.
     for _, held in ipairs(sorted(keys(commands))) do
       local other = commands[held]
       if other ~= nil and other.typed == asked and asked ~= "" then asked = held end
@@ -1787,7 +1741,7 @@ function Flags.dispatch(argv: {string}, from: integer,
       return nil, Failure.new("needs a command: " .. table.concat(names, ", "))
     end
   end
-  -- A line that names no command runs the one typed by no word, as a first word that names none does.
+  -- An empty line runs the command with an empty `typed`, just like an unrecognized first word.
   name = name or ""
   local went = gone[name]
   if went ~= nil then
@@ -1804,7 +1758,8 @@ function Flags.dispatch(argv: {string}, from: integer,
     local unnamed: string? = nil
     for _, held in ipairs(sorted(keys(commands))) do
       local other = commands[held]
-      -- An empty word names no command: it is the first word of the one typed by none (a file named "").
+      -- An empty word does not match a command; it goes to the command with an empty `typed` as its first word (such
+      -- as a file named "").
       if other ~= nil and other.typed == name and name ~= "" then
         command, name = other, held
       elseif other ~= nil and other.typed == "" then
@@ -1827,7 +1782,7 @@ function Flags.dispatch(argv: {string}, from: integer,
     end
     return nil, Failure.new("no such command: " .. name .. Flags.meant(name, known))
   end
-  -- The words the command keeps are not its spec's to read.
+  -- Split off the words the command keeps in `rest` so its spec does not parse them.
   local own = argv
   local kept: {string} = {}
   local keeps = command.rest
@@ -1845,11 +1800,11 @@ function Flags.dispatch(argv: {string}, from: integer,
   end
   local subcommands = command.subcommands
   if subcommands ~= nil and argv[first] ~= "--help" and argv[first] ~= "-h" then
-    -- The word after the command names one of its own, which reads the rest of the line.
+    -- Dispatch the word after the command to its subcommands, which parse the rest of the line.
     local answered, why = Flags.dispatch(argv, first, subcommands, called(program, name, command))
     if answered == nil then
-      -- A line that names none of its subcommands gets the command's own usage, naming them; a
-      -- refusal by one of them, or by help, ends with its own.
+      -- Append the command's usage when the line names no subcommand. A refusal from a subcommand or from help
+      -- already ends with its own usage.
       local usage = if reaches(subcommands, argv[first]) then "" else "; " .. Flags.usage(command, called(program, name, command)) end
       return nil, Failure.new(name .. ": " .. why.message .. usage)
     end
@@ -1864,15 +1819,16 @@ function Flags.dispatch(argv: {string}, from: integer,
     return { code = 0, help = help }
   end
   local usage_line = Flags.usage(command, called(program, name, command))
-  -- A program's own `help` command says what it likes of a command typed by no word.
+  -- When the program defines its own `help` command, it handles help for a command with an empty `typed`.
   local helped = command.typed ~= "" or commands["help"] == nil
-  -- `--help` after the program's name asks about the program, so a command typed by no word is asked about by name.
+  -- `--help` after the program's name asks about the program, so a command with an empty `typed` is asked about by
+  -- name.
   local asks = if command.typed == "" then program .. " help " .. name else called(program, name, command) .. " --help" end
   local listed = if spec["--help"] == nil and helped and unshown(spec, usage_line) then
     "; `" .. asks .. "` lists the options" else "" end
   local parsed, why = read(own, first, spec, { "--help" }, listed)
   if parsed == nil then
-    -- A command typed by no word is not named in its refusal: the line never said it.
+    -- A command with an empty `typed` is not named in its refusal, because the line never named it.
     local label = if command.typed == "" then "" else name .. ": " end
     return nil, Failure.new(label .. why.message .. "; " .. usage_line)
   end
@@ -1884,16 +1840,12 @@ function Flags.dispatch(argv: {string}, from: integer,
   return { code = run(parsed), help = "" }
 end
 
---- Runs the command line `argv`, the words after the program's name, as a
---- program's main does, and returns its exit status. An empty line
---- writes the program's help ([`Flags.program_help`]) to `to.out` and
---- returns [`Flags.REFUSED`], even where a command is typed by no word
---- (which [`Flags.dispatch`] runs for an empty line). Any other line is
---- [`Flags.dispatch`]'s from slot 1: help it returns goes to `to.out`
---- with the status 0, a command's `run` returns its own status, and a
---- line it refuses is said on `to.err` with where the commands are
---- listed, and the status is [`Flags.REFUSED`]. `to` is
---- [`Flags.std_io`]'s when nil. It raises where [`Flags.dispatch`] does.
+--- Runs `argv` (the words after the program's name) as a program's main function and returns its exit status. An
+--- empty line writes the program's help ([`Flags.program_help`]) to `to.out` and returns [`Flags.REFUSED`], even when
+--- a command has an empty `typed` (which [`Flags.dispatch`] runs for an empty line). Any other line is passed to
+--- [`Flags.dispatch`] from slot 1: returned help goes to `to.out` with status 0, a command's `run` returns its own
+--- status, and a refusal goes to `to.err` with a hint showing how to list the commands, returning [`Flags.REFUSED`].
+--- `to` defaults to [`Flags.std_io`] when nil. Raises in the same cases as [`Flags.dispatch`].
 ---
 ---     return function(argv: {string}): integer
 ---       return Flags.main(argv, commands, "prog", documented, Flags.std_io(function(line: string): string
@@ -1923,10 +1875,9 @@ function Flags.main(argv: {string}, commands: {string:Flags.Command}, program: s
   return ran.code
 end
 
---- The standard streams: `out` writes a line to standard output as it
---- is, `err` one to standard error as `said` words it where given (the
---- program's name before it, say). A write that fails, as to a closed
---- pipe, is dropped: a command's output has nowhere else to say so.
+--- Returns standard output and standard error writers. `out` writes a line to standard output as given. `err` writes
+--- a line to standard error, transformed by `said` when provided (for example, to prefix the program's name). Write
+--- failures, such as a closed pipe, are ignored because a command has nowhere else to report them.
 ---
 ---     local streams = Flags.std_io(function(line: string): string return "prog: " .. line end)
 ---     streams.err("no such file") -- prog: no such file
@@ -1942,8 +1893,8 @@ function Flags.std_io(said?: function(line: string): string): Flags.Io
   }
 end
 
---- What ends a command, saying why on `err`: `failed` returns
---- [`Flags.FAILED`], `refused` [`Flags.REFUSED`], `undone` [`Flags.UNDONE`].
+--- Returns helpers that write a reason to `err` and return an exit status: `failed` returns [`Flags.FAILED`],
+--- `refused` returns [`Flags.REFUSED`], and `undone` returns [`Flags.UNDONE`].
 ---
 ---     local ends = Flags.verdicts(Flags.std_io().err)
 ---     return ends.refused("give one path") -- 2
@@ -1964,14 +1915,14 @@ function Flags.verdicts(err: function(line: string)): Flags.Verdicts
   }
 end
 
---- What refuses a command line of `command`, called as `name`: it says `<why>; <usage line>` on `err`,
---- and returns [`Flags.REFUSED`]. The words after why name the subcommand whose usage line it ends with,
---- outermost first, as [`Flags.usage`] takes them; a word that names none stops there.
+--- Returns a function that refuses a command line for `command` (called as `name`). It writes `<why>; <usage line>`
+--- to `err` and returns [`Flags.REFUSED`]. Extra arguments after `why` name the subcommand whose usage line is shown,
+--- outermost first, as [`Flags.usage`] takes them; an unrecognized word stops traversal.
 ---
 ---     local refuse = Flags.refuser(command, "prog", Flags.std_io().err)
 ---     return refuse("give one path", "count") -- give one path; usage: prog count [options] <file>...
 ---
---- `name` is the words it is called as; not empty, or a refusal raises.
+--- `name` is how the command is called. It must not be empty, or a refusal raises.
 function Flags.refuser(command: Flags.Command, name: string, err: function(line: string)):
     function(why: string, ...: string): integer
   return function(why: string, ...: string): integer
@@ -1980,22 +1931,20 @@ function Flags.refuser(command: Flags.Command, name: string, err: function(line:
   end
 end
 
---- How a message names the file `path`: "standard input" for "-", the path as it is otherwise. A command
---- that writes to `path` names "-" with [`Flags.output_name`].
+--- Returns the display name for input `path`: "standard input" for "-", and `path` itself otherwise. For an output
+--- path, use [`Flags.output_name`].
 function Flags.input_name(path: string): string
   return if path == "-" then "standard input" else path end
 end
 
---- How a message names the file `path` a command writes: "standard output" for "-", the path otherwise.
+--- Returns the display name for output `path`: "standard output" for "-", and `path` itself otherwise.
 function Flags.output_name(path: string): string
   return if path == "-" then "standard output" else path end
 end
 
---- The Reader over the file `path` names, or over standard input for "-", the word a command line gives
---- for it in place of a file. Standard input that is a terminal is refused, since nothing would end its
---- bytes: nil and "standard input is a terminal; pipe the input in, or name a file". A Reader over
---- standard input borrows the descriptor, which stays open; one over a file closes it at its end, or at
---- `close` ([`Stream.open`]).
+--- Returns a Reader for `path`, or for standard input when `path` is "-". If standard input is a terminal, it fails
+--- with "standard input is a terminal; pipe the input in, or name a file". A Reader over standard input borrows the
+--- descriptor and leaves it open. A Reader over a file closes it at end of input or on `close` ([`Stream.open`]).
 ---
 ---     local reader, why = Flags.reader(parsed.words[1] or "-")
 function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
@@ -2007,9 +1956,8 @@ function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
   return streams.from_fd(Fs.stdin.fd)
 end
 
---- The bytes of the file `path` names, read whole, or of all of standard input for "-", which
---- [`Flags.reader`] refuses where it is a terminal. Nil and why, naming the file, where they cannot be
---- read.
+--- Reads and returns all bytes of `path`, or of standard input when `path` is "-". Fails when standard input is a
+--- terminal ([`Flags.reader`]) or when the input cannot be read, returning nil and a failure naming the file.
 ---
 ---     local text, why = Flags.read(parsed.values["--key"])
 ---     -- cosmic tool --key - < key.pem: the key from standard input
@@ -2022,10 +1970,10 @@ function Flags.read(path: string): (string) | (nil, Failure)
   return text
 end
 
---- Writes `data` whole to the file `path` names, through [`Fs.write_output`] (a new file is renamed into
---- place once complete, standard output or a device is written in place), or to standard output for
---- "-". Nil and why, naming the file, when the bytes did not all go. `mode` is the file's mode, as
---- [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask. Returns true when they all went.
+--- Writes all of `data` to `path` through [`Fs.write_output`], or to standard output when `path` is "-".
+--- [`Fs.write_output`] renames a new file into place once complete, and writes standard output or a device in place.
+--- `mode` sets the file's mode as [`Fs.write_output`] takes it; nil keeps a replaced file's mode, minus the umask.
+--- Returns true on success, or nil and a failure naming the file if not all bytes were written.
 function Flags.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   if path ~= "-" then return Fs.write_output(path, data, mode) end
   local wrote, why = Fs.stdout:write(data)
@@ -2033,15 +1981,16 @@ function Flags.write(path: string, data: string, mode?: integer): (true) | (nil,
   return true
 end
 
---- `why` said of standard input, before the path it names: the path is the spool's, which no caller gave.
+--- Prefixes `why` with "standard input: ", because the path inside `why` is the internal spool path rather than one
+--- the caller gave.
 local function unspooled(why: Failure): Failure
   local words = "standard input: " .. tostring(why)
   return if why.errno ~= 0 then Failure.system(why.errno, nil, words) else Failure.new(words) end
 end
 
---- `bytes`, standard input's (read with [`Flags.read`]`("-")`), kept in a new file named `name` in a
---- directory of its own, for what opens a file by its path where "-" is given. The file is removed as the
---- [`Flags.Spool`] is closed:
+--- Writes `bytes` (for example, standard input read with [`Flags.read`]`("-")`) to a new file named `name` in its own
+--- temporary directory, for callers that need a file path when "-" is given. Closing the returned [`Flags.Spool`]
+--- removes the file:
 ---
 ---     local bytes, why = Flags.read("-")
 ---     if bytes == nil then return refused(why) end
@@ -2050,8 +1999,8 @@ end
 ---     local _ <close> = spool
 ---     open(spool.path)
 ---
---- `name` is the file's name, which a message that names the file shows. `mode` is the file's mode, as
---- [`Fs.write`] takes it (0755 for an executable).
+--- `name` is the file's name, which appears in messages that name the file. `mode` is the file's mode as [`Fs.write`]
+--- takes it (0755 for an executable).
 function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool) | (nil, Failure)
   local dir, dir_why = Fs.mkdtemp("cosmic-stdin-")
   if dir == nil then return nil, unspooled(dir_why) end
@@ -2064,13 +2013,13 @@ function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool)
   return { path = path, dir = dir }
 end
 
---- The refusal of a command line that gives "-" for standard input more than once among the `names` of
---- `values` (a [`Flags.Parsed`]'s, say), since standard input is read once: "--account and --key both
---- read standard input, which is read once; give one of them a file". "" when at most one does.
+--- Returns a refusal when more than one of `names` in `values` (such as from [`Flags.Parsed`]) is "-", since standard
+--- input is read once. For example: "--account and --key both read standard input, which is read once; give one of
+--- them a file". Returns "" when at most one is "-".
 ---
 ---     local why = Flags.one_stdin(parsed.values, { "--account", "--key" })
 ---
---- `names` are the names of `values` that are read as files; one `values` lacks is skipped.
+--- `names` lists the keys of `values` that are read as files. Any name absent from `values` is skipped.
 function Flags.one_stdin(values: {string:string}, names: {string}): string
   local named: mut {string} = {}
   for _, name in ipairs(names) do

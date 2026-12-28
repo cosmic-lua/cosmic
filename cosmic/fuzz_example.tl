@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.fuzz`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.fuzz`]. `cosmic docs` shows each under the symbol it demonstrates, and `cosmic test`
+--- runs them like any other test. See the `examples` table in doc/design.md.
 
 local Codec = require("cosmic.codec")
 local Fuzz = require("cosmic.fuzz")
@@ -29,10 +28,8 @@ function Example.target()
   assert(#first == 8 and table.concat(first, "|") == table.concat(again, "|"))
 end
 
---- A reader of `name=value` that forgets a value may hold a "=". The run
---- finds an input it is wrong for, and the report names a small one: it is
---- shrunk before it is shown. `iters` fixes how many inputs it draws, which a
---- run of the tests otherwise chooses.
+--- A `name=value` reader that forgets a value may hold a "=". The run finds a failing input and shrinks it to a small
+--- one before showing it. `iters` sets how many inputs the run draws, which the test runner otherwise chooses.
 function Example.run()
   local function value_of(line: string): string?
     return line:match("^[a-z]+=([^=]*)$")
@@ -57,10 +54,9 @@ function Example.run()
   assert(not Fuzz.replay(property, "name=="))
 end
 
---- Inputs close to a good one reach further into a parser than arbitrary
---- bytes do. The labels say how far they reached, and `requires` fails
---- the run when no input reached one, so a generator whose inputs are all
---- refused at once is found out.
+--- Inputs close to a valid one reach further into a parser than arbitrary bytes do. Labels record how far inputs
+--- reach, and `requires` fails the run if no input reaches a label. This catches a generator whose inputs are all
+--- refused at once.
 function Example.mutate()
   local checked = Fuzz.run({
     name = "example hex mutated",

@@ -1,33 +1,25 @@
---- The message text of the few errno failures a program using cosmic's
---- filesystem calls is likely to meet, each with what to check when it
---- happens. A failing [`cosmic.sys`] call returns `nil, message, errno`,
---- and a wrapper such as [`cosmic.fs`] returns a [`cosmic.failure`] that holds
---- the path and that message, written `path: No such file or directory`
---- by `tostring`. The message is the same on every
---- OS ([`sys.errno_message`] returns it). `cosmic docs ENOENT`, or any
---- field below, finds this page, and an uncaught error that ends with one
---- of the messages is followed by what its field says ([`Errors.guidance`]).
+--- The message text of the few errno failures a program using cosmic's filesystem calls is likely to meet, each with
+--- what to check when it happens. A failing [`cosmic.sys`] call returns `nil, message, errno`. A wrapper such as
+--- [`cosmic.fs`] returns a [`cosmic.failure`] that holds the path and that message, written
+--- `path: No such file or directory` by `tostring`. The message is the same on every OS ([`sys.errno_message`]
+--- returns it). `cosmic docs ENOENT`, or any field below, finds this page. When an uncaught error ends with one of
+--- these messages, [`Errors.guidance`] shows what its field says.
 local record Errno
-  --- the path does not exist -- check it is spelled right, and that
-  --- every parent directory already exists; cosmic.fs creates no
-  --- parent directories on its own
+  --- The path does not exist. Check that it is spelled right and that every parent directory already exists.
+  --- cosmic.fs creates no parent directories on its own.
   ENOENT: string
-  --- the process does not have permission for this path -- check its
-  --- ownership and mode, cosmic.fs.stat's own fields
+  --- The process does not have permission for this path. Check its ownership and mode (the fields of cosmic.fs.stat).
   EACCES: string
-  --- something is already at this path -- cosmic.fs.remove it first,
-  --- or use a call that tolerates an existing target
+  --- Something is already at this path. Remove it first with cosmic.fs.remove, or use a call that tolerates an
+  --- existing target.
   EEXIST: string
-  --- a path segment that should be a directory is a plain file
-  --- instead -- check every component up to the last
+  --- A path segment expected to be a directory is a plain file instead. Check every component up to the last.
   ENOTDIR: string
-  --- the path names a directory where a file was expected -- reading
-  --- or writing needs a file path, not a directory
+  --- The path names a directory where a file was expected. Reading or writing needs a file path, not a directory.
   EISDIR: string
-  --- the filesystem holding this path is full
+  --- The filesystem holding this path is full.
   ENOSPC: string
-  --- this process already has too many files open -- close ones no
-  --- longer needed before opening more
+  --- This process already has too many files open. Close unused files before opening more.
   EMFILE: string
 end
 

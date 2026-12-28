@@ -1,10 +1,6 @@
---- One entry point over whatever archive format a file turns out to
---- be: detected from its first bytes, walked through a single entry
---- shape shared by tar (plain or compressed) and zip, and extracted to
---- a destination directory with the usual path-escape refusals a
---- caller expects from something unpacking bytes it did not write;
---- and written, the format chosen by the file's name, through the one
---- writer shape tar and zip share.
+--- Reads, extracts and writes tar (plain or compressed) and zip archives through one interface. Reading detects the
+--- format from the first bytes and walks entries through one shared shape. Extraction rejects path escapes outside
+--- the destination directory. Writing picks the format from the file name and uses one shared writer shape.
 
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
@@ -17,18 +13,14 @@ local Zip = require("cosmic.zip")
 local RelativeName = require("internal.cosmic.relative_name")
 local String = require("cosmic.string")
 
---- What a function of this module returns when it refuses what it
---- read or was asked: nil and a Failure of `why` under the module's
---- name. A failure it met (an open's, a read's, a write's) is passed on
---- as it is.
+--- Returns nil and a Failure of `why` under the module's name when a function refuses its input or arguments.
+--- Failures from open, read or write pass through unchanged.
 local refuse <const> = Failure.refuser("archive")
 
 local record Archive
-  --- One entry of an archive, whichever format it came from: the
-  --- [`Stream.ArchiveEntry`] that tar's and zip's entries are. Teal's
-  --- interface conformance is nominal, so the interface is declared in
-  --- [`cosmic.stream`], which [`cosmic.tar`] and [`cosmic.zip`] can
-  --- require, and not here, where both are required.
+  --- One entry of an archive, in any format: the [`Stream.ArchiveEntry`] used by tar and zip. Teal's interface
+  --- conformance is nominal, so [`cosmic.stream`] declares it instead of this module, which requires both
+  --- [`cosmic.tar`] and [`cosmic.zip`].
   type Entry = Stream.ArchiveEntry
 
   --- What walks an archive's entries: the [`Stream.ArchiveReader`] that
@@ -79,35 +71,30 @@ local record Archive
     --- Asked with a path already stripped; false skips the entry. Not
     --- asked about a symlink that `links` leaves out.
     filter?: function(string): boolean
-    --- "skip" (the default) or "create". Created symlinks are made
-    --- last, after every other entry, and nothing is ever written
-    --- through one, so no symlink -- this archive's or one already in
-    --- `dest` -- can redirect a write outside `dest`. A link's target
-    --- may pass only through directories already extracted, never
-    --- through another link or a name that does not exist yet.
+    --- "skip" (the default) or "create". Symlinks are created last, after every other entry, and nothing is written
+    --- through them. Neither a symlink from the archive nor one already in `dest` can redirect a write outside
+    --- `dest`. A link's target may pass only through directories already extracted, never through another link or a
+    --- name that does not exist yet.
     links?: Links
     --- Fails once more than this many entries would be written.
     --- Unlimited by default; a negative limit raises.
     max_entries?: integer
-    --- Fails once the files written would hold more than this many bytes
-    --- in all, counted as they are written and not from the sizes the
-    --- archive records, so a body that expands far past its header's
-    --- claim stops at the cap. 8 GiB by default; `math.maxinteger`
-    --- lifts it. A negative or fractional limit raises.
+    --- Fails once the files written exceed this many bytes in total. Bytes are counted as they are written, not from
+    --- the archive's headers, so a body that expands past its declared size stops at the cap. Defaults to 8 GiB;
+    --- `math.maxinteger` lifts the limit. A negative or fractional limit raises.
     mut max_bytes?: integer
     --- Fails once one file would hold more than this many bytes, counted
     --- as `max_bytes` is. 1 GiB by default; `math.maxinteger` lifts it.
     --- A negative or fractional limit raises.
     mut max_entry_bytes?: integer
-    --- The directory the entries will be put in, for entries unpacked
-    --- apart from it: a staging directory that is later moved into this
-    --- one. A symlink's target may also pass through its real
-    --- directories, and an entry is refused as an extraction into it
-    --- would refuse the entry: one whose path runs through a symlink
-    --- or a file it holds, a file or link where it holds a directory,
-    --- or a file where it holds a device, a FIFO, a socket or a link to
-    --- one.
-    --- Only looked at; nothing is written there.
+    --- The final target directory when unpacking into a staging directory that will later move into it. A symlink's
+    --- target may also pass through real directories in `resolve_in`. An entry is refused if extracting directly into
+    --- `resolve_in` would refuse it:
+    --- - its path runs through a symlink or file in `resolve_in`
+    --- - it is a file or link where `resolve_in` holds a directory
+    --- - it is a file where `resolve_in` holds a device, FIFO, socket or a link to one
+    ---
+    --- Nothing is written to `resolve_in`.
     resolve_in?: string
   end
 end
@@ -146,15 +133,11 @@ end
 -- is made" says: a record of its own, with its methods on that record and
 -- its state in fields.
 
---- How much of a compressed tar may be other than its entries' bodies, in
---- bytes unpacked: any amount up to `HEADERS_ALLOWED`, and past it
---- `HEADERS_AMPLIFICATION` for each byte of the file read so far. An entry's
---- header, long names and pax records all take time to read and memory to
---- list, and pack to almost nothing, and no limit on what is written counts
---- them. The headers of an ordinary tree pack well too, some 500 to 1 when
---- only the names differ, so the first is what 80,000 empty files with pax
---- times come to. The second is passed only by a larger tree whose files
---- pack to under 8 bytes each.
+--- Unpacked byte limit for non-body data in a compressed tar: up to `HEADERS_ALLOWED`, and past that
+--- `HEADERS_AMPLIFICATION` per compressed byte read so far. Entry headers, long names and pax records take time to
+--- read and memory to list, compress to almost nothing, and are not counted by write limits. Ordinary tree headers
+--- also compress well (about 500 to 1 when only names differ), so `HEADERS_ALLOWED` covers 80,000 empty files with
+--- pax times. `HEADERS_AMPLIFICATION` trips only on a larger tree whose files compress to under 8 bytes each.
 local HEADERS_ALLOWED <const> = 128 << 20
 local HEADERS_AMPLIFICATION <const> = 200
 
@@ -243,10 +226,8 @@ local class UnpackingReader is Stream.ArchiveReader
   end
 end
 
---- The entries of the tar that `source` unpacks to through `codec`. Once
---- the tar end is reached, whatever follows it is read through to the
---- decompressor's own end, so its errors (a truncated stream, a bad
---- checksum) surface instead of vanishing with the unread tail.
+--- Returns the entries of the tar that `source` unpacks through `codec`. After the tar ends, drains the remaining
+--- stream to the decompressor's end so errors (a truncated stream, a bad checksum) surface instead of being dropped.
 local function unpacking(source: Stream.Reader, codec: Compress.Stream): Archive.Reader
   local packed: PackedReader = { source = source, count = 0, skip = nil }
   local unpacked: UnpackedReader = {
@@ -256,9 +237,8 @@ local function unpacking(source: Stream.Reader, codec: Compress.Stream): Archive
   return r
 end
 
---- The tar `source` holds, of format `kind` ("tar", "gzip", "xz",
---- "bzip2" or "zstd"): the reader [`Archive.open`] returns for a path or a stream.
---- `label` names the input in a complaint.
+--- Opens `source` as a tar of format `kind` ("tar", "gzip", "xz", "bzip2" or "zstd") for [`Archive.open`]. `label`
+--- names the input in a failure.
 local function open_tar(kind: string, source: Stream.Reader, label: string):
     (Archive.Reader) | (nil, Failure)
   if kind == "tar" then return Tar.reader(source) end
@@ -320,21 +300,17 @@ local function open_stream(source: Stream.Reader): (Archive.Reader) | (nil, Fail
   return open_tar(kind, Stream.prepend(head, source), "stream")
 end
 
---- A reader over the entries of an archive: at a path, or arriving as
---- a stream (a pipe, a socket). Its format is detected from its first
---- bytes, and the reader is uniform whether it turns out to be a zip, a
---- plain ustar tar, or a tar compressed with gzip, xz, bzip2 or zstd.
---- A stream is read as `source` yields it, so memory stays bounded
---- however long it is, and the bytes read to detect the format are not
---- lost. A zip is refused from a stream, since reading one means
---- seeking in it: write the stream to a file and open that. Closing the
---- reader closes the stream, which is closed here as well when this
---- fails. A compressed tar whose entries' headers alone unpack to more
---- than 128 MiB and 200 times the bytes read of it is refused, since a small
---- file could ask for any amount of time and memory that way. A failure to
---- open or read the source is returned as it is:
---- a missing path's has the errno `ENOENT` and the path, a stream's
---- timeout the kind "timeout".
+--- Returns a reader over the entries of an archive at a path or from a stream (a pipe or socket). Detects the format
+--- from the first bytes and returns the same reader interface for zip, plain ustar tar, and tar compressed with gzip,
+--- xz, bzip2 or zstd.
+---
+--- Reads a stream as `source` yields it, keeping memory bounded and preserving the bytes read for detection. Refuses
+--- zip from a stream because reading a zip requires seeking; write the stream to a file and open that instead.
+--- Closing the reader closes `source`, and a failure here closes `source` as well.
+---
+--- Refuses a compressed tar whose entry headers alone unpack to more than 128 MiB and 200 times the compressed bytes
+--- read, which prevents a small file from consuming unbounded time and memory. Returns any open or read failure
+--- unchanged: a missing path keeps errno `ENOENT` and the path, and a stream timeout keeps kind "timeout".
 function Archive.open(source: string | Stream.Reader): (Archive.Reader) | (nil, Failure)
   if source is string then return open_path(source) end
   return open_stream(source)
@@ -377,11 +353,9 @@ local function list_reader(reader: Archive.Reader): ({Archive.Entry}) | (nil, Fa
   end
 end
 
---- Every entry of an archive, at a path or from a reader
---- ([`Archive.open`]), read to the end and then closed (on every path),
---- as [`Archive.extract`] reads one. The entries' `open` fails, since
---- the reader is closed before this returns; walk the reader to read
---- bodies.
+--- Returns every entry of an archive at a path or from a reader ([`Archive.open`]), reading to the end and closing
+--- the reader on every path, as [`Archive.extract`] does. Calling `open` on a returned entry fails because the reader
+--- is already closed; walk the reader to read bodies.
 function Archive.list(source: string | Archive.Reader): ({Archive.Entry}) | (nil, Failure)
   if source is string then
     local reader, trouble = open_path(source)
@@ -395,12 +369,10 @@ end
 -- writers
 ------------------------------------------------------------------
 
---- The format [`Archive.create`] would write at `path`, from the
---- suffix the name ends in, whatever its case: `.tar.gz` or `.tgz`,
---- `.tar.zst` or `.tzst`, `.tar.xz` or `.txz`, `.tar.bz2`, `.tbz2` or
---- `.tbz`, `.tar`, `.zip`. Any other name is nil and a
---- Failure, naming the suffixes it knows. Nothing is read or created, so a caller can refuse a
---- name before doing work for it.
+--- Returns the format [`Archive.create`] would write for `path` based on its case-insensitive suffix: `.tar.gz`,
+--- `.tgz`, `.tar.zst`, `.tzst`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz2`, `.tbz`, `.tar` or `.zip`. Returns nil and a
+--- Failure listing the supported suffixes for any other name. Reads and creates nothing, so a caller can reject a
+--- name before doing work.
 function Archive.format_of(path: string): (Archive.Format) | (nil, Failure)
   local lower = path:lower()
   if lower:match("%.zip$") then return "zip" end
@@ -417,19 +389,16 @@ local compression_of: {Archive.Format:Compress.Format} = {
   ["tar.gz"] = "gzip", ["tar.zst"] = "zstd", ["tar.xz"] = "xz", ["tar.bz2"] = "bz2",
 }
 
---- A writer of a new archive at `path`, of the format its name ends
---- in, whatever its case: `.tar.gz` or `.tgz` (a tar compressed with
---- gzip), `.tar.zst` or `.tzst` (with zstd), `.tar.xz` or `.txz` (with xz),
---- `.tar.bz2`, `.tbz2` or `.tbz` (with bzip2), each at its default level, `.tar` or
---- `.zip`. The inverse of [`Archive.open`], which
---- reads any of them back. The bytes go to a temporary neighbor, as
---- [`Stream.create`] writes, so `path` holds nothing until `close`
---- succeeds, and then the whole archive; a failed call or `abort`
---- leaves `path` as it was. An archive written over a file takes that
---- file's permissions, less the umask ([`Fs.output_mode`]). For any other name it returns nil and a
---- Failure, naming the suffixes it knows, and creates nothing; where
---- `path` cannot be created, the Failure [`Stream.create`] returned,
---- its errno and path kept.
+--- Returns a writer for a new archive at `path`. Picks the format from the case-insensitive suffix: `.tar.gz` or
+--- `.tgz` (gzip), `.tar.zst` or `.tzst` (zstd), `.tar.xz` or `.txz` (xz), `.tar.bz2`, `.tbz2` or `.tbz` (bzip2), each
+--- at its default compression level, `.tar` or `.zip`. [`Archive.open`] reads any of these formats back.
+---
+--- Writes to a temporary neighbor as [`Stream.create`] does, so `path` is untouched until `close` succeeds and then
+--- holds the complete archive. A failed call or `abort` leaves `path` as it was. Overwriting an existing file keeps
+--- its permissions minus the umask ([`Fs.output_mode`]).
+---
+--- For an unrecognized suffix, creates nothing and returns nil and a Failure listing the supported suffixes. If
+--- `path` cannot be created, returns the Failure from [`Stream.create`] with its errno and path.
 ---
 ---     local w = assert(Archive.create("release.tar.gz"))
 ---     assert(w:add_file("README", "read me first"))
@@ -457,11 +426,9 @@ end
 -- extraction
 ------------------------------------------------------------------
 
---- False for a path [`RelativeName.trouble`] refuses: absolute, a
---- `\`-separated or drive/UNC path, one holding a NUL byte, or one with
---- a `..` component -- the archive path itself, before `strip_prefix` or
---- `strip_components` is applied, since each only removes leading
---- components and cannot make an escaping path safe.
+--- Returns false for a path [`RelativeName.trouble`] refuses: an absolute path, a `\`-separated or drive/UNC path,
+--- one with a NUL byte, or one with a `..` component. Checks the archive path before `strip_prefix` or
+--- `strip_components`, because stripping only removes leading components and cannot make an escaping path safe.
 local function safe_relative(path: string): boolean
   return RelativeName.trouble(path) == nil
 end
@@ -494,11 +461,9 @@ local function apply_strip(path: string, prefix: string?, count: integer?): stri
   return rest
 end
 
---- Whether a symlink in `rel_dir` with `target` stays inside the
---- extraction root, tracked as a lexical depth rather than by
---- resolving real paths, since the destination need not exist yet.
---- `extract` separately refuses a target that walks through another
---- symlink, which would make this lexical walk meaningless.
+--- Returns true if a symlink in `rel_dir` with `target` stays inside the extraction root. Tracks lexical depth rather
+--- than resolving real paths, because the destination need not exist yet. `extract` separately refuses a target that
+--- walks through another symlink, which would make this lexical walk meaningless.
 local function stays_inside(rel_dir: string, target: string): boolean
   if target == "" or target:sub(1, 1) == "/" then return false end
   if RelativeName.foreign(target) then return false end
@@ -516,23 +481,19 @@ local function stays_inside(rel_dir: string, target: string): boolean
   return true
 end
 
---- Permission bits only, and never setuid, setgid or sticky -- those
---- all live above 0o777, so masking to it drops them along with any
---- file-type bits.
+--- Returns only the permission bits of `mode`, without setuid, setgid or sticky. Those bits live above 0o777, so
+--- masking to 0o777 drops them along with any file-type bits.
 local function safe_mode(mode: integer): integer
   return mode & 0x1FF
 end
 
---- What `extract` caps a file's bytes, and all of them, at when
---- [`ExtractOptions`] names no limit: past any tree a person unpacks on
---- purpose, well short of what a few kilobytes of deflate can ask for.
+--- Default byte limits for `extract` when [`ExtractOptions`] names none, for one file and for the whole archive. Both
+--- are past any tree a person unpacks on purpose, and well short of what a few kilobytes of deflate can ask for.
 local DEFAULT_MAX_ENTRY_BYTES <const> = 1 << 30
 local DEFAULT_MAX_BYTES <const> = 8 << 30
 
---- The limit `value` names for the option `name`, or `default` when
---- there is none; raises, blaming level 4 (the caller of `extract`,
---- which calls [`extract_from`], which calls this), for
---- one that is no whole number of at least 0.
+--- Returns `value` as the limit for option `name`, or `default` when `value` is nil. Raises at level 4 (the caller of
+--- `extract`, which calls [`extract_from`]) if `value` is not a whole number of at least 0.
 local function byte_limit(name: string, value: number?, default: integer): integer
   if value == nil then return default end
   local whole = math.tointeger(value)
@@ -615,7 +576,7 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     return nil, why
   end
 
-  --- `bail` with a refusal of this module's, of `why`.
+  --- Calls `bail` with a failure from this module for `why`.
   local function refuse_with(why: string): nil, Failure
     return bail(Failure.new("archive: " .. why))
   end
@@ -664,8 +625,8 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     return true
   end
 
-  --- The path in `opts.resolve_in` that a file or a link staged at `rel` will be put at, where what is held there
-  --- is what it meets: nil without `resolve_in`, or where the stage holds `rel` already.
+  --- Returns the path in `opts.resolve_in` where a file or link staged at `rel` will be placed and meet what is
+  --- already there. Returns nil if `resolve_in` is nil or `rel` is already staged.
   local function held_at(rel: string): string?
     local resolve_in = opts.resolve_in
     if resolve_in == nil then return nil end
@@ -674,8 +635,8 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     return resolve_in .. "/" .. rel
   end
 
-  --- The path in `opts.resolve_in` of a directory it holds at `rel`, which a file or a link there would meet
-  --- where nothing staged is: nil where there is none.
+  --- Returns the path in `opts.resolve_in` of an existing directory at `rel` when nothing is staged at `rel`, or nil
+  --- otherwise.
   local function held_directory(rel: string): string?
     local held_path = held_at(rel)
     if held_path == nil then return nil end
@@ -685,9 +646,8 @@ local function extract_from(from: string | Archive.Reader, dest: string,
   end
 
   local function extract_file(dest_path: string, entry: Archive.Entry, rel: string): (true) | (nil, Failure)
-    -- A recorded size past a limit is refused before a byte is read, but
-    -- a header's claim is the archive's to make: the bytes counted as
-    -- they are read are what hold when a body outgrows it.
+    -- Refuses a recorded size past a limit before reading any bytes. Because the archive header can underreport the
+    -- size, the byte count read from the body also enforces the limit.
     local function over_entry(): (true) | (nil, Failure)
       return nil, Failure.new("archive: " .. entry.path .. " is larger than max_entry_bytes (" ..
           String.counted(entry_limit, "byte") .. ")")
@@ -712,9 +672,8 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     if w == nil then return nil, ctrouble end
     local size = 0
     while true do
-      -- One byte past the room is read, to tell a body that ends at a
-      -- limit from one that goes on. `left + 1` cannot overflow: `left`
-      -- is under `CHUNK` there.
+      -- Reads one byte past the remaining room to tell a body that ends at the limit from one that exceeds it.
+      -- `left + 1` cannot overflow because `left` is under `CHUNK`.
       local want = CHUNK
       local left = math.min(entry_limit - size, total_limit - tally - size)
       if left < want then want = left + 1 end
@@ -736,7 +695,8 @@ local function extract_from(from: string | Archive.Reader, dest: string,
         return nil, wtrouble
       end
     end
-    -- Where `resolve_in` holds a directory, the file is refused as its rename there would be, once its body is read.
+    -- After reading the body, if `resolve_in` holds a directory at `rel`, refuses the file just as renaming into
+    -- `resolve_in` would.
     local held_dir = held_directory(rel)
     if held_dir ~= nil then
       local _, _ = w:abort()
@@ -749,14 +709,11 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     return true
   end
 
-  --- Whether `target`, read from the directory `parts[1..n]`, walks
-  --- through anything but a real directory already in `dest` before
-  --- its last component: a symlink this archive makes or `dest`
-  --- already holds, or a name that is missing. The lexical
-  --- [`stays_inside`] check is only sound when it does not. A missing
-  --- name counts because it may be another link's name under a
-  --- different spelling: on a case-insensitive filesystem `x -> b/..`
-  --- then `B -> .` makes `x` dest's parent, though no `b` exists.
+  --- Returns true if `target`, resolved from `parts[1..n]`, walks through anything other than a real directory
+  --- already in `dest` before its last component. That includes a symlink this archive makes, a symlink `dest`
+  --- already holds, or a missing name. The lexical [`stays_inside`] check is only sound when this returns false. A
+  --- missing name counts because it may match another link under a different spelling: on a case-insensitive
+  --- filesystem, `x -> b/..` then `B -> .` makes `x` dest's parent, though no `b` exists.
   local function target_crosses_link(parts: {string}, n: integer, target: string): boolean
     local at: mut {string} = {}
     for i = 1, n do
@@ -787,8 +744,8 @@ local function extract_from(from: string | Archive.Reader, dest: string,
 
   local function make_link(link: PendingLink): (true) | (nil, Failure)
     local parts = link.parts
-    -- Its own parents, like any other entry's, must be real
-    -- directories -- `pending` still holds every link, made or not.
+    -- Its own parents, like any other entry's, must be real directories. `pending` still holds every link, made or
+    -- not.
     local ok, why = ensure_dirs(parts, #parts - 1, link.rel)
     if not ok then return nil, why end
     if target_crosses_link(parts, #parts - 1, link.target) then
@@ -915,23 +872,16 @@ local function extract_from(from: string | Archive.Reader, dest: string,
   return written
 end
 
---- Unpacks an archive into `dest`, as `tar -x` or `unzip` would: the
---- archive at a path, or the entries a reader yields ([`Archive.open`]
---- of a stream, say), read once, to the end, as they arrive, so a stream
---- is unpacked in one pass and bounded memory. Refuses an absolute entry
---- path, one with a `..` component or a NUL byte, any entry whose path
---- runs through a symlink, an entry it cannot extract (a hard link, a
---- device, a FIFO, a sparse file) and -- when `links` is "create" -- a
---- symlink whose target would land outside `dest`. Each file, directory
---- and symlink gets its archived modification time. Returns the
---- destination-relative paths actually written. A failure partway
---- leaves whatever was already written (unpack into a scratch directory
---- and move it into place to have all or nothing); a file that fails
---- its own checks (a CRC32, a size) or passes `max_entry_bytes` or
---- `max_bytes` is never put in place, and none of it is written past
---- the limit. A failure of the archive's source, or of a file or
---- directory written, is returned as it is, its kind, errno and path
---- kept. A reader is closed on every path but a raised argument error,
+--- Unpacks an archive into `dest`, as `tar -x` or `unzip` would. `source` is a file path or a reader (such as
+--- [`Archive.open`] on a stream). Reads entries once to the end as they arrive, so a stream unpacks in one pass with
+--- bounded memory. Refuses an absolute entry path, a path with a `..` component or a NUL byte, and any entry whose
+--- path runs through a symlink. Also refuses entries it cannot extract (hard links, devices, FIFOs, sparse files)
+--- and, when `links` is "create", a symlink whose target lands outside `dest`. Each file, directory and symlink gets
+--- its archived modification time. Returns the destination-relative paths actually written. A failure partway leaves
+--- whatever was already written. To get all or nothing, unpack into a scratch directory and move it into place. A
+--- file that fails its own checks (CRC32 or size) or exceeds `max_entry_bytes` or `max_bytes` is never put in place.
+--- None of it is written past the limit. A failure of the archive's source, or of a file or directory written, is
+--- returned as it is, keeping its kind, errno and path. Closes a reader on every path except a raised argument error,
 --- which leaves it open.
 function Archive.extract(source: string | Archive.Reader, dest: string, opts?: Archive.ExtractOptions):
     ({string}) | (nil, Failure)
