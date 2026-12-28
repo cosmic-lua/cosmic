@@ -339,7 +339,7 @@ local function ipv6_bytes(text: string): ({integer}) | (nil, Failure)
   local bytes = Ip.ipv6(text)
   if bytes == nil then
     if text:find("[^%x:%.]") ~= nil or text:find(":", 1, true) == nil then
-      return nil, Failure.new("not an IPv6 address (a zone, or a character an address does not hold)")
+      return nil, Failure.new("not an IPv6 address (contains a zone or an invalid character)")
     end
     return nil, Failure.new("not an IPv6 address")
   end
@@ -1048,7 +1048,7 @@ local function read_method_answer(buf: string, password: boolean): relay_wire.So
     return { status = "refused", consumed = 0, method = 255, reason = "no authentication method offered is accepted" }
   end
   return { status = "refused", consumed = 0,
-    reason = ("the method %d chosen is not one offered (only %d)"):format(method, offered) }
+    reason = ("method %d was not offered (only %d)"):format(method, offered) }
 end
 
 --- The verdict on a username and password at the start of `buf`, whole.
@@ -1251,7 +1251,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
     if kind == 0 then
       local list = body:sub(at + 4, at + 3 + length)
       if #list < 2 or string.unpack(">I2", list, 1) ~= #list - 2 or #list == 2 then
-        return nil, Failure.new("server_name extension whose list length does not match")
+        return nil, Failure.new("server_name extension list length does not match")
       end
       local entry = 3
       while entry <= #list do
@@ -1263,7 +1263,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
           return nil, Failure.new("server_name entry past its end")
         end
         if list:byte(entry) ~= 0 then
-          return nil, Failure.new("server_name entry of a type that is not host_name")
+          return nil, Failure.new("server_name entry type is not host_name")
         end
         if found ~= "" then
           return nil, Failure.new("server_name names two hosts")

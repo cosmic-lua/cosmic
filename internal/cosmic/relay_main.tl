@@ -78,7 +78,7 @@ local function read_line(): string?, string
     chunks[#chunks + 1] = data
     size = size + #data
     if size > MOST_CONFIG then
-      return nil, "the config is past " .. String.counted(MOST_CONFIG, "byte")
+      return nil, "the config exceeds " .. String.counted(MOST_CONFIG, "byte")
     end
   end
 end
@@ -136,7 +136,7 @@ local function serve(config: Config.Config, exchange: Exchange?): integer
           return
         end
         if listener.address.port ~= (gathered[1] or listener).address.port then
-          run.status = failed("the loopback listeners are at two ports")
+          run.status = failed("the loopback listeners are on different ports")
           return
         end
         gathered[#gathered + 1] = listener

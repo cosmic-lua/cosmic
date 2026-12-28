@@ -924,7 +924,7 @@ end
 
 --- What `bin/vendor --help` says.
 local usage = "bin/vendor [name... | vendor/<name> <archive>]"
-local about = "Rewrites each vendor/<name> tree -- every one by default -- from the\n" ..
+local about = "Rewrites each vendor/<name> tree (every one by default) from the\n" ..
   "archive its PIN names, keeping only what the build reads. Given a tree\n" ..
   "and an archive already on disk, rewrites that tree from it. A feed's\n" ..
   "snapshot (a PIN with a feed line) is kept unless the tree is named, which\n" ..

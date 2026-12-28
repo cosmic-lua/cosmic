@@ -343,7 +343,7 @@ local function test_a_commit_older_than_the_newest_release_is_skipped(tmp: strin
     return send(request)
   end
   local said = PrereleaseNext.next(context(made.client, tmp .. "/gone"))
-  has(said, "\n::warning::passed over")
+  has(said, "\n::warning::skipped")
   has(assert(Fs.read(tmp .. "/gone")), "run_id=7\n")
 end
 
@@ -359,13 +359,13 @@ local function test_a_refused_request_keeps_no_step_back(tmp: string)
     return tostring(why), table.concat(made.calls, "|")
   end
   local why = fails({ status = 403, runs = { green_push, { id = 7, created = "24T05:00" } } })
-  has(why, "dispatching ci.yml on main answered 403")
+  has(why, "dispatching ci.yml on main returned 403")
   has(assert(Fs.read(output)), "run_id=7\n")
   local calls: string
   why, calls = fails({ status = 403, runs = { green_push, { id = 8, created = "24T05:30", conclusion = "failure" },
     { id = 7, created = "24T05:00" } } })
-  has(why, "re-running the failed jobs answered 403")
-  has(why, "dispatching ci.yml on main answered 403")
+  has(why, "re-running the failed jobs returned 403")
+  has(why, "dispatching ci.yml on main returned 403")
   has(calls, "POST /actions/runs/8/rerun-failed-jobs|")
   has(assert(Fs.read(output)), "run_id=7\n")
   assert(PrereleaseNext.command({ "extra" }, context(fake({ runs = {} }).client, output)) == 1)

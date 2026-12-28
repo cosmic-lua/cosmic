@@ -371,7 +371,7 @@ local function counted_none(db: Sqlite.Handle, counting: string): boolean?, stri
   local row, trouble = db:one(counting)
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
-    return nil, "`" .. counting .. "` answered no row"
+    return nil, "`" .. counting .. "` returned no row"
   end
   return row:integer(1) == 0, ""
 end

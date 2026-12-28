@@ -248,7 +248,7 @@ function Ingress.judge(request: Message.Request, host: Ingress.Host): (Ingress.A
   -- A program may ask who a connection's peer is on the tailnet, or trust
   -- this machine's own: no client on the internet is either.
   if Ip.loopback(source) or host.tailnet(string.char(table.unpack(bytes))) then
-    return nil, { status = 400, reason = "Tailscale-Ingress-Src is no address of the internet" }
+    return nil, { status = 400, reason = "Tailscale-Ingress-Src is not an internet address" }
   end
   local name, digits = (headers["tailscale-ingress-target"] or ""):match("^([^:]+):(%d+)$")
   local wanted = math.tointeger(tonumber(digits or ""))

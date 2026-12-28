@@ -1022,7 +1022,7 @@ local class Device
     local state, why = Noise.read_initiation(self.secret, message)
     if state == nil then return why end
     local peer = self.peers[state.remote_static!]
-    if peer == nil then return "an initiation from no peer" end
+    if peer == nil then return "an initiation from an unknown peer" end
     if peer.hybrid ~= state.hybrid then return "an initiation of the other kind of handshake" end
     local static_static = peer.static_static
     if static_static == nil then return "a peer of low order" end
@@ -1182,7 +1182,7 @@ local class Device
     elseif kind == Noise.COOKIE_REPLY then
       why = self:take_cookie(datagram)
     else
-      why = "no WireGuard message"
+      why = "not a WireGuard message"
     end
     if why ~= "" then
       self.counts.dropped = self.counts.dropped + 1
@@ -1244,7 +1244,7 @@ local class Device
       for _, text in ipairs(texts) do
         local prefix = Ip.prefix(text)
         if prefix == nil then
-          return nil, Failure.new("wireguard: " .. text .. " is no IP prefix")
+          return nil, Failure.new("wireguard: " .. text .. " is not an IP prefix")
         end
         list[#list + 1] = prefix
       end

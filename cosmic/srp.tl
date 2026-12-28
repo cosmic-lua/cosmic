@@ -350,7 +350,7 @@ local function suite_of(parameters: Srp.Parameters, level: integer): Suite
   end
   local multiplier = digest(prime .. assert(Bigint.pad(generator, #prime)))
   if #multiplier < 1 or #multiplier > 255 then
-    error("srp: the hash must answer a digest of 1 to 255 bytes", level + 1)
+    error("srp: the hash must return a digest of 1 to 255 bytes", level + 1)
   end
   return {
     prime = prime,
@@ -492,7 +492,7 @@ function Srp.client(parameters: Srp.Parameters, identity: string, password: stri
     end,
     verify = function(_self: Srp.Client, server_proof: Codec.Bytes): boolean
       local want = expected
-      if want == nil then error("srp: verify comes after prove has answered a session", 2) end
+      if want == nil then error("srp: verify comes after prove has returned a session", 2) end
       return Hash.equal(server_proof, want)
     end,
   }

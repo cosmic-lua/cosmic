@@ -184,14 +184,14 @@ end
 local function check_lines(command: Flags.Command, at: Level)
   local typed = at.typed
   if command.moved ~= nil then
-    assert(command.moved ~= "", typed .. " says nothing of where it went")
+    assert(command.moved ~= "", typed .. " does not say where it moved")
     return
   end
   assert((command.about or "") ~= "", typed .. " has no line of its own")
   local documented = at.documented
   for _, example in ipairs(command.examples or {}) do
     local line = joined(typed, example.line)
-    assert(example.about ~= "", line .. ": says nothing of what it does")
+    assert(example.about ~= "", line .. ": does not say what it does")
     local words = Testing.words(example.line)
     local first = words[1] or ""
     if (command.typed or at.name) == "" then
@@ -217,7 +217,7 @@ local function check_lines(command: Flags.Command, at: Level)
   for _, other in ipairs(command.see or {}) do
     assert(other ~= at.name, typed .. " points at itself")
     local answered = other == "help" or (other == "docs" and documented ~= nil) or topics[other] ~= nil
-    assert(holds(at.siblings, other) or answered, typed .. " points at " .. other .. ", which is no command or topic")
+    assert(holds(at.siblings, other) or answered, typed .. " points at " .. other .. ", which is not a command or topic")
   end
 end
 

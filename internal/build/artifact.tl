@@ -174,7 +174,7 @@ local placeholder_head = "#!/bin/sh\n# cosmic-host-only-placeholder-v1\n"
 --- `why` says why it has none, where a host-only boot is not the reason
 --- (`cosmic pack --without`); it holds no single quote.
 function artifact.placeholder(target: string, why?: string): string
-  local reason = why or ("this tool was booted for the host it was built on alone; " ..
+  local reason = why or ("this tool was booted only for the host it was built on; " ..
     "run bin/zig build boot -Dboot-cores=all in its checkout")
   return placeholder_head .. "echo 'cosmic: no core for " .. target .. ": " .. reason .. "' >&2\n" ..
     "exit 1\n"
@@ -189,7 +189,7 @@ end
 
 --- The reason a placeholder `cosmic pack` writes gives.
 local function packed_without(target: string): string
-  return "it was packed without it (cosmic pack --without " .. target .. ")"
+  return "packed without this target (cosmic pack --without " .. target .. ")"
 end
 
 --- The zstd level a release stores its cores at: the highest the encoder

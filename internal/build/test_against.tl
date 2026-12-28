@@ -464,7 +464,7 @@ local function files_trouble(files: {string: Git.TreeEntry}): string
       if prefix ~= "" then
         local above = files[prefix]
         if above ~= nil then
-          return "the path " .. string.format("%q", path) .. " stands under " .. prefix .. ", which is no directory"
+          return "the path " .. string.format("%q", path) .. " stands under " .. prefix .. ", which is not a directory"
         end
         prefix = prefix .. "/" .. part
       else
@@ -480,15 +480,17 @@ end
 local function commit_of(root: string, spec: string): string?, {string: Git.TreeEntry}, string
   local repo, open_trouble = Git.open(root)
   if repo == nil then
-    return nil, {}, root .. " is in no git repository (" .. tostring(open_trouble) .. ")"
+    return nil, {}, root .. " is not in a git repository (" .. tostring(open_trouble) .. ")"
   end
   local oid, trouble = repo:rev(spec)
-  if oid == nil then return nil, {}, "it names no commit there (" .. tostring(trouble) .. ")" end
+  if oid == nil then
+    return nil, {}, "it does not name a commit there (" .. tostring(trouble) .. ")"
+  end
   local files, files_why = repo:files(oid)
   if files == nil then return nil, {}, "its files: " .. tostring(files_why) end
   local cosmic = files["bin/cosmic"]
   if cosmic == nil or cosmic.mode ~= "100755" then
-    return nil, {}, "its commit " .. oid .. " is no checkout of cosmic: it has no bin/cosmic to run"
+    return nil, {}, "its commit " .. oid .. " is not a checkout of cosmic: it has no bin/cosmic to run"
   end
   local bad = files_trouble(files)
   if bad ~= "" then return nil, {}, "its commit " .. oid .. " cannot be written out: " .. bad end
@@ -566,7 +568,7 @@ local function old_of(ask: test_against.Ask): Old
       return { commit = "", why = "--against " .. ask.old .. ": " .. tostring(why), code = 2 }
     end
     if not is_file(whole .. "/bin/cosmic") then
-      return { commit = "", why = "--against " .. whole .. " is a directory but no checkout of cosmic: " ..
+      return { commit = "", why = "--against " .. whole .. " is a directory but not a checkout of cosmic: " ..
           "it has no bin/cosmic", code = 2 }
     end
     return { checkout = whole, commit = "", why = "", code = 0 }
@@ -587,9 +589,9 @@ local function old_of(ask: test_against.Ask): Old
     return { commit = "", why = "--against: " .. standing_trouble, code = 5 }
   end
   if standing.own then
-    return { commit = "", why = "--against " .. binary .. " is a binary, and in cosmic's own tree a copy of a " ..
-        "test file is checked as a project's file, which the tree's markers do not excuse: name a commit " ..
-        "(--against main) or a checkout of cosmic, and each side runs in its own checkout", code = 2 }
+    return { commit = "", why = "--against " .. binary .. " is a binary; in cosmic's own tree, a copied " ..
+        "test file is checked as a project file, which tree markers do not excuse. Name a commit " ..
+        "(--against main) or a checkout of cosmic so each side runs in its own checkout", code = 2 }
   end
   return { binary = binary, commit = "", why = "", code = 0 }
 end

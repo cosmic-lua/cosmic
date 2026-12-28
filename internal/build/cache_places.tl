@@ -411,7 +411,7 @@ function cache_places.busy(environment?: {string:string}): {string}
       if there(build_paths.under(path).lock) then
         local held, why = rebuild_lock.held_elsewhere(path)
         if held == nil then
-          out[#out + 1] = path .. ": whether another cosmic run uses it cannot be told: " .. why
+          out[#out + 1] = path .. ": cannot tell whether another cosmic run uses it: " .. why
         elseif held then
           out[#out + 1] = path .. ": another cosmic run uses it"
         end
@@ -427,7 +427,7 @@ local function unsafe_parent(parent: string): string
   local st, trouble = sys.lstat(parent)
   if st == nil then return parent .. ": " .. trouble end
   if st.kind ~= "dir" then
-    return parent .. ": it is a link or no directory, so what is in it stays"
+    return parent .. ": it is a link or not a directory, so what is in it stays"
   end
   local me = sys.getuid()
   if st.uid ~= me then return parent .. ": another user owns it, so what is in it stays" end

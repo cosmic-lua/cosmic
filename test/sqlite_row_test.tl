@@ -236,7 +236,7 @@ local function test_map_refuses_a_projection_that_answers_nothing()
     local project = nothing as function(Sqlite.Row): integer -- cast: a projection that breaks its contract -- checked: cast_refused
     local _, _ = db:map("SELECT 1", nil, project)
   end)
-  assert(seen:find("project answered nil", 1, true), seen)
+  assert(seen:find("project returned nil", 1, true), seen)
   assert(db:close())
 end
 

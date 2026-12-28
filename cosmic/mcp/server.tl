@@ -589,7 +589,7 @@ local function state_of(spec: McpServer.Spec): State
   for _, t in ipairs(spec.tools or {}) do
     local name = t.tool.name
     if #name < 1 or #name > 128 or name:find(TOOL_NAME) == nil then
-      refuse("tool name " .. Json.quote(name) .. " is not 1 to 128 of A-Z a-z 0-9 _ - .")
+      refuse("tool name " .. Json.quote(name) .. " must be 1 to 128 characters from A-Z, a-z, 0-9, _, - or .")
     end
     if by_tool[name] ~= nil then refuse("tool " .. name .. " is named twice") end
     for _, scope in ipairs(t.scopes or {}) do
@@ -1411,7 +1411,7 @@ local function listen(self: State, params: any, flight: Flight, id: string): (Js
   local asked: Asked = p.notifications or {}
   local uris = asked.resourceSubscriptions or {}
   if #uris > MAX_SUBSCRIBED then
-    return nil, refusal(Mcp.INVALID_PARAMS, "subscriptions/listen names more than " .. String.counted(MAX_SUBSCRIBED, "resource"))
+    return nil, refusal(Mcp.INVALID_PARAMS, "subscriptions/listen lists more than " .. String.counted(MAX_SUBSCRIBED, "resource"))
   end
   if #self.hub.listeners >= MAX_LISTENERS then
     return nil, refusal(Mcp.INTERNAL_ERROR, "the server holds " .. String.counted(MAX_LISTENERS, "subscription") .. " already")
@@ -1521,7 +1521,7 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
     if sealed is string then
       local opened, why = unseal(self, context, sealed)
       if opened == nil then
-        return nil, refusal(Mcp.INVALID_PARAMS, method .. ": requestState does not hold: " .. why)
+        return nil, refusal(Mcp.INVALID_PARAMS, method .. ": requestState is not valid: " .. why)
       end
       state = opened
     end
@@ -2082,7 +2082,7 @@ local function protected(oauth: McpServer.OAuth, path: string): Protected
   end
   local at = if parts.path == "" then "/" else parts.path end
   if at ~= path then
-    error("mcp: handler: oauth.resource's path " .. Json.quote(at) .. " is not the endpoint's, " .. Json.quote(path), 4)
+    error("mcp: handler: oauth.resource's path " .. Json.quote(at) .. " does not match the endpoint path " .. Json.quote(path), 4)
   end
   if #oauth.authorization_servers < 1 then
     error("mcp: handler: oauth.authorization_servers is empty", 4)
@@ -2203,7 +2203,7 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
       return refused(415, Mcp.INVALID_REQUEST, "the body must be application/json")
     end
     if not accepts(req.headers["accept"], "application/json") then
-      return refused(406, Mcp.INVALID_REQUEST, "this server answers application/json")
+      return refused(406, Mcp.INVALID_REQUEST, "this server returns application/json")
     end
     local text, over = Stream.read_at_most(req.body, Mcp.MAX_MESSAGE_BYTES)
     if text == nil then return refused(400, Mcp.PARSE_ERROR, tostring(over)) end
@@ -2280,7 +2280,7 @@ local function listen_address(text: string): (Net.Address) | (nil, Failure)
   if host == nil then host, port = text:match("^([^:]+):(%d+)$") end
   local number = if port ~= nil and #port <= 5 then math.tointeger(tonumber(port)) else nil end
   if host == nil or number == nil or number > 65535 then
-    return nil, Failure.new("--http takes host:port, as 127.0.0.1:8080, not " .. text)
+    return nil, Failure.new("--http takes host:port, such as 127.0.0.1:8080, not " .. text)
   end
   return Net.tcp(host, number)
 end
@@ -2299,7 +2299,7 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
   local anyone = parsed.set["--anyone"] == true
   local authorize: function(HttpServer.Request): boolean
   if token_env ~= nil and anyone then
-    return nil, Failure.new("--token-env and --anyone are each other's opposite: give one")
+    return nil, Failure.new("--token-env and --anyone cannot be used together: give one")
   elseif token_env ~= nil then
     local token = Env.get(token_env)
     if token == nil or #token < 16 then
@@ -2309,7 +2309,7 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
     authorize = McpServer.bearer(token)
   elseif anyone then
     if not Net.loopback(address) then
-      return nil, Failure.new("--anyone serves every caller, so only on a loopback host, not " .. at)
+      return nil, Failure.new("--anyone serves every caller, so it requires a loopback host, not " .. at)
     end
     authorize = McpServer.anyone
   else
@@ -2326,7 +2326,7 @@ end
 --- [`McpServer.Instance.main`], whose help calls the program `called`.
 local function main(self: McpServer.Instance, called: string, argv: {string}, from?: integer): integer
   if Flags.asks_help(argv, from or 1, MAIN_OPTIONS) then
-    local help = Flags.help({ about = "an MCP server, over stdio with no options", usage = "[options]", spec = MAIN_OPTIONS },
+    local help = Flags.help({ about = "run an MCP server, over stdio with no options", usage = "[options]", spec = MAIN_OPTIONS },
       called, 100)
     local written, why = Fs.stdout:write(help .. "\n")
     if written == nil then
@@ -2638,7 +2638,7 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
         error("command: " .. name .. ": the program did not start, or did not run to its end: " .. tostring(trouble), 0)
       end
       if ran.timed_out then
-        return Mcp.result({ "the tool ran past its time" }, { failed = true })
+        return Mcp.result({ "the tool timed out" }, { failed = true })
       end
       if ran.truncated then
         return Mcp.result({ "the tool printed more than " .. String.counted(limit, "byte") }, { failed = true })

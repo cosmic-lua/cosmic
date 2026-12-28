@@ -159,7 +159,7 @@ function Testing.hold(opts?: Testing.Options): Testing.Hold
   end, function(ns: integer): (true) | (false, string, integer)
     if follow(hold) then return host_sleep(ns) end
     if ns > math.maxinteger - hold.at_ns then
-      error("clock: a sleep on a held clock that would never end", 0)
+      error("clock: this sleep on a held clock would never end", 0)
     end
     hold.at_ns = hold.at_ns + ns
     return true

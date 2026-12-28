@@ -34,9 +34,9 @@ local function test_any_other_answer_raises()
   end
   refused("it: not a commit: main", client(branch_of("main", tip), ahead), "main")
   refused("404", client(nil, ahead))
-  refused("branches/main answered other", client(branch_of("other", tip), ahead))
-  refused("branches/main answered no commit: main", client(branch_of("main", "main"), ahead))
-  refused("it: GitHub does not compare the commit with main", client(branch_of("main", tip)))
+  refused("branches/main returned other", client(branch_of("other", tip), ahead))
+  refused("branches/main returned no commit: main", client(branch_of("main", "main"), ahead))
+  refused("it: GitHub could not compare the commit with main", client(branch_of("main", tip)))
   refused("it: the commit is not in main's history", client(branch_of("main", tip), '{"status":"diverged"}'))
   refused("it: the commit is not in main's history", client(branch_of("main", tip), '{"status":"behind"}'))
 end

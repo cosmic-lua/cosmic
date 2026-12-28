@@ -312,14 +312,14 @@ function tree_docs.anchors(db: Build, expected?: {string}): {string}
     for i = 2, #list do
       local first, other = nth(list, 1), nth(list, i)
       out[#out + 1] = string.format(
-        "%s:%s: %s %s and %s %s: `cosmic docs %s` answers both -- rename one",
+        "%s:%s: %s %s and %s %s: `cosmic docs %s` returns both; rename one",
         other.file, other.line, first.module, first.symbol, other.module, other.symbol, name)
     end
   end
   table.sort(out)
   for _, name in ipairs(expected or anchors_expected) do
     if found[name] ~= true then
-      out[#out + 1] = name .. " is no longer taken for a doc anchor"
+      out[#out + 1] = name .. " is not recognized as a doc anchor"
     end
   end
   return out
@@ -374,7 +374,7 @@ function tree_docs.queries(db: Build, wanted?: {string}): {string}
     if found == nil then
       out[#out + 1] = "`cosmic docs " .. query .. "`: " .. tostring(lookup_trouble)
     elseif #found == 0 then
-      out[#out + 1] = "`cosmic docs " .. query .. "` answers nothing, though a " ..
+      out[#out + 1] = "`cosmic docs " .. query .. "` returns nothing, though a " ..
         "compile's failure points its reader there"
     end
   end
@@ -504,7 +504,7 @@ function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {s
   local unexcused: {string: string} = {}
   for key in pairs(if files == nil then excused else unexcused end) do
     if found[key] ~= true then
-      stale[#stale + 1] = key .. ": exempt, but its doc no longer breaks the rule -- " ..
+      stale[#stale + 1] = key .. ": exempt, but its doc does not break the rule; " ..
         "remove the exemption"
     end
   end
@@ -616,7 +616,7 @@ function tree_docs.uncataloged(db: Build, excused?: {string: string}): {string}
   for path in pairs(allowed) do
     if found[path] ~= true then
       stale[#stale + 1] = path .. " is named in internal/build/tree_checks/docs.tl's `uncataloged`, but has catalog " ..
-        "rows or words no failure -- remove it"
+        "rows or words no failure; remove it"
     end
   end
   table.sort(stale)

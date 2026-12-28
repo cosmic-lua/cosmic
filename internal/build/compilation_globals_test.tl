@@ -9,8 +9,8 @@ local work = require("internal.build.work")
 Test.policy{ grants = { { path = "core", letters = "r" } } }
 
 --- What the build says of a global a declaration file of the project declares.
-local REFUSED <const> = ": a global is not allowed in a cosmic build: it reaches other modules by no " ..
-  "`require`, which is all a build's cache and its order see -- put the value in a module and " ..
+local REFUSED <const> = ": a global is not allowed in a cosmic build: it reaches other modules without " ..
+  "`require`, which is all a build's cache and its order see; put the value in a module and " ..
   "`require` it"
 
 --- What the grammar says of a `global`, and of a `function f()` that no local `f` is in scope for.

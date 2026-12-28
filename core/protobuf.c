@@ -879,7 +879,7 @@ static bool writer_number (lua_State *L, struct writer *w, uint32_t *number) {
   }
   lua_Integer n = lua_isinteger(L, 2) ? lua_tointeger(L, 2) : 0;
   if (n < 1 || n > max_number) {
-    lua_pushfstring(L, "protobuf: %s is no field number (1 to %d)",
+    lua_pushfstring(L, "protobuf: %s is not a field number (1 to %d)",
                     luaL_tolstring(L, 2, NULL), (int)max_number);
     writer_fail(L, w);
     return false;

@@ -63,7 +63,7 @@ local ONE_FORM <const> = "a caller reads every function that can fail in one way
 BuildCodes.catalog = {
   {
     code = "call_ignored", rule = "a call that can fail does not stand alone as a statement", why = LOST,
-    fix = "handle the failure, or discard it on purpose: `local _, _ = <call>`, or `local _ = <call>` where the call answers " ..
+    fix = "handle the failure, or discard it on purpose: `local _, _ = <call>`, or `local _ = <call>` where the call returns " ..
       "a `Failure?` alone",
   },
   {
@@ -79,11 +79,11 @@ BuildCodes.catalog = {
     fix = "declare the second result `string`, and return \"\" for it on success",
   },
   {
-    code = "failure_extra_result", rule = "a function that can fail answers a value and a reason, and nothing after them",
+    code = "failure_extra_result", rule = "a function that can fail returns a value and a reason, and nothing after them",
     why = ONE_FORM, fix = "put what the third result says in the reason, or in a record that describes the error",
   },
   {
-    code = "failure_with_value", rule = "a failure answers nil (or false, for an effect) beside its reason", why = ONE_FORM,
+    code = "failure_with_value", rule = "a failure returns nil (or false, for an effect) beside its reason", why = ONE_FORM,
     fix = "return nil beside the reason, and \"\" as the reason of a success",
   },
   {
@@ -92,8 +92,8 @@ BuildCodes.catalog = {
   },
   {
     code = "reason_parsed", rule = "the words of a failure are for a person, and no code reads what they say",
-    why = "a message that is worded anew would then change what the program does",
-    fix = "answer what the caller must know as a value, a field or a record beside the message",
+    why = "rewording a message would change what the program does",
+    fix = "return what the caller must know as a value, a field or a record beside the message",
   },
   {
     code = "cast_unproved", rule = "a cast (`as`) stands only in a function listed with its reason",
@@ -110,13 +110,13 @@ BuildCodes.catalog = {
     fix = "declare an enum of the values, and give the field that type",
   },
   {
-    code = "results_not_a_record", rule = "an exported function answers one result, or a value or an effect and its reason",
+    code = "results_not_a_record", rule = "an exported function returns one result, or a value or an effect and its reason",
     why = "results that are told apart by their order alone are easy to swap, and one more breaks each caller",
-    fix = "answer a record with a field for each result",
+    fix = "return a record with a field for each result",
   },
   {
-    code = "binding_failure_dropped", rule = "an exported function that calls a binding of C answers why it failed",
-    why = "the binding knows the reason, and a bare boolean loses it", fix = "answer the failure too: `boolean, string`",
+    code = "binding_failure_dropped", rule = "an exported function that calls a binding of C returns why it failed",
+    why = "the binding knows the reason, and a bare boolean loses it", fix = "return the failure too: `boolean, string`",
   },
   {
     code = "call", rule = "the checker knows the function each call calls",

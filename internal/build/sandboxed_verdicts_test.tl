@@ -1461,7 +1461,7 @@ local function test_a_start_refused_for_memory_is_put_back_and_fails_no_test(tmp
     env["COSMIC_TEST_REFUSED_STARTS"] = refused
     local text = run(root, tmp .. "/" .. refused .. ".out", env, words, true)
     skip_if_unsandboxed(text)
-    assert(text:find("1 worker's start refused for memory and put back", 1, true), text)
+    assert(text:find("1 worker's start refused for memory and requeued", 1, true), text)
     assert(text:find("4 tests ran in copies of 2 workers", 1, true), text)
     assert(text:find("5 tests passed in 2 modules; 5 ran", 1, true), text)
   end

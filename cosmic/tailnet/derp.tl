@@ -167,7 +167,7 @@ local class Client
   function send(self, dst: string, packet: string): (true) | (nil, Failure)
     if #dst ~= KEY_BYTES then error("derp: dst must be a 32-byte public key", 2) end
     if #packet > MAX_PACKET then
-      return nil, Failure.new(("derp: a packet of %s is past the most, %d"):format(String.counted(#packet, "byte"),
+      return nil, Failure.new(("derp: a packet of %s is past the limit of %d"):format(String.counted(#packet, "byte"),
         MAX_PACKET))
     end
     if not self:allowed(HEAD_BYTES + KEY_BYTES + #packet) then

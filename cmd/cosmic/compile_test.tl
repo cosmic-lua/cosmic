@@ -143,7 +143,7 @@ local function test_a_command_line_it_refuses_says_how_to_fix_it(tmp: string)
     local name, module = assert(each[1]), assert(each[2])
     local language = file(tmp, name, if name:match("%.d%.tl$") ~= nil then "--- @kind binding\nreturn {}\n" else "return {}\n" end)
     refused({ "-o", tmp .. "/o", one, language }, name .. ": its module is named for `" .. module ..
-        "`, which the binary answers at run time with the language's own module")
+        "`, which the binary resolves at run time to the language's own module")
   end
   -- `language` is for the build of cosmic's own tree: a file given here is refused for it, whatever its path, as the
   -- declarations that name no kind are.
@@ -222,7 +222,7 @@ local function test_two_files_of_one_name_or_module_are_refused(tmp: string)
   local dotted = file(tmp, "x.y.tl", "return 2\n")
   local same = file(tmp, "other/x/y.tl", "return 3\n")
   local module = run({ "-o", tmp .. "/o", nested, dotted })
-  assert(module.code == 2 and module.err:find("both answer to import path 'x.y'", 1, true) ~= nil, module.err)
+  assert(module.code == 2 and module.err:find("both map to import path 'x.y'", 1, true) ~= nil, module.err)
   local base = run({ "-o", tmp .. "/o", nested, same })
   assert(base.code == 2 and base.err:find("compile them in two runs", 1, true) ~= nil, base.err)
   assert(not assert(Fs.status(tmp .. "/o/y.lua")).exists)

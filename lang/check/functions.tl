@@ -264,7 +264,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
       else
         local lists = lists_text(ctx, alts)
         local place, left = left_out(ctx, at)
-        report(ctx, "missing_return", at, "control can reach the end of this function, which answers " .. lists .. ", with no " ..
+        report(ctx, "missing_return", at, "control can reach the end of this function, which returns " .. lists .. ", with no " ..
             "`return`" .. (if place ~= nil and left ~= nil then ": there " .. quoted(place) .. " may be " .. tq(ctx, left) else "" end),
           (if place ~= nil and left ~= nil then "return where " .. quoted(place) .. " is " .. tq(ctx, left) .. ", or " else "" end) .. "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
           { lists })

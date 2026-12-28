@@ -788,7 +788,7 @@ function Dispatch.main(argv: {string}): integer
       spelled[#spelled + 1] = option
     end
     log:complain("no such option: " .. verb .. require("cosmic.flags").meant(verb, spelled))
-    log:complain("`cosmic help` is the whole discovery surface")
+    log:complain("run `cosmic help` to list all commands and options")
     return 2
   end
   local gone = require("cmd.cosmic.verb_list").removed[verb]

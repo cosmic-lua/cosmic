@@ -207,11 +207,11 @@ local function line_of(conn: Stream.Duplex, deadline: integer): string?, string
     conn:set_timeout(left)
     local byte, why = conn:read(1)
     if byte == nil then return nil, tostring(why) end
-    if byte == false then return nil, "the other side closed before its line" end
+    if byte == false then return nil, "the other side closed before sending a line" end
     if byte == "\n" then return table.concat(got), "" end
     got[#got + 1] = byte
   end
-  return nil, "a line past the longest a line may be, " .. String.counted(MOST_LINE, "byte")
+  return nil, "line exceeds the maximum length of " .. String.counted(MOST_LINE, "byte")
 end
 
 --- Whether `text` is safe on one line of the route: no control byte and no
@@ -231,9 +231,9 @@ end
 --- empty or ends in a space), `host`, `port` and what is left until
 --- `deadline`, and reads its answer, or nil and why.
 local function asked(channel: integer, verb: string, host: string, port: integer, deadline: integer): Asked?, string
-  if not one_word(host) then return nil, "route: the host is no single word" end
+  if not one_word(host) then return nil, "route: the host must be a single word" end
   if #host > MOST_LINE - 32 then
-    return nil, "route: the host is longer than a request line holds"
+    return nil, "route: the host is too long for a request line"
   end
   -- The channel is nonblocking: a full one is waited on, within the ask's time.
   local passed, pass_why = Handoff.pass(channel, deadline)
@@ -346,7 +346,7 @@ local function decision(conn: Ends, decide: Route.Decide?, asking: mut {Poll.Tas
   local target = Ip.authority(host, port)
   local parsed, _ = Grant.parse(target)
   if parsed == nil or parsed.kind == "any" or parsed.text ~= target then
-    return "no route: the target is no host and port"
+    return "no route: the target is not a host and port"
   end
   local said = "no refused"
   local task = Poll.spawn(function()

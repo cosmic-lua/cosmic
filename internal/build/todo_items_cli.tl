@@ -236,7 +236,7 @@ local function lines_of(file: string, names: {string}): ({Line}) | (nil, integer
   end
   if bad then return nil, Flags.REFUSED end
   if #out == 0 then
-    log:complain("--from " .. file .. " holds no row")
+    log:complain("--from " .. file .. " holds no rows")
     return nil, Flags.REFUSED
   end
   return out
@@ -506,7 +506,7 @@ local function row_problem(row: Row): string
     for _, each in ipairs(Todos.AREAS) do
       names[#names + 1] = each.name
     end
-    return "its title " .. row.title .. " starts with no area and a dash; use one of: " .. table.concat(names, ", ")
+    return "its title " .. row.title .. " does not start with an area and a dash; use one of: " .. table.concat(names, ", ")
   end
   local triaged = row.group ~= "" or row.impact ~= "" or row.effort ~= "" or row.cluster ~= ""
   if row.into ~= "" then
@@ -558,7 +558,7 @@ local function rows_of(text: string, exists: function(string): boolean): {Row}?,
         local problem = row_problem(row)
         if problem ~= "" then return nil, at .. problem end
         if row.into ~= "" and titles[row.into] ~= true and not exists(row.into) then
-          return nil, at .. "it merges into " .. row.into .. ", which is no item and no earlier row's title"
+          return nil, at .. "it merges into " .. row.into .. ", which is not an existing item or an earlier row's title"
         end
         titles[title] = true
         out[#out + 1] = row
@@ -655,13 +655,13 @@ end
 local commands: {string:Flags.Command} = {
   -- `cosmic todos` runs it itself (cmd/cosmic/todos.tl) and hands no `list` here.
   list = {
-    about = "The TODOs of the tree, then an overlay's items (what `cosmic todos` alone prints).",
+    about = "list the tree's TODOs, then the overlay's items (what `cosmic todos` alone prints)",
     usage = "[options] [path | words...]",
     spec = {
       ["--overlay"] = DIR,
       ["--oldest"] = { about = "list the oldest first, even when searching" },
-      ["--json"] = { about = "print a JSON object per TODO of the tree, one a line, and none of the overlay's items, " ..
-          "which are JSON files already" },
+      ["--json"] = { about = "print one JSON object per line for each tree TODO, skipping overlay items, " ..
+          "which are already JSON files" },
     },
     examples = {
       { line = "", about = "every TODO of the tree" },
@@ -669,7 +669,7 @@ local commands: {string:Flags.Command} = {
     },
   },
   add = {
-    about = "Log an idea, a friction or a flaky test (every field is checked).",
+    about = "log an idea, a friction or a flaky test (every field is checked)",
     usage = "--kind K --title T --area A --source S --what W [more, by kind]",
     spec = {
       ["--overlay"] = DIR,
@@ -723,7 +723,7 @@ local commands: {string:Flags.Command} = {
       if rows ~= nil then
         for _, row in ipairs(rows) do
           if Todos.alike(got.values["--what"] or "", row.text) >= 0.5 then
-            log:complain("note: a code TODO reads alike: " .. row.path .. ":" .. tostring(row.line) ..
+            log:complain("note: a similar code TODO exists: " .. row.path .. ":" .. tostring(row.line) ..
                 "; `cosmic todos promote " .. row.key .. "` tracks it")
             break
           end
@@ -733,7 +733,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   items = {
-    about = "List items, oldest first.",
+    about = "list items, oldest first",
     usage = "[options]",
     spec = {
       ["--overlay"] = DIR,
@@ -833,7 +833,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   search = {
-    about = "Find items, and code TODOs, by words (full-text search over items; the TODOs are read live).",
+    about = "find items and code TODOs by words (full-text search over items; TODOs are read live)",
     usage = "[options] <words...>",
     spec = {
       ["--overlay"] = DIR,
@@ -871,7 +871,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   show = {
-    about = "Show one item in full.",
+    about = "show one item in full",
     usage = "[options] <title>",
     spec = { ["--overlay"] = DIR },
     run = function(got: Flags.Parsed): integer
@@ -907,7 +907,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   edit = {
-    about = "Change fields of one item (checked as `add` checks them).",
+    about = "change fields of one item (checked as `add` checks them)",
     usage = "[--what T] [--why T] [--cost T] [--evidence T] [--fix T] [--check T] [--notes T] [--area A] [--source S] <title>",
     spec = {
       ["--overlay"] = DIR,
@@ -962,7 +962,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   seen = {
-    about = "Add a sighting to an item: a flake that failed again, a friction met again.",
+    about = "add a sighting to an item: a flake that failed again, a friction met again",
     usage = "--evidence <when and where> <title>",
     spec = { ["--overlay"] = DIR, ["--evidence"] = { value = "text", required = true, about = "when and where: thread, PR, branch or run link, with the error if it differs" } },
     run = function(got: Flags.Parsed): integer
@@ -972,7 +972,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   verify = {
-    about = "Record what a check of the code found: fixed, open or obsolete.",
+    about = "record what a check of the code found: fixed, open or obsolete",
     usage = "--as fixed|open|obsolete --evidence <file:line, PR or command> <title> | --from <file>",
     spec = {
       ["--overlay"] = DIR,
@@ -1022,7 +1022,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   pick = {
-    about = "Stamp an item as picked.",
+    about = "stamp an item as picked",
     usage = "--by <thread or PR> <title>",
     spec = { ["--overlay"] = DIR, ["--by"] = { value = "who", required = true, about = "the thread or PR that took it" } },
     run = function(got: Flags.Parsed): integer
@@ -1032,7 +1032,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   unpick = {
-    about = "Clear the pick of an item no thread works any more, so `rank` offers it again.",
+    about = "clear the pick of an item no thread works on, so `rank` offers it again",
     usage = "--why <reason> <title>",
     spec = { ["--overlay"] = DIR, ["--why"] = { value = "reason", required = true, about = "why the pick is let go (kept in notes, with who held it)" } },
     run = function(got: Flags.Parsed): integer
@@ -1042,7 +1042,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   done = {
-    about = "Stamp an item as done, with the PR that fixed it.",
+    about = "stamp an item as done, with the PR that fixed it",
     usage = "[--ref <PR>] <title>",
     spec = { ["--overlay"] = DIR, ["--ref"] = { value = "pr", about = "the PR or commit that fixed it" } },
     run = function(got: Flags.Parsed): integer
@@ -1052,7 +1052,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   drop = {
-    about = "Stamp an item as dropped, with the reason.",
+    about = "stamp an item as dropped, with the reason",
     usage = "--why <reason> <title>",
     spec = { ["--overlay"] = DIR, ["--why"] = { value = "reason", required = true, about = "why it is dropped" } },
     run = function(got: Flags.Parsed): integer
@@ -1062,7 +1062,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   triage = {
-    about = "Set an item's work group, impact and effort (`cosmic todos rank` orders by them), note, label or blocker; what is not given is kept.",
+    about = "set an item's work group, impact and effort (`cosmic todos rank` orders by them), note, label or blocker; what is not given is kept",
     usage = "[--group G] [--impact 1-5] [--effort S|M|L] [--note T] [--part-of L] [--blocked-by X | --unblock] <title...> | --from <file>",
     spec = {
       ["--overlay"] = DIR,
@@ -1078,7 +1078,7 @@ local commands: {string:Flags.Command} = {
     },
     examples = {
       { line = "--group boot-stale-and-locks --impact 4 --effort M --note \"every thread waits 3 min\" build-readonly-file-runs-take-tree-lock", about = "triage one item" },
-      { line = "--unblock build-readonly-file-runs-take-tree-lock", about = "its blocker landed: clear it" },
+      { line = "--unblock build-readonly-file-runs-take-tree-lock", about = "clear a blocker that landed" },
       { line = "--part-of boot-locks build-one-item build-another-item", about = "label several items; their triage stays" },
       { line = "--from rows.jsonl", about = "one line an item: {\"title\": \"json-skip-bom\", \"part_of\": \"json-bom\", \"impact\": 3}" },
     },
@@ -1148,7 +1148,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   merge = {
-    about = "Fold a duplicate into another item: its text becomes a sighting there, and it is dropped.",
+    about = "fold a duplicate into another item: its text becomes a sighting there, and it is dropped",
     usage = "--into <keep-title> <drop-title>",
     spec = { ["--overlay"] = DIR, ["--into"] = { value = "title", required = true, about = "the item that stays" } },
     run = function(got: Flags.Parsed): integer
@@ -1159,7 +1159,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   brief = {
-    about = "Write a thread brief (Markdown) for a cluster or group, from its open items.",
+    about = "write a thread brief (Markdown) for a cluster or group from its open items",
     usage = "--cluster L | --group G",
     spec = {
       ["--overlay"] = DIR,
@@ -1191,7 +1191,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   clusters = {
-    about = "List the labels items share (--part-of): items one change or PR series would fix, best first.",
+    about = "list the labels items share (--part-of): items one change or PR series would fix, best first",
     usage = "[options]",
     spec = { ["--overlay"] = DIR },
     run = function(got: Flags.Parsed): integer
@@ -1210,7 +1210,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   groups = {
-    about = "List the work groups: weight, open items, and how many are triaged.",
+    about = "list the work groups: weight, open items, and how many are triaged",
     usage = "[options]",
     spec = { ["--overlay"] = DIR },
     run = function(got: Flags.Parsed): integer
@@ -1234,7 +1234,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   rank = {
-    about = "Open triaged items, best first: impact x group weight / effort size.",
+    about = "list open triaged items, best first: impact x group weight / effort size",
     usage = "[--group G] [--top N]",
     spec = {
       ["--overlay"] = DIR,
@@ -1271,7 +1271,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   areas = {
-    about = "List the areas an item may name.",
+    about = "list the areas an item may name",
     usage = "",
     spec = {},
     run = function(_: Flags.Parsed): integer
@@ -1282,7 +1282,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   code = {
-    about = "List or search the TODO comments of the tree, read live, marked logged or not.",
+    about = "list or search the TODO comments in the tree, read live, marked logged or not",
     usage = "[options] [words...]",
     spec = {
       ["--overlay"] = DIR,
@@ -1300,7 +1300,7 @@ local commands: {string:Flags.Command} = {
       { line = "--unlogged --oldest --top 20", about = "the oldest TODOs nobody tracks" },
       { line = "--pin", about = "TODOs that wait on a pin move or a release" },
       { line = "--check --relink", about = "follow TODOs that moved to another file or changed" },
-      { line = "cmd/cosmic/dispatch.tl:1347", about = "the TODO whose lines hold a file's line, with its key" },
+      { line = "cmd/cosmic/dispatch.tl:1347", about = "the TODO covering a line, with its key" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
@@ -1347,7 +1347,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   promote = {
-    about = "Log an item that tracks a code TODO (the item keeps its key, so `code --check` can follow it).",
+    about = "log an item that tracks a code TODO (the item keeps its key, so `code --check` can follow it)",
     usage = "--title T --area A [--kind K] [--why W] <key> | --file F [--kind K] [--source S] [--why W] [--distinct D]",
     spec = {
       ["--overlay"] = DIR,
@@ -1443,7 +1443,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   relink = {
-    about = "Point an item at the code TODO it tracks now, after the TODO moved to another file or changed.",
+    about = "point an item at the code TODO it tracks now, after the TODO moved to another file or changed",
     usage = "[--to <key>] <title>",
     spec = {
       ["--overlay"] = DIR,
@@ -1524,7 +1524,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   index = {
-    about = "Write the index as a SQLite file, to query with `cosmic sql`.",
+    about = "write the index as a SQLite file, to query with `cosmic sql`",
     usage = "[options] <file>",
     spec = { ["--overlay"] = DIR },
     run = function(got: Flags.Parsed): integer

@@ -24,7 +24,7 @@ function code_identity_fixture.stamps_hold()
   local coded = Stamp.read("stamp_coded")
   assert(coded ~= nil, "the running binary carries no stamp of the code that compiles")
   local worked = assert(code_identity.code_of(carried, Store.meta("runtime_basis") or ""))
-  assert(worked == coded, "the stamp " .. coded .. " is not what the carried code works out, " .. worked)
+  assert(worked == coded, "the stamp " .. coded .. " does not match what the carried code computes: " .. worked)
   -- On another basis than the binary's, the same code is named afresh, and not by the stamp.
   local rebased = code_identity.coded("another basis")
   assert(rebased == assert(code_identity.code_of(carried, "another basis")) and rebased ~= coded, rebased)
@@ -32,7 +32,7 @@ function code_identity_fixture.stamps_hold()
   local analyzer = Stamp.read("stamp_analyzer")
   assert(analyzer ~= nil, "the running binary carries no stamp of the analyzer")
   local named = importer.analyzer_identity({ basis = Store.meta("runtime_basis") or "", read = carried })
-  assert(named == analyzer, "the stamp " .. analyzer .. " is not what the carried analyzer works out, " .. named)
+  assert(named == analyzer, "the stamp " .. analyzer .. " does not match what the carried analyzer computes: " .. named)
 end
 
 return code_identity_fixture

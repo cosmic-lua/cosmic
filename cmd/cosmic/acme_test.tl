@@ -53,7 +53,7 @@ local function run(world: World, words: {string}): bare_fixture.Ran
       end,
       create = function(path: string, data: string, mode: integer): boolean, string
         if world.files[path] ~= nil then
-          return false, path .. ": there already; name a new file"
+          return false, path .. ": already exists; name a new file"
         end
         world.files[path] = data
         world.modes[path] = mode
@@ -107,9 +107,9 @@ local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_tak
   local world = new_world()
   world.files["account.pem"] = "kept"
   -- What a refusal of a file says, not of the line.
-  local unusable: {string: boolean} = { ["there already"] = true }
+  local unusable: {string: boolean} = { ["already exists"] = true }
   local cases: {{string}} = {
-    { "key account.pem", "there already" },
+    { "key account.pem", "already exists" },
     { "key", "key takes one file, not 0; usage: cosmic acme key [--rsa [--bits n]] <file>|-\n" },
     { "key a.pem b.pem", "key takes one file, not 2" },
     { "key --bits 3072 a.pem", "--bits is for --rsa; usage: cosmic acme key " },
@@ -193,20 +193,20 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
   local base = "issue --account account.pem --key site.pem --directory " .. DIRECTORY
   -- What a refusal of a file says, not of the line.
   local unusable: {string: boolean} = { ["missing.pem: no such file"] = true, ["broken.pem: no private key"] = true,
-    ["ed25519.pem: an Ed25519 key"] = true, ["--key is the account's key"] = true, ["other.pem: holds a private key"] = true }
+    ["ed25519.pem: is an Ed25519 key"] = true, ["--key matches the account key"] = true, ["other.pem: holds a private key"] = true }
   local cases: {{string}} = {
-    { base .. " --webroot /w", "issue names the certificate's DNS names" },
-    { base .. " example.com", "one of --webroot (http-01) and --dns-hook (dns-01)" },
-    { base .. " --webroot /w --dns-hook /h example.com", "one of --webroot" },
-    { "issue --key site.pem --webroot /w example.com", "--account names a key file" },
-    { "issue --account account.pem --key site.pem --webroot /w", "names the certificate's DNS names; usage: cosmic acme issue " },
+    { base .. " --webroot /w", "issue needs the certificate's DNS names" },
+    { base .. " example.com", "either --webroot (http-01) or --dns-hook (dns-01)" },
+    { base .. " --webroot /w --dns-hook /h example.com", "either --webroot" },
+    { "issue --key site.pem --webroot /w example.com", "--account requires a key file" },
+    { "issue --account account.pem --key site.pem --webroot /w", "issue needs the certificate's DNS names; usage: cosmic acme issue " },
     { "issue --account account.pem --key missing.pem --webroot /w example.com", "missing.pem: no such file" },
     { "issue --account broken.pem --key site.pem --webroot /w example.com", "broken.pem: no private key" },
-    { "issue --account ed25519.pem --key site.pem --webroot /w example.com", "ed25519.pem: an Ed25519 key" },
-    { "issue --account account.pem --key ed25519.pem --webroot /w example.com", "ed25519.pem: an Ed25519 key" },
-    { "issue --account account.pem --key account.pem --webroot /w example.com", "--key is the account's key" },
+    { "issue --account ed25519.pem --key site.pem --webroot /w example.com", "ed25519.pem: is an Ed25519 key" },
+    { "issue --account account.pem --key ed25519.pem --webroot /w example.com", "ed25519.pem: is an Ed25519 key" },
+    { "issue --account account.pem --key account.pem --webroot /w example.com", "--key matches the account key" },
     { "issue --account account.pem --key site.pem --staging --directory " .. DIRECTORY .. " --webroot /w x.com",
-      "--staging names a directory" },
+      "--staging and --directory both select a directory" },
     { base .. " --rsa --webroot /w example.com", "issue: no such option: --rsa" },
     { base .. " --dns-hook dns example.com", "--dns-hook is a path to the program, such as ./dns" },
     { base .. " --webroot /w -o account.pem example.com", "-o names a key file" },
@@ -290,7 +290,7 @@ local function test_issue_refuses_a_directory_that_is_not_https()
   local world = keyed()
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory",
     "http://acme.test/directory", "--webroot", "/w", "example.com" })
-  assert(ran.code == 2 and ran.err:find("--directory is an https URL", 1, true) ~= nil, ran.err)
+  assert(ran.code == 2 and ran.err:find("--directory must be an https URL", 1, true) ~= nil, ran.err)
   assert(#world.server.log == 0, "nothing is sent")
 end
 
@@ -301,7 +301,7 @@ local function test_a_hook_is_never_run_for_a_name_not_asked_for()
   end
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
     "--dns-hook", "/usr/local/bin/dns", "example.com" })
-  assert(ran.code == 5 and ran.err:find("evil.example, which was not asked for", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("evil.example, which was not requested", 1, true) ~= nil, ran.err)
   assert(#world.hooks == 0, table.concat(world.hooks, "\n"))
 end
 

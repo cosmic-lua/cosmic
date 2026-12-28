@@ -467,7 +467,7 @@ local function reply_to(message: {string: Json.Value}, serve: Worker.Serve?, bud
   if call_id ~= nil then reply["call_id"] = call_id end
   local text, encode_why = Json.encode(reply)
   if text == nil then
-    local failed: mut {string: Json.Value} = { failed = "the reply is no JSON: " .. tostring(encode_why) }
+    local failed: mut {string: Json.Value} = { failed = "the reply is not JSON: " .. tostring(encode_why) }
     if call_id ~= nil then failed["call_id"] = call_id end
     text = assert(Json.encode(failed))
   end
@@ -494,12 +494,12 @@ local function answer_of(lines: Stream.Lines, writer: Stream.Writer, id: integer
       end
       local message, decode_why = Json.decode_object(line, { null_value = Json.null })
       if message == nil then
-        trouble = "its answer is no JSON object: " .. tostring(decode_why)
+        trouble = "its answer is not a JSON object: " .. tostring(decode_why)
         break
       end
       -- A line for another request (one the snippet wrote where the response lines go) puts every later one out of step.
       if message["id"] ~= id then
-        trouble = "it answered another request than this one"
+        trouble = "it replied to a different request"
         break
       end
       if message["call"] == nil then
@@ -805,7 +805,7 @@ function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: 
   local given = set.argv
   local kept = #given
   if kept >= 3 and given[kept] == "worker" and given[kept - 1] == "agent" then kept = kept - 2 end
-  if given[1] == nil then return nil, Failure.new("worker: it is started by no program") end
+  if given[1] == nil then return nil, Failure.new("worker: no program to start") end
   -- Granted by its path, the program is named whole: a bare name would resolve where the snippet runs.
   local named, unresolved = Fs.absolute(given[1])
   if named == nil then return nil, unresolved end

@@ -264,10 +264,10 @@ local function checked_via(via: (string | integer)?, ipv6: boolean, level: integ
   if via == nil then return end
   if ipv6 then
     if not via is integer or via < 1 or via > INDEX_MAX then
-      error("net: via must be an interface's index, an integer from 1, for IPv6", level + 1)
+      error("net: for IPv6, via must be an interface index (an integer from 1)", level + 1)
     end
   elseif not via is string then
-    error("net: via must be one of an interface's IPv4 addresses, a string, for IPv4", level + 1)
+    error("net: for IPv4, via must be an interface IPv4 address (a string)", level + 1)
   end
 end
 
@@ -1124,11 +1124,11 @@ end
 --- file, and that `stale` takes a stale one's name; "" for any other.
 local function taken_hint(errno: integer, replace: boolean): string
   if errno == raw.ENOTSOCK then
-    return " (the file there is no socket file: stale = \"replace\" removes only a socket file no server listens at)"
+    return " (the file there is not a socket file: stale = \"replace\" removes only a socket file with no listening server)"
   end
   if errno ~= raw.EADDRINUSE then return "" end
-  if replace then return " (a server answers there, or the file changed while it was asked)" end
-  return " (a file is there: stale = \"replace\" takes the name of a socket file no server listens at)"
+  if replace then return " (a server is listening there, or the file changed during the check)" end
+  return " (a file is there: stale = \"replace\" replaces a socket file with no listening server)"
 end
 
 --- How long a listener that replaces a stale socket file waits for
@@ -1332,7 +1332,7 @@ function Net.listener_from(fd: integer, opts?: Net.ListenOptions): (Net.Listener
   if socket == nil then
     local reason = why
     if errno == raw.EINVAL then reason = "it is not listening" end
-    return nil, Failure.within(refusal(errno, reason), "net: descriptor " .. tostring(fd) .. " is no listening TCP socket")
+    return nil, Failure.within(refusal(errno, reason), "net: descriptor " .. tostring(fd) .. " is not a listening TCP socket")
   end
   if keepalive ~= nil then
     local set, refused, number = raw.keepalive(socket:fd(), keepalive)
@@ -1415,7 +1415,7 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   if unusable ~= "" then error("net: address must be " .. unusable, 3) end
   local timeout_ns = if opts ~= nil then opts.timeout_ns else nil end
   if opts ~= nil and opts.server_name ~= nil and opts.tls == nil then
-    error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 3)
+    error("net: opts.server_name requires opts.tls", 3)
   end
   local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "opts.keepalive_ns", 3)
   local conn: Net.Conn
@@ -1607,7 +1607,7 @@ end
 local function unasked(why: Failure): Failure
   if why.errno == 0 then return why end
   if why.errno == raw.EINVAL or why.errno == sys.ENOMEM then return Failure.new(why.message) end
-  return Failure.new("the name server could not be asked (" .. why.message .. ")")
+  return Failure.new("the name server could not be queried (" .. why.message .. ")")
 end
 
 --- Connects to `port` at each address `left` gives, the next started once
@@ -1823,7 +1823,7 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
   local servers = server_list(asked.servers, 3)
   if servers == nil then
-    return nil, Failure.new("the host of a server in opts.resolve.servers is no IP address")
+    return nil, Failure.new("the host of a server in opts.resolve.servers is not an IP address")
   end
   if asked.complete == true then
     local found, why = Net.resolve(host, {
@@ -1848,7 +1848,7 @@ end
 local function public_alone(): (function(address: string): string) | (nil, Failure)
   local found, why = Net.interfaces()
   if found == nil then
-    return nil, Failure.within(why, "public_only cannot tell this machine's own addresses")
+    return nil, Failure.within(why, "public_only cannot list this machine's addresses")
   end
   local addresses: mut {string} = {}
   for _, interface in ipairs(found) do
@@ -1931,7 +1931,7 @@ end
 --- [`Net.dial`] in a program that runs in a web page, which looks names up itself.
 local function dialing_in_page(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   if opts.public_only == true then
-    return nil, Failure.new(Ip.authority(host, port) .. ": opts.public_only cannot be held in a page, which looks the name up itself")
+    return nil, Failure.new(Ip.authority(host, port) .. ": opts.public_only does not work in a web page, which resolves names itself")
   end
   local timeout_ns = opts.timeout_ns
   local limit = opts.connect_ns or timeout_ns
@@ -2013,7 +2013,7 @@ function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Con
   Poll.checked_ns(o.timeout_ns, "net", "opts.timeout_ns", 2)
   Poll.checked_ns(o.connect_ns, "net", "opts.connect_ns", 2)
   if o.server_name ~= nil and o.tls == nil then
-    error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 2)
+    error("net: opts.server_name requires opts.tls", 2)
   end
   if Wasm.here then return dialing_in_page(host, port, o) end
   return dialing(host, port, o)
@@ -2028,7 +2028,7 @@ end
 local function checked_spec(spec: Net.ServeSpec)
   local listeners = spec.listeners
   if #listeners == 0 and #(spec.listening or {}) == 0 then
-    spec_error("listeners", "a list of one address or more, where `listening` gives none")
+    spec_error("listeners", "a list of at least one address when `listening` is empty")
   end
   for i, address in ipairs(listeners) do
     local trouble = address_trouble(address)
@@ -2037,7 +2037,7 @@ local function checked_spec(spec: Net.ServeSpec)
   local clear = spec.clear
   if clear ~= nil then
     if spec.tls == nil then
-      spec_error("clear", "nil where there is no tls, which serves every listener in the clear")
+      spec_error("clear", "nil when there is no tls, because every listener is already in the clear")
     end
     for i, address in ipairs(clear) do
       local trouble = address_trouble(address)
@@ -2050,7 +2050,7 @@ local function checked_spec(spec: Net.ServeSpec)
     if field ~= "" then spec_error("listen." .. field, wanted) end
     local backlog = listen.backlog
     if backlog ~= nil and backlog < 1 then
-      spec_error("listen.backlog", "nil or an integer from 1")
+      spec_error("listen.backlog", "nil or an integer >= 1")
     end
     Poll.checked_ns(listen.timeout_ns, "net", "spec.listen.timeout_ns", 3)
     local _ = keepalive_seconds(listen.keepalive_ns, "spec.listen.keepalive_ns", 3)
@@ -2059,7 +2059,7 @@ local function checked_spec(spec: Net.ServeSpec)
   if limits ~= nil then
     local most = limits.connections
     if most ~= nil and most < 1 then
-      spec_error("limits.connections", "nil or an integer from 1")
+      spec_error("limits.connections", "nil or an integer >= 1")
     end
   end
   Poll.checked_ns(spec.timeout_ns, "net", "spec.timeout_ns", 3)
@@ -2306,7 +2306,7 @@ local function accepting_from(s: Serving, a: Accepting)
           if other.shut == nil then open = true end
         end
         if not open then
-          s.shut = "net: every listener is closed for good: " .. why.message
+          s.shut = "net: all listeners closed permanently: " .. why.message
           -- This task ends by returning: `stop` is not to cancel it.
           a.task = nil
           stop(s)
@@ -2607,9 +2607,9 @@ end
 function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
   checked_spec(spec)
   if Poll.in_task() then
-    error("net: serve runs a Poll.run of its own, and cannot be called in a task of another: to connect to it " ..
-        "from the same program, call serve outside any Poll.run and connect in a task that `spec.on_ready` spawns " ..
-        "(`Poll.spawn`), or serve with `Net.with_loopback`", 2)
+    error("net: serve starts its own Poll.run and cannot run inside another task. To connect " ..
+        "from the same program, call serve outside Poll.run and connect from a task `spec.on_ready` " ..
+        "spawns (`Poll.spawn`), or use `Net.with_loopback`", 2)
   end
   local served: Served = { ok = true, failure = nil }
   Poll.run(function()
@@ -2629,7 +2629,9 @@ function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
   end)
   local failure = served.failure
   if failure ~= nil then return nil, failure end
-  if not served.ok then return nil, Failure.new("net: spec.on_start failed, saying nothing") end
+  if not served.ok then
+    return nil, Failure.new("net: spec.on_start failed with no error message")
+  end
   return true
 end
 

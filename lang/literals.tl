@@ -332,7 +332,7 @@ local function read_format(format: string): Literals.FormatRead
       else
         local rule = CONVERSIONS[conversion]
         if rule == nil then
-          return { kinds = kinds, problem = problem("`" .. form .. "` is no conversion of `string.format` (" .. at(i) ..
+          return { kinds = kinds, problem = problem("`" .. form .. "` is not a valid conversion of `string.format` (" .. at(i) ..
               "), and Lua raises \"invalid conversion '" .. form .. "' to 'format'\"",
             "write `%d` or `%i` for an integer, `%f`, `%e` or `%g` for a number, `%s` for text, `%q` for a quoted " ..
               "string, `%x` for hexadecimal, `%c` for a character, or `%%` for a percent sign") }
@@ -563,7 +563,7 @@ local function check(call: Literals.Call): {Literals.Finding}
     elseif fn == "packsize" and read.variable then
       found[#found + 1] = { code = "pack_malformed", place = 1,
         msg = "the format of `string.packsize` has a variable-size option (`s` or `z`), and Lua raises \"variable-length format\"",
-        fix = "`packsize` answers the size of fixed options only: use `c<n>` for a string of known length, or pack the value " ..
+        fix = "`packsize` returns the size of fixed options only: use `c<n>` for a string of known length, or pack the value " ..
           "and take its length" }
     end
   end

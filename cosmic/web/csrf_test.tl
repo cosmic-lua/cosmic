@@ -186,7 +186,7 @@ local function test_a_token_altered_in_any_way_is_refused()
   local flipped = token:sub(1, 40) .. (if token:sub(41, 41) == "A" then "B" else "A" end) .. token:sub(42)
   refused(flipped)
   local two = client:post("/do", { headers = { ["X-CSRF-Token"] = token .. ", " .. token } })
-  assert(two.status == 403, "a repeated header is joined, and then it is no token")
+  assert(two.status == 403, "a repeated header is joined, and then it is not a token")
   local dup = client:post("/form", { body = "name=x&csrf_token=" .. token .. "&csrf_token=" .. token,
     content_type = "application/x-www-form-urlencoded" })
   assert(dup.status == 403, "a field sent twice")

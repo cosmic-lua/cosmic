@@ -14,9 +14,9 @@ local record AgentKeyWords
 end
 
 AgentKeyWords.FORGOTTEN = "Forgotten.\n"
-AgentKeyWords.WANTS = "key: want one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github; the key itself is asked for, so that no history holds it"
+AgentKeyWords.WANTS = "key: expected one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github; cosmic prompts for the key so it stays out of shell history"
 AgentKeyWords.NONE_GIVEN = "key: no key was given"
-AgentKeyWords.WAITS = "\nThis waits until you have. Ctrl-C ends it."
+AgentKeyWords.WAITS = "\nWaiting until you finish. Press Ctrl-C to cancel."
 
 --- A line of the list: `state` says where the key of `name` is, "" for none.
 function AgentKeyWords.row(name: string, state: string): string
@@ -27,9 +27,9 @@ end
 function AgentKeyWords.question(provider: string, url?: string): string
   if url ~= nil then
     return "To sign in, open this page and paste the code it gives. Or paste an API key.\n\n  " .. url ..
-      "\n\nWhat you paste is not shown. Then Enter:"
+      "\n\nWhat you paste is hidden. Then press Enter:"
   end
-  return "Paste the API key of " .. provider .. ", which is not shown, then Enter:"
+  return "Paste the API key for " .. provider .. ", which is not shown, then Enter:"
 end
 
 --- What is said of the `code` of a sign-in, before the address where it is entered.
@@ -39,7 +39,7 @@ end
 
 --- What is said once the key of `provider` is kept in `place`.
 function AgentKeyWords.kept(provider: string, place: string): string
-  return "Kept in " .. place .. ". It goes to " .. provider .. " alone. The agent's sandboxed tools cannot read it.\n"
+  return "Kept in " .. place .. ". It is sent only to " .. provider .. ". The agent's sandboxed tools cannot read it.\n"
 end
 
 --- Why a key is refused, for `fault`.

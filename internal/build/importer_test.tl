@@ -306,7 +306,7 @@ local function test_a_module_no_longer_private_is_compiled_again()
   assert(importer_fixture.compile_fixture(root))
   assert(Fs.remove(root .. "/foo/init.tl"))
   local result, warm = importer_fixture.compile_fixture(root)
-  assert(result == nil and warm:find("Bar.of: an exported function answers one result", 1, true) ~= nil, warm)
+  assert(result == nil and warm:find("Bar.of: an exported function returns one result", 1, true) ~= nil, warm)
   local fresh = assert(write_fixture("never-private", { ["foo/bar.tl"] = bar }))
   local _, cold = importer_fixture.compile_fixture(fresh)
   assert(warm == cold, cold)
@@ -419,7 +419,7 @@ local function test_two_declarations_of_one_module_are_refused_cold_and_warm()
   for run = 1, 3 do
     local result, trouble = importer_fixture.compile_fixture(root)
     assert(result == nil, "run " .. tostring(run) .. " built two declarations of one module")
-    assert(trouble == "x.d.tl and x/init.d.tl both answer to import path 'x'; delete or rename one",
+    assert(trouble == "x.d.tl and x/init.d.tl both map to import path 'x'; delete or rename one",
       "run " .. tostring(run) .. ": " .. trouble)
   end
   assert(Fs.remove(root .. "/x/init.d.tl"))
@@ -586,7 +586,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
     })
     assert(root ~= nil, "could not write fixture: " .. tostring(write_trouble))
     local result, trouble = importer_fixture.compile_fixture(root)
-    local want = file .. ": its module is named for `" .. name .. "`, which the binary answers at run time with " ..
+    local want = file .. ": its module is named for `" .. name .. "`, which the binary resolves at run time to " ..
       "the language's own module, so a project file of that name would be checked as one thing and run as another: " ..
       "rename it (for example to `" .. name .. "_lib`)"
     assert(result == nil and trouble == want, file .. ": " .. tostring(trouble))
@@ -2132,7 +2132,7 @@ local function test_compile_rejects_an_exported_tuple()
   work.close(handle)
   assert(result ~= nil, trouble)
   local refused = table.concat(result.refused, "\n")
-  assert(refused:find("Bad.split: an exported function answers one result", 1, true), refused)
+  assert(refused:find("Bad.split: an exported function returns one result", 1, true), refused)
 end
 
 --- The error-slot discipline ([`internal.build.syntax_contracts`]) is checked beside the
@@ -2411,7 +2411,7 @@ local function test_the_compile_walk_is_closed_under_require()
   end
   for _, name in ipairs(checked) do
     local file = tree_file_of(name)
-    assert(file ~= nil, name .. " is in the compile identity but is no module of the tree's")
+    assert(file ~= nil, name .. " is in the compile identity but is not a module of the tree's")
     local source = assert(Fs.read(file))
     for _, required in ipairs(requires_of(source, file)) do
       local ours = (required:match("^internal%.build%.") ~= nil or required:match("^cosmic%.") ~= nil) and
@@ -2561,7 +2561,7 @@ local function test_the_analyzer_modules_are_closed_under_require()
   local missing: mut {string} = {}
   for _, name in ipairs(modules) do
     local file = file_of(name)
-    assert(file ~= nil, name .. " is listed but is no module of the tree's")
+    assert(file ~= nil, name .. " is listed but is not a module of the tree's")
     local held_source, _ = Store.source(name)
     assert(held_source ~= nil, name .. " has no source in the running binary, " ..
         "so the analyzer could only be named by the whole binary")
@@ -3109,7 +3109,7 @@ local function test_a_part_of_the_tree_is_compiled_and_never_taken_for_the_whole
   local planned = assert(handle.db:rows("SELECT path FROM plan"))
   assert(#planned == 3, tostring(#planned))
   local refused, why = writer.write_result(handle, layout.projection, part)
-  assert(not refused and why == "a build that left out 4 modules is no projection of the tree", why)
+  assert(not refused and why == "a build that left out 4 modules is not a projection of the tree", why)
   assert(not assert(Fs.status(layout.projection)).exists)
   assert(writer.write_result(handle, layout.part, part))
   assert(writer.carried(layout.part, root .. "/carried.db"))

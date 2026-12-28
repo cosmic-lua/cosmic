@@ -113,11 +113,11 @@ local command: Flags.Command = {
     { line = "tally_test.tl:test_words", about = "run one test" },
     { line = "test_words", about = "run the tests of this name, whatever file they are in" },
     { line = "--list", about = "print every test, and run none" },
-    { line = "--quiet", about = "say only that the tests passed, or the whole report where one failed" },
+    { line = "--quiet", about = "print only that the tests passed, or the whole report if one fails" },
     { line = "--bench tally_test.tl", about = "time one file's benches" },
     { line = "--fuzz-deep tally_test.tl", about = "check one file's fuzz properties at many inputs" },
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
-    { line = "--bench --against main cosmic/json_test.tl", about = "in cosmic's tree, compare with the commit main" },
+    { line = "--bench --against main cosmic/json_test.tl", about = "compare with commit main in cosmic's tree" },
     { line = "--mutate cosmic/acme.tl", about = "list the refusals of a module that no test catches" },
     { line = "--mutate cosmic/acme.tl --old 'n + 1' --new 'n'", about = "say whether a test catches one edit" },
   },
@@ -134,10 +134,10 @@ local command: Flags.Command = {
         "Fuzz.Target` of a *_test.tl file, which a plain run checks at FUZZ_ITERS 64), whatever verdict stands, " ..
         "at FUZZ_ITERS 10000 and FUZZ_SECONDS 120 unless the " ..
         "environment says (cosmic docs cosmic.fuzz)" },
-    ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: the batches timed of " ..
+    ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: number of timed batches per " ..
         "each bench (default 6); with --against: its rounds (default 20)" },
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
-        "the least length of one batch; its n grows until a batch takes it" },
+        "minimum duration of one batch; n grows until a batch reaches it" },
     ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table; " ..
         "stdout holds only these, and what else the run says goes to stderr" },
     ["--list"] = { about = "print the tests it selects on stdout, one `<file>:<name>` a line, and run none; with " ..
@@ -163,8 +163,8 @@ local command: Flags.Command = {
     ["--deadline"] = { value = "seconds", about = "start no test once this many seconds have " ..
         "passed since the run began; those already running finish and keep their verdicts, " ..
         "the tests not started keep none, and the run fails (COSMIC_TEST_DEADLINE)" },
-    ["--census"] = { about = "say the digests every key of the run holds, and where none " ..
-        "stood on the shared cache, how many rows it holds, even in a checkout " ..
+    ["--census"] = { about = "print the digests of each run key and, when none " ..
+        "is in the shared cache, how many rows the cache holds, even in a checkout " ..
         "that ran before" },
     ["--check-types"] = { about = "compile the tree, or the modules the selected tests may load, with a run-time check of " ..
         "each declared parameter, return value and record field write against its type's kind, run the " ..
@@ -175,12 +175,12 @@ local command: Flags.Command = {
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
         "condition off, run the tests that may reach it (of the selectors, if any), nearest first, until one fails, and " ..
-        "say on stdout whether a test caught it, the survivors at the end; `file:12,40` mutates those lines alone. It edits the file in " ..
+        "print on stdout whether a test caught it and list survivors at the end. `file:12,40` mutates only those lines. It edits the file in " ..
         "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
-        "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..
+        "above a refusal accepts its survival. Fails (status 1) if an unaccepted refusal survives or an " ..
         "accepted one is caught" },
-    ["--old"] = { value = "text", about = "with --mutate: in place of its refusals, try the file with this text, " ..
-        "which it holds exactly once, replaced by that of --new, and say whether a test caught it" },
+    ["--old"] = { value = "text", about = "with --mutate: instead of mutating refusals, try the file with this text " ..
+        "(which must appear once) replaced by --new, and print whether a test caught it" },
     ["--new"] = { value = "text", about = "with --mutate and --old: the text to put there" },
     ["--jobs"] = { value = "n", integer = { min = 1 }, about = "run n tests at once; by default one for each " ..
         "processor and one more" },
@@ -188,7 +188,7 @@ local command: Flags.Command = {
         "tree's line coverage, C included, is under pct percent; a run on standing verdicts " ..
         "has the lines they hit; needs a whole run (no selector, no --shard)" },
     ["--min-file"] = { value = "pct", about = "fail the run when any one file's line coverage is " ..
-        "under pct percent, naming each file with its percentage; needs a whole run" },
+        "under pct percent, listing each file with its percentage; needs a whole run" },
     ["--shard"] = { value = "i/n", about = "run only the i-th of n shares of the chosen " ..
         "tests, each module's together, dealt by a hash of its name, so n runs, i = 1 to n, run each test once" },
     ["--timeout"] = { value = "seconds",

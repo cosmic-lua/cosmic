@@ -39,7 +39,7 @@ local function test_the_entry_reads_the_hold_and_holds_the_process_to_it(tmp: st
   assert(tostring(result.stderr):find("the start does not hold what the restriction leaves to it", 1, true),
     tostring(result.stderr))
   local malformed = started(tmp, { "test", "--sandbox-probe", "promise nest" })
-  assert(malformed.code == 1 and tostring(malformed.stderr):find("is no line of a hold", 1, true) ~= nil,
+  assert(malformed.code == 1 and tostring(malformed.stderr):find("is not a valid hold line", 1, true) ~= nil,
     tostring(malformed.stderr))
 end
 

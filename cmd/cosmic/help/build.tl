@@ -104,8 +104,8 @@ local command: Flags.Command = {
     { line = "--stamp", about = "write every program with the commit it is built from" },
   },
   spec = {
-    ["--host"] = { about = "this system's native executable: no launcher, runs only here" },
-    ["--arch"] = { value = "system", about = "like --host, for another system's native executable: linux-x86_64, " ..
+    ["--host"] = { about = "write this system's native executable: no launcher, runs only here" },
+    ["--arch"] = { value = "system", about = "write another system's native executable (like --host): linux-x86_64, " ..
         "linux-aarch64 or macos-arm64; it runs only there; wasi-wasm32 writes a wasm module" },
     ["--from"] = { moved = "`cosmic pack <program> -o <out> --rebase --without launcher` makes a built program native" },
     ["--out"] = { moved = "-o <dir> names the directory" },
@@ -113,7 +113,7 @@ local command: Flags.Command = {
         "not built leaves none there or in bin/" },
     ["--stamp"] = { about = "record the git commit the files are built from, and +modified if they differ from it, " ..
         "for Store.stamp to read; fails outside a git checkout" },
-    ["--roots"] = { value = "set", choices = { "minimal", "mozilla" }, about = "the CA roots its requests trust by " ..
+    ["--roots"] = { value = "set", choices = { "minimal", "mozilla" }, about = "set the CA roots its requests trust by " ..
         "default, minimal when not given; every root goes along either way" },
   },
 }

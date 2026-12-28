@@ -141,17 +141,17 @@ local function test_release_text_is_the_shell_scripts()
       '",\n  "run_url": "' .. run_url .. '"\n}\n')
   assert(Prerelease.notes(commit, digest, run_url) ==
       "Prerelease of commit `" .. commit .. "` from [CI run](" .. run_url .. ").\n\n" ..
-      "The same Cosmic bytes were tested by all four native workers: Linux x86_64, " ..
-      "Linux aarch64, macOS aarch64, and Alpine x86_64, but for the row that names the checkout each built them " ..
-      "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
-      "release, normalised by a vacuum and three header counters of the database. " ..
+      "All four native workers tested the same Cosmic bytes: Linux x86_64, " ..
+      "Linux aarch64, macOS aarch64, and Alpine x86_64, except for the row that names each " ..
+      "checkout. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
+      "release, normalized by a vacuum and three database header counters. " ..
       "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
       "verified all four hashes before publication.\n" ..
       "\n" ..
       "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
       "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
       "directly, and the other cores stay inside. The worker of that system wrote and ran it, without the row " ..
-      "that names the release, and SHA256SUMS names each.\n")
+      "that names the release, and SHA256SUMS lists each.\n")
 end
 
 --- Whether `said` holds the Shape failure at JSON Pointer `at` that wants `expected`
@@ -186,7 +186,7 @@ local function test_source_valid()
   local function unshaped(text: string, at: string, expected: string)
     local accepted, trouble = Prerelease.source_valid(text, commit, digest, run_prefix)
     assert(not accepted, text)
-    assert(trouble:find("source.json is no source record: ", 1, true) ~= nil and
+    assert(trouble:find("source.json is not a source record: ", 1, true) ~= nil and
         shape_failure(trouble, at, expected), trouble)
   end
   unshaped('{"commit":"' .. commit .. '","digest":"' .. digest .. '","run_url":1}',
@@ -264,8 +264,8 @@ local function test_draft_ids_reads_a_page_and_says_where_the_drafts_end()
   end)
   local short = Prerelease.draft_ids(array_of({ release(6, "next-y", true) }), tag)
   assert(short.ends, "a page short of 100 ends the list")
-  refused("no array", function() Prerelease.draft_ids('{"id":1}', tag) end)
-  refused("is no object", function() Prerelease.draft_ids("[7]", tag) end)
+  refused("not an array", function() Prerelease.draft_ids('{"id":1}', tag) end)
+  refused("is not an object", function() Prerelease.draft_ids("[7]", tag) end)
   refused("has no draft flag", function()
     Prerelease.draft_ids(array_of({ '{"tag_name":' .. json(tag) .. "}" }), tag)
   end)
@@ -429,7 +429,7 @@ local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
     ["cosmic-linux-x86_64 differs from another lane's"] = function(p: string)
       write_host(p .. "/portable-product-alpine-x86_64", "alpine-x86_64", host_bytes("alpine", released_of(p)))
     end,
-    ["cosmic-macos-arm64 is no host program of the tool the lanes ran"] = function(p: string)
+    ["cosmic-macos-arm64 is not a host program of the tool the lanes ran"] = function(p: string)
       -- The portable tool itself, under a host program's name.
       write_host(p .. "/portable-product-macos-aarch64", "macos-aarch64", released_of(p))
     end,
@@ -841,7 +841,7 @@ local function test_commit_day_is_the_utc_date_of_the_committer_date()
   assert(Prerelease.commit_day("2026-01-02T00:00:00Z") == "20260102")
   for _, bad in ipairs({ "", "2026-10-18", "2026-10-18T23:59:59+02:00", "2026-10-18T23:59:59.5Z",
       "26-10-18T23:59:59Z", "2026-10-18T23:59:59Z\n" }) do
-    refused("no UTC time", function() Prerelease.commit_day(bad) end)
+    refused("not a UTC time", function() Prerelease.commit_day(bad) end)
   end
 end
 
@@ -868,7 +868,7 @@ local function test_publish_refuses_a_commit_the_api_gives_no_date(tmp: string)
   assert(#r.releases == 0 and next(r.tags) == nil)
   r.fail["commit"] = nil
   r.committed = "yesterday"
-  refused("no UTC time", function() publish(r) end)
+  refused("not a UTC time", function() publish(r) end)
   assert(#r.releases == 0 and next(r.tags) == nil)
 end
 
@@ -949,7 +949,7 @@ local function test_publish_refuses_a_list_of_only_drafts(tmp: string)
     table.insert(r.releases, { id = id, tag = string.format("next-%040x", id), draft = true,
       prerelease = true, assets = {}, title = "", notes = "", target = nil })
   end
-  refused("first 1000 are all drafts", function() publish(r) end)
+  refused("first 1000 entries are all drafts", function() publish(r) end)
   assert(count(r, "GET repos/owner/repo/releases?per_page=100&page=11") == 0, logged(r))
 end
 
@@ -1058,8 +1058,8 @@ local function test_publish_skips_a_commit_the_default_branchs_workflows_moved_p
   r.fail["create-ref"] = ""
   r.compare = { "internal/build/x.tl", ".github/workflows/ci.yml" }
   local line = publish(r)
-  assert(line == "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag, " ..
-      "the default branch's workflows having moved past it", line)
+  assert(line == "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag because " ..
+      "the default branch's workflows moved past it", line)
   assert(next(r.tags) == nil and #r.releases == 0)
   assert(count(r, "GET repos/owner/repo/compare/" .. commit .. "...refs/heads/main") == 1, logged(r))
   assert(count(r, "POST repos/owner/repo/releases") == 0, logged(r))
@@ -1150,7 +1150,7 @@ end
 local function test_publish_refuses_a_draft_that_is_no_prerelease(tmp: string)
   local r = repo(tmp)
   seed(r, true, staged(r)).prerelease = false
-  refused("is a draft and no prerelease", function() publish(r) end)
+  refused("is a draft and not a prerelease", function() publish(r) end)
   assert(count(r, "UPLOAD ") == 0 and count(r, "PATCH ") == 0, logged(r))
 end
 

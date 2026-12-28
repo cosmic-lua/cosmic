@@ -310,7 +310,7 @@ function Noise.read_initiation(static: Key.Secret, message: string): (Handshake)
     local bytes = state:open(message:sub(at, at + KEM_PUBLIC + TAG - 1))
     if bytes == nil then return nil, "the KEM key does not open" end
     local public = Key.public("ml-kem-768", bytes)
-    if public == nil then return nil, "no ML-KEM-768 key" end
+    if public == nil then return nil, "not an ML-KEM-768 key" end
     remote_kem = public
     at = at + KEM_PUBLIC + TAG
   end

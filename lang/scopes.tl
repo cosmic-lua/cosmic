@@ -626,7 +626,7 @@ local function declare(binding: Ast.Binding, kind: Scopes.Kind, from: integer, c
   local primitive = not is_global and TYPE_KINDS[kind] == true and Scopes.primitives[name] == true
   if primitive and Scopes.bounds[name] ~= true then
     report("primitive_type_name", token, quoted(name) .. " is a primitive type, so " .. with_article(word_of(kind)) ..
-        " of that name could never be named",
+        " of that name could never be referenced",
       "rename the " .. word_of(kind) .. ", for example to `" .. name:sub(1, 1):upper() .. name:sub(2) ..
         "`: in a type, `" .. name .. "` always means the primitive")
   elseif name == "_ENV" then
@@ -1500,7 +1500,7 @@ local function unknown_errors()
         spelled[#spelled + 1] = quoted(n.qualified)
       end
       msg = "the type " .. quoted(name) .. " is not in scope here: it is nested in " .. listed(homes)
-      fix = hint .. "write " .. listed(spelled, " or ") .. ", or alias " .. (if #nested > 1 then "the one meant" else "it" end) ..
+      fix = hint .. "write " .. listed(spelled, " or ") .. ", or alias " .. (if #nested > 1 then "the one you meant" else "it" end) ..
         " above with `local type " .. name .. " = " .. first.qualified .. "`"
       other = place_of(first.token)
     elseif u.what == "type" then

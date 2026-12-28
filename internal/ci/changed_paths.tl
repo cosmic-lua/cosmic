@@ -85,7 +85,7 @@ end
 function ChangedPaths.changed_paths(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local out = env["OUT"]
   if out == nil or out == "" then
-    local _, _ = Descriptor.put(Descriptor.stderr, "changed-paths: OUT names the file to write the paths to\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "changed-paths: set OUT to the file to write the paths to\n")
     return 2
   end
   -- A stale list must not outlive a refusal: a later step reads OUT.
@@ -111,7 +111,7 @@ function ChangedPaths.changed_paths(env: {string:string}, step: StepEnv.Step, gi
   local listed = diffed.output
   -- One NUL ends each path, so a path holding a line break is one line
   -- too many.
-  if listed:find("\n", 1, true) then return whole_tree("a path changed holds a line break") end
+  if listed:find("\n", 1, true) then return whole_tree("a changed path contains a line break") end
   local _, paths = listed:gsub("\0", "\n")
   if paths > limit then
     return whole_tree(String.counted(paths, "path") .. " changed, more than " .. tostring(limit))
@@ -121,7 +121,7 @@ function ChangedPaths.changed_paths(env: {string:string}, step: StepEnv.Step, gi
     return whole_tree("could not write " .. out)
   end
   step.output("paths=" .. out)
-  step.print("the format check lays out the " .. String.counted(paths, "path") .. " changed since " .. base)
+  step.print("the format check covers the " .. String.counted(paths, "path") .. " changed since " .. base)
   return 0
 end
 

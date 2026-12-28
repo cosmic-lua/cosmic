@@ -92,10 +92,10 @@ local function test_what_is_not_found_is_told(tmp: string)
   local path = tmp .. "/money.tl"
   assert(Fs.write(path, MONEY))
   local none, why = Doc.source("Cash.format", { path })
-  assert(none == nil and tostring(why) == "nothing declares Cash.format; of its last name there is\n" .. path ..
+  assert(none == nil and tostring(why) == "nothing declares Cash.format; declarations with that last name:\n" .. path ..
       ":29: Money.format", why)
   local gone, gone_why = Doc.source("format", { tmp .. "/gone.tl" })
   assert(gone == nil and tostring(gone_why):find("gone.tl", 1, true) ~= nil, gone_why)
   local bad, bad_why = Doc.source("money.", { path })
-  assert(bad == nil and tostring(bad_why) == "money. is no name of a declaration", bad_why)
+  assert(bad == nil and tostring(bad_why) == "money. is not a declaration name", bad_why)
 end

@@ -157,7 +157,7 @@ local function test_a_kept_certificate_that_misses_a_name_is_issued_again(tmp: s
   assert(asked, "the CA was not asked")
   -- The fake CA hands back `d.pem` all the same, which is refused and
   -- not kept in place of the one there.
-  assert(not loaded and tostring(refused):find("not the names asked for", 1, true) ~= nil, refused)
+  assert(not loaded and tostring(refused):find("not the requested names", 1, true) ~= nil, refused)
   assert(assert(Fs.read(dir .. "/certificate.pem")) == kept, "the kept certificate was written over")
 end
 
@@ -224,7 +224,7 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
   local fine = answering("/none", 500)
   assert(not again("name", fine, "is not a DNS name", { "my_host" }))
   -- The fake CA's leaf names localhost alone: another issue is no better.
-  assert(not again("leaf", fine, "not the names asked for", { "other.test" }))
+  assert(not again("leaf", fine, "not the requested names", { "other.test" }))
   assert(Fs.mkdirs(tmp .. "/key", 0x1c0))
   assert(Fs.write(tmp .. "/key/account.pem", "no key", 0x180))
   assert(not again("key", fine, "account.pem"))

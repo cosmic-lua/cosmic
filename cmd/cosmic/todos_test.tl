@@ -741,7 +741,7 @@ local function test_todos_refuses_a_held_database_of_another_schema(tmp: string)
   assert(held:exec("ROLLBACK"))
   assert(held:close())
   assert(result.code == 5, tostring(result.code) .. ": " .. result.stdout .. result.stderr)
-  assert(result.stderr:find("another tool's", 1, true), result.stderr)
+  assert(result.stderr:find("another tool", 1, true), result.stderr)
   assert(not result.stdout:find("a.tl", 1, true), result.stdout)
 end
 

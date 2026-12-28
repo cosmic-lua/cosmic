@@ -92,7 +92,7 @@ local function arguments(action: string, parsed: Flags.Parsed): Request?, string
   if #program > 0 then request.program = program end
   local url = request.url
   if url ~= nil and url:match("^%a[%w+.-]*://[^/?#]*@") ~= nil then
-    return nil, "--url holds credentials, which a complaint would print: give the token by --token-env"
+    return nil, "--url holds credentials, which an error would print: pass the token with --token-env"
   end
   if request.url ~= nil and request.program ~= nil then
     return nil, "--url and a program are two servers: give one"
@@ -243,7 +243,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local why = tostring(flag_or_why):gsub("^mcp: ", "")
     -- A refused request's reason ends with its status ([`McpClient.http`]), in brackets after the server's own words.
     if request.url ~= nil and request.token_env == nil and why:find("HTTP 401%)?$") ~= nil then
-      why = why .. "; the server wants a token: put it in a variable and name that with --token-env"
+      why = why .. "; the server requires a token: put it in an environment variable and name it with --token-env"
     end
     complain(why)
     if not closed then complain((tostring(close_why):gsub("^mcp: ", ""))) end
@@ -279,7 +279,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   program_slot = verb.program_slot,
-  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 0 when it got a reply, 1 when a tool's result is an error, 2 when it refuses its command line, 5 when the server failed or refused, or a write fails.",
+  exits = "`mcp` prints the server's reply as one line of JSON, and nothing after; it exits 0 when it gets a reply, 1 when a tool returns an error, 2 when it refuses its command line, and 5 when the server fails or refuses or a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/mcp_test.tl)",
 }
 

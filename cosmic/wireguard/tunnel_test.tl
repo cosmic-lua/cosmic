@@ -199,7 +199,7 @@ end
 local function test_an_endpoint_made_by_hand_that_is_none_is_refused()
   local config = config_of(Key.generate("x25519"), "10.0.0.2", peer(Key.generate("x25519"), "10.0.0.1"))
   local tunnel, why = Wireguard.new({ ...config, peers = { { ...config.peers[1]!, endpoint = "vpn.example.com" } } })
-  assert(tunnel == nil and why.message:find("endpoint is no host:port", 1, true) ~= nil, tostring(why))
+  assert(tunnel == nil and why.message:find("endpoint is not host:port", 1, true) ~= nil, tostring(why))
 end
 
 --- Answers each question at port 53 of `tunnel`: nas.home.test is at 10.0.0.1, and nothing else is anywhere.

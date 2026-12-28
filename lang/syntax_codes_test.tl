@@ -6,7 +6,7 @@ Test.policy{}
 
 local function test_a_fix_with_no_placeholder_is_the_rows()
   local chained = SyntaxCodes.fix("chained_is")
-  assert(chained == "test each apart: `a is B and a is C`", chained)
+  assert(chained == "test each separately: `a is B and a is C`", chained)
   -- An attribute is Lua's text, not a placeholder.
   assert(SyntaxCodes.fix("close_repeated") == "declare each `<close>` local in a statement of its own")
   assert(SyntaxCodes.fix("long_comment") == "write each line of the comment after its own `--`")

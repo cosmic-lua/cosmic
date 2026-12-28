@@ -1540,7 +1540,7 @@ local function unbound(t: Type, level: integer, count: integer, seen: mut {strin
   seen[mark] = true
   if (t.tag == "var") then
     if t.depth == level and t.index >= count then
-      return "the variable " .. tostring(t.depth) .. " " .. tostring(t.index) .. " names a type parameter its binder lacks, which has " .. tostring(count)
+      return "the variable " .. tostring(t.depth) .. " " .. tostring(t.index) .. " names a type parameter past its binder's count of " .. tostring(count)
     end
     return ""
   end
@@ -1562,7 +1562,7 @@ local function bound_ok(store: Store, bound: Type)
     return
   end
   if not ((bound.tag == "named")) or bound.decl.kind ~= "interface" or #bound.args > 0 then
-    error("types: a type parameter is bounded by an interface and no arguments, or by `Ordered`, `Numeric`, `Key` or `Some`, not " ..
+    error("types: a type parameter is bounded by an interface with no arguments, or by `Ordered`, `Numeric`, `Key` or `Some`, not " ..
         Types.display(bound), 3)
   end
 end
@@ -2180,14 +2180,14 @@ end
 
 local function open(r: Reader)
   if peek(r) ~= "(" then
-    fail(r, "a ( was expected")
+    fail(r, "expected (")
   end
   r.at = r.at + 1
 end
 
 local function close(r: Reader)
   if peek(r) ~= ")" then
-    fail(r, "a ) was expected")
+    fail(r, "expected )")
   end
   r.at = r.at + 1
 end
@@ -2196,7 +2196,7 @@ local function atom(r: Reader): string
   skip(r)
   local word = r.text:match("^[%w_%.]+", r.at)
   if word == nil then
-    fail(r, "a word was expected")
+    fail(r, "expected a word")
   end
   r.at = r.at + #word
   return word
@@ -2206,14 +2206,14 @@ local function integer(r: Reader): integer
   local word = atom(r)
   local n = if word:match("^%d+$") ~= nil and #word < 10 then math.tointeger(tonumber(word)) else nil end
   if n == nil then
-    fail(r, "a number was expected, not " .. word)
+    fail(r, "expected a number, not " .. word)
   end
   return n
 end
 
 local function string_of(r: Reader): string
   if peek(r) ~= '"' then
-    fail(r, "a string was expected")
+    fail(r, "expected a string")
   end
   local text = r.text
   local out: mut {string} = {}
@@ -2221,7 +2221,7 @@ local function string_of(r: Reader): string
   while true do
     local stop = text:find('["\\]', from)
     if stop == nil then
-      fail(r, "a string is never closed")
+      fail(r, "unclosed string")
     end
     out[#out + 1] = text:sub(from, stop - 1)
     if text:sub(stop, stop) == '"' then
@@ -2248,7 +2248,7 @@ local function expect(r: Reader, word: string)
   open(r)
   local found = atom(r)
   if found ~= word then
-    fail(r, "(" .. word .. " was expected, not (" .. found)
+    fail(r, "(" .. word .. " expected, not (" .. found)
   end
 end
 
@@ -2418,7 +2418,7 @@ function Read.read_type(r: Reader): Type
     end
     close(r)
   else
-    fail(r, "a type was expected")
+    fail(r, "expected a type")
   end
   store.depth = store.depth - 1
   return result
@@ -2508,7 +2508,7 @@ local function read_body(r: Reader, decl: Decl): Body
       local text = string_of(r)
       local n = if text:match("^%-?%d+$") ~= nil and #text < 21 then math.tointeger(tonumber(text)) else nil end
       if n == nil then
-        fail(r, "an integer was expected, not " .. text)
+        fail(r, "expected an integer, not " .. text)
       end
       numbers[#numbers + 1] = n
     end
@@ -2822,7 +2822,7 @@ local class Made is Types.Store
 
   function declare(self, kind: Types.DeclKind, module: string, names: {string}, arity?: integer): Decl
     if arity ~= nil and (math.type(arity) ~= "integer" or arity < 0) then
-      error("types: a declaration takes a count of type arguments of 0 or more", 2)
+      error("types: a declaration takes 0 or more type arguments", 2)
     end
     local name = declaration_name(module, names)
     local key = path_key(module, name)
@@ -2931,10 +2931,10 @@ end
 
 function Types.layer(base: Store): Store
   if base.base ~= 0 then
-    error("types: a store layered on another is not layered on in turn", 2)
+    error("types: cannot layer a store on a layered store", 2)
   end
   if base.transactions > 0 or next(base.pending) ~= nil then
-    error("types: a store with a decode open or a use waiting is not layered on", 2)
+    error("types: cannot layer a store with an open decode or a waiting use", 2)
   end
   counter.stores = counter.stores + 1
   bases[counter.stores] = base.owner

@@ -121,7 +121,7 @@ local function test_a_call_past_its_time_is_an_error(tmp: string)
   assert(Fs.write(work .. "/tool.tl", "return function(_: {string}): integer\n  while true do end\nend\n"))
   local slow = tool(work, nil, Clock.seconds(3))
   local r = called(slow, "x")
-  assert(r.isError == true and text_of(r):find("past its time", 1, true) ~= nil, text_of(r))
+  assert(r.isError == true and text_of(r):find("timed out", 1, true) ~= nil, text_of(r))
 end
 
 local function test_a_spec_it_cannot_run_raises()

@@ -310,7 +310,7 @@ function ZigFetch.install(cache: string, install: string, version: string, host:
   local work = holding.path .. "/payload"
   local extracted, trouble: string?, string
   if sha256 == nil or sha256 == "" then
-    extracted, trouble = nil, "bin/zig.pin names no sha256 for " .. host
+    extracted, trouble = nil, "bin/zig.pin has no sha256 for " .. host
   else
     extracted, trouble = nil, ""
     if seed ~= nil then extracted = ZigFetch.seeded(work, seed, Fs.basename(install)) end

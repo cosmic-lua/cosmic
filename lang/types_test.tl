@@ -1026,10 +1026,10 @@ local function test_a_variable_names_a_parameter_of_a_binder_it_is_in()
   local s = Types.new()
   assert(raises(function()
     local _ = s:fn({ tparams = { {} }, params = { { type = s:var(0, 1) } } })
-  end, "its binder lacks, which has 1"))
+  end, "past its binder's count of 1"))
   assert(raises(function()
     local _ = s:fn({ tparams = { {}, {} }, rets = { { items = { s:array(s:map(s.string, s:var(0, 2))) } } } })
-  end, "which has 2"))
+  end, "count of 2"))
   local fine = s:fn({ tparams = { {}, {} }, params = { { type = s:var(0, 1) } } })
   assert(fine.open == 0)
   -- One binder inside another: the inner one's variable 1 is the outer one's.
@@ -1037,7 +1037,7 @@ local function test_a_variable_names_a_parameter_of_a_binder_it_is_in()
   assert(inner.open == 1)
   assert(raises(function()
     local _ = s:fn({ tparams = { {} }, params = { { type = inner } } })
-  end, "which has 1"))
+  end, "count of 1"))
   local outer = s:fn({ tparams = { {}, {}, {}, {} }, params = { { type = inner } } })
   assert(outer.open == 0)
   assert(s:fn({ params = { { type = s:var(0, 7) } } }).open == 1, "a function with no parameters binds nothing")
@@ -1049,14 +1049,14 @@ local function test_the_variables_of_a_body_name_its_own_parameters_and_no_other
   assert(raises(function()
     s:define(r, { tparams = { { name = "T" } }, supers = {}, methods = {}, values = {},
       fields = { { name = "x", type = s:var(0, 1) } } })
-  end, "which has 1 in R"))
+  end, "count of 1 in R"))
   assert(raises(function()
     s:define(r, { tparams = { { name = "T" } }, supers = {}, methods = {}, values = {},
       fields = { { name = "x", type = s:array(s:var(1, 0)) } } })
   end, "no binder"))
   assert(raises(function()
     s:define(r, { tparams = {}, supers = {}, methods = {}, values = {}, fields = { { name = "x", type = s:var(0, 0) } } })
-  end, "which has 0"))
+  end, "count of 0"))
   assert(r.body == nil)
   local method = s:fn({ tparams = {}, params = { { type = s:var(0, 0) } } })
   s:define(r, { tparams = { { name = "T" } }, supers = {}, fields = {}, values = {},
@@ -1290,7 +1290,7 @@ local function test_an_integer_enum_keeps_the_integer_of_each_member_and_round_t
   end, "only an integer enum holds numbers"))
   local bad, refused = Types.new(loading_from(s)):decode_declaration(
     '(decl integer_enum "m" "Bad" (tparams) (supers) (fields) (elements) (methods) (values "A") (numbers "x"))')
-  assert(bad == nil and refused:find("an integer was expected", 1, true) ~= nil, refused)
+  assert(bad == nil and refused:find("expected an integer", 1, true) ~= nil, refused)
 end
 
 --- A function bounded by `Ordered` or `Numeric` is written with the atom as its bound and read back as the same type.
@@ -1357,5 +1357,5 @@ local function test_a_layered_store_finds_the_base_types_and_keeps_its_own_from_
   local other = Types.layer(base)
   assert(other:array(other.number) ~= numbers)
   -- A store layered on another is not layered on in turn.
-  Test.raises(function() local _ = Types.layer(child) end, "not layered on in turn")
+  Test.raises(function() local _ = Types.layer(child) end, "cannot layer a store on a layered store")
 end

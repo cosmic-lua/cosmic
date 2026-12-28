@@ -184,7 +184,7 @@ local function test_the_client_fails_a_reply_the_server_would_answer_500_for()
   local client = Web.test_client(app)
   for _, path in ipairs({ "/header", "/length", "/body", "/reader" }) do
     local message = Test.raises(function() client:get(path) end)
-    assert(message:find("the server would answer 500", 1, true), path .. ": " .. message)
+    assert(message:find("the server would return 500", 1, true), path .. ": " .. message)
   end
   assert(closed, "an unsent Reader body is closed")
   assert(Test.raises(function() client:get("nowhere") end):find("must start with '/'", 1, true))

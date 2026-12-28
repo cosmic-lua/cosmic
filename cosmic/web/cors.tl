@@ -75,7 +75,7 @@ local function names_of(names: {string}?, what: string): {string:boolean}, boole
   local any = false
   for _, each in ipairs(names or {}) do
     if not Fields.token(each) then
-      error(("cors: %s: %s is no header name"):format(what, tostring(each)), 3)
+      error(("cors: %s: %s is not a header name"):format(what, tostring(each)), 3)
     end
     if each == "*" then
       any = true

@@ -683,7 +683,7 @@ local class Socket
         local kind = self.kind
         if opcode == CONTINUATION then
           if kind == nil then
-            return self:fail(failed("a continuation frame begins no message", 1002))
+            return self:fail(failed("a continuation frame cannot begin a message", 1002))
           end
         else
           if kind ~= nil then return self:fail(failed("a message begins inside another", 1002)) end
@@ -735,11 +735,11 @@ local class Socket
     code = code or 1000
     reason = reason or ""
     if not sendable_code(code) then
-      error(("websocket: %d is no code a close sends: 1000, 1001, 1002, 1003, 1007 to 1014 or 3000 to 4999")
+      error(("websocket: %d is not a valid close code: use 1000, 1001, 1002, 1003, 1007 to 1014 or 3000 to 4999")
           :format(code), 2)
     end
     if #reason > 123 or utf8.len(reason) == nil then
-      error("websocket: a close's reason is UTF-8 of at most 123 bytes", 2)
+      error("websocket: a close reason must be UTF-8 and at most 123 bytes", 2)
     end
     if self.closed then return self:shut_whole() end
     while not self.closed do
@@ -1138,7 +1138,7 @@ local function asking(host: string, target: string, opts: DialOptions): (string,
   if #offered > 0 then
     for _, protocol in ipairs(offered) do
       if not Fields.token(protocol) then
-        error("websocket: the protocol " .. protocol .. " is no token", 3)
+        error("websocket: the protocol " .. protocol .. " is not a token", 3)
       end
     end
     headers["Sec-WebSocket-Protocol"] = table.concat(offered, ", ")
