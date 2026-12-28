@@ -109,7 +109,7 @@ const directory = files => ({
   },
   async *entries() { for (const [name, file] of [...files]) yield [name, fileHandle(file)]; },
 });
-const single = new Map(), root = {getDirectoryHandle: async name => {
+const turns = {}, single = new Map(), root = {getDirectoryHandle: async name => {
   if (!pools.has(name)) pools.set(name, new Map());
   return directory(pools.get(name));
 }, getFileHandle: async name => {
@@ -119,7 +119,7 @@ const single = new Map(), root = {getDirectoryHandle: async name => {
     return {write: async part => { parts.push(part); }, close: async () => { single.set(name, new Blob(parts)); }};
   }};
 }};
-Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}}, configurable: true});
+Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}, locks: {request: (name, body) => (turns[name] = (turns[name] ?? Promise.resolve()).catch(() => {}).then(body))}}, configurable: true});
 
 /** What is there after a stop: all that the calls did, or, after a loss of power, what each file had at its last flush
  *  and any of the calls since, whole, cut short at a sector, or with zeros for its bytes. */
@@ -1075,12 +1075,14 @@ async function keysOfHosts() {
   const HOST = 'api.example.com', KEY = 'sk-secret', reached = [];
   const keys = await Keys.open('keys');
   await assert.rejects(keys.keep(HOST, 'a key\n'), error => /visible ASCII/.test(error.message) && !error.message.includes('a key\n'));
+  for (const wrong of [`https://${HOST}`, `${HOST}/v1`, '']) await assert.rejects(keys.keep(wrong, KEY));
+  await assert.rejects(keys.keep(HOST, undefined), /visible ASCII/);
   await keys.keep(`${HOST.toUpperCase()}:443`, KEY);
   const signed = keys.signed(async (url, how) => { reached.push([url, Object.fromEntries(how.headers)]); return new Response('fine'); });
   const sent = async (headers, url = `https://${HOST}:443/v1`) => { reached.length = 0; await signed(url, {method: 'GET', headers: new Headers(headers)}); return reached[0][1]; };
   const name = `key:${HOST}`, basic = password => `Basic ${btoa(`me:${password}`)}`;
   for (const [header, given, wanted] of [['authorization', `Bearer ${name}`, `Bearer ${KEY}`], ['authorization', name, KEY], ['x-api-key', name, KEY], ['x-goog-api-key', name, KEY],
-    ['authorization', basic(name), basic(KEY)], ['authorization', `Bearer ${name}x`, null], ['authorization', `Bearer a ${name}`, null], ['authorization', 'Bearer key:other.example', null],
+    ['authorization', basic(name), basic(KEY)], ['authorization', `Basic ${btoa(name + ':')}`, `Basic ${btoa(KEY + ':')}`], ['authorization', `Bearer ${name.toUpperCase()}`, `Bearer ${KEY}`], ['authorization', `Bearer ${name}x`, null], ['authorization', `Bearer a ${name}`, null], ['authorization', 'Bearer key:other.example', null],
     ['authorization', 'Basic !', null], ['user-agent', name, null], ['x-other', name, null]]) assert.equal((await sent({[header]: given}))[header], wanted ?? given, `${header}: ${given}`);
   assert.deepEqual(await sent({authorization: `Bearer ${name}`}, 'https://other.example/'), {authorization: `Bearer ${name}`}, 'a key goes to its own host alone');
   await assert.rejects(sent({authorization: 'Bearer key:none.example'}, 'https://none.example/'), /there is no key for none\.example/);
@@ -1099,11 +1101,15 @@ async function keysOfHosts() {
   assert.equal(await text(), JSON.stringify({[HOST]: KEY}));
   const locked = await Keys.open('keys', {key: lock});
   assert(!(await text()).includes('secret') && lock.every(byte => byte === 5), 'a plain file is encrypted as it is opened with a key');
-  await Promise.all(['a.example', 'b.example'].map(host => locked.keep(host, 'k')));
+  await assert.rejects(keys.keep('a.example', 'k'), /encrypted, and no key was given/, 'one opened before that writes no plain file over it');
+  const beside = await Keys.open('keys', {key: lock});
+  await Promise.all([locked.keep('a.example', 'k'), beside.keep('b.example', 'k')]);
   await locked.keep('a.example', null);
   assert.deepEqual((await Keys.open('keys', {key: lock})).hosts(), [HOST, 'b.example']);
   await assert.rejects(Keys.open('keys'), /encrypted, and no key was given/);
   await assert.rejects(Keys.open('keys', {key: new Uint8Array(32)}), /encrypted with another key/);
+  single.set('other', new Blob([KEY]));
+  await assert.rejects(Keys.open('other'), error => error.message === 'other is no file of keys');
 }
 
 /** A program that a page starts by itself, as js/core.js does, has its sleep in C done when the call returns. */
