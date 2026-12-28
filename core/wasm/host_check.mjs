@@ -953,7 +953,7 @@ async function serves() {
 /** A signal that comes as a program becomes another ends it. */
 async function becomes() {
   const host = new Host();
-  Object.assign(host, {request: () => ({}), become: () => assert.fail('the program goes on'),
+  Object.assign(host, {request: () => ({module: {}}), become: () => assert.fail('the program goes on'),
     instance: async () => { host.stop(9); host.process('exec').read(new Uint8Array(1)); }});
   assert.deepEqual(await host.live(), {code: -1, signal: 9});
 }

@@ -2117,7 +2117,12 @@ export class Host {
         const end = bytes.indexOf(0), policy = new Policy(decoder.decode(bytes.subarray(0, end)));
         return String(this.spawn(this.request(bytes.subarray(end + 1)), number(0) === 1, number(1) === 1, policy));
       });
-      case 'exec': return takes(bytes => { throw new Become(this.request(bytes)); });
+      case 'exec': return takes(bytes => {
+        const request = this.request(bytes);
+        // The program that asks goes on.
+        if (!request.module) refuse(E.NOEXEC);
+        throw new Become(request);
+      });
       case 'status': {
         const mine = shared.of(this.pid, number(0));
         if (mine.length === 0) refuse(E.CHILD);
