@@ -1,6 +1,6 @@
 --- `cosmic fix`: check a tree's Teal, C, YAML, Markdown and Zig, and write back what it can set right.
 ---
---- It reads each Teal file with the checker's parser ([`internal.build.syntax_node`]), as written, and holds it to what the
+--- It reads each Teal file with the checker's parser ([`lang.syntax_node`]), as written, and holds it to what the
 --- verb checks of a file: that it parses, that its links resolve ([`internal.build.syntax_links`]) and that no function of it
 --- repeats one the standard library has ([`internal.build.fix.near`], read off its doc comments by [`internal.build.syntax_analyzer`]). It
 --- lays Teal out with [`internal.build.fix.format`]: a file it refuses (a syntax error, a layout that is not the same file or not a
@@ -79,23 +79,23 @@ local links = require("internal.build.links")
 local near = require("internal.build.fix.near")
 local ignored = require("internal.build.fix.ignored")
 local Ast = require("lang.ast")
-local ErrorRender = require("internal.build.error_render")
+local ErrorRender = require("lang.error_render")
 local Findings = require("internal.build.findings")
-local SourceParse = require("internal.build.source_parse")
+local SourceParse = require("lang.source_parse")
 local Declarations = require("lang.declarations")
 local SyntaxLinks = require("internal.build.syntax_links")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local reboot = require("internal.build.reboot")
 local rebuild = require("internal.build.rebuild")
-local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local template = require("cosmic.template")
 local tree = require("internal.build.tree")
 local tree_checks = require("internal.build.tree_checks")
-local Ceilings = require("internal.build.ceilings")
+local Ceilings = require("lang.ceilings")
 local Verdict = require("internal.build.fix.verdict")
 local Proc = require("cosmic.proc")
 local MarkedFiles = require("internal.build.marked_files")
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
 local TerminalText = require("cosmic.terminal_text")
@@ -103,7 +103,7 @@ local TerminalText = require("cosmic.terminal_text")
 local logger = require("internal.build.logger")
 local progress = require("internal.build.progress")
 local log = logger.log
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local voice = require("internal.build.fix_voice")
 
 --- The notices told so far. `line` is [`ignored.of`]'s and names the root, so a repository is told once, whichever layer
@@ -646,13 +646,13 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
 end
 
 --- The modules whose code checks each file alone, with every module each requires short of `file_check_runners`: the
---- reading of Teal ([`internal.build.syntax_node`], [`internal.build.syntax_links`], [`internal.build.syntax_analyzer`]), the notes on the standard library
+--- reading of Teal ([`lang.syntax_node`], [`internal.build.syntax_links`], [`internal.build.syntax_analyzer`]), the notes on the standard library
 --- ([`internal.build.fix.near`]), the layout of YAML ([`internal.build.flow`]), of C and its rules ([`internal.build.c`]), and what
 --- says the summary and tells cosmic's own tree ([`internal.build.tree`]), whose files a run over the whole of it covers. A
 --- change to one can change what a run says of a file that did not change, so a run of `--changed` naming one covers the
 --- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
 --- them: such a run makes those checks over the whole tree anyway.
-local file_checks: {string} = { "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer", "internal.build.flow", "internal.build.c",
+local file_checks: {string} = { "lang.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer", "internal.build.flow", "internal.build.c",
   "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree",
   "internal.build.fix_voice", "cosmic.template" }
 
@@ -2093,12 +2093,12 @@ end
 --- `made`, the check of `source`, the file `file` checked alone, with the rewrites of its errors made: told and written, laid
 --- out, and the check of what is left answered. `cosmic check` only counts them, and answers `made`; so does a run that
 --- cannot write the file, and why.
-local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipeline.Alone,
-                             options: Pipeline.Options): Pipeline.Alone, string
+local function rewrite_alone(ctx: Fix, file: string, source: string, made: Alone.Made,
+                             options: Alone.Options): Alone.Made, string
   if #(made.edits or {}) == 0 then return made, "" end
-  local fixed = Rewrite.fixed(source, function(now: string): Pipeline.Alone
-    return Pipeline.checked_alone(file, now, options, nil, nil, true)
-  end, function(result: Pipeline.Alone): {Rewrite.Edit}
+  local fixed = Rewrite.fixed(source, function(now: string): Alone.Made
+    return Alone.checked(file, now, options, nil, nil, true)
+  end, function(result: Alone.Made): {Rewrite.Edit}
     return result.edits or {}
   end, FixRewrites.ROUNDS)
   local checking = ctx.checking == true
@@ -2118,7 +2118,7 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipel
 end
 
 --- The named files that are no input of the project ([`fix.Chosen`]'s `alone`), which the build never reads and so
---- [`find_unbuilt`] cannot vouch for: each is checked on its own as `cosmic check --standalone` checks a file ([`Pipeline.lone`]),
+--- [`find_unbuilt`] cannot vouch for: each is checked on its own as `cosmic check --standalone` checks a file ([`Alone.lone`]),
 --- and the checker's refusal fails the run like a finding of the tree. The log says each was checked alone. The checker's
 --- rewrites are written into it as [`make_rewrites`] writes them into a file of the tree.
 local function check_alone(ctx: Fix)
@@ -2130,7 +2130,7 @@ local function check_alone(ctx: Fix)
     failures[#failures + 1] = line
   end
   local apart: mut {string: boolean} = {}
-  local options, options_trouble = Pipeline.alone()
+  local options, options_trouble = Alone.options()
   if options ~= nil then options.contracts = true end
   for _, file in ipairs(named) do
     -- A file that did not read or parse has failed already, in the same words.
@@ -2143,9 +2143,9 @@ local function check_alone(ctx: Fix)
       -- The layout's own check said why already.
     elseif failed > 0 then
       -- What the checker says past the syntax errors goes under them.
-      local made: Pipeline.Alone? = nil
+      local made: Alone.Made? = nil
       if options ~= nil then
-        made = Pipeline.checked_alone(file, source, options, nil, nil, true)
+        made = Alone.checked(file, source, options, nil, nil, true)
       end
       local more = if made ~= nil then table.concat(made.lines, "\n") else "" end
       local at = more:find("\n" .. SourceParse.repaired_heading(file) .. "\n", 1, true)
@@ -2156,7 +2156,7 @@ local function check_alone(ctx: Fix)
     elseif options == nil then
       failures[#failures + 1] = file .. ": not an input of the tree at " .. root .. " and not checked: " .. options_trouble
     else
-      local made, unwritten = rewrite_alone(ctx, file, source, Pipeline.checked_alone(file, source, options, nil, nil, true), options)
+      local made, unwritten = rewrite_alone(ctx, file, source, Alone.checked(file, source, options, nil, nil, true), options)
       local why = "not an input of the tree at " .. root .. ", checked alone"
       if made.code == nil then
         -- One failure for the file, its problems on lines of their own as the build's refusal lists them.

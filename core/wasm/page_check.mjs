@@ -4,7 +4,7 @@
 //
 // BROWSER is `chrome`, `firefox` or `safari`, and DRIVER the program that drives it by WebDriver: chromedriver, geckodriver or safaridriver.
 // It loads the page twice. Each time a web worker starts cosmic, checks a program, runs it, and reads what the page answers late; the second
-// time the files of the first are still there, with an encrypted volume that only its key opens. In Chrome, which can stand in for the device
+// time the files of the first are still there, with an encrypted volume and a file of keys (keys.mjs) that only their key opens. In Chrome, which can stand in for the device
 // that keeps passkeys, that key is from a passkey: made by the first load and asked for by the second. A browser that cannot pause a program (JSPI) fails. It prints how long each took.
 //
 // Then it opens the app of that folder, and again with the server stopped; then a second version of it, which the next load is to show whole, and without the server too.
@@ -69,7 +69,9 @@ const work = async (program, key) => {
   await run(key, '-e', volume);
   await run(key.map(byte => byte ^ 1), '-e', volume);
   await run(none, '-e', volume);
-  return {steps};
+  const {Keys} = await import('./keys.mjs'), keys = await Keys.open('keys', {key}), had = keys.hosts();
+  await keys.keep('api.example.com', 'sk-secret');
+  return {steps, had, unkeyed: await Keys.open('keys').then(() => 'opened', error => error.message)};
 };
 const script = `onmessage = ({data}) => (${work})(${JSON.stringify(readFileSync(new URL('../../internal/ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
@@ -115,7 +117,7 @@ try {
     // At one address, or the browser may keep the first page, whose worker has the files.
     await ask('POST', `/session/${session}/url`, {url: address + (browser === 'chrome' ? '?passkey' : '')});
     while (await read('return document.title') !== 'over') { assert.ok(Date.now() < until, `load ${load} took over ${MOST_MS} ms`); await pause(50); }
-    const {error, steps} = await read('return window.said');
+    const {error, steps, had, unkeyed: refused} = await read('return window.said');
     assert.equal(error, undefined, `load ${load}: ${error}`);
     console.log(`load ${load}: ${steps.map(({name, ms}) => `${name} ${Math.round(ms)} ms`).join(', ')}`);
     const [, first, check, run, opened, other, unkeyed] = steps;
@@ -125,6 +127,7 @@ try {
     assert.deepEqual([opened.code, opened.text], [0, `${'kept'.repeat(load)}\nplain on disk: false\n`]);
     assert.match(other.text, /encrypted with another key/);
     assert.match(unkeyed.text, /encrypted, and no key was given/);
+    assert.deepEqual([had, refused], [load === 1 ? [] : ['api.example.com'], 'keys is encrypted, and no key was given']);
   }
   const until = async (script, what) => {
     for (const end = Date.now() + MOST_MS; !await read(`return ${script}`); await pause(50)) assert.ok(Date.now() < end, `${what} took over ${MOST_MS} ms: ${await read('return document.body?.innerText')}`);

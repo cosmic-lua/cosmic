@@ -1,5 +1,5 @@
 --- What a stub ([`internal.build.syntax_stub`]) keeps and leaves out of a source in cosmic's grammar.
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Programs = require("lang.check_programs")
 local Stub = require("internal.build.syntax_stub")
 local Test = require("cosmic.test")

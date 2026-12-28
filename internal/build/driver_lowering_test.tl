@@ -1,12 +1,12 @@
---- Tests of the template lowering [`internal.build.driver`] does as it reads modules: a call of a function another module declares
+--- Tests of the template lowering [`lang.driver`] does as it reads modules: a call of a function another module declares
 --- to take a template is lowered whatever order the modules are read in, after a read that raised, and again after
 --- that module is replaced with another signature.
 local Ast = require("lang.ast")
-local Driver = require("internal.build.driver")
-local Node = require("internal.build.syntax_node")
+local Driver = require("lang.driver")
+local Node = require("lang.syntax_node")
 local Programs = require("lang.check_programs")
-local SourceParse = require("internal.build.source_parse")
-local TemplateLower = require("internal.build.template_lower")
+local SourceParse = require("lang.source_parse")
+local TemplateLower = require("lang.template_lower")
 local Test = require("cosmic.test")
 
 Test.policy{}

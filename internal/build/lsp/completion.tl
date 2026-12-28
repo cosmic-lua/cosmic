@@ -44,9 +44,9 @@
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Lexer = require("lang.lexer")
-local Report = require("internal.build.syntax_report")
+local Report = require("lang.syntax_report")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 local check = require("internal.build.lsp.check")

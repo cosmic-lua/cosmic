@@ -15,7 +15,7 @@
 --- so that one which does is never stale. The comments the key holds are
 --- the line `--- @public`, which says who may require the module
 --- ([`internal.build.lsp.graph`]), the line `--- @computes`, which a module
---- that only computes asks of it ([`internal.build.computes`]), and in cosmic's own tree the markers
+--- that only computes asks of it ([`lang.computes`]), and in cosmic's own tree the markers
 --- of its scopes and declarations ([`held_by`]), since a dependent is told
 --- of an error there that no marker holds.
 ---
@@ -35,7 +35,7 @@
 --- read and waiting, nor has arrived to be read ([`protocol.Frames`]'s
 --- `waiting`), and those left are checked once that message is handled.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Hash = require("cosmic.hash")
 local check = require("internal.build.lsp.check")
 local publish = require("internal.build.lsp.publish")
@@ -81,7 +81,7 @@ function dependents.new(): Queue
 end
 
 --- The comments of `text` that name a marker of its scopes or its
---- declarations ([`internal.build.markers`]), each from the line's first `--`,
+--- declarations ([`lang.markers`]), each from the line's first `--`,
 --- since the words before a marker say whether it is one, and numbered by
 --- its line. More are among them than hold an error a dependent is told of:
 --- one inside a function's body, the words in a string.

@@ -78,7 +78,7 @@ local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local quoted = Sqlite.identifier
 local Failure = require("cosmic.failure")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 --- What this module's functions return on a failure: nil and `why`
 --- under the module's name.

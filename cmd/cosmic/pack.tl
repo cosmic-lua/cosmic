@@ -27,7 +27,7 @@ local type raw_store = require("internal.cosmic.store")
 local clock = require("internal.build.clock")
 local Array = require("cosmic.array")
 local Store = require("cosmic.store")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local logger = require("internal.build.logger")
 local log = logger.log
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -204,7 +204,7 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
 end
 
 --- The scripts this cosmic carries to run a wasm program in a page.
-local SCRIPTS <const>: {string} = { "host.mjs", "passkey.mjs", "worker_http.mjs" }
+local SCRIPTS <const>: {string} = { "host.mjs", "keys.mjs", "passkey.mjs", "worker_http.mjs" }
 
 --- Returns the file `path` that this cosmic carries for a page, or nil and an error.
 local function carried(path: string): string?, string

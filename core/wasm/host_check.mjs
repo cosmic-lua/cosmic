@@ -17,7 +17,8 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
-import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
+import {Keys} from './keys.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -108,11 +109,17 @@ const directory = files => ({
   },
   async *entries() { for (const [name, file] of [...files]) yield [name, fileHandle(file)]; },
 });
-const root = {getDirectoryHandle: async name => {
+const turns = {}, single = new Map(), root = {getDirectoryHandle: async name => {
   if (!pools.has(name)) pools.set(name, new Map());
   return directory(pools.get(name));
+}, getFileHandle: async name => {
+  if (!single.has(name)) single.set(name, new Blob());
+  return {getFile: async () => single.get(name), createWritable: async () => {
+    const parts = [];
+    return {write: async part => { parts.push(part); }, close: async () => { single.set(name, new Blob(parts)); }};
+  }};
 }};
-Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}}, configurable: true});
+Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}, locks: {request: (name, body) => (turns[name] = (turns[name] ?? Promise.resolve()).catch(() => {}).then(body))}}, configurable: true});
 
 /** What is there after a stop: all that the calls did, or, after a loss of power, what each file had at its last flush
  *  and any of the calls since, whole, cut short at a sector, or with zeros for its bytes. */
@@ -596,6 +603,14 @@ made in the directory that moved true
 in one that is gone ENOENT
 run without its mode EACCES
 `]);
+    // A program is told of the files that change, whoever writes them: at last the page, as another host's worker does.
+    const files = new SharedFiles(await PrivateFiles.open('watched', sealed), {databases: ['/shared.db']});
+    files.create('/shared.db', 'file');
+    const writes = (host, said) => Buffer.concat(said).includes('the page writes') ? SharedBytes.from(host.shared.nodes.get('/shared/shared.db').bytes.message, () => true).write(Buffer.from('x'), 0) : setTimeout(writes, 50, host, said);
+    const told = "an append: file\nanother file in its place: file\na child's: file\na child's in the directory: dir\nan append there: dir\na new file: none\na mode: file\na move: dir\nbeside them timed out\n";
+    assert.deepEqual(await run({PWD: '/tmp'}, undefined, ['watches'], (host, said) => { host.mount('/shared', files); writes(host, said); }), [0, `${told}${told}the page writes\ntold of /shared/shared.db\n`]);
+    files.remove(files.list()[0].bytes, '/shared.db');
+    files.close();
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
     // A program serves files, which another uses.
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['directories']), [0, 'has body ctl event, first\n/windows/ctl: no such command\nfollows\ntold an event\nevent 0\n' +
@@ -1063,6 +1078,48 @@ async function asks() {
   } finally { server.close(); }
 }
 
+/** The keys that the page puts into requests: where one goes, and the file that has them. */
+async function keysOfHosts() {
+  const HOST = 'api.example.com', KEY = 'sk-secret', reached = [];
+  const keys = await Keys.open('keys');
+  await assert.rejects(keys.keep(HOST, 'a key\n'), error => /visible ASCII/.test(error.message) && !error.message.includes('a key\n'));
+  for (const wrong of [`https://${HOST}`, `${HOST}/v1`, '']) await assert.rejects(keys.keep(wrong, KEY));
+  await assert.rejects(keys.keep(HOST, undefined), /visible ASCII/);
+  await keys.keep(`${HOST.toUpperCase()}:443`, KEY);
+  const signed = keys.signed(async (url, how) => { reached.push([url, Object.fromEntries(how.headers)]); return new Response('fine'); });
+  const sent = async (headers, url = `https://${HOST}:443/v1`) => { reached.length = 0; await signed(url, {method: 'GET', headers: new Headers(headers)}); return reached[0][1]; };
+  const name = `key:${HOST}`, basic = password => `Basic ${btoa(`me:${password}`)}`;
+  for (const [header, given, wanted] of [['authorization', `Bearer ${name}`, `Bearer ${KEY}`], ['authorization', name, KEY], ['x-api-key', name, KEY], ['x-goog-api-key', name, KEY],
+    ['authorization', basic(name), basic(KEY)], ['authorization', `Basic ${btoa(name + ':')}`, `Basic ${btoa(KEY + ':')}`], ['authorization', `Bearer ${name.toUpperCase()}`, `Bearer ${KEY}`], ['authorization', `Bearer ${name}x`, null], ['authorization', `Bearer a ${name}`, null], ['authorization', 'Bearer key:other.example', null],
+    ['authorization', 'Basic !', null], ['user-agent', name, null], ['x-other', name, null]]) assert.equal((await sent({[header]: given}))[header], wanted ?? given, `${header}: ${given}`);
+  assert.deepEqual(await sent({authorization: `Bearer ${name}`}, 'https://other.example/'), {authorization: `Bearer ${name}`}, 'a key goes to its own host alone');
+  await assert.rejects(sent({authorization: 'Bearer key:none.example'}, 'https://none.example/'), /there is no key for none\.example/);
+  // A program's own request, through the host, which is told why there is no answer.
+  const tls = fetching(signed), ask = async words => {
+    const said = [], stream = new Host({schemes: {tls}, out: (_, bytes) => said.push(bytes)}).openUrl(`tls:${words}:443`);
+    reached.length = 0;
+    stream.write(Buffer.from(`GET /v1 HTTP/1.1\r\nAuthorization: Bearer key:${words}\r\n\r\n`));
+    for (let i = 0; !stream.ended; i++) { assert(i < 10000, 'no answer'); await new Promise(done => setTimeout(done, 1)); }
+    return stream.failed ? Buffer.concat(said).toString() : reached[0];
+  };
+  assert.deepEqual(await ask(HOST), [`https://${HOST}:443/v1`, {authorization: `Bearer ${KEY}`}]);
+  assert.match(await ask('none.example'), /there is no key for none\.example/);
+
+  const text = async () => single.get('keys').text(), lock = new Uint8Array(32).fill(5);
+  assert.equal(await text(), JSON.stringify({[HOST]: KEY}));
+  const locked = await Keys.open('keys', {key: lock});
+  assert(!(await text()).includes('secret') && lock.every(byte => byte === 5), 'a plain file is encrypted as it is opened with a key');
+  await assert.rejects(keys.keep('a.example', 'k'), /encrypted, and no key was given/, 'one opened before that writes no plain file over it');
+  const beside = await Keys.open('keys', {key: lock});
+  await Promise.all([locked.keep('a.example', 'k'), beside.keep('b.example', 'k')]);
+  await locked.keep('a.example', null);
+  assert.deepEqual((await Keys.open('keys', {key: lock})).hosts(), [HOST, 'b.example']);
+  await assert.rejects(Keys.open('keys'), /encrypted, and no key was given/);
+  await assert.rejects(Keys.open('keys', {key: new Uint8Array(32)}), /encrypted with another key/);
+  single.set('other', new Blob([KEY]));
+  await assert.rejects(Keys.open('other'), error => error.message === 'other is no file of keys');
+}
+
 /** A program that a page starts by itself, as js/core.js does, has its sleep in C done when the call returns. */
 function sleeps() {
   const host = new Host(), memory = host.memory = new WebAssembly.Memory({initial: 1}), view = new DataView(memory.buffer), began = performance.now();
@@ -1074,6 +1131,7 @@ function sleeps() {
 sleeps();
 await agrees();
 await asks();
+await keysOfHosts();
 await fills();
 await refusals();
 await tampering();

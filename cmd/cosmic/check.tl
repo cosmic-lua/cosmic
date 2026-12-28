@@ -2,7 +2,7 @@
 --- ([`internal.build.fix`]'s `check`). Also checks standalone files without building a tree.
 
 local Env = require("cosmic.env")
-local ErrorRender = require("internal.build.error_render")
+local ErrorRender = require("lang.error_render")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local clock = require("internal.build.clock")
@@ -14,7 +14,7 @@ local identity = require("internal.build.identity")
 local String = require("cosmic.string")
 local log = require("internal.build.logger").log
 local narrow = require("internal.build.narrow")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local project_root = require("internal.build.project_root")
 local standalone = require("internal.build.standalone")
 local tree = require("internal.build.tree")

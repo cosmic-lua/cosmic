@@ -1,6 +1,6 @@
 --- Tests of [`internal.build.syntax_scopes`]: where each binding is in scope, as the readers of the analyzer's references and a
 --- comment's names ask it, and each member read through an alias that still names its module.
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Lexical = require("internal.build.syntax_scopes")
 local Test = require("cosmic.test")
 

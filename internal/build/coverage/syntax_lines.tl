@@ -9,7 +9,7 @@ local record Lines
   executable: function(source: string, name: string): {integer: boolean}?, string
 
   --- What [`Lines.executable`] returns for `source`, read from the `executable` table of `db` (one of
-  --- [`internal.build.analysis_schema`]'s, which a parse fills) when it has a row for `source_hash`, else computed and stored.
+  --- [`lang.analysis_schema`]'s, which a parse fills) when it has a row for `source_hash`, else computed and stored.
   --- A parse failure is returned as [`Lines.executable`] returns it and nothing is written: only a parse is a function
   --- of the hash.
   executable_cached: function(db: Sqlite.Handle, source_hash: string, source: string,

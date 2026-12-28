@@ -1,10 +1,10 @@
 --- The schema of the working database, `build.db` ([`internal.build.work`]), in a module of its own, which requires only
---- [`internal.build.analysis_schema`]: a module that [`internal.build.work`] requires may take a handle of it by its type without requiring
+--- [`lang.analysis_schema`]: a module that [`internal.build.work`] requires may take a handle of it by its type without requiring
 --- [`internal.build.work`] back. The modules of the compiler's, the analyzer's and the writer's identities (plans, derivation,
 --- identity, link_index, the importer) take it by type too, so the checker reads their SQL: an edit to these tables
 --- moves those identities, which is right, since it changes what they read.
 
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 
 --- The statements of the stage: `meta` to `tool_discovery`.
 local STAGE <const> = [[CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,
@@ -323,7 +323,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- single spaces (e.g. "1 3 4 9"), rather than one row per line, since a
 --- caller always wants the whole set back at once.
 ---
---- `todos` is every `TODO:` comment [`internal.build.todo_scan`] finds in one
+--- `todos` is every `TODO:` comment [`lang.todo_scan`] finds in one
 --- staged file, keyed by the file's content hash like `parsed`: staging
 --- scans a file in the same moment it reads it, so an unchanged file
 --- costs nothing, and a row is a function of the bytes and the scan's
@@ -332,7 +332,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- TODOs the rule reads apart. A row no
 --- staged file hashes to any more is dropped at the end of the stage.
 --- `todo_misses` is every comment that opens with a near miss of the
---- spelling ([`internal.build.todo_scan.misses`]), keyed and dropped as `todos` is, so
+--- spelling ([`lang.todo_scan.misses`]), keyed and dropped as `todos` is, so
 --- `cosmic todos` can say what it did not index and how to spell it.
 --- `todos_fts` indexes their text for `cosmic todos <words>`, in FTS5's
 --- external-content mode over `todos` -- which is why `todos` has a
@@ -403,7 +403,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 ---
 --- `stale_marks` is each marker of a module that holds more findings
 --- than its line has, as the compile that held the module to its markers
---- found it ([`internal.build.ceilings`]): keyed and dropped as
+--- found it ([`lang.ceilings`]): keyed and dropped as
 --- `typed_refs` is. The check of the tree tells them, through `plan`.
 ---
 --- `builds` is one row per run: what was staged, what was read, what
@@ -493,7 +493,7 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- met each, with how often, so the tests that meet any are counted.
 ---
 --- The statements of `derived`, `inputs` and the tables a parse fills
---- are [`internal.build.analysis_schema`]'s, which this places between the
+--- are [`lang.analysis_schema`]'s, which this places between the
 --- stage's and the records': what a parse's rows are shaped by is kept
 --- apart from the rest of this module, which the identity of the code that
 --- compiles does not hold ([`internal.build.code_identity`]).

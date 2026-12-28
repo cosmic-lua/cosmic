@@ -1,20 +1,20 @@
---- What the markers of the tree hold ([`internal.build.ceilings`]). The build judges each module as it compiles it, and
+--- What the markers of the tree hold ([`lang.ceilings`]). The build judges each module as it compiles it, and
 --- refuses a finding no marker holds; a marker that holds more than its line has it keeps beside the compile, and
 --- [`tree_checked.compiled`] tells those. The two kinds of file no compile reads have a pass each: the declaration files
 --- ([`tree_checked.declarations`]) and the programs under a `testdata/` directory ([`tree_checked.fixtures`]).
 
 local Store = require("cosmic.store")
 local check_memo = require("internal.build.check_memo")
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local work_schema = require("internal.build.work_schema")
 local type Ast = require("lang.ast")
-local Ceilings = require("internal.build.ceilings")
-local Driver = require("internal.build.driver")
+local Ceilings = require("lang.ceilings")
+local Driver = require("lang.driver")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
 local Scopes = require("lang.scopes")
-local TreeProgram = require("internal.build.tree_program")
+local TreeProgram = require("lang.tree_program")
 local Hash = require("cosmic.hash")
 local artifact = require("internal.build.artifact")
 local _ = require("internal.build.reads.all")

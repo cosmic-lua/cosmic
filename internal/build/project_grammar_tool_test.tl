@@ -1,5 +1,5 @@
 --- A project outside cosmic's tree, built and tested as the tool runs it: its
---- globals are the declarations of the standard library the tool carries ([`internal.build.checker_declarations`]), since the project has
+--- globals are the declarations of the standard library the tool carries ([`lang.checker_declarations`]), since the project has
 --- no `checker/` to read them from. The project of testdata/projects/project is written in cosmic's grammar and passes; the one of
 --- testdata/projects/removed_forms is written in forms the grammar refuses, and is refused with the checker's words and fix.
 local Child = require("cosmic.child")
@@ -7,7 +7,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
-local CheckerDeclarations = require("internal.build.checker_declarations")
+local CheckerDeclarations = require("lang.checker_declarations")
 local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which this test starts, and the two projects it builds.

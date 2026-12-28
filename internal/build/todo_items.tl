@@ -14,7 +14,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Time = require("cosmic.time")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local record Todos
   --- One item as the table holds it. A stamp is RFC 3339 text in UTC, or nil.

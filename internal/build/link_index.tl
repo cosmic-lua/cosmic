@@ -33,7 +33,7 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local bind = require("internal.build.bind")
 local link_resolve = require("internal.build.link_resolve")
 local link_text = require("internal.cosmic.link_text")

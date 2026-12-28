@@ -17,7 +17,7 @@
 --- the checker's types to say.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 
 local record Members
   --- One member of a type, or the type (`name` ""). The `kind` of a type is "record", "class", "interface" or "enum" and its

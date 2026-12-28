@@ -1,7 +1,7 @@
 --- Tests of [`internal.build.syntax_analyzer`] and [`internal.build.syntax_link_text`]: what each reads of a source, and what the grammar
 --- changes of the analysis the fork made once, which is what these tests say.
 local Analyzer = require("internal.build.syntax_analyzer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local Fs = require("cosmic.fs")
 local Template = require("cosmic.template")
@@ -724,7 +724,7 @@ local function test_a_signature_is_the_head_on_one_line()
   assert(support.nth(found.docs, 3).signature == "local function g()", support.nth(found.docs, 3).signature)
 end
 
---- A marker of the checker ([`internal.build.markers`]) at the end of a declaration is no part of its signature.
+--- A marker of the checker ([`lang.markers`]) at the end of a declaration is no part of its signature.
 local function test_a_signature_is_shown_without_the_marker_that_ends_its_line()
   local found = analyzed(lines(
     "local record R",

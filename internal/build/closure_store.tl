@@ -596,7 +596,7 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
         "SELECT path, kind, file, lower(hex(sha256(tests))), chunk(bytecode) FROM modules ORDER BY path")
       if found == nil then return nil, tostring(pure_trouble) end
       pure_rows = found
-      -- What the checker reads of a standard-library module is its stub ([`internal.build.standard_text`]); the
+      -- What the checker reads of a standard-library module is its stub ([`lang.standard_text`]); the
       -- stub keeps no comment but keeps every token at its source line and column ([`internal.build.syntax_stub`]),
       -- so these digests move with a module's declared types and with a line added or removed above them.
       local stubbed, stubbed_trouble = db:rows(
@@ -705,10 +705,10 @@ function closure_store.basis(whole: string, pure?: boolean, now_ns?: integer): c
 end
 
 --- Declarations a module reads by other means than `require`, which a closure store carries beside it: the new
---- checker's declarations of the globals and of the standard library, which [`internal.build.checker_declarations`]'s `carried`
+--- checker's declarations of the globals and of the standard library, which [`lang.checker_declarations`]'s `carried`
 --- reads by name ([`Store.source`]) for any compile of a project, such as a test's.
 local declared_beside: {string:{string}} = {
-  ["internal.build.checker_declarations"] = { "lang.prelude", "lang.stdlib" },
+  ["lang.checker_declarations"] = { "lang.prelude", "lang.stdlib" },
 }
 
 --- The modules of `basis` a closure store for `names` -- an import
@@ -774,7 +774,7 @@ end
 --- The modules of `basis` whose stub the pure store for `names` keeps because its test names them: each of
 --- `roots` ([`type_requires`]) that the store holds and has a stub of, and each of those that a kept stub
 --- requires, or a declaration it requires does (as internal/cosmic/hash.d.tl requires cosmic.failure), sorted. What the checker reads to type a snippet that requires them
---- ([`internal.build.standard_text`]), and no more: a module the test imports only otherwise keeps its
+--- ([`lang.standard_text`]), and no more: a module the test imports only otherwise keeps its
 --- bytecode, stripped, and no text.
 local function text_kept(basis: closure_store.Basis, names: {string}, roots: {string}): {string}
   local held: mut {string:boolean} = {}
@@ -991,7 +991,7 @@ local function closed(image: boolean, pure: boolean): {string}
       "ORDER BY path",
     "INSERT OR IGNORE INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.sourced ORDER BY path",
     -- The stubs (internal.build.syntax_stub) of its standard-library modules, which a
-    -- checker run in the worker ([`internal.build.standard_text`]) reads as a
+    -- checker run in the worker ([`lang.standard_text`]) reads as a
     -- project's does.
     "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.kept ORDER BY path",
   }

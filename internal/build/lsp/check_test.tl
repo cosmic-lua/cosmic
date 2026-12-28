@@ -323,7 +323,7 @@ local function test_a_bare_last_segment_of_a_module_is_refused_on_the_requiring_
 end
 
 --- A `.d.tl` beside a `.tl` of its module is refused by the build, and each of the two documents is told so at its first
---- line, in the words the build uses ([`internal.build.driver.pairing`]); deleting the declaration clears it, though the pair was cached.
+--- line, in the words the build uses ([`lang.driver.pairing`]); deleting the declaration clears it, though the pair was cached.
 local function test_a_declaration_beside_its_source_is_refused_in_each_document_of_the_pair()
   local root = project()
   assert(Fs.mkdirs(root .. "/lib"))
@@ -349,7 +349,7 @@ local function test_a_declaration_beside_its_source_is_refused_in_each_document_
   assert(final.uri:sub(-9) == "/lib/m.tl" and #final.diagnostics == 0, final.uri .. " " .. tostring(#final.diagnostics))
 end
 
---- `x.tl` beside `x/init.tl` are one module, which the build refuses ([`internal.build.analysis_schema.sharing`]): each of the two documents
+--- `x.tl` beside `x/init.tl` are one module, which the build refuses ([`lang.analysis_schema.sharing`]): each of the two documents
 --- is told so at its first line, in the build's words, whichever is open, both from the first stage (cold) and when the pair
 --- appears after a good stage (warm); deleting one file clears it. A file that requires `x` finds no module cold, but warm still
 --- reads the `x.tl` last staged, and says so ([`internal.build.lsp.source.banner`]).
@@ -550,7 +550,7 @@ local function test_three_files_of_one_module_leave_each_document_one_message()
 end
 
 --- A `.d.tl` that names no kind is refused by the build, and its document is told so at its first line, in the words the build
---- uses ([`internal.build.driver.naming`]); tagged a binding it is published clear, and tagged `language` outside the two files of
+--- uses ([`lang.driver.naming`]); tagged a binding it is published clear, and tagged `language` outside the two files of
 --- the globals it is refused again.
 local function test_a_declaration_that_names_nothing_is_refused_in_its_document()
   local root = project()

@@ -46,22 +46,38 @@ class Become extends Error {
 }
 const refuse = errno => { throw new Refusal(errno); };
 /** Notes that what `node` holds changed now. */
-const touched = node => { node.time = node.changed = Date.now(); };
+const touched = node => { node.time = node.changed = Date.now(); node.names?.tell(node); };
 /** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
 
-/** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. */
+/** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. It has each
+ *  [`Watcher`] told of what changes: `watched` counts what they watch. */
 class Nodes extends Map {
   held = new Map();
+  watched = 0;
+  /** Tells who watches `node`, or the directory that it is in, that it changed; that it `moved` where it went from its name. */
+  tell(node, moved = false) {
+    if (this.watched === 0) return;
+    for (const [watcher, {id, whole}] of node.watchers ?? []) if (moved || whole) watcher.add(moved ? -id : id);
+    const above = node.at === '/' ? null : this.get(node.at.slice(0, node.at.lastIndexOf('/')) || '/');
+    for (const [watcher, {id, whole}] of above?.watchers ?? []) if (whole) watcher.add(id);
+  }
   within(path) { return this.held.get(path === '/' ? '' : path) ?? []; }
   set(path, node) {
     const at = path.lastIndexOf('/'), above = path.slice(0, at);
     if (path !== '/') { if (!this.held.has(above)) this.held.set(above, new Map()); this.held.get(above).set(path.slice(at + 1), node); }
-    return super.set(path, node);
+    const before = this.get(path);
+    if (before && before !== node) this.tell(before, true);
+    Object.assign(node, {at: path, names: this});
+    super.set(path, node);
+    this.tell(node);
+    return this;
   }
   delete(path) {
     const at = path.lastIndexOf('/'), beside = this.held.get(path.slice(0, at));
     if (beside?.delete(path.slice(at + 1)) && beside.size === 0) this.held.delete(path.slice(0, at));
+    const node = this.get(path);
+    if (node) this.tell(node, true);
     return super.delete(path);
   }
 }
@@ -116,6 +132,61 @@ class Stream {
   /** Takes `bytes` back, which were read of it and not used. */
   back(bytes) { this.chunks.unshift(bytes); this.unread += bytes.length; this.host.shared.changed(); }
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
+}
+
+/** What a program watches ([`cosmic.watch`]): a stream of the numbers of the files that changed since it was read, each once and below 0
+ *  where the file went from its name. */
+class Watcher {
+  constructor(shared) { Object.assign(this, {shared, kind: 'stream', nodes: new Map(), came: new Set(), last: 0}); }
+  add(id) { if (this.came.has(id)) return; this.came.add(id); this.shared.changed(); }
+  watch(node, whole) {
+    node.watchers ??= new Map();
+    let one = node.watchers.get(this);
+    if (!one) {
+      // Without it nobody would tell of what another worker writes.
+      if (node.bytes instanceof SharedBytes && !Atomics.waitAsync) refuse(E.NOSYS);
+      node.watchers.set(this, one = {id: ++this.last, whole});
+      this.nodes.set(one.id, node);
+      this.shared.nodes.watched++;
+      if (node.bytes instanceof SharedBytes) heed(node);
+    }
+    one.whole ||= whole;
+    return one.id;
+  }
+  unwatch(id) {
+    const node = this.nodes.get(id) ?? refuse(E.INVAL);
+    node.watchers.delete(this);
+    this.nodes.delete(id);
+    this.shared.nodes.watched--;
+  }
+  readable() { return this.came.size > 0; }
+  writable() { return false; }
+  read(into) {
+    if (this.came.size === 0) refuse(E.AGAIN);
+    let at = 0;
+    for (const id of this.came) {
+      const text = encoder.encode(id + ' ');
+      if (at + text.length > into.length) break;
+      into.set(text, at);
+      at += text.length;
+      this.came.delete(id);
+    }
+    return at;
+  }
+  write() { refuse(E.BADF); }
+  close() { for (const id of [...this.nodes.keys()]) this.unwatch(id); }
+}
+/** Tells of what programs of other hosts write in the file `node`, which they share, for as long as somebody watches it. */
+async function heed(node) {
+  if (node.heeded) return;
+  node.heeded = true;
+  const {bytes} = node;
+  for (let seen = bytes.changes; node.watchers.size > 0;) {
+    await Atomics.waitAsync(bytes.words, SHARED.changes, seen).value;
+    seen = bytes.changes;
+    node.names.tell(node);
+  }
+  node.heeded = false;
 }
 
 /** A port that a program listens at: its connections wait here until the program takes them. */
@@ -261,11 +332,14 @@ const CALL_MOST = 1 << 20, CALL_BESIDE = 1 << 16;
 /** A program's worker, which runs this function's text alone. The program's calls go to its host: the bytes that they name are laid out in memory that
  *  both share, and the thread stands still until the host has answered. */
 function seat() {
-  let shapes, names, flags, words, bytes, memory, origin, program, shared, soon;
+  let shapes, names, flags, words, bytes, memory, origin, program, shared, soon, most;
   /** The files that this program has sought in, which are plain files; and those of them, by their descriptors, that are its own database, whose bytes are here. */
   const plain = new Set(), read_here = new Set();
   /** The last seek, which the host is told of with the next call: `fd` is -1 for none. */
   const sought = {fd: -1, at: 0};
+  // `late` counts the calls in a row that the host was late to take. After `LATE_MOST` nobody looks for `rest` ms, twice as long each time.
+  const LATE_MOST = 16, REST_MS = 20;
+  let late = 0, rest = REST_MS;
   // As `clock_time_get` of the host has it: one start for the clocks of all, and what the machine slept is not lost to the date.
   let slept = 0;
   const date = () => { const at = performance.timeOrigin + performance.now(); if (Math.abs(at + slept - Date.now()) > 20) slept = Date.now() - at; return at + slept; };
@@ -279,9 +353,15 @@ function seat() {
     flags[1] = 0; flags[2] = middle; flags[3] = end; flags[4] = names.indexOf(name);
     Atomics.store(flags, 0, 1);
     if (!Atomics.load(shared, 1)) postMessage(0);
-    // An answer most often comes sooner than a thread that sleeps would wake.
-    const until = performance.now() + soon;
-    while (Atomics.load(flags, 0) && performance.now() < until) for (let i = 0; i < 100 && Atomics.load(flags, 0); i++);
+    // An answer most often comes sooner than a thread that sleeps would wake. Where the host has not even taken several calls in a row by then,
+    // other threads want the processors, and to look only takes them from the host: then nobody looks for a while.
+    const start = now(), more = Atomics.load(shared, 2) - start;
+    if (more <= 0 || more > most) {
+      const until = start + soon;
+      while (Atomics.load(flags, 0) && now() < until) for (let i = 0; i < 100 && Atomics.load(flags, 0); i++);
+      if (!Atomics.load(flags, 0)) { late = 0; rest = REST_MS; }
+      else if (Atomics.load(flags, 0) === 1 && ++late === LATE_MOST) { late = 0; Atomics.store(shared, 2, now() + rest); rest = Math.min(2 * rest, most); }
+    }
     for (let state; (state = Atomics.load(flags, 0)) !== 0;) Atomics.wait(flags, 0, state);
     return flags[1];
   };
@@ -417,8 +497,8 @@ function seat() {
     return status;
   };
   globalThis.onmessage = ({data}) => {
-    ({shapes, origin, program, shared, soon} = data);
-    names = Object.keys(shapes); plain.clear(); read_here.clear();
+    ({shapes, origin, program, shared, soon, most} = data);
+    names = Object.keys(shapes); plain.clear(); read_here.clear(); late = 0; rest = REST_MS;
     flags = new Int32Array(data.calls, 0, 8); words = new BigInt64Array(data.calls, 32, 12); bytes = new Uint8Array(data.calls, 128);
     const ends = exit => { if (sought.fd !== -1) asked('settle', [], 0, 0); postMessage({exit, size: memory.buffer.byteLength}); memory = null; };
     run(data).then(ends, error => error.exit === undefined ? postMessage({error: String(error.stack ?? error)}) : ends(error.exit));
@@ -428,6 +508,8 @@ function seat() {
  *  to wake one takes several times what most calls do. With one processor each would keep it from the other. And how long the host answers with no
  *  turn for the page's own events. */
 const SOON_MS = globalThis.navigator?.hardwareConcurrency === 1 ? 0 : 0.2, SERVES_MS = 4;
+/** The longest that neither looks where threads want for processors. A time further on was told by a clock that went ahead. */
+const REST_MOST_MS = 500;
 /** The most memory that a program may have had for its worker to run another: the worker may hold that memory until it does. */
 const KEPT_MOST = 64 << 20;
 /** A worker that runs `text`, the same each time. */
@@ -439,16 +521,17 @@ const worker = text => new Worker(script ??= URL.createObjectURL(new Blob([text]
 class Processes {
   constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), ports: new Map(), lives: new Set(), seats: new Set(), spares: [], locked: 0}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
-  /** Answers what the programs that have a worker ask for. While `flags[1]` is set, none has to tell that it asks. What waits for a turn of
-   *  the event loop gets one at once where a call has woken or ended a program (`owed`), and else after `SERVES_MS`. */
+  /** Answers what the programs that have a worker ask for. While `flags[1]` is set, none has to tell that it asks. Until the time in `flags[2]`
+   *  it does not look for the next call (`asked` of `seat`). What waits for a turn of the event loop gets one at once where a call has woken or
+   *  ended a program (`owed`), and else after `SERVES_MS`. */
   serve() {
     if (this.turning) return;
     const {flags} = this, all = () => { let any = false; for (const asks of this.seats) any = asks() || any; return any; };
-    const start = performance.now();
+    const start = performance.now(), more = Atomics.load(flags, 2) - start, soon = more <= 0 || more > REST_MOST_MS ? SOON_MS : 0;
     let now = start, last = start;
     this.owed = false;
     Atomics.store(flags, 1, 1);
-    while (!this.owed && now - last < SOON_MS && now - start < SERVES_MS) {
+    while (!this.owed && now - last < soon && now - start < SERVES_MS) {
       const any = all();
       now = performance.now();
       if (any) last = now;
@@ -1391,8 +1474,8 @@ export class Host {
     Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     if (workers) {
       this.shared.worker = typeof workers === 'function' ? workers : worker;
-      // Whether the first program's own file was written, and whether the host looks for calls.
-      this.shared.flags = new Int32Array(new SharedArrayBuffer(8));
+      // Whether the first program's own file was written, whether the host looks for calls, and until when nobody looks (`asked` of `seat`).
+      this.shared.flags = new Int32Array(new SharedArrayBuffer(12));
     }
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
@@ -1616,7 +1699,7 @@ export class Host {
           return true;
         };
         shared.seats.add(asks);
-        held.postMessage({module, program: shared.flags[0] ? undefined : shared.own?.bytes, shared: shared.flags, soon: SOON_MS, calls: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+        held.postMessage({module, program: shared.flags[0] ? undefined : shared.own?.bytes, shared: shared.flags, soon: SOON_MS, most: REST_MOST_MS, calls: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
       });
     } finally {
       this.unseat = null;
@@ -1761,7 +1844,7 @@ export class Host {
         // One opened for this alone is closed here: a chmod(2) lets go of no lock, as a close does.
         if (words[2] === 'close') this.release(number(0), true);
         if (!node) return says('');
-        node.mode = number(1) & 0o7777; node.changed = Date.now();
+        node.mode = number(1) & 0o7777; node.changed = Date.now(); node.names?.tell(node);
         if (node.bytes) node.store.chmod?.(node.bytes, node.mode);
         return says('');
       }
@@ -1805,6 +1888,23 @@ export class Host {
           if (host === this) throw Object.assign(new Exit(-1), {signal});
           host?.stop(signal);
         }
+        return says('');
+      }
+      case 'watch': return new Watcher(shared);
+      case 'watch-add': {
+        const watcher = this.descriptors.get(number(0)), whole = number(1) === 1;
+        if (!(watcher instanceof Watcher)) refuse(E.INVAL);
+        return takes(bytes => {
+          const path = this.resolve('/', decoder.decode(bytes), false), node = this.found(path);
+          // As a program that is held may learn that a file is there, it may learn that it went.
+          if (whole) this.obey(one => one.gives(path, 'r'));
+          return String(watcher.watch(node, whole));
+        });
+      }
+      case 'watch-remove': {
+        const watcher = this.descriptors.get(number(0));
+        if (!(watcher instanceof Watcher)) refuse(E.INVAL);
+        watcher.unwatch(number(1));
         return says('');
       }
       // The signals that a guard of the program holds, while this is open: a byte wakes who waits, and `stamp` says what came.
@@ -2099,6 +2199,7 @@ export class Host {
       flags >>= 2;
       node.changed = Date.now();
       if (flags & 2) node.time = node.changed; else if (flags & 1) { node.time = Number(at / 1000000n); node.exact = at; }
+      node.names?.tell(node);
     };
     const table = {
       args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env),

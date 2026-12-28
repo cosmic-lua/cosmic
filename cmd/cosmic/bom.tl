@@ -14,7 +14,7 @@ local bom = require("internal.build.bom")
 local build_schema = require("internal.build.schema")
 local clock = require("internal.build.clock")
 local logger = require("internal.build.logger")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 

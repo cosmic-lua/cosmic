@@ -5,9 +5,9 @@
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Template = require("cosmic.template")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local derivation = require("internal.build.derivation")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local work = require("internal.build.work")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")

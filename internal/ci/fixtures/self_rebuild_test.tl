@@ -535,12 +535,12 @@ local function test_a_rebuild_that_fails_once_the_compiler_moved_boots(tmp: stri
     words = { "fix", "./internal/build/plans.tl" }, mends = "internal/build/plans.tl" })
 end
 
--- internal/build/positions.tl is in the compile identity through the
+-- lang/positions.tl is in the compile identity through the
 -- checker. Where a boot may not start by itself, the run says to start
 -- one.
 local function test_a_rebuild_that_fails_once_the_checker_moved_says_to_boot(tmp: string)
-  run_failed_rebuild_case(tmp, { name = "checker", path = "internal/build/positions.tl",
-    said = "internal/build/positions.tl:", last = "return positions", line = refused_line, auto_boot = "0", boots = false })
+  run_failed_rebuild_case(tmp, { name = "checker", path = "lang/positions.tl",
+    said = "lang/positions.tl:", last = "return positions", line = refused_line, auto_boot = "0", boots = false })
 end
 
 -- The same refusal in a module neither the compiler nor the checker runs

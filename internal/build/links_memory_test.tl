@@ -3,7 +3,7 @@
 --- parse holds. `cosmic fix` keeps the facts of every file of the tree from its parse to the end of its run.
 local Ast = require("lang.ast")
 local Links = require("internal.build.links")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Scopes = require("lang.scopes")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local LinkText = require("internal.cosmic.link_text")
