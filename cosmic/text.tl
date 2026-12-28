@@ -19,7 +19,7 @@
 --- all writers one name.
 ---
 --- Text that somebody takes away and puts back by hand is new text. Marks and undo steps that were about it do not come back.
---- An undo puts back the steps of the others with the text, if nothing else changed since.
+--- An undo of one of the last changes gives the others their steps back too, if the text is again as it was before that change.
 
 local Clock = require("cosmic.clock")
 local Diff = require("cosmic.diff")
@@ -62,7 +62,8 @@ local record Text
     --- Who makes it, so that [`Text.Buffer.undo`] can take it back for them. A change by nobody, such as the output of a program, is not taken back.
     by?: string
     --- The version of the text that the writer saw, the text as it is unless given. The change means that text with what `by` changed since, so an editor need not wait for the answer to one
-    --- change before it sends the next. For that, each editor that is open has its own name. Text goes before what others put at the same place meanwhile, as a person at the end of
+    --- change before it sends the next. For that, each editor that is open has its own name. A writer names the version of the last answer after an undo, a redo or a change without a version, and
+    --- goes back to no version before one that they named. Text goes before what others put at the same place meanwhile, as a person at the end of
     --- the text goes on with their line. The last 1,000 changes are known, fewer where they are large: a change from before them is refused.
     version?: integer
     --- Whether a person typed it. What a writer types at one place without a pause of a second, up to the end of a line, is one step of undo.
@@ -143,6 +144,8 @@ local UNDO_MOST <const>, LOG_MOST <const> = 200, 1000
 local BYTES_MOST <const> = 256 << 10
 --- A pause of a person, after which what is typed is another change.
 local PAUSE <const> = Clock.seconds(1)
+--- For how many of the last steps of a writer the steps of the others before them are kept.
+local BEFORE_MOST <const> = 20
 --- The most bytes, old and new, in which changed words are looked for.
 local WORDS_MOST <const> = 16 << 10
 --- The index knows the lines and units before each piece of this many bytes.
@@ -157,7 +160,7 @@ local record Before
   --- The states before and after the change ([`State.state`]).
   from: integer
   mut to: integer
-  operations: {Step: Operation}
+  operations: mut {Step: Operation}
 end
 
 --- What takes one step back, or makes it again. The last of a list fits the text as it is, and each other one the text that the one after it leaves.
@@ -167,6 +170,8 @@ local record Step
   mut typed?: integer
   --- The state before it, nil where that is not known.
   mut before?: Before
+  --- How many empty steps after it in its list went to the other list with it. They go back with it.
+  mut with?: integer
 end
 
 --- What one writer can take back, and what they took back.
@@ -452,7 +457,7 @@ local function bytes_of(operation: Operation): integer
   return bytes
 end
 
---- Drops the oldest steps past the limits.
+--- Drops the oldest steps past the limits, and what is before all but the last ones.
 local function trim(stack: mut {Step})
   local bytes, keep = 0, 0
   for i = #stack, 1, -1 do
@@ -463,6 +468,8 @@ local function trim(stack: mut {Step})
   for _ = 1, #stack - keep do
     table.remove(stack, 1)
   end
+  local far = stack[#stack - BEFORE_MOST]
+  if far ~= nil then far.before = nil end
 end
 
 --- Moves `mark` over a change that puts `size` bytes where `length` bytes were from the byte `at`.
@@ -520,7 +527,8 @@ local class State is Text.Buffer
   --- The steps of each writer, and what each one who names versions has.
   histories: mut {string: History}
   views: mut {string: View}
-  --- Names the text with the steps that fit it: the version that made it, also when an undo comes back to it.
+  --- Names the text with the undo steps of all writers: the version that made it, also when an undo comes back to it. A step is the same table in both lists of its writer, so at one
+  --- state each step that is still there is in the same list and has the same operation.
   mut state: integer
   --- How many line ends and units are before each piece of the text, as far as somebody asked.
   lines: mut {integer}
@@ -560,13 +568,14 @@ local class State is Text.Buffer
     return { version = self.count, by = by, parts = parts }, inverse
   end
 
-  --- The state before `operation`, which `by` makes. Only one that takes text away changes what the steps of the others say.
-  function state_before(self, operation: Operation, by: string): Before
-    local takes = false
+  --- The state before `operation`, which `by` makes. Text that is put in does not change what the steps of the others say, but where a person types it, what they take away next joins it.
+  function state_before(self, operation: Operation, by: string, typed: boolean): Before
+    local takes = typed
     for _, piece in ipairs(operation) do
       takes = takes or piece.past > piece.from
     end
-    local operations: mut {Step: Operation} = {}
+    -- A step that was dropped is not kept for this.
+    local operations: mut {Step: Operation} = setmetatable({}, { __mode = "k" })
     for name, history in pairs(self.histories) do
       if takes and name ~= by then
         for _, step in ipairs(history.undo) do
@@ -590,7 +599,10 @@ local class State is Text.Buffer
       return nil, Failure.new(("text: version %d is too old: the changes since %d are known. Read the text again and make the change there"):format(version, oldest))
     end
     local view = if by ~= nil then self.views[by] else nil end
-    if view == nil or view.version > version or view.upto < oldest then
+    if view ~= nil and view.version > version then
+      return nil, Failure.new(("text: %q has the text at version %d, so version %d is not what they change: name the version that the last answer gave"):format(by, view.version, version))
+    end
+    if view == nil or view.upto < oldest then
       local body = self.whole
       for i = #self.log, version - oldest + 1, -1 do
         body = made(body, assert(self.log[i]).inverse)
@@ -613,8 +625,13 @@ local class State is Text.Buffer
     return view
   end
 
-  --- Makes `operation`, which means the text of `view`, or the text as it is.
-  function change(self, operation: Operation, opts?: Options, view?: View): Change
+  --- Notes that `by` has the text as it is.
+  function up_to_date(self, by: string)
+    self.views[by] = { version = self.count, body = self.whole, unseen = {}, upto = self.count }
+  end
+
+  --- Makes `operation`, which means the text of `view`, or the text as it is. Its place is `guessed` where only the whole text is known.
+  function change(self, operation: Operation, opts?: Options, view?: View, guessed?: boolean): Change
     local by = if opts ~= nil then opts.by else nil end
     if view ~= nil then
       view.body = made(view.body, operation)
@@ -624,10 +641,11 @@ local class State is Text.Buffer
         operation = over(operation, its, true)
       end
       if #operation > 0 then view.upto = self.count + 1 end
-    elseif by ~= nil then
-      self.views[by] = nil
     end
-    if #operation == 0 then return { version = self.count, by = by, parts = {} } end
+    if #operation == 0 then
+      if view == nil and by ~= nil then self:up_to_date(by) end
+      return { version = self.count, by = by, parts = {} }
+    end
     if by == nil then
       local change, _ = self:make(operation)
       return change
@@ -640,9 +658,12 @@ local class State is Text.Buffer
     local time = if opts ~= nil and opts.typed == true then Clock.monotonic_ns() else nil end
     local last = history.undo[#history.undo]
     local joins = time ~= nil and last ~= nil and last.typed ~= nil and time - last.typed! < PAUSE
-    if joins and last ~= nil then operation = beside(self.whole, operation, last) end
-    local state, before = self.state, self:state_before(operation, by)
+    if joins and last ~= nil and guessed == true then
+      operation = beside(self.whole, operation, last)
+    end
+    local state, before = self.state, self:state_before(operation, by, time ~= nil)
     local change, inverse = self:make(operation, by)
+    if view == nil then self:up_to_date(by) end
     local new, old = inverse[1], if joins and last ~= nil and #last.operation == 1 then last.operation[1] else nil end
     local typed = if #operation == 1 and assert(operation[1]).now:sub(-1) ~= "\n" then time else nil end
     history.redo = {}
@@ -682,11 +703,11 @@ local class State is Text.Buffer
 
   function set(self, body: string, opts?: Options): (Change) | (nil, Failure)
     if opts == nil or opts.version == nil then
-      return self:change(between(self.whole, body), opts)
+      return self:change(between(self.whole, body), opts, nil, true)
     end
     local view, why = self:view(opts.version!, opts.by)
     if view == nil then return nil, why end
-    return self:change(between(view.body, body), opts, view)
+    return self:change(between(view.body, body), opts, view, true)
   end
 
   --- Makes the last step of one list of a writer, and puts what takes it back on the other.
@@ -695,28 +716,36 @@ local class State is Text.Buffer
     if history == nil then return nil end
     local from, to = history.undo, history.redo
     if again then from, to = to, from end
-    while true do
-      local step = table.remove(from)
-      if step == nil then return nil end
-      -- A step is empty where others took away all that it was about.
-      if #step.operation > 0 then
-        local state, before = self.state, self:state_before(step.operation, by)
-        local change, inverse = self:make(step.operation, by)
-        local old = step.before
-        if old ~= nil and old.to == state then
-          for its, operation in pairs(old.operations) do
-            its.operation = operation
-          end
-          self.state = old.from
-          before.to = old.from
-        end
-        to[#to + 1] = { operation = inverse, before = before }
-        trim(to)
-        local last = history.undo[#history.undo]
-        if last ~= nil then last.typed = nil end
-        return change
-      end
+    if not has_some(from) then return nil end
+    -- A step is empty where others took away all that it was about. It goes to the other list with the step before it, in case they put that text back.
+    local empty = 0
+    while #assert(from[#from]).operation == 0 do
+      table.insert(to, table.remove(from)!)
+      empty = empty + 1
     end
+    local step = table.remove(from)!
+    local state, old = self.state, step.before
+    local before = self:state_before(step.operation, by, false)
+    local change, inverse = self:make(step.operation, by)
+    if old ~= nil and old.to == state then
+      for its, operation in pairs(old.operations) do
+        its.operation = operation
+      end
+      self.state = old.from
+      before.to = old.from
+    end
+    local with = step.with or 0
+    step.operation, step.before, step.with, step.typed = inverse, before, empty, nil
+    to[#to + 1] = step
+    for _ = 1, with do
+      local after = from[#from]
+      if after == nil or #after.operation > 0 then break end
+      table.insert(to, table.remove(from)!)
+    end
+    trim(to)
+    local last = history.undo[#history.undo]
+    if last ~= nil then last.typed = nil end
+    return change
   end
 
   function undo(self, by: string): Change?

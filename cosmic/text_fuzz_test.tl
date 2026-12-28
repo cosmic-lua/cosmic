@@ -55,7 +55,10 @@ local function act(text: Text.Buffer, how: integer, one: integer, two: integer, 
   elseif how < 6 then
     return text:replace(1, 0, now)!
   elseif how < 8 then
-    return text:set(now, { by = writer, version = if two < 3 then version else nil end })!
+    if two >= 3 then return text:set(now, { by = writer })! end
+    -- One who named a later version is refused.
+    local change, _ = text:set(now, { by = writer, version = version })
+    return change
   end
   return if how < 10 then text:undo(writer) else text:redo(writer) end
 end
@@ -176,6 +179,54 @@ local function fuzz_an_editor_that_does_not_wait_loses_nothing(): Fuzz.Target
       while alone:undo("will") ~= nil do text:undo("will") end
       if text:body() ~= base or alone:body() ~= base then
         return false, "the undo does not give the first text"
+      end
+      return true, ""
+    end,
+  })
+end
+
+--- The person changes a text of the agent and takes all of that back, while the agent undoes and redoes. Then the agent has the steps that they had before.
+local function fuzz_an_undo_gives_all_steps_back(): Fuzz.Target
+  return Fuzz.target({
+    name = "text steps come back",
+    gen = gen_acts,
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local text = Text.new(Array.at(fields, 1))
+      -- What `writer` has in both lists, as the texts that they lead to.
+      local function had(writer: string): string
+        local copy = Text.restore(text:save())!
+        local out: mut {string} = { copy:body() }
+        while copy:undo(writer) ~= nil do out[#out + 1] = copy:body() end
+        copy = Text.restore(text:save())!
+        while copy:redo(writer) ~= nil do out[#out + 1] = copy:body() end
+        return table.concat(out, "\0")
+      end
+      for i = 2, #fields - 3, 4 do
+        local how, one, two = math.tointeger(tonumber(fields[i]))!, math.tointeger(tonumber(fields[i + 1]))!, math.tointeger(tonumber(fields[i + 2]))!
+        local before = had("agent")
+        -- `will` makes some changes, and takes them back. The agent may undo and redo in between.
+        local count = two % 3 + 1
+        for n = 1, count do
+          text:set(text:body():sub(n + 1) .. tostring(one), { by = "will", typed = one % 2 == 0 })!
+          if n == 1 and one % 3 == 0 and text:undo("agent") ~= nil then text:redo("agent")! end
+        end
+        local whole = text:body()
+        while text:undo("will") ~= nil do end
+        if had("agent") ~= before then return false, "the steps are other ones" end
+        while text:redo("will") ~= nil do end
+        if text:body() ~= whole then return false, "the change made again is another one" end
+        while text:undo("will") ~= nil do end
+        if had("agent") ~= before then return false, "the steps are other ones the second time" end
+        if how < 8 then
+          local size = #text:body()
+          local start = one % (size + 1) + 1
+          text:replace(start, math.min(start + two - 1, size), Array.at(fields, i + 3), { by = "agent" })!
+        elseif how < 10 then
+          text:undo("agent")
+        else
+          text:redo("agent")
+        end
       end
       return true, ""
     end,

@@ -99,6 +99,14 @@ local function test_an_editor_does_not_wait_for_answers()
   assert(text:body() == "the agent abcd!", text:body())
   local change, why = text:replace(12, 12, "", { by = "will", version = seen })
   assert(change == nil and tostring(why):find("in a text of 10", 1, true) ~= nil)
+  local back, older = text:set("x", { by = "will", version = 0 })
+  assert(back == nil and tostring(older):find("name the version that the last answer gave", 1, true) ~= nil)
+  -- After an undo, and a change of the text as it is, it goes on from there.
+  text:undo("will")
+  local now = text:set("x", { by = "will" })!.version
+  local late, too_late = text:set("y", { by = "will", version = now - 1 })
+  assert(late == nil and tostring(too_late):find("is not what they change", 1, true) ~= nil)
+  assert(text:set("y", { by = "will", version = now }) and text:body() == "y")
 end
 
 local function test_a_writer_that_is_behind_keeps_what_others_did()
@@ -160,6 +168,36 @@ local function test_an_undo_gives_the_others_their_steps_back()
   end
   assert(text:undo("will") and text:body() == "base ")
   assert(text:redo("will") and text:body() == "base will")
+end
+
+local function test_an_undo_of_an_empty_step_loses_nothing()
+  local text = Text.new("")
+  text:replace(1, 0, "a", { by = "will" })!
+  text:replace(2, 1, "b", { by = "will" })!
+  text:replace(2, 2, "", { by = "agent" })!
+  assert(text:undo("will") and text:body() == "")
+  assert(text:redo("will") and text:body() == "a")
+  assert(text:undo("agent") and text:body() == "ab")
+  assert(text:undo("will") and text:body() == "a")
+  assert(text:undo("will") and text:body() == "")
+  assert(text:undo("will") == nil)
+  assert(text:redo("will") and text:redo("will") and text:body() == "ab")
+  text:set("", { by = "agent" })!
+  assert(text:undo("will") == nil)
+  assert(text:undo("agent") and text:can_undo("will"))
+end
+
+local function test_two_writers_do_not_hold_memory()
+  local text = Text.new("two of us")
+  local function used(): number
+    for i = 1, 1000 do
+      text:replace(i % 9 + 1, i % 9 + 1, tostring(i % 10), { by = if i % 2 == 0 then "will" else "agent" end })!
+    end
+    collectgarbage()
+    return collectgarbage("count")
+  end
+  local first = used()
+  assert(used() < first + 500)
 end
 
 local function test_typing_that_an_undo_takes_back_as_one_gives_steps_back()
@@ -293,6 +331,16 @@ local function test_letters_typed_before_the_same_letters_are_one_step()
   before:set("-baaaa", { by = "will", typed = true })!
   before:set("-baaa", { by = "will", typed = true })!
   assert(before:undo("will") ~= nil and before:body() == "-aaa" and not before:can_undo("will"))
+end
+
+local function test_a_place_that_is_known_stays()
+  local _time <close> = Testing.hold()
+  local text = Text.new("abab")
+  types(text, 1, "ab")
+  local mark = text:mark(3, 4)
+  types(text, 7, "ab")
+  assert(mark.start == 3)
+  assert(text:undo("will") and text:body() == "ababab")
 end
 
 local function test_a_typed_step_over_text_that_was_there()
