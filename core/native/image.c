@@ -971,9 +971,6 @@ bool cosmic_host_resume (cosmic_host *host, const char *file, const unsigned cha
     if (fd >= 0) close(fd);
     return false;
   }
-  /* A machine that went on twice would do again what it did, and repeat its
-   * random numbers. */
-  unlink(file);
   void *image = st.st_size == 0 ? MAP_FAILED : mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   close(fd);
   if (image == MAP_FAILED) {
@@ -982,7 +979,12 @@ bool cosmic_host_resume (cosmic_host *host, const char *file, const unsigned cha
   }
   host->sealed = image;
   host->sealed_size = (size_t)st.st_size;
-  if (opens_image(&all, key)) takes_image(&all);
+  if (opens_image(&all, key)) {
+    /* A machine that went on twice would do again what it did, and repeat its
+     * random numbers. One that another key sealed stays for that key. */
+    unlink(file);
+    takes_image(&all);
+  }
 
   for (size_t i = 0; i < all.pairs; i++) for (int side = 0; side < 2; side++) if (all.ends[i].fds[side] >= 0) close(all.ends[i].fds[side]);
   free(all.ends);

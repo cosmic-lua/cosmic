@@ -87,8 +87,9 @@ extern "C" {
 
   /* Takes back what `cosmic_host_save` wrote to `file` by `key`, for a host
    * made with the same words, paths of mounts and policies, and before
-   * `cosmic_host_run`, which then goes on with it. The file is removed. A
-   * connection that led out of the host is reset. Returns false, with `*why`
+   * `cosmic_host_run`, which then goes on with it. The file is removed,
+   * unless it is of another key or was changed. A connection that led out of
+   * the host is reset. Returns false, with `*why`
    * set to a text that stays, if the file is of another cosmic or another key,
    * if it was changed, or if a file that a program had open has changed: the
    * host then starts anew. It cannot tell an older file of the same key, which
