@@ -64,6 +64,34 @@ local function test_the_copy_of_a_killed_parent_goes_after_the_program(tmp: stri
   assert(#assert(Fs.list(tmp .. "/t")) == 0)
 end
 
+--- What a program becomes ([`Proc.exec`]) keeps its copy while it runs, and the next start from a volume then removes it.
+local function test_the_copy_that_a_program_became_goes_after_it(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_child_fake"))
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/reads", "#!/bin/sh\necho $1\nread line\nif [ -e \"$0\" ]; then echo there; else echo gone; fi\n", 0x1ed))
+  assert(Fs.write(tmp .. "/v/ends", "#!/bin/sh\n", 0x1ed))
+  local before = sys.getenv("TMPDIR")
+  assert(Fs.mkdirs(tmp .. "/t"))
+  assert(sys.setenv("TMPDIR", tmp .. "/t"))
+  local input, output = assert(sys.pipe()), assert(sys.pipe())
+  local became <close> = assert(Child.start({ program, "become", tmp .. "/v/reads", "is" },
+    { stdin = input.reader, stdout = output.writer, timeout_ns = LONG }))
+  assert(sys.close(input.reader))
+  assert(sys.close(output.writer))
+  local said = Stream.from_fd(output.reader)
+  assert(Stream.read_exact(said, 3) == "is\n")
+  assert(assert(Child.run({ tmp .. "/v/ends" }, { timeout_ns = LONG })).ok)
+  assert(sys.write(input.writer, "go\n"))
+  assert(sys.close(input.writer))
+  assert(Stream.read_exact(said, 6) == "there\n")
+  assert(said:close())
+  assert(assert(became:wait()).ok)
+  assert(assert(Child.run({ tmp .. "/v/ends" }, { timeout_ns = LONG })).ok)
+  assert(sys.setenv("TMPDIR", before))
+  assert(#assert(Fs.list(tmp .. "/t")) == 0)
+end
+
 --- A file with a hole and a short last piece starts as it is.
 local function test_a_program_with_a_hole_is_copied_whole(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
