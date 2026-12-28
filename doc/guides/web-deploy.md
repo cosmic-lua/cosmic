@@ -285,7 +285,7 @@ service manager keeps a service's environment. The executable needs no
 
 ## at Cloudflare
 
-A program in your project, [`cmd/deploy/main.tl`], deploys the app to
+A program in your project, `cmd/deploy/main.tl`, deploys the app to
 Cloudflare as a Worker built for wasm, with no server to manage. The
 program declares what to deploy, and [`cosmic.cloudflare`] does the
 work:
@@ -437,7 +437,6 @@ test: 5 tests passed
 [`Assets.directory`]: ../../cosmic/web/assets.tl
 [`Assets.embedded`]: ../../cosmic/web/assets.tl
 [`Assets.memory`]: ../../cosmic/web/assets.tl
-[`cmd/deploy/main.tl`]: ../../cmd/deploy/main.tl
 [`cosmic.cloudflare.d1`]: ../../cosmic/cloudflare/d1.tl
 [`cosmic.cloudflare.kv`]: ../../cosmic/cloudflare/kv.tl
 [`cosmic.cloudflare`]: ../../cosmic/cloudflare/init.tl

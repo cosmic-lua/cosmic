@@ -392,7 +392,6 @@ The other workflows, by job, run:
 - zig-copy.yml `copy`: `zig-copy`, [`internal/ci/zig_copy.tl`]
 - probe-branches.yml `sweep`: `probe-branches`,
   [`internal/ci/probe_branches.tl`]
-- desktop.yml `desktop` and `site`: `platform`
 - js.yml `js`: `platform`
 - bench.yml `bench`: `merge-base`, `bench-old`
   ([`internal/ci/bench_old.tl`]) and `zig-restat`
@@ -479,9 +478,8 @@ runs nothing.
   only the tests the change reaches. It saves nothing. A pull request
   that changes a path macos.yml lists also runs the `macos-aarch64`
   native suite in its own run (`macos`), which a train waits for. A
-  change to a path desktop.yml lists runs the desktop browser tests
-  (`desktop`), and a change to a path js.yml lists checks the JavaScript
-  modules (`js`) and a page in Safari (`safari`).
+  change to a path js.yml lists checks the JavaScript modules and a
+  program as a Worker (`js`), and a page in Safari (`safari`).
 - **a train** (a push to `train/**`) is a branch on main that holds
   several reviewed changes, one merge commit each. Main's ruleset
   accepts only a commit whose `ci` check passed, and only a push's gate

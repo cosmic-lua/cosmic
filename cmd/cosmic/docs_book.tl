@@ -52,7 +52,7 @@ local WIDTH <const> = 92
 local WRITTEN <const>: {string: string} = { api = "API", http = "HTTP", mcp = "MCP", sql = "SQL" }
 
 --- Examples that need features a browser tab lacks, such as a FIFO, a signal, a UDP socket or a file from cosmic's
---- own tree. desktop/tests/try.cjs runs every other example in the browser.
+--- own tree.
 local HOST <const>: {string: boolean} = {
   ["cosmic.child.run"] = true,
   ["cosmic.child.supervisor"] = true,

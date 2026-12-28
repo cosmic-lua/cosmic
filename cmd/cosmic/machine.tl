@@ -146,7 +146,7 @@ verb.spec = {
   exits = "`machine` writes its events to standard output and exits 0 when its input ends, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
-  tests = { "cmd.cosmic.machine_tool_test" },
+  tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test" },
 }
 
 return verb

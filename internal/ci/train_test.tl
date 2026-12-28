@@ -141,7 +141,6 @@ local function open(w: World, numbers: {integer}, ...: string)
     w.get["commits/" .. head .. "/check-runs?check_name=gate&filter=latest&per_page=100"] =
       CHECK:format("success", "github-actions")
     w.get["commits/" .. head .. "/check-runs?check_name=macos&filter=latest&per_page=100"] = '{"check_runs":[]}'
-    w.get["commits/" .. head .. "/check-runs?check_name=desktop&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=js&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=safari&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["pulls/" .. tostring(number)] = pull(number)
@@ -511,7 +510,7 @@ local function test_the_newest_gate_decides()
   end
 end
 
---- A head with a check of macOS, of the desktop, of the JavaScript modules or of Safari boards once the newest passed; one that was cancelled, or still runs, did not.
+--- A head with a check of macOS, of the JavaScript modules or of Safari boards once the newest passed; one that was cancelled, or still runs, did not.
 local function test_a_check_of_some_paths_must_have_passed()
   local one <const> = '{"status":"%s","conclusion":%s,"started_at":"2026-12-22T0%d:00:00Z","app":{"slug":"github-actions"}}'
   local passed, failed = one:format("completed", '"success"', 1), one:format("completed", '"failure"', 1)
@@ -525,8 +524,7 @@ local function test_a_check_of_some_paths_must_have_passed()
     { passed .. "," .. one:format("completed", '"skipped"', 2), true },
     { failed:gsub("github%-actions", "another-app"), true },
   }
-  for name, waits in pairs({ macos = "its macOS check has not passed", desktop = "the desktop's browser tests have not passed",
-      js = "the check of its JavaScript modules has not passed", safari = "its page in Safari has not passed" }) do
+  for name, waits in pairs({ macos = "its macOS check has not passed", js = "the check of its JavaScript modules has not passed", safari = "its page in Safari has not passed" }) do
     for i, case in ipairs(cases) do
       local w = world()
       w.get["git/matching-refs/heads/train/run-"] = "[]"

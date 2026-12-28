@@ -246,6 +246,13 @@ loopback port. A stream is that connection's own descriptor, so waiting
 on it is a wait of the system, and its server notices when a reader
 ends.
 
+A client can give `cosmic machine` a person's API keys
+([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
+https hosts through its proxy on the loopback. The program sends
+`key:HOST` in an authorization header, and the machine makes that
+request again with the key, as a sandbox's relay does for a `credential`
+grant.
+
 [`cosmic.watch`] waits for files to change, with one queue of the system
 ([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
 stream that the host fills. A mounted volume adds its files to the same
@@ -2577,6 +2584,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl

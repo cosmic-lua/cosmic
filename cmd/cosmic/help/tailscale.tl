@@ -41,18 +41,6 @@
 ---   `file targets` and `file list`.
 --- - `--socket <path>`, after the command, names the daemon's socket for every command that asks the daemon.
 ---
---- `cosmic tailscale <up|down|logout|serve>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]),
---- which is a node of its own:
----
---- - `up` joins a tailnet through a sign-in page, or with `--auth-key`. `--login-server` names a control server other
----   than Tailscale's, and `--control-key` gives its key when the page cannot read it there. With `--exit-node`,
----   sites are reached through that node, which sees each one. An agent's programs, and `git` with a GitHub token,
----   still use the browser's own connection. `--exit-node=` clears the exit node.
---- - `down` leaves the tailnet, and `up` brings the same machine back. `logout` erases the machine's key here. The
----   machine stays in the tailnet's own list.
---- - `serve on` lets the tailnet read the desktop's files over http. `serve off` stops serving, and `serve` prints
----   whether it is on or off.
----
 --- `cosmic tailscale proxy [options]`: joins a tailnet as a node of its own, in this process, and serves a proxy into
 --- it on the loopback. A machine with no Tailscale installed (no root, no TUN device, no route or DNS change) reaches
 --- the tailnet's nodes and services through it. A program does the same with [`cosmic.net.router`].
@@ -352,20 +340,6 @@ local command: Flags.Command = {
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
     },
-    up = {
-      about = "join a tailnet in the desktop",
-      usage = "[options]",
-      spec = {
-        ["--hostname"] = { value = "name", about = "the machine's name on the tailnet (default the last one given, or cosmic)" },
-        ["--login-server"] = { value = "url", about = "the control server (default Tailscale's)" },
-        ["--control-key"] = { value = "key", about = "set the control server's own key when the page cannot read it" },
-        ["--auth-key"] = { value = "key", about = "join with this key, and no sign-in" },
-        ["--exit-node"] = { value = "name", about = "a node of the tailnet to reach sites through (empty for none)" },
-      },
-    },
-    down = { about = "leave the tailnet in the desktop and keep the machine's key", usage = "" },
-    logout = { about = "leave the tailnet in the desktop and erase the machine's key", usage = "" },
-    serve = { about = "print or set whether the tailnet may read the desktop's files", usage = "[on|off]" },
     connect = {
       about = "join standard input and output to a port of the tailnet",
       spec = {
