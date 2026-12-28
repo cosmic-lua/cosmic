@@ -26,8 +26,8 @@ local unchecked = Refusals.unchecked
 local record Names
 end
 
---- Checks the arguments of a call that is not typed, with no type expected of them: a literal there
---- has none to be checked against. Answers the type of the first, invalid where there is none.
+--- Checks the arguments of an untyped call with no expected type, so literals have no type to check against. Returns
+--- the type of the first argument, or invalid when there are none.
 function Names.unchecked_arguments(ctx: Ctx, args: {Ast.Exp}): Type
   local first: Type? = nil
   ctx.lenient = ctx.lenient + 1
@@ -44,11 +44,11 @@ function Names.unknown_lists(ctx: Ctx): {Alt}
   return { { items = {}, tail = ctx.invalid } }
 end
 
---- A declaration used as a value: the table of its functions, a type of its own that is no instance of the
---- declaration ([`Types.Named`]'s `value`). A module stored in a place typed with its record (a field `Seatbelt: Seatbelt`,
---- `Relay.Address = Address`, an array `{Child}`) is [`declaration_value`], and a program requires the module where it uses it
---- instead. A record's value still carries the fields its instances have, so the table of a record with a field it never
---- defines is typed as if it did.
+--- Returns the type of a declaration used as a value: the table of its functions, which is not an instance of the
+--- declaration ([`Types.Named`]'s `value`). A module stored in a place typed with its record (a field
+--- `Seatbelt: Seatbelt`, `Relay.Address = Address`, an array `{Child}`) is a [`declaration_value`]. Require the
+--- module where you use it instead. A record's value still carries its instance fields, so a record's table is typed
+--- as having a field even if it never defines that field.
 function Names.declaration_value(ctx: Ctx, decl: Decl): Type
   local args: mut {Type} = {}
   for i = 1, decl.arity or 0 do
@@ -86,8 +86,8 @@ function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
     if value ~= nil then
       return value
     end
-    -- A module that returns nothing typed has nothing a require could bind: say what it should return, or, for a test
-    -- module, that it is run, not required.
+    -- A module that returns no typed value gives require nothing to bind. Show what to return, or for a test module,
+    -- state that it is run rather than required.
     local fix = "end the module with `return M`, where M is a record it declares (`local record M ... end`)"
     if name:find("_test$") ~= nil then
       local file = name:gsub("%.", "/")
@@ -100,8 +100,8 @@ function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
   end
   local decl = export.decl
   if decl ~= nil and export.instance == true then
-    -- The module returns a value of the declaration (`local x: T = ... return x`; a declaration file's record is the
-    -- table with its fields), which has none of the functions the declaration's statements gave its table.
+    -- The module returns a value of the declaration (`local x: T = ... return x`, or a declaration file's record
+    -- table with its fields). That value has none of the functions added to the declaration's table by statements.
     if (decl.arity or 0) == 0 then
       return ctx.store:named(decl, {})
     end
@@ -138,8 +138,8 @@ local function unknown_offsets(ctx: Ctx): {integer: boolean}
   return out
 end
 
---- The type of a global the declaration files declare. The standard library's ([`lang/stdlib.d.tl`]) say that a function that
---- returns nil where Lua does says so (`s:find(p)` is `integer?`), so each use of its result is held to that.
+--- Returns the type of a global from the declaration files. In [`lang/stdlib.d.tl`], a function that can return nil
+--- in Lua has a nilable return type (`s:find(p)` is `integer?`). Each use of its result is checked against that type.
 local function global_value(ctx: Ctx, node: Ast.Name): Type
   local program = ctx.program
   local values = program.values[node.text]
@@ -204,9 +204,9 @@ function Names.holds_text(ctx: Ctx, t: Type, value: string): boolean
   return false
 end
 
---- The fix for the test `test` of a place against the text `node`, where the left operand of the `and` or `or` it stands in tests
---- the same place against another text: `k ~= "a" or k ~= "b"` is always true, and `and` is meant. Nil for any other test, and
---- where the place never holds the text `value` of `node`.
+--- Returns a fix when `test` compares a place against `node` on the right of an `and` or `or` whose left operand
+--- compares the same place against another text. For example, `k ~= "a" or k ~= "b"` is always true and needs `and`.
+--- Returns nil for any other test, or when the place cannot hold the text `value` of `node`.
 function Names.other_operator(ctx: Ctx, test: Ast.Binary, node: Ast.Node, value: string): string?
   local joining = ctx.joining
   if joining == nil or peel(joining.right) ~= test or (joining.op == "or") ~= (test.op == "~=") then
@@ -236,7 +236,8 @@ function Names.other_operator(ctx: Ctx, test: Ast.Binary, node: Ast.Node, value:
         "never both true" end)
 end
 
---- A string whose contents are `value`, written as `node`: an enum member where an enum is expected and it is one.
+--- Returns the type of string literal `node` with contents `value`: the enum type when an enum is expected and
+--- `value` is a member of it.
 function Names.string_value(ctx: Ctx, node: Ast.Node, value: string, expected: Type?): Type
   local store = ctx.store
   if expected == nil then

@@ -2,7 +2,7 @@
 --- record does not have, and the driver's of a module there is none of ([`lang.standard_meant`]).
 
 local record NearNames
-  --- At most this many members a refusal shows with their types, and this many more by name.
+  --- A refusal shows at most this many members with their types, and this many more by name.
   TYPED: integer
   NAMED: integer
 end
@@ -10,7 +10,8 @@ end
 NearNames.TYPED = 4
 NearNames.NAMED = 40
 
---- How far apart `a` and `b` are by edits, up to `limit`: `limit + 1` for more. It stops at the first row past `limit`.
+--- Returns the edit distance between `a` and `b` up to `limit`, or `limit + 1` if it is greater. Stops at the first
+--- row past `limit`.
 ---
 ---     print(NearNames.distance("fz", "fs", 2)) -- 1
 function NearNames.distance(a: string, b: string, limit: integer): integer
@@ -40,8 +41,8 @@ function NearNames.distance(a: string, b: string, limit: integer): integer
   return previous[lb + 1] or (limit + 1)
 end
 
---- How many edits from `name` another name may be and still be taken for what was meant: none for a name of two letters or
---- fewer, one up to five, else two.
+--- Returns how many edits another name may be from `name` and still be taken for what was meant. The limit is none
+--- for two letters or fewer, one up to five, and two otherwise.
 ---
 ---     print(NearNames.allowed("read_file")) -- 2
 function NearNames.allowed(name: string): integer
@@ -54,9 +55,10 @@ function NearNames.allowed(name: string): integer
   return 2
 end
 
---- The names of `names` that the unknown `name` may mean, beyond the one nearest it: those it begins with or that begin
---- with it (`read_file` with `read`, `parse` with `parse_date`), and those that share a part of four letters or more
---- with it, parts split at `_`; in the order of `names`.
+--- Returns the entries of `names` that the unknown `name` may mean, beyond the nearest match, in the order of
+--- `names`. An entry matches if `name` begins with it or it begins with `name` (`read_file` with `read`, `parse` with
+--- `parse_date`). An entry also matches if it shares a part of four or more letters with `name`, with parts split at
+--- `_`.
 ---
 ---     print(table.concat(NearNames.related("read_file", { "open", "read", "write" }), " ")) -- read
 function NearNames.related(name: string, names: {string}): {string}
@@ -80,7 +82,7 @@ function NearNames.related(name: string, names: {string}): {string}
   return out
 end
 
---- `text` cut to at most `most` bytes, at a whole character, `...` at its end where it was longer.
+--- Returns `text` cut to at most `most` bytes at a whole character, with `...` at the end if `text` was longer.
 ---
 ---     print(NearNames.cut("abcdef", 5)) -- ab...
 function NearNames.cut(text: string, most: integer): string
@@ -92,8 +94,9 @@ function NearNames.cut(text: string, most: integer): string
   return text:sub(1, at) .. "..."
 end
 
---- The type `text` cut to at most `most` bytes, where it is longer, with its returns kept: a function type keeps its
---- first parameters whole and writes `...` for the rest; any other type is cut at its end, as [`NearNames.cut`] does.
+--- Returns the type `text` cut to at most `most` bytes if it is longer, keeping its returns. A function type keeps
+--- its first parameters whole and writes `...` for the rest. Any other type is cut at its end, as [`NearNames.cut`]
+--- does.
 ---
 ---     print(NearNames.cut_signature("function(path: string, mode: integer): string", 35)) -- function(path: string, ...): string
 function NearNames.cut_signature(text: string, most: integer): string

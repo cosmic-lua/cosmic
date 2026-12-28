@@ -16,9 +16,9 @@ local subject = Context.subject
 local record Values
   --- One type for each value, a call or `...` at the end expanded to what it returns.
   types: mut {Type}
-  --- Set when the last expression ends in `T...` or is `...`: any number more values of this type.
+  --- Set when the last expression ends in `T...` or is `...`: any number of extra values of this type.
   mut tail?: Type
-  --- Set when the last expression is a call with several lists, which are no values.
+  --- Set when the last expression is a call returning several value lists, which are not values.
   mut lists?: {Alt}
   --- The last expression, when it was expanded.
   mut last?: Ast.Exp
@@ -28,7 +28,8 @@ local record ValueLists
   type Values = Values
 end
 
---- A boolean literal: `true` or `false` where the position wants that and not `boolean`.
+--- Returns the type of boolean literal `e`: `true` or `false` when `expected` wants that literal type rather than
+--- `boolean`, and `boolean` otherwise.
 function ValueLists.boolean_literal(ctx: Ctx, e: Ast.Boolean, expected: Type?): Type
   local store = ctx.store
   if expected ~= nil and not below(ctx, store.boolean, expected) then
@@ -40,7 +41,8 @@ function ValueLists.boolean_literal(ctx: Ctx, e: Ast.Boolean, expected: Type?): 
   return store.boolean
 end
 
---- The type of `...` in the function being checked, reporting the one that has none.
+--- Returns the type of `...` in the function being checked, and reports an error if the function has no rest
+--- parameter.
 function ValueLists.vararg_rest(ctx: Ctx, e: Ast.Node): Type
   local rest = ctx.frames[#ctx.frames]!.rest
   if rest == nil then
@@ -52,21 +54,21 @@ function ValueLists.vararg_rest(ctx: Ctx, e: Ast.Node): Type
 end
 local vararg_rest = ValueLists.vararg_rest
 
---- Whether no value of `t` is nil ([`Types.present`]), where a type parameter of the code around is never nil once a
---- bound bounds it: each bound is below `Some`, which holds no `nil`.
+--- Returns whether no value of `t` is nil ([`Types.present`]). A type parameter in scope is never nil once it has a
+--- bound, because each bound is below `Some`, which holds no `nil`.
 function ValueLists.present(ctx: Ctx, t: Type): boolean
   return Types.present_where(t, function(v: Types.Var): boolean
     return ctx.judge:subtype(v, ctx.store:atom("Some"))
   end)
 end
 
---- The one list of `alts` that `assert` lets pass: the list whose first value is never nil or false, where the first
---- value of every other list is `nil` or `false` and nothing else, so `assert` raises at each of them. Nil where there
---- is no such list, more than one, or a list whose first value may be either (a `boolean`, an optional, `any`).
+--- Returns the single list in `alts` that `assert` lets pass. Its first value is never nil or false, and every other
+--- list's first value is only `nil` or `false` so `assert` raises on them. Returns nil if there is no such list, more
+--- than one, or a list whose first value may be either (`boolean`, an optional, or `any`).
 ---
---- Given `by_nil`, the list that `must` (which `e!` calls) lets pass: the list whose first value is never nil, `false`
---- among its values, where the first value of every other list is `nil`. So `Json.decode(text)!` is the value, which may
---- be `false`.
+--- When `by_nil` is true, returns the list that `must` (called by `e!`) lets pass. Its first value is never nil (it
+--- may be `false`), and every other list's first value is `nil`. So `Json.decode(text)!` is the value, which may be
+--- `false`.
 function ValueLists.asserted(ctx: Ctx, alts: {Alt}, by_nil?: boolean): Alt?
   local passed: Alt? = nil
   for _, alt in ipairs(alts) do
@@ -85,11 +87,11 @@ function ValueLists.asserted(ctx: Ctx, alts: {Alt}, by_nil?: boolean): Alt?
   return passed
 end
 
---- The first value of a call that answers `alts`, where Lua keeps that value alone (`local text = Fs.read(path)`, an
---- argument before the last, an operand): an optional of the first value of the one list whose first value is never nil,
---- where the first value of each other list is `nil`. So the value of `Fs.read(path)`, which answers `(string)` or
---- `(nil, Failure)`, is `string?`, and the failure is dropped. Nil where the lists are not so told apart, as `pcall`'s
---- are (`true` or `false` first).
+--- Returns the first value's type for a call returning `alts` where Lua keeps only that value
+--- (`local text = Fs.read(path)`, an argument before the last, or an operand). When one list's first value is never
+--- nil and every other list's first value is `nil`, returns an optional of that first value. For example,
+--- `Fs.read(path)` returns `(string)` or `(nil, Failure)`, so its single value is `string?` and the failure is
+--- dropped. Returns nil if the lists cannot be told apart this way, as with `pcall` (`true` or `false` first).
 function ValueLists.optional_first(ctx: Ctx, alts: {Alt}): Type?
   local passed = ValueLists.asserted(ctx, alts, true)
   local first = if passed ~= nil then passed.items[1] else nil end
@@ -99,7 +101,7 @@ function ValueLists.optional_first(ctx: Ctx, alts: {Alt}): Type?
   return ctx.store:optional(first)
 end
 
---- The first value of a call that answers one of `alts`, whichever it is.
+--- Returns the type of the first value from a call that returns one of `alts`, whichever it is.
 function ValueLists.any_first(ctx: Ctx, alts: {Alt}): Type
   local store = ctx.store
   local firsts: mut {Type} = {}
@@ -114,8 +116,9 @@ function ValueLists.any_first(ctx: Ctx, alts: {Alt}): Type
   return if booleans then store.boolean else store:union(firsts) end
 end
 
---- What a fix says to test of the locals bound to a call returning `alts`: "the first", or the name of the first value that is
---- `true` in one list and `false` in another, or nil in one and never nil in another, where the first value tells nothing.
+--- Returns what a fix suggests testing among the locals bound to a call returning `alts`. This is "the first" when
+--- the first value tells the lists apart. Otherwise, it is the name of the first value that is `true` in one list and
+--- `false` in another, or nil in one and never nil in another.
 local function telling(ctx: Ctx, alts: {Alt}): string
   for i, name in ipairs(Naming.names_of(alts)) do
     local yes, no, none, some = false, false, false, false
@@ -133,13 +136,14 @@ local function telling(ctx: Ctx, alts: {Alt}): string
   return "the first"
 end
 
---- The one value a call returning `alts` gives where a value is wanted.
+--- Returns the single value of a call returning `alts` where a value is wanted.
 function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   if #alts == 0 then
     return ctx.store.never
   elseif #alts > 1 then
     local call = Naming.call(ctx, node)
-    -- A protected call in a test most often checks that a call raises, which [`Test.raises`] does in one step: it leads.
+    -- A protected call in a test usually checks that a call raises, which [`Test.raises`] does in one step, so
+    -- suggest it first.
     local raises = ""
     if ctx.filename:sub(-8) == "_test.tl" and call:find("^x?pcall%(") ~= nil then
       raises = "to check that a call raises, write `Test.raises(function() f(x) end, says?)`, which runs it and returns " ..
@@ -182,10 +186,10 @@ function ValueLists.ignored(ctx: Ctx, node: Ast.Node, alts: {Alt}, how: string)
       "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")
 end
 
---- The value of a call that answers `alts` where Lua keeps its first value alone: an operand, an argument before the
---- last, a parenthesized call, the value of one name. Where the lists are told apart by a nil first value
---- ([`ValueLists.optional_first`]), that is the optional of the value, and the failure is dropped; else as
---- [`ValueLists.first_value`]. A call at the end of a list of values passes all its values, so it is not kept alone.
+--- Returns the value of a call returning `alts` where Lua keeps only its first value: an operand, an argument before
+--- the last, a parenthesized call, or the value of one name. If a nil first value tells the lists apart
+--- ([`ValueLists.optional_first`]), returns an optional of the value and drops the failure; otherwise behaves like
+--- [`ValueLists.first_value`]. A call at the end of a value list passes all its values, so it is not kept alone.
 function ValueLists.kept_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   if #alts > 1 and Naming.call(ctx, node):find("^x?pcall%(") == nil then
     local optional = ValueLists.optional_first(ctx, alts)
@@ -198,8 +202,8 @@ function ValueLists.kept_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   return ValueLists.first_value(ctx, node, alts)
 end
 
---- The types of the expressions of `list`, each checked with the type its position expects (`wants[i]`, else
---- `rest_want`), the last expanded when it is a call or `...`.
+--- Returns the types of the expressions in `list`, each checked against `wants[i]` or `rest_want`. The last
+--- expression is expanded when it is a call or `...`.
 function ValueLists.values_of(ctx: Ctx, list: {Ast.Exp}, wants: {integer: Type}?, rest_want: Type?): Values
   local out: Values = { types = {} }
   local n = #list

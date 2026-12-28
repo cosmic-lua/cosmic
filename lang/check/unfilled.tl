@@ -1,17 +1,18 @@
---- Empty tables that take their type from the first thing stored in them (`local rows = {}`, then `rows[#rows + 1] = row`).
+--- Empty tables that take their type from the first thing stored in them (`local rows = {}`, then
+--- `rows[#rows + 1] = row`).
 ---
---- A local made from an empty literal that no type is written for is unfilled until the walk reaches the first statement
---- that stores into it: an index write (`rows[#rows + 1] = row`, `seen[name] = true`), a field write (`c.x = 1`), or
---- `table.insert(rows, row)`. That store gives the local the array or map of what it stores, as a declaration `local rows:
---- mut {T} = {}` would. A field write makes a map of string. That local's fields are then the keys of their names, so
---- `c.x` is `c["x"]` and is `T?` where read. A read of the local before any store, with no array or map expected of it,
---- is refused: nothing says what it holds yet.
+--- An untyped local initialized with an empty table literal is unfilled until the walk reaches the first statement
+--- that stores into it. That store is an index write (`rows[#rows + 1] = row`, `seen[name] = true`), a field write
+--- (`c.x = 1`), or `table.insert(rows, row)`. The store gives the local the array or map type of what it stores, as
+--- `local rows: mut {T} = {}` would. A field write makes a string-keyed map. Its fields are then string keys, so
+--- `c.x` is `c["x"]` and has type `T?` when read. Reading the local before any store, when no array or map is
+--- expected, is refused because nothing says what it holds yet.
 ---
---- A local given `nil` and no type (`local best = nil`) takes its type from the first store of another value: `best = x` makes it
---- a `T?`, as the declaration `local best: T? = nil` would. Until then it is nil, which is what a read of it finds. A loop is
---- walked quietly until no store in it gives such a type, so that the code before the store is checked with the type that a
---- second pass finds there. A local that a function names before the last store is left out: that function runs whenever it
---- is called.
+--- An untyped local initialized to `nil` (`local best = nil`) takes its type from the first store of another value.
+--- Storing `best = x` gives it type `T?`, as `local best: T? = nil` would. Until then it is nil, which is what a read
+--- finds. A loop is walked quietly until no store in it gives a local its type. That way, code before the store is
+--- checked with the type a second pass finds. A local that a function names before the last store is left out,
+--- because that function runs whenever it is called.
 
 local Ast = require("lang.ast")
 local Flow = require("lang.flow")
@@ -41,8 +42,9 @@ end
 
 local FIX = "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`), or store a value first"
 
---- Whether the `i`th binding of `s`, a statement that declares locals with no types written, makes an unfilled table: its
---- value is an empty literal (`local seen = {}`, or `local total, seen = 0, {}`). Returns the literal.
+--- Returns the empty table literal if the `i`th binding of `s` makes an unfilled table, or nil otherwise. `s` must
+--- declare locals with no types written and bind an empty literal (`local seen = {}`, or
+--- `local total, seen = 0, {}`).
 function Unfilled.candidate(ctx: Ctx, s: Ast.Local, i: integer): Ast.Table?
   local b = s.bindings[i]
   local given = s.values[i]
@@ -66,8 +68,8 @@ function Unfilled.declare(ctx: Ctx, id: integer, lit: Ast.Table)
   ctx.vars[id] = ctx.invalid
 end
 
---- Notes that the local `b`, declared by a statement that writes no type, is given a literal `nil`, so that its first store gives it a
---- type. Not one that nothing stores in, nor one that a function stores in or may read before the last store.
+--- Records that the untyped local `b` starts as a literal `nil`, so its first store gives it a type. Ignores a local
+--- that nothing stores in, or that a function stores in or may read before the last store.
 function Unfilled.start_nil(ctx: Ctx, b: Ast.Binding, given: Ast.Exp)
   local v = ctx.scoped.vars[b.id]
   if peel(given).kind ~= "Nil" or b.attr ~= nil or v == nil or not v.assigned or v.closure_assigned then
@@ -80,13 +82,14 @@ function Unfilled.start_nil(ctx: Ctx, b: Ast.Binding, given: Ast.Exp)
   ctx.nil_starts[b.id] = true
 end
 
---- The local that the assignment target `target` names, where its first store is still to come ([`Unfilled.start_nil`]).
+--- Returns the local id that `target` names if its first store is still to come ([`Unfilled.start_nil`]), or nil
+--- otherwise.
 function Unfilled.waits(ctx: Ctx, target: Ast.Exp): integer?
   local id = if target.kind == "Name" then target.binding else nil end
   return if id ~= nil and ctx.nil_starts[id] == true then id else nil end
 end
 
---- The locals whose first store is still to come.
+--- Returns the locals whose first store is still to come.
 function Unfilled.waiting(ctx: Ctx): {integer}
   local out: mut {integer} = {}
   for id in pairs(ctx.nil_starts) do
@@ -95,7 +98,7 @@ function Unfilled.waiting(ctx: Ctx): {integer}
   return out
 end
 
---- Whether a store gave one of the locals `waiting` its type since it was read ([`Unfilled.waiting`]).
+--- Returns whether a store gave any local in `waiting` its type since it was read ([`Unfilled.waiting`]).
 function Unfilled.filled_since(ctx: Ctx, waiting: {integer}): boolean
   for _, id in ipairs(waiting) do
     if ctx.nil_starts[id] == nil then return true end
@@ -103,8 +106,8 @@ function Unfilled.filled_since(ctx: Ctx, waiting: {integer}): boolean
   return false
 end
 
---- The first store of a value of type `t` in the local `id`, which was nil. Returns whether it gives the local its type: another
---- nil says nothing, and `any` is no type that a store gives.
+--- Records the first store of type `t` into the nil-initialized local `id`. Returns whether it gives the local its
+--- type: another nil says nothing, and `any` does not give a type.
 function Unfilled.store_first(ctx: Ctx, id: integer, t: Type): boolean
   local value = if t.tag == "union" then ctx.store:non_nil(t) else t end
   if value.tag == "nil" or value.tag == "never" or value.tag == "any" or (value.tag == "invalid" and ctx.quiet > 0) then
@@ -131,7 +134,7 @@ local function fill(ctx: Ctx, id: integer, t: Type)
   end
 end
 
---- Whether `e` names an unfilled local: its id.
+--- Returns the id of the unfilled local that `e` names, or nil.
 local function unfilled_name(ctx: Ctx, e: Ast.Exp): integer?
   if ctx.unfilled_n == 0 then
     return nil
@@ -144,7 +147,7 @@ local function unfilled_name(ctx: Ctx, e: Ast.Exp): integer?
   return nil
 end
 
---- Whether `t` holds `never` as the element of a collection: only the type held while a first store is checked does.
+--- Returns whether `t` holds `never` as a collection element. Only the type held while a first store is checked does.
 local function holds_never(t: Type, depth: integer): boolean
   if depth > 6 then
     return false
@@ -163,7 +166,7 @@ local function holds_never(t: Type, depth: integer): boolean
   return false
 end
 
---- The type of the first value stored, as the element of the table: a literal type is its wide type.
+--- Returns the type of the first value stored as the table's element, widening any literal type.
 local function stored(ctx: Ctx, id: integer, value: Type): Type?
   local lit = assert(ctx.unfilled[id], "the local is unfilled")
   if value.tag == "invalid" then
@@ -182,9 +185,8 @@ local function stored(ctx: Ctx, id: integer, value: Type): Type?
   return TableLiterals.widened(ctx, value, nil)
 end
 
---- The first stores of the statement `s` (`a[k] = v` or `a.k = v`, one of several targets or the only one) into the
---- unfilled locals it stores in, one for each local, in the order of the targets. A later target of the same local is a
---- store in the table the first gave a type.
+--- Returns the first stores in `s` (`a[k] = v` or `a.k = v`, single or multi-target) into unfilled locals, one per
+--- local in target order. A later target for the same local stores into the table that the first target typed.
 function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   local out: mut {Unfilled.Store} = {}
   if ctx.unfilled_n == 0 then
@@ -210,13 +212,14 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   return out
 end
 
---- Whether a value of the statement `s` names the local `id`: any value, or one that gives a target other than `beside`.
+--- Returns whether any value in `s` names the local `id`, or if `beside` is given, any value that supplies a target
+--- other than `beside`.
 function Unfilled.named(s: Ast.Assign, id: integer, beside: integer?): boolean
   local function names(n: Ast.Node): boolean
     return n.kind == "Name" and n.binding == id
   end
   for i, value in ipairs(s.values) do
-    -- The last value may be a call that gives the targets past it theirs.
+    -- The last value may be a call that supplies values for the targets past it.
     local others = i ~= beside or (i == #s.values and #s.targets > i)
     if others and Ast.any(value, names) then
       return true
@@ -225,7 +228,7 @@ function Unfilled.named(s: Ast.Assign, id: integer, beside: integer?): boolean
   return false
 end
 
---- Runs `walk` with schemas of its own to stop reading (`ctx.unread_schemas`): what it sends a database ends no reads after it.
+--- Runs `walk` with its own copy of `ctx.unread_schemas`, so what `walk` sends to a database ends no reads after it.
 function Unfilled.own_schemas(ctx: Ctx, walk: function())
   local unread = ctx.unread_schemas
   local own: mut {Types.Decl: boolean} = {}
@@ -238,9 +241,9 @@ function Unfilled.own_schemas(ctx: Ctx, walk: function())
 end
 local own_schemas = Unfilled.own_schemas
 
---- Walks quietly (`ctx.quiet`), ahead of the walk that reports, and leaves each local that was unfilled before as it was: the
---- walk that reports then reaches a read before a store first. The SQL it sends ends no reads of a schema for the walk that
---- reports either: the first pass of a loop runs the SQL before a change of the schema on the schema as it was declared.
+--- Runs `walk` quietly (`ctx.quiet`), ahead of the reporting walk, and restores each local that was unfilled before.
+--- That way, the reporting walk reaches any read before a store first. The SQL it sends does not end schema reads for
+--- the reporting walk either. The first pass of a loop runs SQL before a schema change against the declared schema.
 --- SQL that a condition keeps out of that pass is held to the declared schema all the same, in a loop or out of one.
 function Unfilled.quietly(ctx: Ctx, walk: function())
   local before: mut {integer: Ast.Table} = {}
@@ -257,8 +260,8 @@ function Unfilled.quietly(ctx: Ctx, walk: function())
   end
 end
 
---- The locals of the code around the function with the body `body` that it names. One declared in the body has no type before
---- the first walk of it.
+--- Returns the outer locals that `body` names. A local declared inside `body` has no type before `body` is first
+--- walked.
 local function names_of(ctx: Ctx, body: Ast.Block): {integer}
   local out: mut {integer} = {}
   local seen: mut {integer: boolean} = {}
@@ -273,10 +276,10 @@ local function names_of(ctx: Ctx, body: Ast.Block): {integer}
   return out
 end
 
---- Gives the unfilled locals that the body `body` of the function `fn_id` names the types the body gives them, in a quiet
---- walk: the walk that reports reaches the body before what follows it, and finds the first store there. `walk` walks the
---- body of the function, whose type is `ft`. It is not done again while what the body starts from
---- ([`Context.BodyFills`]) stays, as it does on most passes that settle a loop.
+--- Runs `walk` quietly on `body` (of function `fn_id`, with type `ft`) to give the unfilled locals that `body` names
+--- the types `body` gives them. The reporting walk reaches `body` before what follows it and finds the first store
+--- there. Results are reused while what `body` starts from ([`Context.BodyFills`]) stays unchanged, as on most passes
+--- that settle a loop.
 function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, ft: Type, body: Ast.Block, walk: function())
   if ctx.unfilled_n == 0 or ctx.asking then
     return
@@ -312,7 +315,8 @@ function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, ft: Type, body: Ast.Bl
     return
   end
   local before = ctx.flow
-  -- What the body reports and the SQL it sends are for the walk that reports, and a proof in it is no part of one around it.
+  -- What the body reports and the SQL it sends belong to the reporting walk, and a proof inside it is separate from
+  -- any outer proof.
   local muted, proving = ctx.muted, ctx.proving
   ctx.proving = 0
   own_schemas(ctx, walk)
@@ -339,8 +343,8 @@ function Unfilled.release(ctx: Ctx, id: integer, lit: Ast.Table)
   ctx.vars[id] = ctx.invalid
 end
 
---- Fills the local `id` from the first value stored in it: an array where the store appends or its key is a whole number, a
---- map of the key's type otherwise (of string where the store writes a field).
+--- Fills the local `id` from the first value stored in it. Makes an array if the store appends or its key is a whole
+--- number; otherwise makes a map of the key's type (string for a field write).
 function Unfilled.fill_store(ctx: Ctx, id: integer, value: Type, appends: boolean,
                              key: (function(): Type)?)
   if ctx.unfilled[id] == nil then
@@ -376,8 +380,9 @@ function Unfilled.fill_store(ctx: Ctx, id: integer, value: Type, appends: boolea
   end
 end
 
---- The type the unfilled table holds while the value of its first store is checked: an array or a map of the key's type,
---- with `never` as the element, which `or` gives up for the other side. Nil where the key says no array or map.
+--- Returns the type an unfilled table holds while checking the value of its first store. This is an array or map of
+--- the key's type with `never` as the element, so `or` takes the other side. Returns nil if the key gives no array or
+--- map.
 function Unfilled.provisional(ctx: Ctx, appends: boolean, key: function(): Type): Type?
   local store = ctx.store
   if appends then
@@ -395,10 +400,10 @@ function Unfilled.provisional(ctx: Ctx, appends: boolean, key: function(): Type)
   return nil
 end
 
---- A read `at` of one element of the name `e` (`seen[name]`, or a field, `c.x`), only asked whether it is there, where `e`
---- is an unfilled local: the table is held as an array or map of the key, with `never` as its element, so the read is
---- `never?` and the table stays unfilled for the store that follows. Nil where `e` is no unfilled local or the key says
---- no array or map.
+--- Returns the provisional type for a read `at` of an element of `e` (`seen[name]` or `c.x`) that only checks whether
+--- it is there. When `e` is an unfilled local, the table is held as an array or map of the key with `never` as its
+--- element. The read is `never?`, and the table stays unfilled for the store that follows. Returns nil if `e` is not
+--- an unfilled local or the key gives no array or map.
 function Unfilled.held_by_key(ctx: Ctx, e: Ast.Exp, at: Ast.Exp, key: function(): Type): Type?
   local id = unfilled_name(ctx, e)
   if id == nil or e.kind ~= "Name" or ctx.probes[at.id] ~= true then
@@ -412,7 +417,7 @@ function Unfilled.held_by_key(ctx: Ctx, e: Ast.Exp, at: Ast.Exp, key: function()
   return held
 end
 
---- `table.insert(list, value)` where `list` is an unfilled local: the local is an array of the value's type.
+--- Fills `list` as an array of `value`'s type for `table.insert(list, value)` when `list` is an unfilled local.
 function Unfilled.fill_insert(ctx: Ctx, args: {Ast.Exp}, value: Type)
   local list = args[1]
   local id = if list ~= nil then unfilled_name(ctx, list) else nil end
@@ -423,13 +428,13 @@ function Unfilled.fill_insert(ctx: Ctx, args: {Ast.Exp}, value: Type)
   fill(ctx, id, if element ~= nil then ctx.store:array(element, true) else ctx.invalid end)
 end
 
---- Whether `table.insert(list, value)` is the call: its first argument names an unfilled local.
+--- Returns whether the call is `table.insert(list, value)` where `list` is an unfilled local.
 function Unfilled.inserts(ctx: Ctx, callee: string, args: {Ast.Exp}): boolean
   return ctx.unfilled_n > 0 and callee == "table.insert" and #args == 2 and unfilled_name(ctx, assert(args[1])) ~= nil
 end
 
---- A read of the name `e`: where `e` is an unfilled local, it is given the array or map `expected` where that is a
---- `mut` collection, and refused otherwise.
+--- Fills an unfilled local `e` on read with `expected` if `expected` is a `mut` array or map, and reports an error
+--- otherwise.
 function Unfilled.read(ctx: Ctx, e: Ast.Name, expected: Type?)
   local id = e.binding
   if id == nil or ctx.unfilled[id] == nil then
@@ -440,14 +445,14 @@ function Unfilled.read(ctx: Ctx, e: Ast.Name, expected: Type?)
     fill(ctx, id, want)
     return
   end
-  -- Reported where the literal is, as it was before: a held finding stays held where it occurs.
+  -- Reported at the literal so the held finding stays where it occurs.
   report(ctx, "literal_needs_type", assert(ctx.unfilled[id], "unfilled"), "this literal has no items and no type to make it from, and " ..
       quoted(e.text) .. " is read before anything is stored in it", FIX)
   fill(ctx, id, ctx.invalid)
 end
 
---- At the end of the module: a table nothing was stored in nor read from is left as it is, like any other local the
---- program does not read.
+--- Gives each local still unfilled at the end of the module the `invalid` type. Nothing was stored in it, and at most
+--- a test of whether an element is there read it ([`Unfilled.held_by_key`]), so no error is reported here.
 function Unfilled.finish(ctx: Ctx)
   if ctx.unfilled_n == 0 then
     return

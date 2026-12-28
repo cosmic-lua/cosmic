@@ -1,8 +1,8 @@
---- The codes of the lexer ([`lang.lexer`]), the parser ([`lang.parser`]), the scope builder ([`lang.scopes`]) and the
---- generator ([`lang.codegen`]), each stage's enum and the rule behind each code, as [`lang.check_codes`] holds them for
---- the checker's: the rule the code stands for, why the language holds it, and the fix with the placeholders `<...>` the
---- error fills from the program. Each module's `codes` is read from its rows. `cosmic docs <code>` and the error read
---- alike ([`internal.build.error_catalog`]).
+--- Error codes for the lexer ([`lang.lexer`]), parser ([`lang.parser`]), scope builder ([`lang.scopes`]) and
+--- generator ([`lang.codegen`]), matching [`lang.check_codes`] for the checker. Each stage defines an enum and a
+--- table of rows giving the rule behind each code, why the language enforces it, and the fix text with `<...>`
+--- placeholders that the error fills from the program. Each module's `codes` is read from its rows.
+--- `cosmic docs <code>` and the error message read alike ([`internal.build.error_catalog`]).
 ---
 local record SyntaxCodes
   --- The lexer's codes ([`lang.lexer`]'s `Code`). Every code is a lexical error and sets the fields of its `Error`.
@@ -25,7 +25,7 @@ local record SyntaxCodes
     "unterminated_string"
     -- a long string with no closing bracket: the token runs to the end
     "unterminated_long_string"
-    -- a backslash in a short string that is no escape, or a malformed one
+    -- a backslash in a short string that is not an escape, or a malformed escape
     "bad_escape"
     -- a byte, or a run of non-ASCII bytes, that begins no token
     "stray_byte"
@@ -33,15 +33,15 @@ local record SyntaxCodes
     "invalid_utf8"
   end
 
-  --- The parser's codes ([`lang.parser`]'s `Code`): the lexer's ([`LexerCode`]) come first, since the parser reports
-  --- them too, then its own.
+  --- The parser's codes ([`lang.parser`]'s `Code`). The lexer's codes ([`LexerCode`]) come first because the parser
+  --- reports them too, followed by the parser's own codes.
   enum ParserCode
     "label_or_goto" "long_comment" "unterminated_long_comment"
     "digit_separator" "hex_float" "hex_wraps" "malformed_number" "unterminated_string"
     "unterminated_long_string" "bad_escape" "stray_byte" "invalid_utf8"
     -- a long string ended by a closing bracket within the text it was to hold
     "long_string_ended"
-    -- a `;` between the items of a table, which `,` separates
+    -- a `;` between table items, which are separated by `,`
     "semicolon"
     -- a reserved word where a name stands
     "reserved_word"
@@ -59,7 +59,7 @@ local record SyntaxCodes
     "expected_token" "expected_name" "expected_expression" "expected_type"
     -- a token no statement begins with
     "unexpected_token"
-    -- an expression statement that is no call, and an assignment to what is no place
+    -- an expression statement that is not a call, and an assignment to an expression that is not a place
     "not_a_statement" "bad_target"
     -- a statement after `return`, and a `return` that has none to end
     "statement_after_return"
@@ -71,16 +71,15 @@ local record SyntaxCodes
     "global_in_program" "userdata_in_program"
     -- a field declared twice outside the overloads of a declaration file
     "duplicate_field"
-    -- a function body, or a statement of no declaration, in a declaration file
+    -- a function body, or a non-declaration statement, in a declaration file
     "body_in_declaration" "statement_in_declaration"
-    -- the cut forms: `mut` of what is no collection, `f"s"`, `T...`, `? T`, a `readonly` field,
-    -- a tuple type, a bare `function` type,
-    -- `metamethod`, several supertypes, a type parameter on a function
-    -- literal, an attribute that is not `const` or `close`
+    -- the cut forms: `mut` on a non-collection, `f"s"`, `T...`, `? T`, a `readonly` field, a tuple type, a bare
+    -- `function` type, `metamethod`, several supertypes, a type parameter on a function literal, an attribute that is
+    -- not `const` or `close`
     "mut_needs_collection" "string_call" "call_on_new_line" "variadic_type" "optional_type" "tuple_type" "readonly_field"
     "bare_function_type" "metamethod" "several_supers"
     "generic_function_literal" "bad_attribute"
-    -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
+    -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is not a name or names a field twice
     "type_argument" "inline_record"
     -- an `if` expression with no `else`
     "if_needs_else"
@@ -90,7 +89,7 @@ local record SyntaxCodes
     "close_repeated"
     -- a comma with nothing after it in a list of parameters
     "trailing_comma"
-    -- `match v do | T x then ... end`, a statement that was in cosmic's grammar
+    -- `match v do | T x then ... end`, a statement that cosmic's grammar no longer has
     "match_statement"
     -- `obj:goto()`, a method call by a word Lua 5.5 reserves
     "reserved_method"
@@ -100,11 +99,11 @@ local record SyntaxCodes
     "nested_in_interface" "old_type_declaration" "narrowing_return"
     -- blocks, expressions or types nested past `MAX_NESTING`
     "too_deep"
-    -- `require(name)` or `pcall(require, name)` with a name that is no string literal
+    -- `require(name)` or `pcall(require, name)` with a name that is not a string literal
     "computed_require"
-    -- `require` read as a value: aliased, parenthesised or passed anywhere but as the first argument of `pcall`
+    -- `require` read as a value: aliased, parenthesized or passed anywhere except as the first argument of `pcall`
     "require_value"
-    -- `local schema Name = <exp>` whose expression is no constant text
+    -- `local schema Name = <exp>` whose expression is not constant text
     "schema_not_constant"
     -- a template literal of [`Template.text`] the template compiler refuses (lang/template_lower.tl)
     "template_refused"
@@ -156,8 +155,8 @@ local record SyntaxCodes
   --- The rule behind each of the generator's codes, in the order of [`GeneratorCode`].
   generator: {Row<GeneratorCode>}
 
-  --- The fix of the row of `code`, for an emit site that adds nothing to it. It raises where no row has the code or
-  --- the row's fix has a placeholder `<...>`, which the site fills from the program.
+  --- Returns the fix text for `code`, for an emit site that adds nothing to it. Raises if no row has `code`, or if
+  --- the row's fix contains a `<...>` placeholder that the emit site fills from the program.
   fix: function(code: string): string
 end
 
@@ -624,7 +623,8 @@ end
 
 local FIXES <const> = fixes_of()
 
---- Whether `fix` has a placeholder `<...>`: an attribute `<const>` or `<close>` is Lua's own text.
+--- Returns true if `fix` contains a `<...>` placeholder. The attributes `<const>` and `<close>` are Lua syntax, not
+--- placeholders.
 local function placeholder(fix: string): boolean
   for word in fix:gmatch("<([%w_ ]+)>") do
     if word ~= "const" and word ~= "close" then

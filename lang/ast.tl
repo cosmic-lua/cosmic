@@ -1,27 +1,21 @@
---- The syntax tree of the checker's grammar,
---- which [`lang.parser`] builds.
+--- The syntax tree of the checker's grammar, built by [`lang.parser`].
 ---
---- [`Node`] is a tagged union on `kind`. A node is a range of tokens: `first`
---- and `last` index [`Chunk.tokens`], and a place is read from them
---- ([`Ast.span`]), so a node holds no line or column. A block ends at its
---- terminator and a statement at its last token, so the statements of a block
---- tile its tokens (an [`Error`] node holds the tokens a failed production
---- skipped). The tree holds only tokens and nodes the source has, and no node
---- points up. A node's `id` is its position in a pre-order walk of the tree
---- ([`Ast.number`]), 1 for the chunk.
+--- [`Node`] is a tagged union on `kind`. A node is a range of tokens: `first` and `last` index [`Chunk.tokens`], and
+--- [`Ast.span`] reads a place from them, so a node holds no line or column. A block ends at its terminator and a
+--- statement at its last token, so the statements of a block tile its tokens. An [`Error`] node holds the tokens a
+--- failed production skipped. The tree holds only tokens and nodes the source has, and no node points up. A node's
+--- `id` is its position in a pre-order walk of the tree ([`Ast.number`]), 1 for the chunk.
 ---
---- A name that introduces something is a [`Binding`]; a name that refers to
---- something is a [`Name`], a [`Field`] or a path of a [`TypeName`]. The scope
---- builder, not the parser, sets which [`Binding`] a [`Name`] refers to.
+--- A name that introduces something is a [`Binding`]. A name that refers to something is a [`Name`], a [`Field`] or a
+--- path of a [`TypeName`]. The scope builder, not the parser, sets which [`Binding`] a [`Name`] refers to.
 ---
---- A comment that is a doc comment is on the node it documents (`doc`), a
---- [`Binding`] for a local or a type, a [`Function`], a [`FieldDecl`], a [`Method`] or an
---- [`EnumValue`].
+--- A doc comment is on the node it documents (`doc`): a [`Binding`] for a local or a type, a [`Function`], a
+--- [`FieldDecl`], a [`Method`] or an [`EnumValue`].
 ---
---- [`Ast.fields`] lists the structural fields of each kind in source order, for a reader that walks them by name
---- (a pattern, a translation). [`Ast.children`] has code of its own for each kind, which lang/ast_test.tl holds to the
---- list. A tree is as deep as its source nests, and as a chain of `a + a + ...` is long, so a recursive walker can
---- overflow the stack where [`Ast.number`] does not.
+--- [`Ast.fields`] lists the structural fields of each kind in source order, for a reader that walks them by name (a
+--- pattern, a translation). [`Ast.children`] has code of its own for each kind, which lang/ast_test.tl checks against
+--- [`Ast.fields`]. A tree is as deep as its source nests or as a chain of `a + a + ...` is long, so a recursive
+--- walker can overflow the stack where [`Ast.number`] does not.
 
 local Lexer = require("lang.lexer")
 
@@ -77,9 +71,9 @@ local record Ast
     "decl"
   end
 
-  --- What every node holds besides its kind: each record declares `kind` as a string literal of its own, and [`Node`] is
-  --- told apart by it. No two records have one kind (`untagged_union` otherwise), a kind is never `mut`, and [`Kind`] lists
-  --- them all for the tables below (lang/ast_test.tl holds the two to agree).
+  --- The fields every node holds besides `kind`. Each record declares `kind` as its own non-`mut` string literal,
+  --- which distinguishes members of [`Node`]. No two records share a `kind` (`untagged_union` otherwise). [`Kind`]
+  --- lists them all for the tables below, and lang/ast_test.tl checks that the two agree.
   interface Base
     --- The indexes in [`Chunk.tokens`] of its first and last token.
     first: integer
@@ -96,8 +90,8 @@ local record Ast
     requires: {Require}
   end
 
-  --- A place, 1-based, in bytes, of the first byte of a node and of its last
-  --- as [`lang.lexer`]'s tokens give them.
+  --- The lines and columns of a node's first and last bytes, both from 1 and the columns in bytes, as
+  --- [`lang.lexer`]'s tokens give them.
   record Span
     y: integer
     x: integer
@@ -374,8 +368,8 @@ local record Ast
     key: Type
     value: Type
   end
-  --- A record type written in braces, `{a: A, b?: B}`: two or more fields, each a [`PType`] with its name. Two
-  --- written with the same fields are one type, wherever they are written.
+  --- A record type written in braces, `{a: A, b?: B}`: two or more fields, each a [`PType`] with its name. Two record
+  --- types with the same fields are the same type, wherever they are written.
   record TypeRecord is Base
     kind: "TypeRecord"
     fields: {PType}
@@ -438,8 +432,8 @@ local record Ast
     typeparams: {TypeParam}
     supers: {TypeName}
     members: {Member}
-    --- The DDL of `local schema Name [[DDL]]`: a class of handles of [`cosmic.sqlite`] that hold
-    --- its tables, and a value of [`Sqlite.schema`] of it. Such a class lists and declares nothing.
+    --- The DDL of `local schema Name [[DDL]]`: a class of [`cosmic.sqlite`] handles holding its tables, and a
+    --- [`Sqlite.schema`] value for it. Such a class lists and declares nothing.
     schema?: string
     --- The expression of `local schema Name = <exp>`, a constant whose text `schema` holds: string literals
     --- and `<const>` locals of the same block joined with `..`.
@@ -537,25 +531,26 @@ local record Ast
   --- Calls `visit` with each child node of `node`, in source order.
   children: function(node: Node, visit: function(Node))
 
-  --- `node` as a [`Base`], to read or write the fields every kind has.
+  --- Returns `node` as a [`Base`], to read or write the fields every kind has.
   base: function(node: Node): Base
 
-  --- `e` without the parentheses around it: the expression inside them, or `e` itself.
+  --- Returns `e` without surrounding parentheses: the expression inside them, or `e` itself.
   peel: function(e: Node): Node
 
-  --- The expression that `e` is written to the right of, its first operand, or nil where it has none.
+  --- Returns the expression that `e` is written to the right of (its first operand), or nil if `e` has none.
   left_of: function(e: Exp): Exp?
 
-  --- Calls `visit` with `node` and each node under it, in pre-order and source order, and looks under a node only
-  --- where `visit` returns true. It keeps its own stack, so a chain of any length is walked.
+  --- Calls `visit` with `node` and each node under it in pre-order and source order, descending into a node only when
+  --- `visit` returns true. It keeps its own stack, so it can walk a chain of any length.
   walk: function(node: Node, visit: function(Node): boolean)
 
-  --- Whether `found` holds of `node` or of a node under it; it stops at the first, in no order it promises. A node
-  --- `enter` returns false for is tried but not looked under; with no `enter`, every node is. It keeps its own stack.
+  --- Returns true if `found` returns true for `node` or any node under it, stopping at the first match in no
+  --- guaranteed order. If `enter` returns false for a node, `found` still checks that node, but its children are not
+  --- visited. Without `enter`, every node is entered. It keeps its own stack.
   any: function(node: Node, found: function(Node): boolean, enter?: function(Node): boolean): boolean
 
-  --- The place of `node`: its first byte and its last. A node of no token, which
-  --- a failed production leaves, is empty at the token it stands before: `xend` is `x - 1`.
+  --- Returns the place of `node`: its first byte and its last. A node with no tokens, left by a failed production, is
+  --- empty at the token it stands before (`xend` is `x - 1`).
   span: function(chunk: Chunk, node: Node): Span
 end
 
@@ -610,12 +605,11 @@ function Ast.base(node: Ast.Node): Ast.Base
   return node
 end
 
---- How to visit the children of each kind that has any, in source order. A kind with no field that holds a node
---- ([`Break`], [`Name`], ...) has no entry. An entry takes a [`Node`] and tests its kind once, which narrows it to the
---- record whose fields it reads, so no field is read by name from a string: lang/ast_test.tl holds the table to
---- [`Ast.fields`] and to the declarations of the records, so a field added to one without the other fails there.
---- The table is a lookup by `kind` and not a chain of tests, so a walk pays one lookup per node however many kinds
---- there are.
+--- Visitors for the children of each node kind that has any, in source order. Kinds with no node fields ([`Break`],
+--- [`Name`], ...) have no entry. Each entry takes a [`Node`] and tests its `kind` once to narrow it to its record, so
+--- no field is read by name from a string. lang/ast_test.tl checks this table against [`Ast.fields`] and the record
+--- declarations, so adding a field to one without the other fails there. Looking up by `kind` in a table instead of a
+--- chain of tests costs one lookup per node, regardless of how many kinds there are.
 local WALK <const>: {string: function(Ast.Node, Visit)} = {
   Chunk = function(n: Ast.Node, visit: Visit)
     if n.kind == "Chunk" then
@@ -1094,7 +1088,7 @@ function Ast.walk(node: Ast.Node, visit: function(Ast.Node): boolean)
     local cur = pending[held]!
     held = held - 1
     if visit(cur) then
-      -- The children are met in source order and turned round in place, so that the first is the next node taken.
+      -- The children are pushed in source order and reversed in place, so the first child is popped next.
       local low = held + 1
       children(cur, push)
       local high = held

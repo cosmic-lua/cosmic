@@ -40,59 +40,62 @@ local record Tests
   record_tag: function(ctx: Ctx, value: Type, r: Type): {string}?
   --- Reports `(x) is T` where `x` is a place, which the parentheses make a value.
   parenthesized: function(ctx: Ctx, node: Ast.IsTest)
-  --- The place `e` counts, if `e` is `#place` and the place holds an array.
+  --- Returns the place that `e` measures if `e` is `#place` and that place holds an array.
   counted: function(ctx: Ctx, f: Flow.State, e: Ast.Node): Place?
-  --- `f` where the array at `p` has at least `n` elements; nothing is known in the scope of a `<close>` local, whose
-  --- handler may shorten the array where the scope ends.
+  --- Returns `f` with the array at `p` known to have at least `n` elements. Records no length inside the scope of a
+  --- `<close>` local, because its close handler may shorten the array when the scope ends.
   know_length: function(ctx: Ctx, f: Flow.State, p: Place, n: integer): Flow.State
-  --- The edges of `left op right` (not `~=`) where one side is `#place`, the place holds an array, and the other is an
-  --- integer literal: the states where it holds and where it fails, each knowing the least length that gives.
+  --- Returns the true and false flow states for `left op right` (other than `~=`) when one side is `#place` on an
+  --- array and the other is an integer literal. Each state records the minimum array length implied by that branch.
   length_edges: function(ctx: Ctx, f: Flow.State, op: string, left: Ast.Node, right: Ast.Node): Flow.State, Flow.State
-  --- The state where `e`, a read `object[key]` of an array, is not nil: the array has the key, so it is at least that long
-  --- where `key` is an integer literal of 1 or more or `#object`, and it has the key the local `key` holds, which only a
-  --- read at that local relies on. `f` itself where `e` is no such read.
+  --- Returns the flow state where `e`, an array read `object[key]`, is not nil, or `f` itself when `e` is not such a
+  --- read. When `key` is an integer literal of 1 or more or `#object`, the array is at least that long. When `key` is
+  --- a local, the state records that the array holds that key, which only a read with that local relies on.
   has_element: function(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State
-  --- Whether an array of `element` holds the keys 1 to its length, which every length fact and counted loop relies on: no
-  --- member of `element` is nil at run time. `any` may be nil, and so may a type variable with no bound, which stands for any
-  --- type a caller gives (`mark<T>(...: T)` called with an optional), so `{ ... }` of such a vararg may have holes. One
-  --- bounded by `Some`, or by a bound that is, is never nil.
+  --- Returns whether an array of `element` holds every key from 1 to its length, meaning no member of `element` can
+  --- be nil at run time. Every length fact and counted loop relies on this. `any` may be nil, and so may an unbounded
+  --- type variable (for example, `mark<T>(...: T)` called with an optional), so `{ ... }` of such a vararg may have
+  --- holes. A type variable bounded by `Some`, directly or through another bound, is never nil.
   dense: function(ctx: Ctx, element: Type): boolean
-  --- Whether the read `object[key]` of an array is an element it has: `key` is an integer literal, or `#object`, and the
-  --- flow has the array at least that long, or a local the flow has the array hold as a key.
+  --- Returns whether the array read `object[key]` is guaranteed to be present. This holds when `key` is an integer
+  --- literal or `#object` within the array's known length, or when `key` is a local that the flow knows the array
+  --- holds.
   length_proves: function(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
-  --- Whether the assignment to `target`, an index of the array type `base`, of a value that is not nil overwrites an element
-  --- that a test shows to be there: `t[i], t[j] = t[j], t[i]` in the block of `if t[i] ~= nil and t[j] ~= nil`. The statement
-  --- must call no code of the program, which may shorten the array once the key is computed.
+  --- Returns whether assigning a non-nil value to `target` (an index into array type `base`) overwrites an element
+  --- already proven present, such as `t[i], t[j] = t[j], t[i]` inside `if t[i] ~= nil and t[j] ~= nil`. The statement
+  --- must not call program code, which could shorten the array after the key is computed.
   overwrites: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
-  --- Whether `if t[i] ~= nil then` would show the element that `target`, an index of `base`, writes: the flow keeps facts of
-  --- the array, none of its elements is nil, and the scope of no `<close>` local is open.
+  --- Returns whether `if t[i] ~= nil then` would prove the element written by `target` (an index of `base`). This
+  --- requires that the flow tracks the array, none of its elements can be nil, and no `<close>` local scope is open.
   element_shown: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
-  --- Whether a call of `callee` runs no code of the program whatever it is given: `assert` and `type` of the standard library.
+  --- Returns whether calling `callee` runs no program code regardless of its arguments (`assert` and `type` from the
+  --- standard library).
   quiet_callee: function(callee: Ast.Exp?): boolean
-  --- Whether `t` holds no value that code of the program can run through a function of the standard library: scalars, enums,
-  --- and arrays and maps of them. A class value may have a `__tostring`, which `tostring` and `string.format` run.
+  --- Returns whether `t` holds only values through which standard library functions cannot run program code: scalars,
+  --- enums, and arrays and maps of them. A class value may define `__tostring`, which `tostring` and `string.format`
+  --- run.
   plain: function(ctx: Ctx, t: Type): boolean
-  --- Whether the call of `callee` (nil for a method call) names a function of the standard library that runs code of the
-  --- program only through a value or a function it is given: `tostring`, `tonumber`, `select`, `rawlen`, `print`, `string.*`,
-  --- `math.*`, `utf8.*`, `table.concat` and `table.unpack`, and the walkers of a table ([`Tests.table_walker`]). A name
-  --- a program declares is never one.
+  --- Returns whether `callee` (nil for a method call) is a standard library function that runs program code only
+  --- through a value or function passed to it. This covers `tostring`, `tonumber`, `select`, `rawlen`, `print`,
+  --- `string.*`, `math.*`, `utf8.*`, `table.concat`, `table.unpack`, and table walkers ([`Tests.table_walker`]). A
+  --- program-declared name never matches.
   inert_callee: function(callee: Ast.Exp?): boolean
-  --- Whether the checked call `call` does nothing but answer a value: neither it nor a call in what it is given runs code
-  --- of the program (`ctx.inert`) or does something itself (`acts`).
+  --- Returns whether the checked `call` only returns a value: neither `call` nor any call in its arguments runs
+  --- program code (`ctx.inert`) or performs an action itself (`acts`).
   only_answers: function(ctx: Ctx, call: Ast.Call | Ast.MethodCall): boolean
-  --- Whether the call of `callee` names `ipairs`, `pairs` or `table.insert` of the library: given a table with no
-  --- metatable (an array or a map), each runs no code of the program, whatever the table holds, and none takes a key
-  --- out. `ipairs` and `pairs` return C iterators (`ipairs`'s own and `next`) that read it; `table.insert` adds an
-  --- element and moves those after it up, so the table keeps every key it had. An array or a map has no metatable:
-  --- `setmetatable_call` refuses `setmetatable`, and a weak map's has `__mode` alone. core/surface.c names them, and the
-  --- iterators, to the VM as running no pending finalizer.
+  --- Returns whether `callee` is `ipairs`, `pairs` or `table.insert` from the standard library. Given a table with no
+  --- metatable (an array or map), none of them runs program code or removes a key, regardless of what the table
+  --- holds. `ipairs` and `pairs` return C iterators (`ipairs`'s own and `next`) that only read the table.
+  --- `table.insert` adds an element and shifts later elements up, keeping every existing key. Arrays and maps have no
+  --- metatable (`setmetatable_call` refuses `setmetatable`, and a weak map's metatable has only `__mode`).
+  --- core/surface.c marks these functions and iterators to the VM as running no pending finalizer.
   table_walker: function(callee: Ast.Exp?): boolean
-  --- Whether the code of `node` holds a call that is not inert (the `inert` of the context, set where the call is checked).
-  --- It reads the tree with a list, so that a chain of any depth is read without recursion.
+  --- Returns whether `node` contains a non-inert call (using `inert` on the context, set when each call is checked).
+  --- Walks the tree with a list so a chain of any depth needs no recursion.
   has_call: function(ctx: Ctx, node: Ast.Node): boolean
-  --- A `<close>` local is declared: nothing is known of the length of an array until its scope ends.
+  --- Records that a `<close>` local is declared, so array lengths are not tracked until its scope ends.
   closes: function(ctx: Ctx)
-  --- A scope entered with `closers` open is left: the handlers of its `<close>` locals have run.
+  --- Records that a scope entered with `closers` open has ended, so the handlers of its `<close>` locals have run.
   leaves: function(ctx: Ctx, closers: integer)
 end
 
@@ -109,7 +112,7 @@ function Tests.parenthesized(ctx: Ctx, node: Ast.IsTest)
   end
 end
 
---- The kind of Lua value a value of type `t` is, or "" where the type does not say (`any`, a type variable, a union).
+--- Returns the Lua value kind for type `t`, or "" when `t` does not fix one (`any`, a type variable, or a union).
 function Tests.lua_kind(t: Type): string
   local tag = t.tag
   if tag == "integer" or tag == "number" then
@@ -138,7 +141,7 @@ function Tests.lua_kind(t: Type): string
   return ""
 end
 
---- The kinds of Lua value a value of type `t` may be, or nil where it may be any.
+--- Returns the Lua value kinds that type `t` may hold, or nil when `t` may be any kind.
 function Tests.kinds_of(ctx: Ctx, t: Type): {string: boolean}?
   local out: mut {string: boolean} = {}
   for _, m in ipairs(members_of(ctx.store, t)) do
@@ -152,7 +155,7 @@ function Tests.kinds_of(ctx: Ctx, t: Type): {string: boolean}?
   return out
 end
 
---- The values of the enum a field of `m` is declared with, or nil where `m` has no such field or the field is `mut`.
+--- Returns the enum values of field `name` on `m`, or nil if `m` has no such enum field or the field is `mut`.
 function Tests.tag_values(ctx: Ctx, m: Type, name: string): {string}?
   if not ((m.tag == "named")) or m.value or (m.decl.kind ~= "record" and m.decl.kind ~= "class") then
     return nil
@@ -166,7 +169,7 @@ function Tests.tag_values(ctx: Ctx, m: Type, name: string): {string}?
   return if body ~= nil then body.values else nil end
 end
 
---- The strings a value of type `t` may be when `t` says no more of a string than the values of its enums, else nil.
+--- Returns the enum string values that `t` may hold when every string member of `t` is an enum, or nil otherwise.
 function Tests.enum_strings(ctx: Ctx, t: Type): {string}?
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -191,7 +194,7 @@ function Tests.enum_strings(ctx: Ctx, t: Type): {string}?
   return if #out > 0 then out else nil end
 end
 
---- The members of `t` that are tables, or nil where `t` may be a table of any kind (`any`, a type variable).
+--- Returns the table members of `t`, or nil when `t` may be a table of any kind (`any` or a type variable).
 function Tests.table_members(ctx: Ctx, t: Type): {Type}?
   local out: mut {Type} = {}
   for _, m in ipairs(members_of(ctx.store, t)) do
@@ -205,10 +208,12 @@ function Tests.table_members(ctx: Ctx, t: Type): {Type}?
   return out
 end
 
---- How a run-time test tells that a value of type `value` is the record `r`: `{ "" }` where `r` is the one table `value`
---- may be, the tag field and its strings in `r` where a tag tells the tables apart, the one field `r` alone has where
---- that tells them ([`Tests.presence_field`]), or nil where no test can tell (a table of another kind, `any`, a type
---- variable, a record with type arguments, which no tag tells).
+--- Returns how a run-time test tells that a value of type `value` is the record `r`:
+--- - `{ "" }` when `r` is the only table `value` can be
+--- - the tag field and its strings in `r` when a tag tells the tables apart
+--- - the one field `r` alone has when that tells them apart ([`Tests.presence_field`])
+--- - nil when no test can tell (a table of another kind, `any`, a type variable, or a record with type arguments,
+---   which no tag tells)
 function Tests.record_tag(ctx: Ctx, value: Type, r: Type): {string}?
   if not ((r.tag == "named")) or r.value or #r.args > 0 then
     return nil
@@ -242,8 +247,8 @@ function Tests.record_tag(ctx: Ctx, value: Type, r: Type): {string}?
   return out
 end
 
---- The field that tells the record `r` apart from the other records of `tables` by being there
---- ([`Declarations.presence_field`]). Nil where a member of `tables` is not a record, or `r` has no such field.
+--- Returns the field that tells the record `r` apart from the other records in `tables` by being present
+--- ([`Declarations.presence_field`]). Returns nil if a member of `tables` is not a record or `r` has no such field.
 function Tests.presence_field(ctx: Ctx, tables: {Type}, r: Named): string?
   local records: mut {Named} = {}
   for _, m in ipairs(tables) do
@@ -255,8 +260,8 @@ function Tests.presence_field(ctx: Ctx, tables: {Type}, r: Named): string?
   return Declarations.presence_field(ctx.store, ctx.judge, records, r)
 end
 
---- The field that tells the types of `list` apart: one every one declares with an enum, no value of which is in two of
---- them, and the values of the enums.
+--- Returns the field that tells the types in `list` apart, and the values of those enums. Every type in `list` must
+--- declare that field with an enum, and no value may appear in two of them.
 function Tests.tag_field(ctx: Ctx, list: {Type}): string?, {string}?
   local first = list[1]
   if first == nil or not ((first.tag == "named")) or first.decl.body == nil then
@@ -280,7 +285,7 @@ function Tests.tag_field(ctx: Ctx, list: {Type}): string?, {string}?
         values[#values + 1] = value
       end
     end
-    -- "" is no tag: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    -- "" is not a tag: `tags` in [`Check.Checked`] uses it to mark the one table a value may be.
     if apart and #values > 0 and f.name ~= "" then
       return f.name, values
     end
@@ -288,8 +293,9 @@ function Tests.tag_field(ctx: Ctx, list: {Type}): string?, {string}?
   return nil, nil
 end
 
---- What a value of type `cur` is where a test says it is a `tested`: the members that are one, the tested type for a
---- member it is more specific than (`any` and an interface become the class tested), and nothing else.
+--- Returns the narrowed type of `cur` when a test says a value is `tested`. Keeps the members that are `tested`,
+--- replaces any member that `tested` is more specific than with `tested` (`any` and an interface become the class
+--- tested), and drops the rest.
 function Tests.keep_is(ctx: Ctx, cur: Type, tested: Type): Type
   if cur.tag == "invalid" or tested.tag == "invalid" then
     return cur
@@ -317,8 +323,8 @@ function Tests.keep_is(ctx: Ctx, cur: Type, tested: Type): Type
   return store:union(out)
 end
 
---- What a value of type `cur` is where a test says it is no `tested`: the members that are not below it. `any`, an
---- interface and a type variable stay, since none is below a class.
+--- Returns the narrowed type of `cur` when a test says a value is not `tested`: the members that are not below
+--- `tested`. `any`, an interface and a type variable stay, since none is below a class.
 function Tests.drop_is(ctx: Ctx, cur: Type, tested: Type): Type
   if cur.tag == "invalid" or tested.tag == "invalid" then
     return cur
@@ -353,7 +359,7 @@ function Tests.drop_is(ctx: Ctx, cur: Type, tested: Type): Type
   return store:union(out)
 end
 
---- What a value of type `cur` is where a test says it is nil.
+--- Returns the narrowed type of `cur` when a test says a value is nil.
 function Tests.nil_of(ctx: Ctx, cur: Type): Type
   if cur.tag == "invalid" then
     return cur
@@ -363,7 +369,7 @@ function Tests.nil_of(ctx: Ctx, cur: Type): Type
   return ctx.store.never
 end
 
---- What a value of type `cur` is where a test says it is not nil.
+--- Returns the narrowed type of `cur` when a test says a value is not nil.
 function Tests.not_nil_of(ctx: Ctx, cur: Type): Type
   if cur.tag == "invalid" or cur.tag == "any" then
     return cur
@@ -371,8 +377,8 @@ function Tests.not_nil_of(ctx: Ctx, cur: Type): Type
   return ctx.store:non_nil(cur)
 end
 
---- The members of `cur` that are of the Lua type `kind` (`type(x) == "string"`), or none of them where `keep` is false.
---- `any` becomes the type the name says, where there is one.
+--- Returns the members of `cur` of Lua type `kind` (`type(x) == "string"`), or excludes them when `keep` is false.
+--- `any` becomes the type that `kind` names, if there is one.
 function Tests.by_kind(ctx: Ctx, cur: Type, kind: string, keep: boolean): Type
   local store = ctx.store
   local out: mut {Type} = {}
@@ -439,8 +445,8 @@ function Tests.length_edges(ctx: Ctx, f: Flow.State, op: string, left: Ast.Node,
   if p == nil or literal.kind ~= "Integer" then
     return f, f
   end
-  -- A literal far from what a fact tells is held to the ends, which keeps `n + 1` in range: the least length it gives is
-  -- still past what a fact tells, or below zero.
+  -- Clamps an out-of-range literal to the bounds so `n + 1` stays in range. The minimum length it gives is still past
+  -- what a fact tracks, or below zero.
   local n = math.max(-1, math.min(literal.value, 65536))
   local yes, no = 0, 0
   if test == "==" then
@@ -535,7 +541,8 @@ function Tests.plain(ctx: Ctx, t: Type): boolean
   if t.atom then
     return t.tag ~= "any" and t.tag ~= "invalid"
   end
-  -- A recursive alias reaches itself through an array, so a type met twice is not looked at again: it is plain if the rest is.
+  -- A recursive alias reaches itself through an array, so skip any type already seen; that type is plain if the rest
+  -- is.
   local seen: mut {integer: boolean} = {}
   local waiting: mut {Type} = { t }
   while #waiting > 0 do
@@ -578,8 +585,8 @@ function Tests.inert_callee(callee: Ast.Exp?): boolean
   return false
 end
 
---- Whether the function `callee` of the library, in a call that runs no code of the program, raises on purpose, writes to
---- the output or to a table, or moves on the generator of `math.random`.
+--- Returns whether the library function `callee` (in a call that runs no program code) raises on purpose, writes to
+--- output or a table, or advances the `math.random` generator.
 local function acts(callee: Ast.Exp): boolean
   if callee.kind == "Name" then
     return callee.text == "assert" or callee.text == "must" or callee.text == "print"
@@ -636,9 +643,10 @@ function Tests.leaves(ctx: Ctx, closers: integer)
   end
 end
 
---- What a value of type `cur` is where a test says it is the string `lit` (`keep`) or is not: an enum that holds `lit`
---- splits into the literal type of `lit` and the literal types of its other values, and `string` holds `lit` and the
---- rest. A member that cannot be a string stays where the test fails, and a member the test says nothing of stays in both.
+--- Returns the narrowed type of `cur` when a test says a value is the string `lit` (`keep` is true) or is not (`keep`
+--- is false). An enum that holds `lit` splits into the literal type of `lit` and the literal types of its other
+--- values. `string` holds `lit` and the rest. A member that cannot be a string stays when the test fails, and a
+--- member the test says nothing about stays in both cases.
 function Tests.by_literal(ctx: Ctx, cur: Type, lit: string, keep: boolean): Type
   if cur.tag == "invalid" then
     return cur
