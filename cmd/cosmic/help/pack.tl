@@ -70,6 +70,9 @@
 --- - `host.mjs`, the script that runs them in a web worker. Its
 ---   `loadProgram(url)` loads the core and those parts from the folder's
 ---   address, and the others behind them, for its `Host`.
+--- - `keys.mjs`, whose `Keys` stores a person's API keys in the browser. The
+---   program sends `key:HOST` in an authorization header, and the page puts
+---   the key for HOST there. The program cannot read the key.
 --- - `passkey.mjs`, whose `makePasskey(title)` and `askPasskey()` answer a
 ---   page with `{id, key}`: 32 bytes that only that passkey gives, as the key
 ---   of an encrypted [`cosmic.volume`].
