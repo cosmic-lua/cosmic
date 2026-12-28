@@ -95,7 +95,9 @@ const ask = async (method, path, body) => {
 try {
   for (let left = 100; ; left--) try { await ask('GET', '/status'); break; } catch (error) { if (failed || !left) throw failed ?? error; await pause(100); }
   const options = {chrome: {'goog:chromeOptions': {args: ['--headless=new', '--no-sandbox'], ...(process.env.CHROME ? {binary: process.env.CHROME} : {})}}, firefox: {'moz:firefoxOptions': {args: ['-headless']}}};
-  const {sessionId, capabilities} = await ask('POST', '/session', {capabilities: {alwaysMatch: {browserName: browser, ...options[browser]}}});
+  const start = () => ask('POST', '/session', {capabilities: {alwaysMatch: {browserName: browser, ...options[browser]}}});
+  // Safari's first start on a new machine can take longer than the 30 s that its driver waits.
+  const {sessionId, capabilities} = await start().catch(error => { if (browser !== 'safari') throw error; console.log(`once more, after ${error.message}`); return start(); });
   session = sessionId;
   const read = script => ask('POST', `/session/${session}/execute/sync`, {script, args: []});
   console.log(`${capabilities.browserName} ${capabilities.browserVersion} on ${capabilities.platformName}`);
