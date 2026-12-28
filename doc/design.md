@@ -246,6 +246,13 @@ loopback port. A stream is that connection's own descriptor, so waiting
 on it is a wait of the system, and its server notices when a reader
 ends.
 
+A client can give `cosmic machine` a person's API keys
+([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
+https hosts through its proxy on the loopback. The program sends
+`key:HOST` in an authorization header, and the machine makes that
+request again with the key, as a sandbox's relay does for a `credential`
+grant.
+
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
 the log and the journal, as it goes to disk, bound to its place. A
@@ -2554,6 +2561,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl

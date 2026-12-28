@@ -16,8 +16,8 @@
 ---   reads, which refuses a request with two readings, and
 ---   [`cosmic.http`] writes a new one: no byte of the program's framing is
 ---   passed on. One request is read from a connection.
---- - The placeholder is looked for in `Authorization` and `X-Api-Key`
----   alone, as the whole credential. Anywhere else (a path, a body, a
+--- - The placeholder is looked for in `Authorization`, `X-Api-Key` and
+---   `X-Goog-Api-Key` alone, as the whole credential. Anywhere else (a path, a body, a
 ---   User-Agent) a server may keep it and show it.
 --- - No redirect is followed: the program gets it.
 --- - TRACE, which has a server send the request back, is refused, and a
@@ -63,8 +63,9 @@ local record Credential
     --- `pair`, loaded by the first exchange that needs it.
     mut certs?: Tls.Certs
     --- Connects to the host's port 443. The same function for each request
-    --- to one host, so that [`cosmic.http`] keeps its connections.
-    dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    --- to one host, so that [`cosmic.http`] keeps its connections. Nil to
+    --- connect as this process does, through the proxy its environment names.
+    dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
     --- How long the request's head may take.
     head_ns: integer
     --- How long either side may send nothing.
@@ -73,7 +74,7 @@ local record Credential
 end
 
 --- The headers a placeholder is looked for in.
-local CARRIERS <const>: {string} = { "authorization", "x-api-key" }
+local CARRIERS <const>: {string} = { "authorization", "x-api-key", "x-goog-api-key" }
 
 --- Whether the request header `name` asks for a reply in another form than
 --- the server would give. `Content-Range` says what the request's own body is.
@@ -281,23 +282,27 @@ local function filled(value: string, held: {Config.Credential}): Filled?
   if scheme ~= nil and SCHEMES[scheme:lower():sub(1, -2)] ~= true then return nil end
   if scheme == nil or given == nil then scheme, given = "", value end
   for _, one in ipairs(held) do
-    if given == one.placeholder then return { value = scheme .. one.value, names = one.name } end
+    if given == (one.given or one.placeholder) then
+      return { value = scheme .. one.value, names = one.name }
+    end
   end
   if scheme:lower():find("^basic ") == nil then return nil end
   local decoded, _ = Codec.unbase64(given)
   local user, password = (decoded or ""):match("^([^:]*):(.*)$")
   if user == nil or password == nil then return nil end
   local real_user, real_password = user, password
+  local shown_user, shown_password = user, password
   local names: mut {string} = {}
   for _, one in ipairs(held) do
-    if user == one.placeholder then real_user = one.value end
-    if password == one.placeholder then real_password = one.value end
-    if user == one.placeholder or password == one.placeholder then names[#names + 1] = one.name end
+    local sent = one.given or one.placeholder
+    if user == sent then real_user, shown_user = one.value, one.placeholder end
+    if password == sent then real_password, shown_password = one.value, one.placeholder end
+    if user == sent or password == sent then names[#names + 1] = one.name end
   end
   if #names == 0 or (real_user == user and #user > USER_MOST) then return nil end
   local after = Codec.base64(real_user .. ":" .. real_password)
   return { value = scheme .. after, names = table.concat(names, ", "),
-    encoded = { name = "", host = "", placeholder = Codec.base64(user .. ":" .. password), value = after } }
+    encoded = { name = "", host = "", placeholder = Codec.base64(shown_user .. ":" .. shown_password), value = after } }
 end
 
 --- The headers to send of a request's `given`, the names of the secrets

@@ -19,6 +19,10 @@
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
 ---
+--- A client can also give the machine a key of a person, which the programs use and are not told ([`Machine.Key`]):
+---
+---     {"id": "", "key": {"host": "api.example.com", "value": "sk-..."}}
+---
 --- Bytes are base64, as a program may write any. The programs run in the directory of the machine and with its
 --- environment. All of them end with it, but for what a shell of this computer left in the background, and it ends where
 --- its requests do.
@@ -39,6 +43,7 @@ local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local type MachineKeys = require("internal.cosmic.machine_keys")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
@@ -57,6 +62,21 @@ local record Machine
     terminal?: boolean
   end
 
+  --- A key of a person for one host. The machine keeps it in its memory, for as long as it runs. A program sends
+  --- `key:HOST` in its place, over https, as the whole credential of an `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header, and
+  --- the machine puts the key in. A reply that shows the key has `*` for each byte of it.
+  ---
+  --- Programs that start after the first of these requests reach https hosts through the machine, by the variables that name a proxy and trusted certificates.
+  --- One in their environment that a program does not follow leaves its request as it is, with the name. The key is in no
+  --- file and no environment. A program that runs as the same user with no sandbox may still be allowed by the system to read
+  --- the machine's memory.
+  record Key
+    --- The host's name, at port 443.
+    host: string
+    --- The key; nil to forget the one that is there.
+    value?: string
+  end
+
   --- What a client asks of the program `id`: one of the other fields is there. What is asked of a program that has
   --- ended is passed over, as the client may not have heard of that yet.
   record Request
@@ -70,6 +90,8 @@ local record Machine
     eof?: boolean
     --- The number of a signal to send it, and what it runs in the foreground: 2 for Ctrl-C.
     signal?: integer
+    --- A key for the machine to keep. It is of no program, and `id` only names the request in an `error`.
+    key?: Machine.Key
   end
 
   --- What happened to the program `id`: one of `output`, `exit` and `error` is there.
@@ -145,6 +167,8 @@ local class Kernel
   --- Held while a line goes out.
   turn: Poll.Lock
   running: mut {string: Running}
+  --- The keys, once the client has named one.
+  mut keys?: MachineKeys.Keys
   --- What tells of the last request that was refused, after those before it.
   mut refusing?: Poll.Task
 
@@ -176,6 +200,12 @@ local class Kernel
   function start(self, id: string, start: Machine.Start): (true) | (nil, Failure)
     if #start.words == 0 then return nil, Failure.new("start names no program") end
     local env = Env.all()
+    local keys = self.keys
+    if keys ~= nil then
+      for name, value in pairs(keys.env) do
+        env[name] = value
+      end
+    end
     for name, value in pairs(start.env or {}) do
       env[name] = value
     end
@@ -225,15 +255,26 @@ local class Kernel
     end
   end
 
+  function keep(self, key: Machine.Key): (true) | (nil, Failure)
+    local keys = self.keys
+    if keys == nil then
+      local opened, why = require("internal.cosmic.machine_keys").open()
+      if opened == nil then return nil, why end
+      keys = opened
+      self.keys = opened
+    end
+    return keys:keep(key.host, key.value)
+  end
+
   function take(self, request: Machine.Request): (true) | (nil, Failure)
-    local start, input, signal, eof = request.start, request.input, request.signal, request.eof
+    local start, input, signal, eof, key = request.start, request.input, request.signal, request.eof, request.key
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal and eof")
+      return nil, Failure.new("a request has one of start, input, signal, eof and key")
     end
     if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
@@ -253,6 +294,10 @@ local class Kernel
           return true
         end)
       end
+    elseif key ~= nil then
+      return tried(function(): (true) | (nil, Failure)
+        return self:keep(key)
+      end)
     elseif one ~= nil then
       one.input:close()
     end
@@ -275,7 +320,7 @@ end
 function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
-    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, refusing = nil }
+    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, refusing = nil }
     for line in lines:each() do
       local request, unread = Shape.decode_into(line, REQUEST.spec)
       if request == nil then
@@ -291,6 +336,8 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
         ended(one.telling)
       end
       ended(kernel.refusing)
+      local keys = kernel.keys
+      if keys ~= nil then keys:close() end
     end)
   end)
   local trouble = lines:failure()

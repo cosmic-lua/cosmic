@@ -1,0 +1,185 @@
+--- The keys of a person that the programs of a machine use and are not told ([`cosmic.machine`]). Its programs reach https hosts
+--- through a proxy of the machine, on this computer's loopback ([`cosmic.net.proxy`]). A connection to a host that has a key
+--- ends here: the request is made again with the key in it, as a sandbox's relay does for a `credential` grant
+--- ([`internal.cosmic.relay_credential`]). Any other connection passes through as it is, to where this process would have
+--- connected.
+---
+--- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
+--- alone. The proxy asks for a password, as each user of this computer reaches its port.
+
+local Certificate = require("internal.cosmic.relay_certificate")
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local type Config = require("internal.cosmic.relay_config")
+local Connection = require("internal.cosmic.connection")
+local Credential = require("internal.cosmic.relay_credential")
+local Environment = require("cosmic.http.proxy")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Ip = require("cosmic.net.ip")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Proxy = require("cosmic.net.proxy")
+local RelayStart = require("internal.cosmic.relay_start")
+local sys = require("cosmic.sys")
+local Tls = require("cosmic.tls")
+local Wasm = require("internal.cosmic.wasm")
+local raw = require("internal.cosmic.socket")
+
+local HEAD_NS <const> = Clock.seconds(10)
+--- As long as the proxy itself waits: a model may think for minutes before it answers.
+local IDLE_NS <const> = Clock.hours(1)
+
+--- The variables that name the proxy to a program.
+local PROXY <const>: {string} = { "https_proxy", "HTTPS_PROXY" }
+
+--- Connects to `host` as a program of this process's own environment does for https: through the proxy that it names, where it names one.
+local function direct(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+  local proxy, unread = Environment.of("https", host)
+  if proxy == nil then
+    if unread ~= "" then return nil, Failure.new(unread) end
+    return Net.dial(host, port, { timeout_ns = timeout_ns })
+  end
+  local deadline = Clock.monotonic_ns() + timeout_ns
+  local client: Tls.Client? = nil
+  if proxy.scheme == "https" then
+    local made, unmade = Tls.client({ alpn = { "http/1.1" } })
+    if made == nil then return nil, unmade end
+    client = made
+  end
+  local conn, why = Net.dial(proxy.host, proxy.port, { timeout_ns = timeout_ns, tls = client })
+  if conn == nil then
+    return nil, Failure.within(why, "the proxy that " .. proxy.variable .. " names")
+  end
+  local open, shut = Environment.tunnel(conn, proxy, host, port, deadline)
+  if not open then
+    local _, _ = conn:close()
+    return nil, Failure.within(shut, "the proxy that " .. proxy.variable .. " names")
+  end
+  conn:set_timeout(nil)
+  return conn
+end
+
+local class Keys
+  --- What a program's environment has beside the machine's, to use the keys.
+  env: {string: string}
+  --- Where a request goes that has a key, by the host.
+  hosts: mut {string: Credential.To}
+  authority: Certificate.Authority
+  trust: string
+  --- The directory of the certificates that the programs trust.
+  dir: string
+  listener: Net.Listener
+  --- What accepts connections, and each one's own task.
+  tasks: mut {Poll.Task: boolean}
+
+  --- Keeps `value` as the key for `host`, or with nil forgets the one that is there.
+  function keep(self, host: string, value?: string): (true) | (nil, Failure)
+    local name = host:lower()
+    if name:find("^[%w.-]+$") == nil or Ip.address(name) ~= nil then
+      return nil, Failure.new("a key is for the name of a host, such as api.example.com")
+    end
+    if value == nil then
+      self.hosts[name] = nil
+      return true
+    end
+    local unfit = RelayStart.secret_problem(value)
+    if unfit ~= "" then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
+    local pair, unsigned = self.authority.sign({ name })
+    if pair == nil then return nil, unsigned end
+    local held: mut {Config.Credential} = { { name = "key:" .. name, host = name, given = "key:" .. name, value = value,
+      placeholder = string.rep("*", #value) } }
+    self.hosts[name] = { host = name, held = held, trust = self.trust, pair = pair, certs = nil, dial = nil, head_ns = HEAD_NS, idle_ns = IDLE_NS }
+    return true
+  end
+
+  --- Runs `body` in a task of its own, which [`close`] ends.
+  function runs(self, body: function())
+    local task: mut {Poll.Task} = {}
+    task[1] = Poll.spawn(function()
+      -- What a connection raises ends that one alone.
+      local _, _ = pcall(body)
+      local own = task[1]
+      if own ~= nil then self.tasks[own] = nil end
+    end)
+    self.tasks[task[1]!] = true
+  end
+
+  --- A connection to `host`: to this process, where the host has a key.
+  function reach(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local to = if port == 443 then self.hosts[host:lower()] else nil end
+    if to == nil then return direct(host, port, timeout_ns) end
+    local pair, why = raw.pair()
+    if pair == nil then return nil, Failure.new("a socket pair: " .. why) end
+    local far = Connection.new(pair[2]!, nil)
+    self:runs(function()
+      local held <close> = far
+      local _ = Credential.exchange(held, "", to, true)
+    end)
+    return Connection.new(pair[1]!, nil)
+  end
+
+  --- Ends the proxy and what goes through it, and removes the certificates.
+  function close(self)
+    local _, _ = self.listener:close()
+    for task in pairs(self.tasks) do
+      task:kill()
+    end
+    local _, _ = Fs.remove_tree(self.dir)
+  end
+end
+
+local record MachineKeys
+  type Keys = Keys
+end
+
+--- Starts the proxy, with no key yet. In a task of [`Poll.run`].
+function MachineKeys.open(): (Keys) | (nil, Failure)
+  if Wasm.here then
+    return nil, Failure.new("in a page, the page keeps the keys (keys.mjs) and not the machine")
+  end
+  local trust, untrusted = RelayStart.trust()
+  if trust == nil then return nil, Failure.new(untrusted) end
+  local authority, unmade = Certificate.authority()
+  if authority == nil then return nil, unmade end
+  local random, why = sys.entropy(24)
+  if random == nil then return nil, Failure.new("the password of the machine's proxy: " .. why) end
+  local password = Codec.hex(random)
+  local listener, unheard = Net.listen(Net.tcp("127.0.0.1", 0))
+  if listener == nil then return nil, unheard end
+  local dir, unwritten = RelayStart.trusting(authority.pem, Certificate.VARIABLES)
+  if dir == nil then
+    local _, _ = listener:close()
+    return nil, Failure.new(unwritten)
+  end
+  local env: mut {string: string} = {}
+  for _, name in ipairs(PROXY) do
+    env[name] = ("http://machine:%s@127.0.0.1:%d"):format(password, assert(listener.address.port))
+  end
+  for _, name in ipairs(Certificate.VARIABLES) do
+    env[name] = dir .. "/" .. RelayStart.TRUSTED
+  end
+  local keys: Keys = { env = env, hosts = {}, authority = authority, trust = trust, dir = dir, listener = listener, tasks = {} }
+  local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
+    dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      return keys:reach(host, port, timeout_ns)
+    end }
+  keys:runs(function()
+    while true do
+      local conn, none = listener:accept()
+      if conn == nil then
+        if none.kind == "closed" or none.kind == "cancelled" then return end
+        -- Such as one descriptor too many.
+        local _, _ = Clock.sleep(Clock.ms(50))
+        continue
+      end
+      keys:runs(function()
+        local open <close> = conn
+        Proxy.serve(open, options)
+      end)
+    end
+  end)
+  return keys
+end
+
+return MachineKeys
