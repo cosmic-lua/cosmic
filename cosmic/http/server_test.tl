@@ -2403,6 +2403,14 @@ local function test_a_server_is_suspended_and_resumes()
       assert(server:resume())
     end
     assert(kept:read() == false, "a connection from before is closed")
+    -- One task may do so as another one brings it back.
+    local tasks = { Poll.spawn(function() server:suspend() end), Poll.spawn(function()
+      assert(server:resume())
+    end) }
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(assert(Http.get(url, { timeout_ns = Clock.seconds(5) })).body == "hi")
     server:suspend()
     local _taken <close> = assert(Net.listen(address))
     local again, busy = server:resume()

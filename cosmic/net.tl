@@ -831,9 +831,9 @@ local record Net
     stop: function(Server)
     --- Closes every listener and connection at once, and goes on without one, as a machine does whose network is gone:
     --- a client is refused until [`resume`]. A test sees so what its program does without the server. The server's
-    --- run goes on, and so do the tasks of its connections, whose reads and writes fail. It returns once nothing
-    --- accepts any more, and does nothing to a server that is suspended or stopping. It raises for a server with
-    --- [`Net.ServeSpec.listening`], which cannot listen there again.
+    --- run goes on, and so do the tasks of its connections, whose reads and writes fail. It does nothing to a server that
+    --- is suspended or stopping. It raises for a server with [`Net.ServeSpec.listening`], which cannot listen there
+    --- again.
     suspend: function(Server)
     --- Listens again where the server listened before [`suspend`], at the same ports. Nil and a [`Failure`] where one
     --- cannot be listened at, as when another program has taken the port: the server stays suspended.
@@ -2375,26 +2375,27 @@ local function suspend(s: Serving)
     error("net: a server that accepts at `listening` cannot be suspended: it could not listen there again", 3)
   end
   s.suspended = true
-  local tasks: mut {Poll.Task} = {}
   for _, a in ipairs(s.accepts) do
     local closed, why = a.listener:close()
     if not closed then report(s, why.message) end
     local task = a.task
-    if task ~= nil then
-      task:cancel()
-      tasks[#tasks + 1] = task
-    end
+    if task ~= nil then task:cancel() end
   end
   for _, conn in pairs(s.conns) do
     local _, _ = conn:close()
-  end
-  for _, task in ipairs(tasks) do
-    local _, _ = task:join()
   end
 end
 
 --- Does what [`Server.resume`] says.
 local function resume(s: Serving): (true) | (nil, Failure)
+  -- What accepted ends first, or it would accept again as a cancelled task, whose waits all fail.
+  for _, a in ipairs(s.accepts) do
+    local task = a.task
+    if s.suspended and task ~= nil then
+      local ended, why = task:join()
+      if ended == nil and a.task ~= nil then return nil, why end
+    end
+  end
   if s.stopping or not s.suspended then return true end
   local opened: mut {Opened} = {}
   for i, a in ipairs(s.accepts) do
