@@ -3,15 +3,14 @@
 --- a person may change without a new start of the program.
 ---
 ---     local Load = require("cosmic.load")
----     local Parts = require("lib.parts")
 ---
----     local VIEW <const> = Load.file_of("Parts.View")
+---     local VIEW <const> = Load.file_of("function(text: string): string")
 ---     local view, why = VIEW:load("views/chart.tl")
 ---     if view == nil then print(why) else print(view("Monday 12")) end
 ---
---- The file is checked first, as a file of a project is, and what it returns must have the type. So `view` is a
---- `Parts.View` with no cast. Where the checker refuses the file, nothing of it runs, and the failure names each file, line
---- and column.
+--- The file is checked first, as a file of a project is, and what it returns must have the type. So `view` is such a
+--- function with no cast. [`Load.file_of`] also takes a type of a module, as `"Parts.View"`. Where the checker refuses the
+--- file, nothing of it runs, and the failure names each file, line and column.
 ---
 --- Call [`File.load`] each time the value is needed. It reads the file, and the files that this one requires, and gives the
 --- same value while none of them has changed. After a change it checks and runs the new text. What a program holds of the
@@ -72,7 +71,7 @@ function Load.file_of<T is Some>(name: string, names?: string, same?: function(v
   -- The type is no field: a program could put it beside a `T` that it is not the text of.
   return {
     load = function(_self: Load.File<T>, path: string, opts?: Load.Options): (T) | (nil, Failure)
-      local loader = Loading.load
+      local loader = Loading.loader
       if loader == nil then
         return nil, Failure.new("load: " .. path ..
             ": this program has no checker: run it from its source, as `cosmic main.tl`")

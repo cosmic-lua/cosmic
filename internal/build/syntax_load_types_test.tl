@@ -73,6 +73,11 @@ local function test_a_module_that_takes_it_another_way_is_refused()
   }) do
     refuses(HEAD .. line .. "\nreturn Parts\n", "cosmic.load is taken other than by a call")
   end
+  -- A string may spell the name with escapes.
+  for _, name in ipairs({ "cosmic\\46load", "cosmic\\x2eload", "cosmic\\u{02e}load", "cosmic\\z  .l\\111ad" }) do
+    assert(LoadTypes.mentions('local Load = require("' .. name .. '")') == true, name)
+  end
+  assert(LoadTypes.mentions('local bold = "\\27[1m" -- cosmic load') == false)
   -- A name of its own is another thing, and a type is no way to the function.
   assert(completed(HEAD .. "local function f(Load: string): string return Load end\nprint(f(\"\"), Parts)\nreturn 1\n"))
   assert(completed('local type Load = require("cosmic.load")\nreturn 1\n'))

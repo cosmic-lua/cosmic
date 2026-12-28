@@ -518,6 +518,7 @@ end
 --- The modules whose failures carry literal text the catalog leaves out, each with why.
 local uncataloged <const>: {string: string} = {
   ["cosmic.web.input"] = "it keeps the failure on the request, and a parse words a refusal field by field, not as a Failure",
+  ["internal.build.loading"] = "it gives the failure as a field of what came of a load, and cosmic.load returns it",
   ["internal.cosmic.resolver_question"] = "it keeps the failure of a try on the question, and internal.cosmic.resolver returns the first",
 }
 

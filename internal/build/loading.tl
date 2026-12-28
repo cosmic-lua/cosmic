@@ -19,7 +19,7 @@ local standalone = require("internal.build.standalone")
 local Store = require("cosmic.store")
 
 local record FileLoading
-  --- What [`Loading.load`] is, in a program that this binary runs from its source.
+  --- What [`Loading.loader`] is, in a program that this binary runs from its source.
   load: function(asked: Loading.Asked): Loading.Loaded
 end
 
@@ -130,7 +130,7 @@ end
 
 --- What the file `path` raised as it ran, in `words`, as a failure that names the file.
 local function raised_by(path: string, words: string): Failure
-  return if words:find(":%d+: ") ~= nil then Failure.new(words) else Failure.new("it raised: " .. words, path) end
+  return if words:find("^%S+%.%a+:%d+: ") ~= nil then Failure.new(words) else Failure.new("it raised: " .. words, path) end
 end
 
 function FileLoading.load(asked: Loading.Asked): Loading.Loaded
@@ -193,8 +193,10 @@ function FileLoading.load(asked: Loading.Asked): Loading.Loaded
   if not ran then return { why = raised_by(path, tostring(value)) } end
   -- A file that waits as it starts lets another task load it too: all are given what the first of them made.
   local first = kept[key]
-  if first ~= nil and first ~= before and first.text == text and not Nearby.moved({ root }, first.found) then
-    return { value = first.value }
+  if first ~= nil and first ~= before then
+    -- Where that one is of another text, this one may be the older: the next load sees by the file which it is.
+    local same = first.text == text and not Nearby.moved({ root }, first.found)
+    return { value = if same then first.value else value end }
   end
   kept[key] = { text = text, found = near, value = value }
   return { value = value }

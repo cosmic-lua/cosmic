@@ -244,3 +244,9 @@ local function test_a_module_that_is_nowhere_is_told_where_it_was_looked_for(tmp
   local out = printed(tmp, { ["views/one.tl"] = 'local Gone = require("lib.gone")\nreturn Gone\n' }, "try()\n")
   assert(out:find("lib.gone", 1, true) ~= nil and out:find("the files below `.`", 1, true) ~= nil, out)
 end
+
+--- A module may have any name a file can have, and still be one that a loaded file requires.
+local function test_a_module_has_no_name_that_the_checker_keeps(tmp: string)
+  expect(printed(tmp, { ["lone.tl"] = help("+"), ["views/one.tl"] = 'local Lone = require("lone")\n' ..
+      "return function(text: string): string return text .. Lone.word end\n" }, "try()\n"), "true\thi+\n")
+end

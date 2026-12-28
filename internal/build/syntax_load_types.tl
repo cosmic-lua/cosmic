@@ -25,7 +25,19 @@ end
 local LOAD <const> = "cosmic.load"
 
 function LoadTypes.mentions(source: string): boolean
-  return source:find(LOAD, 1, true) ~= nil
+  if source:find(LOAD, 1, true) ~= nil then return true end
+  if source:find("\\[%dxuz]") == nil then return false end
+  -- A string may spell it with escapes: `"cosmic\\46load"`.
+  local function plain(digits: string, base: integer): string?
+    local code = tonumber(digits, base)
+    return if code ~= nil and code < 128 then string.char(code) else nil end
+  end
+  local spelled = source:gsub("\\z%s*", ""):gsub("\\(%d%d?%d?)", function(digits: string): string?
+    return plain(digits, 10)
+  end)
+    :gsub("\\x(%x%x)", function(digits: string): string? return plain(digits, 16) end)
+    :gsub("\\u{0*(%x%x?)}", function(digits: string): string? return plain(digits, 16) end)
+  return spelled:find(LOAD, 1, true) ~= nil
 end
 
 --- The names that `text`, a type, begins with: `Parts` of `{string: Parts.View}`. A name before a `:` is that of a

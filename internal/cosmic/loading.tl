@@ -1,4 +1,4 @@
---- Internal: how [`cosmic.load`] reaches the checker, which a program does not hold: `cosmic` sets `load` where it runs a
+--- Internal: how [`cosmic.load`] reaches the checker, which a program does not hold: `cosmic` sets `loader` where it runs a
 --- file ([`internal.build.loading`]), and it is nil in any other program.
 
 local type Failure = require("cosmic.failure")
@@ -21,7 +21,7 @@ local record Loading
   end
 
   --- Checks and runs the file, or gives what it gave before where no file that it read has changed.
-  mut load?: function(asked: Loading.Asked): Loading.Loaded
+  mut loader?: function(asked: Loading.Asked): Loading.Loaded
 end
 
 return Loading
