@@ -2,7 +2,7 @@
 --- are ready, several at once, on one tested commit.
 ---
 --- One is ready when it is no draft, its branch is in this repository and
---- its checks passed (those of macos.yml and js.yml too, where it has them), and who opened it may push here: to mark it ready is
+--- its checks passed (those of macos.yml, js.yml and native-host.yml too, where it has them), and who opened it may push here: to mark it ready is
 --- to ask for it to land. A fork's never boards. Anyone may open one of a
 --- branch that is here already, so one that an App or a stranger opened
 --- waits for an approval of its very head by someone who may push. The trains'
@@ -17,7 +17,7 @@
 --- the checked suites. Its push runs ci.yml, and main
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
---- train.yml starts it again when any run of ci, macos.yml, js.yml or find.yml ends, and on a
+--- train.yml starts it again when any run of ci, macos.yml, js.yml, native-host.yml or find.yml ends, and on a
 --- schedule. Nothing is kept between runs but the branches, those comments (no
 --- commit status: a job that may set one could report the `ci` that main
 --- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
@@ -820,7 +820,7 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   if stands.state == "held" and c.broken[stands.more] == true and c.push_token ~= "" then
     return "main fails the same tests", stands
   end
-  -- macos.yml and js.yml run for the paths they list alone, so most heads have no such check. GitHub calls a run past
+  -- macos.yml, js.yml and native-host.yml run for the paths they list alone, so most heads have no such check. GitHub calls a run past
   -- its time cancelled.
   if verdict(c, pull.head.sha, "macos", true) == false then
     return "its macOS check has not passed", stands
@@ -830,6 +830,9 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   end
   if verdict(c, pull.head.sha, "safari", true) == false then
     return "its page in Safari has not passed", stands
+  end
+  if verdict(c, pull.head.sha, "native-host", true) == false then
+    return "the check of its native host has not passed", stands
   end
   return nil, stands
 end

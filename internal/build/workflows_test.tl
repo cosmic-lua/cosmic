@@ -900,8 +900,8 @@ local function test_each_path_filter_names_what_exists()
           count = count + 1
           -- A `!` excludes what it names, which must exist all the same.
           local fixed = entry:gsub("^!", ""):gsub("/%*%*$", "")
-          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds those of these two to it.
-          if path ~= DIR .. "/macos.yml" and path ~= DIR .. "/js.yml" then
+          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds those of these to it.
+          if path ~= DIR .. "/macos.yml" and path ~= DIR .. "/js.yml" and path ~= DIR .. "/native-host.yml" then
             assert(not fixed:find("*", 1, true), where .. ": " .. entry .. ": only a trailing /** is checked")
             assert(assert(Fs.status(fixed)).exists, entry .. " is in " .. where .. ", and does not exist")
           end
@@ -1945,6 +1945,19 @@ local function test_the_macos_check_is_the_macos_leg()
   for _, phase in ipairs({ "boot", "local-suite", "darwin-suite" }) do
     step_running(job.steps, "cosmic-ci platform " .. phase)
   end
+end
+
+--- The check of native-host.yml is one that a train asks for, and that no other job has the name of. Its end wakes the train.
+local function test_the_check_of_the_native_host_holds_trains()
+  local job = job_of(assert(decoded_workflows()[DIR .. "/native-host.yml"]).jobs, "native-host")
+  assert(job.name == "native-host" and assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "native-host", true)', 1, true) ~= nil,
+    "a train asks for another check than native-host.yml's")
+  for path, other in pairs(decoded_workflows()) do
+    for id, each in pairs(other.jobs) do
+      assert(path == DIR .. "/native-host.yml" or (id ~= "native-host" and each.name ~= "native-host"), path .. " has a job named native-host")
+    end
+  end
+  assert(assert(Fs.read(DIR .. "/train.yml")):find('"native-host"', 1, true) ~= nil, "native-host.yml's end starts no train")
 end
 
 --- The check of js.yml is one that a train asks for, and nothing goes up but after it.

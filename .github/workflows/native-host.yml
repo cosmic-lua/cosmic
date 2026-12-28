@@ -1,0 +1,67 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
+{
+  name: "native-host",
+
+  # The core as native code, and the host that runs it in one process, for an app (core/native): no other job builds
+  # them. A pull request that changes the core has the host built and its cases run on Linux, and a train boards
+  # none whose newest check here did not pass (internal/ci/train.tl).
+  "on": {
+    pull_request: {
+      types: ["opened", "synchronize", "reopened"],
+      paths: [
+        ".github/workflows/native-host.yml",
+        "core/**",
+        "internal/build/core_id.zig",
+        "internal/build/native_host.zig",
+        "internal/build/wasm.zig",
+        "internal/ci/testdata/wasm/cmd/page/**",
+        "vendor/wabt/**",
+      ],
+    },
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  concurrency: {
+    group: "native-host-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    "native-host": {
+      name: "native-host",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl", COSMIC_CI_EVENT: "pull_request"},
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64"},
+        },
+        {name: "build and boot", run: "cosmic-ci platform boot"},
+        # For macOS too, which this only compiles.
+        {
+          name: "build the host",
+          run: "bin/zig build native-host --prefix \"$RUNNER_TEMP/host\"",
+        },
+        {
+          name: "build the programs that it runs",
+          run: "cp -R internal/ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && bin/cosmic pack --without launcher --arch wasi-wasm32 -o \"$RUNNER_TEMP/cosmic.wasm\" && cosmic=$PWD/bin/cosmic && cd \"$RUNNER_TEMP/wasm\" && \"$cosmic\" build --arch wasi-wasm32 -o out cmd/page",
+        },
+        {
+          name: "run the cases",
+          "timeout-minutes": 5,
+          # reads: core/native/host_check.tl
+          run: "bin/cosmic core/native/host_check.tl \"$RUNNER_TEMP/host/native/$TARGET/cosmic-host\" \"$RUNNER_TEMP/wasm/out/page\" \"$RUNNER_TEMP/cosmic.wasm\"",
+        },
+      ],
+    },
+  },
+}
