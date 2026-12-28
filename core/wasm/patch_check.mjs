@@ -34,6 +34,32 @@ export async function checkPatch({script, cases}) {
   is(field.value, 'd', 'a field keeps a value that it is not to keep');
   area.value = 'typed'; apply(root, [{path: [0, 1, 0], from: 1, gone: 0, text: 'c'}]);
   is(area.value, 'bc', 'a text field does not show its new value');
+  // A selection in a field is not one of the page.
+  field.focus(); field.setSelectionRange(0, 1); apply(root, [{nodes: [1, [3], 2, -1]}]);
+  is(document.activeElement, field, 'a move loses the focus'); is(`${field.selectionStart} ${field.selectionEnd}`, '0 1', 'a move loses the cursor');
+  field.focus(); field.value = ''; root.replaceChildren();
+  apply(root, [{nodes: ['\n<p><input type=checkbox><select><option>1<option>2</select><textarea>b</textarea></p> ']}]);
+  is(root.childNodes.length, 1, 'blanks come in');
+  const [check, select, words] = root.firstChild.children, checked = value => apply(root, [{path: [0, 0], attributes: {checked: value}}]);
+  check.checked = true; check.checked = false; checked(''); is(check.checked, true, 'a box shows an old value');
+  check.focus(); check.checked = false; checked(false); checked(''); is(check.checked, false, 'a box loses what a person chose');
+  select.value = '2'; select.focus();
+  apply(root, [{path: [0, 1, 0], attributes: {selected: ''}}, {path: [0, 1], nodes: [2, '<option selected>3</option>']}]);
+  is(select.value, '2', 'a list loses what a person chose');
+  select.blur(); apply(root, [{path: [0, 1, 0], attributes: {selected: false}}, {path: [0, 1, 0], attributes: {selected: ''}}]);
+  is(select.value, '1', 'a list shows an old value');
+  words.focus(); words.value = 'typed'; apply(root, [{path: [0, 2, 0], from: 1, gone: 0, text: 'c'}]);
+  is(words.value, 'typed', 'a text field loses what is typed');
+  // It stands in no list.
+  root.innerHTML = '<div><datalist><option selected>1</datalist></div>'; apply(root, [{path: [0, 0, 0], attributes: {selected: false}}]);
+  // Many moves and many changes in a long page take work in proportion.
+  const N = 4000; root.innerHTML = '<p><b>1</b>2</p>'.repeat(N);
+  const began = performance.now();
+  apply(root, [...Array(N).keys()].map(n => ({path: [n, 1], from: 0, gone: 1, text: '3'})));
+  apply(root, [{nodes: [...[...Array(N - 1).keys()].map(n => [N - 1 - n]), 1, 1 - N]}]);
+  apply(root, [{nodes: Array(N / 2).fill([1, -1]).flat()}]);
+  const took = performance.now() - began; if (took > 3000) fail('the time is not in proportion', took);
+  is(root.childNodes.length, N / 2, 'pieces are lost');
   root.remove();
   return count;
 }

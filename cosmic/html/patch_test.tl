@@ -179,6 +179,32 @@ local function test_what_no_change_can_make_replaces_the_piece()
   assert(said({ "<p>" .. deep .. "a" }, { "<p>" .. deep .. "b" }):find("nodes", 1, true) ~= nil)
 end
 
+--- New children keep the form that a browser reads as them, or the whole piece would be new.
+local function test_new_children_are_written_as_html()
+  for _, html in ipairs({ "<br>", "<style>a>b</style>", "<pre>\n\nz</pre>", "<!--c-->", '<svg viewBox="0 0 1 1"><path d="M0"></path></svg>', "a&lt;b", "<input>" }) do
+    assert(said({ "<div><p>a</p></div>" }, { "<div><p>a</p>" .. html .. "</div>" }) ==
+        assert(Json.encode_any({ { path = { 0 }, nodes = { 1, html } } })), html)
+  end
+end
+
+local function test_children_become_those_of_their_sort()
+  -- Both changed and changed places, so only one of them can stay.
+  assert_changes({ "<p><b>1</b><i>2</i></p>" }, { "<p><i>3</i><b>4</b></p>" })
+  -- What is alike moves, and is not written again. Text is.
+  assert(said({ "<p><b>1</b><i>2</i></p>" }, { "<p><i>2</i><b>1</b></p>" }) == '[{"nodes":[[1],1,-1],"path":[0]}]')
+  assert(said({ "<p>1", "<p>2" }, { "<p>2", "<p>1" }) == '[{"nodes":[[1],1,-1]}]')
+  assert(said({ "<p>a<b>1</b><i>2</i>" }, { "<p><b>1</b><i>2</i>a" }) == '[{"nodes":[-1,2,"a"],"path":[0]}]')
+  -- A field of another type is another field.
+  assert(said({ "<p><input type=text>" }, { "<p><input type=checkbox>" }) == '[{"nodes":["<input type=\\"checkbox\\">",-1],"path":[0]}]')
+end
+
+--- A script cannot set each attribute that HTML can, and no text counts units where it is not UTF-8.
+local function test_an_odd_name_or_text_replaces_the_piece()
+  assert(said({ "<p @a=1>" }, { "<p @a=2>" }) == '[{"nodes":["<p @a=2>",-1]}]')
+  local changes = HtmlPatch.changes(trusted({ "<p>\xFF" }), trusted({ "<p>\xFFa" }))
+  assert(#changes == 1 and changes[1]!.path == nil)
+end
+
 local function test_a_piece_with_no_tag_is_refused()
   for _, piece in ipairs({ "", "words", "<!-- a --><p>b</p>", "</p>" }) do
     local ok, why = pcall(HtmlPatch.changes, {}, trusted({ piece }))

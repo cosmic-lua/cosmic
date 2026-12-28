@@ -22,7 +22,7 @@ import {askPasskey, makePasskey} from './passkey.mjs';
 import {checkPatch} from './patch_check.mjs';
 const worker = new Worker('worker.js', {type: 'module'}), over = said => { window.said = said; document.title = 'over'; };
 worker.onmessage = async ({data}) => {
-  try { if (data.patches) data.patched = await checkPatch(JSON.parse(data.patches)); } catch (error) { data.error = String(error); }
+  if (data.steps && !data.patches?.startsWith("{")) data.error = data.patches; else try { if (data.patches) data.patched = await checkPatch(JSON.parse(data.patches)); } catch (error) { data.error = String(error); }
   delete data.patches; over(data);
 };
 worker.onerror = event => over({error: event.message || 'the worker did not start'});
@@ -46,7 +46,7 @@ const work = async (program, patched, key) => {
     const start = performance.now();
     let text = '';
     const late = (url, stream) => { setTimeout(() => { stream.opened(); stream.push(new TextEncoder().encode('late')); stream.end(); }, 5); return {unsent: () => 0, close() {}, write() {}}; };
-    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': bytes, '/patched.tl': new TextEncoder().encode(patched)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
+    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], files: {'/cosmic.db': bytes, '/patch/patched.tl': new TextEncoder().encode(patched)}, env: {HOME: '/root', PWD: '/work', PATH: '/bin'},
       schemes: {late}, out: (_, bytes) => { text += decoder.decode(bytes); }});
     host.parents('/root/'); host.mount('/work', files);
     host.offer('/late/word', 'late:word');
@@ -58,7 +58,7 @@ const work = async (program, patched, key) => {
   await run(none, '-e', `print(Fs.read("/work/kept.tl") ~= nil and "kept" or "new") assert(Fs.write("/work/kept.tl", [==[${program}]==]))`);
   await run(none, 'check', 'kept.tl');
   await run(none, 'kept.tl');
-  await run(none, '/patched.tl');
+  await run(none, '/patch/patched.tl');
   const {text: patches} = steps.at(-1); steps.at(-1).text = '';
   // A volume's file that is open with one key, then with another, and with none.
   const volume = `local Volume = require("cosmic.volume")
