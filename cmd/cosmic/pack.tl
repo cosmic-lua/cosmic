@@ -254,37 +254,37 @@ local function make_app(dir: string, name: string, online: {string}): integer?, 
   if offline == nil then return nil, none end
   local wrote, unwritten = Fs.write(dir .. "/offline.js", offline)
   if wrote == nil then return nil, tostring(unwritten) end
-  local left_out: mut {string:boolean} = {}
-  for _, path in ipairs(online) do
-    left_out[path] = false
-  end
   -- Web hosts serve no hidden file, and take the others for their settings.
   local there, unlisted = Fs.walk(dir, { follow = true, skip = function(path: string, base: string): boolean
-    local named = left_out[path] ~= nil
-    if named then left_out[path] = true end
-    return named or base:sub(1, 1) == "." or UNLISTED[path] == true
+    return base:sub(1, 1) == "." or UNLISTED[path] == true
   end })
   if there == nil then return nil, tostring(unlisted) end
-  -- A name with a mistake would have every visitor keep what it was to leave out.
-  for _, path in ipairs(online) do
-    local covered = left_out[path] == true
-    -- The walk does not enter a folder that is left out.
-    for _, other in ipairs(online) do
-      if other ~= path and Fs.within(path, other) then covered = true end
-    end
-    if not covered then
-      return nil, "--online: " .. dir .. " has no " .. path .. " to leave out; name a file or folder as files.json does, such as docs/a.html"
-    end
-  end
+  local left_out: mut {string:boolean} = {}
   local digests: mut {string:string} = {}
+  local count = 0
   for _, path in ipairs(there) do
+    local kept = true
+    for _, given in ipairs(online) do
+      if Fs.within(path, given) then
+        kept = false
+        left_out[given] = true
+      end
+    end
+    if not kept then continue end
     local data, unread = Fs.read(dir .. "/" .. path)
     if data == nil then return nil, tostring(unread) end
     digests[path] = Hash.hex_sha256(data)
+    count = count + 1
+  end
+  -- A name with a mistake would have every visitor keep what it was to leave out.
+  for _, given in ipairs(online) do
+    if left_out[given] ~= true then
+      return nil, "--online: " .. dir .. " has no " .. given .. " to leave out; name a file or folder as files.json does, such as docs/a.html"
+    end
   end
   local listed, why = Fs.write(dir .. "/files.json", Json.encode(digests)! .. "\n")
   if listed == nil then return nil, tostring(why) end
-  return #there, ""
+  return count, ""
 end
 
 --- Writes to `dir` what a web page needs to run `bytes`, loading the modules `first` alongside its main module at
