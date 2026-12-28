@@ -3,7 +3,7 @@
 --- `tailscale` binary. A program asks the daemon with
 --- [`cosmic.tailscale`].
 ---
---- `cosmic tailscale <proxy|browse|run|connect|forward> ...`,
+--- `cosmic tailscale <proxy|browse|run|connect|forward|exec|machine> ...`,
 --- below, needs no Tailscale on the machine: it joins a tailnet as a node
 --- of its own.
 ---
@@ -182,7 +182,7 @@
 --- What the tailnet does not name goes out by the machine's own network,
 --- directly, whatever proxy the environment named before. The proxy is
 --- the run's own, with a password drawn for it, and ends with it. The
---- node is the one a `proxy`, `browse`, `run` or `forward` already runs,
+--- node is the one a `proxy`, `browse`, `run`, `forward`, `exec` or `machine` already runs,
 --- or one it starts, and stops at its end; where the command that ran it
 --- ends first, the connections through it end and the next starts it
 --- here. The program is not given `TS_AUTHKEY` or `TS_AUTH_KEY`. SIGTERM
@@ -216,6 +216,38 @@
 --- you need. TLS to a name at 127.0.0.1 fails its certificate check: give
 --- the program the name to expect, or use `run`.
 ---
+--- `cosmic tailscale machine [options]`: lets the tailnet run programs on
+--- this machine, as `exec` does from another. It joins the tailnet as a
+--- node of its own and listens at one port of it. It takes those whom the
+--- tailnet's policy grants the capability `cosmic.as/cap/machine` there,
+--- and tells any other that reaches the port why not. A grant for it, which opens the port too:
+---
+---     {"src": ["you@example.com"], "dst": ["tag:build"], "ip": ["tcp:2676"],
+---      "app": {"cosmic.as/cap/machine": [{}]}}
+---
+--- Whoever has it runs any program here, as the user who started `machine`
+--- and in the directory it was started in. The policy is asked as a
+--- connection begins: one that is open outlives the grant. The programs of
+--- a connection end with it. It runs until it is stopped.
+---
+--- `cosmic tailscale exec [options] host command [args...]`: runs a
+--- command of cosmic on the machine `host`, where `machine` runs, and
+--- exits with its status:
+---
+---     cosmic tailscale exec mack sh -c 'cd src && git status && make test'
+---     cosmic tailscale exec mack - < script.tl
+---
+--- The first runs `cosmic sh -c ...` there: a shell, which runs any
+--- program of that machine. The command reads the standard input given
+--- here, and its two outputs come out as the two here. SIGHUP, SIGINT and
+--- SIGTERM are passed to it; SIGQUIT (Ctrl-\) ends `exec` itself, where the
+--- machine no longer answers. Where `http_proxy` or `all_proxy` names a proxy
+--- on this machine (a `proxy`, a `run`, a sandbox), `exec` goes through that
+--- one, unless you name a node or its control server; else through the node `run` would use. It exits
+--- 5 where the machine could not be reached, refused, or was lost before the
+--- command ended. `connect host 2676` gives a program the machine's own
+--- messages ([`cosmic.machine`]), for more than one command at a time.
+---
 --- Without `--hostname`, each of these commands takes the last name given
 --- to a command whose node joined, `cosmic-proxy` before any. Commands of
 --- one node find each other by a socket in its state (`proxy.sock`, its
@@ -223,15 +255,40 @@
 --- @public
 
 local Flags = require("cosmic.flags")
+local Machine = require("cosmic.machine")
 
 local socket: Flags.Option = { value = "path", about = "the daemon's socket, where it is not where it is looked for" }
 local json: Flags.Option = { about = "the reply as JSON" }
 
 local lines: Flags.Option = { about = "a JSON object for each, one a line" }
 
+--- The slot of the first word that is a program's own, after the options, each of which takes a value, and `named` words;
+--- a `--` before it is passed over. Nil for none.
+local function own_words(argv: {string}, from: integer, named: integer): integer?
+  local slot, left = from, named
+  while argv[slot] ~= nil do
+    local word = argv[slot]!
+    if word == "--" and left == 0 then
+      return if argv[slot + 1] ~= nil then slot + 1 else nil end
+    end
+    if word == "--" and left == named then
+      slot = slot + 1
+    elseif word:sub(1, 1) == "-" and left == named then
+      slot = slot + (if word:find("=", 1, true) ~= nil then 1 else 2 end)
+    elseif left == 0 then
+      return slot
+    else
+      slot, left = slot + 1, left - 1
+    end
+  end
+  return nil
+end
+
+local port: Flags.Option = { value = "port", about = "the machine's port on the tailnet", default = tostring(Machine.PORT) }
+
 local command: Flags.Command = {
   about = "this machine's Tailscale, or a tailnet proxy",
-  usage = "<browse|cert|connect|down|file|forward|logout|ping|proxy|run|serve|status|up|whois> ...",
+  usage = "<browse|cert|connect|down|exec|file|forward|logout|machine|ping|proxy|run|serve|status|up|whois> ...",
   examples = {
     { line = "status", about = "this node and its peers" },
     { line = "whois 100.101.102.103", about = "who an address is" },
@@ -244,6 +301,8 @@ local command: Flags.Command = {
     { line = "run git clone https://code.example.ts.net/will/app", about = "run a program with the tailnet in reach" },
     { line = "connect hub 22", about = "a pipe to one port, for ssh's ProxyCommand" },
     { line = "forward db:5432", about = "a tailnet port at 127.0.0.1, for a program that takes no proxy" },
+    { line = "machine --hostname mack", about = "let the tailnet run programs on this machine" },
+    { line = "exec mack sh -c 'make test'", about = "run a command on that machine" },
   },
   subcommands = {
     status = {
@@ -368,17 +427,34 @@ local command: Flags.Command = {
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
       usage = "[options] [--] program [args...]",
-      -- The program: the first word after the options, each of which takes a value, or after a `--`.
-      rest = function(argv: {string}, from: integer): integer?
-        local slot = from
-        while argv[slot] ~= nil do
-          local word = argv[slot]!
-          if word == "--" then return if argv[slot + 1] ~= nil then slot + 1 else nil end end
-          if word:sub(1, 1) ~= "-" then return slot end
-          slot = slot + (if word:find("=", 1, true) ~= nil then 1 else 2 end)
-        end
-        return nil
-      end,
+      rest = function(argv: {string}, from: integer): integer? return own_words(argv, from, 0) end,
+    },
+    exec = {
+      about = "run a command of cosmic on a machine of the tailnet where `machine` runs",
+      spec = {
+        ["--port"] = port,
+        ["--hostname"] = { value = "name",
+          about = "the node's name on the tailnet (default the last one given, or cosmic-proxy)" },
+        ["--state"] = { value = "dir",
+          about = "where the node keeps its keys (default $XDG_DATA_HOME/cosmic/tailnet/<hostname>)" },
+        ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
+        ["--control-key"] = { value = "key", about = "that server's public key, mkey:…, which a program in a web page cannot ask it for" },
+      },
+      usage = "[options] host command [args...]",
+      rest = function(argv: {string}, from: integer): integer? return own_words(argv, from, 1) end,
+    },
+    machine = {
+      about = "let the tailnet run programs on this machine",
+      spec = {
+        ["--port"] = port,
+        ["--hostname"] = { value = "name",
+          about = "the node's name on the tailnet (default the last one given, or cosmic-proxy)" },
+        ["--state"] = { value = "dir",
+          about = "where the node keeps its keys (default $XDG_DATA_HOME/cosmic/tailnet/<hostname>)" },
+        ["--ephemeral"] = { about = "keep no state: the tailnet forgets the node once it stops" },
+        ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
+        ["--control-key"] = { value = "key", about = "that server's public key, mkey:…, which a program in a web page cannot ask it for" },
+      },
     },
     proxy = {
       about = "join a tailnet as a node of its own, with no Tailscale installed, and serve an HTTP CONNECT and SOCKS5 proxy into it",
