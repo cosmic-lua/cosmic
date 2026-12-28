@@ -20,6 +20,25 @@ local record source_run
   --- A test's database records a `main` (its closure store the project's program's, where the project has one), though
   --- the test is no built program: [`cosmic.web.assets`] reads its static files from disk all the same.
   mut test?: string
+
+  --- What a chunk of `cosmic -e` has of the working directory's tree.
+  record Chunk
+    --- A module of the tree: its file and its text, as the chunk was checked with them.
+    record Module
+      file: string
+      text: string
+      --- Whether it is a declaration.
+      declared: boolean
+      --- Whether there was none as the chunk was checked, which asks for it by `pcall(require, ...)`.
+      absent?: boolean
+    end
+    --- The modules that the chunk requires, directly or through another, by name: those of the tree, those of the tool's own, and those that are absent.
+    modules: {string: Module}
+    --- The chunk's own `require`, which gives those with their state.
+    require: any
+  end
+  --- The chunk that runs, where it requires a module of the tree; nil in any other run.
+  mut chunk?: Chunk
 end
 
 local state: source_run = {}

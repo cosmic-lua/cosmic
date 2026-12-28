@@ -52,25 +52,22 @@
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
+local OwnRequire = require("internal.cosmic.own_require")
 local Compiled = require("internal.cosmic.compiled")
 local CodeText = require("internal.build.code_text")
 local type Driver = require("lang.driver")
 local type Checker = require("lang.alone")
 local Globals = require("internal.cosmic.globals")
-local Loading = require("internal.cosmic.loading")
+local LibraryNames = require("internal.cosmic.library_names")
 local exit_status = require("internal.build.exit_status")
 local type importer = require("internal.build.importer")
 local log = require("internal.build.logger").log
+local source_run = require("internal.cosmic.source_run")
 local sys = require("cosmic.sys")
 
 local record standalone
   --- A loaded chunk, or the entry point one returns.
-  type Main = function(...: any): (any...)
-  --- The Lua of a module of the working directory's tree, and its file, for [`standalone.loaded_with`].
-  record Near
-    file: string
-    code: string
-  end
+  type Main = OwnRequire.Main
   --- What [`standalone.refusal`] says of a file.
   record Refusal
     --- Why the checker refuses it, "" where it is clean.
@@ -148,62 +145,6 @@ local function sweep(dir: string)
       end
     end
   end
-end
-
---- The Lua of a `require` that returns each of `modules` by its name, runs each of `nearby` at its first `require` (again
---- after one that raised, as Lua's does), and asks `load_module` for any other. With `allowed`, it loads only the names
---- `allowed` lets, and `env` has no `load`, `loadfile` or `dofile` that loads code.
-local OWN_REQUIRE <const> = "local modules, load_module, nearby, allowed, env = ... local loaded = {} " ..
-  "if allowed ~= nil then for _, n in ipairs({'load', 'loadfile', 'dofile'}) do env[n] = function() " ..
-  "error(n .. ': this chunk loads no code but the modules it may require', 2) end end end " ..
-  "return function(name) local found = modules[name] if found ~= nil then return found end " ..
-  "if allowed ~= nil and not allowed(name) then error('require(\"' .. tostring(name) .. '\"): " ..
-  "this chunk may not load that module', 2) end " ..
-  "local near = nearby[name] if near == nil then return load_module(name) end " ..
-  "if loaded[name] == nil then loaded[name] = true local ok, value = pcall(near, name) " ..
-  "if not ok then loaded[name] = nil error(value, 0) end if value ~= nil then loaded[name] = value end end " ..
-  "return loaded[name] end"
-
---- `code`, Lua the checker wrote of `file`, loaded as `file`'s chunk, its globals `env`.
-local function loaded_in(file: string, code: string, env: mut {string: any}): standalone.Main?, string
-  local chunk, chunk_trouble = Compiled.load(code, "@" .. file, env)
-  if chunk == nil then
-    return nil, file .. ": " .. tostring(chunk_trouble)
-  end
-  return chunk, ""
-end
-
---- Gives the program that is to run `loader`, which loads a file by the checker, for [`cosmic.load`].
-function standalone.lend(loader: function(asked: Loading.Asked): Loading.Loaded)
-  Loading.loader = loader
-end
-
---- `code`, Lua the checker wrote of `file`, loaded as `file`'s chunk, with a `require` that resolves each of
---- `modules` by its name, as a module the binary does not hold: the module of an MCP server a snippet of cosmic agent
---- requires ([`cmd/cosmic/agent_worker.tl`]). Each of `nearby`, the Lua of a module of the working directory's tree by its
---- name, with its file ([`Alone.Made.nearby`]), runs at its first `require`, in the same globals, as a tree runs it.
---- With `allowed`, the chunk is held to the code it says: a `require` of any other name raises, and `load`, `loadfile`
---- and `dofile` raise too, so the chunk loads no code but what it may require.
-function standalone.loaded_with<M>(file: string, code: string, modules: {string: M},
-                                   nearby?: {string: standalone.Near},
-                                   allowed?: function(name: string): boolean): standalone.Main?, string
-  local globals = Globals.table()
-  local own: mut {string: any} = {}
-  for k, v in pairs(globals) do
-    own[k] = v
-  end
-
-  local loaders: mut {string: standalone.Main} = {}
-  for name, near in pairs(nearby or {}) do
-    local chunk, trouble = loaded_in(near.file, near.code, own)
-    if chunk == nil then
-      return nil, trouble
-    end
-    loaders[name] = chunk
-  end
-  local made = assert(load(OWN_REQUIRE, "=own_require", "t", globals))
-  own["require"] = made(modules, globals["require"], loaders, allowed, own)
-  return loaded_in(file, code, own)
 end
 
 --- What [`checked`] holds: the keys checked once, and one checker that lives on, for the key last checked again.
@@ -368,9 +309,21 @@ function standalone.compile_nearby(file: string, source: string, outcome?: impor
   local found: mut {string: Alone.Nearby} = {}
   local carried = Alone.carried_own()
   local near = Nearby.provider({ "." }, found)
+  local modules: mut {string: source_run.Chunk.Module} = {}
   options = { globals = options.globals, types = options.types, project = options.project, nearby = found,
     standard = function(module: string): Driver.Source?
-      return carried(module) or near(module)
+      local own = carried(module)
+      if own == nil then
+        local beside = near(module)
+        if beside == nil then
+          modules[module] = { file = module, text = "", declared = false, absent = true }
+        end
+        return beside
+      end
+      if not LibraryNames.has(module) then
+        modules[module] = { file = own.filename, text = own.text, declared = own.filename:match("%.d%.tl$") ~= nil }
+      end
+      return own
     end }
   options.lax = true
   options.throwaway = true
@@ -380,12 +333,18 @@ function standalone.compile_nearby(file: string, source: string, outcome?: impor
     if outcome ~= nil then outcome.refused = true end
     return nil, table.concat(made.lines, "\n")
   end
-  local nearby: mut {string: standalone.Near} = {}
+  local nearby: mut {string: OwnRequire.Near} = {}
   for name, lua in pairs(made.nearby or {}) do
-    nearby[name] = { file = assert(found[name]).file, code = lua }
+    local module = assert(found[name])
+    nearby[name] = { file = module.file, code = lua }
+    modules[name] = { file = module.file, text = module.text, declared = false }
   end
   local none: {string: boolean} = {}
-  return standalone.loaded_with(file, code, none, nearby)
+  local own, unmade = OwnRequire.globals(none, nearby)
+  if own == nil then return nil, unmade end
+  -- What [`cosmic.load`] gives a file that the chunk loads.
+  source_run.chunk = { modules = modules, require = own["require"] }
+  return OwnRequire.load(file, code, own)
 end
 
 --- `file`'s Teal, checked and compiled to a loaded chunk ([`standalone.code`],
@@ -397,7 +356,7 @@ function standalone.compile(file: string, source: string, variables?: {string:st
   if code == nil then
     return nil, trouble
   end
-  return loaded_in(module or file, code, Globals.table())
+  return OwnRequire.load(module or file, code, Globals.table())
 end
 
 --- What `fn`, the top level or the main of a program the tool runs, returns for the arguments after it: called as [`Compiled.call`]

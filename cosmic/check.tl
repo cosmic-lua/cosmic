@@ -11,8 +11,8 @@
 --- - `.json`: one JSON value ([`Json.check`]).
 --- - `.jsonl` and `.ndjson`: one JSON value per line ([`Json.decode_lines`]).
 --- - `.csv` and `.tsv`: records each as wide as the header ([`Csv.table`]). A header alone or empty text passes.
---- - `.tl`: checked by the `teal` function in [`Check.Options`]. This library includes no Teal checker, so a `.tl`
----   file fails without one.
+--- - `.tl`: checked by the `teal` function in [`Check.Options`], and fails without one, so that a program that checks
+---   only data does not carry the checker ([`cosmic.teal`]).
 ---
 --- Any other type is refused before the file is read. [`Check.Options`] can set `kind` to name the type instead of
 --- using the extension. [`Check.has`] reports whether a path or type has a check.

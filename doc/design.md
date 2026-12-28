@@ -1865,11 +1865,13 @@ name is a literal already.
 
 [`cosmic.load`] is the one way for a program to run a Teal file that the
 build does not see. It is no `require`: the program names the type that
-the file must return, the checker of the `cosmic` that runs the program
-checks the file, and the program gets a value of that type or a failure
-([`internal.build.loading`]). No built program holds the checker, so the
-call fails there, and nothing that a build carries, keys or lists
-depends on a file loaded so.
+the file must return, the checker checks the file, and the program gets
+a value of that type or a failure ([`internal.cosmic.loading`]).
+[`cosmic.teal`] only checks. The checker is modules of `lang/`, which
+the library requires as any other, so a built program that requires one
+of the two carries it, with the whole standard library for the file to
+require, and no other program does. Nothing that a build carries, keys
+or lists depends on a file loaded so.
 
 `require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
@@ -2523,6 +2525,7 @@ with the status `proposed`.
 [`cosmic.stream`]: ../cosmic/stream.tl
 [`cosmic.string`]: ../cosmic/string.tl
 [`cosmic.tar`]: ../cosmic/tar.tl
+[`cosmic.teal`]: ../cosmic/teal.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
@@ -2547,11 +2550,11 @@ with the status `proposed`.
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
-[`internal.build.loading`]: ../internal/build/loading.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
 [`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
+[`internal.cosmic.loading`]: ../internal/cosmic/loading.tl
 [`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
 [`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig

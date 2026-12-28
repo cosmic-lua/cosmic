@@ -2,7 +2,7 @@
 --- what the type is to another file, and what makes it the type of the call.
 ---
 --- What goes in is two arguments. The first is the Teal that binds the names of the type in a file of its own
---- (`local type Parts = require("lib.parts") `), which [`internal.build.loading`] checks a loaded file's value with. The second is a
+--- (`local type Parts = require("lib.parts") `), which [`internal.cosmic.loading`] checks a loaded file's value with. The second is a
 --- function from the type to itself, which the checker types as any other code, so the call's result has the type that the
 --- text says, and a text that is no type is refused there.
 local Ast = require("lang.ast")
