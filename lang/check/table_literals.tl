@@ -1,4 +1,4 @@
---- The checks of a table literal against the type it is written for, and the type it has where none is written.
+--- Checks a table literal against its expected type, and infers its type when none is written.
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -39,16 +39,17 @@ local put_in = Lookup.put_in
 local string_value = Names.string_value
 local values_of = ValueLists.values_of
 
---- How to write the type of a table, which a fix that asks for a declared type names: a literal's kind of item says
---- which it can be.
+--- Syntax summary for table types, used in fixes that ask for a declared type. The kind of item in a literal
+--- determines which table type it can have.
 local SHAPE_SYNTAX <const> = "`{name: string, count: integer}` is a record (items `name = v`), `{string: integer}` " ..
   "a map (items `[k] = v` or `name = v`), `{T}` an array (items by position) and `mut {T}` one you may add to"
 
 local record TableLiterals
 end
 
---- The record inferred for a literal of named items with the fields `fields`: one record for each set of names, types
---- and `mut`, named `__literal` and a number and shown by its fields ([`Types.inferred_record`]).
+--- Returns the inferred record for a literal of named items with `fields`. There is one record for each set of names,
+--- types and `mut` flags. Each record is named `__literal` with a number and shown by its fields
+--- ([`Types.inferred_record`]).
 function TableLiterals.inferred_of(ctx: Ctx, list: {Types.Field}): Type
   local store = ctx.store
   local fields: mut {Types.Field} = {}
@@ -66,7 +67,7 @@ function TableLiterals.inferred_of(ctx: Ctx, list: {Types.Field}): Type
   local key = key_of(fields)
   local decl = ctx.inferred[key]
   if decl == nil then
-    -- A record of the name an earlier check of the module made is this one where its fields are.
+    -- Reuse an inferred record from an earlier check of the module if its fields match.
     local count = 1
     local found = store:find(ctx.input.module, "__literal1")
     while found ~= nil do
@@ -89,9 +90,9 @@ function TableLiterals.inferred_of(ctx: Ctx, list: {Types.Field}): Type
   return store:named(decl, {}, false)
 end
 
---- The record two or more inferred records `list` join to: each field of any of them, of the join of its types, and
---- nilable where one of them lacks it; `mut` where each has it `mut` of one type. Nil where two types of a field have
---- no join.
+--- Returns the record that two or more inferred records in `list` join to, or nil if any field's types have no join.
+--- The result includes every field from any record, typed as the join of its types, and nilable if any record lacks
+--- it. A field is `mut` when every record has it as `mut` with the same type.
 function TableLiterals.inferred_join(ctx: Ctx, list: {Type}, join_of: function({Type}): Type?): Type?
   local names: mut {string} = {}
   local types: mut {string: mut {Type}} = {}
@@ -132,8 +133,8 @@ function TableLiterals.inferred_join(ctx: Ctx, list: {Type}, join_of: function({
   return TableLiterals.inferred_of(ctx, fields)
 end
 
---- The type every type of `list` is below, or nil where there is none. A `nil` in the list makes the result
---- optional; `never` is ignored; an empty list is `never`.
+--- Returns the type that every type in `list` is below, or nil if there is none. A `nil` in `list` makes the result
+--- optional. `never` is ignored, and an empty list returns `never`.
 function TableLiterals.join(ctx: Ctx, list: {Type}): Type?
   local store = ctx.store
   local best: Type? = nil
@@ -192,8 +193,7 @@ function TableLiterals.type_names(ctx: Ctx, types: {Type}): {string}
 end
 local type_names = TableLiterals.type_names
 
---- Checks the values of the items of a literal that has no shape to be checked against, so that what is in them
---- is checked.
+--- Checks the expressions inside `items` when a literal has no expected shape to check against.
 function TableLiterals.items_unshaped(ctx: Ctx, items: {Ast.Item})
   ctx.lenient = ctx.lenient + 1
   for _, item in ipairs(items) do
@@ -234,16 +234,16 @@ function TableLiterals.positional_values(items: {Ast.Item}): {Ast.Exp}
   return out
 end
 
---- Whether a map is keyed by `k`: the key types of [`lang.declarations`].
+--- Returns whether `k` is a valid map key type ([`lang.declarations`]).
 function TableLiterals.valid_key(k: Type): boolean
   local tag = k.tag
   return tag == "integer" or tag == "string" or tag == "boolean" or k.tag == "invalid" or
     (((k.tag == "named") and k.decl.kind ~= "enum") or is_enum(k))
 end
 
---- The fix for an array literal whose elements `all` have no common type. An array of the first element's type
---- cannot hold the others, so the fix is an array of their union, or, where the values differ by position (a row
---- such as `{ "name", 1.0 }`), a record whose fields name the positions.
+--- Returns the fix for an array literal whose elements `all` have no common type. An array of the first element's
+--- type cannot hold the others. The fix suggests an array of their union, or a record naming each position when
+--- values differ by position (a row such as `{ "name", 1.0 }`).
 function TableLiterals.differ_fix(ctx: Ctx, all: {Type}): string
   local names: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -260,17 +260,16 @@ function TableLiterals.differ_fix(ctx: Ctx, all: {Type}): string
   for _, name in ipairs(names) do
     tables = tables or name:sub(1, 1) == "{" or name:sub(1, 4) == "mut "
   end
-  -- A union of tables is one a literal cannot pick a member of (literal_ambiguous), so tables get the record alone.
+  -- A literal cannot pick a member of a union of tables (literal_ambiguous), so tables get only the record fix.
   if #names > 4 or tables then
     return row .. ", or make the elements one type"
   end
   return "type the literal with their union: `local name: {" .. table.concat(names, " | ") .. "} = ...`; " .. row
 end
 
---- A literal with no type expected: an array or a map of the join of its items.
---- `t` with each string literal type among its members made the enum of `from` that holds its string, or `string`:
---- what a place that a program may write another string to holds, where a test had narrowed the value it starts with
---- (`local cur = s` after `s == "x"`). `from` is the declared type of the place the value was read from.
+--- Returns `t` with each string literal member replaced by the enum in `from` that holds its string, or by `string`.
+--- Use this for a place that may later hold another string when its initial value was narrowed (`local cur = s` after
+--- `s == "x"`). `from` is the declared type of the place the value was read from.
 function TableLiterals.widened(ctx: Ctx, t: Type, from?: Type): Type
   local members = members_of(ctx.store, t)
   local changed = false
@@ -306,8 +305,8 @@ function TableLiterals.widened(ctx: Ctx, t: Type, from?: Type): Type
   return if changed then ctx.store:union(out) else t end
 end
 
---- What the literal `e`, refused because its `values` or `keys` have no common type, is where a marker holds that: the array,
---- or with `keys` the map, of any of them.
+--- Returns the type for a literal `e` refused because its `values` or `keys` have no common type, when a marker holds
+--- that: an array of any of them, or a map when `keys` is given.
 local function kept_table(ctx: Ctx, e: Ast.Table, values: {Type}, keys: {Type}?): Type
   local store = ctx.store
   local function any_of(types: {Type}): Type
@@ -324,11 +323,11 @@ local function kept_table(ctx: Ctx, e: Ast.Table, values: {Type}, keys: {Type}?)
   return Context.kept(ctx, e, if keys ~= nil then store:map(key, value, true) else store:array(value, true) end)
 end
 
---- The type of `e` as [`TableLiterals.literal_inferred`] says, its items not marked.
+--- Returns the type of `e` as [`TableLiterals.literal_inferred`] describes, without marking its items.
 local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   local store = ctx.store
-  -- Where the literal is given to `any`, each item is checked as given to `any` too, and items with no common type
-  -- make an array or map of `any`, not `arms_differ`: no reader of `any` can rely on a join of them.
+  -- When the literal is given to `any`, each item is also checked as given to `any`. Items with no common type
+  -- produce an array or map of `any` instead of `arms_differ`, because no reader of `any` can rely on their join.
   local item_want: Type? = if to_any then store.any else nil end
   local items = e.items
   local shape = TableLiterals.shape_of(items)
@@ -445,9 +444,10 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   return store:map(key, value, true)
 end
 
---- The type of `e`, a literal no type is expected of, or given to `any` (`to_any`). Where it is a literal united as given
---- to a type parameter (`ctx.united_literals`), so is a literal that is an item's key or value of it, written alone, in
---- parentheses or as an arm of an `if`: its items with no common type make their union too (`Json.array({ { 1, Json.null } })`).
+--- Returns the type of `e`, a literal with no expected type or given to `any` (`to_any`). If `e` is a united literal
+--- given to a type parameter (`ctx.united_literals`), any literal used as an item's key or value (alone, in
+--- parentheses or as an arm of an `if`) is united too. Items in those literals with no common type form their union
+--- as well (`Json.array({ { 1, Json.null } })`).
 function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   local nested: {integer} = {}
   if ctx.united_literals[e.id] == true and not to_any then
@@ -465,9 +465,10 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
   return t
 end
 
---- Marks the literals that `values` are as united (`ctx.united_literals`): each that is a table, alone or in parentheses,
---- and each `if` whose arm is one, with those arms. Where `values` are `items` of a united literal, each `if` is marked,
---- since values with no common type are united there. Returns the ids it marked, which [`TableLiterals.part`] takes back.
+--- Marks the table literals in `values` as united (`ctx.united_literals`). This marks each table literal (alone or in
+--- parentheses) and each `if` expression with a table literal arm, along with those arms. When `values` are `items`
+--- of a united literal, every `if` is marked, since values with no common type are united there. Returns the marked
+--- ids, which [`TableLiterals.part`] removes.
 function TableLiterals.unite(ctx: Ctx, values: {Ast.Exp}, items?: boolean): {integer}
   local made: mut {integer} = {}
   local function mark(value: Ast.Exp): boolean
@@ -498,15 +499,15 @@ function TableLiterals.part(ctx: Ctx, ids: {integer})
   end
 end
 
---- The fix for a field `name` that the record `t` inferred for a literal lacks: give it in the literal, or declare a type.
+--- Returns the fix when the inferred record `t` lacks a field `name`: add it to the literal, or declare a type.
 function TableLiterals.declare_fix(ctx: Ctx, t: Type, name: string): string
   return "give " .. quoted(name) .. " in the literal (`" .. name .. " = ...`), or declare a record or a map " ..
     "(`{string: T}`) for the value and write the literal against it, as " .. tq(ctx, t) .. " has only the fields the " ..
     "literal names"
 end
 
---- Reports the write of the field `name` of `base`, a record inferred for a literal, that the program does not write
---- through the local the literal is given to, which alone makes a field `mut`.
+--- Reports a write to field `name` of `base` (a record inferred for a literal) that does not go through the local the
+--- literal is given to. Only writes through that local make a field `mut`.
 function TableLiterals.fixed(ctx: Ctx, target: Ast.Node, base: Type, name: string)
   report(ctx, "field_fixed", target, "the field " .. quoted(name) .. " of " .. tq(ctx, base) .. ", a record inferred for a " ..
       "literal, is fixed: a field is `mut` where the program writes it through the local the literal is given to",
@@ -514,9 +515,9 @@ function TableLiterals.fixed(ctx: Ctx, target: Ast.Node, base: Type, name: strin
       name .. "` and write the literal against it", { show(ctx, base) })
 end
 
---- The names of the fields the program writes of each table literal it gives a local, by the id of the literal's
---- node: `p.x = v` (or `p["x"] = v`) writes `x` of the literal of `local p = { ... }`, and `p.at.x = v` writes `x` of
---- the literal given as `at` in it. A field of a record inferred from a literal is `mut` where it is written so.
+--- Returns, keyed by each table literal's node id, the field names written on literals assigned to a local. For
+--- `local p = { ... }`, `p.x = v` (or `p["x"] = v`) writes `x` on that literal, and `p.at.x = v` writes `x` on the
+--- literal given as `at`. A field of a record inferred from a literal is `mut` when written this way.
 function TableLiterals.writes(ctx: Ctx): {integer: {string: boolean}}
   local held = ctx.literal_writes
   if held ~= nil then
@@ -593,10 +594,10 @@ function TableLiterals.writes(ctx: Ctx): {integer: {string: boolean}}
   return made
 end
 
---- The record a literal of named items `e` makes, its values of the types `values`: a field for each item, of the
---- type of its value, `mut` where the program writes it ([`TableLiterals.writes`]). Two literals with fields of the
---- same names, types and `mut` make one record, named `__literal` and a number and shown by its fields (`{ x: integer, y: integer }`), so that values
---- made at two places join.
+--- Returns the record inferred for a literal of named items `e` with value types `values`. Each item becomes a field
+--- of its value's type, marked `mut` where the program writes it ([`TableLiterals.writes`]). Two literals with the
+--- same field names, types and `mut` flags share one record, so values from both places join. The record is named
+--- `__literal` with a number and shown by its fields (`{ x: integer, y: integer }`).
 function TableLiterals.inferred(ctx: Ctx, e: Ast.Table, values: {Type}): Type
   local written = TableLiterals.writes(ctx)[e.id] or {}
   local fields: mut {Types.Field} = {}
@@ -632,15 +633,15 @@ function TableLiterals.inferred(ctx: Ctx, e: Ast.Table, values: {Type}): Type
   return TableLiterals.inferred_of(ctx, fields)
 end
 
---- An item of the wrong shape for what the literal is checked against.
+--- Reports an item of the wrong shape for the literal's expected type.
 function TableLiterals.wrong_shape(ctx: Ctx, item: Ast.Node, got: string, want: Type, fix: string)
   report(ctx, "literal_shape", item, "this " .. got .. " item cannot be in a literal of " .. tq(ctx, want), fix,
     { show(ctx, want) })
 end
 
---- Checks the values `vals` of the positional items `exps` against `element`: each, the `T...` a last item ends in,
---- and the lists of a last item that returns several (which are no values). `module` declares what
---- wants them, "" where it is not known.
+--- Checks the values `vals` of positional items `exps` against `element`. This includes each value, any `T...` tail
+--- on the last item, and the return lists of a last item that returns several lists (which produce no values).
+--- `module` is the module that declares what expects them, or "" when unknown.
 function TableLiterals.check_elements(ctx: Ctx, exps: {Ast.Exp}, vals: Values, element: Type, of: string,
                                       module: string)
   ctx.wanted_by = module
@@ -738,10 +739,10 @@ function TableLiterals.item_name(item: Ast.Item): string?
   return nil
 end
 
---- Why the table of the class `decl` is out of reach of the module being checked, or "" where it is in reach: the
---- class is one of this module's (its module is this one, or a module of a declaration in a function's body, which is
---- this one with `@` and the node's id after it, [`lang.declarations`]), and is no member of another type, which has
---- no table of its own at run time.
+--- Returns why the table of class `decl` is out of reach of the module being checked, or "" when it is in reach. The
+--- class must belong to this module, either directly or as a declaration in a function body (whose module name
+--- appends `@` and the node id, [`lang.declarations`]). It also cannot be a member of another type, which has no
+--- table of its own at run time.
 function TableLiterals.out_of_reach(ctx: Ctx, decl: Decl): string
   local body = decl.body
   if body ~= nil and body.schema ~= nil then
@@ -761,7 +762,8 @@ function TableLiterals.out_of_reach(ctx: Ctx, decl: Decl): string
   return ""
 end
 
---- The fix for a class out of reach: made, or tested, by a function of the class in the module that has its table.
+--- Returns the fix for a class out of reach: create or test values through a function of the class in the module that
+--- owns its table.
 function TableLiterals.reach_fix(ctx: Ctx, decl: Decl, function_name: string): string
   local body = decl.body
   if body ~= nil and body.schema ~= nil then
@@ -794,11 +796,11 @@ function TableLiterals.fields_left(ctx: Ctx, e: Ast.Table, n: Named): {string}
   return left
 end
 
---- A literal checked against a record or a class: each field given once and none the declaration lacks, every field
---- that is not omittable given (a class names every field), each value checked against its field. A literal of a
---- class of this module is noted for the code generator, which writes the class literal; the table of a class of
---- another module is out of reach, so it is refused. A literal the caller refused as an interface's comes here too,
---- for what its items are wrong about: no field of it is missing, and no item is refused for its shape again.
+--- Checks a literal against a record or class. Each field must be given once, with no unknown fields and no missing
+--- required fields (a class requires every field). Each value is checked against its field type. A class literal in
+--- this module is recorded for the code generator. A class from another module is refused because its table is out of
+--- reach. A literal already refused as an interface is also checked here to report item errors, without reporting
+--- missing fields or repeating shape errors.
 function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
   local body = n.decl.body
   local index = members_index(ctx, n.decl, false)
@@ -813,8 +815,8 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     if why == "" then
       ctx.literals[e.id] = n.decl
       if ctx.load.waiting > 0 then
-        -- Lua runs the metamethods a class admits by itself, at a `tostring`, the end of a `<close>` local or a comparison, on
-        -- any value the literals make: the value is mentioned with them.
+        -- Lua calls a class's metamethods on its own for `tostring`, `<close>` locals and comparisons. Mention them
+        -- here because any value created by this literal can trigger them.
         for _, meta in ipairs({ "__tostring", "__close", "__lt", "__le" }) do
           LoadOrder.mention(ctx.load, ctx.within, e, LoadOrder.of_static(n.decl, meta, quoted(Types.decl_name(n.decl) .. "." .. meta)))
         end
@@ -842,8 +844,8 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
         local close = nearest(name, names_of(ctx, n))
         local advised = Refusals.advised(n.decl, name)
         local fixed = Naming.fixed(ctx, n.decl.module)
-        -- With no name near it, the fields it may mean are told, which are those the literal does not give: `timeout` for
-        -- `timeout_ms`, `retry` for `retries`.
+        -- When no field name is close, list the remaining fields that the literal does not give (such as `timeout`
+        -- for `timeout_ms`, or `retry` for `retries`).
         local told = if fixed then Naming.members_told(ctx, n, name, close) elseif close == "" then
           Naming.members_told(ctx, n, name, close, TableLiterals.fields_left(ctx, e, n)) else nil end
         local written = if close ~= "" then "write " .. quoted(close) .. (if told ~= nil then "; " else ", or " end) else "" end
@@ -857,8 +859,8 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
         local want = put_in(ctx, n, field.type)
         Naming.wants(ctx, n.decl.module, value)
         local v = ctx.walk.expr(ctx, value, want)
-        -- A field of the language's `metatable` declared `any` (`__index`, `__newindex`) is read by Lua alone, which
-        -- takes any value there, as a parameter declared `any` does.
+        -- A `metatable` field declared `any` (`__index`, `__newindex`) is read only by Lua, which accepts any value
+        -- there, like a parameter declared `any`.
         local lua_reads = n.decl.name == "metatable" and #n.decl.names == 1 and #n.args == 1 and
           (n.decl.module == "lang.prelude" or n.decl.module == "checker.prelude")
         ctx.wanted_by = n.decl.module
@@ -913,7 +915,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       fix = add .. ": a class literal lists every field, a field not yet known as its empty value (`fd = -1`)" ..
         (if optional_field ~= nil then " and a `?` field as `" .. optional_field.name .. " = nil`" else "" end)
     elseif Naming.fixed(ctx, n.decl.module) then
-      -- The program cannot make the field one that may be left out: it is told what the field takes.
+      -- The program cannot make the field optional, so the fix shows what the field takes.
       fix = add .. " (" .. table.concat(typed, ", ") .. ")" ..
         (if optional_field ~= nil then ", with `" .. optional_field.name .. " = nil` for no value" else "" end)
     else
@@ -928,10 +930,11 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
   return n
 end
 
---- The member of the union `u` that the literal `e` is, or nil with the error reported. `written` is `u` as the program
---- names it, where `u` is the type a recursive alias names.
+--- Returns the member of union `u` that literal `e` matches, or nil after reporting an error. `written` is how the
+--- program names `u`, when `u` is the type named by a recursive alias.
 function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written: Type): Type?
-  -- Every type of `types` quoted once, in order, without the `nil`: the arms of a type a message names.
+  -- Returns each type in `types` quoted once, in order, without `nil`. These are the arms of a type that a message
+  -- lists.
   local function arms_named(types: {Type}): {string}
     local out: mut {string} = {}
     local seen: mut {integer: boolean} = {}
@@ -945,8 +948,8 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
     return out
   end
 
-  -- Whether a literal of the given `shape` could make a value of `m`, an array, a map, a record or a class: positional
-  -- items make an array, or a record with an array part; items with keys make a map or a record.
+  -- Returns whether a literal of `shape` can make a value of `m` (an array, map, record or class). Positional items
+  -- make an array or a record with an array part. Items with keys make a map or a record.
   local function made_from(m: Type, shape: string): boolean
     if (m.tag == "array") then
       return shape == "positional"
@@ -974,8 +977,8 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
       "write a value of one of its members", { show(ctx, written) })
     return nil
   end
-  -- The kinds of item tell an array from a map, and a record that has an array part from one that has not.
-  -- `name =` and `[k] =` are one kind of item here: both give a key. Only a positional item beside them mixes.
+  -- The item kinds distinguish an array from a map, and a record with an array part from one without. Both `name =`
+  -- and `[k] =` count as keyed items. Only a positional item alongside a keyed item mixes kinds.
   local shape = "empty"
   local positional, keyed = false, false
   for _, item in ipairs(e.items) do
@@ -1011,9 +1014,9 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
   if #candidates == 1 then
     return candidates[1]
   end
-  -- A tag: a named item whose string value is a value of the enum a member's field of that name has, where every
-  -- candidate has an enum there, as a tag is. Another member with the value too is `untagged_union` where the union is
-  -- declared, and leaves the literal ambiguous here.
+  -- Match by tag: a named item whose string value belongs to the enum field of that name, when every candidate has an
+  -- enum there. If another candidate also allows that value, the union declaration gets `untagged_union` and the
+  -- literal stays ambiguous here.
   for _, item in ipairs(e.items) do
     local name = TableLiterals.item_name(item)
     local value = if item.kind == "Named" then peel(item.value) elseif item.kind == "Keyed" then peel(item.value) else nil end
@@ -1041,8 +1044,8 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
       end
     end
   end
-  -- A record told by being there: the one candidate that declares every field the literal names, where each
-  -- candidate is a record.
+  -- Match by fields: when every candidate is a record, pick the single candidate that declares every field the
+  -- literal names.
   local every_record = true
   for _, m in ipairs(candidates) do
     every_record = every_record and (m.tag == "named") and not m.value and m.decl.kind == "record"
@@ -1090,10 +1093,10 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
   return nil
 end
 
---- The type to read from when the value of `node` has type `t`: `t` without its nil, after reporting that it may
---- be nil. Nil where the access has nothing to read (an error already reported, or `invalid`). `bare` says the error
---- has no rewrite to `node!`: a spread, which a nil value does not raise for as an index does, or a path a function
---- definition names.
+--- Returns the readable type for `node` of type `t`: `t` without nil, after reporting that `node` may be nil. Returns
+--- nil when there is nothing to read (an error already reported, or `invalid`). When `bare` is true, the error omits
+--- the `node!` rewrite. Use `bare` for a spread, where nil does not raise like an index does, or for a path in a
+--- function definition.
 function TableLiterals.readable(ctx: Ctx, node: Ast.Node, t: Type, what: string, bare?: boolean): Type?
   local tag = t.tag
   if tag == "invalid" or tag == "never" then
@@ -1116,14 +1119,14 @@ function TableLiterals.readable(ctx: Ctx, node: Ast.Node, t: Type, what: string,
 end
 local readable = TableLiterals.readable
 
---- Whether `e` is a float written as a number, with a sign or none, which is no NaN.
+--- Returns whether `e` is a float literal (with or without a sign), which cannot be NaN.
 local function written_float(e: Ast.Exp): boolean
   local at = peel(e)
   if at.kind == "Unary" and at.op == "-" then at = peel(at.operand) end
   return at.kind == "Float"
 end
 
---- Holds the key `e` of a literal given to `{any: any}` to be neither nil nor NaN, for which Lua raises.
+--- Checks that key `e` in a `{any: any}` literal is neither nil nor NaN, both of which make Lua raise.
 local function any_key(ctx: Ctx, e: Ast.Exp)
   local key = TableLiterals.readable(ctx, e, ctx.walk.expr(ctx, e, nil), "it cannot be a key")
   if key == nil or written_float(e) then return end
@@ -1143,18 +1146,18 @@ local function any_key(ctx: Ctx, e: Ast.Exp)
   end
 end
 
---- A table literal. Checked against a type it is a record, a class, an array or a map as that type is; with no type it
---- is an array or a map of the join of its items.
+--- Checks a table literal. Against an expected type, it produces a record, class, array or map matching that type.
+--- With no expected type, it produces an array or map from the join of its items.
 function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): Type
-  --- A literal that begins with a spread, `{ ...r, field = v }`: a copy of the record `r` with the fields written after
-  --- the spread given their own values. The spread is the first item, and the only one. Its source is a record, not
-  --- nilable, and a value of the record wanted, or of the record the literal is made of where none is wanted: the
-  --- copy is a value of that record. The fields after it are checked as those of a literal of the record are, and the
-  --- literal need not give the fields the spread does. A record with an array part is refused, since the spread would
-  --- drop the array. The code generator is told, by `spreads`, the fields the spread copies.
+  --- Checks a spread literal `{ ...r, field = v }`, which copies record `r` with the trailing fields overridden. The
+  --- spread must be the first and only spread item. Its source must be a non-nilable record matching the expected
+  --- record, or any record when none is expected. The copy has that record type. Trailing fields follow the rules of
+  --- a record literal, except the literal need not repeat fields supplied by the spread. A record with an array part
+  --- is rejected because the spread would drop the array. Stores the copied fields in `spreads` for the code
+  --- generator.
   local function spread_literal(): Type
     local items = e.items
-    -- Checks the items after the first, which are no part of the literal that was refused.
+    -- Checks the items after the first when the spread is refused.
     local function items_after_first()
       local rest: mut {Ast.Item} = {}
       for i, item in ipairs(items) do
@@ -1254,9 +1257,10 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
     return TableLiterals.literal_record(ctx, e, made)
   end
 
-  -- Reports each key a table literal gives a second time: a name (`a = 1`), a constant key (`["a"]`, `[1]`, `[true]`), or the
-  -- place of a positional item (`{ "x", [1] = "y" }`). The second value would replace the first, whatever type the literal is
-  -- checked against, so this stands apart from the shape of the literal. A name and the same string as a key are one key.
+  -- Reports duplicate keys in a table literal: a field name (`a = 1`), a constant key (`["a"]`, `[1]`, `[true]`), or
+  -- the index of a positional item (`{ "x", [1] = "y" }`). Because the second value overwrites the first regardless
+  -- of expected type, this check runs independently of the literal's shape. A field name and the same string key
+  -- count as the same key.
   local seen: mut {string: boolean} = {}
   local place = 0
   local spread = false
@@ -1299,7 +1303,7 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
     TableLiterals.items_unshaped(ctx, e.items)
     return want
   elseif Types.any_table(want) then
-    -- A table nothing is known of may hold any key and any value, and so may a literal written in it.
+    -- A table whose types are unknown may hold any key and any value, and so may a literal inside it.
     local function given(value: Ast.Exp)
       local _ = ctx.walk.expr(ctx, value, if peel(value).kind == "Table" then want else ctx.store.any end)
     end

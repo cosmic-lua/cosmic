@@ -1,38 +1,28 @@
 --- The lexer of the checker's grammar: Lua 5.5's tokens with the grammar's changes.
 ---
---- `lex` reads a whole source and returns its tokens and its errors. It
---- never raises and does not stop at a problem: an unterminated string or
---- long comment, a stray byte, a malformed number or a bad escape is a token
---- of kind `$ERR$` with an [`Error`], and lexing goes on, so one run reports
---- several problems. An unterminated short string ends at the end of its
---- line; an unterminated long string or long comment runs to the end of the
---- file, as in Lua, so it is the last problem the run finds. A form the
---- grammar cuts (a label, a long comment, a `_` in a
---- number, a hexadecimal float) is refused the same way. A cut form that has
---- a token of its own meaning (a long comment, a number) keeps that token and
---- gains an error. A cut form that has none (a label) is
---- an `$ERR$` token. A `;` is a token of its own, which [`lang.parser`] reads
---- where it ends a statement and refuses between a table's items. A `#!` first line is skipped, as Lua skips it: it is
---- no token and no error. A `goto` is a `keyword` token like any reserved
---- word, and [`lang.parser`] refuses the statement.
+--- `lex` reads a whole source and returns its tokens and its errors. It never raises and does not stop at a problem.
+--- An unterminated string or long comment, a stray byte, a malformed number or a bad escape becomes a `$ERR$` token
+--- with an [`Error`], and lexing goes on so one run reports several problems. An unterminated short string ends at
+--- the end of its line. An unterminated long string or long comment runs to the end of the file, as in Lua, so it is
+--- the last problem the run finds. A form the grammar cuts (a label, a long comment, a `_` in a number, a hexadecimal
+--- float) is refused the same way. A cut form with a token of its own meaning (a long comment, a number) keeps that
+--- token and gains an error. A cut form with none (a label) is an `$ERR$` token. A `;` is a token of its own, which
+--- [`lang.parser`] reads where it ends a statement and refuses between a table's items. A `#!` first line is skipped,
+--- as Lua skips it: it is no token and no error. A `goto` is a `keyword` token like any reserved word, and
+--- [`lang.parser`] refuses the statement.
 ---
---- The tokens and the comments between them hold every byte of the source
---- but whitespace: a token's `offset` and length and a comment's say where
---- each byte is, so a file is written back from them. A comment is not a
---- token. It is `--` to the end of the line, without the line break, and is
---- kept on the token after it, in `comments`. The final `$EOF$` token keeps
---- the comments after the last token.
+--- The tokens and the comments between them hold every byte of the source except whitespace. Each token's and
+--- comment's `offset` and length say where each byte is, so a file can be written back from them. A comment is not a
+--- token. It is `--` to the end of the line, without the line break, and is kept on the token after it, in
+--- `comments`. The final `$EOF$` token keeps the comments after the last token.
 ---
---- A line break is `\n`, `\r`, `\r\n` or `\n\r`, each one, as in Lua's own
---- lexer, whether it ends a line, follows a backslash in a short string or
---- stands in a long string (where it is value `\n`). Columns count bytes,
---- from 1. Where a source has no `\r`, a position is the one the fork's `lex`
---- gives, so what reads those reads these.
+--- A line break is `\n`, `\r`, `\r\n` or `\n\r`, as in Lua's own lexer. This holds whether it ends a line, follows a
+--- backslash in a short string, or stands in a long string (where its value is `\n`). Columns count bytes, from 1.
+--- Where a source has no `\r`, a position is the one the fork's `lex` gives, so what reads those reads these.
 ---
---- Every error has a `code`, a `msg` that says what is wrong and a `fix`
---- that says how to put it right in the program's own terms. [`Code`] is
---- an enum of [`lang.syntax_codes`], which holds the rule behind each code
---- beside the parser's; [`internal.build.error_catalog`] adds the checker's.
+--- Every error has a `code`, a `msg` that says what is wrong and a `fix` that says how to put it right in the
+--- program's own terms. [`Code`] is an enum of [`lang.syntax_codes`], which holds the rule behind each code beside
+--- the parser's. [`internal.build.error_catalog`] adds the checker's.
 ---
 --- The core never calls `setlocale`, so `%w` in the patterns below is ASCII.
 ---
@@ -77,8 +67,8 @@ local record Lexer
     "$EOF$"
   end
 
-  --- What an error is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.LexerCode`], whose rows say the
-  --- rule, why it holds and the fix.
+  --- The error code, so a reader does not parse `msg`. One of [`SyntaxCodes.LexerCode`], whose rows give the rule,
+  --- why it holds and the fix.
   type Code = SyntaxCodes.LexerCode
 
   --- A comment, `--` to the end of its line. It is kept on the token that
@@ -134,17 +124,13 @@ local record Lexer
     comments: {Comment}?
   end
 
-  --- The tokens of a source, in source order, the last an `$EOF$`: parallel
-  --- arrays indexed by token number, not a table for each token, because a
-  --- tree has millions of tokens. `kind`, `text`, `offset` and `y` hold every
-  --- token, and a reader that goes over the tokens reads them as arrays. One
-  --- that looks at a token here and there asks [`Lexer.kind`], [`Lexer.text`],
-  --- [`Lexer.offset`], [`Lexer.y`] and the functions beside them, which return
-  --- what an array read cannot: a value that is there. A field a token seldom
-  --- has is a map from the token number, and is read through the function
-  --- that returns a default where it is absent ([`Lexer.yend`],
-  --- [`Lexer.xend`], [`Lexer.long`]). A column is derived ([`Lexer.x`]). [`Lexer.token`]
-  --- copies one token out as a [`Token`].
+  --- The tokens of a source in source order, ending with `$EOF$`. They are parallel arrays indexed by token number,
+  --- not a table for each token, because a tree has millions of tokens. `kind`, `text`, `offset` and `y` hold every
+  --- token, so a reader that scans all tokens reads them as arrays. A reader that looks at single tokens calls
+  --- [`Lexer.kind`], [`Lexer.text`], [`Lexer.offset`], [`Lexer.y`] and the functions beside them, which return what
+  --- an array read cannot: a value that is there. A field a token seldom has is a map from the token number. Read it
+  --- through the function that returns a default when it is absent ([`Lexer.yend`], [`Lexer.xend`], [`Lexer.long`]).
+  --- A column is derived ([`Lexer.x`]). [`Lexer.token`] copies one token out as a [`Token`].
   record Tokens
     kind: mut {Kind}
     --- The source bytes of the token, exactly. A string token holds its
@@ -201,51 +187,51 @@ local record Lexer
   --- declaration file (`.d.tl`) lex alike.
   lex: function(source: string, name: string): Lexed
 
-  --- How many tokens there are, the `$EOF$` among them.
+  --- Returns the number of tokens, including `$EOF$`.
   count: function(tokens: Tokens): integer
 
-  --- The kind of token `i`, which is there: asking for another raises an error.
+  --- Returns the kind of token `i`. Raises an error if token `i` does not exist.
   kind: function(tokens: Tokens, i: integer): Kind
 
-  --- The source bytes of token `i`, which is there.
+  --- Returns the source bytes of token `i`, which must exist.
   text: function(tokens: Tokens, i: integer): string
 
-  --- The offset of the first byte of token `i`, which is there.
+  --- Returns the offset of the first byte of token `i`, which must exist.
   offset: function(tokens: Tokens, i: integer): integer
 
-  --- The line of the first byte of token `i`, which is there.
+  --- Returns the line of the first byte of token `i`, which must exist.
   y: function(tokens: Tokens, i: integer): integer
 
-  --- The column, from 1, of the first byte of token `i`, which is there.
+  --- Returns the column, from 1, of the first byte of token `i`, which must exist.
   x: function(tokens: Tokens, i: integer): integer
 
-  --- The length in bytes of token `i`, which is there.
+  --- Returns the length in bytes of token `i`, which must exist.
   length: function(tokens: Tokens, i: integer): integer
 
-  --- The offset one past the last byte of token `i`, which is there.
+  --- Returns the offset one past the last byte of token `i`, which must exist.
   stop: function(tokens: Tokens, i: integer): integer
 
-  --- The line of the last byte of token `i`, which is there.
+  --- Returns the line of the last byte of token `i`, which must exist.
   yend: function(tokens: Tokens, i: integer): integer
 
-  --- The column of the last byte of token `i`, which is there.
+  --- Returns the column of the last byte of token `i`, which must exist.
   xend: function(tokens: Tokens, i: integer): integer
 
-  --- Whether token `i` is a long string.
+  --- Returns whether token `i` is a long string.
   long: function(tokens: Tokens, i: integer): boolean
 
-  --- Token `i`, which is there, as a table of its own. It costs a table, so a
-  --- reader that looks at every token reads the arrays of [`Tokens`] instead.
+  --- Returns token `i`, which must exist, as a table of its own. It allocates a table, so a reader that looks at
+  --- every token reads the arrays of [`Tokens`] instead.
   token: function(tokens: Tokens, i: integer): Token
 
-  --- The place of the tokens `first` to `last`, which are there, from the first byte of `first` to the last of `last`;
-  --- a `last` before `first` is taken as `first`.
+  --- Returns the place of tokens `first` to `last`, which must exist, from the first byte of `first` to the last byte
+  --- of `last`. If `last` is before `first`, it is treated as `first`.
   span: function(tokens: Tokens, first: integer, last: integer): Place
 
-  --- The place of token `i`, which is there.
+  --- Returns the place of token `i`, which must exist.
   place: function(tokens: Tokens, i: integer): Place
 
-  --- `s` as a Lua string literal on one line: `%q`, with a newline written `\n`.
+  --- Returns `s` as a Lua string literal on one line: `%q`, with a newline written `\n`.
   lua_string: function(s: string): string
 
   --- Every reserved word, as `keyword` tokens: those of Lua, so each name of a Lua program is a name here.
@@ -254,13 +240,12 @@ local record Lexer
   --- Every [`Code`], in the order of its rows: the codes of [`SyntaxCodes.lexer`].
   codes: {Code}
 
-  --- The words that stay names and are read as keywords by the parser where
-  --- a declaration begins: `type` is a Lua function and `record` binds 49
-  --- times in the tree, so the lexer gives each an `identifier`. So it does
-  --- the other words the grammar adds to Lua's (`continue`, `mut`, `is`,
-  --- `as`, `asserts`, `userdata`), which the parser reads by their place.
+  --- The words that stay names and are read as keywords by the parser where a declaration begins. `type` is a Lua
+  --- function and `record` binds 49 times in the tree, so the lexer gives each an `identifier`. It does the same for
+  --- the other words the grammar adds to Lua (`continue`, `mut`, `is`, `as`, `asserts`, `userdata`), which the parser
+  --- reads by their place.
   declaration_words: {string}
-  --- The words Lua 5.5 reserves, which Lua reads as no name.
+  --- The words Lua 5.5 reserves, which cannot be names in Lua.
   lua_words: {string}
 
 end
@@ -313,8 +298,8 @@ local function shown(text: string): string
   return concat(hex)
 end
 
---- The length of the line break that begins at `i` of `text`, 0 where none
---- does. As in Lua, `\n`, `\r`, `\r\n` and `\n\r` are each one.
+--- Returns the length of the line break beginning at `i` in `text`, or 0 if none begins there. As in Lua, `\n`, `\r`,
+--- `\r\n` and `\n\r` are each one line break.
 local function break_at(text: string, i: integer): integer
   local c = byte(text, i)
   if c ~= NEWLINE and c ~= CARRIAGE_RETURN then
@@ -327,11 +312,9 @@ local function break_at(text: string, i: integer): integer
   return 1
 end
 
---- The line and the offset of its first byte after the line breaks in
---- `text`, which holds the source from offset `base`, and the offset of the
---- line before it. The offset of each line that begins in `text` is entered
---- in `tokens.line`. It reads the token's own bytes only, so a long line costs
---- what it holds.
+--- Scans line breaks in `text` (the source from offset `base`) and records each new line's offset in `tokens.line`.
+--- Returns the resulting line number, the offset of its first byte, and the offset of the previous line. Reads only
+--- the token's own bytes, so a long line costs what it holds.
 local function advance_lines(tokens: Tokens, text: string, base: integer, line: integer,
                              line_start: integer): integer, integer, integer
   local p = 1
@@ -349,10 +332,9 @@ local function advance_lines(tokens: Tokens, text: string, base: integer, line: 
   end
 end
 
---- What a token of several lines, whose bytes are `text` from offset `base`
---- and which begins on `line` at `line_start`, leaves the lexer at: the line
---- and the offset of the line that follows it, and the place of its last
---- byte (which is on the line before when it is a line break).
+--- Advances past a multi-line token whose bytes are `text` from offset `base`, starting on `line` at `line_start`.
+--- Returns the line and offset of the line that follows it, and the line and column of its last byte. If the last
+--- byte is a line break, its position is on the previous line.
 local function span_end(tokens: Tokens, text: string, base: integer, line: integer,
                         line_start: integer): integer, integer, integer, integer
   local yend, yend_start, previous = advance_lines(tokens, text, base, line, line_start)
@@ -389,8 +371,8 @@ local function escape_fix(bad: string): string
     " `\\xNN`, `\\ddd` up to 255, `\\u{NNN}` and a backslash before a line break"
 end
 
---- The last byte of the run that `pattern` (anchored, and one a run of nothing satisfies) matches at `init` of `source`:
---- `init - 1` for no byte at all, which is also where a match of nothing ends.
+--- Returns the last byte matched by `pattern` at `init` in `source`. `pattern` is anchored and may match an empty
+--- run. Returns `init - 1` when nothing matches, which is also where an empty match ends.
 local function run_end(source: string, pattern: string, init: integer): integer
   local _, e = find(source, pattern, init)
   if e == nil then
@@ -399,8 +381,8 @@ local function run_end(source: string, pattern: string, init: integer): integer
   return e
 end
 
---- Where the escape that begins at the backslash `s` of `source` ends, and
---- what is wrong with it: "" for a good escape, else the fix for it.
+--- Returns where the escape beginning at the backslash `s` in `source` ends, and what is wrong with it: "" for a
+--- valid escape, or the fix otherwise.
 local function check_escape(source: string, s: integer): integer, string
   local c = byte(source, s + 1)
   if c == nil then
@@ -440,10 +422,9 @@ local function check_escape(source: string, s: integer): integer, string
   return e, escape_fix(sub(source, s + 1, e))
 end
 
---- Reads a short string that is not a plain run of bytes between its quotes.
---- Returns where its closing quote is (0 when the line ends first), the
---- last byte the token holds, and the place of its first bad escape (0 when
---- every one is good), its length and what to do about it.
+--- Reads a short string that is not a plain run of bytes between its quotes. Returns five values: the closing quote's
+--- offset (0 if the line ends first), the token's last byte, and the offset (0 if all escapes are valid), length and
+--- fix of the first bad escape.
 local function read_string(source: string, pos: integer, quote: integer
 ): integer, integer, integer, integer, string
   local pattern = if quote == 34 then "[\"\\\r\n]" else "['\\\r\n]" end
@@ -543,8 +524,8 @@ local function numeral_end(source: string, pos: integer): integer
   return run_end(source, "^[%w_]*", i)
 end
 
---- The fix for a hexadecimal float of this finite or infinite `value`: it
---- written in decimal, which reads back as the same float.
+--- Returns the fix for a hexadecimal float of `value` (finite or infinite): `value` written in decimal, which reads
+--- back as the same float.
 local function hex_float_fix(value: number): string
   if value ~= value or value == math.huge or value == -math.huge then
     return "the value is out of range for a float: write a value a float holds, in decimal"
@@ -609,14 +590,14 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
   local line = 1
   local line_start = 1
 
-  -- A `#!` first line is the shell's, for a script run by its own name (`#!/usr/bin/env cosmic`), as Lua skips it: it is no
-  -- token and no comment, and its line break is read as any other, so every later token keeps its line.
+  -- A `#!` first line is for the shell, for a script run by its own name (`#!/usr/bin/env cosmic`), and Lua skips it.
+  -- It is neither a token nor a comment. Its line break is read like any other, so every later token keeps its line.
   if sub(source, 1, 2) == "#!" then
     pos = (find(source, "[\r\n]", 3) or (len + 1))
   end
-  -- A byte order mark is refused (`stray_byte`) and is a token of its own, as anywhere; where a `#!` line follows it,
-  -- that line is skipped too, as Lua's loader skips a mark and then the line, so the one error is not followed by a
-  -- cascade for the line's bytes. `shebang_after` is the offset the mark's token ends before.
+  -- A byte order mark is refused (`stray_byte`) as its own token, as anywhere else. When a `#!` line follows it, that
+  -- line is skipped too, as Lua's loader skips a mark and then the line. That prevents a cascade of errors for the
+  -- line's bytes. `shebang_after` is the offset the mark's token ends before.
   local shebang_after = if sub(source, 1, 5) == "\239\187\191#!" then 4 else 0 end
 
   -- Each pass reads the one token the core stopped at. A branch gives its `kind`, its `text` and the offset `e` of its
@@ -662,7 +643,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         pos = ce + 1
       end
     elseif b == 34 or b == 39 then
-      -- A string with an escape, or that its line ends.
+      -- A string with an escape, or one whose line ends.
       local x = pos - line_start + 1
       local close, stop, bad_at, bad_length, bad_fix = read_string(source, pos, b)
       local token_text = sub(source, pos, stop)
@@ -685,7 +666,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
             " next line end this line with `\\`, or write a long string `[[ ... ]]`",
           pos, stop - pos + 1, line, x)
       elseif bad_at > 0 then
-        -- The lines the token has are entered by now: the one the bad escape is on is the last that begins before it.
+        -- The token's lines are already recorded. The bad escape is on the last line that begins before it.
         local bad_line, bad_start = line, line_start
         while true do
           local following = line_offsets[bad_line + 1]
@@ -776,9 +757,9 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       line, line_start = yend, yend_start
     elseif b == 33 and not not_equal_at(source, pos) and ys[n] == line and
         (kinds[n] == "identifier" or kinds[n] == ")" or kinds[n] == "]") then
-      -- A `!` after a name, a call or an index on its line is the "must" of the value: `Fs.read(p)!`. What it
-      -- follows is the token before it, not the space between, and what comes after it is the next token, so
-      -- the tokens lex alike however a line spaces them.
+      -- A `!` after a name, a call or an index on the same line is the "must" of the value: `Fs.read(p)!`. It looks
+      -- at the token before it, not the space between, and what comes after is the next token. Tokens lex the same
+      -- regardless of spacing on the line.
       kind = "op"
       text = "!"
     else
@@ -820,7 +801,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
 
   tokens.kind[#tokens.kind + 1], tokens.text[#tokens.text + 1] = "$EOF$", ""
   tokens.offset[#tokens.offset + 1], tokens.y[#tokens.y + 1] = pos, line
-  -- Source that is not UTF-8 text is refused, once, at its first bad byte. Pure ASCII, nearly every file, holds none.
+  -- Non-UTF-8 source is refused once, at its first bad byte. Pure ASCII, which is nearly every file, has none.
   if find(source, "[\128-\255]") ~= nil then
     local good, bad = utf8.len(source)
     local refused: Lexer.Error? = nil
@@ -930,7 +911,7 @@ function Lexer.long(tokens: Lexer.Tokens, i: integer): boolean
   if kind == nil or text == nil then
     error("there is no token " .. tostring(i), 2)
   end
-  -- A long string begins with a bracket and a short one with a quote, which sorts before it.
+  -- A long string begins with `[`, and a short string begins with a quote, which sorts before `[`.
   return kind == "string" and text >= "["
 end
 

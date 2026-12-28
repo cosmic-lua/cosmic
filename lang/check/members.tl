@@ -15,9 +15,9 @@ local record Lookup
   KIND_WORDS: {Types.DeclKind: string}
 end
 
---- Whether the function type `given`, or the function it is when optional, takes a value of the declaration `decl` first: the
---- shape of a method of it. An optional method (`cb?: function(P): string`) is the function or nil: the receiver is the
---- function's.
+--- Whether the function type `given` (or the function inside it when optional) takes a value of `decl` as its first
+--- parameter, which is the shape of a method of `decl`. An optional method (`cb?: function(P): string`) is the
+--- function or nil, so the receiver is the function's.
 function Lookup.takes_receiver(ctx: Ctx, decl: Decl, given: Type): boolean
   local ft = ctx.store:non_nil(given)
   if not ((ft.tag == "fn")) then
@@ -32,11 +32,11 @@ function Lookup.takes_receiver(ctx: Ctx, decl: Decl, given: Type): boolean
 end
 local takes_receiver = Lookup.takes_receiver
 
---- The members of `decl` by name, or nil where it has no body to read. Where `value` they are those of the
---- declaration used as a value: the statics its `function R.m(...)` statements gave it besides, and no array part. The
---- table of a class holds its methods and statics and none of the fields of its values, so a class's value has no
---- field. A record's value keeps the fields it declares, since a module record declares its functions and constants
---- as fields.
+--- Returns the members of `decl` by name, or nil if `decl` has no body to read. When `value` is true, returns the
+--- members of `decl` used as a value: it includes the statics its `function R.m(...)` statements gave it, and has no
+--- array part. The table of a class holds its methods and statics and none of the fields of its values, so a class's
+--- value has no fields. A record's value keeps the fields it declares, since a module record declares its functions
+--- and constants as fields.
 function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
   local cache = if value then ctx.value_members else ctx.members end
   local held = cache[decl]
@@ -60,7 +60,8 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
     array_mut = not value and body.array_mut == true }
   local absent = ctx.program.absent[decl] or {}
   for _, f in ipairs(body.fields) do
-    -- A function field that every value holds and no statement gives the table of the functions is not in that table.
+    -- A function field that every value holds, and that no statement gives to the table of functions, is not in that
+    -- table.
     if not (value and (decl.kind == "class" or (absent[f.name] == true and takes_receiver(ctx, decl, f.type)))) then
       local list: mut {Member} = index.by_name[f.name] or {}
       list[#list + 1] = { type = f.type, mut = f.mut == true, method = false, params = f.params }
@@ -73,7 +74,7 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
     index.by_name[m.name] = list
   end
   if not value then
-    -- A declaration that lists an interface has the fields it leaves out from it.
+    -- A declaration inherits any field declared by a listed interface that the declaration leaves out.
     for _, f in ipairs(Declarations.inherited(ctx.store, ctx.judge, decl)) do
       index.by_name[f.name] = { { type = f.type, mut = f.mut == true, method = false, params = f.params } }
     end
@@ -91,16 +92,17 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
       index.by_name[name] = list
     end
   else
-    -- A function that takes a value of the declaration first (`function R.m(self: R, ...)`) has the shape of a method. The
-    -- table of a class is the metatable of its values, so `v:m(...)` reaches it at run time, as it reaches the methods
-    -- inside the class. A record's value has no metatable and holds no such function: the name is `receiving`, which a method
-    -- call alone reads ([`Fields.member_read`]), and the code generator writes the call as one of the function on the
-    -- declaration ([`Check.Checked`]'s `receivers`). Every such name is listed in `selfish` for [`Fields.field_unknown`] to
-    -- say what a read of it as a field is. The name cannot be one of the declaration's own: a class holds its members in one
-    -- namespace, and a record's function statement for a field it declares is not a static.
+    -- A function whose first parameter is a value of the declaration (`function R.m(self: R, ...)`) has the shape of
+    -- a method. A class table is the metatable of its values, so `v:m(...)` reaches the function at run time just
+    -- like a method inside the class. A record value has no metatable and holds no such function. Instead, the name
+    -- goes in `receiving`, which only a method call reads ([`Fields.member_read`]). The code generator then writes
+    -- the call as a call to the function on the declaration ([`Check.Checked`]'s `receivers`). Each such name also
+    -- goes in `selfish` so [`Fields.field_unknown`] can explain a field read of it. The name cannot be one the
+    -- declaration already declares. A class holds all its members in one namespace, and a record's function statement
+    -- for a declared field is not a static.
     --
-    -- The function of a generic declaration (`function Box.size<T>(self: Box<T>)`) has type parameters of its own, which a
-    -- call solves from the value it is called on ([`Calls.solve`]), so its type is taken as it is written.
+    -- A function of a generic declaration (`function Box.size<T>(self: Box<T>)`) has its own type parameters. A call
+    -- solves them from the value it is called on ([`Calls.solve`]), so its type is kept as written.
     for name, f in pairs(ctx.program.statics[decl] or {}) do
       if takes_receiver(ctx, decl, f.type) then
         index.selfish[name] = true
@@ -129,7 +131,7 @@ function Lookup.put_in(ctx: Ctx, n: Named, t: Type): Type
   return made
 end
 
---- The names of the members of `n`, for the nearest to a name that is none.
+--- Returns the member names of `n`, used to find the nearest match for an unknown name.
 function Lookup.names_of(ctx: Ctx, n: Named): {string}
   local out: mut {string} = {}
   local index = members_index(ctx, n.decl, n.value)

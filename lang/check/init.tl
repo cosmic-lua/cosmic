@@ -1,73 +1,72 @@
---- The checker's expressions and flow: every
---- expression and statement of a module's bodies typed against the declarations [`lang.declarations`] lowered,
---- by the relation of [`lang.relation`], under the facts [`lang.flow`] holds.
+--- The checker's expressions and flow: every expression and statement of a module's bodies is typed against the
+--- declarations [`lang.declarations`] lowered, using [`lang.relation`] and the facts held by [`lang.flow`].
 ---
---- [`Check.check`] walks a lowered module in source order. An expression is inferred ([`expr`]), with the type
---- the position expects where it has one, which only a literal uses: a table, a function, a string for an enum,
---- a boolean for `true`. What is inferred is then required to be below what the position wants, and where it is
---- not the error names the rule, the place and the change that fixes it ([`lang.check_codes`]).
+--- [`Check.check`] walks a lowered module in source order. [`expr`] infers each expression using the expected type of
+--- its position when there is one. Only literals use the expected type: tables, functions, strings for an enum, and
+--- booleans for `true`. The inferred type must be below the expected type. Otherwise, the error names the rule, the
+--- place, and the change that fixes it ([`lang.check_codes`]).
 ---
---- **Its files.** This file holds the spine of the walk (`expr`, [`lists_of`], the edges out of a condition) and the
---- statements; the modules of lang/check/ it requires hold the rest, each requiring only those below it:
+--- **Its files.** This file holds the spine of the walk (`expr`, [`lists_of`], and the edges out of a condition) and
+--- the statements. The modules of lang/check/ it requires hold the rest, each requiring only those below it:
 --- [`lang.check.context`] (the state of a check), [`lang.check.naming`], then members, refusals, names, values,
---- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls, operators and entry.
---- A module below the spine calls the walk through `ctx.walk` ([`Context.Ctx.Walk`]), which [`Check.check`] fills with
---- the functions of this file; this file calls them so too above where it defines them.
+--- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls, operators,
+--- and entry. A module below the spine calls the walk through `ctx.walk` ([`Context.Ctx.Walk`]), which
+--- [`Check.check`] fills with the functions of this file. This file also calls them through `ctx.walk` above where it
+--- defines them.
 ---
---- **What it checks.** Literals, names, fields, indexes, operators and concatenation; calls, with the first-match rule
---- of overloads; table literals against the expected type (records included); assignments, writes to fields (fixed
---- unless `mut`) and indexes (views are never written, and an array grows by an append); returns against the declared
---- list; conditions (booleans or optionals) and the honest `or` and `and`; numeric keys, views and `mut` collections,
---- records and maps.
+--- **What it checks.** Literals, names, fields, indexes, operators and concatenation; calls, with the first-match
+--- rule of overloads; table literals against the expected type (records included); assignments, writes to fields
+--- (fixed unless `mut`) and indexes (views are never written, and an array grows by an append); returns against the
+--- declared list; conditions (booleans or optionals) and the honest `or` and `and`; numeric keys, views and `mut`
+--- collections, records and maps.
 ---
---- **Generic calls.** A call of a generic function, an overload among them, instantiates it: each type parameter is
---- solved from the receiver and the arguments, then from the type the call is expected to return ([`lang.generics`]),
---- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert` and
---- `table.insert` are declarations of this ([`lang/stdlib.d.tl`]); a generic
---- function is a value of the function types its parameters can be taken from ([`lang.relation`]).
+--- **Generic calls.** Calling a generic function (including a generic overload) instantiates it. Each type parameter
+--- is solved from the receiver and arguments, then from the expected return type ([`lang.generics`]), and checked
+--- against its bound. The instantiated function is then applied like any other. `pcall`, `xpcall`, `ipairs`, `assert`
+--- and `table.insert` are declared this way ([`lang/stdlib.d.tl`]). A generic function is a value of the function
+--- types its parameters can be taken from ([`lang.relation`]).
 ---
 --- **Calls.** A method called through a union of declarations is typed when every member declares it alike once the
 --- receiver is the union, and reported (`not_callable`) otherwise. The last argument of a call may add values (a call
---- or `...` that ends in `T...`): they fill the parameters after the values known, each of which may stay empty, so
---- the call is held to `T?` for them and `T` for the rest parameter, and its literals are checked against the overload
---- taken. A function literal or a string literal fits an overload by its form: the arguments it takes, the enum that
---- has it.
+--- or `...` that ends in `T...`). Those values fill the remaining parameters, each of which may stay empty, so the
+--- call is held to `T?` for them and `T` for the rest parameter. Argument literals are checked against the overload
+--- taken. A function literal or a string literal fits an overload by its form: the arguments it takes, or the enum
+--- that has it.
 ---
---- **Classes.** A class is a nominal type, and its value is made by a table literal typed as the class that names
---- every field, `?` ones as `name = nil` ([`Check.Checked.literals`] tells the code generator which literals make
---- one); there is no other way to make one, so a declaration used as a value is a type of its own, no `setmetatable`
---- call is typed (`setmetatable_call`), and a literal or an `is` of a class is allowed only where the class's table
---- is in reach (`class_scope`). A `<close>` local holds a class or userdata record that declares `__close` as a
---- method, and never nil (`close_not_closable`).
+--- **Classes.** A class is a nominal type. A class value is made only by a table literal typed as the class that
+--- names every field, including `?` fields as `name = nil` ([`Check.Checked.literals`] tells the code generator which
+--- literals make one). There is no other way to make one: a declaration used as a value is a type of its own, and no
+--- `setmetatable` call is typed (`setmetatable_call`). A literal or an `is` check of a class is allowed only where
+--- the class's table is in reach (`class_scope`). A `<close>` local holds a class or userdata record that declares
+--- `__close` as a method, and never nil (`close_not_closable`).
 ---
---- **Flow.** The walk keeps what is known at the point it has reached ([`lang.flow`]): a place a test narrowed, a local
---- not yet assigned, and whether control reaches the point. A place is a local, or a path of fixed fields (not `mut`) of
---- a record, class or interface from one; it is narrowed by `x ~= nil`, `x == nil` and the truthiness of an optional,
---- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`),
---- `not`, `and` and `or` of these, `assert(c)`, and by a branch
---- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). An `if` meets
---- the ends of its arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
---- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
---- others to the lists it leaves until one of them is assigned alone ([`Context.Tie`]); a loop is walked to a fixed point, its
---- head being where the entry and the back edge meet.
---- An assignment drops the fact of the local and of the paths from it, then narrows the local to the view of the value's
---- type where that is below the declared type (an initializer likewise). A function
---- starts from the facts of the code around it except those of a local assigned after the function is made
---- ([`Scopes.Capture.after`]). The flow gives `missing_return`, `not_assigned` (a local declared with no value, read
---- or named by a function made before every path assigns it), `unreachable` and `narrowing_dropped`.
+--- **Flow.** The walk tracks what is known at the current point ([`lang.flow`]): narrowed places, unassigned locals,
+--- and whether control reaches the point. A place is a local, or a path of fixed fields (not `mut`) of a record,
+--- class, or interface from a local. A place is narrowed by `x ~= nil`, `x == nil`, the truthiness of an optional,
+--- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`), `not`, `and` and `or` of these,
+--- `assert(c)`, and a branch that ends its block (`return`, `break`, `continue`, or a call of a function declared
+--- `never`). An `if` meets the ends of its arms. The locals of `local ok, r = f()` are tied when `f` returns one of
+--- several lists (`pcall`, `xpcall`, or a function declared `(T) | (nil, E)`): testing one (`ok`, `not ok`,
+--- `ok == true`, `ok == nil`) narrows the others to the remaining lists until one of them is assigned alone
+--- ([`Context.Tie`]). A loop is walked to a fixed point, and its head is where the entry and the back edge meet. An
+--- assignment drops the facts for the local and any paths from it, then narrows the local to the view of the value's
+--- type when that is below the declared type (an initializer does the same). A function starts from the outer flow
+--- facts, except those of a local assigned after the function is made ([`Scopes.Capture.after`]). Flow checking
+--- reports `missing_return`, `not_assigned` (a local declared with no value, read or named by a function made before
+--- every path assigns it), `unreachable`, and `narrowing_dropped`.
 ---
---- **What it leaves.** A global the declarations lack, and a required module that returns nothing the checker has a type
---- for, are typed `invalid` and reported (`unchecked_binding`), so that no `invalid` is silent: the one that stands for a
---- mistake already reported, by this checker or by the lowering of the declarations, is the only other.
+--- **What it leaves.** A global the declarations lack, and a required module that returns nothing the checker has a
+--- type for, are typed `invalid` and reported (`unchecked_binding`). No `invalid` is silent. The only other `invalid`
+--- stands for a mistake already reported by this checker or by lowering the declarations.
 ---
---- **Types of names.** A local, parameter or loop variable has the type its annotation or value gives;
---- a name of a record or class used as a value ([`Fs.read`]) is the declaration's own type; a module
---- (`require("cosmic.fs")`) is the declaration it returns; a global is the declared global record or the value
---- a declaration file gives it ([`Declarations.Program.values`]).
+--- **Types of names.** A local, parameter or loop variable has the type its annotation or value gives. A record or
+--- class name used as a value ([`Fs.read`]) has the declaration's own type. A module (`require("cosmic.fs")`) is the
+--- declaration it returns. A global is the declared global record or the value a declaration file gives it
+--- ([`Declarations.Program.values`]).
 ---
---- **Spines.** A chain that leans left (`a + b + c`, `a.b.c`, `f()()`) is walked without recursion, so one of
---- any length is checked; what nests (arguments, the right operand of `..` and `^`, blocks) recurses as deep as
---- the parser lets it (200).
+--- **Spines.** A left-leaning chain (`a + b + c`, `a.b.c`, `f()()`) is walked without recursion, so a chain of any
+--- length is checked. Nested forms (arguments, the right operand of `..` and `^`, blocks) recurse as deep as the
+--- parser allows (200).
 local Ast = require("lang.ast")
 local Codes = require("lang.check_codes")
 local Declarations = require("lang.declarations")
@@ -187,28 +186,31 @@ local record Check
     errors: {Codes.Error}
     --- The type of each local, parameter and loop variable that was given one, by [`Scopes.Var.id`].
     vars: {integer: Type}
-    --- The class of each table literal that makes a value of a class, by the id of its node: what the code
-    --- generator writes as the class literal, a class of this module.
+    --- The class of each table literal that constructs a class value, by node id. Each is a class of this module that
+    --- the code generator writes as a class literal.
     literals: {integer: Decl}
-    --- The names of the fields a table literal with a spread copies from its source, in the order the record declares
-    --- them, by the id of the literal's node: what the code generator writes before the fields given after the spread.
+    --- The field names a table literal with a spread copies from its source, in the order the record declares them,
+    --- by the literal's node id. The code generator writes them before the fields given after the spread.
     spreads: {integer: {string}}
-    --- The record whose function each method call calls, by the id of the call (`v:m(...)` of `function R.m(self: R, ...)`, a
-    --- record that is no generic one): what the code generator writes as the call `R.m(v, ...)`, since a record's value holds
-    --- only its fields.
+    --- The non-generic record whose function a method call invokes (`v:m(...)` for `function R.m(self: R, ...)`), by
+    --- call node id. Because a record value holds only its fields, the code generator writes the call as
+    --- `R.m(v, ...)`.
     receivers: {integer: Decl}
-    --- How the code generator tests `v is R` for a record `R` that a run-time tag tells apart, by the id of the tested
-    --- type's node: the tag field and then the strings it holds in `R` (`{ "kind", "circle" }`), or `{ "" }` where `R`
-    --- is the one table the value may be, which `type(v) == "table"` tells.
+    --- How the code generator tests `v is R` for a record `R` distinguished by a run-time tag, by the tested type's
+    --- node id. Each entry lists the tag field followed by the strings it holds in `R` (`{ "kind", "circle" }`), or
+    --- `{ "" }` when `R` is the only table the value may be (tested with `type(v) == "table"`).
     tags: {integer: {string}}
     --- The reads of a place whose type a test narrowed, in source order: what the checker concluded, for a run
     --- that checks it ([`Check.Narrowed`]).
     narrowed: {Narrowed}
-    --- The typed boundaries the program declares, in source order ([`Check.Boundary`]): the parameters of every function
-    --- whose body was checked, bar the variadic one, a `self`, one whose type is `any`, and one with no type written (a function
-    --- literal that takes its parameters' types from where it is passed), the values a `return` of a declared list gives,
-    --- the fields of a record, class or interface an assignment writes, and the locals of a `local` that declares its types
-    --- or takes what a function of the Lua library returns.
+    --- The typed boundaries the program declares, in source order ([`Check.Boundary`]):
+    ---
+    --- - Parameters of every function whose body was checked, except the variadic parameter, `self`, parameters typed
+    ---   `any`, and parameters with no written type (a function literal that takes its parameter types from where it
+    ---   is passed).
+    --- - Values given by a `return` of a declared list.
+    --- - Fields of a record, class or interface written by an assignment.
+    --- - Locals of a `local` that declares its types or takes what a Lua library function returns.
     boundaries: {Boundary}
     --- The type of each expression that was typed, by the id of its node (empty where the check was asked not to keep them,
     --- `typed` false; kept by default): the type report the readers of the build take ([`lang.driver`]). A name, a
@@ -224,10 +226,11 @@ local record Check
     callees: {integer: Type}
   end
 
-  --- Checks `input`, which `program` has lowered into `lowered` ([`Declarations.Program.lower`]), and returns
-  --- its errors. The modules it requires must be lowered: a type whose declaration has no body raises
-  --- `relation: <declaration> is not defined`. With `typed` false the type of each node is not kept ([`Check.Checked.types`]),
-  --- which saves the time of recording them; the hints, which read what they need as they go, are the same.
+  --- Checks `input`, which `program` has lowered into `lowered` ([`Declarations.Program.lower`]), and returns its
+  --- errors. The modules it requires must be lowered. A type whose declaration has no body raises
+  --- `relation: <declaration> is not defined`. When `typed` is false, node types are not kept
+  --- ([`Check.Checked.types`]), which saves the time of recording them. The hints are the same, since they read what
+  --- they need as they go.
   check: function(program: Declarations.Program, input: Declarations.Input, lowered: Declarations.Lowered,
                   typed?: boolean): Checked
 
@@ -237,10 +240,10 @@ local record Check
   --- The rule behind each code of [`lang.check_codes`].
   catalog: {Codes.Row}
 
-  --- What the fix of a value that is none of the arms of a recursive alias adds, and what a table literal wanted as an
-  --- interface is told in place of the generic fix, by the type (`<module> <name>`): the library's own advice for the type it
-  --- declares, in words that name its functions. A key `<module> <name> .<field>` is what the fix of a field the type
-  --- does not have adds: a field it had once.
+  --- Library advice for declared types, naming their functions, keyed by `<module> <name>`. It is added to the fix
+  --- when a value matches none of the arms of a recursive alias, and replaces the generic fix when a table literal is
+  --- expected as an interface. A key `<module> <name> .<field>` is added to the fix for a field the type does not
+  --- have (a former field).
   advice: {string: string}
 end
 
@@ -275,23 +278,30 @@ Check.advice = Refusals.advice
 
 -- What a test of the length of an array shows, and what an index read may rely on.
 --
--- An array holds the keys 1 to `#t` and no others (`array_of_optional` and `array_hole` keep it so) where its element is
--- never nil at run time ([`Tests.dense`]), so `t[n]` is an element wherever `#t` is at least `n`. A test of `#place`
--- against an integer literal gives the flow that fact for the first indexes ([`Flow.know_length`]) of a place that holds
--- an array: a local, or fixed fields from one. So does a test that `place[k]` is not nil ([`Tests.has_element`]), for a
--- literal `k` of 1 or more or `#place`; for a local `k` it gives that the array has the key `k` holds ([`Flow.know_key`]),
--- until `k` is assigned. The fact stands until code runs that may shorten an array: a call (but `assert`, `type` and an
--- inert call [`Tests.inert_callee`], which run no code of the program), a write of a literal nil to an index (the array
--- may be under another name), the iterator of a generic `for` and the scope of a `<close>` local, whose handler runs when
--- it ends. A function made at the point does not inherit it ([`Flow.enter`]), and an assignment to the place takes it
--- away like any fact of the place.
+-- When an array's element is never nil at run time ([`Tests.dense`]), the array holds the keys 1 to `#t` and no
+-- others (`array_of_optional` and `array_hole` keep it so). So `t[n]` is an element whenever `#t` is at least `n`.
+--
+-- Testing `#place` against an integer literal records that fact for the first indexes ([`Flow.know_length`]) of an
+-- array place (a local, or fixed fields from one). Testing that `place[k]` is not nil ([`Tests.has_element`]) does
+-- the same when `k` is a literal of 1 or more or `#place`. When `k` is a local, it records that the array has the key
+-- `k` holds ([`Flow.know_key`]), until `k` is assigned.
+--
+-- The fact stands until code runs that may shorten an array:
+--
+-- - a call, except `assert`, `type` and an inert call ([`Tests.inert_callee`]), which run no code of the program
+-- - a write of a literal nil to an index (the array may be under another name)
+-- - the iterator of a generic `for`
+-- - the scope of a `<close>` local, whose handler runs when the scope ends
+--
+-- A function made at that point does not inherit the fact ([`Flow.enter`]), and an assignment to the place clears it
+-- like any fact of the place.
 --
 -- A `table.move` that may copy a nil or leave a hole is refused (`array_hole`, [`Writes.move_dense`]), so a move keeps the
 -- density this relies on.
 
---- The edges of the condition `e` in the state `f`: the states where it is true and where it is false. The test of a
---- place narrows it; `not`, `and` and `or` combine what their operands say, the right operand under the left's edge;
---- a literal `true` or `false` leaves one edge unreachable.
+--- Returns the states where condition `e` is true and where it is false, starting from state `f`. Testing a place
+--- narrows it. `not`, `and` and `or` combine their operands' states, with the right operand under the left's edge. A
+--- literal `true` or `false` leaves one edge unreachable.
 local function edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State, Flow.State
   local at = peel(e)
   if (at.kind == "Unary") then
@@ -378,9 +388,9 @@ local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt
   end
   if callee ~= nil and (callee.kind == "Name") and callee.binding == nil and callee.text == "assert" and first ~= nil then
     local yes, _ = edges(ctx, ctx.flow, first)
-    -- The test is read in the state after the arguments, and a call among them (the test's own or one after it) may have
-    -- shortened an array the test showed to be long: the facts of lengths are what the arguments leave, none that the
-    -- test adds.
+    -- The test is read in the state after the arguments, and a call among them (the test's own or one after it) may
+    -- have shortened an array the test showed to be long. The length facts are only what the arguments leave, not
+    -- what the test adds.
     for _, given in ipairs(args) do
       if Tests.has_call(ctx, given) then
         yes = Flow.forget_lengths(yes)
@@ -391,8 +401,8 @@ local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt
   end
 end
 
---- [`Calls.dispatch`], with the `module` that declares its callee ("" where the walk did not read one) known to the
---- argument errors it files, and the module of the call around it restored after.
+--- Calls [`Calls.dispatch`] with `module` (the module declaring the callee, or "" where the walk did not read one)
+--- set for argument errors, then restores the enclosing call's module.
 local function dispatch_call(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee: string, module: string, ft: Type,
                              cands: {Type}?, args: {Ast.Exp}, recv: Type?, recv_node: Ast.Node?, expected: Type?): {Alt}
   local outer = ctx.callee_module
@@ -465,8 +475,8 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
   return dispatch_call(ctx, node, callee, callee_text, module, ft, cands, node.args, nil, nil, expected)
 end
 
---- The type of a read of `node` in a value of type `t` that nothing is read from: that of untrusted data is untrusted data
---- too where a marker holds the read ([`Context.kept`]), or what its place wants.
+--- Returns the type of reading `node` from a value of type `t` that cannot be read. For untrusted data, the result is
+--- untrusted data where a marker holds the read ([`Context.kept`]), or what its place expects.
 local function of_any(ctx: Ctx, node: Ast.Node, t: Type, expected: Type?): Type
   return if t.tag == "any" then Context.kept(ctx, node, expected or t) else ctx.invalid end
 end
@@ -474,7 +484,7 @@ end
 --- A method call `object:name(args)` whose object has type `object`.
 local function apply_method(ctx: Ctx, node: Ast.MethodCall, object: Type, expected: Type?): {Alt}
   local text = text_of(ctx, node.object) .. ":" .. node.name
-  -- A walk of the call again (a loop's quiet rounds) decides afresh whether it calls a record's function.
+  -- Walking the call again (in a loop's quiet rounds) decides afresh whether it calls a record's function.
   ctx.receivers[node.id] = nil
   local t = readable(ctx, node.object, object, "it has no method " .. quoted(node.name) .. " to call")
   if t == nil then
@@ -517,9 +527,9 @@ end
 
 -- Expressions: the spine --------------------------------------------------------------------
 
---- The type of the read of a name: the type the facts hold of it, else the type it was declared with. A local that
---- no path has assigned yet is refused (`not_assigned`) and taken as assigned from there on. Where no path comes, as in the
---- condition of a `repeat` whose body always returns, none leaves it unassigned.
+--- Returns the type of reading a name: the type the facts hold for it, else its declared type. A local that no path
+--- has assigned yet is refused (`not_assigned`) and treated as assigned from there on. Where no path reaches, such as
+--- the condition of a `repeat` whose body always returns, no path leaves it unassigned.
 local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
   if ctx.unfilled_n > 0 then
     Unfilled.read(ctx, e, expected)
@@ -653,9 +663,9 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
   return ctx.invalid, nil
 end
 
---- The type of the key `key` of a first store into an unfilled table, checked ahead of the store: what it reports is
---- reported again where the store is checked, so it is dropped, unless the key itself filled or refused an unfilled
---- local, which is not asked again.
+--- Returns the type of `key` for a first store into an unfilled table, checked ahead of the store. Its errors are
+--- dropped because the store check reports them again. They are kept if `key` itself filled or refused an unfilled
+--- local, which is not checked again.
 local function quiet_key(ctx: Ctx, key: Ast.Exp): Type
   local mark, held, body_errors = #ctx.errors, ctx.unfilled_n, ctx.body_errors
   local k = ctx.walk.expr(ctx, key, nil)
@@ -668,7 +678,7 @@ local function quiet_key(ctx: Ctx, key: Ast.Exp): Type
   return k
 end
 
---- The type of `e`, and the lists it returns where `wants_lists` and it is a call.
+--- Returns the type of `e`, and the lists it returns when `wants_lists` is true and `e` is a call.
 local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: boolean): Type, {Alt}?
   local base = #ctx.spine
   local node: Ast.Exp = e
@@ -692,7 +702,8 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
     ctx.spine[#ctx.spine + 1] = node
     node = nxt
   end
-  -- The `and` of a ternary that a marker holds is given what the whole is wanted as: its middle is an answer of it.
+  -- The `and` of a ternary held by a marker gets the whole expression's expected type, because its middle operand is
+  -- one of its results.
   local outer = ctx.spine[base + 1]
   local ternary: Ast.Exp? = nil
   if expected ~= nil and outer ~= nil and outer.kind == "Binary" and outer.op == "or" and Context.on_held_line(ctx, outer) then
@@ -794,8 +805,8 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
 end
 
---- Whether the assignment `s` gives the local `held` a value that nothing reads: each read of it stands before `s`, in the
---- function that declares it, and no loop that began after `held` was declared brings one round again.
+--- Returns whether the assignment `s` gives `held` a value that nothing reads. That holds when every read is before
+--- `s` in the declaring function, and no loop that began after `held` was declared can reach a read again.
 local function unread_after(ctx: Ctx, s: Ast.Node, held: Scopes.Var): boolean
   if #held.captures > 0 or #held.reads == 0 then
     return #held.reads == 0
@@ -812,8 +823,9 @@ local function unread_after(ctx: Ctx, s: Ast.Node, held: Scopes.Var): boolean
   return true
 end
 
---- The name that the statement `node` gives its value `i` to and drops it by: a local that begins with `_` and that nothing
---- reads, or nothing after an assignment. Nil for any other. A `<close>` local is read where its block ends.
+--- Returns the name through which `node` drops its `i`-th value, or nil. A name drops a value if it is a local
+--- starting with `_` that nothing reads, or nothing reads after an assignment. A `<close>` local is read when its
+--- block ends.
 local function dropping_name(ctx: Ctx, node: Ast.Node, i: integer): string?
   local id: integer? = nil
   if node.kind == "Local" then
@@ -831,13 +843,13 @@ local function dropping_name(ctx: Ctx, node: Ast.Node, i: integer): string?
   return if unread then held.name else nil end
 end
 
---- Reports each of `values`, given by the statement `node` to `n` names, that is a call whose lists of values one unread
---- name drops: Lua keeps the first value alone of a call in parentheses, of one before the last value ([`Ctx.kept`]), and
---- of the last value, whose lists are `lists`, where no name is left to take the rest. [`check_counts`] tells one given to a
---- lone name.
+--- Reports each expression in `values` (given by `node` to `n` names) that is a call whose lists of values an unread
+--- name drops. Lua keeps only the first value of: a parenthesized call, a call before the last value ([`Ctx.kept`]),
+--- or the last value (whose lists are `lists`) when no name is left for the rest. [`check_counts`] handles a call
+--- given to a lone name.
 ---
---- The value of an `if` expression, the right operand of `or`, and `f() or nil` give the name what the call inside them
---- kept. The left operand of another `or` drops nothing unseen: the program says what stands in for the value.
+--- The value of an `if` expression, the right operand of `or`, and `f() or nil` give the name what the call inside
+--- them kept. The left operand of another `or` drops nothing unseen: the program says what stands in for the value.
 local function check_dropped(ctx: Ctx, node: Ast.Node, n: integer, lists: {Alt}?, values: {Ast.Exp})
   for i, value in ipairs(values) do
     local function look(given: Ast.Exp)
@@ -880,7 +892,8 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
     if bound ~= nil and bound.attr ~= "close" then
       ctx.discards[bound.id] = "local " .. Naming.bound(several, true) .. " = " .. Naming.call(ctx, last)
     end
-    -- One name keeps the first value alone: `string?` from `Fs.read(path)`, or refused where the lists are not told apart.
+    -- One name keeps only the first value: `string?` from `Fs.read(path)`, or is refused when the lists cannot be
+    -- told apart.
     local first = ValueLists.kept_value(ctx, last, several)
     if first.tag == "invalid" then
       return false
@@ -907,13 +920,12 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   return true
 end
 
---- Whether a value of type `t` is one of a class or userdata record that declares `__close` as a method that
---- is what Lua calls ([`Declarations.close_is_callable`], the one check a class's declaration is held to as well): the
---- value, and the error object if it likes, returning nothing. Every overload must be one. That is what a `<close>`
---- local holds. The declaration of a userdata record is
---- taken as true: whether any declaration matches its implementation is not this rule's to ask. A record or interface
---- is made by a table literal and may lack the member. `invalid` and `never` stand for a mistake already reported. Nil is
---- for [`check_closable`] to refuse.
+--- Returns whether `t` is a class or userdata record declaring `__close` with Lua's signature
+--- ([`Declarations.close_is_callable`], which class declarations must also pass). The method takes the value,
+--- optionally the error object, and returns nothing; every overload must match. That is what a `<close>` local holds.
+--- A userdata record's declaration is trusted; whether a declaration matches its implementation is outside this rule.
+--- A record or interface is made by a table literal and may lack the member. `invalid` and `never` represent errors
+--- already reported. Nil is left for [`check_closable`] to refuse.
 local function closable(t: Type): boolean
   local tag = t.tag
   if tag == "nil" or tag == "invalid" or tag == "never" then
@@ -945,7 +957,7 @@ local function closable(t: Type): boolean
   return false
 end
 
---- Whether control leaves the block `b` at its last statement, as a jump or a call of `error` says.
+--- Returns whether control leaves block `b` at its last statement via a jump or a call to `error`.
 local function ends_in_jump(b: Ast.Block): boolean
   local last = b.stats[#b.stats]
   if last == nil then return false end
@@ -957,11 +969,15 @@ local function ends_in_jump(b: Ast.Block): boolean
   return last.kind == "Return" or last.kind == "Break" or last.kind == "Continue"
 end
 
---- The rewrite of `local b <close>, why = f()` in the statement `s` where the statement `after` it is
---- `if b == nil then ... end`, whose block control leaves: the value is bound to a name of its own (`b_opened`), the test asks
---- that name, and `local b <close> = b_opened` stands after the test (`_b` where nothing else reads `b`). Nil where `after` is another statement, its block names
---- `b`, a comment stands in the text or after it on its line, the program has a new name already, `b` is compared with nil again
---- (the new local is never nil), or the block may `continue` a `repeat` past the new local.
+--- Returns a rewrite for `local b <close>, why = f()` in `s` when `after` is `if b == nil then ... end` and control
+--- leaves the block. The rewrite binds the value to `b_opened`, tests `b_opened`, and puts
+--- `local b <close> = b_opened` after the test (using `_b` if nothing else reads `b`). Returns nil if:
+--- - `after` is another statement,
+--- - the block mentions `b`,
+--- - a comment appears in the text or after it on the same line,
+--- - the program already uses the new name,
+--- - `b` is compared with nil again (the new local is never nil), or
+--- - the block may `continue` a `repeat` past the new local.
 local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast.Stat?): Codes.Rewrite?
   if after == nil or after.kind ~= "If" or #after.arms ~= 1 or after.else_body ~= nil then
     return nil
@@ -1017,9 +1033,9 @@ local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast
   return { before = "", after = "", text = table.concat(parts), place = Lexer.span(tokens, s.first, after.last) }
 end
 
---- Reports the `<close>` local `b`, of type `t`, unless it holds a class or userdata record that declares `__close` as a
---- method, and is never nil: Lua closes nothing for nil, so an opener that failed would pass unseen. `written` is the value
---- it is given, and `declared` is the type of that value where `t` is one the program wrote. `rewrite` puts right a local
+--- Reports the `<close>` local `b` (of type `t`) unless it holds a non-nil class or userdata record that declares
+--- `__close` as a method. Lua closes nothing for nil, so a failed opener would go unseen. `written` is the value it
+--- is given, and `declared` is the type of that value when `t` is a type the program wrote. `rewrite` fixes a local
 --- that may be nil ([`opened_rewrite`]).
 local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.Exp, declared?: Type, rewrite?: Codes.Rewrite)
   if closable(t) then
@@ -1042,9 +1058,9 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.E
     end
     return
   end
-  --- The type that `closable` refused in `ty` (`ty` itself, or the first member of a union that is none) when it is an
-  --- interface or record with a `__close` function, declared or inherited: what a library can mean to be closed and has not
-  --- made a class. Nil for any other type.
+  --- Returns the type that `closable` refused in `ty` (`ty` itself, or the first non-closable member of a union) if
+  --- it is an interface or record with a declared or inherited `__close` function. This catches types a library meant
+  --- to be closed without making them a class. Returns nil for any other type.
   local function close_without_class(ty: Type): Type?
     if ty.tag == "union" then
       for _, m in ipairs(ty.members) do
@@ -1085,7 +1101,8 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.E
     end
     return nil
   end
-  -- Why `held`, which `closable` refused, is no type of a `<close>` local: for a union, its first member that is none.
+  -- Returns why `held` (which `closable` refused) cannot be the type of a `<close>` local, using the first
+  -- non-closable member for a union.
   local function because(held: Type): string
     if held.tag == "union" then
       for _, m in ipairs(held.members) do
@@ -1139,8 +1156,9 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.E
       end), { show(ctx, t) })
 end
 
---- The type a local declared `declared` has after it is given a value of type `t`: the view of `t` where that is below
---- `declared`, else nil. A `mut` is a capability and no fact of a value, so a fresh `mut {T}` held by a `{T}` stays a view.
+--- Returns the narrowed type of a local declared `declared` after it receives a value of type `t`: the view of `t` if
+--- it is below `declared`, else nil. `mut` is a capability rather than a fact about a value, so a fresh `mut {T}`
+--- held by a `{T}` stays a view.
 local function value_narrowing(ctx: Ctx, t: Type, declared: Type): Type?
   local seen = view(ctx.store, t)
   local tag = seen.tag
@@ -1150,7 +1168,8 @@ local function value_narrowing(ctx: Ctx, t: Type, declared: Type): Type?
   return seen
 end
 
---- The local `id` is declared: another place than any of the same name, with no fact, and unset where it has no value.
+--- Declares local `id` as a new place separate from any earlier local of the same name, with no facts, and unset when
+--- it has no value.
 local function declare_local(ctx: Ctx, id: integer, unset: boolean)
   ctx.flow = Flow.declare(ctx.flow, id, unset)
 end
@@ -1174,16 +1193,17 @@ local function same_lists(a: {Alt}, b: {Alt}): boolean
   return true
 end
 
---- Ties the locals `ids`, which take all the values `vals` of one call `value` that returns one of several lists (`local ok,
---- r = pcall(f)`): a test of one local leaves the others what the lists it does not rule out give them, until one of the
---- locals is assigned alone ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends wherever a fact of a local
---- ends. Two calls that give the same locals the same lists make the same tie, which so stands after both branches of an
---- `if`. A local that a function assigns is no place, and ties nothing.
+--- Ties the locals `ids` that receive all values `vals` from a call `value` returning one of several lists
+--- (`local ok, r = pcall(f)`). Testing one local narrows the others to the types from the lists not ruled out, until
+--- one of the locals is assigned alone ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends
+--- wherever a fact of a local ends. Two calls giving the same locals the same lists make the same tie, so it holds
+--- after both branches of an `if`. A local assigned by a function is not a place and ties nothing.
 local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   local call = peel(value)
-  -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
-  -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
-  -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
+  -- An argument whose type was refused (`invalid`) may have caused overload resolution to pick an overload from the
+  -- remaining arguments, or solved a type parameter from it. Those lists say nothing about the function, so tying
+  -- them would cascade the error into tests of the results. A call to a single plain function has its own lists
+  -- regardless of its arguments.
   if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] == nil then
     for _, given in ipairs(call.args) do
       local at = peel(given)
@@ -1220,9 +1240,10 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   end
 end
 
---- Whether the lists the call `value` returns are what its function declares, where `reported` errors had been told before
---- it was checked: an error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists as they are, and no local
---- that takes them may be told a second error for it. One in what gave the function (`make(x):get()`) may have made its type.
+--- Returns whether the lists returned by `value` match what its function declares, given that `reported` errors were
+--- reported before checking it. An error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists
+--- intact, so locals receiving them must not get a second error. An error in the expression that produced the
+--- function (`make(x):get()`) may have affected its type.
 local function lists_stand(ctx: Ctx, value: Ast.Exp?, reported: integer): boolean
   return untrusted(ctx) == reported or (value ~= nil and ctx.plain_calls[peel(value).id] == reported)
 end
@@ -1258,7 +1279,7 @@ local function tie_assigned(ctx: Ctx, s: Ast.Assign, vals: Values)
   tie_locals(ctx, ids, value, lists)
 end
 
---- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
+--- Returns whether `e` is a literal, whose kind the checker sees directly and no code can falsify.
 local function literal_kind(e: Ast.Exp): boolean
   local k = e.kind
   return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
@@ -1278,9 +1299,9 @@ local function calls_library(e: Ast.Exp): boolean
   return callee.kind == "Name" and callee.binding == nil and callee.text ~= "pcall" and callee.text ~= "xpcall"
 end
 
---- Lists the names of the `local` `s` a checked run checks once it has run ([`Check.Boundary`]): each that declares its
---- type, and each that takes what a function of the Lua library returns, whose type is only declared. A name given a
---- literal is not.
+--- Records the names in `local` `s` that a checked run verifies after it runs ([`Check.Boundary`]). This includes
+--- each name with a declared type and each name receiving a Lua library call's return value (whose type is only
+--- declared). A name given a literal is excluded.
 local function local_boundaries(ctx: Ctx, s: Ast.Local, wants: {integer: Type})
   if ctx.quiet > 0 then
     return
@@ -1311,7 +1332,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
   for i, t in ipairs(s.types) do
     wants[i] = ctx.lowered.types[t.id] or ctx.invalid
     local b = s.bindings[i]
-    -- only a local made empty or from a table literal can take `mut ` as its fix: one made from a view needs a copy
+    -- Only a local made empty or from a table literal can take `mut ` as its fix; one made from a view needs a copy.
     local value = s.values[i]
     if b ~= nil and (#s.values == 0 or (value ~= nil and peel(value).kind == "Table")) then
       ctx.annotated[b.id] = t
@@ -1441,18 +1462,22 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
   local_boundaries(ctx, s, wants)
 end
 
---- The type of `object` to write a member of, after reporting what it may not be.
+--- Returns the type of `object` for a member write, after reporting what it may not be.
 local function writable_base(ctx: Ctx, object: Ast.Exp): Type?
   local t = expr(ctx, object, nil)
   return readable(ctx, object, t, "it has no member to write")
 end
 
---- Whether `target`, of the statement `s`, gives the module's table its field, as a `function M.f(...)` statement does. `s`
---- is a statement of the chunk itself, so it runs once, as the module loads, before the last statement `return M` hands the
---- table to `require`, and no `return` of the chunk has been passed that may hand it out before; `M` is the very local that
---- statement returns, not another name that may hold another table; and no statement before gave the field, this or a
---- `function M.f(...)`. Its value is checked against the field's type all the same, and a read of the field as the module
---- loads above the statement is `static_before_definition` ([`assign_statement`]).
+--- Returns whether `target` in `s` gives the module's table its field, as a `function M.f(...)` statement does. This
+--- holds when all of these are true:
+--- - `s` is a chunk-level statement, so it runs once as the module loads, before the last `return M` hands the table
+---   to `require`.
+--- - No `return` of the chunk has been passed that may hand the table out earlier.
+--- - `M` is the exact local that `return M` returns, not another name that may hold another table.
+--- - No earlier statement (an assignment or `function M.f(...)`) has given the field.
+---
+--- The value is still checked against the field's type. A read of the field above `s` as the module loads is
+--- `static_before_definition` ([`assign_statement`]).
 local function inits_module(ctx: Ctx, s: Ast.Assign, target: Ast.Field): boolean
   local object = target.object
   if not (ctx.top[s.id] == true and not ctx.handed and (object.kind == "Name") and object.binding ~= nil and
@@ -1463,8 +1488,8 @@ local function inits_module(ctx: Ctx, s: Ast.Assign, target: Ast.Field): boolean
   return true
 end
 
---- The type a write of the field `name` of a value of the union `base` puts in: each member is a record or a class that
---- declares the field `mut` with one type, the same in all of them. Nil where any is not.
+--- Returns the field type for writing `name` on a value of union `base`. Every member must be a record or class that
+--- declares `name` as `mut` with the same type. Returns nil if any member does not.
 local function union_field(ctx: Ctx, base: Types.Union, name: string): Type?
   local want: Type? = nil
   for _, member in ipairs(base.members) do
@@ -1485,7 +1510,8 @@ local function union_field(ctx: Ctx, base: Types.Union, name: string): Type?
   return want
 end
 
---- Reports the write `target` of a field of a value of the union `base` that [`union_field`] refused and every member has.
+--- Reports a field write `target` on union `base` when every member has the field but [`union_field`] refused the
+--- write.
 local function union_field_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Union)
   report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
       ", whose members do not all declare it `mut` with one type",
@@ -1493,7 +1519,7 @@ local function union_field_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Union)
       "every member", { show(ctx, base) })
 end
 
---- Reports the write `target` of the field `name`, of type `t`, that the declaration of `base` does not declare `mut`.
+--- Reports a write `target` to field `name` (of type `t`) when `base` does not declare `name` as `mut`.
 local function report_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Named, name: string, t: Type)
   local owner = quoted(Naming.owner(base.decl))
   local written = "`mut " .. name .. (if t.open == 0 then ": " .. show(ctx, t) else "" end) .. "`"
@@ -1506,8 +1532,9 @@ local function report_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Named, name: 
     { show(ctx, base) })
 end
 
---- The place `target` writes, reporting what may not be written. It is the `at`th target of the statement `s`, which `removes`
---- if it is the only one and gives it a literal nil. A write to an array that is no append, or is one in a statement that runs `runs_code`, is left in `pending`.
+--- Returns the place `target` writes, reporting what may not be written. `target` is the `at`th target of `s`.
+--- `removes` is true when `target` is the only target and `s` assigns it a literal nil. An array write that is not an
+--- append, or an append when `runs_code` is true, is added to `pending`.
 local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: integer, removes: boolean, runs_code: boolean,
                                pending: mut {Pending}): Type?, boolean
   local store = ctx.store
@@ -1561,7 +1588,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
     if (base.tag == "map") then
-      -- `m.name = v`, told as a field of a map ([`Fields.member_read`]): it would be the value of the key.
+      -- For `m.name = v`, treated as a map field ([`Fields.member_read`]), the place is the value for that key.
       local value = if below(ctx, store:atom("string"), base.key) then Context.kept(ctx, target, base.value) else ctx.invalid end
       if value.tag == "invalid" then return nil, false end
       if not base.mut then
@@ -1606,8 +1633,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
           pending[#pending + 1] = { target = target, at = at, owner = owner, base = base, view = true, integral = integral }
         end
       elseif removes and Writes.is_length_of(target.key, target.object) then
-        -- The last element goes, so the elements left are the first ones. Of several targets, another may write the key
-        -- the length names after this one is gone (`t[#t], t[#t + 1] = nil, v`).
+        -- Removing the last element leaves no hole. With multiple targets, another target may write past the
+        -- shortened length (`t[#t], t[#t + 1] = nil, v`).
         return base.element, true
       elseif not Writes.is_append(target) or (runs_code and Writes.may_shorten(ctx, target.object, s)) then
         pending[#pending + 1] = { target = target, at = at, owner = owner, base = base, view = false, integral = integral }
@@ -1752,8 +1779,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
         place(i, target)
       end
     end
-    -- A value may read the table it fills (`counts[k] = (counts[k] or 0) + 1`): while the values are checked, the table
-    -- holds what the key says, and no element type yet.
+    -- A value may read the table it fills (`counts[k] = (counts[k] or 0) + 1`). While the values are checked, the
+    -- table holds what the key says and has no element type yet.
     local held: mut {Unfilled.Store} = {}
     for _, store in ipairs(stores) do
       local into = store.target
@@ -1762,17 +1789,17 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
         ctx.field_maps[store.id] = true
       end
       local provisional = Unfilled.provisional(ctx, (into.kind == "Index") and Writes.is_append(into), key_of(into))
-      -- The key of another target may be what read the local, and gave it a type or refused it. [`Unfilled.hold`] types the
-      -- table as holding nothing, which is false once the statement has run, so the value of another target is not checked
-      -- with it.
+      -- Another target's key may already have read the local and given it a type or refused it. [`Unfilled.hold`]
+      -- types the table as empty, which is false once the statement runs, so another target's value is not checked
+      -- with that type.
       if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.named(s, store.id, store.at) then
         Unfilled.hold(ctx, store.id, provisional)
         held[#held + 1] = store
       end
     end
-    -- A function in a value that reads its table, a second pass of a loop and a call that keeps the table read what is
-    -- stored, which the table as it is held does not say. Such a value is asked for its type alone, then checked below as
-    -- the value of a later store is. One with something to report has no type to go by, and is reported here.
+    -- A function in a value that reads its table, a second loop pass, or a call that keeps the table reads what is
+    -- stored. The held table type does not show that yet. Such a value is checked first for its type alone, then
+    -- checked below like a later store. A value with an error has no type to go by and is reported here.
     local before = ctx.flow
     local asked: Values = { types = {}, tail = nil, lists = nil, last = nil }
     local later = false
@@ -1838,7 +1865,7 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
       if element ~= nil and not Writes.is_append(p.target) and not leaves_no_hole(p) then
-        -- An append is told apart below, where its value may run code: a map has no length to append at.
+        -- An append is distinguished below, where its value may run code. A map has no length to append at.
         destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
@@ -1876,8 +1903,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   return vals
 end
 
---- The record whose table the target `R.f` of a statement of the chunk gives the field `f`, where `f` is a field it declares
---- that is never nil; nil for any other target.
+--- Returns the record whose table `R.f` initializes with a declared non-nil field `f` in a chunk-level statement.
+--- Returns nil for any other target.
 local function given_to(ctx: Ctx, target: Ast.Field): Decl?
   local object = target.object
   local binding = if (object.kind == "Name") then object.binding else nil end
@@ -1887,8 +1914,8 @@ local function given_to(ctx: Ctx, target: Ast.Field): Decl?
   return if field ~= nil and not nilable(field.type) then decl else nil end
 end
 
---- Notes the fields of a record's table that the statement `s` of the chunk gives, once its values are evaluated: a read
---- of one as the module loads is no longer before the statement that gives it.
+--- Records the fields of a record's table that chunk-level statement `s` sets, once its values are evaluated. Later
+--- reads during module load then occur after the field is set.
 local function given_by(ctx: Ctx, s: Ast.Assign)
   if ctx.top[s.id] ~= true or ctx.load.waiting == 0 then
     return
@@ -1903,9 +1930,9 @@ local function given_by(ctx: Ctx, s: Ast.Assign)
   end
 end
 
---- An assignment: the values are evaluated and checked, then each local assigned is another value than it was. Its
---- facts and the facts of the paths from it are gone ([`Flow.State`]), it is assigned from here on, and it is known
---- to have the view of the type of the value ([`value_narrowing`]).
+--- Checks an assignment statement. Values are evaluated and checked first, then each assigned local holds a new
+--- value. Its flow facts and any path facts from it are cleared ([`Flow.State`]). The local is marked assigned from
+--- here on and narrowed to the view of the value's type ([`value_narrowing`]).
 local function assign_statement(ctx: Ctx, s: Ast.Assign)
   if ctx.load.waiting > 0 then
     for i, target in ipairs(s.targets) do
@@ -1964,9 +1991,9 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
   end
 end
 
---- Lists the values of the `return` `s` a checked run checks ([`Check.Boundary`]), each against `wants`, what its position
---- wants of the lists the function `owner` answers: the values written before a last call or `...`, which may give
---- several, and not a literal.
+--- Lists the values of `return` `s` that a checked run checks ([`Check.Boundary`]). Each non-literal value is paired
+--- with `wants`, the type expected at its position in the return lists of `owner`. A trailing call or `...` is
+--- omitted because it may return multiple values.
 local function returned_boundaries(ctx: Ctx, s: Ast.Return, wants: {integer: Type}, owner: string)
   local n = #s.values
   local last = s.values[n]
@@ -2037,10 +2064,11 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     end
   end
   if frame.declared and ctx.quiet == 0 then
-    -- A `return` of names only passes values on, as `return fd, why, errno` of `(integer) | (nil, string, integer)`
-    -- does, and a run sees a shorter list as the longer one with nils after its values (`fd, nil, nil` when it is the
-    -- first), so there a position allows the union over every list: its item there, its tail, or nil past its end. A
-    -- `return` that writes any other value (`return nil, why, errno`) is held to the lists of its length.
+    -- A `return` of names only passes values on, as `return fd, why, errno` does for
+    -- `(integer) | (nil, string, integer)`. At runtime, a shorter list appears as the longer list padded with nils
+    -- (`fd, nil, nil` for the first). Each position therefore allows the union across every list: its item, its tail,
+    -- or nil past its end. A `return` with any other expression (`return nil, why, errno`) is held to lists of its
+    -- length.
     local names = n > 0
     for _, e in ipairs(s.values) do
       if e.kind ~= "Name" then names = false end
@@ -2138,8 +2166,8 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       if want ~= nil and i == 2 and n == 2 and #alt.items == 2 and t.tag == "nil" and want.tag == "string" and
           value ~= nil and (nilable(value) or value.tag == "boolean") and first ~= nil and first.kind ~= "Nil" and
           at ~= nil then
-        -- The reason of a `T?, string` result is "" on success: `string?` there, which declaring it suggests, is the
-        -- tuple that convention replaces.
+        -- In a `T?, string` result, the reason is "" on success. `string?` there is the tuple that this convention
+        -- replaces.
         local written = text_of(ctx, first)
         if #written > 40 then written = "v" end
         report(ctx, "nil_not_allowed", at, "nil is given as return value 2, the reason of a `" .. show(ctx, value) ..
@@ -2211,7 +2239,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     short .. "return the values of one of the lists the function declares, `" .. Returned.lists_text(ctx, alts) .. "`")
 end
 
---- A `return`: checked against the list the function declares, and the end of the path.
+--- Checks a `return` statement against the function's declared return list and ends the flow path.
 local function return_statement(ctx: Ctx, s: Ast.Return)
   check_return(ctx, s)
   if ctx.within == 0 then
@@ -2223,11 +2251,11 @@ end
 --- The most rounds a loop is walked quietly before it gives up what it knows of its places.
 local ROUNDS <const> = 6
 
---- Walks a loop to a fixed point. `walk` takes the state at the head of the loop and returns the state its pass ends in,
---- which goes back to the head, and the state the loop leaves in. The head is where the entry and the back edge meet,
---- so a place keeps a fact only if the back edge keeps it too, and a local is unset if it may be; the passes that
---- settle it report nothing (`ctx.quiet`), and one more that reports is made from the head they settle on. A loop whose
---- entry knows nothing has no head to settle, unless a store in it may give a local its type ([`Unfilled.start_nil`]).
+--- Walks a loop to a fixed point. `walk` takes the head state and returns the back-edge state and the exit state. The
+--- head merges the entry and the back edge. A place keeps a fact only if the back edge keeps it too, and a local is
+--- unset if it may be. Settling passes report nothing (`ctx.quiet`), then one final pass reports from the settled
+--- head. A loop whose entry knows nothing has no head to settle, unless a store inside it may give a local its type
+--- ([`Unfilled.start_nil`]).
 local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.State): Flow.State, Flow.State): Flow.State
   local head = entry
   if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 or ctx.nil_starts_n > 0 then
@@ -2243,8 +2271,8 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
       if round > ROUNDS then
         nxt = Flow.forget(nxt)
       end
-      -- A local from before the loop that the pass gave a type was nil in the code before the store: one more pass reads it as
-      -- typed. One that the body declares starts again in each pass.
+      -- A local from before the loop that the pass typed was nil before its store, so another pass reads it as typed.
+      -- A local declared in the body starts fresh on each pass.
       if Flow.same(nxt, head) and not Unfilled.filled_since(ctx, waiting) then
         break
       end
@@ -2274,7 +2302,7 @@ local function close_loop(ctx: Ctx, loop: Loop, body_end: Flow.State): Flow.Stat
   return back, loop.breaks
 end
 
---- Two states met, either of which may be absent.
+--- Merges `a` and `b`, where `b` may be nil.
 local function merge_maybe(ctx: Ctx, a: Flow.State, b: Flow.State?): Flow.State
   if b == nil then
     return a
@@ -2282,10 +2310,10 @@ local function merge_maybe(ctx: Ctx, a: Flow.State, b: Flow.State?): Flow.State
   return merge(ctx, a, b)
 end
 
---- Whether each call in `pending`, which [`Writes.keeps_length`] left to the types of their arguments, has a callee that
---- may run no code of the program: a method (of a string, [`Calls.note_plain`]), or a function of
---- [`Tests.inert_callee`] or [`Tests.quiet_callee`]. A call of any other function runs code of the program, whatever it is
---- given, and so does a loop over another iterator (`ForIn`) or a `<close>` local.
+--- Returns whether every entry in `pending` (deferred by [`Writes.keeps_length`] for argument typing) may run no
+--- program code. That holds for a string method ([`Calls.note_plain`]) or a function in [`Tests.inert_callee`] or
+--- [`Tests.quiet_callee`]. Any other call runs program code regardless of its arguments, as does a `ForIn` loop over
+--- another iterator or a `<close>` local.
 local function may_be_inert(pending: {Ast.Node}): boolean
   -- A comparison (`Binary`) may be inert whatever it compares: its operands' types say ([`Operators.runs`]).
   for _, node in ipairs(pending) do
@@ -2312,10 +2340,11 @@ local function all_inert(ctx: Ctx, pending: {Ast.Node}): boolean
   return true
 end
 
---- The earliest code of `parts` (the body of a loop, or the condition and block of an `if`) that may change the array
---- held by the local `held` or assign the local `var`: what [`Writes.length_breaker`] finds, or a call or comparison
---- waiting on types that may run code of the program: by its callee ([`may_be_inert`]), or, where the quiet walk ran
---- (`walked`), by its verdict. Nil where none is found.
+--- Returns the earliest code in `parts` (the body of a loop, or the condition and block of an `if`) that may change
+--- the array held by the local `held` or assign the local `var`, or nil if none is found. This is what
+--- [`Writes.length_breaker`] finds, or a call or comparison waiting on types that may run code of the program.
+--- Whether it may run code is judged by its callee ([`may_be_inert`]), or by the quiet walk's verdict when the quiet
+--- walk ran (`walked`).
 local function breaker_of(ctx: Ctx, parts: {Ast.Node}, object: Ast.Exp, held: integer, var: integer, walked: boolean): Ast.Node?
   local node: Ast.Node? = nil
   local waiting: mut {Ast.Node} = {}
@@ -2347,8 +2376,9 @@ local function breaker_of(ctx: Ctx, parts: {Ast.Node}, object: Ast.Exp, held: in
   return node
 end
 
---- What stopped the numeric loop `s`, of the form of one that counts the keys of a local `t`, from counting them: the
---- earliest code in its body that may change `t` or assign the index ([`breaker_of`]). Nil for a loop of another form.
+--- Returns what stopped the numeric loop `s` from counting the keys of a local `t`, when `s` has that form: the
+--- earliest code in its body that may change `t` or assign the index ([`breaker_of`]). Returns nil for a loop of
+--- another form.
 local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
   local object = Writes.counted_array(s)
   local held = if object ~= nil and (object.kind == "Name") then object.binding else nil end
@@ -2362,9 +2392,9 @@ local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
   return { var = s.var.id, object = object, node = node }
 end
 
---- What stopped each range test the condition of `arm` is written as ([`Writes.range_tests`]) and `ranges` does not
---- hold from proving the keys of its array: the earliest code of the condition or the block that may change it
---- ([`breaker_of`]).
+--- For each range test in `arm`'s condition ([`Writes.range_tests`]) that `ranges` does not hold, returns what
+--- stopped it from proving the keys of its array: the earliest code in the condition or the block that may change
+--- that array ([`breaker_of`]).
 local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Range}, walked: boolean): {Lost}
   local out: mut {Lost} = {}
   for _, test in ipairs(Writes.range_tests(arm.cond)) do
@@ -2389,9 +2419,11 @@ local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
   return Operands.arithmetic_operand(ctx, e, t, "for " .. what)
 end
 
---- Reports the loop `s` where what is written shows that it cannot count: a step of 0, at which Lua raises, a literal start
---- past a literal limit, and a length counted up to 1 or less (`for i = #xs, 1 do`), or 1 counted down to a length, which runs
---- its body for a list of one item or none alone.
+--- Reports the loop `s` when what is written shows it cannot count:
+--- - a step of 0, where Lua raises,
+--- - a literal start past a literal limit, or
+--- - a length counted up to 1 or less (`for i = #xs, 1 do`), or 1 counted down to a length, which runs its body only
+---   for a list of one item or none.
 local function loop_counts(ctx: Ctx, s: Ast.ForNum)
   local function number_of(e: Ast.Exp?): number?
     if e == nil then return nil end
@@ -2467,12 +2499,12 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
     return back, merge_maybe(ctx, head, breaks)
   end
   if #pending > 0 and span ~= nil then
-    -- The loop holds its keys if no call in it that may reach the array ([`Writes.may_reach`]) runs code of the program. A quiet run of the loop with the keys held
-    -- types the arguments of each call: where each is inert, nothing ran to shorten the array before it, so the reads
-    -- before it were elements, and by induction over the passes every read is. The run that reports starts from the
-    -- same state and walks the same way, so its calls are the same.
-    -- Inside another such run, the proof is taken on trust: the calls typed under both proofs are among those that
-    -- run tests, and the walk after it tests this one with the outer proof held.
+    -- The loop holds its keys if no call in it that may reach the array ([`Writes.may_reach`]) runs code of the
+    -- program. A quiet run of the loop with the keys held types the arguments of each call. If each call is inert,
+    -- nothing ran to shorten the array before it, so the reads before it were elements; by induction over the passes,
+    -- every read is an element. The reporting run starts from the same state and walks the same way, so its calls are
+    -- the same. Inside another quiet run, the proof is taken on trust. The calls typed under both proofs are among
+    -- the calls the outer run tests, and the reporting walk after it tests this loop with the outer proof held.
     local inert = may_be_inert(pending)
     if inert and ctx.proving == 0 then
       ctx.proving = ctx.proving + 1
@@ -2493,10 +2525,10 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   ctx.flow = run_loop(ctx, entry, walk)
 end
 
---- Holds what a `for` passes its iterator beside the values the loop names to the parameters. Lua calls it with the state
---- and the control value, which are the second and third of the values `given` and nil where the loop names none, and passes
---- the first value of each pass, of type `first`, back as the control value of the next. `own` says that the iterator
---- is a local function, whose parameters the program can change.
+--- Checks the values a `for` passes to its iterator (beyond those the loop names) against the iterator's parameters.
+--- Lua calls the iterator with the state and control value, which are the second and third values in `given` or nil
+--- where the loop names none. Lua then passes the first value of each pass, of type `first`, back as the next control
+--- value. `own` is true when the iterator is a local function whose parameters the program can change.
 local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, first: Type?, own: boolean)
   for place, role in ipairs({ "state", "first control value" }) do
     local param = iterator.params[place]
@@ -2523,9 +2555,9 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
   end
 end
 
---- Reports the loop `s` over the array `list` itself, which is no iterator function: Lua would call it. With one name
---- `cosmic fix` writes the loop over `ipairs`, with an index that hides no name the body reads. `several` says that
---- the expression answers more values than the list, which parentheses cut.
+--- Reports the loop `s` over the array `list` itself, which is not an iterator function: Lua would call it. With one
+--- name, `cosmic fix` writes the loop over `ipairs`, with an index that hides no name the body reads. `several` says
+--- that the expression returns more values than the list, which parentheses cut.
 local function for_list(ctx: Ctx, s: Ast.ForIn, list: Ast.Exp, t: Type, several: boolean)
   local value = s.vars[1]
   if value == nil then
@@ -2575,7 +2607,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
         subject(ctx, fourth) .. " is a fourth: Lua takes it as the value to close, and raises when it has no `__close`",
       "write at most three expressions after `in`")
   else
-    -- a call that returns a fourth value in the last place gives the same closing value
+    -- A call in the last place that returns a fourth value gives the same closing value.
     local closing = vals.types[4]
     local last_expression = s.iterators[#s.iterators]
     local tail = vals.tail
@@ -2877,8 +2909,8 @@ local function function_statement(ctx: Ctx, s: Ast.Function)
   function_body(ctx, s.fn.params, s.fn.body, ft, Declarations.parameter_names(s.typeparams), s, s.fn.rets ~= nil, s.fn.id, text)
 end
 
---- `if`: each arm is walked under the state where its condition holds and those before it do not, and what follows is
---- where the ends of the arms, and of the path that took none, meet.
+--- `if`: each arm is walked under the state where its condition holds and earlier conditions do not. The state after
+--- the `if` joins the ends of the arms and the path that took none.
 local function if_statement(ctx: Ctx, s: Ast.If)
   local ends: mut {Flow.State} = {}
   local failed: mut {string: boolean} = {}
@@ -2920,8 +2952,8 @@ local function if_statement(ctx: Ctx, s: Ast.If)
       end
     end
     while unsettled and ctx.proving == 0 do
-      -- As in a counted loop ([`for_numeric`]): a quiet walk with the ranges types the calls, which the condition's
-      -- walk has typed already, and a range stands if none that may reach its array runs code of the program. Where one
+      -- As in a counted loop ([`for_numeric`]), a quiet walk with the ranges types the calls, which the condition's
+      -- walk has typed already. A range stands if none that may reach its array runs code of the program. Where one
       -- falls, the others were typed with it held, so they are walked again without it.
       ctx.proving = ctx.proving + 1
       Unfilled.quietly(ctx, walk)
@@ -2967,8 +2999,8 @@ local function while_statement(ctx: Ctx, s: Ast.While)
   end)
 end
 
---- `repeat ... until c`: the body runs once before `c`, which sees the locals of the body and the `continue`s; the loop
---- is left where `c` holds or at a `break`, and goes back where it does not.
+--- `repeat ... until c`: the body runs once before `c`, which sees the locals of the body and the `continue`s. The
+--- loop is left where `c` holds or at a `break`, and goes back where `c` does not hold.
 local function repeat_statement(ctx: Ctx, s: Ast.Repeat)
   ctx.flow = run_loop(ctx, ctx.flow, function(head: Flow.State): Flow.State, Flow.State
     ctx.flow = head
@@ -3080,8 +3112,8 @@ local function runs(s: Ast.Stat): boolean
     (s.kind == "Import") or (s.kind == "Error"))
 end
 
---- Walks the statements of `b`. The first that control cannot reach is reported (`unreachable`), where the block was
---- reached; it and the rest are walked from the state at the jump.
+--- Walks the statements of `b`. If the block was reached, reports the first statement that control cannot reach
+--- (`unreachable`). That statement and the rest are walked from the state at the jump.
 local function stats(ctx: Ctx, b: Ast.Block)
   local reported = not ctx.flow.live
   for i, s in ipairs(b.stats) do
@@ -3102,8 +3134,9 @@ local function block(ctx: Ctx, b: Ast.Block)
   Tests.leaves(ctx, closers)
 end
 
---- The local that the module's last statement, `return M`, returns where `M` is a record the module declares: the module's
---- table, which a statement of the chunk gives its fields ([`inits_module`]). Nil where the module returns anything else.
+--- Returns the local returned by the module's last statement (`return M`) when `M` is a record the module declares.
+--- This is the module's table, whose fields are given by statements of the chunk ([`inits_module`]). Returns nil when
+--- the module returns anything else.
 local function module_table(input: Declarations.Input, lowered: Declarations.Lowered): integer?
   local export, chunk = lowered.export, input.chunk.body.stats
   local last = chunk[#chunk]
@@ -3158,10 +3191,11 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   ctx.covers = function(declared: Type, united: Type): boolean
     return below(ctx, declared, united)
   end
-  -- The join of flow facts unites the same pairs again and again. A pair of closed types is kept, by the ids of the
-  -- store, which gives an id once until it takes types back ([`Types.taken_back`]): then the pairs go. A pair with a
-  -- type variable is judged under the binders entered, as the judge's own memo is, and is not kept. A pair read
-  -- through an alias whose body comes later is as fresh as the judge's memo of closed pairs, which keeps its answers too.
+  -- The join of flow facts unites the same pairs again and again. A pair of closed types is kept by the store's ids.
+  -- The store gives an id once until it takes types back ([`Types.taken_back`]), and then the kept pairs are dropped.
+  -- A pair with a type variable is judged under the binders entered, like the judge's own memo, and is not kept. A
+  -- pair read through an alias whose body comes later is as fresh as the judge's memo of closed pairs, which keeps
+  -- its results too.
   local united: mut {integer: Type} = {}
   local united_at = Types.taken_back()
   ctx.unite = function(a: Type, b: Type): Type

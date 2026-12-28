@@ -1,5 +1,5 @@
---- Helpers for the tests of [`lang.check`]: a source checked the way a project's modules are (lexed, parsed, scoped,
---- lowered, checked) against a small standard library written in the grammar.
+--- Test helpers for [`lang.check`]. They lex, parse, scope, lower and check source code like project modules, against
+--- a small standard library written in the grammar.
 local Ast = require("lang.ast")
 local Compiled = require("internal.cosmic.compiled")
 local Check = require("lang.check")
@@ -13,103 +13,106 @@ local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 
 local record Programs
-  --- What checking one source gave.
+  --- The result of checking one source.
   record Run
     program: Declarations.Program
-    --- What the checker refuses, less the names that nothing uses: a small program has some that it is not about.
+    --- Checker errors, excluding unused names, because small test programs often leave names unused.
     errors: {Codes.Error}
-    --- The names that nothing uses (`unused_*`, `unread`).
+    --- Unused-name errors (`unused_*`, `unread`).
     unused: {Codes.Error}
     result: Check.Checked
     chunk: Ast.Chunk
     scoped: Scopes.Scoped
     lowered: Declarations.Lowered
-    --- The codes of the errors of the parser, the scope builder and the lowering, which came first.
+    --- Error codes from earlier stages: the parser, scope builder and lowering.
     before: {string}
-    --- What checking each module it required gave, by name: those [`Programs.runner`] was given as `modules`.
+    --- Results of checking each required module from `modules` (as passed to [`Programs.runner`]), keyed by name.
     required?: {string: Run}
-    --- Which call of [`Programs.run`] made it, counted from one; nil for a Run of a program of its own
+    --- Which [`Programs.run`] call made this Run, counted from one. Nil for a Run with its own program
     --- ([`Programs.runner`], [`Programs.standard`], [`Programs.session`]).
     mut turn?: integer
   end
 
-  --- The declarations the standard library is: the globals a program may use, as a declaration file.
+  --- The standard library declarations: the globals a program may use, as a declaration file.
   library: string
 
-  --- Checks `source` as the module `t`, after lowering the library and the `modules` it requires (by name, each after
-  --- those that it requires itself). `declared` are modules written as declaration files (`.d.tl`), lowered first.
+  --- Checks `source` as module `t`, after lowering the library, `declared`, and `modules`. `declared` holds
+  --- declaration files (`.d.tl`), lowered first. `modules` holds required modules by name, each lowered after the
+  --- modules it requires.
   ---
-  --- A process lowers the library once for all its calls: each call takes the modules of the call before out of the one
-  --- program ([`Declarations.forget`]) and lowers its own. So a [`Run`] is good until the next call: its types name
-  --- declarations that call forgets, and [`Programs.codes`], [`Programs.var`] and [`Programs.lua`] raise for it then.
-  --- Its fields are not held so: read none of them after the next call. To hold two at once, check each with a
-  --- [`Programs.runner`].
+  --- The process lowers the library once and reuses one program across calls. Each call removes the previous call's
+  --- modules with [`Declarations.forget`] before lowering its own. A [`Run`] is therefore valid only until the next
+  --- call: after that, its types refer to forgotten declarations, and [`Programs.codes`], [`Programs.var`] and
+  --- [`Programs.lua`] raise on it. Do not read its fields after the next call either. To keep two runs at once, check
+  --- each with [`Programs.runner`].
   run: function(source: string, modules?: {string: string}, declared?: {string: string}): Run
 
-  --- The library of [`Programs.run`] lowered once: a function that checks a source as the module `module` (`t` by
-  --- default), after the `modules` it requires and the `declared` ones, which are declaration files. Each source is a module
-  --- of its own, so name them apart.
+  --- Returns a checker with the [`Programs.run`] library lowered once. The returned function checks `source` as
+  --- `module` (default `t`), after lowering declaration files in `declared` and required `modules`. Each source is
+  --- its own module, so give them distinct names.
   runner: function(): function(source: string, module?: string, modules?: {string: string}, declared?: {string: string}): Run
 
   --- Checks `source` as the module `t` against the declarations the tree's checks read: `prelude`, the text of
   --- lang/prelude.d.tl, and `stdlib`, the text of lang/stdlib.d.tl.
   standard: function(prelude: string, stdlib: string, source: string, modules?: {string: string}): Run
 
-  --- The declarations of [`Programs.standard`] lowered once: a function that checks a source as the module `module`
-  --- (`t` by default), after the `modules` it requires, against them. Each source is a module of its own, so name them
-  --- apart; a program that declares a global would show it to the next, and the translated programs do not.
+  --- Returns a checker with the [`Programs.standard`] declarations lowered once. The returned function checks
+  --- `source` as `module` (default `t`) after its required `modules`. Each source is its own module, so give them
+  --- distinct names. A program that declares a global exposes it to the next check; the translated programs do not.
   session: function(prelude: string, stdlib: string): function(source: string, module?: string, modules?: {string: string}): Run
 
-  --- The codes of the errors the declaration files themselves have, `prelude` first and then `stdlib`, each as `<file>: <code>`:
-  --- of the parser, the scope builder and the lowering. None for declarations that are whole, which a program checked against
-  --- them cannot tell, since an error of a global's declaration is not one of the program's.
+  --- Returns parser, scope-builder and lowering error codes from `prelude` and `stdlib` (in that order), each as
+  --- `<file>: <code>`. Returns an empty list when the declarations have no errors. Checking a program against them
+  --- does not surface these errors, because an error in a global's declaration is not an error in the program.
   declared: function(prelude: string, stdlib: string): {string}
 
-  --- The declarations `prelude` and `stdlib` lower to, one line each in the order of their names: a global with its kind, each
-  --- field and method of it with its type, then each value a global binds, so that an edit of either file shows in a diff.
+  --- Returns the lowered declarations of `prelude` and `stdlib`, one line per item sorted by name, so edits to either
+  --- file show in a diff. Lists each global with its kind, each of its fields and methods with its type, and each
+  --- value a global binds.
   dump: function(prelude: string, stdlib: string): string
 
-  --- The Lua the code generator writes for the program of `run`, which the checker took.
+  --- Returns the Lua generated for `run`, which the checker accepted.
   lua: function(run: Run): string
 
-  --- The codes of the errors of `run`, space separated, in order.
+  --- Returns the error codes of `run` in order, separated by spaces.
   codes: function(run: Run): string
 
-  --- A `__fact`: it is called with the value of a narrowed read, what the checker concluded of it ([`lang.fact_wraps`]) and
-  --- where the read is, returns the value and raises where the conclusion is false of it.
+  --- A `__fact` callback. Called with the value of a narrowed read, what the checker concluded about it
+  --- ([`lang.fact_wraps`]) and the read's location. Returns the value, or raises if the conclusion does not hold.
   type FactHook = function(v: any, taken: string, place: string, strings?: {string}, classes?: {any}, tag?: string,
                            tags?: {string} | string, at?: string): any
 
-  --- What running a checked program did.
+  --- The result of running a checked program.
   record Execution
     run: Run
-    --- Whether the checker took the program (no error but the `unchecked_*` of values it has no type for) and it ran.
+    --- Whether the checker accepted the program (allowing only `unchecked_*` errors for untyped values) and ran it.
     mut ran: boolean
     --- The Lua that ran, or "".
     mut lua: string
-    --- What the program printed, one string per call of `print`, its arguments tab separated.
+    --- What the program printed, one string per `print` call with arguments separated by tabs.
     printed: mut {string}
     --- The error the run raised, or nil: a nil operand, a `fact violated` or an `assert` that failed.
     mut fault: string?
   end
 
-  --- Checks `source` and, where the checker takes it, writes it as Lua and runs it with `print` collected; a `require` of one
-  --- of `modules` runs that module's Lua, written the same way, once. With `facts`
-  --- every read of a place whose type a test narrowed ([`Check.Checked.narrowed`]) is wrapped in a check of what the
-  --- checker concluded: that the value is none of the kinds taken out, a member of the enum, of a class, or of the
-  --- members a tag tells apart, which raises `fact violated: <place> is ...`. `kind_only` writes `v is E` of an enum as the
-  --- fork does, a test for the kind, to show that the checks see what that lets through. `hook` is the `__fact` to run
-  --- the wraps with, in place of this module's own: the one the tool's worker defines ([`internal.build.test_worker`]'s
-  --- `install_checks`) can be run on the programs a test draws.
-  --- With `anyway` the Lua of a program the checker refuses (but for a syntax error) runs as well, which shows the fault the
-  --- refusal keeps from a program.
+  --- Checks `source`, and if the checker accepts it, generates Lua and runs it while collecting `print` output. A
+  --- `require` of a module in `modules` runs that module's generated Lua once.
+  ---
+  --- When `facts` is true, every read of a narrowed place ([`Check.Checked.narrowed`]) is wrapped in a runtime check
+  --- of what the checker concluded: that the value is none of the excluded kinds, is a member of the enum or class,
+  --- or matches the members a tag distinguishes. A failed check raises `fact violated: <place> is ...`.
+  ---
+  --- When `kind_only` is true, `v is E` on an enum emits a kind test like the fork does, to show that the checks
+  --- catch what that lets through. `hook` overrides this module's `__fact` handler (for example, to run
+  --- [`internal.build.test_worker`]'s `install_checks` on test programs). When `anyway` is true, programs the checker
+  --- refuses (except syntax errors) still run, showing the fault the refusal prevents.
   execute: function(source: string, facts: boolean, modules?: {string: string}, kind_only?: boolean, hook?: FactHook,
                     anyway?: boolean): Execution
 
-  --- The type of the first variable called `name`.
+  --- Returns the type of the first variable named `name`.
   var: function(run: Run, name: string): Types.Type
 
-  --- The codes of checking `source`, which has no error of the parser, the scopes or the lowering.
+  --- Returns the checker error codes for `source`, which must have no parser, scope or lowering errors.
   codes_of: function(source: string): string
 
   --- Checks that `source` has no error.
@@ -118,17 +121,17 @@ local record Programs
   --- Checks that the type of the variable `name` of `source` is shown as `display`.
   typed: function(source: string, name: string, display: string)
 
-  --- Checks that `source` is taken, runs, and prints `want` (joined by commas).
+  --- Checks that `source` is accepted, runs, and prints `want` (joined by commas).
   stands: function(source: string, want: string)
 
   --- Checks that `source` is refused with exactly `codes`.
   refused: function(source: string, codes: string)
 
-  --- Checks that `source` has no error of the parser, the scopes or the lowering and exactly the errors `codes` (space
-  --- separated), and that the first says `msg` and, where given, has the fix `fix`.
+  --- Checks that `source` has no parser, scope or lowering errors and produces exactly `codes` (space-separated).
+  --- Also checks that the message of the first error contains `msg` and its fix contains `fix`, where each is given.
   says: function(source: string, codes: string, msg?: string, fix?: string)
 
-  --- The type of the last variable called `name` after checking `source`, which is taken.
+  --- Returns the type of the last variable named `name` after checking `source`, which must be accepted.
   type_of: function(source: string, name: string): string
 end
 
@@ -282,21 +285,21 @@ do
 end
 ]]
 
---- The dialect of a module that a program requires, whose text is `source`: a declaration file where it declares the
---- bindings of C (`--- @kind binding`), or a module.
+--- Returns the dialect for a required module's `source`: `"decl"` for C binding declarations (`--- @kind binding`),
+--- otherwise `"tl"`.
 local function dialect_of(source: string): Ast.Dialect
   return if source:find("--- @kind binding", 1, true) ~= nil then "decl" else "tl" end
 end
 
---- Lowers `source` as the module `module` of `program`.
---- `parsed` is the parse of `source` where the caller has it already. A module named as a program's main
---- (`cmd.<name>.main`), or `lone`, is an entry point ([`Declarations.Input.entry`]), as a build marks a file it runs.
+--- Lowers `source` as `module` in `program`. `parsed` holds a parse of `source` when the caller already has one. A
+--- module named `cmd.<name>.main` (a program's main) or `lone` is an entry point ([`Declarations.Input.entry`]), as a
+--- build marks a file it runs.
 local function lower(program: Declarations.Program, module: string, source: string, dialect: Ast.Dialect,
                      globals: {string: Scopes.Global}, required?: {string: Programs.Run}, read?: Parser.Parsed): Programs.Run
   local name = module .. (if dialect == "decl" then ".d.tl" else ".tl" end)
   local parsed = read or Parser.parse(Lexer.lex(source, name), name, dialect)
   local scoped = Scopes.build(parsed.chunk, name, globals)
-  -- The lines with a marker of the checker's, as the build gives them ([`Declarations.Input.held`]).
+  -- Lines with a checker marker, as passed by the build ([`Declarations.Input.held`]).
   local held: mut {integer: boolean} = {}
   local y = 1
   for line in (source .. "\n"):gmatch("([^\n]*)\n") do
@@ -337,7 +340,7 @@ local function lower(program: Declarations.Program, module: string, source: stri
   }
 end
 
---- The names of `named`, in order.
+--- Returns the keys of `named` in sorted order.
 local function sorted_names<V>(named: {string: V}): {string}
   local names: mut {string} = {}
   for name in pairs(named) do
@@ -347,7 +350,7 @@ local function sorted_names<V>(named: {string: V}): {string}
   return names
 end
 
---- The names of `sources`, each after those that its source requires, and else in the order of their names.
+--- Returns the names of `sources` with each module after the modules it requires, and otherwise sorted by name.
 local function in_order(sources: {string: string}): {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -356,7 +359,7 @@ local function in_order(sources: {string: string}): {string}
     if source == nil or seen[name] == true then return end
     seen[name] = true
     for line in source:gmatch("[^\n]+") do
-      -- One in a comment is no require.
+      -- Ignore `require` calls inside comments.
       local other = line:match("^local [^\"]*require%(\"([%w_.]+)\"%)")
       if other ~= nil then visit(other) end
     end
@@ -368,8 +371,8 @@ local function in_order(sources: {string: string}): {string}
   return out
 end
 
---- The parse of [`Programs.library`], made once: a runner lowers the library into a program of its own for each program a
---- test checks, and reading its text again each time was most of what that cost. Nothing writes the syntax tree.
+--- Cached parse of [`Programs.library`]. Each runner lowers the library into its own program, and re-parsing it every
+--- time is expensive. Nothing mutates the syntax tree.
 local library_read: mut {Parser.Parsed} = {}
 
 local function read_library(): Parser.Parsed
@@ -381,7 +384,7 @@ local function read_library(): Parser.Parsed
   return held
 end
 
---- A program with the library lowered, and the globals the library declares.
+--- Returns a new program with the library lowered, and the globals it declares.
 local function library_program(): Declarations.Program, {string: Scopes.Global}
   local program = Declarations.new()
   local library = read_library()
@@ -406,19 +409,19 @@ function Programs.runner(): function(source: string, module?: string, modules?: 
   end
 end
 
---- The program [`Programs.run`] checks in, its library lowered: the globals the library declares, and the modules the
---- last call lowered, which the next forgets.
+--- Shared state for [`Programs.run`]: the program with the library lowered, its declared globals, and the modules
+--- from the previous call that the next call forgets.
 local record Shared
   mut program: Declarations.Program?
   mut globals: {string: Scopes.Global}
   mut names: {string}
-  --- How many calls there have been ([`Programs.Run.turn`]).
+  --- The number of calls so far ([`Programs.Run.turn`]).
   mut turn: integer
 end
 
 local shared: Shared = { program = nil, globals = {}, names = {}, turn = 0 }
 
---- Raises where `run` is of a call of [`Programs.run`] before the last, whose declarations the last forgot.
+--- Raises if `run` is from an earlier [`Programs.run`] call whose declarations were forgotten.
 local function current(run: Programs.Run)
   local turn = run.turn
   if turn ~= nil and turn ~= shared.turn then
@@ -433,14 +436,14 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   if program ~= nil and #shared.names > 0 and not Declarations.forget(program, shared.names) then
     program = nil
   end
-  -- From here the Run of the call before is of declarations forgotten, whether or not this call ends.
+  -- From here, the previous call's [`Run`] refers to forgotten declarations, whether or not this call completes.
   shared.turn = shared.turn + 1
   if program == nil then
     program, shared.globals = library_program()
     shared.program = program
   end
   local globals = shared.globals
-  -- Named before each is lowered, so a call that raises part way leaves the next every module it took.
+  -- Record each name before lowering so the next call forgets every lowered module even if this call raises partway.
   local names: mut {string} = {}
   shared.names = names
   local files = declared or {}
@@ -463,7 +466,7 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   return ran
 end
 
---- The program the declarations `prelude` and `stdlib` make, with the globals they declare and what lowering each gave.
+--- Returns the program built from `prelude` and `stdlib`, their declared globals, and the [`Run`] from lowering each.
 local function standard_program(prelude: string, stdlib: string):
     Declarations.Program, {string: Scopes.Global}, Programs.Run, Programs.Run
   local program = Declarations.new()
@@ -535,7 +538,7 @@ function Programs.standard(prelude: string, stdlib: string, source: string, modu
   return Programs.session(prelude, stdlib)(source, "t", modules)
 end
 
---- The checker took the program: it has no error but of values it has no type for.
+--- Returns whether the checker accepted the program, allowing only errors for values it has no type for.
 local function taken(run: Programs.Run): boolean
   if #run.before > 0 then
     return false
@@ -548,7 +551,7 @@ local function taken(run: Programs.Run): boolean
   return true
 end
 
---- The values joined by "," in `text`.
+--- Returns the comma-separated values in `text`.
 local function words_of(text: string): {string}
   local out: mut {string} = {}
   for word in text:gmatch("[^,]+") do
@@ -557,8 +560,8 @@ local function words_of(text: string): {string}
   return out
 end
 
---- The `__fact` that [`Programs.execute`] runs a program with unless it is given another: it raises `fact violated: ...`
---- for a read whose conclusion is false of the value.
+--- Default `__fact` handler for [`Programs.execute`]. Raises `fact violated: ...` when the checker's conclusion does
+--- not hold for `v`.
 local function own_fact(v: any, kinds: string, name: string, strings?: {string}, tables?: {any}, tag?: string,
                         tags?: {string} | string, _at?: string): any
   local kind = type(v)
@@ -605,9 +608,9 @@ local function own_fact(v: any, kinds: string, name: string, strings?: {string},
 end
 
 --- The Lua of a checked program: the code generator's text, with the classes its literals make and the enums it tests.
--- `e!` calls the global `must`, which the environment of a program here does not hold: its overloads are no value to
--- store. Each chunk defines it first, on its first line, so that no line moves: the value where it is not nil, `false`
--- too, else a raise of the reason, as the core's `must` raises.
+-- `e!` calls the global `must`, which the program environment here does not hold because its overloads are not a
+-- value to store. Each chunk defines `must` first, on its first line, so no line moves. It returns the value when it
+-- is not nil, including `false`. Otherwise it raises the reason, as the core's `must` does.
 local MUST <const> = "local must = function(...) local v, why = ... if select('#', ...) == 0 then " ..
   "error(\"bad argument #1 to 'must' (value expected)\", 2) elseif v == nil then " ..
   "error(why == nil and 'the value before `!` is nil' or why, 2) end return ... end "
@@ -621,7 +624,8 @@ local function generated(run: Programs.Run, wraps: {integer: string}, kind_only:
     end
     inputs.types = types
   end
-  -- A method call of a record's function: a record of the program, reached by its name; one of a module, by a `require` of it.
+  -- A method call on a record's function reaches a record of the program by its name, and a record of a module by
+  -- `require`.
   local receivers: mut {integer: string} = {}
   for id, decl in pairs(run.result.receivers) do
     receivers[id] = if decl.module == run.lowered.module then table.concat(decl.names, ".") else

@@ -1,27 +1,29 @@
---- What the code generator takes as true of a value ([`lang.codegen`]): the rule that tells an `if` expression whose
---- middle operand is never false, which is written `c and a or b`, from one that needs a function called on the spot.
---- [`Truthy.never_false`] reads the syntax alone, and is what the generator takes where it is told no other rule.
---- [`Truthy.typed`] adds what the checker's type report says of a name, a call, a field and an index, which the build's
---- compile gives a module the checker found no error in ([`lang.compile_grammar`]).
+--- Determines which expressions the code generator ([`lang.codegen`]) can treat as always truthy. An `if` expression
+--- whose middle operand is never false or nil compiles to `c and a or b` instead of an immediately called function.
+--- [`Truthy.never_false`] inspects the syntax alone and is the generator's default rule. [`Truthy.typed`] also
+--- consults the checker's type report for names, calls, fields and indexes; the build passes it for modules in which
+--- the checker found no errors ([`lang.compile_grammar`]).
 local Ast = require("lang.ast")
 local Types = require("lang.types")
 
 local record Truthy
-  --- Whether `e` can be neither false nor nil, from its syntax alone: a literal that is no `false`, a table, a function,
-  --- an arithmetic or concatenation (the language has no metamethod to make one give false), or a parenthesized or cast
-  --- one of those. A cast does not make a value truthy: `v as string` is false or nil when `v` is. It is what a middle operand needs for an `if`
-  --- expression to be written as `c and a or b`, and what a code generator may take as truthy.
+  --- Returns true if `e` can be neither false nor nil based on its syntax alone: a literal other than `false`, a
+  --- table, a function, an arithmetic or concatenation expression (the language has no metamethod that can make one
+  --- produce false), or any of those parenthesized or cast. A cast does not make a value truthy: `v as string` is
+  --- false or nil when `v` is. This is the condition a middle operand must meet for an `if` expression to compile as
+  --- `c and a or b`, and what a code generator may treat as truthy.
   never_false: function(e: Ast.Exp): boolean
 
-  --- [`never_false`], and also a name, a call, a method call, a field or an index (in parentheses or not) whose type in
-  --- `types`, the checker's type report by the id of the node ([`lang.check`]'s [`Checked.types`]), can be neither false nor
-  --- nil ([`Types.present`] and not [`Types.may_be_false`]: no `boolean`, `false`, `nil`, `any`, `never`, `invalid` or type
-  --- variable is among its members). A cast takes no type from the report, since it is a promise and not a value. The
-  --- report is only as true as the check: give it for a module the checker found no error in, as an error a marker holds
-  --- may be a value that is nil where its type says it is not. The rule still trusts what other modules declare (the
-  --- results of their functions, the fields of their records) and what callers pass: where one of those lies, held by a
-  --- marker there, the `if` expression gives its `else` value in place of the nil, and a checked run's boundary checks
-  --- ([`lang.boundary_checks`]) are what catch the lie.
+  --- Returns a predicate that accepts everything [`never_false`] accepts, plus a name, call, method call, field or
+  --- index (parenthesized or not) whose type in `types` can be neither false nor nil. `types` is the checker's type
+  --- report keyed by node id ([`lang.check`]'s [`Checked.types`]). A type can be neither false nor nil when
+  --- [`Types.present`] is true and [`Types.may_be_false`] is false: none of its members is `boolean`, `false`, `nil`,
+  --- `any`, `never`, `invalid` or a type variable. A cast does not read its type from `types` because a cast is a
+  --- promise, not a value. Pass `types` only for a module in which the checker found no errors, because an error held
+  --- by a marker may allow a value to be nil when its type says it is not. The rule still trusts what other modules
+  --- declare (the results of their functions and the fields of their records) and what callers pass. If one of those
+  --- lies, held by a marker there, the `if` expression evaluates to its `else` value in place of nil, and a checked
+  --- run's boundary checks ([`lang.boundary_checks`]) catch the lie.
   typed: function(types: {integer: Types.Type}): function(e: Ast.Exp): boolean
 end
 

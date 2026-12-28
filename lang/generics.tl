@@ -1,24 +1,25 @@
---- Inference of the type parameters of a generic function: what each type parameter of a function type is at one
---- call, solved from the types its arguments have and, for a parameter no argument fixes, the type the call is
---- expected to return. Nothing outlives the call: a [`Generics.Solver`] belongs to one.
+--- Infers the type parameters of a generic function at a single call. Each parameter is solved from the argument
+--- types, or from the expected return type if no argument fixes it. Nothing outlives the call. Each
+--- [`Generics.Solver`] belongs to one call.
 ---
---- A pattern is a type written in the function, whose own variables are those at depth 0 ([`lang.types`]); the type
---- found is a type of the code around the call. [`Generics.match`] walks both and records, for a variable met in the
---- pattern, the type found there and the way a value flows through the position:
+--- A pattern is a type written in the function, with its own variables at depth 0 ([`lang.types`]). The found type
+--- comes from the code around the call. [`Generics.match`] walks both types. For each variable in the pattern, it
+--- records the found type and how values flow through that position:
 ---
---- * `into`: the type found is passed to the pattern (an argument to a parameter). The variable gets a *lower* bound,
----   and the bounds of one variable grow to a type all are below, or conflict.
---- * `from`: the pattern is passed to the type found (a result to the type expected, or a parameter of a function
----   argument). The variable gets an *upper* bound; two upper bounds narrow to the one that is below the other.
---- * `both`: the position is invariant (a `mut` collection, a map's key), or the argument of a generic, which the
----   solver takes as exact even where the relation reads it as covariant or contravariant. The variable is exactly that
----   type, and two exact types are one type or conflict.
+--- * `into`: the found type is passed to the pattern (an argument to a parameter). The variable gets a *lower* bound.
+---   Multiple lower bounds grow to a type all are below, or conflict.
+--- * `from`: the pattern is passed to the found type (a result to an expected type, or a parameter of a function
+---   argument). The variable gets an *upper* bound. Two upper bounds narrow to the one that is below the other.
+--- * `both`: the position is invariant (a `mut` collection or a map's key), or a generic type argument. The solver
+---   treats generic arguments as exact even where the relation is covariant or contravariant. The variable must be
+---   that exact type, and two exact types must match or conflict.
 ---
---- A variable is its exact type, else its lower bound, else its upper bound. An upper bound of `any` holds nothing back: a
---- function that takes `any` takes every type, so it gives the variable a type only where nothing else does. A solution is never trusted: the caller
---- puts it in the parameters and checks every argument against them, so a wrong guess here is an error there and never
---- a hole. A position whose shape the type found lacks (a view where a `mut` collection is wanted) taints the variables
---- of the pattern, which are then not reported unsolved: the argument check reports the mistake once.
+--- A variable resolves to its exact type, else its lower bound, else its upper bound. An upper bound of `any` imposes
+--- no constraint because a function that takes `any` accepts every type. It gives the variable a type only when
+--- nothing else does. A solution is never trusted. The caller substitutes it into the parameters and checks every
+--- argument, so a wrong guess fails there and never leaves a hole. If the found type lacks the pattern's shape (a
+--- view where a `mut` collection is wanted), the pattern's variables are tainted. Tainted variables are not reported
+--- as unsolved, so the argument check reports the mistake once.
 local Types = require("lang.types")
 
 local type Type = Types.Type
@@ -44,19 +45,19 @@ local record Generics
     array_part: function(n: Named): Type?
     --- Whether the array part of the record `n` is `mut` (`is mut {T}`).
     array_part_mut: function(n: Named): boolean
-    --- For each field of the interface `pattern`, the field's type as `pattern` declares it (its arguments put in, a
-    --- function field's receiver `actual`) and as `actual` has it, in pairs; nil where `actual` is no record, class or
-    --- interface, or lacks a field by name.
+    --- Returns pairs of types for each field of the interface `pattern`: its type in `pattern`, followed by its type
+    --- in `actual`. In `pattern`'s type, its arguments are substituted and any function field's receiver is `actual`.
+    --- Returns nil if `actual` is not a record, class, or interface, or lacks a field by name.
     fields: function(pattern: Named, actual: Named): {Type}?
   end
 
-  --- Two types a variable has no one type for.
+  --- Two types that have no single solution for a variable.
   record Conflict
     --- The type parameter, from 1.
     index: integer
     first: Type
     second: Type
-    --- The `at` of the match that gave each; nil for a bound the type the call is expected to have gave
+    --- The `at` of the match that produced each bound, or nil for a bound from the call's expected type
     --- ([`Generics.expect`]).
     first_at: integer?
     second_at: integer?
@@ -75,57 +76,58 @@ local record Generics
     lower_at: mut {integer: integer}
     upper_at: mut {integer: integer}
     exact_at: mut {integer: integer}
-    --- The variables of a pattern whose shape the type found lacked.
+    --- Pattern variables whose shape the found type lacked.
     tainted: mut {integer: boolean}
     mut conflicts: mut {Conflict}
-    --- The variables a type found for was `invalid`: the mistake is reported already (an `invalid` type is made only where
-    --- one is, in this module or in one it imports), so nothing they leave unsolved is. A variable the invalid type
-    --- did not touch is reported if nothing solves it.
+    --- Variables matched against an `invalid` type. An `invalid` type is created only where an error is reported (in
+    --- this module or an imported one). Because the mistake is already reported, these variables are not reported as
+    --- unsolved. A variable not touched by an `invalid` type is still reported if nothing solves it.
     invalid_at: mut {integer: boolean}
-    --- What the type expected tells, kept apart: it fills a variable nothing else fixed, and a variable only
-    --- arguments below it gave takes the type it requires exactly (`hint`).
+    --- Types from the expected type, kept separate. They fill a variable that nothing else fixed. A variable given
+    --- only by arguments below the expected type takes the exact type it requires (`hint`).
     fallback: mut {integer: Type}
     hint: mut {integer: Type}
-    --- What functions of several lists of results tell, in a solver of its own ([`Generics.settle_lists`]); nil until one
-    --- is met, and in that solver.
+    --- A separate solver for functions with several result lists ([`Generics.settle_lists`]). Nil until such a
+    --- function is met, and nil inside that solver.
     mut lists: Solver?
     --- Whether this is that solver.
     aside: boolean
   end
 
-  --- A solver for the type parameters of `fn`, a generic function type.
+  --- Returns a solver for the type parameters of `fn`, a generic function type.
   new: function(store: Store, fn: Fn, hooks: Hooks): Solver
 
-  --- Records what the type `actual` found at a position says of the variables of `pattern`. `at` labels the source
-  --- (an argument's position, say) for a conflict to name.
+  --- Records what the type `actual` found at a position says about the variables of `pattern`. `at` labels the source
+  --- (such as an argument's position) for a conflict to name.
   match: function(s: Solver, pattern: Type, actual: Type, dir: Direction, at: integer)
 
-  --- Records what the type `expected` of the call says of the variables of `pattern`, for the variables nothing else
+  --- Records what the call's `expected` type says about the variables of `pattern`, for variables that nothing else
   --- fixed.
   expect: function(s: Solver, pattern: Type, expected: Type)
 
-  --- The type of the parameter `index` (from 1): its exact type, else its lower bound, else its upper bound, else what
-  --- the type expected said; nil where nothing fixed it. A bound that disagrees with the one chosen is a conflict.
+  --- Returns the type of parameter `index` (from 1): its exact type, else its lower bound, else its upper bound, else
+  --- what the expected type gave. Returns nil if nothing fixed it. A bound that disagrees with the chosen type is a
+  --- conflict.
   value: function(s: Solver, index: integer): Type?
 
-  --- Gives each parameter that [`Generics.value`] has no type for the one that functions of several lists of results
-  --- give it: `use(read)`, where `use` takes `function(): (T) | (nil, Failure)`. Two arguments that have no type between
-  --- them are a conflict; two lists of one argument give none. Apart from the rest, since which list of the parameter a
-  --- list found stands for is a guess: it settles nothing that anything else does.
+  --- Assigns each parameter that [`Generics.value`] has no type for the type from functions with several result
+  --- lists. An example is `use(read)`, where `use` takes `function(): (T) | (nil, Failure)`. Two arguments with no
+  --- type between them are a conflict, while two lists of one argument are not. This stays separate because matching
+  --- a found list to a parameter's list is a guess, so it settles nothing that anything else settles.
   settle_lists: function(s: Solver)
 
-  --- Whether a pattern still names a variable that [`Generics.value`] has no type for.
+  --- Returns whether `pattern` still names a variable that [`Generics.value`] has no type for.
   unsolved: function(s: Solver, pattern: Type): boolean
 
-  --- Whether a pattern still names a variable that has no type, or `any` only because a function takes `any` there: a
-  --- literal of its own type gives it a better one.
+  --- Returns whether `pattern` still names a variable with no type, or with `any` only because a function takes `any`
+  --- there. A literal of its own type gives the variable a better type.
   open: function(s: Solver, pattern: Type): boolean
 
-  --- The own variables `t` names (depth 0 at the top; those of a generic function type inside it are its own).
+  --- Returns the own variables `t` names (depth 0 at the top; a generic function type inside `t` has its own).
   names: function(t: Type): {integer: boolean}
 
-  --- The type parameters of `f`, from 1, that none of its parameters or results names. A bound does not name one: a
-  --- parameter only another's bound mentions is fixed by no argument and by no result.
+  --- Returns the type parameters of `f`, from 1, that none of its parameters or results names. A bound does not
+  --- count: a parameter mentioned only in another parameter's bound is fixed by no argument and no result.
   unused: function(f: Fn): {integer}
 end
 
@@ -186,8 +188,8 @@ function Generics.new(store: Store, fn: Fn, hooks: Generics.Hooks): Generics.Sol
   return solver_of(store, fn, hooks, false)
 end
 
---- Records that the bounds `first` and `second` of the variable `index` disagree. A bound has no position where the type
---- the call is expected to have set it ([`Generics.expect`]).
+--- Records that the bounds `first` and `second` of variable `index` disagree. A bound has no position when the call's
+--- expected type set it ([`Generics.expect`]).
 local function conflict(s: Generics.Solver, index: integer, first: Type, second: Type, first_at: integer?, second_at: integer?,
                         exact: boolean)
   for _, c in ipairs(s.conflicts) do
@@ -200,7 +202,7 @@ local function conflict(s: Generics.Solver, index: integer, first: Type, second:
   }
 end
 
---- The type both `a` and `b` are below, or nil. `nil` and a type make that type optional.
+--- Returns the type that both `a` and `b` are below, or nil. `nil` and a type make that type optional.
 local function join(s: Generics.Solver, a: Type, b: Type): Type?
   if a == b then
     return a
@@ -216,12 +218,12 @@ local function join(s: Generics.Solver, a: Type, b: Type): Type?
   return nil
 end
 
---- Whether `t` keeps to the upper bound `upper`. A position that takes `any` takes every type.
+--- Returns whether `t` is within the upper bound `upper`. A position that takes `any` takes every type.
 local function within(s: Generics.Solver, t: Type, upper: Type): boolean
   return upper.tag == "any" or s.hooks.below(t, upper)
 end
 
---- The type that is within both `a` and `b`, or nil.
+--- Returns the type that is within both `a` and `b`, or nil.
 local function meet(s: Generics.Solver, a: Type, b: Type): Type?
   if within(s, a, b) then
     return a
@@ -274,7 +276,7 @@ local function bind(s: Generics.Solver, index: integer, actual: Type, dir: Gener
   end
 end
 
---- The direction through a position that reverses it: a parameter of a function.
+--- Returns `dir` reversed, for a position that reverses direction (such as a function parameter).
 local function flip(dir: Generics.Direction): Generics.Direction
   if dir == "into" then
     return "from"
@@ -284,14 +286,14 @@ local function flip(dir: Generics.Direction): Generics.Direction
   return "both"
 end
 
---- The variables of `pattern` are not solved from a shape the type found lacks.
+--- Marks the variables of `pattern` as tainted so they are not solved from a shape that the found type lacks.
 local function taint(s: Generics.Solver, pattern: Type)
   walk(pattern, 0, function(index: integer)
     s.tainted[index] = true
   end)
 end
 
---- Whether `t` is `invalid` or holds an `invalid` part.
+--- Returns whether `t` is `invalid` or holds an `invalid` part.
 local function mentions_invalid(t: Type): boolean
   if t.tag == "invalid" then return true end
   for _, part in ipairs(Types.parts(t)) do
@@ -300,14 +302,15 @@ local function mentions_invalid(t: Type): boolean
   return false
 end
 
---- The variables of `pattern`, whose type found was `invalid`.
+--- Marks all variables of `pattern`, because the type found for `pattern` is `invalid` or a union that holds an
+--- `invalid` part.
 local function mark_invalid(s: Generics.Solver, pattern: Type)
   walk(pattern, 0, function(index: integer)
     s.invalid_at[index] = true
   end)
 end
 
---- The element and mutability of the array `t` is, or of the record's array part, or nil.
+--- Returns the element type and mutability of `t` when it is an array or a record with an array part, or nil.
 local function array_of(s: Generics.Solver, t: Type): Type?, boolean
   if (t.tag == "array") then
     return t.element, t.mut
@@ -320,12 +323,12 @@ local function array_of(s: Generics.Solver, t: Type): Type?, boolean
   return nil, false
 end
 
---- What matches a type, which the matchers of its parts call before it is written.
+--- Forward declaration for the type matcher, which part matchers call before it is defined.
 local record Match
 end
 
---- A union pattern with one member that names variables (`A?`, `{A} | string`): that member against what the type
---- found has beside the members the pattern spells out.
+--- Matches a union pattern that has one member naming variables (`A?`, `{A} | string`). Matches that member against
+--- what `actual` has beside the members the pattern spells out.
 local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Type, dir: Generics.Direction, at: integer)
   local open: Type? = nil
   local plain: mut {Type} = {}
@@ -344,7 +347,8 @@ local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Typ
     return
   end
   if dir == "from" then
-    -- The pattern flows to the type found: the member that names variables is below it, apart from the nil it adds.
+    -- The pattern flows to `actual`: the member that names variables is below `actual`, apart from the nil that
+    -- `pattern` adds.
     local target = actual
     if pattern.nilable and (actual.tag == "union") and actual.nilable then
       target = s.store:non_nil(actual)
@@ -391,9 +395,9 @@ local function visit_list(s: Generics.Solver, p: Types.Alt, a: Types.Alt, dir: G
   end
 end
 
---- The one of `lists` that the list `a` can stand for: of its length, each value that names no variable on the right
---- side of the one found, and nil alone only where the value may be nil. `(nil, string)` is no `(T, string)`. Nil where
---- none can, or more than one.
+--- Returns the entry in `lists` that `a` can stand for, or nil if none or more than one fits. A matching entry has
+--- the same length as `a`, and each value naming no variable is on the right side of the corresponding value in `a`.
+--- A standalone nil fits only where the value may be nil: `(nil, string)` is not `(T, string)`.
 local function list_for(s: Generics.Solver, lists: {Types.Alt}, a: Types.Alt, dir: Generics.Direction): Types.Alt?
   local one: Types.Alt? = nil
   for _, p in ipairs(lists) do
@@ -431,8 +435,8 @@ function Match.visit(s: Generics.Solver, pattern: Type, actual: Type, dir: Gener
     mark_invalid(s, pattern)
   end
   if (actual.tag == "union") and not ((pattern.tag == "var")) and not ((pattern.tag == "union")) then
-    -- A union of shapes (`{integer} | {string}` for `{T}`) is each member in turn: the members give `T` the type they
-    -- agree on, or conflict, and a member that nil makes of it is the argument check's to refuse.
+    -- Matches a union of shapes (`{integer} | {string}` for `{T}`) member by member. The members give `T` the type
+    -- they agree on or conflict, and the argument check refuses any nil member.
     for _, m in ipairs(actual.members) do
       Match.visit(s, pattern, m, dir, at)
     end
@@ -545,7 +549,7 @@ function Match.visit(s: Generics.Solver, pattern: Type, actual: Type, dir: Gener
     if #pattern.rets == 1 and #actual.rets == 1 then
       visit_list(s, pattern.rets[1]!, actual.rets[1]!, dir, at)
     else
-      -- Each list the function found may answer gives the variables of the one list of the pattern it can stand for.
+      -- Each result list `actual` may return gives the variables of the one pattern list it can stand for.
       local into = s
       if not s.aside then
         into = s.lists or solver_of(s.store, s.fn, s.hooks, true)
@@ -572,7 +576,7 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
     taint(s, pattern)
     return
   elseif expected.tag == "any" then
-    -- A parameter that takes every value expects: it says nothing of the type.
+    -- What a parameter that takes every value expects says nothing about the type.
     return
   end
   -- Matched in a solver of its own, so that nothing it finds conflicts with what the arguments said.
@@ -582,8 +586,8 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
     if (target.tag == "union") then
       target = s.store:non_nil(target)
     end
-    -- Of a union, the one member of the pattern's kind is what an array or a map pattern is matched to: a generic
-    -- `array<T>(): {T}` called where `string | {V}` is wanted answers `{V}`.
+    -- An array or map pattern matches the single member of its kind in a union. A generic `array<T>(): {T}` called
+    -- where `string | {V}` is wanted returns `{V}`.
     local open = Types.unfold(target)
     if (open.tag == "union") and (pattern.tag == "array" or pattern.tag == "map") then
       local only: Type? = nil
@@ -637,8 +641,8 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
   local kept: mut {Generics.Conflict} = {}
   for _, c in ipairs(s.conflicts) do
     local want = s.hint[c.index] or s.fallback[c.index]
-    -- Where a `mut` collection fixes the parameter exactly to a type the expected one is not below, the expected type
-    -- settles nothing: the arguments' own conflict stands, naming the two arguments rather than the expected type.
+    -- When a `mut` collection fixes the parameter exactly to a type the expected type is not below, the expected type
+    -- settles nothing. The arguments' own conflict stands, naming the two arguments rather than the expected type.
     local exact = s.exact[c.index]
     if want ~= nil and not c.exact and (exact == nil or s.hooks.below(want, exact)) and s.hooks.below(c.first, want) and
         s.hooks.below(c.second, want) then

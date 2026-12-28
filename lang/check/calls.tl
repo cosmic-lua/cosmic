@@ -59,7 +59,7 @@ local unchecked_arguments = Names.unchecked_arguments
 local unknown_lists = Names.unknown_lists
 local values_of = ValueLists.values_of
 
---- What the arguments of a call are before the function it calls is taken.
+--- The arguments of a call before the called function is taken.
 local record Prepared
   --- The type of each argument that is not a literal, by position; the values the last argument expands to follow the
   --- others.
@@ -87,7 +87,7 @@ local record Unmet
   fix: string
   --- Each type that fails a bound and the bound, as shown.
   shown: {string}
-  --- The argument the generic function is, and its instance with the bounds waived.
+  --- The argument position of the generic function, and its instance with bounds waived.
   arg: integer
   instance: Fn
 end
@@ -95,34 +95,36 @@ end
 local record Instance
   fn?: Fn
   why: string
-  --- The type parameters that a shape the arguments lack left with no type, and nothing else reported (the instance
-  --- holds `invalid` for them).
+  --- Type parameters left without a type because the arguments lack a needed shape, with nothing else reported. The
+  --- instance holds `invalid` for them.
   holes?: {integer}
-  --- One for each generic function passed as an argument that could not be taken because a type it was found for does
-  --- not meet its bound: what `bound_unmet` says of it.
+  --- One entry per generic function argument that could not be taken because a type it was found for fails its bound,
+  --- as `bound_unmet` reports it.
   unmets?: {Unmet}
 end
 
 --- The steps of a generic call.
 local record Calls
-  --- The mode of `setmetatable({}, { __mode = "k" })`, the one call of `setmetatable` a program makes, which makes a
-  --- weak table: an empty literal, and a literal whose one item is `__mode` with "k", "v" or "kv". Nil for any other
-  --- arguments. A weak "v" map may lose a value at any allocation, so the checker must never narrow a map index read
-  --- (`m[k] ~= nil` then `m[k]`): only arrays have element facts, and no array is weak.
+  --- Returns the weak mode for `setmetatable({}, { __mode = "k" })`, the only `setmetatable` call a program makes, or
+  --- nil for any other arguments. The arguments must be an empty table literal and a table literal whose only item is
+  --- `__mode` with "k", "v" or "kv". A weak "v" map may lose a value at any allocation, so the checker must never
+  --- narrow a map index read (`m[k] ~= nil` then `m[k]`). Only arrays have element facts, and no array is weak.
   weak_mode: function(args: {Ast.Exp}): string?
   prepare: function(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type},
                     cands?: {Type}, off?: integer): Prepared
-  --- Whether `f` takes each of `lists`, the lists of values a last argument returns, after `n` values (a receiver where
-  --- `off` is 1): every position a list fills is `any`, and every position it leaves may be left out. Whichever list the call
+  --- Returns whether `f` takes each return list in `lists` after `n` values (plus a receiver when `off` is 1). Every
+  --- position a list fills is `any`, and every position it leaves unfilled may be omitted. Whichever list the call
   --- returns is then passed whole, so a failure in it is passed on and not dropped.
   takes_lists: function(f: Fn, off: integer, n: integer, lists: {Alt}): boolean
-  --- The one overload of `pcall` or `xpcall` that a call of a function that returns alternatives has, which no declaration
-  --- writes: it takes the arguments of the function, and returns `true` before each list the function returns, or `false`
-  --- and the error. Nil for any other call.
+  --- Returns the `pcall` or `xpcall` overload for calling a function that returns alternatives, or nil for any other
+  --- call. No declaration writes this overload. It takes the function's arguments and returns `true` before each list
+  --- the function returns, or `false` and the error.
   protected: function(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepared): Fn?
   asserted: function(ctx: Ctx, alts: {Alt}, by_nil?: boolean): Alt?
-  --- Notes that the call `node` runs no code of the program through the standard library: it was given a `string` receiver
-  --- or none, and arguments of the types `types` and the `tail` an expanding last one gives, all plain ([`Tests.plain`]).
+  --- Notes that the call `node` runs no program code through the standard library, when its types show that.
+  --- Either it has a `string` receiver or none, and its arguments (`types` and any expanding `tail`) are all plain
+  --- ([`Tests.plain`]), or it calls `ipairs`, `pairs` or `table.insert` on an array or map ([`Tests.table_walker`]).
+  --- Notes nothing when `lists` is given.
   note_plain: function(ctx: Ctx, node: Ast.Node, recv: Type?, types: {Type}, tail: Type?, lists: {Alt}?)
   replace_type: function(list: mut {Type}, at: integer, t: Type)
   spill_note: function(ctx: Ctx, args: {Ast.Exp}, n: integer, position: integer, arity?: boolean): string?
@@ -160,7 +162,7 @@ local record Calls
   type Instance = Instance
 end
 
---- A function literal: its type, and its body checked.
+--- Checks a function literal's body and returns its type.
 function Calls.function_literal(ctx: Ctx, e: Ast.FunctionLit, expected: Type?): Type
   local ft = function_type(ctx, e.fn, expected, "this function")
   function_body(ctx, e.fn.params, e.fn.body, ft, {}, e, e.fn.rets ~= nil, e.fn.id, "function")
@@ -170,7 +172,7 @@ function Calls.function_literal(ctx: Ctx, e: Ast.FunctionLit, expected: Type?): 
   return ft
 end
 
---- Whether an argument is a literal, whose type depends on the position it stands in.
+--- Returns whether `e` is a literal whose type depends on its position.
 local function is_literal(e: Ast.Exp): boolean
   local at = peel(e)
   if (at.kind == "IfExp") then
@@ -190,10 +192,10 @@ function Calls.plural(n: integer, word: string): string
 end
 local plural = Calls.plural
 
---- Whether a function literal takes the arguments a call of `g` passes: every count from the required parameters of
---- `g` to all of them (and any more where it has a rest parameter), as the relation meets a call's argument list
---- exactly. A parameter the literal leaves untyped takes its type and whether it may be omitted from the position, so
---- the position has to have it, and it is never the one that requires an argument.
+--- Returns whether `lit` accepts every argument count a call to `g` can pass: from `g`'s required parameters to all
+--- of them, plus any more if `g` has a rest parameter. The relation matches a call's argument list exactly. An
+--- untyped parameter in `lit` takes its type and whether it may be omitted from `g`'s parameter at that position, so
+--- `g` must have that position, and the untyped parameter never requires an argument.
 local function arguments_fit(lit: Ast.FunctionLit, g: Fn): boolean
   local total, last_required, last_untyped, rest, rest_untyped = 0, 0, 0, false, false
   for _, p in ipairs(lit.fn.params) do
@@ -235,8 +237,8 @@ local function enum_holds(m: Named, value: string): boolean
   return false
 end
 
---- Whether the return lists a function literal writes have as many values as some list of `g` returns (the relation meets
---- the returns of a function by the number of values), or the literal writes none and takes `g`'s.
+--- Returns whether `lit` writes no return lists (taking `g`'s) or each return list `lit` writes has the same number
+--- of values as some return list of `g`. The relation matches function returns by value count.
 local function returns_fit(ctx: Ctx, lit: Ast.FunctionLit, g: Fn): boolean
   local written = lit.fn.rets
   if written == nil then
@@ -263,9 +265,9 @@ local function returns_fit(ctx: Ctx, lit: Ast.FunctionLit, g: Fn): boolean
   return true
 end
 
---- Whether the literal `e` could be a value of `want`: its form fits, which is all a position can tell of a literal
---- before it is checked against the overload. A function literal fits a function type whose calls it takes, and a
---- string literal a `string` or an enum that has it, which tells overloads of enums apart.
+--- Returns whether the literal `e` can be a value of `want`. Its form is all a position can tell about a literal
+--- before it is checked against the overload. A function literal fits a function type whose calls it takes. A string
+--- literal fits a `string` or an enum that has that string, which tells enum overloads apart.
 local function literal_fits(ctx: Ctx, written: Ast.Exp, want: Type): boolean
   if want.tag == "any" or want.tag == "invalid" then
     return true
@@ -304,9 +306,9 @@ local function literal_fits(ctx: Ctx, written: Ast.Exp, want: Type): boolean
   return false
 end
 
---- Why `f` cannot be called with `n` known arguments (and a receiver where `off` is 1), or nil. `open` says the last
---- argument may add values: those it is known to give are in `n`, so a surplus among them is certain, and a missing one
---- is not (the tail fills it, [`tail_problem`] checks that).
+--- Returns why `f` cannot be called with `n` known arguments (plus a receiver when `off` is 1), or nil. When `open`
+--- is true, the last argument may add values beyond those counted in `n`. Too many known arguments is certain, while
+--- too few is not because the tail may fill them (checked by [`tail_problem`]).
 local function arity_problem(f: Fn, off: integer, n: integer, open: boolean): string?
   local np = #f.params
   if n + off > np and f.rest == nil then
@@ -322,11 +324,11 @@ local function arity_problem(f: Fn, off: integer, n: integer, open: boolean): st
   return nil
 end
 
---- Where the `tail` (`T...`) that the last argument of a call ends in does not fit what it fills, or nil: the call
---- passes `n` values (a receiver where `off` is 1) before it, so the tail gives the parameters from `n + 1` and then the
---- rest parameter. A parameter it may leave empty takes `T?`, and the rest parameter takes `T`. Returns the position of
---- the argument (from 1, after the receiver), the type wanted there, and whether the tail fits that type and only the
---- missing value is the fault.
+--- Finds where a call's `tail` (`T...`) does not fit the parameters it fills, or returns nil. The call passes `n`
+--- values before `tail` (plus a receiver when `off` is 1), so `tail` fills parameters from `n + 1` and then the rest
+--- parameter. A parameter `tail` may leave empty takes `T?`, and the rest parameter takes `T`. Returns the argument
+--- position (from 1, after the receiver), the wanted type, and whether `tail` fits that type with only the missing
+--- value at fault.
 local function tail_problem(ctx: Ctx, f: Fn, off: integer, n: integer, tail: Type, strict?: boolean): integer?, Type?, boolean
   if tail.tag == "invalid" then
     return nil, nil, false
@@ -336,7 +338,7 @@ local function tail_problem(ctx: Ctx, f: Fn, off: integer, n: integer, tail: Typ
   for pos = n + 1, np do
     local want = f.params[pos + off]!.type
     if strict == true then
-      -- a function that raises where a value is missing, nil or not: the tail may be empty
+      -- A function that raises when a value is missing, nil or not: the tail may be empty.
       return pos, want, true
     elseif want.tag ~= "any" then
       if not below(ctx, tail, want) then
@@ -403,7 +405,7 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
   end
 end
 
---- The type the call's position `i` (from 1, after the receiver) wants of `f`.
+--- Returns the type `f` wants at call position `i` (from 1, after the receiver).
 local function parameter_at(f: Fn, off: integer, i: integer): Type?
   local p = f.params[i + off]
   if p ~= nil then
@@ -425,7 +427,7 @@ local function check_receiver(ctx: Ctx, f: Fn, callee: string, recv: Type, recv_
   end
 end
 
---- [`expect_argument`] for argument `position` of a call of `callee`: an error it reports says so ([`Codes.Argument`]).
+--- Calls [`expect_argument`] for argument `position` of `callee` so any reported error says so ([`Codes.Argument`]).
 function Calls.expect_argument(ctx: Ctx, node: Ast.Node, got: Type, want: Type, callee: string, position: integer,
                                named?: string, generic?: boolean): boolean
   ctx.argument = { callee = callee, module = ctx.callee_module, position = position }
@@ -436,31 +438,31 @@ function Calls.expect_argument(ctx: Ctx, node: Ast.Node, got: Type, want: Type, 
   return ok
 end
 
---- Overwrites the element `at` of `list`, which must have it: `table.insert` refuses a position past the end, so no
---- hole can come of a position that is wrong.
+--- Overwrites element `at` of `list`, which must be in bounds. `table.insert` refuses a position past the end, so a
+--- wrong position cannot leave a hole.
 function Calls.replace_type(list: mut {Type}, at: integer, t: Type)
   assert(at >= 1 and at <= #list)
   table.remove(list, at)
   table.insert(list, at, t)
 end
 
---- Types the arguments of a call that are not literals, and notes the literals. `wants` are the types a position expects
---- where the callee is known to expect one.
+--- Types the non-literal arguments of a call and notes the literals. `wants` holds the expected type for each
+--- position where the callee expects one.
 ---
---- Given `asserting`, the name of the callee `assert` or `must`, a last argument that returns several lists gives the
---- values of the one list whose first value is never nil or false (for `must`, never nil): the callee raises at any
---- other, so `assert(Fs.read(path))` is the text, and `Json.decode(text)!` the value.
+--- Given `asserting` (`assert` or `must`), a last argument that returns several lists gives the values of the one
+--- list whose first value is never nil or false (for `must`, never nil). The callee raises on any other list, so
+--- `assert(Fs.read(path))` is the text and `Json.decode(text)!` is the value.
 ---
---- Given `cands`, the function called or its overloads (`off` is 1 where a receiver comes first), the lists of a last
---- argument that one of them takes ([`Calls.takes_lists`]) are `passed`, and otherwise refused.
+--- Given `cands`, the called function or its overloads (`off` is 1 when a receiver comes first), a last argument's
+--- lists are marked `passed` if a candidate takes them ([`Calls.takes_lists`]), and refused otherwise.
 function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type},
                        cands?: {Type}, off?: integer): Prepared
   local n = #args
   local last = args[n]
   local open = last ~= nil and ((last.kind == "Call") or (last.kind == "MethodCall") or (last.kind == "Vararg"))
   local prep: Prepared = { known = {}, pending = {}, count = n, open = open }
-  -- The arguments before an expanding last one are typed as the others; the last one gives the values it is known to
-  -- give, and the tail.
+  -- Arguments before an expanding last argument are typed as usual. The last argument gives its known values and
+  -- tail.
   local written = if open then n - 1 else n end
   for i = 1, written do
     local a = assert(args[i], "an argument is within the count")
@@ -500,8 +502,8 @@ function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asser
     prep.tail = vals.tail
     prep.last = vals.last
     if several ~= nil and asserting ~= nil then
-      -- `assert` raises at a nil or a false first value, so it passes a list only where that value is neither; `must`
-      -- (`e!`) raises at a nil one alone.
+      -- `assert` raises on a nil or false first value, so it passes a list only when that value is neither. `must`
+      -- (`e!`) raises only on nil.
       prep.lists = several
       local call = Naming.call(ctx, last)
       local said = if asserting == "must" then
@@ -515,7 +517,7 @@ function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asser
           " lists of values, and " .. said,
         "bind its values and test the one that tells the lists apart (`local " .. Naming.bound(several) .. " = " .. call ..
           "`)" .. Naming.json_hint(call))
-      -- The argument is reported: it stands as no type, so no overload is refused for lacking it.
+      -- The argument is already reported. It stands as no type, so no overload is refused for missing it.
       prep.known[written + 1] = ctx.invalid
       prep.count = written + 1
     elseif several ~= nil then
@@ -561,8 +563,8 @@ function Calls.protected(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepar
     return nil
   end
   local handled = callee.text == "xpcall"
-  -- A function written in place with every parameter typed has its type alone, so it is typed here where it says that it
-  -- returns alternatives, and the handler beside it where it is written in place too.
+  -- An inline function with every parameter typed has its own type, so it is typed here where it can declare
+  -- alternative returns. The same applies to an inline handler beside it.
   local function typed_at(i: integer): Type?
     local a = args[i]
     if prep.pending[i] == true and a ~= nil and Calls.typed_literal(a) then
@@ -615,7 +617,7 @@ function Calls.protected(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepar
   return if made.tag == "fn" then made else nil end
 end
 
---- The field of the interface `bound` that `held` lacks, as the interface declares it (`mut name?: T`), or nil.
+--- Returns the field of interface `bound` that `held` lacks, formatted as declared (`mut name?: T`), or nil.
 function Calls.lacking(ctx: Ctx, held: Type, bound: Type): string?
   local r = ctx.judge:refuse(held, bound)
   local field = if r ~= nil then r.field else nil end
@@ -626,8 +628,8 @@ function Calls.lacking(ctx: Ctx, held: Type, bound: Type): string?
     ": " .. show(ctx, if field.omittable == true then ctx.store:non_nil(field.type) else field.type end)
 end
 
---- The name of the type parameter at `index` (from 1) of the callee `declared`, as its author wrote it where that name
---- is free, or its letter.
+--- Returns the name of `declared`'s type parameter at `index` (from 1), using the author's name when it is free and
+--- its letter otherwise.
 function Calls.parameter_name(ctx: Ctx, declared: Fn, index: integer): string
   local own = ctx.fn_names[declared.id]
   if own ~= nil and #own == #declared.tparams and Naming.free_of(ctx.binders, own) then
@@ -677,8 +679,8 @@ function Calls.note_plain(ctx: Ctx, node: Ast.Node, recv: Type?, types: {Type}, 
   ctx.inert[base_of(node).id] = true
 end
 
---- What to add to the fix of an error at parameter `position` of a call with `n` values from `args`: the last argument is a
---- call whose values spilled into the following parameters. Nil where they did not.
+--- Returns a note to append to the fix for an error at parameter `position` of a call with `n` values from `args`. It
+--- applies when the last argument is a call whose values spilled into later parameters, and returns nil otherwise.
 function Calls.spill_note(ctx: Ctx, args: {Ast.Exp}, n: integer, position: integer, arity?: boolean): string?
   local last = args[#args]
   if last == nil or position <= #args or not (last.kind == "Call" or last.kind == "MethodCall") then
@@ -694,9 +696,8 @@ function Calls.spill_note(ctx: Ctx, args: {Ast.Exp}, n: integer, position: integ
     (if call:sub(1, 7) == "assert(" then " (`assert(f())` passes every value of `f()` through)" else "" end)
 end
 
---- A call of the function `f`, with the arguments checked against its parameters. Returns its return lists. `given`
---- holds the values of the arguments when the caller typed them already (a generic call types its arguments to solve the
---- function's type parameters).
+--- Checks a call to `f` against its parameters and returns its return lists. `given` holds the argument values when
+--- the caller already typed them (a generic call types its arguments to solve `f`'s type parameters).
 local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, args: {Ast.Exp}, recv: Type?,
                               recv_node: Ast.Node?, given?: Values, declared?: Fn, strict?: boolean): {Alt}
   local off = if recv ~= nil then 1 else 0 end
@@ -779,7 +780,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
   return opened or f.rets
 end
 
---- What [`lang.generics`] reads types through: the judge, and the array part of a record.
+--- Returns the hooks through which [`lang.generics`] reads types: the judge and the array part of a record.
 function Calls.hooks(ctx: Ctx): Generics.Hooks
   local held = ctx.hooks
   if held ~= nil then
@@ -821,16 +822,16 @@ Calls.fixes = {
     "numbers and strings of one type, and classes that declare `__lt` and `__le`; or pass arguments one overload accepts, in its order",
 }
 
---- How many refused overloads an `overload_none` names: a builtin such as `pcall` has about 30, and every one's reason
---- is about 4 KB of text the reader pays for and does not need.
+--- The maximum number of refused overloads that `overload_none` lists. A builtin such as `pcall` has about 30, and
+--- listing every reason produces about 4 KB of text the reader does not need.
 local shown_overloads <const> = 3
 
---- What [`Calls.library_value`] says of `table.unpack`, which no function of the string library is called.
+--- The name [`Calls.library_value`] returns for `table.unpack`, which matches no string library function.
 local UNPACK <const> = "table.unpack"
 
---- The reasons an `overload_none` gives, of `reasons` (one per refused candidate, in their order): those of the
---- candidates that take as many arguments as the call gives (`counted`) come first, at most `shown_overloads` of them,
---- and the rest are counted.
+--- Formats the refused candidate `reasons` (in candidate order) for `overload_none`. Candidates whose arity matches
+--- the call (`counted`) come first; at most `shown_overloads` reasons are shown, and the rest are summarized as a
+--- count.
 function Calls.nearest_reasons(reasons: {string}, counted: {boolean}, callee: string): string
   if #reasons <= shown_overloads then return table.concat(reasons, "; ") end
   local picked: mut {string} = {}
@@ -847,7 +848,7 @@ function Calls.nearest_reasons(reasons: {string}, counted: {boolean}, callee: st
     " refused"
 end
 
---- Where a type came from, in the words of a message: the receiver, or an argument.
+--- Returns a message phrase describing where a type came from: the receiver or an argument.
 function Calls.source(at?: integer): string
   if at == nil then
     return "the type the call is expected to have"
@@ -857,14 +858,15 @@ function Calls.source(at?: integer): string
   return "argument " .. tostring(at)
 end
 
---- Whether the literal `e` has a type wherever it stands: one that gives a type parameter a better type than the `any` that
---- a function passed beside it takes (`map({ 1, 2 }, tostring)`). An empty table has none.
+--- Returns whether literal `e` has a type of its own. That gives a type parameter a better type than the `any` taken
+--- by a function passed beside it (`map({ 1, 2 }, tostring)`). An empty table has none.
 local function has_own_type(e: Ast.Exp): boolean
   local at = peel(e)
   return (at.kind == "Table" and #at.items > 0) or at.kind == "String" or at.kind == "Boolean" or Calls.typed_literal(e)
 end
 
---- Whether a function literal gives every parameter a type, so that its type does not depend on the position it stands in.
+--- Returns whether `e` is a function literal whose parameters are all typed, so its type does not depend on its
+--- position.
 function Calls.typed_literal(e: Ast.Exp): boolean
   local at = peel(e)
   if not ((at.kind == "FunctionLit")) then
@@ -878,9 +880,9 @@ function Calls.typed_literal(e: Ast.Exp): boolean
   return true
 end
 
---- Matches the types the function literal `written` writes against the function `want` takes: a parameter it leaves untyped
---- says nothing, and its body is checked once the call is solved. So `map({ 1, 2 }, function(x): integer return x + 1 end)`
---- gives the type parameter that `map` returns.
+--- Matches the explicit types on function literal `written` against the expected function type `want`. Untyped
+--- parameters contribute nothing, and the body is checked once the call is solved. Thus
+--- `map({ 1, 2 }, function(x): integer return x + 1 end)` fixes the type parameter that `map` returns.
 local function match_written(ctx: Ctx, solver: Generics.Solver, want: Type, written: Ast.FunctionLit, at: integer)
   local wanted = ctx.store:non_nil(want)
   if wanted.tag ~= "fn" or #wanted.tparams > 0 then return end
@@ -898,7 +900,7 @@ local function match_written(ctx: Ctx, solver: Generics.Solver, want: Type, writ
   end
 end
 
---- Whether the function literal `e` returns a value anywhere, functions inside it aside.
+--- Returns whether function literal `e` returns a value anywhere, ignoring nested functions.
 local function answers(e: Ast.Exp): boolean
   return Ast.any(e, function(n: Ast.Node): boolean return n.kind == "Return" and #n.values > 0 end,
     function(n: Ast.Node): boolean
@@ -906,8 +908,8 @@ local function answers(e: Ast.Exp): boolean
     end)
 end
 
---- The position of the argument that is a function literal which returns a value and writes no return list, where what it
---- returns would give the type parameter `index` of `c`; nil where there is none.
+--- Returns the position of an argument that is a function literal returning a value with no return annotation, when
+--- its return type would determine type parameter `index` of `c`. Returns nil if there is none.
 local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, index: integer): integer?
   for i, a in ipairs(args) do
     local e = peel(a)
@@ -921,8 +923,8 @@ local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, i
   return nil
 end
 
---- Whether `c`, a type parameter of which is solved as `held`, walks a table of which nothing is known (`{any: any}`): `Key`
---- does not hold `any`, and `next` and `pairs` only read what they are given.
+--- Returns whether `c` (with a type parameter solved as `held`) walks an unknown table (`{any: any}`). `Key` does not
+--- hold `any`, and `next` and `pairs` only read what they are given.
 local function walks_any(ctx: Ctx, c: Fn, held: Type): boolean
   if held.tag ~= "any" then return false end
   for _, name in ipairs({ "next", "pairs" }) do
@@ -932,13 +934,14 @@ local function walks_any(ctx: Ctx, c: Fn, held: Type): boolean
   return false
 end
 
---- The function type `c`, which is generic, as a call with these arguments instantiates it: each type parameter solved
---- from the receiver and the arguments, then from what the call is `expected` to return, then from a literal whose position
---- names a parameter nothing else solved (typed on its own; of a function that leaves a parameter untyped, the types it
---- writes), and each checked against its bound ([`lang.generics`]). Where it cannot
---- be, a `loud` call reports it (`infer_conflict`, `cannot_infer`, `bound_unmet`) and goes on with `invalid` for the
---- parameter, so the arguments are checked and one mistake is one error; a call that is not loud (a candidate among
---- overloads) returns nil and why.
+--- Instantiates the generic function type `c` for a call with `args` ([`lang.generics`]). Each type parameter is
+--- solved from the receiver and arguments, then from the `expected` return type, and then from any literal in a
+--- position whose parameter is still unsolved. Such a literal is typed on its own, or by the explicit types it writes
+--- if it is a function literal with untyped parameters. Each solved parameter is checked against its bound.
+---
+--- When solving fails, a `loud` call reports the error (`infer_conflict`, `cannot_infer`, `bound_unmet`) and
+--- continues with `invalid` for that parameter, so the arguments are still checked and one mistake produces one
+--- error. A call that is not `loud` (an overload candidate) returns nil and the reason.
 function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast.Exp}, prep: Prepared, off: integer,
                      recv: Type?, expected: Type?, loud: boolean): Instance
   local store = ctx.store
@@ -963,9 +966,10 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       Generics.match(solver, rest, tail, "into", prep.count + 1)
     end
   end
-  -- A generic function passed where the callee takes a function is instantiated from the parameters the callee passes it,
-  -- as far as the other arguments have solved them, and what the instance returns solves the callee's own parameters:
-  -- `pcall(id, v)` returns the type of `v`, where a parameter nothing fixes would be `invalid`, which every type accepts.
+  -- When a generic function is passed as a function argument, it is instantiated from the parameter types the callee
+  -- passes it (as far as other arguments have solved them). The instance's return type then solves the callee's own
+  -- parameters, so `pcall(id, v)` returns the type of `v`. Any unsolved parameter becomes `invalid`, which every type
+  -- accepts.
   local unmets: mut {Unmet} = {}
   for i = 1, prep.count do
     local given_fn, wanted_fn = prep.known[i], parameter_at(c, off, i)
@@ -992,14 +996,14 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         end
         -- The instance is taken only if every type parameter is solved, none conflicts, and each meets its bound.
         local meets = #solved == #given_fn.tparams and #sub.conflicts == 0
-        -- Whether the callee's own declaration gives the function every parameter type, whatever its type parameters
-        -- are: nothing the call passes can change a type found for the function, and no bound it fails can be met here.
+        -- Whether the callee's declaration fixes every parameter type of the function regardless of its type
+        -- parameters. If so, nothing the call passes can change those types, and no failed bound can be met here.
         local fixed = #seen.params == #wanted_fn.params
         for k, w in ipairs(wanted_fn.params) do
           local got = seen.params[k]
           if got == nil or got.type ~= w.type then fixed = false end
         end
-        -- Every bound a type fails, so that one message names them all.
+        -- Every bound a type fails, so one message lists them all.
         local said: mut {string} = {}
         local fixes: mut {string} = {}
         local shown: mut {string} = {}
@@ -1035,8 +1039,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
           end
         end
         if #said > 0 then meets = false end
-        -- The bound is the failure only if the function would otherwise be taken as the parameter, and the rest of the call
-        -- taken with it ([`apply_overloads`] asks again with the instance in its place).
+        -- The bound is the failure only if the parameter accepts the function and the rest of the call succeeds with
+        -- it. [`apply_overloads`] checks again with the instance in its place.
         if #said > 0 and #solved == #given_fn.tparams and #sub.conflicts == 0 then
           local instance = Relation.specialize(store, given_fn, solved)
           if instance ~= nil and below(ctx, instance, seen) then
@@ -1060,10 +1064,10 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       Generics.expect(solver, item, expected)
     end
   end
-  -- A call given to `any` has its type read by nothing, so a parameter the arguments leave unsolved is `any` there
-  -- (`Json.encode_any(Json.array())`), and a literal that alone would fix it is checked as given to `any`
-  -- (`print(Json.array({ 1, Json.null }))`).
-  -- Not where a function is passed: its parameters would be typed `any` with no word of the program's saying so.
+  -- When a call's result goes to `any`, nothing reads its type. Any type parameter left unsolved by the arguments
+  -- becomes `any` (`Json.encode_any(Json.array())`), and a literal that alone would fix it is checked against `any`
+  -- (`print(Json.array({ 1, Json.null }))`). This does not apply when a function is passed, because its parameters
+  -- would become `any` without the program saying so.
   local to_any = expected ~= nil and store:non_nil(expected).tag == "any"
   for _, p in ipairs(c.params) do
     local open = Types.unfold(store:non_nil(p.type))
@@ -1075,8 +1079,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   for i = 1, #args do
     local want = parameter_at(c, off, i)
     local written = args[i]
-    -- A table literal that is a `T` is held to the `T` that a function of several lists answers. One that is a part of it
-    -- (`{T}`), a string and a function may be wider, so each is typed on its own.
+    -- A table literal typed directly as `T` is held to the `T` that a function of several lists returns. A table with
+    -- `T` inside it (`{T}`), a string, or a function may be wider, so each is typed on its own.
     if loud and prep.pending[i] == true and want ~= nil and store:non_nil(want).tag == "var" and written ~= nil and
         peel(written).kind == "Table" then
       Generics.settle_lists(solver)
@@ -1122,7 +1126,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       given[#given + 1] = held
     else
       given[#given + 1] = ctx.invalid
-      -- A parameter an `invalid` type was found for is not reported: the mistake that made it is, where it was made.
+      -- A parameter solved as `invalid` is not reported here. The mistake that produced `invalid` is reported where
+      -- it occurred.
       if solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
         unbound[#unbound + 1] = i
       elseif solver.tainted[i] == true and solver.invalid_at[i] ~= true then
@@ -1144,7 +1149,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
           "of a generic" else
         "have no common type" end)
     problems[#problems + 1] = msg
-    -- The parameter is none: the arguments are not held to a type they disagree on, so the mistake is the one error.
+    -- The parameter gets no type, so the arguments are not held to a type they disagree on and the mistake produces
+    -- one error.
     Calls.replace_type(given, k.index, ctx.invalid)
     if loud then
       local second_at = k.second_at
@@ -1161,7 +1167,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         { show(ctx, k.first), show(ctx, k.second) })
     end
   end
-  -- A parameter that an argument left out would give is not a second mistake: the arity is reported.
+  -- An unsolved parameter that a missing argument would supply is not a second error. The arity error is already
+  -- reported.
   if loud and arity_problem(c, off, prep.count, prep.tail ~= nil or prep.lists ~= nil) == "too few" then
     unbound = {}
   end
@@ -1252,8 +1259,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   return { fn = made, why = "", holes = holes, unmets = unmets }
 end
 
---- An array or map type that `t` holds whose elements or values may be nil, or nil: what an instance makes of a type
---- parameter that an argument gave as optional.
+--- Returns an array or map type inside `t` whose elements or values may be nil, or nil. This is what an instance
+--- makes of a type parameter given as optional by an argument.
 function Calls.sparse(t: Type): Type?
   if (t.tag == "array") and nilable(t.element) then
     return t
@@ -1269,9 +1276,9 @@ function Calls.sparse(t: Type): Type?
   return nil
 end
 
---- Reports the type parameters of a call of the generic `c` that the shapes of the arguments left with no type, if
---- nothing else was reported for the call since `before` errors: the instance holds `invalid` for them, which the
---- argument check does not refuse, and a hole needs its error.
+--- Reports any type parameters of a call to generic `c` that the argument shapes left untyped, if no other error was
+--- reported since `before`. The instance holds `invalid` for those parameters, which argument checking accepts, so
+--- each hole needs its own error.
 function Calls.holes(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, solved: Instance, before: integer)
   local holes = solved.holes
   if holes == nil or #holes == 0 or #ctx.errors ~= before then
@@ -1288,8 +1295,9 @@ function Calls.holes(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, solved: In
     { Types.display(c, ctx.binders, ctx.fn_names) })
 end
 
---- The first value the function `c` returns, which is the value of a call of it: that of its one list, or of the one list
---- that does not begin with `nil` where the others do (`(T) | (nil, Failure)`). Of any other lists, that of the first.
+--- Returns the first value that `c` returns (the value of a call to `c`). For multiple return lists where only one
+--- does not start with `nil` (`(T) | (nil, Failure)`), this is that list's first value. Otherwise it is the first
+--- value of the first list.
 function Calls.returned(c: Fn): Type?
   local held: Alt? = c.rets[1]
   if #c.rets > 1 then
@@ -1305,14 +1313,14 @@ function Calls.returned(c: Fn): Type?
   return if held ~= nil then held.items[1] or held.tail else nil end
 end
 
---- Whether the call `e` is one of `math.max` or `math.min`, the one `name` says.
+--- Returns whether call `e` calls `math.max` or `math.min`, as selected by `name`.
 function Calls.bound_of(e: Ast.Call, name: string): boolean
   local callee = peel(e.callee)
   return callee.kind == "Field" and callee.name == name and callee.object.kind == "Name" and callee.object.binding == nil and
     callee.object.text == "math"
 end
 
---- Whether a test or a loop around shows that the array `xs` has the key `e`.
+--- Returns whether a surrounding test or loop proves that array `xs` has key `e`.
 function Calls.held_key(ctx: Ctx, xs: Ast.Exp, e: Ast.Exp): boolean
   return Tests.length_proves(ctx, xs, e) or Writes.counted_key(ctx, xs, e)
 end
@@ -1320,11 +1328,13 @@ end
 --- The largest literal that a first key of `table.unpack` may add.
 local SMALL <const> = 1000000
 
---- Whether the integer `e`, a first key given to `table.unpack` of the array `xs`, is 1 or more: a literal, the index of a
---- loop that counts up from one ([`Ctx.positive`]), a key `xs` is shown to have, or a `math.max` of one of these.
---- `dense` says that the array has no hole, so that a key that holds a value is one of its keys. `whole` says that the
---- range ends at `#xs`: a small literal added to one of these is then a first key too, for a sum past the largest integer
---- wraps to so low a key that Lua refuses the range as too long.
+--- Returns whether integer `e`, as the first key of `table.unpack` on array `xs`, is at least 1. This holds for a
+--- literal, a loop index counting up from 1 ([`Ctx.positive`]), a key `xs` is proven to have, or a `math.max` of one
+--- of these.
+---
+--- `dense` means `xs` has no holes, so any key holding a value is a valid key. `whole` means the range ends at `#xs`.
+--- When `whole` is true, adding a small literal to one of these still produces a valid first key, because a sum past
+--- the largest integer wraps to a key so low that Lua refuses the range as too long.
 function Calls.starts_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp, whole: boolean): boolean
   local at = peel(e)
   if at.kind == "Integer" then
@@ -1348,8 +1358,8 @@ function Calls.starts_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp, 
   return dense and Calls.held_key(ctx, xs, e)
 end
 
---- Whether the integer `e`, a last key given to `table.unpack` of the array `xs`, is at most the length of `xs`: `#xs`,
---- `#xs - k` for a literal `k` of 0 or more, a key `xs` is shown to have, or a `math.min` of one of these.
+--- Returns whether the integer `e`, the last key passed to `table.unpack` on array `xs`, is at most `#xs`. This holds
+--- for `#xs`, `#xs - k` for a literal `k` of 0 or more, a key `xs` is shown to have, or a `math.min` of one of these.
 function Calls.ends_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp): boolean
   local at = peel(e)
   if at.kind == "Call" and Calls.bound_of(at, "min") then
@@ -1363,10 +1373,9 @@ function Calls.ends_inside(ctx: Ctx, xs: Ast.Exp, dense: boolean, e: Ast.Exp): b
   return Writes.at_most_length(e, xs) or (dense and Calls.held_key(ctx, xs, e))
 end
 
---- The function `c`, called with the values `prep`, where the call `node` is one of `table.unpack` whose range is inside the
---- array: it returns values of the element type `T`. `table.unpack` is declared to return `T?`, since a key outside the
---- array gives nil. The keys 1 to the length, which it takes where it is given the array alone, are inside. Any other
---- call returns what `c` declares.
+--- Returns `c` with element type `T` as its return type when `node` calls `table.unpack` with `prep` over a range
+--- inside the array. `table.unpack` is declared to return `T?` because a key outside the array gives nil. Given only
+--- the array, `table.unpack` takes keys 1 to its length, which are inside. For any other call, returns `c`.
 function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: Prepared): Fn
   if node.kind ~= "Call" or Calls.library_value(ctx, node.callee) ~= UNPACK then
     return c
@@ -1404,12 +1413,12 @@ function Calls.unpacked(ctx: Ctx, node: Ast.Node, c: Fn, args: {Ast.Exp}, prep: 
   return if made.tag == "fn" then made else c end
 end
 
---- A call of the generic function `c`: its type parameters solved from the arguments and the type expected, then the
---- instance applied as any function is.
+--- Solves the type parameters of generic function `c` from the arguments and expected type, then applies the instance
+--- like any other function.
 function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast.Exp}, recv: Type?,
                        recv_node: Ast.Node?, expected: Type?): {Alt}
   local off = if recv ~= nil then 1 else 0 end
-  -- A position that names no type parameter of the function expects its type of the argument there.
+  -- A parameter that names no type parameter sets the expected type for its argument.
   local wants: mut {integer: Type} = {}
   for i = 1, #args do
     local w = parameter_at(c, off, i)
@@ -1417,9 +1426,9 @@ function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {A
       wants[i] = w
     end
   end
-  -- Where the first value the function returns is a type parameter, each argument that is that type parameter is expected
-  -- to be what the call is: the type expected flows on into a call there (`show(identity(empty()))`). Where another
-  -- parameter names a type parameter in a type of its own, the argument there could fix it too, and it is left to it.
+  -- When the first return value is a type parameter, each argument of that type parameter expects the call's expected
+  -- type. That lets the expected type flow into a nested call (`show(identity(empty()))`). If another parameter names
+  -- a type parameter in another type, that argument could also fix it, so the expected type does not flow.
   local returned = Calls.returned(c)
   if expected ~= nil and returned ~= nil and (returned.tag == "var") then
     local flows = if #c.rets > 1 then ctx.store:non_nil(expected) else expected end
@@ -1433,7 +1442,7 @@ function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {A
         takers[#takers + 1] = at
       end
     end
-    -- `any` says nothing of the type parameter, so of several arguments one that has a type is left to fix it.
+    -- `any` says nothing about the type parameter, so with several arguments, one that has a type is left to fix it.
     if not others and (#takers == 1 or flows.tag ~= "any") then
       for _, at in ipairs(takers) do
         wants[at] = flows
@@ -1464,10 +1473,8 @@ function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {A
   return alts
 end
 
---- A call of the first of `cands`, in declared order, whose parameters accept the arguments; the literal arguments are
---- checked last, against it. A generic candidate is instantiated by the arguments first.
---- Reports a table that `gsub` looks matches up in when its keys are not what the literal pattern captures: `key` is
---- `string` for a captured text (or the whole match) and `integer` for a position `()`. `c` is the overload taken.
+--- Reports a `gsub` lookup table whose keys do not match what the literal pattern captures. `key` is `string` for
+--- captured text (or the whole match) and `integer` for a position `()`. `c` is the overload taken.
 function Calls.gsub_key(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, key: string)
   local table_arg = args[3 - off]
   local declared = parameter_at(c, off, 3 - off)
@@ -1485,10 +1492,10 @@ function Calls.gsub_key(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, key: str
         "integer keys" else ", or capture text with `( ... )` for string keys" end), { show(ctx, declared) })
 end
 
---- Holds the first argument of a call `node` of the global `assert`, of type `t`, to the rule of a condition
---- ([`Operands.condition_kind`]) where it is an optional whose value may be a boolean: `assert` raises for false as for nil, so
---- one written to say that the value is there raises where it is there and false. `results` is how many values the
---- argument gives where it is a call that is the only argument, and 0 otherwise.
+--- Applies the condition rule ([`Operands.condition_kind`]) to the first argument (type `t`) of a global `assert`
+--- call `node` when `t` is an optional that may hold a boolean. `assert` raises on both false and nil, so an `assert`
+--- written to check presence also raises when the value is present and false. `results` is how many values the
+--- argument returns when it is a call and the only argument, and 0 otherwise.
 local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Type?, results: integer)
   local first = args[1]
   if first == nil or t == nil or node.kind ~= "Call" then
@@ -1520,8 +1527,9 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
   local rewrite: Codes.Rewrite? = if Operands.only_boolean(ctx, t) then Operands.is_true(first) else nil end
   if at.kind == "Call" or at.kind == "MethodCall" then
     rewrite = nil
-    -- A comparison keeps only the first value of a call, so a reason it gives is named to be passed on. A call that
-    -- gives one value has none to name, and one cut to its first value by a message after it is named alone.
+    -- A comparison keeps only a call's first return value, so any reason it returns is named to pass on. A call that
+    -- returns one value has no reason to name, and one followed by a message argument is cut to its first value and
+    -- named alone.
     local names, rest = "value", if #args > 1 then ", ..." else "" end
     if results >= 2 then
       names, rest = "value, reason", ", reason"
@@ -1529,7 +1537,7 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
     fix = "name what it gives (`local " .. names .. " = " .. text .. "`) and say which is asserted: `assert(value ~= nil" ..
       rest .. ")` that it is there, or `assert(value == true" .. rest .. ")` that it is true"
   end
-  -- `must` raises at nil alone and answers the value: the call an optional of a type parameter is taken with.
+  -- `must` raises only on nil and returns the value, so it is the right call for an optional of a type parameter.
   local why = ": nil and false would not be told apart"
   for _, m in ipairs(members_of(ctx.store, ctx.store:non_nil(t))) do
     if (m.tag == "var") then
@@ -1543,7 +1551,7 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
   report(ctx, "condition_type", first, subject(ctx, first) .. " is " .. tq(ctx, t) .. why, fix, { show(ctx, t) }, nil, rewrite)
 end
 
---- The view `t`, an array or a map, as the `mut` collection of the same type; `t` itself where it is `mut` or no collection.
+--- Returns `t` as a `mut` array or map of the same type, or `t` itself if it is already `mut` or not a collection.
 local function made_mut(store: Types.Store, t: Type): Type
   if t.tag == "array" and not t.mut then
     return store:array(t.element, true)
@@ -1572,6 +1580,8 @@ local function insert_position(ctx: Ctx, node: Ast.Node, callee: string, args: {
   end
 end
 
+--- Calls the first candidate in `cands`, in declared order, whose parameters accept the arguments, then checks the
+--- literal arguments against it. A generic candidate is instantiated from the arguments first.
 local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: {Type}, args: {Ast.Exp}, recv: Type?,
                                expected: Type?, key?: string): {Alt}
   local off = if recv ~= nil then 1 else 0 end
@@ -1588,18 +1598,18 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
     Unfilled.fill_insert(ctx, args, value)
     early = { [2] = value }
   end
-  -- `assert(f())` is the value of `f()`, so what it is expected to be is what the call is.
+  -- `assert(f())` returns the value of `f()`, so `f()` gets the call's expected type.
   local prep = Calls.prepare(ctx, args, if asserting ~= nil and expected ~= nil then { [1] = expected } else nil end, asserting,
     early, cands, off)
   local alone = Calls.protected(ctx, node, args, prep)
   local offered = if alone ~= nil then { alone } else cands end
   local known, pending, tail, count = prep.known, prep.pending, prep.tail, prep.count
   local reasons: mut {string} = {}
-  -- Whether each of `reasons` is of a candidate that takes as many arguments as the call gives.
+  -- Whether each entry in `reasons` comes from a candidate that accepts the call's argument count.
   local counted: mut {boolean} = {}
   local unmet: Unmet? = nil
-  -- Set when two candidates each reach `bound_unmet` with a different message: the order of the overloads does not say
-  -- which the call meant, so none is named.
+  -- Set when two candidates reach `bound_unmet` with different messages. Overload order does not say which one the
+  -- call meant, so none is named.
   local ambiguous = false
   -- The argument that alone keeps a candidate from being taken because it is a view where a `mut` collection is wanted.
   local view: integer? = nil
@@ -1607,10 +1617,10 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   local absent: integer? = nil
   for _, declared in ipairs(offered) do
     if (declared.tag == "fn") then
-      -- The number of arguments does not depend on the type parameters, so a candidate that takes another is not solved.
+      -- Argument count does not depend on type parameters, so a candidate with a different count is not solved.
       local wrong_count = arity_problem(declared, off, count, prep.open and (tail ~= nil or prep.passed == true))
-      --- Why the candidate is not taken ("" where it is), the candidate as instantiated, and the bound it met in each
-      --- argument that is a generic function.
+      --- Returns why the candidate is not taken ("" if it is), the instantiated candidate, and the bounds that
+      --- the generic-function arguments fail.
       local function evaluate(): string, Fn, {Unmet}
         local c: Fn = declared
         local failure = ""
@@ -1673,10 +1683,11 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
         return failure, c, own
       end
       local failure, c, own = evaluate()
-      -- The bound is the reason only if the call would be taken with it met: asked again with the function's instance
-      -- (the bounds waived) as the argument, so that the rest of the call is held to its parameters too.
-      -- Every argument that met one is waived together, since the first run solved each independently of the others'
-      -- instances; a bound only the instances reveal joins them, and a call that fails for another reason stays refused.
+      -- An unmet bound is the reason only if the call would succeed with that bound met. Re-evaluate with the
+      -- function's instance (bounds waived) as the argument, so the rest of the call is checked against its
+      -- parameters too. Every argument that failed a bound is waived together, because the first run solved each
+      -- independently of the others' instances. Any bound revealed only by the instances joins them, and a call that
+      -- fails for another reason stays refused.
       if failure ~= "" and #own > 0 then
         local held: mut {integer: Type} = {}
         local waived: mut {Unmet} = {}
@@ -1824,8 +1835,8 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
     end
   end
   local first = reasons[1]
-  -- `unmet` is set only for a candidate that the bound alone kept from being taken: meeting it would accept the call. Several
-  -- candidates that say alike are one reason.
+  -- `unmet` is set only when a bound alone blocked a candidate, so meeting it would accept the call. Several
+  -- candidates with the same message count as one reason.
   if unmet ~= nil and not ambiguous then
     report(ctx, "bound_unmet", node, unmet.message, unmet.fix, unmet.shown)
     return unknown_lists(ctx)
@@ -1851,11 +1862,11 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   return unknown_lists(ctx)
 end
 
---- The function of the string library `e` denotes, by what it is and not by how it is spelled: `string.f`, `string["f"]`, the
---- same through a local that holds the library table (`local str = string`) or through a text (`("x").format`, `s.find` of a
---- text `s`), and a local that was given one of these and is never assigned (`local f = string.f`, `local g = f`).
---- `table.unpack` and a local given it are [`UNPACK`]. Nil for anything else, a function of a record that is called alike
---- among them.
+--- Returns the string library function that `e` denotes, by value rather than spelling. Matches `string.f`,
+--- `string["f"]`, the same through a local holding `string` (`local str = string`) or through a text (`("x").format`,
+--- `s.find` on a text `s`), and a local initialized to one of these and never reassigned (`local f = string.f`,
+--- `local g = f`). Returns [`UNPACK`] for `table.unpack` or a local initialized to it. Returns nil for anything else,
+--- including a record function with the same name.
 function Calls.library_value(ctx: Ctx, e: Ast.Node): string?
   local at = peel(e)
   local name: string? = nil
@@ -1900,7 +1911,7 @@ function Calls.library_value(ctx: Ctx, e: Ast.Node): string?
   return nil
 end
 
---- The text `e` is: a string literal, or a name that was given one and is never assigned.
+--- Returns the text of `e` if it is a string literal or a name initialized to one and never reassigned.
 function Calls.literal_text(ctx: Ctx, e: Ast.Node): string?
   if (e.kind == "String") then
     return e.value
@@ -1913,7 +1924,7 @@ function Calls.literal_text(ctx: Ctx, e: Ast.Node): string?
   return nil
 end
 
---- The type an argument or a result has for a `kind` of [`lang.literals`]: a type of a conversion, an option or a capture.
+--- Returns the argument or result type for a `kind` from [`lang.literals`] (a conversion, an option or a capture).
 function Calls.kind_type(ctx: Ctx, kind: string): Type
   local store = ctx.store
   if kind == "integer" or kind == "position" then
@@ -1928,10 +1939,10 @@ function Calls.kind_type(ctx: Ctx, kind: string): Type
   return store:atom("any")
 end
 
---- The function `f`, a function of the string library called with the literals `call` gives, with the types they say: the
---- arguments of `format` and `pack` are those their conversions and options take, and the captures of `find`, `match` and
---- `gmatch` and the results of `unpack` are those of the pattern and the format (a position `()` is an integer). `f` itself
---- where a literal is not read or is wrong, which is reported by [`Calls.literal_arguments`].
+--- Returns string library function `f` refined with the types implied by the literals in `call`. For `format` and
+--- `pack`, refines the arguments from their conversions and options. For `find`, `match`, `gmatch` and `unpack`,
+--- refines the captures and results from the pattern and format (a position `()` is an integer). Returns `f`
+--- unchanged when a literal is not read or is invalid, which [`Calls.literal_arguments`] reports.
 function Calls.refine(ctx: Ctx, call: Literals.Call, f: Fn): Fn
   local store = ctx.store
   local fn = call.fn
@@ -1990,7 +2001,7 @@ function Calls.refine(ctx: Ctx, call: Literals.Call, f: Fn): Fn
     if fn == "gmatch" then
       local iterator = first.items[1]
       if iterator ~= nil and (iterator.tag == "fn") then
-        -- Called directly it gives nil at the end, which a `for` reads as the end.
+        -- Called directly, the iterator returns nil at the end, which stops a `for` loop.
         local one = captures[1]
         local rets: {Alt} = if one ~= nil and #captures == 1 then { { items = { store:optional(one) } } } else
           { { items = captures }, { items = { ctx.nil_type } } } end
@@ -2011,7 +2022,7 @@ function Calls.refine(ctx: Ctx, call: Literals.Call, f: Fn): Fn
   return f
 end
 
---- The overload `f` of `gsub` with the function `callback` in the place of the replacement it declares.
+--- Returns the `gsub` overload `f` with `callback` as its replacement parameter.
 function Calls.with_callback(ctx: Ctx, f: Fn, callback: Type): Type
   local params: mut {Types.Param} = {}
   for i, p in ipairs(f.params) do
@@ -2020,9 +2031,9 @@ function Calls.with_callback(ctx: Ctx, f: Fn, callback: Type): Type
   return ctx.store:fn({ tparams = f.tparams, params = params, rest = f.rest, rets = f.rets })
 end
 
---- The overloads `list` of `gsub` called with a literal pattern, where a callback takes the captures the pattern gives: the
---- type of each capture, so that a `()` is an integer, and no more parameters than there are captures (a pattern with none
---- passes the whole match). A callback that takes more is no overload.
+--- Returns the `gsub` overloads in `list` refined for a literal pattern, with callbacks typed for the pattern's
+--- captures. Each capture gets its type (`()` is an integer). A callback takes at most one parameter per capture (a
+--- pattern with none passes the whole match); one with more matches no overload.
 function Calls.refine_overloads(ctx: Ctx, call: Literals.Call, list: {Type}): {Type}
   local pattern = call.literals[2]
   if call.fn ~= "gsub" or pattern == nil then
@@ -2064,9 +2075,9 @@ function Calls.refine_overloads(ctx: Ctx, call: Literals.Call, list: {Type}): {T
   return out
 end
 
---- The overload `gsub` with a computed pattern is held to where `given`, its replacement, is a function, and `list`, those
---- declared, where it is none. How many captures the pattern has is not known, and Lua passes a function one string for
---- each: so the first parameter takes a string, each one after it a string or nil, and a rest parameter strings.
+--- Returns the `gsub` overload for a computed pattern when replacement `given` is a function, or `list` otherwise.
+--- The capture count is unknown and Lua passes one string per capture. The first parameter takes a string, each later
+--- one takes a string or nil, and a rest parameter takes strings.
 function Calls.of_callback(ctx: Ctx, given: Ast.Exp?, list: {Type}): {Type}
   if given == nil then
     return list
@@ -2111,9 +2122,10 @@ function Calls.of_callback(ctx: Ctx, given: Ast.Exp?, list: {Type}): {Type}
   return list
 end
 
---- The literal arguments of a call of the string library, written `string.f(...)`, `s:f(...)` on text, or `f(...)` of a local
---- that was given `string.f` and is never assigned, or nil. A string literal is an argument that is one, or a name given one
---- and never assigned (`local P <const> = "%b("`). A library function that is passed on or stored in a field is not read.
+--- Returns the literal arguments of a string library call, or nil. Matches `string.f(...)`, `s:f(...)` on text, or
+--- `f(...)` where `f` is a local initialized to `string.f` and never reassigned. A literal argument is a string
+--- literal or a name initialized to one and never reassigned (`local P <const> = "%b("`). A library function passed
+--- on or stored in a field is not read.
 function Calls.library_call(ctx: Ctx, callee_node: Ast.Node, node: Ast.Node, args: {Ast.Exp}, recv: Type?,
                             recv_node: Ast.Node?): Literals.Call?
   local fn: string? = nil
@@ -2160,8 +2172,8 @@ function Calls.literal_arguments(ctx: Ctx, call: Literals.Call, node: Ast.Node, 
   end
 end
 
---- The name of the function of [`cosmic.sqlite`] that `callee` is ([`Sqlite.open`] is "open"), or nil: a field of a local
---- that holds the module.
+--- Returns the [`cosmic.sqlite`] function name for `callee` ([`Sqlite.open`] is "open"), or nil. Matches a field of a
+--- local holding the module.
 function Calls.sqlite_function(ctx: Ctx, callee: Ast.Node): string?
   local at = peel(callee)
   if not (at.kind == "Field") then
@@ -2182,8 +2194,8 @@ function Calls.sqlite_function(ctx: Ctx, callee: Ast.Node): string?
   return at.name
 end
 
---- What `Sqlite.open(path, { schema = S })`, `Sqlite.memory({ schema = S })` and `Sqlite.hold(db, S)` return
---- where `S` is a `local schema`: the lists `rets` with each handle a handle of `S`.
+--- Refines the return lists `rets` for `Sqlite.open(path, { schema = S })`, `Sqlite.memory({ schema = S })` and
+--- `Sqlite.hold(db, S)` when `S` is a `local schema`. Returns `rets` with each handle typed as a handle of `S`.
 function Calls.opened_handle(ctx: Ctx, node: Ast.Call, rets: {Alt}): {Alt}?
   local fn = Calls.sqlite_function(ctx, node.callee)
   local value: Ast.Node? = nil
@@ -2231,7 +2243,7 @@ function Calls.opened_handle(ctx: Ctx, node: Ast.Call, rets: {Alt}): {Alt}?
   return made
 end
 
---- The text of `e` where every part is a literal: a string, a local that holds one, or a `..` of them.
+--- Returns the text of `e` when every part is a literal: a string, a local holding one, or a `..` of them.
 function Calls.joined_text(ctx: Ctx, e: Ast.Node): string?
   local at = peel(e)
   if (at.kind == "Binary") and at.op == ".." then
@@ -2248,8 +2260,9 @@ function Calls.joined_text(ctx: Ctx, e: Ast.Node): string?
   return Calls.literal_text(ctx, at)
 end
 
---- Reads the SQL of a call on a handle of a `local schema` (its receiver's type `recv`) against that schema: SQL that
---- SQLite refuses there, and a values list written out whose length is not the number of values the SQL binds.
+--- Checks the SQL in a call on a `local schema` handle (receiver type `recv`) against that schema. Reports SQL that
+--- SQLite refuses there, and a values list written out whose length does not match the number of values the SQL
+--- binds.
 function Calls.sql_arguments(ctx: Ctx, method: string, node: Ast.Node, args: {Ast.Exp}, recv_node: Ast.Node, recv: Type?)
   -- Required here, not in the main chunk, whose locals are at their ceiling.
   local Reads = require("lang.sql")

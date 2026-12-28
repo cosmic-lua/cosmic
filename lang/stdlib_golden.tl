@@ -1,7 +1,8 @@
---- Writes the golden of the standard library's declarations, [`testdata/stdlib/globals.txt`]: every global and library member
---- the checker lowers [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] to, with its type ([`Programs.dump`]), which
---- [`lang/stdlib_test.tl`] holds the declarations to. Run it from the tree's root after an edit of either file, as
---- `bin/cosmic lang/stdlib_golden.tl`, and read the diff: a type that gets wider, or a member that goes, shows there.
+--- Writes the golden file for the standard library's declarations, [`testdata/stdlib/globals.txt`]. It lists every
+--- global and library member that the checker lowers [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] to, along with
+--- its type ([`Programs.dump`]). [`lang/stdlib_test.tl`] checks the declarations against this file. Run
+--- `bin/cosmic lang/stdlib_golden.tl` from the tree's root after editing either declaration file and inspect the diff
+--- for widened types or removed members.
 local Fs = require("cosmic.fs")
 local Programs = require("lang.check_programs")
 

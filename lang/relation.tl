@@ -1,83 +1,69 @@
---- The subtype relation of the checker:
---- whether a value of one
---- type of a [`lang.types`] store may stand where another is wanted, and, where it
---- may not, a structured reason a later error renders in the program's own terms.
+--- The checker's subtype relation. It decides whether a value of one type in a [`lang.types`] store may be used where
+--- another type is expected. When it may not, it returns a structured reason that a later error renders in the
+--- program's own terms.
 ---
---- A [`Relation.Judge`] belongs to one store. [`Relation.Judge.subtype`] returns a
---- boolean; [`Relation.Judge.refuse`] returns nil where the relation holds and a
---- [`Relation.Refusal`] where it does not. [`Relation.Judge.accepts`] and
---- [`Relation.Judge.refuse_argument`] are the one position where a value may
---- reach `any`: an argument to a parameter declared `any`.
+--- A [`Relation.Judge`] belongs to one store. [`Relation.Judge.subtype`] returns a boolean. [`Relation.Judge.refuse`]
+--- returns nil if the relation holds and a [`Relation.Refusal`] if it does not. [`Relation.Judge.accepts`] and
+--- [`Relation.Judge.refuse_argument`] handle the one position where a value may reach `any`: an argument to a
+--- parameter declared `any`.
 ---
---- **The rules** are these, over the interned
---- types of the store, so identity is `==`:
+--- **The rules** operate over the interned types of the store, so type identity is `==`:
 ---
---- - `never` is below every type and nothing else is below it. `nil` is below
----   `nil` and a type with the nil flag, and no other type admits it, a type
----   variable included.
---- - `integer` is below `number`, an enum below `string`, `true` and `false`
----   below `boolean`, and nothing else is below an atom.
---- - A union is below a type when each member and its `nil` are; a type is below
----   a union when it is below a member.
---- - A view `{A}` or `{K: V}` is covariant in its element and value, and a
----   map's key is invariant even in a view. A `mut` collection is below a view
----   and below the same `mut` collection, nothing else: its element, key and
----   value must be the same type. A view is never below a `mut` collection. A
----   record with an array part `T` is below `{T}`.
+--- - `never` is below every type and nothing else is below `never`. `nil` is below `nil` and any type with the nil
+---   flag. No other type admits `nil`, including a type variable.
+--- - `integer` is below `number`, an enum is below `string`, and `true` and `false` are below `boolean`. Nothing else
+---   is below an atom.
+--- - A union is below a type when each member and its `nil` are below that type. A type is below a union when it is
+---   below a member.
+--- - A view `{A}` or `{K: V}` is covariant in its element and value, and a map's key is invariant even in a view. A
+---   `mut` collection is below a view and below the same `mut` collection, and nothing else: its element, key and
+---   value must be the same type. A view is never below a `mut` collection. A record with an array part `T` is below
+---   `{T}`.
 --- - A recursive alias (a [`Named`] of kind `alias`) is below what its body is below and above what is below its
----   body, one level read at a time; two aliases are related only where they are one, and a record, a class or an interface is below none.
+---   body, read one level at a time. Two aliases are related only when they are the same alias, and a record, class
+---   or interface is below no alias.
 --- - A named type is nominal. Two uses of one declaration are related by how the declaration uses each type
----   parameter, read from its body ([`Variance.of`]): an argument it only reads out (a field that is not `mut`, a
----   return, an element of a view) is below the other's, one it only takes in (a parameter of a function field or
----   method, a method's receiver aside) is above it, one it does both with (a `mut` field, a `mut` collection, a map's key)
----   is the same type, and so is one it does not use, which an opaque declaration means by its name. A declaration that names itself is read until the uses
----   hold. A use is below an interface when its
----   declaration lists the interface, or one that extends it, with `is`, the
----   arguments of each listing read through the declaration. A record, class or
----   interface that lists none of them is below the interface when it has each
----   field and method of the interface and of what the interface extends, of the
----   same type, `mut` and omittable as declared there, with the interface's
----   receiver read as the type. A record is not a map and a map is not a record.
----   A declaration used as a value (a [`Named`] with `value`) is below itself
----   alone: it is no instance of the declaration, has no fields, lists no
----   interface and has no array part.
---- - A function is below another when every argument count the other takes is
----   accepted (a parameter the other may omit is omittable here, one it does not
----   have is omittable here, a rest parameter is met by a rest parameter), each
----   parameter of the other is below the matching one here, and each return
----   alternative here is below one of the other's with as many values. A
----   function that never returns has no alternative and is below every function
----   of its parameters. A method has no receiver exemption.
---- - A generic function is below a function type that is not generic when its type
----   parameters can be taken from it: each from the parameter of the type wanted in its
----   place, else from what the type wanted returns, and each meeting its bound
----   ([`lang.generics`]). A parameter nothing there says anything of is `never`, the
----   instance that asks least of what `b` passes (`function<T>(x: integer | T)` where
----   `function(x: integer)` is wanted), unless a result names it: a result of type `never`
----   would drop its alternative, and a cast or a declaration needs a real value there, so
----   such a parameter refuses. The function with those types in is then compared as
----   any other: any instance below the type wanted shows the generic function is. A generic
----   function type wanted is met only by itself.
---- - A type variable is below itself and what its bound is below. The bounds are read from the
----   binders [`Relation.Judge.enter`] has entered.
---- - `any` is below `any` and nothing below it but `never`.
+---   parameter, read from its body ([`Variance.of`]). An argument the declaration only reads out (a non-`mut` field,
+---   a return, or an element of a view) must be below the other's. An argument it only takes in (a parameter of a
+---   function field or method, excluding a method's receiver) must be above the other's. An argument it both reads
+---   and takes in (a `mut` field, a `mut` collection, or a map's key), or does not use (including an opaque
+---   declaration), must be the same type. A declaration that names itself is read until the uses hold. A use is below
+---   an interface when its declaration lists the interface, or one that extends it, with `is`, with the arguments of
+---   each listing read through the declaration. A record, class or interface that lists no such interface is below
+---   the interface when it has each field and method of the interface and of what the interface extends, with the
+---   same type, `mut` and omittable as declared there, and with the interface's receiver read as the type. A record
+---   is not a map and a map is not a record. A declaration used as a value (a [`Named`] with `value`) is below itself
+---   alone: it is not an instance of the declaration, has no fields, lists no interface and has no array part.
+--- - A function is below another when it accepts every argument count the other takes, each parameter of the other is
+---   below the matching parameter here, and each return alternative here is below one of the other's with the same
+---   number of values. For argument counts, a parameter the other may omit or does not have must be omittable here,
+---   and a rest parameter must be met by a rest parameter. A function that never returns has no alternative and is
+---   below every function of its parameters. A method has no receiver exemption.
+--- - A generic function is below a non-generic function type when its type parameters can be inferred from that type:
+---   each from the matching parameter of the expected type, or else from its return type, with each meeting its bound
+---   ([`lang.generics`]). A type parameter not constrained there becomes `never`, the instance that asks least of
+---   what `b` passes (`function<T>(x: integer | T)` where `function(x: integer)` is expected). However, if a result
+---   names that type parameter, the relation refuses the function, because a result of type `never` would drop its
+---   alternative and a cast or declaration needs a real value there. The instantiated function is then compared like
+---   any other: any instance below the expected type shows the generic function is below it. An expected generic
+---   function type is met only by itself.
+--- - A type variable is below itself and what its bound is below. The bounds are read from the binders
+---   [`Relation.Judge.enter`] has entered.
+--- - `any` is below `any`, and nothing is below `any` except `never`.
 ---
---- **Refusals.** A [`Relation.Refusal`] has the `code` of the rule that failed, the
---- `path` from the pair compared to the parts that failed, and those parts as
---- `sub` and `super`. A `parameter` or `rest` step swaps the roles: the `sub` of the
---- leaf is then a part of the type that was the target of the comparison, and so does an `argument_in` step. The
---- reason is built only on request, so a relation that holds or fails
---- unexplained builds none.
+--- **Refusals.** A [`Relation.Refusal`] has the `code` of the rule that failed, the `path` from the compared pair to
+--- the failing parts, and those parts as `sub` and `super`. A `parameter`, `rest` or `argument_in` step swaps the
+--- roles, so the leaf's `sub` is a part of the target type. The refusal is built only on request, so a check that
+--- succeeds or does not ask for a refusal builds nothing.
 ---
---- **Caching.** A judge remembers every pair it has settled, keyed by the ids of the two
---- types: a pair of closed types for good, a pair that mentions a type variable for the
---- binders it was asked under. It also keeps what a declaration lists. It assumes the
---- declarations it has read are final, so a type is related only after the declarations it
---- names are defined: a type whose declaration has no body to read raises `relation:
+--- **Caching.** A judge caches every pair it settles, keyed by the two type ids. A pair of closed types is cached
+--- permanently, and a pair that mentions a type variable is cached for the binders it was asked under. The judge also
+--- caches what a declaration lists. It assumes the declarations it has read are final, so a type can be related only
+--- after the declarations it names are defined: a type whose declaration has no body to read raises `relation:
 --- <declaration> is not defined`. Its caches are keyed by the ids of the store, which a
---- refused decode reuses, so a judge raises `relation: a decode is open` when a type is
---- related while one is (a [`lang.types`] loader that relates types would leave the judge
---- with ids that mean other types). A judge is not re-entrant.
+--- refused decode reuses, so a judge raises `relation: a decode is open` when a type is related while a decode is
+--- open (a [`lang.types`] loader that relates types would leave the judge with ids that mean other types). A judge is
+--- not re-entrant.
 
 local Generics = require("lang.generics")
 local Types = require("lang.types")
@@ -96,32 +82,28 @@ local type Store = Types.Store
 local record Relation
   --- The rule a refusal is about, at the leaf of its path:
   ---
-  --- - `mismatch`: no rule relates the two forms. `nominal`: two declarations, the target
-  ---   not an interface. `not_listed`: the target is an interface the source's declaration
-  ---   neither lists nor has each field of; `field` is the first field it lacks.
-  ---   `mut_as_fixed`: the target declares fixed the field `field`, which a test may narrow, and the record of a literal
-  ---   has it `mut`.
-  ---   `declaration_value`: a declaration used as a value, the table of its
-  ---   functions, where a value of it is wanted, or the reverse. `variable`: a type variable, below only itself and its bound.
-  --- - `nil`: the source is `nil` and the target admits none. `number_for_integer`: a `number`
-  ---   where an `integer` is wanted. `never_target`: nothing is below `never`.
-  --- - `any_source`: the data of `any` is no other type. `any_sink`: a value reaches `any` only as
-  ---   an argument to a parameter declared `any`.
-  --- - `view_as_mut`: a view, or a record's array part, where a `mut` collection is wanted.
-  ---   `invariant_mut`: the elements, keys or values of two `mut` collections are two types.
-  ---   `invariant_key`: the keys of two maps are two types. `invariant_generic`: the arguments
-  ---   of two uses of one declaration are two types.
-  --- - `record_as_map` and `map_as_record`: a record is no map and a map is no record.
-  --- - `union_none`: no member of the target union takes the source; `alternatives` says why
-  ---   for each.
-  --- - `generic_function`: a generic function type is below only itself and the function types its type
-  ---   parameters can be solved from; a generic function type wanted is met only by itself.
-  --- - `arity`: the functions disagree on whether the argument at `index` is passed.
-  ---   `may_return`: the function may return where the target never does. `return_unmatched`:
-  ---   none of the alternatives of the target takes an alternative of the source.
-  ---   `return_length`: the lists differ in length or in whether one ends in `T...`.
-  ---   `loop_fills`: a `for` over the target would pass a value that the source answers to the second parameter of the
-  ---   source, which the target leaves out and which does not take it.
+  --- - `mismatch`: no rule relates the two forms. `nominal`: two declarations, and the target is not an interface.
+  ---   `not_listed`: the target is an interface that the source's declaration neither lists nor has all fields of;
+  ---   `field` is the first missing field. `mut_as_fixed`: the target declares `field` fixed (which a test may
+  ---   narrow), and the record of a literal has it `mut`. `declaration_value`: a declaration used as a value (the
+  ---   table of its functions) when a value of that declaration is wanted, or the reverse. `variable`: a type
+  ---   variable, below only itself and its bound.
+  --- - `nil`: the source is `nil` and the target does not admit `nil`. `number_for_integer`: a `number` where an
+  ---   `integer` is wanted. `never_target`: nothing is below `never`.
+  --- - `any_source`: the data of `any` is not another type. `any_sink`: a value reaches `any` only as an argument to
+  ---   a parameter declared `any`.
+  --- - `view_as_mut`: a view, or a record's array part, where a `mut` collection is wanted. `invariant_mut`: the
+  ---   elements, keys or values of two `mut` collections are different types. `invariant_key`: the keys of two maps
+  ---   are different types. `invariant_generic`: the arguments of two uses of one declaration are different types.
+  --- - `record_as_map` and `map_as_record`: a record is not a map and a map is not a record.
+  --- - `union_none`: no member of the target union takes the source; `alternatives` says why for each.
+  --- - `generic_function`: a generic function type is below only itself and the function types its type parameters
+  ---   can be solved from; a wanted generic function type is met only by itself.
+  --- - `arity`: the functions disagree on whether the argument at `index` is passed. `may_return`: the function may
+  ---   return when the target never does. `return_unmatched`: no alternative of the target takes an alternative of
+  ---   the source. `return_length`: the lists differ in length or in whether one ends in `T...`. [`loop_fills`]: a
+  ---   `for` over the target would pass a value that the source returns to the source's second parameter, which the
+  ---   target omits and which does not take that value.
   enum Code
     "mismatch"
     "nominal"
@@ -149,11 +131,11 @@ local record Relation
     "loop_fills"
   end
 
-  --- A part of a type a refusal went into. `argument_in` is a type argument a declaration passes in (a parameter of
-  --- its functions), which swaps the roles as a `parameter` step does. `nil` is the nil of a source union, `bound` the
-  --- bound of a type variable, `array_part` the array part of a record, `rest` the rest
-  --- parameter of the function wanted, which stands at every position from `index` on, and
-  --- `tail` the `T...` of a list.
+  --- A part of a type that a refusal descends into. `argument_in` is a type argument a declaration passes in (a
+  --- parameter of its functions), which swaps the roles as a `parameter` step does. `nil` is the nil of a source
+  --- union, `bound` is the bound of a type variable, `array_part` is the array part of a record, and `tail` is the
+  --- `T...` of a list. `rest` is the rest parameter of the target function, standing at every position from `index`
+  --- on.
   enum StepKind
     "element"
     "key"
@@ -172,10 +154,9 @@ local record Relation
     "bound"
   end
 
-  --- One step from a pair compared to a pair inside it. `index` counts from 1: the
-  --- member of a source union, the type argument, the parameter, the alternative
-  --- of the function given (`alternative`) or of the one wanted
-  --- (`target_alternative`), the item of a return list.
+  --- One step from a compared pair to a pair inside it. `index` counts from 1: the member of a source union, the type
+  --- argument, the parameter, the alternative of the given function (`alternative`) or of the target function
+  --- (`target_alternative`), or the item of a return list.
   record Step
     kind: StepKind
     index?: integer
@@ -189,17 +170,16 @@ local record Relation
     --- The parts that failed, as they were compared.
     sub: Type
     super: Type
-    --- The position, for `arity`: the parameter from 1 that the functions disagree on.
+    --- For `arity`, the 1-based parameter index that the functions disagree on.
     mut index?: integer
-    --- For `union_none`, why each member of the target refused (as far as the first
-    --- sixteen), and for `return_unmatched`, why each alternative of the function
-    --- wanted did. Each has the path from the pair of its own members.
+    --- For `union_none`, why each member of the target refused (up to the first sixteen). For `return_unmatched`, why
+    --- each alternative of the target function refused. Each has the path from the pair of its own members.
     alternatives?: {Refusal}
-    --- For `not_listed`, every interface the declaration of `sub` lists, directly or
-    --- through the ones it extends, as the uses its arguments make.
+    --- For `not_listed`, every interface that the declaration of `sub` lists, directly or through interfaces it
+    --- extends, as the uses its arguments make.
     lists?: {Type}
-    --- For `not_listed`, the first field of the interface that `sub` does not have as the interface declares it, the
-    --- type `sub` would have it at, and whether `sub` has a field or method of that name at all.
+    --- For `not_listed`, `field` is the first interface field that `sub` does not have as declared, with the type
+    --- `sub` would have it at. `has_name` is whether `sub` has a field or method of that name at all.
     field?: Types.Field
     has_name?: boolean
   end
@@ -215,8 +195,8 @@ local record Relation
   record Closure
     set: mut {integer: boolean}
     list: mut {Type}
-    --- Whether every listing is in `list`: false where `MAX_LISTED` ended it or a listing would
-    --- nest past the store's depth.
+    --- Whether every listing is in `list`: false if `MAX_LISTED` stopped it or a listing would nest past the store's
+    --- depth.
     mut complete: boolean
     --- The uses in `list`, by declaration.
     by_decl: mut {Types.Decl: mut {Named}}
@@ -225,9 +205,9 @@ local record Relation
   --- What a declaration lists ([`Relation.Judge.listed`]).
   record Listing
     types: {Type}
-    --- Whether `types` is all of them. It is not where the closure is as large as the judge reads
-    --- (4096) or a listing would nest deeper than a store allows ([`Types.max_depth`]): the
-    --- relation then holds for the listings in `types` alone.
+    --- Whether `types` holds all listings. False if the closure reaches the judge's limit (4096) or a listing would
+    --- nest deeper than a store allows ([`Types.max_depth`]). In that case, the relation holds for the listings in
+    --- `types` alone.
     complete: boolean
   end
 
@@ -244,85 +224,85 @@ local record Relation
     sets: mut {integer: {integer: boolean}}
     --- The reasons built by the request in progress, by pair.
     mut explained: mut {integer: Refusal}
-    --- What a refusal is when no reason is wanted, so that no refusal allocates.
+    --- Shared refusal returned when no reason is wanted, to avoid allocation.
     none: Refusal
     nil_type: Type
 
-    --- Whether `a` is below `b`. Raises for a type of another store.
+    --- Returns true if `a` is below `b`. Raises for a type from another store.
     subtype: function(Judge, a: Type, b: Type): boolean
-    --- Nil where `a` is below `b`, else why not.
+    --- Returns nil if `a` is below `b`, or a refusal explaining why not.
     refuse: function(Judge, a: Type, b: Type): Refusal?
-    --- Whether `argument` may be passed to a parameter of type `param`: below it, or any
-    --- value where the parameter is declared `any`.
+    --- Returns true if `argument` may be passed to a parameter of type `param`: either `argument` is below `param`,
+    --- or `param` is declared `any`.
     accepts: function(Judge, argument: Type, param: Type): boolean
-    --- Nil where `argument` may be passed to `param`, else why not.
+    --- Returns nil if `argument` may be passed to `param`, or a refusal explaining why not.
     refuse_argument: function(Judge, argument: Type, param: Type): Refusal?
-    --- Every interface that the declaration of `n` lists after `is`, and every one those extend,
-    --- with the arguments of each listing read through the declarations, in the order the
-    --- listings are met. Raises where a declaration it reads is not defined.
+    --- Returns every interface that the declaration of `n` lists after `is`, and every interface those extend, with
+    --- each listing's arguments read through the declarations, in the order the listings are met. Raises if a
+    --- declaration it reads is not defined.
     listed: function(Judge, n: Named): Listing
-    --- Enters a binder: the type variables of the types compared from now on, the nearest
-    --- binder's at depth 0, are bounded by `tparams` until [`Relation.Judge.leave`]. A bound is an
-    --- interface used with no arguments, as a store requires; anything else raises.
+    --- Enters a binder: until [`Relation.Judge.leave`], `tparams` bounds the type variables of compared types, with
+    --- the nearest binder at depth 0. Each bound must be an interface used with no arguments, as a store requires;
+    --- anything else raises.
     enter: function(Judge, tparams: {Types.TParam})
     --- Leaves the binder entered last.
     leave: function(Judge)
   end
 
-  --- A judge for the types of `store`.
+  --- Returns a judge for the types of `store`.
   new: function(store: Store): Judge
 
-  --- `t`, which is written inside a declaration with type parameters, with each of them replaced
-  --- by the matching type of `args`, which stand where the declaration is used; or nil where the
-  --- type it makes would nest deeper than the store allows ([`Types.max_depth`]). Raises where `t`
-  --- names a variable of a binder other than the one declaration's, or `args` is another store's.
+  --- Returns `t` (written inside a declaration with type parameters) with each type parameter replaced by the
+  --- matching type from `args`, which stand where the declaration is used. Returns nil if the resulting type would
+  --- nest deeper than the store allows ([`Types.max_depth`]). Raises if `t` names a variable of a binder other than
+  --- the declaration's, or if `args` belongs to another store.
   instantiate: function(store: Store, t: Type, args: {Type}): Type?
 
-  --- The binder of a declaration: its type parameters and their bounds. Raises where the
-  --- declaration has no body.
+  --- Returns the binder of `decl`: its type parameters and their bounds. Raises if `decl` has no body.
   binder: function(decl: Types.Decl): {Types.TParam}
 
-  --- The type of a field of `x`, an interface, as `self_type` has it: `x`'s arguments put in and the receiver of a
-  --- function field, which is `x`, replaced by `self_type`. Nil where the arguments cannot be put in.
+  --- Returns the type of a field of interface `x` as `self_type` has it, with `x`'s arguments substituted and the
+  --- receiver of a function field (which is `x`) replaced by `self_type`. Returns nil if the arguments cannot be
+  --- substituted.
   as_listed: function(store: Store, x: Named, field_type: Type, self_type: Type): Type?
 
-  --- `t` with each variable that reaches past its binders reaching `by` binders further out: the type as written one
-  --- binder further in, such as a class's type in the signature of a generic method of the class.
+  --- Returns `t` with each variable that reaches past its binders shifted `by` binders further out, such as a class's
+  --- type written one binder further in inside a generic method's signature.
   shifted: function(store: Store, t: Type, by: integer): Type
 
-  --- Whether a declaration that leaves `f` out of an interface it lists has it from the interface, where `listed` is
-  --- the field's type as `self_type` has it ([`as_listed`]): a class writes a method for each fixed function field
-  --- whose first parameter is then `self_type`, the interface as listed, and has every other field.
+  --- Returns true if `decl`, when it leaves `f` out of an interface it lists, has `f` from the interface. `listed` is
+  --- `f`'s type as `self_type` has it ([`as_listed`]). A class writes a method for each fixed function field whose
+  --- first parameter is then `self_type` (the interface as listed), and has every other field.
   brought_in: function(store: Store, decl: Types.Decl, f: Types.Field, listed: Type?, self_type: Type): boolean
 
-  --- For each field of the interface `pattern`, and of those it lists: the field's type as `pattern` declares it, with
-  --- its arguments put in and a function field's receiver `actual`, then as `actual` has it, in pairs. Nil where
-  --- `actual` is no record, class or interface, or has no field of one of the names. A solver reads the arguments of `pattern` from
-  --- them where `actual` conforms by its fields.
+  --- Returns pairs of types for each field of interface `pattern` and of the interfaces `pattern` lists: first the
+  --- field's type as `pattern` declares it (with `pattern`'s arguments substituted and any function field's receiver
+  --- set to `actual`), then the field's type as `actual` has it. Returns nil if `actual` is not a record, class or
+  --- interface, or lacks any of those fields. A solver reads `pattern`'s arguments from these pairs when `actual`
+  --- conforms by its fields.
   field_pairs: function(judge: Judge, pattern: Named, actual: Named): {Type}?
 
-  --- The generic function type `f` with each of its type parameters replaced by the matching type of `args`, which
-  --- stand where the function is used: a function type with no type parameters. Nil where the type it makes would
-  --- nest deeper than the store allows. The variables of the binders around `f` keep their meaning.
+  --- Returns the generic function type `f` with each type parameter replaced by the matching type from `args` (which
+  --- stand where the function is used), producing a function type with no type parameters. Returns nil if the
+  --- resulting type would nest deeper than the store allows. Variables of the binders around `f` keep their meaning.
   specialize: function(store: Store, f: Fn, args: {Type}): Fn?
 
-  --- The refusal's code and path in one line, for a test or a log: not what an error prints.
+  --- Returns `r`'s code and path on one line, for a test or a log (not what an error prints).
   trace: function(r: Refusal): string
 end
 
---- How many members of a target union a refusal explains.
+--- Maximum number of target union members a refusal explains.
 local MAX_ALTERNATIVES <const> = 16
 
---- How many interfaces a closure holds at most. A store refuses a declaration that lists itself,
---- so a closure is finite, but a ladder of declarations that each list the next twice with
---- other arguments has a closure as large as the ladder is long, doubled each step. The judge
---- stops here, and [`Relation.Judge.listed`] says it did, so that [`lang.declarations`] refuses
---- the declaration whose closure it is.
+--- Maximum number of interfaces a closure holds. A store refuses a declaration that lists itself, so a closure is
+--- finite. However, a ladder of declarations that each list the next twice with different arguments doubles the
+--- closure at each step. The judge stops here, and [`Relation.Judge.listed`] reports that it did, so
+--- [`lang.declarations`] refuses the declaration.
 local MAX_LISTED <const> = 4096
 
 -- Results ------------------------------------------------------------------------------------
 
---- A refusal about `a` and `b`, or the judge's shared one where no reason is wanted.
+--- Returns a refusal for `a` and `b`, or the judge's shared refusal if no reason is wanted.
 local function leaf(j: Relation.Judge, why: boolean, code: Relation.Code, a: Type, b: Type): Relation.Refusal
   if not why then
     return j.none
@@ -330,8 +310,8 @@ local function leaf(j: Relation.Judge, why: boolean, code: Relation.Code, a: Typ
   return { code = code, path = {}, sub = a, super = b }
 end
 
---- `r` seen from a pair that holds its pair at `kind`. A refusal is never changed, since the
---- reasons of one request are shared.
+--- Returns `r` as seen from a pair that holds `r`'s pair at `kind`. A refusal is never changed, because the reasons
+--- of one request are shared.
 local function through(why: boolean, kind: Relation.StepKind, index: integer?, r: Relation.Refusal): Relation.Refusal
   if not why then
     return r
@@ -348,9 +328,8 @@ end
 
 -- Instantiation -------------------------------------------------------------------------------
 
---- `t` rebuilt with `on_var` standing for each variable that reaches `level` binders out
---- or more. `level` is how many binders of `t` itself the walk is inside. A type that
---- reaches fewer is returned as it is.
+--- Returns `t` rebuilt with `on_var` replacing each variable that reaches `level` or more binders out. `level` is the
+--- number of `t`'s own binders that the walk is inside. A type that reaches fewer binders is returned unchanged.
 local function rewrite(
     store: Store, t: Type, level: integer, on_var: function(v: Var, level: integer): Type, memo: mut {string: Type}
 ): Type
@@ -420,7 +399,7 @@ local function rewrite(
   return out
 end
 
---- `t` with the variables that reach `by` binders further out than they do.
+--- Returns `t` with each variable that reaches past its binders shifted `by` binders further out.
 local function shift(store: Store, t: Type, by: integer): Type
   if by == 0 or t.open == 0 then
     return t
@@ -430,8 +409,8 @@ local function shift(store: Store, t: Type, by: integer): Type
   end, {})
 end
 
---- `t`, which is written inside a declaration with type parameters, with each of them
---- replaced by the matching type of `args`, which stand where the declaration is used.
+--- Returns `t`, written inside a declaration with type parameters, with each type parameter replaced by the matching
+--- type in `args` from where the declaration is used.
 local function instantiate(store: Store, t: Type, args: {Type}): Type
   if t.open == 0 then
     return t
@@ -447,7 +426,8 @@ local function instantiate(store: Store, t: Type, args: {Type}): Type
   end, {})
 end
 
---- What `make` returns of `t` and `args`, or nil where a type it makes would nest past what the store allows.
+--- Returns what `make` produces for `t` and `args`, or nil if a type it makes would nest deeper than the store
+--- allows.
 local function within<T>(make: function(Store, T, {Type}): T, store: Store, t: T, args: {Type}): T?
   local ok, made = pcall(make, store, t, args)
   if ok then return made end
@@ -457,16 +437,15 @@ local function within<T>(make: function(Store, T, {Type}): T, store: Store, t: T
   return nil
 end
 
---- [`instantiate`], or nil where the type it makes would nest past what the store allows.
--- TODO: refuse a use of a declaration in [`lang.declarations`] whose arguments would make a listing
--- or an array part nest past the store's depth, and drop this, once the lowering checks the height
--- that each listing chain adds: until then such a listing or array part is dropped, and a pair
--- that holds by it is refused.
+--- Returns the result of [`instantiate`], or nil if the type it makes would nest deeper than the store allows.
+-- TODO: once the lowering checks the height that each listing chain adds, refuse any use of a declaration in
+-- [`lang.declarations`] whose arguments would make a listing or an array part nest past the store's depth, and drop
+-- this. Until then, such a listing or array part is dropped, and a pair that holds by it is refused.
 local function instantiate_within(store: Store, t: Type, args: {Type}): Type?
   return within(instantiate, store, t, args)
 end
 
---- Raises where the declaration of `n` has no body to read.
+--- Raises if the declaration of `n` has no body to read.
 local function defined(n: Named)
   if n.decl.body == nil then
     error("relation: " .. n.decl.name .. " is not defined", 0)
@@ -475,8 +454,8 @@ end
 
 -- What a declaration lists --------------------------------------------------------------------
 
---- Every interface that the declaration of `n` lists after `is`, and every one those
---- extend, with the arguments of `n` put in.
+--- Returns every interface that the declaration of `n` lists after `is`, and every interface those extend, with the
+--- arguments of `n` substituted.
 local function closure_of(j: Relation.Judge, n: Named): Relation.Closure
   local held = j.closures[n.id]
   if held ~= nil then
@@ -515,8 +494,8 @@ local function closure_of(j: Relation.Judge, n: Named): Relation.Closure
   return closure
 end
 
---- Whether the interface `target` is in `closure`, or a use of its declaration whose arguments
---- are its own but for `invalid`, which stands for a mistake already reported.
+--- Returns true if the interface `target` is in `closure`, or if `closure` has a use of `target`'s declaration whose
+--- arguments match `target`'s except for `invalid` (a mistake already reported).
 local function lists(closure: Relation.Closure, target: Named): boolean
   if closure.set[target.id] == true then
     return true
@@ -537,7 +516,7 @@ local function lists(closure: Relation.Closure, target: Named): boolean
   return false
 end
 
---- The type `n`'s declaration gives its array part, with the arguments of `n` put in, or nil.
+--- Returns the array part type of `n`'s declaration with the arguments of `n` substituted, or nil.
 local function array_part_of(j: Relation.Judge, n: Named): Type?
   defined(n)
   local body = n.decl.body
@@ -554,8 +533,8 @@ local function array_part_of(j: Relation.Judge, n: Named): Type?
   return part
 end
 
---- The function type `f` with its own variables replaced by `args` and the variables of the binders around it, which
---- the binder of `f` no longer separates from the code around, numbered one binder nearer.
+--- Returns the function type `f` with its own variables replaced by `args`. Variables of enclosing binders are
+--- numbered one binder nearer because `f`'s binder is removed.
 local function specialize(store: Store, f: Fn, args: {Type}): Fn
   local memo: mut {string: Type} = {}
   local function on_var(v: Var, level: integer): Type
@@ -595,7 +574,7 @@ local function specialize(store: Store, f: Fn, args: {Type}): Fn
   return made
 end
 
---- [`specialize`], or nil where the type it makes would nest past what the store allows.
+--- Returns the result of [`specialize`], or nil if the type it makes would nest deeper than the store allows.
 local function specialize_within(store: Store, f: Fn, args: {Type}): Fn?
   return within(specialize, store, f, args)
 end
@@ -610,7 +589,7 @@ end
 local record Variance
 end
 
---- The memo that a pair may be kept in.
+--- Returns the memo that a pair may be kept in.
 local function memo_of(j: Relation.Judge, a: Type, b: Type): mut {integer: boolean}
   if a.open == 0 and b.open == 0 then
     return j.closed
@@ -622,7 +601,7 @@ local function memo_of(j: Relation.Judge, a: Type, b: Type): mut {integer: boole
   return j.free
 end
 
---- The bound of the type variable `v` under the binders entered, or nil where it has none.
+--- Returns the bound of the type variable `v` under the binders entered, or nil if it has none.
 local function bound_of(j: Relation.Judge, v: Var): Type?
   local scope = j.scopes[#j.scopes - v.depth]
   if scope == nil then
@@ -635,7 +614,7 @@ local function bound_of(j: Relation.Judge, v: Var): Type?
   return tparam.bound
 end
 
---- The ids of the members of a union.
+--- Returns the ids of the members of a union.
 local function member_set(j: Relation.Judge, u: Union): {integer: boolean}
   local held = j.sets[u.id]
   if held ~= nil then
@@ -665,8 +644,8 @@ local function from_union(j: Relation.Judge, a: Union, b: Type, why: boolean): R
   return nil
 end
 
---- Whether each string of the enum `a` is a value of one of the enums `among`: a string literal type is an enum of its
---- value alone, so `"circle" | "square"` holds `Kind` where `Kind` is those two.
+--- Returns true if each string of the enum `a` is a value of one of the enums in `among`. A string literal type is an
+--- enum of its value alone, so `"circle" | "square"` holds `Kind` if `Kind` has those two values.
 local function enum_within(a: Named, among: {Type}): boolean
   local body = a.decl.body
   if body == nil then
@@ -689,10 +668,10 @@ local function enum_within(a: Named, among: {Type}): boolean
   return true
 end
 
--- TODO: index the members of a target union by form, once the type report shows a union of many
--- arrays, maps or functions in the tree: a type below none of n members, or below only the last
--- of them, is compared with each, and n such types make n^2 comparisons. A member that is one of
--- the target's is found by its id, so a union checked against a superset costs n.
+-- TODO: index the members of a target union by form once the type report shows a union of many arrays, maps or
+-- functions in the tree. A type below none of n members, or below only the last member, is compared with each, and n
+-- such types make n^2 comparisons. A member that is in the target union is found by its id, so a union checked
+-- against a superset costs n.
 local function into_union(j: Relation.Judge, a: Type, b: Union, why: boolean): Relation.Refusal?
   if a.tag == "nil" then
     if b.nilable then
@@ -728,27 +707,28 @@ local function into_union(j: Relation.Judge, a: Type, b: Union, why: boolean): R
   return { code = "union_none", path = {}, sub = a, super = b, alternatives = alternatives }
 end
 
---- Whether `t` is a recursive alias ([`Types.DeclKind`] `alias`), which is what it names and nothing else.
+--- Returns true if `t` is a recursive alias ([`Types.DeclKind`] `alias`), which is what it names and nothing else.
 local function is_alias(t: Type): boolean
   return (t.tag == "named") and t.decl.kind == "alias"
 end
 
---- `a` below `b` where one of them is a recursive alias: that one is read as the type it names, one level, and
---- the pair is compared again. The comparison ends because the other type is finite and a body names its alias only inside
---- an array or a map, which the comparison then goes into the other type's element or value to meet: each time the alias is
---- read, the other side is one level smaller. Two ways round that are closed. Two aliases are not compared by their bodies
---- (a body that mentions its own alias would send two of them round for ever), and are unrelated, as two declarations are.
---- A type that holds itself (a record whose array part is the record) does not get smaller, and is why a record, a class
---- or an interface is refused here before the alias is read. The refusal names the alias as it was written.
+--- Checks whether `a` is below `b` when one of them is a recursive alias. The alias is unfolded one level to the type
+--- it names, and the pair is compared again. The comparison terminates because the other type is finite and an alias
+--- body names its alias only inside an array or a map. Each unfolding steps into the other type's element or value,
+--- making the other side one level smaller. Two cases that could loop are closed. Two aliases are not compared by
+--- their bodies (a body mentioning its own alias would loop forever) and are unrelated, like two declarations. A type
+--- that holds itself (such as a record whose array part is the record) does not get smaller, so a record, a class or
+--- an interface is refused here before the alias is unfolded. The refusal names the alias as it was written.
 local function from_alias(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
   local a_alias, b_alias = is_alias(a), is_alias(b)
   if a_alias and b_alias then
     return leaf(j, why, "nominal", a, b)
   end
-  -- A record, a class or an interface is never an arm of an alias: a record with an array part is below `{T}`, but it may have fields and methods
-  -- besides (an encoder meets a table that mixes keys), so only the arrays and maps an alias names stand for it. A record
-  -- inferred for a literal of named items, or one in braces, has its fields and no others, so it is the read-only map
-  -- of them it is below elsewhere ([`from_named`]): `{ id = "x", usage = { n = 1 } }` is a [`Json.Value`].
+  -- A record, a class or an interface is never an arm of an alias. A record with an array part is below `{T}`, but it
+  -- may also have fields and methods (an encoder would meet a table with mixed keys), so only the arrays and maps an
+  -- alias names stand for it. A record inferred for a literal of named items, or a record type in braces, has its
+  -- fields and no others. It is below the read-only map of those fields as in [`from_named`], so
+  -- `{ id = "x", usage = { n = 1 } }` is a [`Json.Value`].
   if b_alias and (a.tag == "named") and (a.decl.kind == "record" or a.decl.kind == "class" or a.decl.kind == "interface") and
       not (a.decl.kind == "record" and not a.value and (Types.inferred_record(a.decl) or Types.shape_record(a.decl))) then
     return leaf(j, why, "mismatch", a, b)
@@ -787,7 +767,7 @@ local function from_atom(j: Relation.Judge, a: Atom, b: Type, why: boolean): Rel
   return leaf(j, why, "mismatch", a, b)
 end
 
---- `f` with `receiver` as the type of its first parameter.
+--- Returns `f` with `receiver` as the type of its first parameter.
 local function with_receiver(store: Store, f: Fn, receiver: Type): Type
   local params: mut {Types.Param} = {}
   for i, p in ipairs(f.params) do
@@ -796,7 +776,7 @@ local function with_receiver(store: Store, f: Fn, receiver: Type): Type
   return store:fn({ tparams = f.tparams, params = params, rest = f.rest, rets = f.rets })
 end
 
---- `t`, a field's type, with the receiver of a function replaced by `self_type` where it is one of `receivers`.
+--- Returns the field type `t` with a function's receiver replaced by `self_type` if the receiver is in `receivers`.
 local function with_receiver_of(store: Store, t: Type, receivers: {integer: boolean}, self_type: Type): Type
   -- An omittable function field is `function(...)?`: the receiver is the function's.
   local optional = (t.tag == "union") and t.nilable
@@ -811,8 +791,8 @@ local function with_receiver_of(store: Store, t: Type, receivers: {integer: bool
   if not ((callable.tag == "fn")) or receiver == nil then
     return t
   end
-  -- A generic function's receiver is written under its own binder, one further in than the field: it is the interface
-  -- where it names none of that binder's parameters and is the interface one binder out.
+  -- A generic function's receiver is written under its own binder, one level deeper than the field. It is the
+  -- interface if it names none of that binder's parameters and matches the interface one binder out.
   local written = receiver.type
   local here = self_type
   if #callable.tparams > 0 then
@@ -856,10 +836,11 @@ function Relation.as_listed(store: Store, x: Named, field_type: Type, self_type:
   return with_receiver_of(store, instance, { [x.id] = true }, self_type)
 end
 
---- Whether a declaration `decl` that lists an interface declaring `f`, and leaves `f` out, has it from the interface:
---- an interface or a record has each such field, and a class each but a fixed function field that takes the interface
---- as listed first (`listed` takes `self_type` first), which it meets with a method of its own. A field that takes
---- another type first, or the interface with other arguments, is data the class holds.
+--- Returns true if a declaration `decl` that lists an interface declaring `f`, and leaves `f` out, has `f` from the
+--- interface. An interface or a record has every such field. A class has every such field except a fixed function
+--- field whose first parameter is the interface as listed (`listed` takes `self_type` first), which the class meets
+--- with a method of its own. A field that takes another type first, or the interface with other arguments, is data
+--- the class holds.
 function Relation.brought_in(store: Store, decl: Types.Decl, f: Types.Field, listed: Type?, self_type: Type): boolean
   if decl.kind ~= "class" or f.mut == true or f.type.tag ~= "fn" or listed == nil or listed.tag ~= "fn" then
     return true
@@ -876,8 +857,9 @@ local record Supplied
   omittable: boolean
 end
 
---- The fields and methods of `n`'s declaration named `name`, and the fields it has from the interfaces it lists: for an
---- interface each of theirs, and for a record or class those it leaves out.
+--- Returns the fields and methods named `name` from `n`'s declaration, plus the fields it has from the interfaces it
+--- lists. For an interface, this includes every matching field from listed interfaces. For a record or class, it
+--- includes only the fields the declaration leaves out.
 local function supplied(j: Relation.Judge, n: Named, name: string): {Supplied}
   local out: mut {Supplied} = {}
   local body = n.decl.body
@@ -928,7 +910,7 @@ local function supplied(j: Relation.Judge, n: Named, name: string): {Supplied}
   return out
 end
 
---- A copy of `list`, which a refusal hands to code that may change it.
+--- Returns a copy of `list`, which a refusal hands to code that may change it.
 local function copy_of(list: {Type}): {Type}
   local out: mut {Type} = {}
   for i, t in ipairs(list) do
@@ -937,8 +919,9 @@ local function copy_of(list: {Type}): {Type}
   return out
 end
 
---- The interface `b` and those it lists, whose fields a type below `b` has, and the ids of them all: a function field takes
---- as its receiver the interface that declares it, or one that interface lists.
+--- Returns the interface `b` and the interfaces it lists (whose fields a type below `b` has), along with the set of
+--- all their ids. A function field takes as its receiver the interface that declares it, or an interface that it
+--- lists.
 local function wanted_of(j: Relation.Judge, b: Named): {Named}, {integer: boolean}
   defined(b)
   local wanted: mut {Named} = { b }
@@ -952,16 +935,17 @@ local function wanted_of(j: Relation.Judge, b: Named): {Named}, {integer: boolea
   return wanted, receivers
 end
 
---- The fields the declaration of `n` declares itself.
+--- Returns the fields that the declaration of `n` declares itself.
 local function own_fields(n: Named): {Types.Field}
   local body = n.decl.body
   return if body ~= nil then body.fields else {} end
 end
 
---- Whether a value of `sub` has every field of the interface `b` and of the interfaces it lists as they declare it: of
---- exactly the type (a function field's receiver is the type that has it), `mut` exactly where it is, and omittable
---- exactly where it is, the rule a listing with `is` is held to ([`lang.declarations`]). `sub` is a record, class or
---- interface, and `listed_by` is what it lists. Nil where it does, else the refusal naming the first field it lacks.
+--- Checks whether a value of `sub` has every field of the interface `b` and of the interfaces `b` lists, matching how
+--- they declare it. Each field must have the exact type (with a function field's receiver set to the type that has
+--- it), the same `mut` flag and the same omittable flag. This is the same rule a listing with `is` is held to
+--- ([`lang.declarations`]). `sub` is a record, class or interface, and `listed_by` is what `sub` lists. Returns nil
+--- if `sub` conforms, or a refusal naming the first field it lacks.
 local function conforms(j: Relation.Judge, sub: Named, b: Named, why: boolean, listed_by: {Type}): Relation.Refusal?
   local wanted, receivers = wanted_of(j, b)
   local bbody = b.decl.body
@@ -999,8 +983,9 @@ local function conforms(j: Relation.Judge, sub: Named, b: Named, why: boolean, l
   return nil
 end
 
---- For the solver: each field of the interface `b` and of those it lists, as `b` declares it and as `a` has it, in
---- pairs; nil where `a` is no record, class or interface, or lacks a field by name.
+--- Returns, for the solver, each field of the interface `b` and of the interfaces `b` lists as pairs of the type `b`
+--- declares and the type `a` has. Returns nil if `a` is not a record, class or interface, or if `a` lacks a field by
+--- name.
 local function field_pairs(j: Relation.Judge, b: Named, a: Named): {Type}?
   local kind = a.decl.kind
   if a.value or (kind ~= "record" and kind ~= "class" and kind ~= "interface" and kind ~= "userdata") then
@@ -1024,8 +1009,8 @@ local function field_pairs(j: Relation.Judge, b: Named, a: Named): {Type}?
   return out
 end
 
---- Whether a test may show more of a value of `t` than its type says: which member of a union or an enum it is, which
---- class an interface holds, or that of a fixed field of a record or class, by a path through it.
+--- Returns true if a test may show more of a value of `t` than its type says: which member of a union or an enum it
+--- is, which class an interface holds, or the same for a fixed field of a record or class along a path through it.
 local function testable(t: Type, seen: mut {integer: boolean}): boolean
   if t.tag == "union" or t.tag == "var" then
     return true
@@ -1047,10 +1032,12 @@ local function testable(t: Type, seen: mut {integer: boolean}): boolean
   return false
 end
 
---- Whether `a`, a record inferred for a literal of named items ([`Types.inferred_record`]) or a record type in braces
---- ([`Types.shape`]), is below the record `b`, declared, inferred or in braces, as the literal would be: it has each field of `b` that is not omittable or nilable, and no
---- field `b` lacks; a field `b` declares `mut` is of exactly its type, since a write through `b` would store one, and
---- another is below its type, and not `mut` in `a` where a test of it narrows its type. Nil where it is, else the refusal naming the first field that differs.
+--- Checks whether `a` is below the record `b` (declared, inferred or in braces) as a literal would be. `a` is a
+--- record inferred for a literal of named items ([`Types.inferred_record`]) or a record type in braces
+--- ([`Types.shape`]). `a` must have every field of `b` that is not omittable or nilable, and no field that `b` lacks.
+--- A field `b` declares `mut` must have the exact type declared in `b`, because a write through `b` would store a
+--- value of that type. Any other field must be below `b`'s field type, and must not be `mut` in `a` if a test of it
+--- narrows its type. Returns nil if `a` is below `b`, or a refusal naming the first field that differs.
 local function shaped(j: Relation.Judge, a: Named, b: Named, why: boolean): Relation.Refusal?
   defined(b)
   local abody = assert(a.decl.body, "an inferred record is defined where it is made")
@@ -1081,7 +1068,7 @@ local function shaped(j: Relation.Judge, a: Named, b: Named, why: boolean): Rela
           return refused(field, false)
         end
       elseif s.mut then
-        -- A write through `b` changes the field behind what the program knows of it through its own fixed one.
+        -- A write through `b` changes the field behind what the program knows of it through its own fixed field.
         if mine.type.tag ~= "invalid" and s.type.tag ~= "invalid" and (mine.mut ~= true or mine.type ~= s.type) then
           return refused(field, true)
         end
@@ -1115,7 +1102,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
   if (b.tag == "named") and a.value ~= b.value then
     return leaf(j, why, "declaration_value", a, b)
   elseif a.value then
-    -- The table of a declaration's functions lists no interface, is no enum and has no array part.
+    -- The table of a declaration's functions lists no interface, is not an enum and has no array part.
     if not ((b.tag == "named")) then
       return leaf(j, why, "mismatch", a, b)
     end
@@ -1138,8 +1125,8 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       end
       return Variance.args_below(j, a.decl, a.args, b.args, why)
     end
-    -- A record type in braces is below one in braces as a literal of its fields would be, and stays apart from a
-    -- declared record, which is a type of its own.
+    -- A record type in braces is below another record type in braces as a literal of its fields would be, and stays
+    -- apart from a declared record, which is a type of its own.
     if not a.value and not b.value and b.decl.kind ~= "interface" and
         (Types.inferred_record(a.decl) or (Types.shape_record(a.decl) and Types.shape_record(b.decl))) then
       return shaped(j, a, b, why)
@@ -1156,13 +1143,13 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       if lists(closure, b) then
         return nil
       end
-      -- A listing of the interface with other arguments is below it as the interface uses them.
+      -- A listed interface with different arguments is below `b` according to how the interface uses its parameters.
       for _, listed in ipairs(closure.by_decl[b.decl] or {}) do
         if Variance.args_below(j, b.decl, listed.args, b.args, false) == nil then
           return nil
         end
       end
-      -- A type that lists no interface of `b`'s declaration conforms to it by having its fields.
+      -- A type that lists no interface of `b`'s declaration conforms to `b` by having `b`'s fields.
       local kind = a.decl.kind
       if kind ~= "record" and kind ~= "class" and kind ~= "interface" and kind ~= "userdata" then
         return if why then { code = "not_listed", path = {}, sub = a, super = b, lists = copy_of(closure.list) } else j.none end
@@ -1184,7 +1171,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       return leaf(j, why, "mismatch", a, b)
     end
     if b.mut then
-      -- A `mut` array part is a `mut {T}` of its elements, as a `mut` array is: of the very type.
+      -- A `mut` array part is a `mut {T}` only for its exact element type, like a `mut` array.
       local body = a.decl.body
       if body == nil or body.array_mut ~= true then
         return leaf(j, why, "view_as_mut", a, b)
@@ -1200,8 +1187,8 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
     end
     return nil
   elseif (b.tag == "map") and not a.value and (Types.inferred_record(a.decl) or Types.shape_record(a.decl)) then
-    -- A record inferred for a literal of named items, or one in braces, is a map of strings to what each of its fields is below, read
-    -- only: a write through the map would add a key or change the type of a field.
+    -- A record inferred for a literal of named items, or a record in braces, is a read-only map from strings to a
+    -- type that each field is below. A write through the map would add a key or change a field's type.
     if b.mut then
       return leaf(j, why, "view_as_mut", a, b)
     end
@@ -1212,7 +1199,7 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       end
     end
     for _, f in ipairs(assert(a.decl.body, "an inferred record or a shape is defined where it is made").fields) do
-      -- A field that may be nil is a key that may be missing, which a read of the map treats alike.
+      -- A field that may be nil is like a key that may be missing. Reading the map treats both the same.
       local held = f.type
       if (held.tag == "union") and held.nilable then
         held = j.store:non_nil(held)
@@ -1274,9 +1261,8 @@ local function from_map(j: Relation.Judge, a: Map, b: Type, why: boolean): Relat
   return nil
 end
 
---- The type of the parameter at `i` of `f`, whether a call may leave it out, and whether it is
---- the rest parameter, which stands at every position past the last parameter. Nil where `f`
---- takes none.
+--- Returns the type of parameter `i` of `f`, whether a call may omit it, and whether it is the rest parameter, which
+--- stands at every position past the last parameter. Returns nil if `f` takes no parameter at `i`.
 local function slot(f: Fn, i: integer): Type?, boolean, boolean
   local p = f.params[i]
   if p ~= nil then
@@ -1289,7 +1275,7 @@ local function slot(f: Fn, i: integer): Type?, boolean, boolean
   return nil, false, false
 end
 
---- The refusal for parameter `i` where `f` and `g` disagree on whether an argument may be given.
+--- Returns the refusal for parameter `i` when `f` and `g` disagree on whether an argument may be given.
 local function arity(j: Relation.Judge, why: boolean, f: Fn, g: Fn, i: integer): Relation.Refusal
   local r = leaf(j, why, "arity", f, g)
   if why then
@@ -1298,19 +1284,20 @@ local function arity(j: Relation.Judge, why: boolean, f: Fn, g: Fn, i: integer):
   return r
 end
 
---- Whether a parameter of the type `takes` takes what a caller passes as `passed`. One that is `any` takes every value, as
---- it does in a call ([`Relation.Judge.accepts`]).
+--- Returns nil if a parameter of type `takes` accepts a value of type `passed`, or a refusal otherwise. A parameter
+--- of type `any` accepts every value, as it does in a call ([`Relation.Judge.accepts`]).
 local function parameter_takes(j: Relation.Judge, passed: Type, takes: Type, why: boolean): Relation.Refusal?
   if takes.tag == "any" then return nil end
   return Rules.rel(j, passed, takes, why)
 end
 
---- Whether `f` accepts every argument list that callers of `g` pass, parameter by parameter.
+--- Returns nil if `f` accepts every argument list that callers of `g` pass, parameter by parameter, or a refusal
+--- otherwise.
 ---
---- With `drop`, `f` may take fewer parameters than `g` passes: Lua drops the arguments past the last parameter, and
---- `f` never reads them. Only trailing parameters are dropped, the ones kept are compared here, and the rest
---- parameter of `g` is held below. It is allowed only for a function whose own parameter list is known (see
---- [`Relation.subtype_known`]).
+--- With `drop`, `f` may take fewer parameters than `g` passes, because Lua drops arguments past the last parameter
+--- and `f` never reads them. Only trailing parameters are dropped. The kept parameters are compared here, and the
+--- rest parameter of `g` is held below. Dropping is allowed only for a function whose own parameter list is known
+--- (see [`Relation.subtype_known`]).
 local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, drop?: boolean): Relation.Refusal?
   local widest = math.max(#f.params, #g.params)
   for i = 1, widest do
@@ -1350,9 +1337,10 @@ local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, d
   return nil
 end
 
---- Whether the alternative `fa` of `f` is below the alternative `ga` of `g`: each value below the matching one, and as
---- many values where `ga` has no tail. A tail (`T...`) is any number of values, so a value past the items of `ga` is
---- matched with it, and `fa` may have no tail of its own.
+--- Returns nil if alternative `fa` of `f` is below alternative `ga` of `g`, or a refusal otherwise. Each value in
+--- `fa` must be below the matching value in `ga`, and `fa` must have the same number of values if `ga` has no tail. A
+--- tail (`T...`) is any number of values, so a value past the items of `ga` is matched with the tail, and `fa` may
+--- have no tail of its own.
 local function alternative_below(
     j: Relation.Judge, f: Fn, g: Fn, fa: Alt, ga: Alt, why: boolean
 ): Relation.Refusal?
@@ -1379,9 +1367,9 @@ local function alternative_below(
   return nil
 end
 
--- TODO: index the alternatives of the function wanted by their first item, once a declaration with
--- many alternatives appears in the tree: an alternative below none of n, or only the last, is
--- compared with each. The tree's functions have two or three.
+-- TODO: index the target function's alternatives by their first item once a declaration with many alternatives
+-- appears in the tree. An alternative below none of the n target alternatives, or only the last, is compared with
+-- each. The tree's functions have two or three.
 local function returns_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean): Relation.Refusal?
   for i, fa in ipairs(f.rets) do
     local matched = false
@@ -1422,7 +1410,7 @@ local function returns_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean): Rel
   return nil
 end
 
---- The hooks [`lang.generics`] reads the judge's declarations through.
+--- Returns the hooks that [`lang.generics`] uses to read the judge's declarations.
 local function hooks_of(j: Relation.Judge): Generics.Hooks
   return {
     below = function(a: Type, b: Type): boolean
@@ -1444,10 +1432,11 @@ local function hooks_of(j: Relation.Judge): Generics.Hooks
   }
 end
 
---- The refusal where a `for` over `g` would give the function `f` behind it a value that `f` does not take. The loop passes the
---- first value of each pass back as the second argument, and holds it to the parameters that `g` shows ([`lang.check`]).
---- `f` may have an optional parameter there that `g` leaves out. A `g` whose first parameter takes no nil is let pass:
---- a loop has to name a state for it, and the checker refuses that loop.
+--- Returns a refusal if a `for` loop over `g` would give the function `f` behind it a value that `f` does not accept,
+--- or nil otherwise. The loop passes the first value of each iteration back as the second argument and holds it to
+--- the parameters that `g` shows ([`lang.check`]). `f` may have an optional second parameter that `g` omits. If `g`'s
+--- first parameter does not accept nil, this returns nil, because a loop must name a state for `g` and the checker
+--- refuses that loop.
 local function loop_fills(j: Relation.Judge, f: Fn, g: Fn, why: boolean): Relation.Refusal?
   local taken = slot(f, 2)
   if taken == nil or taken.tag == "any" or slot(g, 2) ~= nil then return nil end
@@ -1466,9 +1455,9 @@ local function loop_fills(j: Relation.Judge, f: Fn, g: Fn, why: boolean): Relati
   return nil
 end
 
---- The generic function `a` where the function type `b` is wanted: `a` with its type parameters taken from what `b` is
---- called with and returns, below `b`. Each parameter of `a` is solved from the parameter of `b` in its place (the value
---- `b` passes is the one `a` takes), else from the values `b` returns, and has to meet its bound.
+--- Returns nil if the generic function `a` can be instantiated below the function type `b`, or a refusal otherwise.
+--- Type parameters of `a` are solved from the corresponding parameters of `b` (the value `b` passes is what `a`
+--- takes), or else from the values `b` returns, and each must meet its bound.
 local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Relation.Refusal?
   local solver = Generics.new(j.store, a, hooks_of(j))
   for i, p in ipairs(a.params) do
@@ -1495,9 +1484,9 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
       Generics.match(solver, ours_tail, theirs_tail, "from", 0)
     end
   end
-  -- The type parameters a's results name. Unsolved, one of these refuses: as `never` it would
-  -- drop the alternative it is in from the store, and a body that casts (`v as T`) or a declared
-  -- generic returns a value of no type `never` stands for.
+  -- Collect the type parameters named in `a`'s results. If one is unsolved, refuse: as `never` it would drop its
+  -- alternative from the store, and a body that casts (`v as T`) or a declared generic returns a value that `never`
+  -- does not stand for.
   local answered: mut {integer: boolean} = {}
   for _, alt in ipairs(a.rets) do
     local parts: mut {Type} = {}
@@ -1514,8 +1503,8 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
   end
   local args: mut {Type} = {}
   for i = 1, #a.tparams do
-    -- Unsolved, a parameter no result names is `never`: the instance is still compared below,
-    -- so the choice only ever admits what an instance shows.
+    -- An unsolved type parameter not named in any result becomes `never`. The instance is still compared below, so
+    -- this choice only admits what an instance shows.
     local solved = Generics.value(solver, i)
     if solved == nil then
       if answered[i] == true then
@@ -1567,7 +1556,7 @@ local function from_fn(j: Relation.Judge, a: Fn, b: Type, why: boolean): Relatio
   return returns_below(j, a, b, why) or loop_fills(j, a, b, why)
 end
 
---- A variable is below what its bound is below.
+--- Returns nil if type variable `a`'s bound is below `b`, or a refusal otherwise.
 local function from_var(j: Relation.Judge, a: Var, b: Type, why: boolean): Relation.Refusal?
   local bound = bound_of(j, a)
   if bound == nil or (b.tag == "var") then
@@ -1577,13 +1566,17 @@ local function from_var(j: Relation.Judge, a: Var, b: Type, why: boolean): Relat
   return if r ~= nil then through(why, "bound", nil, r) else nil end
 end
 
---- Whether `a` is below the built-in bound `b`. `Numeric` holds `integer` and `number`, for which `+`, `-`, `*`, `%`,
---- `//` and unary `-` give the type of their operands; an integer enum is not one, since its sum is no member.
---- `Ordered` holds a type all of whose values are numbers, or all strings, so that `<` of two of its values never
---- raises: a union of a number and a string is none, and a class that declares `__lt` and `__le` is one. `Numeric` is
---- below `Ordered`. `Key` holds the types a map is
---- keyed by ([`Types.keys_a_map`]), an interface among them. `Some` holds every type that is never nil
---- ([`Types.present`]), and each other bound. A type variable is below a bound where its own bound is.
+--- Returns nil if `a` is below the built-in bound `b`, or a refusal otherwise.
+---
+--- - `Numeric` holds `integer` and `number`, for which `+`, `-`, `*`, `%`, `//` and unary `-` produce the type of
+---   their operands. An integer enum is not `Numeric`, because the sum of two members is not a member.
+--- - `Ordered` holds a type whose values are all numbers or all strings, so `<` on two of its values never raises. A
+---   union of a number and a string is not `Ordered`, while a class that declares `__lt` and `__le` is `Ordered`.
+---   `Numeric` is below `Ordered`.
+--- - `Key` holds the types that can key a map ([`Types.keys_a_map`]), including interfaces.
+--- - `Some` holds every type that is never nil ([`Types.present`]), and every other built-in bound.
+---
+--- A type variable is below a bound if its own bound is below that bound.
 local function into_builtin(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
   if (a.tag == "var") then
     return from_var(j, a, b, why)
@@ -1612,7 +1605,8 @@ local function into_builtin(j: Relation.Judge, a: Type, b: Type, why: boolean): 
   return leaf(j, why, "mismatch", a, b)
 end
 
---- Whether every value of type `t` is a table of Lua: not an interface, which a userdata may be a value of.
+--- Returns true if every value of type `t` is a Lua table. Interfaces return false, because a userdata may be a value
+--- of an interface.
 local function is_table(t: Type): boolean
   if t.tag == "named" then
     return t.value or t.decl.kind == "record" or t.decl.kind == "class"
@@ -1620,8 +1614,8 @@ local function is_table(t: Type): boolean
   return t.tag == "array" or t.tag == "map"
 end
 
---- `a` below `b` where they are different types, neither `invalid`, `a` is not `never`, and the
---- result is not known.
+--- Returns nil if `a` is below `b`, or a refusal otherwise, when `a` and `b` are different types, neither is
+--- `invalid`, `a` is not `never`, and the result is not yet known.
 local function rule(j: Relation.Judge, a: Type, b: Type, why: boolean): Relation.Refusal?
   if b.tag == "never" then
     return leaf(j, why, "never_target", a, b)
@@ -1687,14 +1681,15 @@ end
 
 -- Variance -----------------------------------------------------------------------------------
 
---- How a type parameter of a declaration is used, as bits: `COVARIANT` where a value of it is read out (a field that is
---- not `mut`, a return, an element of a view), `CONTRAVARIANT` where one is passed in (a parameter), both where it is
---- written and read (a `mut` field, the element of a `mut` collection, a map's key), and neither where it is unused.
+--- Bit flags for how a declaration uses a type parameter. `COVARIANT` is set when a value of that type is read out (a
+--- field that is not `mut`, a return, an element of a view). `CONTRAVARIANT` is set when a value is passed in (a
+--- parameter). Both bits are set when a value is written and read (a `mut` field, the element of a `mut` collection,
+--- a map's key). Neither bit is set when the type parameter is unused.
 local COVARIANT <const> = 1
 local CONTRAVARIANT <const> = 2
 local INVARIANT <const> = 3
 
---- The use `inner`, of a parameter as it stands in a type that is itself used as `outer`.
+--- Returns the combined variance of a parameter used as `inner` inside a type that is used as `outer`.
 local function compose(outer: integer, inner: integer): integer
   if inner == 0 or outer == 0 then
     return 0
@@ -1706,10 +1701,10 @@ local function compose(outer: integer, inner: integer): integer
   return if outer == COVARIANT then CONTRAVARIANT else COVARIANT end
 end
 
---- Adds to `uses` how each type parameter of the declaration being read is used in `t`, which stands there as `at`;
---- `level` is how many generic function binders `t` is inside. `self_decl` is that declaration, read as `current` has
---- it so far. `receiver` says `t` is the type of a method, whose first parameter, where it is the declaring type with its
---- own parameters, is the value the method is called on and says nothing of them.
+--- Adds to `uses` how `t` uses each type parameter of `self_decl`, given that `t` stands in a position with variance
+--- `at`. `level` is the number of enclosing generic function binders. `current` holds the variances computed for
+--- `self_decl` so far. When `receiver` is true, `t` is a method type. If its first parameter is `self_decl` with its
+--- own type parameters, that parameter is the receiver and does not contribute to their variance.
 function Variance.uses_in(j: Relation.Judge, t: Type, at: integer, level: integer, uses: mut {integer: integer}, self_decl: Types.Decl,
                           current: {integer: integer}, receiver?: boolean)
   if at == 0 or t.open <= level then
@@ -1772,9 +1767,10 @@ function Variance.uses_in(j: Relation.Judge, t: Type, at: integer, level: intege
   end
 end
 
---- How each type parameter of `decl` is used in its body, by its fields, array part, methods (their receiver aside), the
---- interfaces it lists and an alias's type: read until it holds, from unused, for a declaration that names itself. A
---- declaration that names one whose reading is open takes that one's parameters as invariant.
+--- Returns how `decl` uses each of its type parameters across its fields, array part, methods (excluding their
+--- receiver), listed interfaces, and alias type. Starting from unused, this iterates to a fixed point for a
+--- declaration that references itself. If `decl` references another declaration whose variance is currently being
+--- computed, it treats that declaration's parameters as invariant.
 function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
   local known = j.variances[decl]
   if known ~= nil then
@@ -1782,14 +1778,16 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
   end
   local body = decl.body
   if body == nil then
-    -- A declaration not yet defined is read as invariant, as uses of it compared with the same arguments need no body.
+    -- A declaration not yet defined is treated as invariant, because comparing uses of it with the same arguments
+    -- needs no body.
     return {}
   end
   local open: mut {integer: integer} = {}
   for i = 1, #body.tparams do
     open[i] = INVARIANT
   end
-  -- While it is read, a declaration that names this one takes its parameters as invariant.
+  -- While `decl` is being computed, any other declaration that references `decl` treats `decl`'s parameters as
+  -- invariant.
   j.variances[decl] = open
   local current: mut {integer: integer} = {}
   for i = 1, #body.tparams do
@@ -1802,7 +1800,7 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
     end
     for _, f in ipairs(body.fields) do
       -- A function field may be called with any value as its first argument (`b.f(other)`), so its first parameter
-      -- counts, the declaring type there too.
+      -- counts even if it is the declaring type.
       Variance.uses_in(j, f.type, if f.mut == true then INVARIANT else COVARIANT end, 0, uses, decl, current)
     end
     local array = body.array
@@ -1828,8 +1826,7 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
       break
     end
   end
-  -- A parameter the body does not use is invariant: a tag (`Tagged<Meters>`)
-  -- means it by its name alone.
+  -- An unused type parameter is invariant, because a tag (`Tagged<Meters>`) distinguishes types by its name alone.
   for i = 1, #body.tparams do
     if current[i] == 0 then
       current[i] = INVARIANT
@@ -1839,8 +1836,13 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
   return current
 end
 
---- Nil where the arguments `held` of a use of `decl` are below the arguments `other` of another, each as the declaration
---- uses its parameter: unused, either way, read out, below, passed in, above, both, the same type.
+--- Returns nil if the type arguments `held` are below `other` for `decl`, or a refusal otherwise. Each pair of
+--- arguments is compared according to how `decl` uses its parameter:
+---
+--- - unused: either direction holds
+--- - read out (covariant): `held` must be below `other`
+--- - passed in (contravariant): `held` must be above `other`
+--- - both (invariant): the two types must be the same
 function Variance.args_below(j: Relation.Judge, decl: Types.Decl, held: {Type}, other: {Type}, why: boolean): Relation.Refusal?
   local uses = Variance.of(j, decl)
   for i, x in ipairs(held) do
@@ -1875,7 +1877,7 @@ local function owned(j: Relation.Judge, t: Type)
   end
 end
 
---- Whether the function `a` is below the function `b` with trailing parameters dropped.
+--- Returns true if function `a` is below function `b` with trailing parameters dropped.
 local function known_below(j: Relation.Judge, a: Type, b: Type): boolean
   if a.tag ~= "fn" or #a.tparams > 0 then
     return false
@@ -1893,18 +1895,20 @@ local function known_below(j: Relation.Judge, a: Type, b: Type): boolean
   return false
 end
 
---- Whether `a` is below `b` for a function `a` whose own parameter list is known (a function literal or a declared function
---- that is never assigned): it may take fewer trailing parameters than the function type `b`, or a member of the union `b`,
---- passes, and only at this top level. A function-typed variable, field, parameter or return has the type it was declared,
---- which may leave out parameters the value takes, so it never drops one: `function(x?: integer)` is below `function()`,
---- and that below `function(x: string)` would otherwise put a string in `x`.
+--- Returns true if `a` is below `b`, where `a` is a function whose own parameter list is known (a function literal or
+--- a declared function that is never assigned). Such a function may take fewer trailing parameters than `b` (or a
+--- member of union `b`) passes, and only at this top level.
+---
+--- A function-typed variable, field, parameter or return has its declared type, which may omit parameters that the
+--- underlying value takes, so it never drops a parameter. `function(x?: integer)` is below `function()`. If
+--- `function()` were also below `function(x: string)`, a caller could put a string in `x`.
 function Relation.subtype_known(self: Relation.Judge, a: Type, b: Type): boolean
   owned(self, a)
   owned(self, b)
   return Rules.rel(self, a, b, false) == nil or known_below(self, a, b)
 end
 
---- Nil where [`Relation.subtype_known`] holds, else why not (the reason of the strict relation).
+--- Returns nil if [`Relation.subtype_known`] holds, or the refusal from the strict relation otherwise.
 function Relation.refuse_known(self: Relation.Judge, a: Type, b: Type): Relation.Refusal?
   owned(self, a)
   owned(self, b)

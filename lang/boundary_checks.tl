@@ -1,43 +1,50 @@
---- The calls of `__cosmic_tc` that check at run time what [`lang.check`] listed as a typed boundary
---- ([`Check.Checked.boundaries`]): the `checks` a caller of [`lang.codegen`] gives as its argument. A function with typed
---- parameters begins, on the line of the `)` of its parameters (which moves none), with
+--- Generates the `__cosmic_tc` calls that check typed boundaries from [`lang.check`] ([`Check.Checked.boundaries`])
+--- at run time. Callers pass these as `checks` to [`lang.codegen`].
+---
+--- A function with typed parameters begins, on the line of its closing `)` (which shifts no lines), with
 ---
 --- ```text
 --- if _ENV.__cosmic_tc and (<mismatch>) then _ENV.__cosmic_tc(2, "p;<file>:<line>;<function>;<name>=<kinds>;...", <name>, ...) end
 --- ```
 ---
---- where `<mismatch>` is true of a value the hook would record: a parameter is tested by its kinds on the spot (`_ENV.__cosmic_ty(x)
---- ~= "table"`, `_ENV.__cosmic_mt(x) ~= "integer"`, `x ~= nil`; the tests of a parameter's kinds joined by `and`, those of the
---- parameters by `or`), so that a call whose values all fit costs a few comparisons and no call of the hook, which a hot
---- function would otherwise pay at every entry. The spec is a literal, read only on a mismatch. `__cosmic_ty` and
---- `__cosmic_mt` are `type` and `math.type`, which [`internal.build.test_worker`]'s `install_checks` defines with the hook: a program's
---- own `type` (a parameter of that name) cannot stand in their place. Each hook is read as a field of `_ENV`, a name no
---- program may declare, so a local that has the name of a hook hides none; the Lua is that of a bare global.
+--- Here `<mismatch>` is true for any value the hook would record. Each parameter is tested against its kinds inline
+--- (`_ENV.__cosmic_ty(x) ~= "table"`, `_ENV.__cosmic_mt(x) ~= "integer"`, `x ~= nil`). Tests for one parameter's
+--- kinds are joined by `and`, and tests across parameters by `or`. A call whose values all match costs only a few
+--- comparisons and avoids calling the hook on every entry of a hot function. The spec is a literal, read only on a
+--- mismatch.
 ---
---- where `<line>` is the line the function begins on and `<kinds>` the kinds of Lua value its parameter's type admits,
---- joined by "|" ([`lang.boundaries`]'s `spec`). The hook ([`internal.build.test_worker`]'s `install_checks` defines one for a checked
---- run) returns nothing: it records a value of another kind as a violation that names the caller's line, and the function
---- runs on, except for a parameter declared under "cosmic/" or "internal/cosmic/", where it raises there. A statement of its own, not a
---- wrapper, so that the body is as it was written: a tail call stays a tail call. Where no hook is defined (a process a test
---- starts, a library the worker loads before it installs its own) the test of `__cosmic_tc` skips the call.
+--- `__cosmic_ty` and `__cosmic_mt` are `type` and `math.type`, defined alongside the hook by `install_checks` in
+--- [`internal.build.test_worker`], so a program's own `type` (such as a parameter of that name) cannot shadow them.
+--- Each hook is read as a field of `_ENV`, a name no program may declare. A local with a hook's name therefore cannot
+--- hide it, and in Lua this is equivalent to a bare global.
 ---
---- A parameter is left out where its type says nothing of its value (`any`, a type variable), and so are the variadic
---- one and `self`; a function with none left has no statement.
+--- In the spec, `<line>` is the line the function begins on, and `<kinds>` is the Lua kinds the parameter's type
+--- admits, joined by "|" (`spec` in [`lang.boundaries`]). The hook (defined by `install_checks` in
+--- [`internal.build.test_worker`] for a checked run) returns nothing. It records a mismatched value as a violation
+--- naming the caller's line, and the function continues; for a parameter declared under "cosmic/" or
+--- "internal/cosmic/", it raises instead. The check is its own statement rather than a wrapper, so the body stays as
+--- written and a tail call stays a tail call. When no hook is defined (a process a test starts, or a library the
+--- worker loads before installing its hook), testing `__cosmic_tc` skips the call.
 ---
---- Where every table a type admits is an instance of a class, whichever module declares it, the values of a parameter, a
---- `return`, a field and a local are held to the class ([`Boundaries.Kinds`]'s `classes`). The code cannot name the table
---- of another module's class, so a module names each class of its top level to the run, after the statement of the class:
+--- Parameters whose type does not constrain the value (`any`, a type variable), variadic parameters, and `self` are
+--- omitted. If no parameters remain, no check statement is emitted.
+---
+--- When every table a type admits is an instance of a class (from any module), parameters, `return` values, fields
+--- and locals are checked against that class (`classes` in [`Boundaries.Kinds`]). Because code cannot reference
+--- another module's class table directly, each module registers its top-level classes with the run after each class
+--- declaration:
 ---
 --- ```text
 --- if _ENV.__cosmic_tc then _ENV.__cosmic_cl[C] = "<module>.C" end
 --- ```
 ---
---- and a check reads the name by the metatable of the value (`@x`, which no `__metatable` hides) in place of the kind
---- "table": `_ENV.__cosmic_cl[@x] ~= "<module>.C"`, with "class <module>.C" among the kinds of the spec. A class whose module
---- loaded before the worker defined the hooks has no name there: the hook admits a table of a metatable with no name.
+--- A check then looks up the class name via the value's metatable (`@x`, which `__metatable` cannot hide) instead of
+--- testing for "table": `_ENV.__cosmic_cl[@x] ~= "<module>.C"`, with "class <module>.C" in the spec's kinds. A class
+--- whose module loaded before the worker defined the hooks has no registered name, so the hook admits any table whose
+--- metatable has no name.
 ---
---- A `return` of a function whose return list the program writes checks the values it gives ([`Check.Boundary`] of role
---- "return"): the values up to the last one checked are bound to locals first, on the lines they are on, and
+--- A `return` in a function with a declared return list checks the returned values ([`Check.Boundary`] with role
+--- "return"). Values up to the last checked position are bound to locals first, on their original lines:
 ---
 --- ```text
 --- do local __cosmic_r1, __cosmic_r2 = <value 1>, <value 2> if _ENV.__cosmic_tc and (<mismatch>) then
@@ -45,22 +52,24 @@
 ---   return __cosmic_r1, __cosmic_r2, <the values after> end
 --- ```
 ---
---- where `<line>` is the line of the `return` and a position not checked is "-". A last value that may give several (a call,
---- `...`) is never bound, so `return f(x)` stays a tail call and is checked, where `f` is typed, at `f`'s own `return`.
+--- Here `<line>` is the line of the `return`, and an unchecked position is "-". A final expression that may return
+--- multiple values (a call or `...`) is never bound, so `return f(x)` stays a tail call; when `f` is typed, it is
+--- checked at `f`'s own `return`.
 ---
---- An assignment on one line that writes a field of a record, class or interface (a [`Check.Boundary`] of role "field")
---- binds what its targets index (in order, before the values, as Lua evaluates them) and every value it has a target for,
---- checks each field's, and then assigns:
+--- A single-line assignment that writes a field of a record, class or interface (a [`Check.Boundary`] with role
+--- "field") binds the indexed objects (in order, before the values, matching Lua's evaluation order) and every value
+--- that has a target, checks each field's value, and then assigns:
 ---
 --- ```text
 --- do local __cosmic_o1 = <object> local __cosmic_f1, __cosmic_f2 = <values> if _ENV.__cosmic_tc and (<mismatch>) then
 ---   _ENV.__cosmic_tc(2, "f;<file>:<line>;R.f;<kinds>", __cosmic_f1) end __cosmic_o1["f"], x = __cosmic_f1, __cosmic_f2 end
 --- ```
 ---
---- with a statement for each field checked. A local takes the values as the targets would, so as many are given.
+--- One check statement is emitted for each checked field. The `local` binds as many values as the original targets
+--- would.
 ---
---- A `local` statement whose names declare their types, or take what a function of the Lua library returns (a
---- [`Check.Boundary`] of role "local"), is followed on its last line by
+--- A `local` statement whose variables have declared types, or receive what a Lua library function returns (a
+--- [`Check.Boundary`] with role "local"), is followed on its last line by
 ---
 --- ```text
 --- if _ENV.__cosmic_tc and (<mismatch>) then _ENV.__cosmic_tc(2, "l;<file>:<line>;;<name>=<kinds>;...", <name>, ...) end
@@ -72,30 +81,29 @@ local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 
 local record BoundaryChecks
-  --- The check of a `return`: how many of its values are bound to locals (`__cosmic_r1` on) and the statement that checks
-  --- them, which reads those locals.
+  --- The check for a `return`: how many values are bound to locals (`__cosmic_r1` and up) and the check statement
+  --- that reads those locals.
   record Bound
     count: integer
     statement: string
   end
 
-  --- The Lua test that the value of the variable `name` is none of `kinds`: true of exactly the values the worker's hook
-  --- records as a violation of them, and of a table whose metatable the run has no name for, which the hook admits.
+  --- Returns a Lua expression that is true when `name` is none of `kinds`. It matches every value the worker's hook
+  --- records as a violation, plus any table whose metatable has no registered name (which the hook admits).
   mismatch: function(name: string, kinds: Boundaries.Kinds): string
 
-  --- The statement that checks the parameters of the function whose parameters are `rows` (all the rows of one function,
-  --- by `param`), placed `at` the line the function begins on of the file `file`; nil where no parameter is checked. The
-  --- locals of one `local` statement are checked alike, with `tag` "l" in place of "p".
+  --- Returns the statement that checks a function's parameters, placed `at` the line the function begins on in
+  --- `file`. `rows` holds all rows of one function, by `param`. Returns nil when no parameter is checked. Checks the
+  --- locals of one `local` statement the same way, with `tag` "l" in place of "p".
   statement: function(rows: {Check.Boundary}, file: string, line: integer, tag: string): string?
 
-  --- The check of the `return` whose checked values are `rows` (all the rows of one `return`, by `param`), on the line
-  --- `line` of the file `file`; nil where no value is checked. `hidden` begins the names of the locals that hold the values
-  --- (`<hidden>r1` on).
+  --- Returns the check for a `return` at `line` of `file`, or nil when no value is checked. `rows` holds all rows of
+  --- that `return`, by `param`. `hidden` prefixes the local names that hold the values (`<hidden>r1` on).
   returned: function(rows: {Check.Boundary}, file: string, line: integer, hidden: string): Bound?
 
-  --- The statement that checks the fields of the assignment whose checked fields are `rows` (all the rows of one
-  --- assignment, by `param`), on the line `line` of the file `file`; nil where no field is checked. `hidden` begins the
-  --- names of the locals that hold the values (`<hidden>f1` on).
+  --- Returns the statement that checks the fields of an assignment at `line` of `file`, or nil when no field is
+  --- checked. `rows` holds all rows of that assignment, by `param`. `hidden` prefixes the local names that hold the
+  --- values (`<hidden>f1` on).
   written: function(rows: {Check.Boundary}, file: string, line: integer, hidden: string): string?
 
   --- The checks of a module: the `checks`, `returns` and `fields` of [`lang.codegen`]'s `generate`.
@@ -104,23 +112,23 @@ local record BoundaryChecks
     functions: {integer: string}
     --- The check of every `return` that checks its values, by the id of its node.
     returns: {integer: Bound}
-    --- The statement that checks the fields an assignment writes, by the id of its node: it reads `__cosmic_f<n>`, the
-    --- value bound for the target at position n. That of a `local` statement is here too, which reads the locals,
-    --- and what follows a `class`, which names it to the run.
+    --- The statement that checks the fields an assignment writes, by the id of its node. It reads `__cosmic_f<n>`,
+    --- the value bound for the target at position n. This map also holds checks for `local` statements, which read
+    --- the locals, and statements after a `class`, which name the class to the run.
     fields: {integer: string}
   end
 
-  --- The checks of `boundaries`, the boundaries of a module in the file `file` whose names are `scoped`. A local the checks
-  --- read is named as [`lang.codegen`] names it: `__cosmic_r1`, or a longer name where the module uses one that begins so.
-  --- `decls` are what the module declares, by the id of the statement ([`Declarations.Lowered`]'s `decls`): without them
-  --- the run is told the name of no class.
+  --- Returns the checks for `boundaries`, the boundaries of a module in `file` with names `scoped`. Locals that the
+  --- checks read follow [`lang.codegen`]'s naming: `__cosmic_r1`, or a longer prefix if the module uses a name that
+  --- starts with it. `decls` maps statement ids to the module's declarations ([`Declarations.Lowered`]'s `decls`).
+  --- Without `decls`, no class is named to the run.
   of: function(boundaries: {Check.Boundary}, file: string, scoped: Scopes.Scoped,
                decls?: {integer: Types.Decl}): Checks
 end
 
 local quoted = Lexer.lua_string
 
---- A field of the worker's spec: it is split at ";", so none may hold one.
+--- Formats a field for the worker's spec. The spec is split on ";", so no field may contain ";".
 local function field(text: string): string
   return (text:gsub(";", ","))
 end
@@ -134,10 +142,8 @@ local function among(list: {string}, word: string): boolean
   return false
 end
 
---- The Lua test that the integer `name` is none of `integers`, sorted: a range where they follow each other with no gap,
---- which costs two comparisons however many members an enum has.
---- An integer as Lua text that reads back as that integer: the most negative one is no literal, since its digits
---- without the sign overflow.
+--- Returns `n` as Lua text that reads back as that integer. The most negative integer cannot be written as a literal
+--- because its digits overflow without the sign.
 local function literal(n: integer): string
   if n == math.mininteger then
     return "(" .. tostring(n + 1) .. " - 1)"
@@ -145,6 +151,8 @@ local function literal(n: integer): string
   return tostring(n)
 end
 
+--- Returns the Lua test that the integer `name` is not in the sorted list `integers`. When they form a contiguous
+--- range, it is a range check, which takes two comparisons regardless of enum size.
 local function outside(name: string, integers: {integer}): string
   local low, high = integers[1], integers[#integers]
   if low == nil or high == nil then
@@ -163,8 +171,8 @@ local function outside(name: string, integers: {integer}): string
   return table.concat(tests, " and ")
 end
 
---- The test of the kinds `name` may have. `_ENV.__cosmic_ty` and `_ENV.__cosmic_mt` are the worker's `type` and `math.type`
---- as it took them, which no local of the program (a parameter named `type`) can shadow.
+--- Returns the Lua test that `name` is none of `kinds`. `_ENV.__cosmic_ty` and `_ENV.__cosmic_mt` hold the worker's
+--- saved `type` and `math.type`, so a program local such as a parameter named `type` cannot shadow them.
 function BoundaryChecks.mismatch(name: string, kinds: Boundaries.Kinds): string
   local list, integers, classes = kinds.list, kinds.integers, kinds.classes
   local tests: mut {string} = {}
@@ -206,7 +214,8 @@ function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: in
   local spec: mut {string} = { head }
   local names: mut {string} = {}
   local tests: mut {string} = {}
-  -- A name given to two of them (`_`) is the later one in the body: the earlier cannot be passed on by name.
+  -- When two parameters share a name (such as `_`), the name refers to the later one in the body, so the earlier one
+  -- cannot be passed on by name.
   local given: mut {string: integer} = {}
   for _, row in ipairs(rows) do
     given[row.name] = (given[row.name] or 0) + 1
@@ -288,10 +297,10 @@ function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: inte
   return table.concat(statements, " ")
 end
 
---- Adds to `fields` what names each class of `decls` to the run, by the id of its `class` statement. A `schema` is left
---- out: its values are handles of the database, which no check holds to a class. So is a class declared in a block, whose
---- module is written `<module>@<id>`: the checker takes no literal of one, and the run would keep a table of it, and what
---- its methods hold, for each time the block ran.
+--- Adds statements to `fields` that name each class of `decls` to the run, by the id of its `class` statement. A
+--- `schema` is skipped because its values are database handles, which no check holds to a class. A class declared in
+--- a block (whose module is `<module>@<id>`) is also skipped. The checker takes no literal of such a class, and the
+--- run would keep its table and what its methods hold each time the block ran.
 local function name_classes(fields: mut {integer: string}, decls: {integer: Types.Decl})
   for id, decl in pairs(decls) do
     local body = decl.body

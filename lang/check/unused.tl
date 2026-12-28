@@ -1,14 +1,14 @@
---- What a module declares and nothing uses, filed when all of it is checked: a name that nothing reads, assigns or, for a type,
---- names (`unused_*`), and one that is assigned and never read (`unread`).
+--- Reports declarations a module does not use, after the whole module is checked. This covers names that nothing
+--- reads, assigns or (for a type) references (`unused_*`), and names assigned but never read (`unread`).
 ---
---- The uses of a name are the scope builder's ([`lang.scopes`]). What it declares depends on its type (a local that holds a
---- function is a function), which the checker gives. A name that begins with `_` is exempt, and a function whose only readers
---- are its own body is unused: a recursive call is no use.
+--- Name uses come from the scope builder ([`lang.scopes`]). What a name declares depends on its type from the checker
+--- (a local holding a function is a function). A name starting with `_` is exempt. A function read only inside its
+--- own body is unused, because a recursive call is not a use.
 ---
--- TODO: report a test that cannot fail (an `is` whose value is already of the type tested), once the checker can tell a value
--- its types vouch for from one they only claim: a value narrowed through a test it refuses (`is_on_record` on an `any`), a
--- parameter of a function called from untyped code and the keys of a decoded table are typed, and the tests that guard them
--- are live. Until then "remove the test" would delete the guard.
+-- TODO: report a test that cannot fail (an `is` whose value already has the tested type), once the checker can tell a
+-- value whose type is guaranteed from one whose type is only claimed. Values narrowed through a refused test
+-- (`is_on_record` on an `any`), parameters of functions called from untyped code, and keys of a decoded table are
+-- typed, but the tests that guard them are live. Until then, "remove the test" would delete the guard.
 local Codes = require("lang.check_codes")
 local Context = require("lang.check.context")
 local Lexer = require("lang.lexer")
@@ -43,7 +43,7 @@ local function declares_of(v: Scopes.Var, t: Types.Type?): string
   return "variable"
 end
 
---- How many reads of `v` are outside the body of the function it names: all of them, for a variable.
+--- Returns the number of reads of `v` outside the body of the function it names (all reads for a variable).
 local function outside_reads(v: Scopes.Var): integer
   local reads = #v.reads
   local own = v.fn

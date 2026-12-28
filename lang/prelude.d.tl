@@ -1,8 +1,8 @@
 --- @kind language
--- The definitions that are core to the language, valid before the standard library loads, as the checker reads them.
+-- Core language definitions, valid before the standard library loads, as the checker reads them.
 --
--- `any`, `thread` and `userdata` are no declarations: the first two are primitive types, and a `userdata` record is
--- declared by the marker of that name in its body.
+-- `any`, `thread` and `userdata` are not declarations: `any` and `thread` are primitive types, and a `userdata`
+-- record is declared by the `userdata` marker in its body.
 do
   global record metatable<T>
     enum Mode
@@ -15,8 +15,8 @@ do
     __tostring?: function(T): string
     __pairs?: function<K, V>(T): function(): (K, V)
 
-    -- TODO: `__index` is `any`, where Lua takes a function, a table or a value whose own metatable has an
-    -- `__index`; narrow it once the checker has a type for a value Lua can index, which none spells today.
+    -- TODO: `__index` is `any`, although Lua accepts a function, a table or a value whose own metatable has an
+    -- `__index`. Narrow it once the checker has a type for a value Lua can index, which no type expresses today.
     __index?: any
     __newindex?: any
 

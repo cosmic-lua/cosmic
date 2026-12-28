@@ -20,12 +20,13 @@ local member_types = Fields.member_types
 local record GenericCalls
 end
 
---- The method `name` called as `object:name(...)` through the union `u`: the function type every member declares it as
---- once the receiver is `u`, with its overloads, or nil after reporting that a member lacks it or declares it
---- differently. The value is one member at run time and each member's method takes that member as its receiver, so a
---- receiver that is the member itself (as a method has it) is replaced by `u`, and the call is typed when the members then
---- agree exactly: the same parameters, rest and return lists. A method that differs in any of them is the call of one of
---- several functions, which only a test of the value tells apart.
+--- Returns the common function type and overloads for method `name` called as `object:name(...)` through union `u`.
+--- If a member lacks `name` or declares it differently, reports an error and returns nil.
+---
+--- At run time, the value is one member, and each member's method takes that member as its receiver. The check
+--- replaces a receiver that is the member itself with `u`. All members must then agree exactly on parameters, rest
+--- and return lists. If they differ in any of those, the call is one of several functions that only a test of the
+--- value tells apart.
 function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Type?, {Type}?
   local store = ctx.store
   local common: {Type}? = nil
@@ -98,7 +99,7 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
   return list[1], if #list > 1 then list else nil end
 end
 
---- The Teal the overloads are written in, for `overload_none`.
+--- Formats an overload `f` (with an optional reason `why`) as Teal text for `overload_none`.
 function GenericCalls.overload_line(ctx: Ctx, f: Type, why: string): string
   return Types.display(f, ctx.binders, ctx.fn_names) .. (if why ~= "" then ": " .. why else "" end)
 end
