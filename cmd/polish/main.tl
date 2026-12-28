@@ -326,6 +326,7 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
 
   return function(batch: {Found}): ({Rewrite}) | (nil, string)
     while true do
+      if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
       if used.limited then return nil, "the run ended" end
       local five_hours, week = left()
       if week < LEFT_OVER then return stop("a tenth of the weekly limit is left") end
@@ -341,10 +342,11 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
       end
     end
     used.waiting = false
+    if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
     local prompt = assert(Json.encode({ event = "user", message = { content = texts_of(batch) } })) .. "\n"
     local ran, why = run({ agy, "--agent", "polish", "--model", id, "--input-format", "stream-json", "--output-format",
       "stream-json", "--json-schema", ANSWER }, prompt)
-    -- One run ends at a signal; the others end their batch, and none begins another.
+    -- A signal ends every run, and the batches that they had are lost.
     if guard:cancelled() ~= 0 then used.limited = true end
     if ran == nil then return nil, tostring(why) end
     if ran.timed_out then return nil, "agy: no answer in time" end
