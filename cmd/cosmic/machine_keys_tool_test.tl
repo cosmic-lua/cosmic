@@ -15,6 +15,7 @@ local Server = require("cosmic.http.server")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/tls", letters = "r" } } }
@@ -26,7 +27,13 @@ local KEY <const> = "sk-of-the-person-0123456789"
 local PROGRAM <const> = [==[
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
+local sys = require("cosmic.sys")
 return function(args: {string}): integer
+  if args[1] == "input" then
+    local fd, _, errno = sys.open(("/proc/%d/fd/0"):format(sys.getppid()), sys.O_RDONLY)
+    print(if fd == nil and errno == sys.EACCES then "closed to me" else "open" end)
+    return 0
+  end
   local got, why = Http.get(args[1]!, { headers = { [args[2]!] = args[3]! }, timeout_ns = Clock.seconds(20) })
   print(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(why) end)
   return 0
@@ -72,8 +79,6 @@ local function with_machine(tmp: string, body: function(ask: function(...: Machi
       end, seen)
       assert(assert(child.stdin_stream):close())
       assert(assert(child:wait()).code == 0)
-      -- The certificates that its programs trusted.
-      assert(#(Fs.list(tmp .. "/cache/cosmic/starts") or {}) == 0)
     end)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
@@ -85,6 +90,7 @@ end
 
 --- Which requests get the key: those of its host that have its name as the whole credential. The reply that shows it has stars.
 local function test_a_key_is_put_in_and_not_told(tmp: string)
+  local trusted = ""
   with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string})
     local name = "key:api.a.test"
     local before = ask(get("api.a.test", "Authorization", "Bearer " .. name))
@@ -96,16 +102,31 @@ local function test_a_key_is_put_in_and_not_told(tmp: string)
     for _, case in ipairs({
         { "api.a.test", "X-Goog-Api-Key", name, stars },
         { "api.a.test", "Authorization", "Basic " .. Codec.base64("me:" .. name), "Basic " .. Codec.base64("me:" .. stars) },
+        { "api.a.test", "Authorization", "Basic " .. Codec.base64("KEY:api.a.test:"), "Basic " .. Codec.base64(stars .. ":") },
+        { "api.a.test", "Authorization", "Bearer Key:API.a.test", "Bearer " .. stars },
         { "api.a.test", "X-Other", name, name },
         { "other.a.test", "Authorization", "Bearer " .. name, "Bearer " .. name },
     }) do
       local said = ask(get(case[1]!, case[2]!, case[3]!))
       assert(said == ("200 %s %s\n"):format(case[1]!, case[4]!), said)
     end
-    local told = ask({ id = "sh", start = { words = { "sh", "-c", "env; cat /proc/$PPID/environ" } } })
-    assert(told:find("SSL_CERT_FILE=", 1, true) ~= nil and told:find(KEY, 1, true) == nil, told)
+    local told = ask({ id = "sh", start = { words = { "sh", "-c", "env" } } })
+    trusted = assert(told:match("SSL_CERT_FILE=([^\n]+)"))
+    assert(Fs.stat(trusted) ~= nil)
+    assert(told:find(KEY, 1, true) == nil, told)
     local gone = ask({ id = "", key = { host = "api.a.test" } }, get("api.a.test", "Authorization", "Bearer " .. name))
     assert(gone == "200 api.a.test Bearer " .. name .. "\n", gone)
+  end)
+  assert(Fs.stat(trusted) == nil, "the certificates outlived the machine")
+end
+
+--- A program cannot open the input of the machine, where the client's keys come.
+local function test_a_program_cannot_take_the_input_of_the_machine(tmp: string)
+  if not assert(Fs.status("/proc/self/fd")).exists then Test.skip("this system has no /proc") end
+  if sys.geteuid() == 0 then Test.skip("root reads the files of every process") end
+  with_machine(tmp, function(ask: function(...: Machine.Request): string)
+    local said = ask({ id = "sh", start = { words = { "get.tl", "input" } } })
+    assert(said:find("closed to me", 1, true) ~= nil, said)
   end)
 end
 

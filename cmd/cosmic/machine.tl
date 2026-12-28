@@ -101,6 +101,8 @@ local function run(read: verb_spec.Read): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
   end
+  -- On Linux a program of this user could otherwise open standard input by /proc, and take a key that the client sends.
+  local _, _ = sys.dumpable(0)
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.

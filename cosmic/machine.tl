@@ -63,13 +63,16 @@ local record Machine
   end
 
   --- A key of a person for one host. The machine keeps it in its memory, for as long as it runs. A program sends
-  --- `key:HOST` in its place, over https, as the whole credential of an `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header, and
-  --- the machine puts the key in. A reply that shows the key has `*` for each byte of it.
+  --- `key:HOST` in its place, over https, in an `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header: as the whole
+  --- value, after a scheme (`Bearer`), or as the user or password of a `Basic` header (for a password, the user is at most
+  --- 16 bytes). The machine puts the key in. A reply that shows the key has `*` for each byte of it.
   ---
-  --- Programs that start after the first of these requests reach https hosts through the machine, by the variables that name a proxy and trusted certificates.
-  --- One in their environment that a program does not follow leaves its request as it is, with the name. The key is in no
-  --- file and no environment. A program that runs as the same user with no sandbox may still be allowed by the system to read
-  --- the machine's memory.
+  --- Programs that start after the first of these requests reach https hosts through the machine, by the variables that
+  --- name a proxy and trusted certificates. The machine reads and makes again all of their requests to a host with a key: they
+  --- are HTTP/1.1, with no WebSocket and no part of a body (a range), and a compressed reply is refused.
+  ---
+  --- The key is in no file and no environment, and on Linux other processes of the same user cannot read the memory of
+  --- `cosmic machine`. What runs as root can, and the client, which had the key first, has to look after itself.
   record Key
     --- The host's name, at port 443.
     host: string

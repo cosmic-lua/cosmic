@@ -60,7 +60,7 @@ local record relay_config
     host: string
     --- What the program holds in its place, as long as the value. It is also what a reply that shows the value has there.
     placeholder: string
-    --- What the program sends in its place, where that is not `placeholder`: a name, of any length.
+    --- What the program sends in its place, where that is not `placeholder`: a name in lower case, of any length.
     given?: string
     --- The secret.
     value: string

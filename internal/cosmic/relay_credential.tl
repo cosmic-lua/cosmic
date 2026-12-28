@@ -44,6 +44,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local type Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
+local String = require("cosmic.string")
 local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local type Config = require("internal.cosmic.relay_config")
@@ -282,27 +283,39 @@ local function filled(value: string, held: {Config.Credential}): Filled?
   if scheme ~= nil and SCHEMES[scheme:lower():sub(1, -2)] ~= true then return nil end
   if scheme == nil or given == nil then scheme, given = "", value end
   for _, one in ipairs(held) do
-    if given == (one.given or one.placeholder) then
+    if given == one.placeholder or given:lower() == one.given then
       return { value = scheme .. one.value, names = one.name }
     end
   end
   if scheme:lower():find("^basic ") == nil then return nil end
-  local decoded, _ = Codec.unbase64(given)
-  local user, password = (decoded or ""):match("^([^:]*):(.*)$")
+  local unbased, _ = Codec.unbase64(given)
+  local decoded = unbased or ""
+  for _, one in ipairs(held) do
+    -- Such a name may hold a colon itself.
+    local named = one.given
+    if named ~= nil then
+      local lower = decoded:lower()
+      if String.starts_with(lower, named .. ":") then
+        decoded = one.placeholder .. decoded:sub(#named + 1)
+      end
+      if String.ends_with(lower, ":" .. named) then
+        decoded = decoded:sub(1, -#named - 1) .. one.placeholder
+      end
+    end
+  end
+  local user, password = decoded:match("^([^:]*):(.*)$")
   if user == nil or password == nil then return nil end
   local real_user, real_password = user, password
-  local shown_user, shown_password = user, password
   local names: mut {string} = {}
   for _, one in ipairs(held) do
-    local sent = one.given or one.placeholder
-    if user == sent then real_user, shown_user = one.value, one.placeholder end
-    if password == sent then real_password, shown_password = one.value, one.placeholder end
-    if user == sent or password == sent then names[#names + 1] = one.name end
+    if user == one.placeholder then real_user = one.value end
+    if password == one.placeholder then real_password = one.value end
+    if user == one.placeholder or password == one.placeholder then names[#names + 1] = one.name end
   end
   if #names == 0 or (real_user == user and #user > USER_MOST) then return nil end
   local after = Codec.base64(real_user .. ":" .. real_password)
   return { value = scheme .. after, names = table.concat(names, ", "),
-    encoded = { name = "", host = "", placeholder = Codec.base64(shown_user .. ":" .. shown_password), value = after } }
+    encoded = { name = "", host = "", placeholder = Codec.base64(user .. ":" .. password), value = after } }
 end
 
 --- The headers to send of a request's `given`, the names of the secrets

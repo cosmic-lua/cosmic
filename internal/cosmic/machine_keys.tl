@@ -138,6 +138,8 @@ function MachineKeys.open(): (Keys) | (nil, Failure)
   if Wasm.here then
     return nil, Failure.new("in a page, the page keeps the keys (keys.mjs) and not the machine")
   end
+  -- On Linux a program of this user could otherwise read a key from this process's memory.
+  local _, _ = sys.dumpable(0)
   local trust, untrusted = RelayStart.trust()
   if trust == nil then return nil, Failure.new(untrusted) end
   local authority, unmade = Certificate.authority()

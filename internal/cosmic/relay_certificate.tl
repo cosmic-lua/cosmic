@@ -5,6 +5,9 @@
 --- sandbox's program trusts the authority, by a file the start names in its
 --- environment ([`Certificate.VARIABLES`]), and nothing else does. The
 --- certificate's key is the relay's, and never the program's.
+---
+--- A machine ([`internal.cosmic.machine_keys`]) keeps its authority in its memory while it runs, to sign for each host that
+--- gets a key.
 
 local Codec = require("cosmic.codec")
 local Der = require("internal.cosmic.der")
