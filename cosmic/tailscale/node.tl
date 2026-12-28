@@ -1,9 +1,7 @@
---- What a Tailscale node's status holds, and what can be asked for it,
---- apart from the client that asks: [`cosmic.tailscale`]'s client is a
---- [`node.Source`], and its `status` returns a [`node.Status`]. A
---- module that reads a status, such as the sandbox's for its tailnet targets, takes
---- a source and requires only this, not the client with its HTTP, TLS and
---- JSON. [`node.service_name_ok`] checks a Tailscale Service's name.
+--- Types for a Tailscale node's status and status sources, separate from the client that fetches them.
+--- [`cosmic.tailscale`]'s client is a [`node.Source`], and its `status` returns a [`node.Status`]. A module that
+--- reads a status, such as the sandbox for its tailnet targets, takes a source and requires only this module, not the
+--- client with its HTTP, TLS and JSON. [`node.service_name_ok`] checks a Tailscale Service's name.
 --- @public
 
 local type Failure = require("cosmic.failure")
@@ -72,7 +70,7 @@ local record node
     --- "Running", "Stopped", "NeedsLogin", "NeedsMachineAuth",
     --- "Starting" or "NoState": the daemon's own word, passed on.
     backend_state: string
-    --- Where a person goes to log the node in, while it needs one.
+    --- Where a person logs the node in, while login is needed.
     auth_url?: string
     --- This node's own entry; nil before it has logged in.
     self?: Peer
@@ -98,7 +96,7 @@ local record node
   --- What can be asked for a node's status: [`cosmic.tailscale`]'s
   --- client, or a stand-in a test makes.
   interface Source
-    --- The node's status, or nil and a Failure.
+    --- Returns the node's status, or nil and a Failure.
     status: function(Source): (Status) | (nil, Failure)
   end
 
@@ -106,18 +104,15 @@ local record node
   --- tailscaled: a [`cosmic.tailnet`] node. [`Child.start`] routes a
   --- policy's tailnet `connect` targets through one.
   interface Dialer is Source
-    --- Connects to `host` (a numeric address or a MagicDNS name) at
-    --- `port` over the tailnet, waiting at most `timeout_ns` to connect
-    --- and then for each read and write: the connection as a
-    --- [`Stream.Duplex`], so that this module and its takers require no
-    --- network. Nil and a Failure when it cannot.
+    --- Connects to `host` (a numeric address or MagicDNS name) on `port` over the tailnet, waiting at most
+    --- `timeout_ns` to connect and for each read and write. Returns the connection as a [`Stream.Duplex`], so this
+    --- module and its callers require no network, or nil and a Failure if it fails.
     dial_duplex: function(Dialer, host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
   end
 end
 
---- Whether `name` is a Tailscale Service's name: `svc:` and a DNS label
---- of 1 to 63 ASCII letters, digits and hyphens, with no hyphen first or
---- last (`svc:hub`), as Go's `tailcfg.ServiceName.Validate` takes it.
+--- Returns whether `name` is a valid Tailscale Service name: `svc:` followed by a DNS label of 1 to 63 ASCII letters,
+--- digits and hyphens, with no leading or trailing hyphen (`svc:hub`), matching Go's `tailcfg.ServiceName.Validate`.
 function node.service_name_ok(name: string): boolean
   if type(name) ~= "string" then return false end
   local label = name:match("^svc:(.*)$")

@@ -1,5 +1,5 @@
---- Content negotiation: which of the media types a handler can make a
---- request's Accept header likes best (RFC 9110 12.5.1).
+--- Content negotiation: picks the media type from a handler's offers that a request's Accept header prefers (RFC 9110
+--- 12.5.1).
 --- @computes
 
 local Fields = require("cosmic.http.fields")
@@ -18,8 +18,8 @@ end
 
 local TOKEN <const> = Fields.TOKEN
 
---- The ranges of `header`, in order, skipping any that is no media range
---- or has a weight that is no number. Nothing here raises on its text.
+--- Returns the media ranges of `header` in order, skipping any entry that is not a media range or has a non-numeric
+--- weight. Never raises on `header`.
 local function ranges_of(header: string): {Negotiate.Range}
   local out: mut {Negotiate.Range} = {}
   for piece in header:gmatch("[^,]+") do
@@ -28,7 +28,7 @@ local function ranges_of(header: string): {Negotiate.Range}
       local kind, subtype = media:lower():match("^(" .. TOKEN .. ")/(" .. TOKEN .. ")$")
       if kind ~= nil and subtype ~= nil and not (kind == "*" and subtype ~= "*") then
         local q = assert(Fields.params(rest, 1))["q"]
-        -- A weight that is no token ("0.5 y") is read as none, as a lenient reader does.
+        -- A weight that is not a token ("0.5 y") is treated as absent, as a lenient reader does.
         local weight = if q ~= nil and Fields.token(q) then Fields.qvalue(q) else 1000 end
         if weight ~= nil then
           out[#out + 1] = { kind = kind, subtype = subtype, weight = weight }
@@ -39,8 +39,8 @@ local function ranges_of(header: string): {Negotiate.Range}
   return out
 end
 
---- The weight `ranges` give `offer`: that of the most specific range it
---- matches (an exact type, then `type/*`, then `*/*`), 0 when none does.
+--- Returns the weight that `ranges` give `offer`, using the most specific matching range (exact type, then `type/*`,
+--- then `*/*`), or 0 if none matches.
 local function weight_for(ranges: {Negotiate.Range}, offer: string): integer
   local kind, subtype = offer:lower():match("^(" .. TOKEN .. ")/(" .. TOKEN .. ")")
   if kind == nil then return 0 end
@@ -63,11 +63,9 @@ local function weight_for(ranges: {Negotiate.Range}, offer: string): integer
   return best
 end
 
---- The offer `header` likes best: the highest weight above 0, ties to the
---- earlier offer; the first offer for a request that sent no Accept, an
---- empty one, or one no part of which is a media range with a valid weight
---- (read as absent, as most servers do); nil when it accepts none.
---- `offers` is the media types that can be made, best first.
+--- Returns the offer in `offers` (listed best first) with the highest weight above 0 in `header`, breaking ties
+--- toward the earlier offer. Returns the first offer if `header` is nil, empty, or has no media range with a valid
+--- weight (treated as absent, as most servers do). Returns nil if `header` accepts none of `offers`.
 function Negotiate.best(header: string?, offers: {string}): string?
   if header == nil or header:find("^%s*$") ~= nil then return offers[1] end
   local ranges = ranges_of(header)

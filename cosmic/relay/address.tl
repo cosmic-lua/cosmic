@@ -1,56 +1,41 @@
---- Which destination addresses the sandbox's network relay
---- may connect to: the pure half of its address checks.
---- A granted name is resolved once; [`relay_address.permitted`] classifies
---- every address the name resolves to and keeps the allowed ones in
---- order, so a name that resolves to both allowed and forbidden addresses
---- is connected to at an allowed one, never a forbidden one.
+--- Which destination addresses the sandbox's network relay may connect to: the pure half of its address checks. A
+--- granted name is resolved once. [`relay_address.permitted`] classifies every address the name resolves to and keeps
+--- the allowed ones in order. If a name resolves to both allowed and forbidden addresses, the relay connects only to
+--- an allowed one.
 ---
---- An address is refused unless a literal grant names exactly it: a
---- `connect` target whose host is that numeric address and whose port is
---- the one asked for, or "*". The grant's grammar is [`cosmic.relay.grant`]'s, which
---- [`cosmic.sandbox`] validates `connect` by: an IPv6 host is in brackets
---- (`[::1]:80`) and any spelling of it opens the one address, and a name
---- or a "*" host opens no address. The classes refused:
+--- An address is refused unless a literal grant matches it: a `connect` target whose host is that numeric address and
+--- whose port is the requested port or "*". Grants follow [`cosmic.relay.grant`], which [`cosmic.sandbox`] uses to
+--- validate `connect`. Put an IPv6 host in brackets (`[::1]:80`). Any spelling of it opens that address. A name or a
+--- "*" host opens no address. The refused classes are:
 ---
 --- - loopback (127/8, ::1) and unspecified (0.0.0.0/8, ::);
 --- - link-local (169.254/16, fe80::/10);
---- - multicast (224/4, ff00::/8), broadcast (255.255.255.255) and the
----   rest of the reserved 240/4;
---- - private (10/8, 172.16/12, 192.168/16, fc00::/7, and the deprecated
----   site-local fec0::/10);
+--- - multicast (224/4, ff00::/8), broadcast (255.255.255.255) and the rest of the reserved 240/4;
+--- - private (10/8, 172.16/12, 192.168/16, fc00::/7, and the deprecated site-local fec0::/10);
 --- - carrier-grade NAT (100.64/10);
---- - cloud metadata services: 169.254.169.254, 168.63.129.16 (Azure's
----   wireserver), fd00:ec2::254 and 100.100.100.200, named though a range
----   may hold each, so the refusal says what it is;
---- - documentation and benchmarking ranges (192.0.2/24, 198.51.100/24,
----   203.0.113/24, 198.18/15, 2001:db8::/32, 3fff::/20, 2001:2::/48). Nothing
----   legitimate listens there, and some networks route them to something
----   internal (198.18/15 is a common fake-IP range of local proxies), so a
----   name that resolves to one is refused rather than trusted;
---- - IETF protocol assignments and other special ranges nothing public
----   listens on: 192.0.0.0/24 (Oracle's metadata 192.0.0.192 and the NAT64
----   discovery addresses), the deprecated 6to4 relay anycast 192.88.99/24,
----   100::/64 (discard), 5f00::/16 (SRv6 segment ids) and 2001::/23, which
----   holds the ORCHID ranges 2001:10::/28 and 2001:20::/28;
---- - the host's own addresses, which the caller lists
----   ([`relay_address.own_addresses`]);
+--- - cloud metadata services: 169.254.169.254, 168.63.129.16 (Azure's wireserver), fd00:ec2::254 and 100.100.100.200,
+---   named though a range may hold each, so the refusal says what it is;
+--- - documentation and benchmarking ranges (192.0.2/24, 198.51.100/24, 203.0.113/24, 198.18/15, 2001:db8::/32,
+---   3fff::/20, 2001:2::/48). Nothing legitimate listens there, and some networks route them to something internal
+---   (198.18/15 is a common fake-IP range of local proxies), so a name that resolves to one is refused rather than
+---   trusted;
+--- - IETF protocol assignments and other special ranges nothing public listens on: 192.0.0.0/24 (Oracle's metadata
+---   192.0.0.192 and the NAT64 discovery addresses), the deprecated 6to4 relay anycast 192.88.99/24, 100::/64
+---   (discard), 5f00::/16 (SRv6 segment ids) and 2001::/23, which holds the ORCHID ranges 2001:10::/28 and
+---   2001:20::/28;
+--- - the host's own addresses, which the caller lists ([`relay_address.own_addresses`]);
 --- - every IPv6 address outside 2000::/3, the global unicast range.
 ---
---- An IPv6 address that carries an IPv4 one is refused outright, each form
---- with a reason of its own, never decoded: IPv4-mapped ::ffff:0:0/96, the
---- well-known NAT64 prefix 64:ff9b::/96, IPv4-compatible ::/96, the SIIT
---- form 0:0:0:0:ffff:0::/96, 6to4 (2002::/16), Teredo (2001::/32), and the
---- local-use NAT64 prefix 64:ff9b:1::/48 (RFC 8215), which an operator may
---- carve at any RFC 6052 length -- a /96 gateway sends
---- 64:ff9b:1:808:0:0:a9fe:a9fe to 169.254.169.254 -- so no one decoding
---- is right. A literal grant of the carrier opens only the carrier's own
---- spelling; a grant of the IPv4 address it carries does not.
+--- An IPv6 address that carries an IPv4 address is refused outright, never decoded, with a reason for each form:
+--- IPv4-mapped ::ffff:0:0/96, the well-known NAT64 prefix 64:ff9b::/96, IPv4-compatible ::/96, the SIIT form
+--- 0:0:0:0:ffff:0::/96, 6to4 (2002::/16), Teredo (2001::/32), and the local-use NAT64 prefix 64:ff9b:1::/48 (RFC
+--- 8215). An operator may carve 64:ff9b:1::/48 at any RFC 6052 length (for example, a /96 gateway sends
+--- 64:ff9b:1:808:0:0:a9fe:a9fe to 169.254.169.254), so no single decoding is right. A literal grant of the carrier
+--- opens only the carrier's own spelling. A grant of the IPv4 address it carries does not.
 ---
---- Addresses are in the strict grammar [`cosmic.net`]'s numeric hosts take:
---- IPv4 as four decimal octets
---- with no leading zeros, IPv6 in hex groups of one to four digits with at
---- most one "::" and an IPv4 tail, no zone. Anything else is refused as
---- not numeric: a resolved address is untrusted bytes from DNS.
+--- Addresses use the strict grammar of [`cosmic.net`]'s numeric hosts: IPv4 as four decimal octets with no leading
+--- zeros, and IPv6 in hex groups of one to four digits with at most one "::" and an IPv4 tail, with no zone. Anything
+--- else is refused as not numeric, because a resolved address is untrusted bytes from DNS.
 --- @tree
 --- @computes
 
@@ -104,9 +89,8 @@ local PHRASES <const>: {string: string} = {
     "carries, cosmic cannot know",
 }
 
---- The bytes of the numeric address `address`, most significant first: 4
---- for an IPv4 one, 16 for an IPv6 one. Nil for anything else, which
---- never raises.
+--- Returns the bytes of the numeric address `address`, most significant first: 4 bytes for IPv4, 16 for IPv6. Returns
+--- nil for anything else and never raises.
 function relay_address.parse(address: string): {integer}?
   return Ip.address(address)
 end
@@ -119,10 +103,9 @@ local function same(a: {integer}, b: {integer}): boolean
   return true
 end
 
---- Every refused prefix, in the order a refusal names its class: the
---- first to hold an address wins, which makes `::` and `::1` unspecified
---- and loopback rather than IPv4-compatible, and a metadata address the
---- metadata one rather than its range's.
+--- Every refused prefix, in the order a refusal checks them. The first matching prefix wins, so `::` and `::1`
+--- classify as unspecified and loopback rather than IPv4-compatible, and a metadata address classifies as metadata
+--- rather than its enclosing range.
 local DENY <const>: {Deny} = {
   { cidr = "169.254.169.254/32", class = "metadata" },
   { cidr = "100.100.100.200/32", class = "metadata" },
@@ -183,8 +166,8 @@ local PREFIXES <const>: {Prefix} = (function(): {Prefix}
   return out
 end)()
 
---- Every refused prefix. [`refused`] also refuses the host's own
---- addresses, and IPv6 outside 2000::/3, which these do not cover.
+--- Returns every refused prefix. [`refused`] also refuses the host's own addresses and IPv6 addresses outside
+--- 2000::/3, which this list does not cover.
 function relay_address.prefixes(): {Ip.Prefix}
   local out: mut {Ip.Prefix} = {}
   for i, entry in ipairs(PREFIXES) do
@@ -210,10 +193,9 @@ local function classify(b: {integer}, own: {{integer}}): string?
   return nil
 end
 
---- Whether `address`, numeric text, is a metadata or an unspecified
---- address, IPv4-mapped or not: one no name of a proxy resolves to but by
---- mistake or by malice, so the relay takes it for its upstream proxy's
---- only where it is given as an address. False for text that is no address.
+--- Returns whether numeric text `address` is a metadata or unspecified address, IPv4-mapped or not. No proxy name
+--- resolves to either except by mistake or malice, so the relay accepts one as its upstream proxy only when given as
+--- a literal address. Returns false for text that is not an address.
 ---
 ---     print(relay_address.never_a_proxy("169.254.169.254")) -- true
 ---     print(relay_address.never_a_proxy("127.0.0.1")) -- false
@@ -243,10 +225,9 @@ local function is_of(address: string, classes: {string: boolean}): boolean
   return false
 end
 
---- Whether `address`, numeric text, is this machine's or its link's, which
---- no network beyond has: a loopback, unspecified or link-local address, in
---- any form [`relay_address.is_local`] takes. False for text that is no
---- address.
+--- Returns whether numeric text `address` belongs to this machine or its link, so that no network beyond has it: a
+--- loopback, unspecified or link-local address, in any form [`relay_address.is_local`] accepts. Returns false for
+--- text that is not an address.
 ---
 ---     print(relay_address.is_here("169.254.1.1")) -- true
 ---     print(relay_address.is_here("192.168.1.1")) -- false
@@ -254,11 +235,10 @@ function relay_address.is_here(address: string): boolean
   return is_of(address, HERE)
 end
 
---- Whether `address`, numeric text, is this machine's or of the networks
---- it is on: a loopback, unspecified, link-local or private address,
---- IPv4-mapped or not, with a zone (`fe80::1%eth0`) or not. A metadata
---- address in one of those ranges is of it. A tailnet's (carrier-grade NAT)
---- is not. False for text that is no address.
+--- Returns whether numeric text `address` belongs to this machine or its local networks: a loopback, unspecified,
+--- link-local or private address, IPv4-mapped or not, with or without a zone (`fe80::1%eth0`). A metadata address in
+--- one of those ranges counts as local. A tailnet (carrier-grade NAT) address does not. Returns false for text that
+--- is not an address.
 ---
 ---     print(relay_address.is_local("192.168.1.1")) -- true
 ---     print(relay_address.is_local("100.64.0.1")) -- false
@@ -281,22 +261,18 @@ local function granted(bytes: {integer}, port: integer, grants: {string}): boole
   return false
 end
 
---- Whether a `connect` target in `grants` literally names `address` for
---- `port`, by the grammar this module's header gives: the relay asks it of
---- a request that carries an IP address, which no grant of a name or of "*"
---- opens. Text that is no numeric address is not granted. `grants` is the
---- policy's `connect` targets (`host:port`).
+--- Returns whether a `connect` target in `grants` literally matches `address` for `port`, using the grammar in this
+--- module's header. The relay checks this for requests carrying an IP address, which no name or "*" grant opens. Text
+--- that is not a numeric address is not granted. `grants` is the policy's `connect` targets (`host:port`).
 function relay_address.granted(address: string, port: integer, grants: {string}): boolean
   local bytes = relay_address.parse(address)
   return bytes ~= nil and granted(bytes, port, grants)
 end
 
---- The host's own addresses `own`, numeric text, as the bytes [`check`] and
---- [`permitted`] take, which they would otherwise read again for every address.
---- An IPv4-mapped entry is reduced to the IPv4 address it carries, so an
---- own address is refused however a resolved address spells it. Raises for
---- an entry that is no numeric address: a list of the host's own addresses
---- is the caller's, never untrusted: the relay's starter lists them.
+--- Parses the host's own numeric addresses `own` into the bytes that [`check`] and [`permitted`] take, so they are
+--- not parsed again for every address. Reduces each IPv4-mapped entry to its IPv4 address, so an own address is
+--- refused however a resolved address spells it. Raises if an entry is not a numeric address. The relay's starter
+--- lists these addresses, so they are the caller's and never untrusted.
 function relay_address.own_addresses(own: {string}): {{integer}}
   local out: mut {{integer}} = {}
   for _, text in ipairs(own) do
@@ -310,9 +286,9 @@ end
 --- The most bytes of an address a refusal repeats.
 local SHOWN <const> = 64
 
---- What `address`, numeric text, is where it is of a class refused here,
---- as "a loopback address", and "" where it is a public one: the classes
---- alone, no grant asked. Text that is no address is "no numeric address".
+--- Returns the refused class of numeric `address` (such as "a loopback address"), or "" if `address` is public.
+--- Checks only the address class and ignores grants. Returns "no numeric address" if `address` is not a numeric
+--- address.
 ---
 ---     print(relay_address.refused("10.0.0.1", {})) -- a private address
 ---
@@ -327,14 +303,11 @@ function relay_address.refused(address: string, own: {{integer}}): string
   return phrase
 end
 
---- Whether the relay may connect to the numeric `address` on `port`.
---- Returns `true` when allowed, and nil and a reason when
---- refused, one that names the class and the remedy, a literal grant:
---- "169.254.169.254 is a metadata address: grant it literally with
---- --connect 169.254.169.254:80". Text that is no numeric address is
---- refused too, shown cut to 64 bytes with its control and non-ASCII bytes
---- as "?". `grants` is the policy's `connect` targets (`host:port`). `own`
---- is the host's own addresses, from [`own_addresses`].
+--- Checks whether the relay may connect to numeric `address` on `port`. Returns `true` when allowed, or nil and a
+--- reason when refused. The reason names the class and the literal grant remedy, such as "169.254.169.254 is a
+--- metadata address: grant it literally with --connect 169.254.169.254:80". Refuses text that is not a numeric
+--- address, truncating it to 64 bytes with control and non-ASCII bytes replaced by "?". `grants` is the policy's
+--- `connect` targets (`host:port`). `own` is the host's own addresses, from [`own_addresses`].
 function relay_address.check(address: string, port: integer, grants: {string},
                              own: {{integer}}): (true) | (nil, Failure)
   local bytes = relay_address.parse(address)
@@ -352,13 +325,11 @@ function relay_address.check(address: string, port: integer, grants: {string},
   return true
 end
 
---- Every one of `answers` the relay may connect to on `port`, in the order
---- received: the candidates it races, and never an
---- address outside them. Nil and every address's reason when none is
---- allowed, so the refusal says why each was; an empty list is refused
---- with its own reason. `answers` is every address resolved for a name, in the
---- order received. `grants` is the policy's `connect` targets (`host:port`). `own`
---- is the host's own addresses, from [`own_addresses`].
+--- Returns every address in `answers` that the relay may connect to on `port`, in the order received. These are the
+--- candidates the relay races, and it never connects to an address outside them. Returns nil and a reason for each
+--- address when none is allowed, or nil and a separate reason when `answers` is empty. `answers` is every address
+--- resolved for a name, in the order received. `grants` is the policy's `connect` targets (`host:port`). `own` is the
+--- host's own addresses, from [`own_addresses`].
 function relay_address.permitted(answers: {relay_address.Answer}, port: integer,
                                  grants: {string}, own: {{integer}}): ({relay_address.Answer}) | (nil, Failure)
   if #answers == 0 then return nil, Failure.new("the name has no addresses") end

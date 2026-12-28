@@ -25,46 +25,33 @@
 ---     }
 ---     assert(server:serve_stdio())
 ---
---- [`McpServer.tool`] makes a tool of a record, which is its arguments' schema and their type both. A
---- [`McpServer.ToolSpec`] written out has a schema of its own, for arguments known only as the program runs.
+--- [`McpServer.tool`] builds a tool from a record, using the record as both the argument type and the schema. Write a
+--- [`McpServer.ToolSpec`] with its own schema when arguments are known only at run time.
 ---
---- Each request gets a response of its own, as the protocol is stateless: a
---- request names its protocol version and the client's capabilities in
---- its `_meta`, and one that does not, or names a version other than
---- [`Mcp.VERSION`], is refused. `server/discover` responds with what the
---- server is; a client's `initialize`, from an earlier revision, is
---- refused naming the version spoken.
+--- The protocol is stateless, so each request gets its own response. Every request must include its protocol version
+--- and client capabilities in `_meta`. The server refuses requests that omit them or name a version other than
+--- [`Mcp.VERSION`]. `server/discover` responds with the server's description. The server refuses `initialize` from
+--- earlier revisions and reports the version it supports.
 ---
---- A tool's handler is given its arguments once they hold to the tool's
---- `inputSchema` ([`cosmic.jsonschema`], compiled by [`McpServer.new`],
---- which raises for a schema it cannot check); arguments that do not
---- get a result with `isError` that says where they fail, and the
---- handler is not called. An argument sent as `null` is [`Json.null`],
---- for the schema and the handler both, not absent: `{"x": null}` is not
---- `{}`. A tool that runs and fails returns its failure,
---- which the client is sent as a result with `isError`, for the model to
---- read; a handler that raises gets an internal error in response, its words
---- withheld from the client and given to [`McpServer.Spec.on_error`]. A
---- tool with an `outputSchema` returns `structuredContent` that holds to it
---- ([`Mcp.structured`]) in each result that is not an error; one that does
---- not gets an internal error too, so a client never reads a
---- structure the tool did not promise.
+--- [`McpServer.new`] compiles each tool's `inputSchema` ([`cosmic.jsonschema`]) and raises if it cannot check a
+--- schema. The server validates arguments against `inputSchema` before calling the tool's handler. Invalid arguments
+--- get a result with `isError` explaining where they fail, and the handler is not called. An argument sent as `null`
+--- is [`Json.null`] for both the schema and the handler, not absent: `{"x": null}` is not `{}`. When a handler runs
+--- and returns a failure, the client receives a result with `isError` for the model to read. When a handler raises,
+--- the client receives an internal error, and the error text goes to [`McpServer.Spec.on_error`] instead of the
+--- client. A tool with an `outputSchema` must return `structuredContent` matching that schema ([`Mcp.structured`]) in
+--- every non-error result. If it does not, the client receives an internal error so it never reads a structure the
+--- tool did not promise.
 ---
---- Security: over HTTP every request passes `authorize` or `oauth`, one
---- of which the handler's spec must state ([`McpServer.bearer`] checks a
---- token, [`McpServer.anyone`] lets every caller in, and `oauth` makes the
---- endpoint an OAuth 2.1 resource server whose access tokens
---- [`McpServer.jwt`] checks, a tool's `scopes` checked for each call),
---- and a request whose `Origin`
---- is not one of `origins` is refused 403 before anything else, so a web
---- page cannot reach a server on this machine by rebinding its DNS. Bind
---- a local server to 127.0.0.1, not every address. Over stdio the client
---- that started the process is the only caller; start a server you did
---- not write under a [`cosmic.sandbox`] policy (`cosmic docs
---- cosmic.mcp.client`). A tool's handler runs in the server, with all it
---- may reach; a tool made by [`McpServer.command`] runs a program under a
---- policy of its own instead, so a call reaches only what that tool's
---- policy grants, whatever the client asks.
+--- Security: over HTTP, every request must pass `authorize` or `oauth`, and the handler's spec must state one of
+--- them. [`McpServer.bearer`] checks a token, and [`McpServer.anyone`] lets every caller in. `oauth` makes the
+--- endpoint an OAuth 2.1 resource server whose access tokens [`McpServer.jwt`] checks, verifying a tool's `scopes` on
+--- each call. Before anything else, the server refuses any request whose `Origin` is not in `origins` with 403, so a
+--- web page cannot reach a local server through DNS rebinding. Bind a local server to 127.0.0.1, not every address.
+--- Over stdio, the client that started the process is the only caller. Start any server you did not write under a
+--- [`cosmic.sandbox`] policy (`cosmic docs cosmic.mcp.client`). A tool's handler runs inside the server with all of
+--- the server's access. A tool made by [`McpServer.command`] runs a program under its own policy instead, so each
+--- call reaches only what that policy grants, whatever the client asks.
 --- @public
 
 local Child = require("cosmic.child")
@@ -106,59 +93,44 @@ local record McpServer
     client?: Mcp.Implementation
     --- The capabilities the client declares for this request.
     capabilities: {string: Json.Value}
-    --- The HTTP request this came in, nil over stdio: its headers say
-    --- what `authorize` let in.
+    --- The HTTP request this call arrived on, or nil over stdio. Its headers show what `authorize` let in.
     http?: HttpServer.Request
-    --- Who the request's access token stands for and what it grants,
-    --- where the endpoint is a resource server ([`HttpSpec.oauth`]);
-    --- nil elsewhere.
+    --- Who the request's access token represents and what it grants when the endpoint is a resource server
+    --- ([`HttpSpec.oauth`]), or nil otherwise.
     grant?: Grant
-    --- Tells the client how far the request has come, where it asked to
-    --- be told (a `progressToken` in its `_meta`) over a transport that
-    --- carries a notice before the response:
-    --- [`McpServer.Instance.serve_stdio`], or an HTTP request that accepts
-    --- `text/event-stream`. `progress` must grow with each call; a call that
-    --- does not grow it, one with a value that is not finite, and one after
-    --- the response is sent or the request cancelled, send nothing, and a
-    --- `message` past 4 KiB is left out. Over HTTP a notice the client has not
-    --- read when the next comes is replaced by it. Elsewhere it does nothing.
+    --- Reports request progress to the client when the request includes a `progressToken` in `_meta` over a transport
+    --- that carries notices before the response: [`McpServer.Instance.serve_stdio`], or an HTTP request that accepts
+    --- `text/event-stream`. Elsewhere this does nothing. `progress` must increase with each call. Calls that do not
+    --- increase `progress`, pass a non-finite value, or run after the response is sent or the request is cancelled
+    --- send nothing. A `message` past 4 KiB is omitted. Over HTTP, a new notice replaces an unread previous notice.
     progress: function(progress: number, total?: number, message?: string)
-    --- Whether the client has cancelled the request: over stdio with
-    --- `notifications/cancelled`, over HTTP by closing the response's
-    --- stream. The handler's task is cancelled then too, so each wait in
-    --- it (a child's, a socket's) fails with [`Poll.CANCELLED`]; what the
-    --- handler returns after is not sent.
+    --- Returns whether the client has cancelled the request (with `notifications/cancelled` over stdio, or by closing
+    --- the response stream over HTTP). Cancellation also cancels the handler's task, so waits inside it (such as on a
+    --- child or socket) fail with [`Poll.CANCELLED`]. Anything the handler returns afterward is not sent.
     cancelled: function(): boolean
-    --- The person's reply to `elicitation`, asked under `key` (1 to 64
-    --- bytes, one for each thing the handler asks): a tool call, a
-    --- prompt's get or a resource's read may ask the client for input
-    --- before it returns. Where the request carries the reply, as the
-    --- client's retry does, it is given, an accepted form's content held
-    --- to `requestedSchema`. Where it does not, the result is nil and a
-    --- Failure the handler returns as it is (`return nil, why`): the
-    --- server then responds that it needs input, with each elicitation
-    --- the handler asked for, and the client asks again with the
-    --- replies. A client that cannot be asked in that mode is a Failure
-    --- of its own, for the handler to work around or return as it is:
-    --- the server then refuses the request with
-    --- MissingRequiredClientCapability (-32021), naming the mode. The
-    --- protocol is stateless, so the handler runs again from its start
-    --- on the retry: what it must carry over, it gives
-    --- `keep`. The reply is the client's word, and a client may send
-    --- one unasked: an `accept` of a `url` says the person says they are
-    --- done there, so check at the far end (the sign-in, the payment)
-    --- that they are. A form that is not flat, or a URL that is not
-    --- http or https, raises.
+    --- Returns the user's reply to `elicitation`, keyed by `key` (1 to 64 bytes, one for each thing the handler
+    --- asks). A tool call, prompt get, or resource read can ask the client for input before returning. If the request
+    --- carries the reply (as on a client retry), this returns it, with an accepted form's content validated against
+    --- `requestedSchema`. Otherwise it returns nil and a Failure that the handler returns unchanged
+    --- (`return nil, why`). The server then responds that it needs input with each elicitation the handler asked for,
+    --- and the client retries with the replies.
+    ---
+    --- If the client does not support that mode, this returns a distinct Failure. The handler can work around it or
+    --- return it unchanged, in which case the server refuses the request with MissingRequiredClientCapability
+    --- (-32021) and names the mode.
+    ---
+    --- Because the protocol is stateless, the handler runs from the start on each retry; pass anything it must carry
+    --- over to `keep`. The reply comes from the client, which may send one unasked. An `accept` of a `url` means only
+    --- that the user says they are done there, so verify completion at the far end (such as the sign-in or payment).
+    --- Raises if a form is not flat or a URL is not http or https.
     elicit: function(key: string, elicitation: Mcp.Elicitation): (Mcp.Elicited) | (nil, Failure)
-    --- What the handler gave `keep` in the round before this one, once
-    --- the server has checked that it sealed it, for this method, name
-    --- and arguments, for this caller ([`HttpSpec.principal`]), and
-    --- within [`Spec.state_ttl_ns`]; nil in the first round. The client
-    --- sees none of it. A client may send it back more than once within
-    --- that time: a handler whose step must happen once records it.
+    --- The state the handler passed to `keep` in the previous round, or nil in the first round. The server verifies
+    --- that it sealed the state for this method, name, arguments, and caller ([`HttpSpec.principal`]) within
+    --- [`Spec.state_ttl_ns`]. The client sees none of it. A client may send it back more than once within that time,
+    --- so a handler whose step must happen once must record that itself.
     state?: string
-    --- Gives the next round `state`, sealed (encrypted and
-    --- authenticated) under the server's key: at most 64 KiB.
+    --- Passes `state` (at most 64 KiB) to the next round, sealed (encrypted and authenticated) under the server's
+    --- key.
     keep: function(state: string)
   end
 
@@ -166,58 +138,57 @@ local record McpServer
   record ToolSpec
     --- The tool, as `tools/list` lists it.
     tool: Mcp.Tool
-    --- Runs the tool on `arguments`, as the client sent them once they hold
-    --- to the tool's `inputSchema`. A failure returned is sent as a result
-    --- with `isError`, its words for the model to read.
+    --- Runs the tool on `arguments` after validating them against the tool's `inputSchema`. A returned failure is
+    --- sent as a result with `isError` for the model to read.
     call: function(arguments: {string: Json.Value}, call: Call): (Mcp.ToolResult) | (nil, Failure)
-    --- The scopes an access token must grant for a call of the tool,
-    --- where the endpoint is a resource server ([`HttpSpec.oauth`]): a
-    --- call without them gets 403, naming them all, for the client
-    --- to ask for more. Over stdio, and over HTTP without `oauth`, they
-    --- are not checked.
+    --- The scopes an access token must grant to call the tool when the endpoint is a resource server
+    --- ([`HttpSpec.oauth`]). A call without them gets 403 listing all required scopes so the client can ask for more.
+    --- Not checked over stdio or over HTTP without `oauth`.
     scopes?: {string}
   end
 
-  --- A tool whose arguments are the record `A` and whose handler returns an `R`: what [`McpServer.tool`] and
-  --- [`McpServer.structured_tool`] make a [`ToolSpec`] of.
+  --- A tool whose arguments have record type `A` and whose handler returns `R`. [`McpServer.tool`] and
+  --- [`McpServer.structured_tool`] turn this into a [`ToolSpec`].
   record TypedTool<A is Some, R is Some>
-    --- 1 to 128 of `A-Z a-z 0-9 _ - .`, unique on its server.
+    --- 1 to 128 characters from `A-Z a-z 0-9 _ - .`, unique on its server.
     name: string
     --- Its name for people.
     title?: string
     --- What it does, for the model to read.
     description?: string
-    --- What the tool says of its behaviour, as [`Mcp.Tool`]'s.
+    --- What the tool says about its behavior, as on [`Mcp.Tool`].
     annotations?: Mcp.ToolAnnotations
     --- Pictures that stand for it.
     icons?: {Mcp.Icon}
-    --- The keywords of JSON Schema that a type cannot say, by argument, as [`JsonSchema.of`] takes them:
+    --- JSON Schema keywords per argument that a type cannot express, as accepted by [`JsonSchema.of`]:
     --- `{ text = { minLength = 1 } }`.
     limits?: {string: Json.Value}
     --- As [`ToolSpec`]'s.
     scopes?: {string}
-    --- Runs the tool on its arguments, once they hold to its schema. A failure returned is sent as [`ToolSpec`]'s is.
+    --- Runs the tool on `arguments` after validating them against its schema. A returned failure is sent as in
+    --- [`ToolSpec`].
     call: function(arguments: A, call: Call): (R) | (nil, Failure)
   end
 
-  --- A tool that is a program run under a sandbox: what [`McpServer.command`] makes a [`ToolSpec`] of.
+  --- A tool backed by a sandboxed program. [`McpServer.command`] turns this into a [`ToolSpec`].
   record CommandSpec
     --- The tool, as `tools/list` lists it.
     tool: Mcp.Tool
     --- The program and its arguments. It reads the call's arguments, a JSON object, on stdin.
     argv: {string}
-    --- What the program is held to ([`Child.Options.policy`]): what it does not grant, the program cannot reach,
-    --- the server's own files, sockets and environment among them. Required: a tool that needs nothing gives `{}`
-    --- (this program starts with no grant of its own), or `{ grants = { { profile = "system" } } }` for a host
-    --- program.
+    --- The sandbox policy for the program ([`Child.Options.policy`]). The program cannot reach anything the policy
+    --- does not grant, including the server's own files, sockets, and environment. Required: pass `{}` for a tool
+    --- that needs nothing (this program starts with no grant of its own), or
+    --- `{ grants = { { profile = "system" } } }` for a host program.
     policy: Sandbox.Policy
-    --- How long one call may run (60 seconds); one that runs past it is ended and gets an error response.
+    --- Maximum runtime for one call (default 60 seconds). A call that exceeds it is ended and gets an error response.
     timeout_ns?: integer
-    --- The most bytes of output a call keeps (1 MiB); a call with more gets an error response.
+    --- Maximum bytes of output kept per call (default 1 MiB). A call with more gets an error response.
     output_limit?: integer
-    --- The directory it starts in, absolute, granted or not by `policy`; this process's when nil.
+    --- Absolute working directory for the program, whether or not `policy` grants it. Defaults to this process's
+    --- working directory when nil.
     cwd?: string
-    --- How many calls may run at once (4); a call past them gets an error response.
+    --- Maximum calls that may run at once (default 4). Extra calls get an error response.
     concurrency?: integer
   end
 
@@ -233,19 +204,18 @@ local record McpServer
   record PromptSpec
     --- The prompt, as `prompts/list` lists it.
     prompt: Mcp.Prompt
-    --- Fills the prompt in from `arguments`, each one the prompt
-    --- requires among them.
+    --- Fills in the prompt from `arguments`, which includes every argument the prompt requires.
     get: function(arguments: {string: string}, call: Call): (Mcp.PromptResult) | (nil, Failure)
   end
 
-  --- Who may share a list the server responds with: "private" for the caller
-  --- alone, "public" for a cache between too.
+  --- Who may share a list response from the server: "private" for the caller alone, or "public" for intermediate
+  --- caches too.
   enum CacheScope
     "public"
     "private"
   end
 
-  --- A feature a server may offer before it has any of it.
+  --- A feature a server may offer before it has any.
   enum Feature
     "tools"
     "resources"
@@ -265,22 +235,19 @@ local record McpServer
     resources?: {ResourceSpec}
     --- Families of resources, listed for the client; `read` reads them.
     templates?: {Mcp.ResourceTemplate}
-    --- Reads a resource `resources` does not hold, by its URI: false
-    --- where it is none of the server's.
+    --- Reads a resource `resources` does not hold, by its URI. Returns false if the resource does not belong to the
+    --- server.
     read?: function(uri: string, call: Call): ({Mcp.ResourceContents} | false) | (nil, Failure)
     --- The prompts it offers, in this order.
     prompts?: {PromptSpec}
-    --- The features it offers while it has none of them, so that an
-    --- [`McpServer.Instance.update`] that adds some later is announced
-    --- to a subscription: until then each of their lists is empty.
+    --- Features the server offers while empty, so an [`McpServer.Instance.update`] that adds items later is announced
+    --- to a subscription. Until then, each list is empty.
     offers?: {Feature}
-    --- Values for one argument of a prompt or one variable of a
-    --- resource template, as typed so far (`completion/complete`). The
-    --- server checks first that the prompt or template is one of its own
-    --- and the argument one it names, and responds with at most
-    --- [`Mcp.MAX_COMPLETIONS`] values, saying where there were more.
-    --- `asked.context` holds what the client sent, unchecked. A
-    --- completion may not ask the person for input: `call.elicit` fails.
+    --- Values for one argument of a prompt or one variable of a resource template, as typed so far
+    --- (`completion/complete`). The server first checks that the prompt or template belongs to it and names the
+    --- argument. It responds with at most [`Mcp.MAX_COMPLETIONS`] values and indicates whether more exist.
+    --- `asked.context` holds what the client sent, unchecked. A completion may not ask the person for input:
+    --- `call.elicit` fails.
     complete?: function(asked: Mcp.Completing, call: Call): (Mcp.Completion) | (nil, Failure)
     --- The most items of a list in one page (100).
     page_size?: integer
@@ -290,14 +257,11 @@ local record McpServer
     --- Who may keep a list or `server/discover` ("private"); a read is
     --- always "private", as what a resource holds may be one caller's.
     cache_scope?: CacheScope
-    --- Given what a handler raised, with its stack; nil to write it to
-    --- stderr.
+    --- Called with what a handler raised and its stack. When nil, the server writes it to stderr.
     on_error?: function(trouble: string)
-    --- The key that seals what handlers `keep` between the rounds of a
-    --- request that needs input: [`Cipher.key_length`] bytes nobody can
-    --- guess. Servers that share a client's requests (behind a load
-    --- balancer) share one; nil makes one at random, so the client's
-    --- retry must reach this process.
+    --- The key that seals what handlers `keep` between the rounds of a request that needs input:
+    --- [`Cipher.key_length`] bytes nobody can guess. Servers that share a client's requests (behind a load balancer)
+    --- share one key. When nil, the server generates a random key, so the client's retry must reach this process.
     state_key?: string
     --- How long sealed state stays good, in nanoseconds, at least a
     --- millisecond (10 minutes).
@@ -310,28 +274,22 @@ local record McpServer
     --- [`McpServer.bearer`] checks a token; [`McpServer.anyone`] lets each in.
     --- One of `authorize` and `oauth` is given, not both.
     authorize?: function(HttpServer.Request): boolean
-    --- Makes the endpoint an OAuth 2.1 resource server, as the
-    --- protocol's authorization has it: a request needs an access token
-    --- `verify` takes, and one without gets 401 with a
-    --- `WWW-Authenticate` that names where to find the authorization
-    --- servers (the protected resource metadata, served at
-    --- `/.well-known/oauth-protected-resource` and the endpoint's path).
+    --- Makes the endpoint an OAuth 2.1 resource server. Each request needs an access token that `verify` accepts. A
+    --- request without one gets 401 with a `WWW-Authenticate` header pointing to the protected resource metadata,
+    --- which lists the authorization servers. That metadata is served at `/.well-known/oauth-protected-resource` and
+    --- the endpoint's path.
     oauth?: OAuth
-    --- The origins a browser's request may come from, each an http or
-    --- https `scheme://host[:port]` (another raises when the handler is
-    --- made); a request whose `Origin` is not one, compared in
-    --- [`Origin.normalize`]'s spelling, is refused 403. Nil or empty for none: a request with no `Origin`,
-    --- which a browser always sends where it matters, is let through
-    --- to `authorize`.
+    --- The origins a browser's request may come from. Each entry is an http or https `scheme://host[:port]`; any
+    --- other form raises when the handler is created. A request whose `Origin` does not match one (compared using
+    --- [`Origin.normalize`]) is refused with 403. Set to nil or an empty list to allow no origins. A request with no
+    --- `Origin` (which a browser always sends where it matters) passes through to `authorize`.
     origins?: {string}
     --- The endpoint's path ("/mcp"); any other is 404.
     path?: string
-    --- Who asks, for a request `authorize` let in: what a handler
-    --- `keep`s for a request is bound to, so another caller cannot send
-    --- it back. Nil binds it to the [`Grant`]'s issuer and subject under
-    --- `oauth`, and to the request's `Authorization` header under
-    --- `authorize`; a server that knows its callers otherwise (a cookie, a client
-    --- certificate, one token shared by many) names them here.
+    --- Identifies the caller of an authorized request. State that a handler `keep`s is bound to this identity, so
+    --- another caller cannot send it back. When nil, state binds to the [`Grant`]'s issuer and subject under `oauth`,
+    --- or to the request's `Authorization` header under `authorize`. Provide this function if the server identifies
+    --- callers another way (such as a cookie, a client certificate, or a shared token).
     principal?: function(HttpServer.Request): string
   end
 
@@ -340,22 +298,20 @@ local record McpServer
   record Grant
     --- The authorization server that issued the token (`iss`).
     issuer: string
-    --- Who the token is about (`sub`), as `issuer` names them: with
-    --- `issuer`, what state a handler keeps is bound to, unless
-    --- [`HttpSpec.principal`] says otherwise.
+    --- Who the token is about (`sub`), as named by `issuer`. Together with `issuer`, this is what handler state is
+    --- bound to unless [`HttpSpec.principal`] overrides it.
     subject: string
     --- The scopes it grants.
     scopes: {string}
-    --- When it expires, in seconds since the epoch (`exp`): an event
-    --- stream it opened ends then. Nil: when the stream ends by itself.
+    --- When the token expires, in seconds since the epoch (`exp`). Any event stream it opened ends at that time. When
+    --- nil, the stream runs until it ends on its own.
     expires?: integer
   end
 
   --- What makes an endpoint a resource server ([`HttpSpec.oauth`]).
   record OAuth
-    --- This endpoint's canonical URI, the audience its tokens must be
-    --- for: `https://mcp.example.com/mcp`, its path the endpoint's. http
-    --- is taken only for a loopback host.
+    --- This endpoint's canonical URI, which tokens must name as their audience (for example,
+    --- `https://mcp.example.com/mcp`, using the endpoint's path). http is accepted only for a loopback host.
     resource: string
     --- The issuers of the authorization servers whose tokens it takes,
     --- at least one.
@@ -364,14 +320,12 @@ local record McpServer
     --- (`scopes_supported`), named in a 401's challenge. Each is a
     --- scope token of RFC 6749: printable ASCII, no space, `"` or `\`.
     scopes?: {string}
-    --- The grant of the access token `token`, or nil and why it is
-    --- refused: not signed by an authorization server named, past its
-    --- time, or for another audience than `resource` (the endpoint's
-    --- [`resource`], given), which it must refuse. [`McpServer.jwt`]
-    --- makes one for JWT access tokens.
+    --- Returns the grant for `token`, or nil and a failure explaining why it is refused. It must refuse tokens that
+    --- are not signed by a listed authorization server, are expired, or have an audience other than `resource` (the
+    --- endpoint's [`resource`]). [`McpServer.jwt`] builds a verifier for JWT access tokens.
     verify: function(token: string, resource: string): (Grant) | (nil, Failure)
-    --- Whether `granted` covers the scope `needed`, for scopes where a
-    --- broader one holds narrower ones; nil: only `needed` itself does.
+    --- Checks whether `granted` covers the scope `needed`, for scopes where a broader scope includes narrower ones.
+    --- When nil, only `needed` itself matches.
     covers?: function(granted: {string}, needed: string): boolean
   end
 
@@ -383,8 +337,8 @@ local record McpServer
     keys: {Jose.Jwk}
     --- How far the issuer's clock may be from this one, in seconds (60).
     leeway_seconds?: integer
-    --- The header's `typ` a token must have ("at+jwt", as RFC 9068
-    --- says): so an ID token the issuer signed is not taken for one.
+    --- The `typ` header a token must have ("at+jwt", as RFC 9068 says), so an ID token signed by the issuer is not
+    --- accepted as an access token.
     typ?: string
   end
 
@@ -399,44 +353,43 @@ local record McpServer
 
   --- A server [`McpServer.new`] made.
   interface Instance
-    --- The response to `text`, one JSON-RPC message, as either transport
-    --- sends it: the response's text, nil for a notification, and the
-    --- HTTP status it goes with. `http` is the request it came in over
-    --- HTTP.
+    --- Returns the response to `text`, one JSON-RPC message, as either transport sends it. The result holds the
+    --- response text (nil for a notification) and its HTTP status. `http` is the HTTP request the message arrived on.
     answer: function(Instance, text: string, http?: HttpServer.Request): Answer
-    --- Serves the protocol over stdio: a message a line from `input`
-    --- (stdin), and each response a line to `output` (stdout), until
-    --- `input` ends and the requests in flight have their responses, when
-    --- it returns true. Each request runs in a task of its own, up to 32
-    --- at once, so a response may come before one to an earlier request, a
-    --- notice of progress goes out as the handler makes it, and
-    --- `notifications/cancelled` cancels the request it names. Called
-    --- outside a [`Poll.run`], it runs one of its own. A line longer than
-    --- [`Mcp.MAX_MESSAGE_BYTES`], or a failure to read or write, ends it
-    --- with nil and why. Write nothing else to stdout meanwhile: it is
-    --- the protocol's alone, and a log goes to stderr.
+    --- Serves the protocol over stdio, reading one message per line from `input` (default stdin) and writing one
+    --- response per line to `output` (default stdout). Returns true once `input` ends and all in-flight requests
+    --- finish. Each request runs in its own task, up to 32 at once. Responses may arrive out of order, progress
+    --- notices go out as handlers send them, and `notifications/cancelled` cancels the named request. If called
+    --- outside a [`Poll.run`], it starts its own. A line longer than [`Mcp.MAX_MESSAGE_BYTES`], or a read or write
+    --- error, stops the server and returns nil and a failure. Write nothing else to stdout while serving; send logs
+    --- to stderr.
     serve_stdio: function(Instance, input?: Stream.Reader, output?: Stream.Writer): (true) | (nil, Failure)
-    --- A handler for [`cosmic.http.server`] that speaks Streamable HTTP at `spec.path`: one POST a message, each response
-    --- `application/json`. With `spec.oauth`, a request to the protected-resource metadata path
-    --- that is not a GET is refused 405 first. Then, in order, a request is refused 403 for an
-    --- `Origin` not in `spec.origins`, 404 for another path, 405 for a
-    --- method other than POST, 401 where `spec.authorize` says no (or, with
-    --- `spec.oauth`, where no access token `verify` takes comes with it), 415 for a
-    --- body that is not `application/json`, 406 for an `Accept` that takes
-    --- no JSON (a weight of 0 takes none), 400 where the body cannot be read, 413 for a body past
-    --- [`Mcp.MAX_MESSAGE_BYTES`], 400 for a body
-    --- that is no JSON-RPC message, and 400 for headers that disagree with the body
-    --- (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and each
-    --- `Mcp-Param-` a tool's schema names) or for params that cannot be read to compare them.
-    --- With `spec.oauth`, a `tools/call` whose token lacks a
-    --- scope the tool needs gets 403 `insufficient_scope`, naming every scope to ask for. A
-    --- notification gets 202.
-    --- A `spec` that gives neither or both of `authorize` and `oauth` raises.
-    --- A request with a `progressToken`, or a `subscriptions/listen`, from a client whose `Accept` names
-    --- `text/event-stream` gets an event stream in response: each notice of
-    --- progress an event, then the response. A client that closes it
-    --- cancels the request, which the server finds at the next event it
-    --- writes, a comment every 5 seconds where there is nothing else.
+    --- Returns a handler for [`cosmic.http.server`] that speaks Streamable HTTP at `spec.path`: one POST per message,
+    --- with each response as `application/json`. Raises if `spec` gives neither or both of `authorize` and `oauth`.
+    ---
+    --- With `spec.oauth`, a non-GET request to the protected-resource metadata path is refused with 405 first. Then,
+    --- in order, a request is refused with:
+    ---
+    --- - 403 for an `Origin` not in `spec.origins`.
+    --- - 404 for another path.
+    --- - 405 for a method other than POST.
+    --- - 401 when `spec.authorize` returns false, or (with `spec.oauth`) when no access token accepted by `verify` is
+    ---   present.
+    --- - 415 for a body that is not `application/json`.
+    --- - 406 for an `Accept` header that accepts no JSON (a weight of 0 accepts none).
+    --- - 400 when the body cannot be read.
+    --- - 413 for a body larger than [`Mcp.MAX_MESSAGE_BYTES`].
+    --- - 400 for a body that is not a JSON-RPC message.
+    --- - 400 for headers that disagree with the body (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and each
+    ---   `Mcp-Param-` a tool's schema names), or for params that cannot be read to compare them.
+    ---
+    --- With `spec.oauth`, a `tools/call` whose token lacks a scope the tool needs gets 403 `insufficient_scope`,
+    --- listing every scope to ask for. A notification gets 202.
+    ---
+    --- A request with a `progressToken`, or a `subscriptions/listen`, from a client whose `Accept` includes
+    --- `text/event-stream` gets an event stream: each progress notice as an event, followed by the response. Closing
+    --- the stream cancels the request. The server detects this at the next event it writes, sending a comment every 5
+    --- seconds when idle.
     ---
     ---     local Net = require("cosmic.net")
     ---     local Http = require("cosmic.http.server")
@@ -446,39 +399,43 @@ local record McpServer
     ---       handle = server:handler{ authorize = McpServer.bearer(token) },
     ---     })
     handler: function(Instance, spec: HttpSpec): function(HttpServer.Request): HttpServer.Reply
-    --- Serves as a program's main, by its command line `argv` from slot `from` (1 when nil), and returns the exit
-    --- status: 0 when stdin ended or the server stopped, 1 when serving failed, and 2 for a command line it refuses,
-    --- with why on stderr. With no options it serves stdio ([`McpServer.Instance.serve_stdio`]). `--http host:port`
-    --- serves Streamable HTTP there instead ([`McpServer.Instance.handler`]; the host numeric, port 0 for any),
-    --- and says the endpoint's URL on stderr once it listens. Each request must then carry the bearer token held in
-    --- the environment variable `--token-env NAME` names, at least 16 bytes; `--anyone` lets every request in
-    --- instead, and only on a loopback host. `--origin O`, which may be repeated, names an origin a browser's
-    --- request may come from, and `--path P` the endpoint's path ("/mcp"). `--help` prints the options.
+    --- Runs the server as a program's main using `argv` starting at `from` (default 1), and returns the exit status:
+    --- 0 when stdin ends or the server stops, 1 when serving fails, and 2 for an invalid command line (with the
+    --- reason on stderr). With no options, it serves stdio ([`McpServer.Instance.serve_stdio`]).
+    ---
+    --- Options:
+    ---
+    --- - `--http host:port`: serves Streamable HTTP instead ([`McpServer.Instance.handler`]). `host` must be numeric,
+    ---   and port 0 picks any free port. Prints the endpoint's URL to stderr once listening. Requires one of
+    ---   `--token-env` and `--anyone`.
+    --- - `--token-env NAME`: requires each HTTP request to carry the bearer token in environment variable `NAME` (at
+    ---   least 16 bytes).
+    --- - `--anyone`: lets every HTTP request in instead of requiring a token; allowed only on a loopback host.
+    --- - `--origin O`: allows browser requests from origin `O`. May be repeated.
+    --- - `--path P`: sets the endpoint path ("/mcp").
+    --- - `--help`: prints the options.
     ---
     ---     return function(argv: {string}): integer
     ---       return server:main(argv)
     ---     end
     ---
-    --- run as `cosmic server.tl` for stdio, or `MCP_TOKEN=... cosmic server.tl --http 127.0.0.1:8080 --token-env
-    --- MCP_TOKEN` for HTTP.
+    --- Run as `cosmic server.tl` for stdio, or
+    --- `MCP_TOKEN=... cosmic server.tl --http 127.0.0.1:8080 --token-env MCP_TOKEN` for HTTP.
     main: function(Instance, argv: {string}, from?: integer): integer
-    --- Replaces the tools, resources, templates or prompts `changes`
-    --- names, each list whole, checked as [`McpServer.new`] checks them
-    --- (a list that does not hold raises, and nothing changes), and
-    --- tells each subscription that asked that its list changed
-    --- (`notifications/tools/list_changed` and the others). A request
-    --- in flight goes on with what it found.
+    --- Replaces each list of tools, resources, templates, or prompts given in `changes` as a whole. Each list is
+    --- checked as in [`McpServer.new`]; an invalid list raises and leaves everything unchanged. Subscriptions
+    --- watching a changed list are notified (`notifications/tools/list_changed` and the others). In-flight requests
+    --- continue with the lists they started with.
     update: function(Instance, changes: Changes)
-    --- Tells each subscription that named the resource `uri` that it
-    --- changed (`notifications/resources/updated`), for it to read again.
+    --- Notifies each subscription for the resource `uri` that the resource changed
+    --- (`notifications/resources/updated`), so the subscriber can read it again.
     resource_updated: function(Instance, uri: string)
-    --- Ends every subscription open, each with a graceful end, so
-    --- its client knows not to listen again at once: for a server about to
-    --- stop.
+    --- Ends every open subscription with a graceful end so each client knows not to listen again at once. Use this
+    --- when the server is about to stop.
     end_subscriptions: function(Instance)
   end
 
-  --- What [`McpServer.Instance.update`] replaces: each list given, whole.
+  --- What [`McpServer.Instance.update`] replaces. Each given list replaces the whole list.
   record Changes
     --- The tools in place of [`Spec.tools`].
     tools?: {ToolSpec}
@@ -507,28 +464,28 @@ local record Filter
   tools: boolean
   prompts: boolean
   resources: boolean
-  --- The URIs of the resources whose updates it is told of.
+  --- Resource URIs whose updates this subscription receives.
   uris: mut {string: boolean}
 end
 
---- One `subscriptions/listen` open.
+--- An open `subscriptions/listen` subscription.
 local record Listener
   filter: Filter
-  --- Its id, the request's, as a value: each notice carries it.
+  --- The request's id as a JSON value. Each notice carries it.
   id: Json.Value
   send: function(text: string)
   wake: Poll.Notifier
-  --- The server ended it, so its client is sent a graceful end.
+  --- True when the server ended the subscription, so the client receives a graceful end.
   mut ended: boolean
 end
 
---- The subscriptions open, which a server's changes are told to.
+--- Open subscriptions that receive the server's changes.
 local record Hub
   listeners: mut {Listener}
 end
 
---- A tool, with what its schemas make, so a request that found it is checked and run by one entry, whatever an update
---- puts in its place meanwhile.
+--- A tool and the values built from its schemas. A request checks and runs one entry even if an update replaces the
+--- tool meanwhile.
 local record Tool
   spec: McpServer.ToolSpec
   --- The headers that mirror its arguments.
@@ -548,13 +505,13 @@ local record State
   mut templates: {Mcp.ResourceTemplate}
   mut prompts: {McpServer.PromptSpec}
   mut by_prompt: {string: McpServer.PromptSpec}
-  --- The features [`McpServer.Spec.offers`] names.
+  --- The features [`McpServer.Spec.offers`] lists.
   offered: {string: boolean}
   page_size: integer
   ttl_ms: integer
   cache_scope: McpServer.CacheScope
   hub: Hub
-  --- What seals the state handlers keep, and for how long it holds.
+  --- The key that seals handler state and how long that state remains valid.
   state_key: string
   state_ttl_ns: integer
 end
@@ -566,7 +523,7 @@ local META_CAPABILITIES <const> = "io.modelcontextprotocol/clientCapabilities"
 local META_CLIENT <const> = "io.modelcontextprotocol/clientInfo"
 local META_SERVER <const> = "io.modelcontextprotocol/serverInfo"
 
---- Raises for a spec that does not hold, at the caller of [`McpServer.new`].
+--- Raises an error for an invalid spec at the caller of [`McpServer.new`].
 local function refuse(why: string): never
   error("mcp: " .. why, 4)
 end
@@ -691,8 +648,7 @@ local READ_PARAMS <const>: Shape.Typed<ReadParams> = Shape.record_of("ReadParams
 local PROMPT_PARAMS <const>: Shape.Typed<PromptParams> = Shape.record_of("PromptParams")
 local PAGE_PARAMS <const>: Shape.Typed<PageParams> = Shape.record_of("PageParams")
 
---- A refusal of a request: JSON-RPC's code, its words, and data where
---- the protocol gives some.
+--- A request refusal: the JSON-RPC error code, message, and optional protocol data.
 local record Refusal
   code: integer
   message: string
@@ -703,9 +659,9 @@ local function refusal(code: integer, message: string, data?: Json.Value): Refus
   return { code = code, message = message, data = data }
 end
 
---- What a request of `method` names by its `params`: a tool, a prompt or a resource's URI, read by the shape that the
---- method itself is run by, so a check of the name never reads another request than the one that runs. False for a
---- method that names nothing; nil and the refusal for params that do not fit.
+--- Returns the tool name, prompt name, or resource URI that `params` names for `method`. Reads `params` with the same
+--- shape the method uses, so name checks match what runs. Returns false if `method` names nothing, or nil and a
+--- refusal if `params` are invalid.
 local function named_of(method: string, params: any): (string | false) | (nil, Refusal)
   local name: string? = nil
   local why: Failure? = nil
@@ -725,7 +681,7 @@ local function named_of(method: string, params: any): (string | false) | (nil, R
   return name
 end
 
---- The arguments of the `tools/call` of `params`, none where it holds none, or why it is refused.
+--- Returns the `tools/call` arguments from `params`, an empty table if none are present, or nil and a refusal.
 local function arguments_of(params: any): ({string: Json.Value}) | (nil, Refusal)
   local p, why = CALL_PARAMS:into(params)
   if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: " .. tostring(why)) end
@@ -737,7 +693,7 @@ local function arguments_of(params: any): ({string: Json.Value}) | (nil, Refusal
   return a
 end
 
---- The HTTP status a response of `code` goes with.
+--- Returns the HTTP status for JSON-RPC error `code`.
 local function status_of(code: integer): integer
   if code == Mcp.METHOD_NOT_FOUND then return 404 end
   if code == Mcp.INTERNAL_ERROR then return 500 end
@@ -754,8 +710,8 @@ local record Meta
   progress_token?: Json.Value
 end
 
---- The `_meta` of `params`, or why the request is refused: a required
---- key missing (-32602), or a version not spoken (-32022).
+--- Returns the `_meta` from `params`, or nil and a refusal if a required key is missing (-32602) or the protocol
+--- version is unsupported (-32022).
 local function meta_of(params: any): (Meta) | (nil, Refusal)
   local p, _ = PARAMS:into(params)
   local meta: {string: Json.Value}? = nil
@@ -794,8 +750,7 @@ local function meta_of(params: any): (Meta) | (nil, Refusal)
   return { version = version, capabilities = capabilities, client = client, progress_token = progress_token }
 end
 
---- `fields` made a result: its `resultType`, and the server's name in
---- its `_meta`.
+--- Returns `fields` as a complete result with `resultType` and the server info in `_meta`.
 local function result(self: State, fields: {string: Json.Value}): Json.Value
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(fields) do
@@ -806,7 +761,7 @@ local function result(self: State, fields: {string: Json.Value}): Json.Value
   return out
 end
 
---- `fields` made a result a client may keep, for `ttl_ms`.
+--- Returns `fields` as a result a client may cache for `ttl_ms`.
 local function cacheable(self: State, fields: {string: Json.Value}, scope?: McpServer.CacheScope): Json.Value
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(fields) do
@@ -817,9 +772,8 @@ local function cacheable(self: State, fields: {string: Json.Value}, scope?: McpS
   return result(self, out)
 end
 
---- The page of `count` items the cursor in `params` starts, as the
---- index of its first and last item, and the cursor of the next page,
---- nil at the last; or why the cursor is none of this server's.
+--- Returns the page of `count` items starting at the cursor in `params`: the first and last item indexes, and the
+--- next page's cursor (nil on the last page). Returns nil and a refusal if the cursor is invalid.
 local record Window
   first: integer
   last: integer
@@ -842,7 +796,7 @@ local function window(self: State, params: any, count: integer): (Window) | (nil
   return { first = first, last = last, next = if last < count then tostring(last + 1) else nil end }
 end
 
---- Whether the server offers tools: it has some, or its spec says it does while it has none.
+--- Returns whether the server offers tools, either because it has some or because its spec declares them.
 local function has_tools(self: State): boolean
   return #self.tools > 0 or self.offered["tools"] == true
 end
@@ -870,8 +824,8 @@ local function capabilities(self: State): Json.Value
   return c
 end
 
---- Calls `f`, catching what it raises: false and its words, with the
---- stack where it raised.
+--- Calls `f` and catches any error it raises. Returns true on success, or false and the error message with its stack
+--- trace.
 local function traced(f: function()): (true) | (false, string)
   local ok, trouble = xpcall(f, function(err: any): string
     return Errors.trace(tostring(err), 2)
@@ -898,8 +852,7 @@ local raised <const> = refusal(Mcp.INTERNAL_ERROR, "the server failed to answer"
 local MAX_KEPT <const> = 64 * 1024
 local MAX_ASKED <const> = 16
 
---- What a request that may need input carries and gathers: the client's replies, what the handler asks, what it
---- keeps.
+--- State for a request that may need input: the client's replies, what the handler asks for, and what it keeps.
 local record Inputs
   --- The client's replies, by key, as the retry carries them.
   given: {string: Json.Value}
@@ -907,10 +860,11 @@ local record Inputs
   asked: mut {string: Json.Value}
   mut count: integer
   mut kept?: string
-  --- The failure `elicit` gives for a reply not yet given: a handler that passes it back has the server ask for input.
+  --- The failure `elicit` returns when a reply is not yet present. If the handler returns it, the server asks the
+  --- client for input.
   needed: Failure
-  --- Each failure `elicit` gave for a mode of elicitation the client does not declare, to that mode: a handler
-  --- that passes one back has the server refuse the request with -32021.
+  --- Maps each failure `elicit` returned for an undeclared elicitation mode to that mode. If the handler returns one,
+  --- the server refuses the request with -32021.
   missing: mut {Failure: Mcp.ElicitMode}
   --- What the sealed state is bound to: the method, what it names, and who asks.
   context: string
@@ -925,7 +879,7 @@ end
 
 local RETRY_PARAMS <const>: Shape.Typed<RetryParams> = Shape.record_of("RetryParams")
 
---- `state` sealed for `context`, with the time it stops holding, as text a client carries.
+--- Seals `state` for `context` with its expiry time, returning text the client can carry.
 local function seal(self: State, context: string, state: string): string
   local nonce, why = Rand.entropy(Cipher.nonce_length)
   if nonce == nil then error("mcp: sealing state: " .. tostring(why)) end
@@ -933,8 +887,8 @@ local function seal(self: State, context: string, state: string): string
   return Codec.base64url(nonce .. Cipher.seal("chacha20-poly1305", self.state_key, nonce, plain, context))
 end
 
---- The state `text` seals for `context`, or why it does not hold: not sealed by this server's key for this
---- request, or past its time.
+--- Unseals `text` for `context`. Returns the state, or nil and a reason if it was not sealed by this server for this
+--- request or has expired.
 local function unseal(self: State, context: string, text: string): (string) | (nil, string)
   local bytes, _ = Codec.unbase64url(text)
   if bytes == nil or #bytes < Cipher.nonce_length then return nil, "it is not this server's" end
@@ -948,7 +902,7 @@ local function unseal(self: State, context: string, text: string): (string) | (n
   return plain:sub(9)
 end
 
---- Whether the client declares that it may be asked for input in `mode`: a client that names neither mode takes
+--- Returns whether the client declares support for elicitation in `mode`. A client that lists neither mode supports
 --- forms.
 local function elicits(declared: {string: Json.Value}, mode: Mcp.ElicitMode): boolean
   local raw = declared["elicitation"]
@@ -962,8 +916,8 @@ end
 --- The types a form's field may be.
 local FIELD_TYPES <const>: {string: boolean} = { string = true, number = true, integer = true, boolean = true }
 
---- Why `schema` is not a form a client can show, "" where it is: an object whose properties are each a string, a
---- number, an integer, a boolean or an enum, with no nesting.
+--- Returns why `schema` is not a flat form a client can show, or "" if it is valid. A valid form is an object whose
+--- properties are each a string, number, integer, boolean, or enum, with no nesting.
 local function flat_form(schema: {string: Json.Value}): string
   if schema["type"] ~= "object" then return "its type must be \"object\"" end
   local properties = Json.object_of(schema["properties"])
@@ -979,11 +933,12 @@ local function flat_form(schema: {string: Json.Value}): string
   return ""
 end
 
---- The client's reply to `elicitation`, or why there is none yet, as [`McpServer.Call.elicit`] says.
+--- Returns the client's reply to `elicitation`, or nil and a failure if none is available yet, as
+--- [`McpServer.Call.elicit`] describes.
 local function elicit(inputs: Inputs, declared: {string: Json.Value}, key: string,
                       elicitation: Mcp.Elicitation): (Mcp.Elicited) | (nil, Failure)
   if #key < 1 or #key > 64 then error("mcp: elicit: key must be 1 to 64 bytes", 3) end
-  -- What the handler asks is checked before it is sent, so a form that cannot be is never filled in.
+  -- Check the elicitation before sending it so an invalid form is never filled in.
   local compiled: JsonSchema.Schema? = nil
   if elicitation.mode == "form" then
     local schema = elicitation.requestedSchema
@@ -1013,7 +968,7 @@ local function elicit(inputs: Inputs, declared: {string: Json.Value}, key: strin
       local held, _ = compiled:check(content or {})
       fits = held == true
     end
-    -- A reply that does not fit is asked for again, as the protocol has a server do.
+    -- Ask again if the reply does not match the schema, as the protocol requires.
     if answer ~= nil and fits then return answer end
   end
   if inputs.asked[key] == nil then
@@ -1037,8 +992,7 @@ local function input_required(self: State, inputs: Inputs): Json.Value
   return out
 end
 
---- The refusal of a request whose handler passed back the failure `elicit` gave for a mode the client lacks, or nil
---- where `failure` is another.
+--- Returns a refusal if `failure` came from `elicit` for a mode the client lacks, or nil otherwise.
 local function lacking(inputs: Inputs, failure?: Failure): Refusal?
   if failure == nil then return nil end
   local mode = inputs.missing[failure]
@@ -1059,14 +1013,14 @@ local function list_tools(self: State, params: any): (Json.Value) | (nil, Refusa
   return cacheable(self, fields)
 end
 
---- The tool `name`, false where there is none.
+--- Returns the tool named `name`, or false if none exists.
 local function tool_named(self: State, name: string): Tool | false
   local t = self.by_tool[name]
   return if t ~= nil then t else false end
 end
 
---- Runs the tool that `params` name: `found`, where the transport has looked it up for its checks (false: there was
---- none), so the tool that runs is the one they were made of.
+--- Runs the tool named in `params`. Pass `found` when the transport already looked up the tool for its checks (or
+--- false if none existed), so the same tool runs.
 local function call_tool(self: State, params: any, call: McpServer.Call, inputs: Inputs,
                          found?: Tool | false): (Json.Value) | (nil, Refusal)
   local p, why = CALL_PARAMS:into(params)
@@ -1172,8 +1126,8 @@ local function read_resource(self: State, params: any, call: McpServer.Call, inp
   if got is boolean then
     return nil, refusal(Mcp.INVALID_PARAMS, "Resource not found", { uri = uri })
   end
-  -- What a resource holds may be the caller's alone: a read is never
-  -- for a shared cache, whatever the lists are.
+  -- Resource contents may be private to the caller, so reads are never marked for a shared cache regardless of the
+  -- list cache scope.
   return cacheable(self, { contents = McpJson.list(got, McpJson.contents) }, "private")
 end
 
@@ -1223,7 +1177,8 @@ local function get_prompt(self: State, params: any, call: McpServer.Call, inputs
   return result(self, McpJson.prompt_result(done))
 end
 
---- Why `asked` names no argument the server knows: a prompt or template not its own, or an argument it does not name.
+--- Returns why `asked` does not match a known argument (unknown prompt, template, or argument), or nil if it is
+--- valid.
 local function unknown(self: State, asked: Mcp.Completing): string?
   local prompt, template = asked.prompt, asked.template
   if prompt ~= nil then
@@ -1289,8 +1244,8 @@ end
 
 local LEGACY <const>: Shape.Typed<Legacy> = Shape.record_of("Legacy")
 
---- Whether the server handles `method`: discovery always, and the
---- methods of each feature it has.
+--- Returns whether the server handles `method`: always true for discovery, and true for each enabled feature's
+--- methods.
 local function offers(self: State, method: string): boolean
   if method == "server/discover" then return true end
   if method == "tools/list" or method == "tools/call" then return has_tools(self) end
@@ -1305,25 +1260,25 @@ local function offers(self: State, method: string): boolean
   return false
 end
 
---- One request as it runs: what its client asked to be told of it, and whether the client cancelled it.
+--- State of an in-flight request: its notification settings and whether the client cancelled it.
 local record Flight
-  --- Where a notice of it goes, a message's text; nil where the transport sends nothing before the response. A
-  --- `lossy` notice (progress) may be replaced by the next where the client has not read it yet.
+  --- Sends a notice for the request, or nil if the transport sends nothing before the response. A `lossy` notice
+  --- (progress) may be replaced by the next if the client has not read it yet.
   mut emit?: function(text: string, lossy: boolean)
   --- The `progressToken` its `_meta` names.
   mut token?: Json.Value
   --- The last progress sent.
   mut last?: number
-  --- Its response sent, or it cancelled: no notice of it is sent after.
+  --- True once the response is sent or the request is cancelled; no further notices are sent.
   mut done: boolean
   mut cancelled: boolean
-  --- Who asks, as [`McpServer.HttpSpec.principal`] names them: what state a handler keeps is bound to; nil over
-  --- stdio, where one client is all there is.
+  --- The caller's identity from [`McpServer.HttpSpec.principal`], which handler state is bound to. Nil over stdio,
+  --- where there is only one client.
   principal?: string
   --- What the request's access token grants, over a resource server.
   grant?: McpServer.Grant
-  --- The tool a `tools/call` runs, as the transport found it for its checks, or false where there is none; nil over
-  --- a transport that checks nothing of a tool.
+  --- The tool a `tools/call` runs, as looked up by the transport for its checks, or false if none exists. Nil if the
+  --- transport does not check tools.
   tool?: Tool | false
 end
 
@@ -1354,7 +1309,7 @@ end
 --- The most subscriptions a server holds open at once.
 local MAX_LISTENERS <const> = 64
 
---- The most resources one subscription names, and the longest URI it names.
+--- Maximum resources one subscription may list, and the maximum length of each URI.
 local MAX_SUBSCRIBED <const> = 256
 local MAX_URI_BYTES <const> = 2048
 
@@ -1365,7 +1320,7 @@ local record ListenParams
   notifications?: Asked
 end
 
---- What a `subscriptions/listen` asks to be told.
+--- The notifications a `subscriptions/listen` request asks for.
 local record Asked
   toolsListChanged?: boolean
   promptsListChanged?: boolean
@@ -1375,7 +1330,7 @@ end
 
 local LISTEN_PARAMS <const>: Shape.Typed<ListenParams> = Shape.record_of("ListenParams")
 
---- A notice of `method` with `params` for `listener`, its id in the `_meta`.
+--- Returns a notification for `method` and `params` for `listener`, with its id in `_meta`.
 local function notice(listener: Listener, method: string, params?: {string: Json.Value}): string
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(params or {}) do
@@ -1385,9 +1340,9 @@ local function notice(listener: Listener, method: string, params?: {string: Json
   return wire.notification(method, out)
 end
 
---- Tells each subscription `wants` says yes to of `method`, with `params`.
+--- Sends a `method` notification with `params` to each subscription where `wants` returns true.
 local function announce(self: State, wants: function(Filter): boolean, method: string, params?: {string: Json.Value})
-  -- Over a copy: a send may wait, and a subscription that ends meanwhile leaves the list.
+  -- Iterate over a copy because a send may wait, and a subscription that ends meanwhile is removed from the list.
   local now: {Listener} = table.move(self.hub.listeners, 1, #self.hub.listeners, 1, {})
   for _, listener in ipairs(now) do
     if not listener.ended and wants(listener.filter) then
@@ -1396,8 +1351,8 @@ local function announce(self: State, wants: function(Filter): boolean, method: s
   end
 end
 
---- `subscriptions/listen`: the subscription's acknowledgment, then each notice it asked for until the client
---- cancels it (no response is sent then) or the server ends it, with a graceful end.
+--- Handles `subscriptions/listen`. Sends an acknowledgment, then each requested notice until the client cancels
+--- (sending no response) or the server ends the subscription with a graceful end.
 local function listen(self: State, params: any, flight: Flight, id: string): (Json.Value) | (nil, Refusal)
   local emit = flight.emit
   if emit == nil then
@@ -1442,8 +1397,8 @@ local function listen(self: State, params: any, flight: Flight, id: string): (Js
   if filter.prompts then agreed["promptsListChanged"] = true end
   if filter.resources then agreed["resourcesListChanged"] = true end
   if #agreed_uris > 0 then agreed["resourceSubscriptions"] = Json.array(agreed_uris) end
-  -- Held before the acknowledgment is sent, as a send may wait: a change meanwhile is told after it, as the lines
-  -- go out in turn, and the count of subscriptions holds.
+  -- Register the listener before sending the acknowledgment, because sending may wait. Any change meanwhile is sent
+  -- after the acknowledgment in order, and the subscription limit still holds.
   local listeners = self.hub.listeners
   listeners[#listeners + 1] = listener
   listener.send(notice(listener, "notifications/subscriptions/acknowledged", { notifications = agreed }))
@@ -1469,8 +1424,8 @@ end
 --- The response to the request of `method` with `params`.
 local function dispatch(self: State, method: string, params: any, flight: Flight, id: string,
                         http?: HttpServer.Request): (Json.Value) | (nil, Refusal)
-  -- Each refusal of initialize names the versions the server speaks. Over HTTP a method the server does not implement
-  -- is 404 with -32601; over stdio the code is the implementation's.
+  -- Each refusal of initialize lists the versions the server supports. Over HTTP, an unimplemented method returns 404
+  -- with -32601; over stdio, the code is the implementation's.
   if method == "initialize" then
     local legacy, _ = LEGACY:into(params)
     local requested = if legacy ~= nil then legacy.protocolVersion or "" else "" end
@@ -1496,8 +1451,9 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
   -- The state is bound to the request it was kept for: its method, what it names, its arguments, and who asks.
   local digest = ""
   if retry.arguments ~= nil then
-    -- The one text of these arguments as the handler gets them: members sorted, each integer to its last digit
-    -- ([`Json.canonical`] reads one past 2^53 as a double). So 1.0 is not 1 here: a client sends them unchanged.
+    -- Canonical text of these arguments as the handler receives them: members sorted and integers kept exact
+    -- ([`Json.canonical`] reads integers past 2^53 as doubles). Here 1.0 differs from 1, so the client must send them
+    -- unchanged.
     local text, untold = Json.encode_any(retry.arguments)
     if text == nil then
       return nil, refusal(Mcp.INVALID_PARAMS, method .. ": arguments cannot be read: " .. tostring(untold))
@@ -1566,7 +1522,7 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
   return nil, refusal(Mcp.METHOD_NOT_FOUND, "Method not found: " .. method)
 end
 
---- The response to the message `message`, from HTTP's `http` where given.
+--- Returns the response to `message`, using `http` when called over HTTP.
 local function answer_message(self: State, message: wire.Message, http?: HttpServer.Request, flight?: Flight): McpServer.Answer
   local method = message.method
   if method == nil then
@@ -1575,9 +1531,8 @@ local function answer_message(self: State, message: wire.Message, http?: HttpSer
   end
   local id = message.id
   if id == nil then
-    -- A notification: this revision has the client send none but
-    -- notifications/cancelled, which serve_stdio reads before it gets
-    -- here, and over HTTP a client cancels by closing the stream.
+    -- Notification. In this revision the client only sends notifications/cancelled, which serve_stdio handles before
+    -- reaching here; over HTTP, the client cancels by closing the stream.
     return { body = nil, status = 202 }
   end
   local running: Flight = flight or { done = false, cancelled = false }
@@ -1605,11 +1560,11 @@ local function answer(self: State, text: string, http?: HttpServer.Request): Mcp
   return answer_message(self, message, http)
 end
 
---- The most requests a stdio server runs at once; a line past them is read once one of them ends.
+--- Maximum concurrent requests for a stdio server. Further lines wait until an active request finishes.
 local MAX_IN_FLIGHT <const> = 32
 
---- A Reader of the descriptor `fd` whose read, in a task, first waits for it to be readable, so the run's other
---- tasks go on while it waits; a read of a descriptor in blocking mode would hold them all.
+--- A Reader for `fd` that waits for readability when called in a task so other tasks keep running. Reading a blocking
+--- descriptor directly would stall all tasks.
 local class WaitingReader is Stream.Reader
   inner: Stream.Reader
   fd: integer
@@ -1645,8 +1600,8 @@ end
 
 local CANCEL_PARAMS <const>: Shape.Typed<CancelParams> = Shape.record_of("CancelParams")
 
---- A request's id as [`wire.Message`] holds it, JSON's text of it, from the `requestId` that names it; nil for one
---- that is not a string or an integer.
+--- Returns the JSON text for a `requestId` as [`wire.Message`] holds it, or nil if the value is not a string or an
+--- integer.
 local function id_text(id: any): string?
   if id is string then return Json.quote(id) end
   if math.type(id) == "integer" then return tostring(id) end
@@ -1659,9 +1614,9 @@ local MAX_INBOX <const> = 64
 --- The most requests that wait for one of the [`MAX_IN_FLIGHT`] to end; one more is refused at once.
 local MAX_PENDING <const> = 1024
 
---- Serves `lines`, writing to `writer`, in a task: each request in a task of its own, so a notice of progress goes
---- out as it is made, and `notifications/cancelled` ends the request it names. The lines are read in a task of
---- their own, so a cancel is read while every request runs, and a failed write ends the server at once.
+--- Serves `lines` in a task and writes to `writer`. Each request runs in its own task so progress notices go out as
+--- they are made and `notifications/cancelled` ends the request it names. A separate task reads `lines` so a cancel
+--- is read while requests run. A failed write ends the server at once.
 local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writer): (true) | (nil, Failure)
   local running: mut {string: Entry} = {}
   local pending: mut {Entry} = {}
@@ -1671,8 +1626,8 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
   local inbox: mut {string} = {}
   local ended = false
   local read_trouble = ""
-  -- One line is written at a time, whole: shielded, so a request cancelled mid-write does not tear its line.
-  -- One whose write failed, or whose task was killed within it, may have gone in part: no line follows it.
+  -- Writes one whole line at a time under a shield, so cancelling a request mid-write does not tear its line. A
+  -- failed write or a killed task may leave a partial line, so no line follows it.
   local output = Poll.lock("mcp: another line is being written")
   local function send(text: string)
     if not output:acquire() then return end
@@ -1819,8 +1774,8 @@ end
 
 -- Streamable HTTP.
 
---- The reply refusing an HTTP request with `status`, its body a JSON-RPC
---- error with no id where `code` is given.
+--- Returns a reply that refuses an HTTP request with `status`. If `code` is given, the body is a JSON-RPC error with
+--- no id.
 local function refused(status: integer, code?: integer, message?: string): HttpServer.Reply
   if code == nil then return { status = status } end
   return { status = status, headers = { ["Content-Type"] = "application/json" },
@@ -1838,8 +1793,8 @@ local function refuses(range: Fields.MediaType): boolean
   return Fields.qvalue(range.params["q"] or "1") == 0
 end
 
---- Whether `accept` takes `want`, as itself or a wildcard: the most specific range that matches decides,
---- and of two as specific, one that takes it.
+--- Returns whether `accept` matches `want`, directly or by a wildcard. The most specific matching range decides;
+--- between two equally specific ranges, one that accepts `want` wins.
 local function accepts(accept: string?, want: string): boolean
   if accept == nil then return true end
   local major = want:match("^[^/]+") or want
@@ -1860,8 +1815,8 @@ local function disagrees(why: string): Refusal
   return refusal(Mcp.HEADER_MISMATCH, why)
 end
 
---- The refusal of the request `req` where its headers disagree with `message`, its body, or where the body cannot be
---- read to compare them; nil where they agree. `tool` is the tool a `tools/call` runs, false where there is none.
+--- Returns a refusal if the headers of `req` disagree with its body `message` or the body cannot be read to compare
+--- them, or nil if they agree. `tool` is the tool a `tools/call` runs, or false if there is none.
 local function mismatch(req: HttpServer.Request, message: wire.Message, tool: Tool | false): Refusal?
   local method = message.method or ""
   local header_method = req.headers["mcp-method"]
@@ -1903,8 +1858,8 @@ local function mismatch(req: HttpServer.Request, message: wire.Message, tool: To
       end
       local header = req.headers[field]
       if value == false and header ~= nil then
-        -- Stricter than the protocol asks: a header the server acts on no
-        -- value of is one an intermediary may route by all the same.
+        -- Stricter than the protocol requires: an intermediary may still route by a header even when the server does
+        -- not use its value.
         return disagrees("Header mismatch: Mcp-Param-" .. m.header .. " is sent for an argument the body does not hold")
       end
       if value is string then
@@ -1928,27 +1883,26 @@ local function mismatch(req: HttpServer.Request, message: wire.Message, tool: To
   return nil
 end
 
---- Whether `origin`, an `Origin` header, is in `allowed`, a set of origins
---- in [`Origin.normalize`]'s spelling, as the web framework's CORS and CSRF
---- checks compare them: `https://Example.com:443` is `https://example.com`.
---- A header that is no origin ("null", a repeated header) is none.
+--- Returns whether the `Origin` header `origin` is in `allowed`, a set of normalized origins ([`Origin.normalize`]).
+--- Matches the web framework's CORS and CSRF checks: `https://Example.com:443` matches `https://example.com`. Returns
+--- false for a non-origin header such as "null" or a repeated header.
 local function allowed_origin(origin: string, allowed: {string:boolean}): boolean
   local normal = Origin.normalize(origin)
   return normal ~= nil and allowed[normal] == true
 end
 
---- How long an event stream goes with nothing to say before it says a comment, so a proxy between keeps the
---- connection open.
+--- How long an idle event stream waits before sending a comment to keep intermediate proxies from closing the
+--- connection.
 local KEEPALIVE_NS <const> = 5 * 1000000000
 
---- The most notices an event stream holds for a client that has not read them; past it the stream ends, as a
---- client too slow to keep up is told by its end to start again.
+--- The most unread notices an event stream buffers for a client. Past this limit the stream closes so a slow client
+--- starts again.
 local MAX_QUEUED <const> = 256
 
---- The body of a request whose response is an event stream: its notices, then the response, then the end. A
---- notice of progress not yet read when the next comes is dropped for it, so a client that reads slowly holds the
---- server to one; the others (a subscription's) are queued, to [`MAX_QUEUED`]. Closed before the response (the
---- client gone, the server stopping), it cancels the request.
+--- The body of a streamed response: its notices, then the response, then the end. A new progress notice replaces an
+--- unread one so a slow client buffers at most one. Other notices (from subscriptions) are queued up to
+--- [`MAX_QUEUED`]. Closing the stream before the response (because the client left or the server stopped) cancels the
+--- request.
 local class EventReader is Stream.Reader
   notifier: Poll.Notifier
   flight: Flight
@@ -1960,7 +1914,7 @@ local class EventReader is Stream.Reader
   mut answer?: string
   mut task?: Poll.Task
   mut finished: boolean
-  --- When the stream ends, its grant's time past, in nanoseconds since the epoch; nil: never by time.
+  --- When the stream ends because its grant expired, in nanoseconds since the epoch, or nil if it has no time limit.
   ends_ns?: integer
 
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
@@ -2019,7 +1973,7 @@ local class EventReader is Stream.Reader
   end
 end
 
---- `message` with its response sent as an event stream, its handler in a task of its own.
+--- Runs the handler for `message` in its own task and returns its response as an event stream.
 local function streamed(self: State, message: wire.Message, req: HttpServer.Request, flight: Flight): HttpServer.Reply
   local notifier = Poll.notifier()
   local grant = flight.grant
@@ -2070,7 +2024,7 @@ local record Protected
   body: string
 end
 
---- The resource server `oauth` makes of an endpoint at `path`; raises where it does not hold.
+--- Builds the protected resource metadata for `oauth` at `path`. Raises if `oauth` is invalid.
 local function protected(oauth: McpServer.OAuth, path: string): Protected
   local parts, why = Url.parse(oauth.resource)
   if parts == nil then error("mcp: handler: oauth.resource: " .. tostring(why), 4) end
@@ -2111,8 +2065,8 @@ local function quoted(text: string): string
   return '"' .. text:gsub('[\\"]', "\\%0") .. '"'
 end
 
---- The response that challenges a request: 401 for a token missing or refused, 403 for one that grants too
---- little; `scopes` are what to ask for.
+--- Returns a challenge reply: 401 for a missing or refused token, 403 for insufficient scopes. `scopes` lists the
+--- scopes to request.
 local function challenge(p: Protected, status: integer, err?: string, scopes?: {string}, words?: string): HttpServer.Reply
   local parts: mut {string} = { "resource_metadata=" .. quoted(p.url) }
   if err ~= nil then parts[#parts + 1] = "error=" .. quoted(err) end
@@ -2224,8 +2178,8 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
         if name == nil then return refused_request(message, unnamed) end
         if name ~= false then tool = tool_named(self, name) end
       end
-      -- The headers are checked before the _meta's version is, so a version the server does not speak, named
-      -- otherwise in the header, is a mismatch.
+      -- Check headers before _meta's version, so an unsupported version that disagrees with the header is refused as
+      -- a mismatch.
       local p, _ = PARAMS:into(message.params)
       if p ~= nil and p._meta ~= nil then
         local wrong = mismatch(req, message, tool)
@@ -2237,8 +2191,8 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
       local needs = tool.spec.scopes or {}
       for _, needed in ipairs(needs) do
         if not holds(resource.oauth, granted, needed) then
-          -- Every scope the tool needs, named at once, so one authorization gets them all; asked for with those
-          -- granted, so the token that comes back does not lose them.
+          -- Request every scope the tool needs at once so one authorization gets them all, and include already
+          -- granted scopes so the new token does not drop them.
           local wanted: mut {string} = {}
           local seen: mut {string: boolean} = {}
           for _, list in ipairs({ granted, needs }) do
@@ -2453,19 +2407,18 @@ local class Running is McpServer.Instance
   end
 end
 
---- A new server of `spec`. A tool named twice or outside `A-Z a-z 0-9
---- _ - .`, one whose schema is not `"type": "object"` or names an
---- `x-mcp-header` the transport refuses, a resource's URI or a prompt's
---- name given twice, raises.
+--- Returns a new server from `spec`. Raises if:
+--- - a tool name is duplicated or has characters outside `A-Z a-z 0-9 _ - .`
+--- - a tool schema is not `"type": "object"` or names an `x-mcp-header` the transport refuses
+--- - a resource URI or prompt name is duplicated
 function McpServer.new(spec: McpServer.Spec): McpServer.Instance
   local running: Running = { state = state_of(spec) }
   return running
 end
 
---- An `authorize` that lets a request in when its `Authorization` is
---- `Bearer <token>` (the scheme in any case), the token compared in
---- constant time. A `token` shorter than
---- 16 bytes raises: one a person could guess is no token.
+--- Returns an `authorize` function that accepts requests whose `Authorization` header is `Bearer <token>` (the scheme
+--- is case-insensitive), comparing `token` in constant time. Raises if `token` is shorter than 16 bytes, because a
+--- short token could be guessed.
 function McpServer.bearer(token: string): function(HttpServer.Request): boolean
   if #token < 16 then error("mcp: bearer: a token must be at least 16 bytes", 2) end
   return function(req: HttpServer.Request): boolean
@@ -2490,8 +2443,8 @@ local class Slot
   end
 end
 
---- The tool of `spec` whose arguments are `args`: `sent` makes the result of what its handler returns, and `output` is its
---- `outputSchema`. Limits that do not fit raise at the caller of the function that calls this one.
+--- Builds a tool from `spec` with argument shape `args` and optional `outputSchema` `output`. `sent` converts the
+--- handler's return value into a tool result. Raises at the caller's caller if the limits do not fit.
 local function tool_of<A is Some, R is Some>(args: Shape.Typed<A>, spec: McpServer.TypedTool<A, R>,
                                              sent: function(R): Mcp.ToolResult, output?: {string: Json.Value}): McpServer.ToolSpec
   local input, misfit = JsonSchema.of(args, spec.limits)
@@ -2511,10 +2464,9 @@ local function tool_of<A is Some, R is Some>(args: Shape.Typed<A>, spec: McpServ
   }
 end
 
---- A tool whose arguments are a record: its `inputSchema` is [`JsonSchema.of`] of `args`, so each field's type and doc
---- comment is what the client's model reads, and the handler is given the record, whose fields the checker knows. It
---- raises for `limits` that do not fit the record. A tool whose arguments are known only as the program runs is a
---- [`McpServer.ToolSpec`] written out.
+--- Returns a tool whose arguments are a record. Its `inputSchema` comes from [`JsonSchema.of`] on `args`, so the
+--- client's model reads each field's type and doc comment, and the handler receives the typed record. Raises if
+--- `limits` do not fit the record. For arguments known only at runtime, write a [`McpServer.ToolSpec`] directly.
 ---
 ---     local record Add
 ---       --- the first of the two
@@ -2536,8 +2488,8 @@ function McpServer.tool<A is Some>(args: Shape.Typed<A>, spec: McpServer.TypedTo
   return made
 end
 
---- [`McpServer.tool`] for a tool whose result is a record too: the handler returns it, the client is sent it as
---- [`Mcp.structured`] makes a result, and the tool's `outputSchema` is [`JsonSchema.of`] of `gives`.
+--- Like [`McpServer.tool`], for a tool whose result is also a record. The handler returns the record, the client
+--- receives it via [`Mcp.structured`], and `outputSchema` comes from [`JsonSchema.of`] on `gives`.
 function McpServer.structured_tool<A is Some, R is Some>(args: Shape.Typed<A>, gives: Shape.Typed<R>,
                                                          spec: McpServer.TypedTool<A, R>): McpServer.ToolSpec
   local made = tool_of(args, spec, function(answered: R): Mcp.ToolResult
@@ -2562,19 +2514,31 @@ local function capped(text: string): string
   return text:sub(1, cut) .. "\n(cut at " .. String.counted(SAID_LIMIT, "byte") .. ")"
 end
 
---- A tool whose every call runs `spec.argv` under `spec.policy` ([`Child.run`]), so the tool reaches what the
---- policy grants and nothing of the server's: the arguments go to the program's stdin as a JSON object, what it
---- prints on stdout is the result's text, and an exit other than 0 is a result with `isError`, its stderr (or
---- stdout, where stderr is empty) the text, its first 16 KiB: the client reads what the program prints there, so a
---- program prints nothing it would not show the client. A call that runs past `timeout_ns`, or prints more than
---- `output_limit` (on stdout or stderr, each held to it, so a call holds up to twice it), or sends what is not UTF-8,
---- is an error result too, and so is one past `concurrency` calls at once. A program that does not start, or that
---- the server is told to stop while it runs, is a raise: the client is told the server failed, and
---- [`McpServer.Spec.on_error`] how. The program learns nothing of the request beyond its arguments: not the client,
---- and not an HTTP request's headers, where a token is; and of the server's environment only what the policy's `env`
---- grants pass on. The policy is merged ([`Sandbox.union`]) once, here. A policy it refuses, a grant or `cwd` that is
---- not absolute, a `cwd` with a `..` step, a NUL byte in `argv` or `cwd`, an empty `argv`, or a limit below 1
---- raises.
+--- Returns a tool that runs `spec.argv` under `spec.policy` with [`Child.run`] on each call. The program reaches only
+--- what `spec.policy` grants and nothing of the server's.
+---
+--- Arguments go to the program's stdin as a JSON object, and stdout is the result text. An exit status other than 0
+--- returns a result with `isError`, using the first 16 KiB of stderr (or stdout if stderr is empty). The client reads
+--- that output, so the program must not print anything it would not show the client.
+---
+--- A call also returns an error result if it runs past `timeout_ns`, sends invalid UTF-8, or exceeds `concurrency`
+--- active calls. It also returns an error result if it writes more than `output_limit` to stdout or stderr. Each
+--- stream has its own limit, so a call holds up to twice `output_limit`.
+---
+--- A call raises if the program fails to start or if the server is told to stop while the program runs. The client
+--- learns that the server failed, and [`McpServer.Spec.on_error`] receives the cause.
+---
+--- The program receives nothing about the request beyond its arguments, not the client or HTTP request headers (where
+--- a token is). From the server's environment, it receives only what the policy's `env` grants pass on.
+---
+--- Merges `spec.policy` once with [`Sandbox.union`]. Raises if:
+---
+--- - [`Sandbox.union`] refuses the policy
+--- - a grant or `cwd` is not absolute
+--- - `cwd` has a `..` step
+--- - `argv` or `cwd` has a NUL byte
+--- - `argv` is empty
+--- - a limit is below 1
 ---
 ---     local tool = McpServer.command{
 ---       tool = { name = "word_count", inputSchema = Mcp.object_schema({ path = { type = "string" } }) },
@@ -2632,8 +2596,8 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
       local _slot <close>: Slot = { running = running }
       local ran, trouble = Child.run(argv, { policy = merged, cwd = cwd, input = input, stdout = "capture",
         stderr = "capture", capture_limit = limit, timeout_ns = timeout_ns })
-      -- How the run failed (a start refused, or the server told to stop while it waited) names the host's paths and
-      -- the policy's shape: the server's to read, not the client's.
+      -- The failure reason (a refused start, or the server stopping while waiting) includes host paths and the
+      -- policy's shape. Report it to the server, not the client.
       if ran == nil then
         error("command: " .. name .. ": the program did not start, or did not run to its end: " .. tostring(trouble), 0)
       end
@@ -2678,12 +2642,10 @@ local function scopes_of(claims: {string: Json.Value}): {string}
   return out
 end
 
---- An [`OAuth.verify`] for JWT access tokens (RFC 9068): a token one of
---- `spec.keys` signed, of `typ` "at+jwt", whose `iss` is `spec.issuer`,
---- whose `aud` holds the endpoint's resource, that has a `sub` and an
---- `exp` and is within its time. Its grant is its `iss`, its `sub`, its
---- `exp` and the scopes of its `scope` (or `scp`). An empty `spec.keys`
---- raises.
+--- Returns an [`OAuth.verify`] for RFC 9068 JWT access tokens. A valid token is signed by one of `spec.keys` and has
+--- `typ` "at+jwt", `iss` equal to `spec.issuer`, and `aud` holding the endpoint's resource. It must also have a `sub`
+--- and an `exp`, and be within its time: not expired, and not before its `nbf` or `iat` if it has them. The grant holds
+--- `iss`, `sub`, `exp`, and the scopes from `scope` or `scp`. Raises if `spec.keys` is empty.
 ---
 ---     local keys = assert(Jose.keys(jwks))
 ---     local verify = McpServer.jwt{ issuer = "https://auth.example.com", keys = keys }
@@ -2698,9 +2660,8 @@ function McpServer.jwt(spec: McpServer.JwtSpec): function(token: string, resourc
   end
 end
 
---- An `authorize` that lets every request in: for a server bound to
---- loopback whose every caller may use every tool, or one behind a proxy
---- that authorizes.
+--- Returns true for every request. Use it as `authorize` for a loopback server where every caller may use every tool,
+--- or behind a proxy that authorizes.
 function McpServer.anyone(_: HttpServer.Request): boolean
   return true
 end

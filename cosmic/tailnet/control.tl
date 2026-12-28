@@ -1,7 +1,5 @@
---- A client of a Tailscale control server (Tailscale's own, or
---- headscale): it registers a node and receives its network map, as Go's
---- `tailscale.com/control/controlclient` does, over the "ts2021"
---- protocol.
+--- Client for a Tailscale control server (Tailscale's own or headscale). It registers a node and receives its network
+--- map over the "ts2021" protocol, as Go's `tailscale.com/control/controlclient` does.
 ---
 ---     local client = assert(Control.connect({ url = "https://controlplane.example", machine = machine }))
 ---     local reg = assert(client:register({ node = node, auth_key = auth_key, hostname = "worker" }))
@@ -13,40 +11,28 @@
 ---       end,
 ---     }))
 ---
---- [`Control.connect`] learns the server's Noise key from `GET
---- /key?v=<version>` (unless given it), then asks over HTTP/1.1 to
---- switch the connection to Tailscale's control protocol (`POST
---- /ts2021`, `Upgrade: tailscale-control-protocol`), with the first
---- message of the Noise handshake ([`cosmic.tailnet.noise`]) in the
---- `X-Tailscale-Handshake` header, so the handshake costs no round trip
---- of its own. Over the secured stream the server may send an "early
---- payload" first (5 bytes `\xff\xff\xffTS`, a 4-byte length and JSON),
---- which is read and dropped, and then HTTP/2 ([`cosmic.http.h2`]) carries
---- every request: `/machine/register` and `/machine/map`. The Noise key
---- is fetched only as the URL names it, so over TLS for an `https` URL:
---- it is what the handshake authenticates the server by, and a key read
---- in the clear could be anyone's. The upgrade of an `https` URL is tried
---- over TLS at its port (443) alone. Go falls back to port 80 in the
---- clear, which drops the post-quantum TLS around Noise; that is tried
---- only where [`Control.Options.cleartext_fallback`] asks, and the key
---- fetched, given or built in authenticates the server there. An `http` URL is tried in the clear alone. Its key
---- is fetched in the clear only from a loopback address (a server of a
---- test); for any other host the key must be given in `control_key`.
---- In a web page connect fetches no key, since few servers let a page
---- read it: the key of `controlplane.tailscale.com` is built in, and any
---- other server's must be given.
+--- [`Control.connect`] fetches the server's Noise key from `GET /key?v=<version>` unless you provide it. It then
+--- upgrades an HTTP/1.1 connection to Tailscale's control protocol (`POST /ts2021`,
+--- `Upgrade: tailscale-control-protocol`). The `X-Tailscale-Handshake` header carries the first Noise handshake
+--- message ([`cosmic.tailnet.noise`]), so the handshake adds no extra round trip. Over the secured stream, the server
+--- may send an "early payload" first (5 bytes `\xff\xff\xffTS`, a 4-byte length, and JSON), which is read and
+--- dropped. After that, HTTP/2 ([`cosmic.http.h2`]) carries every request: `/machine/register` and `/machine/map`.
+--- The Noise key is fetched using the URL's scheme, so over TLS for an `https` URL. The handshake authenticates the
+--- server with this key, and a key read in the clear could be anyone's. For an `https` URL, the upgrade runs over TLS
+--- on its port (443) only. Go falls back to port 80 in the clear, which drops the post-quantum TLS around Noise. This
+--- client tries that fallback only when [`Control.Options.cleartext_fallback`] is set, using the fetched, given, or
+--- built-in key to authenticate the server. An `http` URL runs in the clear only. Its key is fetched in the clear
+--- only from a loopback address (a test server). For any other host, pass the key in `control_key`. In a web page,
+--- connect fetches no key because few servers allow a page to read it. The key for `controlplane.tailscale.com` is
+--- built in, and you must provide any other server's key.
 ---
---- Keys are the caller's to keep: the machine key (one per machine), the
---- node key (one per registration) and the disco key, each an X25519
---- [`Key.Secret`] ([`cosmic.tailnet.key`] writes and reads their text).
---- [`Client.register`] registers a node key with an auth key, or returns
---- the URL a person must visit, which [`Client.register`] with
---- `followup` then waits on. [`Client.poll`] streams the map, calling
---- `on_netmap` with each new [`ControlMap.NetMap`] until the stream ends;
---- [`Client.update`] tells control a node's endpoints without one.
----
---- Everything here runs in a task of [`Poll.run`]: the HTTP/2 client
---- reads and writes in tasks of its own.
+--- The caller keeps three keys: the machine key (one per machine), the node key (one per registration), and the disco
+--- key. Each is an X25519 [`Key.Secret`], and [`cosmic.tailnet.key`] writes and reads their text. [`Client.register`]
+--- registers a node key with an auth key, or returns the URL a person must visit. Calling [`Client.register`] with
+--- `followup` then waits on that URL. [`Client.poll`] streams the map, calling `on_netmap` with each new
+--- [`ControlMap.NetMap`] until the stream ends. [`Client.update`] sends a node's endpoints to control without opening
+--- a map stream. Everything here runs in a task of [`Poll.run`]. The HTTP/2 client reads and writes in tasks of its
+--- own.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -96,8 +82,7 @@ local DECODED_MOST <const> = 64 * 1024 * 1024
 local WATCHDOG_NS <const> = 120 * 1000000000
 --- The most bytes of a c2n request's body, and of its whole answer.
 local C2N_MOST <const> = 1024 * 1024
---- How long a c2n handler may run, and posting its answer back to
---- control may take, each, as Go's.
+--- How long a c2n handler may run, and how long posting its reply back to control may take, matching Go.
 local C2N_HANDLER_NS <const> = 60 * 1000000000
 local C2N_REPLY_NS <const> = 60 * 1000000000
 --- The most c2n requests answered at once; one past them is dropped.
@@ -116,19 +101,15 @@ local ZERO_NODE_KEY <const> = "nodekey:" .. string.rep("0", 64)
 local ZERO_NL_KEY <const> = "nlpub:" .. string.rep("0", 64)
 
 local record Control
-  --- The capability version this client sends, 152: past the versions
-  --- whose map fields [`cosmic.tailnet.control_map`] reads (a peer's
-  --- `HomeDERP` at 111, AllowedIPs of nil at 112), past those at which
-  --- a client honors a rate-limited answer's `Retry-After` (137, 147;
-  --- see [`Control.retry_after`]), and at 152, from which a peer
-  --- takes WireGuard handshakes of hybrid post-quantum keys: control
-  --- tells a peer of 152 or past that this node takes them, so the two
-  --- handshake with ML-KEM-768. The versions between add node
-  --- attributes and c2n paths that a client may ignore.
+  --- The capability version this client sends (152). It is past the versions whose map fields
+  --- [`cosmic.tailnet.control_map`] reads (a peer's `HomeDERP` at 111, nil AllowedIPs at 112). It is also past the
+  --- versions where a client honors `Retry-After` on rate-limited responses (137 and 147; see
+  --- [`Control.retry_after`]). At 152, peers support WireGuard handshakes with hybrid post-quantum keys. Control
+  --- tells peers at 152 or higher that this node accepts them, so both handshake with ML-KEM-768. The versions in
+  --- between add node attributes and c2n paths that a client may ignore.
   CAPABILITY_VERSION: integer
-  --- The `code` of the failure of a register that control refused in a
-  --- response of status 200 with an `Error` field: 403, as for a request
-  --- refused by its status. The failure's kind is "library".
+  --- The failure `code` (403) when control refuses a register in a status 200 response with an `Error` field,
+  --- matching a request refused by its status. The failure's kind is "library".
   REFUSED: integer
 
   --- How to reach a control server: what [`Control.connect`] and
@@ -140,11 +121,9 @@ local record Control
     --- This machine's key, which the server knows the machine by. Keep it:
     --- a new one is a new machine.
     machine: Key.Secret
-    --- The server's Noise key, from `/key` where nil. An `http` URL to
-    --- a host that is not loopback needs it: a key read in the clear
-    --- could be anyone's. So does a program in a web page, where the key
-    --- is not fetched, for any server but Tailscale's own: that one's key
-    --- is built in.
+    --- The server's Noise key, fetched from `/key` when nil. Required for an `http` URL to a non-loopback host,
+    --- because a key read in the clear could be anyone's. In a web page, the key is not fetched, so it is required
+    --- for any server except Tailscale's own (whose key is built in).
     control_key?: Key.Public
     --- The TLS client of an `https` URL; [`Tls.client()`] where nil.
     tls?: Tls.Client
@@ -153,12 +132,10 @@ local record Control
     --- How long connecting may take, each attempt, in nanoseconds: 30
     --- seconds where nil.
     timeout_ns?: integer
-    --- Whether [`Control.connect`] to an `https` URL with no port tries
-    --- port 80 in the clear where the upgrade at port 443 fails, as Go's
-    --- controlhttp does: false where nil. The Noise session there is
-    --- X25519 alone, with no post-quantum TLS around it, and an attacker
-    --- who blocks the upgrade at 443 can force it. The key is still
-    --- fetched over TLS alone, unless it is given or built in.
+    --- Whether [`Control.connect`] tries port 80 in the clear when connecting to an `https` URL with no port fails to
+    --- upgrade at port 443, as Go's controlhttp does. Defaults to false when nil. That Noise session uses X25519
+    --- alone without post-quantum TLS, and an attacker who blocks the upgrade at 443 can force it. The key is still
+    --- fetched over TLS alone, unless given or built in.
     cleartext_fallback?: boolean
   end
 
@@ -168,15 +145,14 @@ local record Control
     node: Key.Secret
     --- The node key this one replaces, when the node's key is rotated.
     old_node?: Key.Public
-    --- A pre-authorized key from the tailnet's admin, which registers
-    --- with no person: nil to have control return a URL to visit.
+    --- A pre-authorized key from the tailnet's admin to register without a person. When nil, control returns a URL to
+    --- visit.
     auth_key?: string
     --- The node's host name, which control names it by.
     hostname: string
     --- More fields of Hostinfo (`OS`, `GoVersion`, `Tags`...), as JSON.
     hostinfo?: {string: Json.Value}
-    --- The `auth_url` a register before returned: this register waits
-    --- for a person to visit it.
+    --- The `auth_url` from an earlier register call. This call waits for a person to visit it.
     followup?: string
     --- Whether the node is removed once it goes offline.
     ephemeral?: boolean
@@ -227,30 +203,25 @@ local record Control
     compress?: boolean
     --- For `poll`: called with each new NetMap, in the poll's task.
     on_netmap?: function(ControlMap.NetMap)
-    --- For `poll`: how long the stream may go with no message, keep-alives
-    --- included, before it is taken for dead: 120 seconds where nil.
+    --- For `poll`: how long the stream may go with no message, keep-alives included, before it is taken for dead. 120
+    --- seconds when nil.
     watchdog_ns?: integer
     --- For `update`: the longest it waits, in nanoseconds; no limit where nil.
     timeout_ns?: integer
-    --- For `poll`: answers control's requests to the node (c2n: a map
-    --- message's `PingRequest` of type `c2n`, which carries an HTTP/1
-    --- request). Each runs in a task of its own, killed past
-    --- `c2n_timeout_ns` (unanswered) or when the client closes; what it
-    --- returns is posted back to control as the HTTP/1 response (a nil
-    --- body is an empty one), and a handler that raises, or returns
-    --- parts that do not format, answers 500. At most 16 run at once, each until its
-    --- answer is posted; one past them is dropped. Nil leaves them
-    --- unanswered, as Go's client does with no c2n handler.
+    --- For `poll`: handles control's requests to the node (c2n, a map message's `PingRequest` of type `c2n` carrying
+    --- an HTTP/1 request). Each request runs in its own task, killed past `c2n_timeout_ns` (unanswered) or when the
+    --- client closes. Its return value is posted back to control as the HTTP/1 response, with a nil body treated as
+    --- empty. A handler that raises, or returns parts that do not format, sends 500. At most 16 run at once, each
+    --- until its response is posted. Any further request is dropped. When nil, requests go unanswered, as in Go's
+    --- client with no c2n handler.
     on_c2n?: function(request: Message.Request): Message.ResponseParts
-    --- For `poll`: how long `on_c2n` may run on one request, in
-    --- nanoseconds: a minute where nil, as Go's.
+    --- For `poll`: how long `on_c2n` may run on one request, in nanoseconds. One minute when nil, as in Go.
     c2n_timeout_ns?: integer
   end
 
-  --- A connection to a control server, from [`Control.connect`]. A
-  --- server may say it takes no more requests on it (HTTP/2's GOAWAY):
-  --- the first one refused after that closes the client, which ends its
-  --- `poll` too, so connect again.
+  --- A connection to a control server, from [`Control.connect`]. A server may say it takes no more requests on the
+  --- connection (HTTP/2's GOAWAY). The first request refused after that closes the client and ends its `poll`, so
+  --- connect again.
   interface Client
     --- The server's host, as the URL names it.
     host: string
@@ -258,26 +229,21 @@ local record Control
     version: integer
     --- The server's Noise key.
     control_key: Key.Public
-    --- Registers `opts.node`: what control answered, or nil and a
-    --- [`Failure`] for a refusal (an HTTP status but 200, its `code`, or
-    --- control's `Error`, in its words, of [`Control.REFUSED`]) or a
-    --- connection that failed.
+    --- Registers `opts.node` and returns control's registration. Returns nil and a [`Failure`] if the connection
+    --- fails or control refuses. A refusal is an HTTP status other than 200 (as `code`) or control's `Error` (in
+    --- control's words, with `code` [`Control.REFUSED`]).
     register: function(Client, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
-    --- Streams the node's map: calls `opts.on_netmap` with each NetMap a
-    --- message leaves, until the server ends the stream or the client is
-    --- closed (true; `on_netmap` may close it), or until
-    --- the connection fails, a message does not read, or none comes in
-    --- `opts.watchdog_ns` (nil and a [`Failure`]). A status of 404 means
-    --- control no longer knows the node. Raises without `on_netmap`.
+    --- Streams the node's map and calls `opts.on_netmap` with each NetMap a message leaves. Returns true when the
+    --- server ends the stream or the client closes (`on_netmap` may close it). Returns nil and a [`Failure`] if the
+    --- connection fails, a message cannot be read, or no message arrives within `opts.watchdog_ns`. A status of 404
+    --- means control no longer knows the node. Raises without `on_netmap`.
     poll: function(Client, opts: Control.MapOptions): (true) | (nil, Failure)
-    --- Tells control the node's endpoints and Hostinfo without a stream
-    --- (a map request with `OmitPeers`), as Go's magicsock has it do
-    --- when its endpoints change: true once control answered 200.
+    --- Sends the node's endpoints and Hostinfo to control without a stream (a map request with `OmitPeers`), as Go's
+    --- magicsock does when its endpoints change. Returns true once control responds with 200.
     update: function(Client, opts: Control.MapOptions): (true) | (nil, Failure)
-    --- Asks control to publish the DNS record `name` of type `kind`
-    --- ("TXT") with `value` for node `node` (`/machine/set-dns`), as
-    --- tailscaled does for an ACME dns-01 check: true once control
-    --- answered 200, nil and a [`Failure`] in control's words otherwise.
+    --- Asks control to publish the DNS record `name` of type `kind` ("TXT") with `value` for node `node`
+    --- (`/machine/set-dns`), as tailscaled does for an ACME dns-01 check. Returns true when control responds with
+    --- 200, or nil and a [`Failure`] in control's words otherwise.
     set_dns: function(Client, node: Key.Public, name: string, kind: string, value: string,
                       timeout_ns?: integer): (true) | (nil, Failure)
     --- Closes the connection. Safe to call more than once.
@@ -298,10 +264,9 @@ local record Attempt
   port: integer
 end
 
---- What a URL names: the host, the `:authority` of requests (the host
---- and any port the URL names, as Go sends its server URL's), and the
---- attempts in order, the first of them as the URL names it, then port
---- 80 in the clear for an `https` URL with no port where `fallback`.
+--- What a URL names: the host, the `:authority` of requests (the host and any port in the URL, as Go sends its server
+--- URL's), and the attempts in order. The first attempt matches the URL. For an `https` URL with no port, `fallback`
+--- adds port 80 in the clear.
 local record Target
   host: string
   authority: string
@@ -382,14 +347,10 @@ local function fetch_key(host: string, attempt: Attempt, opts: Control.Options):
   return key
 end
 
---- The server's Noise key, from `GET /key?v=<version>` at the URL as it
---- names it: over TLS for an `https` URL, with no fallback to the clear,
---- since the key is what authenticates the server from then on. An
---- `http` URL to a host that is not loopback is refused without a dial:
---- give its key in `control_key` instead. Nil and
---- a [`Failure`] where the request failed, or the server sent no
---- `publicKey` (it predates ts2021). Runs in a task of [`Poll.run`] or
---- outside one.
+--- Returns the server's Noise key from `GET /key?v=<version>` at the URL as given. An `https` URL uses TLS with no
+--- fallback to the clear, because the key authenticates the server from then on. An `http` URL to a non-loopback host
+--- is refused without dialing; give its key in `control_key` instead. Returns nil and a [`Failure`] if the request
+--- fails or the server sends no `publicKey` (it predates ts2021). Runs inside or outside a [`Poll.run`] task.
 function Control.server_key(opts: Control.Options): (Key.Public) | (nil, Failure)
   local t, why0 = target(opts.url)
   if t == nil then return nil, why0 end
@@ -406,10 +367,9 @@ function Control.server_key(opts: Control.Options): (Key.Public) | (nil, Failure
   return key
 end
 
---- What reads the secured stream ahead of HTTP/2: on the first read it
---- drops the early payload, where the server sent one, and hands HTTP/2
---- every byte after; where none came, the 9 bytes read are HTTP/2's
---- first frame header, and are handed on first.
+--- Reads the secured stream ahead of HTTP/2. On the first read, it drops the early payload if the server sent one and
+--- hands HTTP/2 every byte after. If none came, the 9 bytes read are HTTP/2's first frame header and are handed on
+--- first.
 local class EarlyReader is Stream.Reader
   --- The secured stream, HTTP/2's first bytes put back once they are read.
   mut source: Stream.Reader
@@ -547,28 +507,24 @@ end
 --- dropped takes its entry with it.
 local waits: mut {Failure: integer} = setmetatable({}, { __mode = "k" })
 
---- How long the failure `why` of a `register`, `poll` or `update`
---- asks the client to wait before asking control again, in
---- nanoseconds, as Go's client takes it: the `Retry-After` of a 429,
---- or of a 503 that has one, in seconds or an HTTP date; 5 to 10
---- seconds where it reads as neither, is not past now or is past an
---- hour; then at most 5 minutes. 0 for any other failure.
+--- Returns how long `why` (from `register`, `poll` or `update`) asks the client to wait before retrying control, in
+--- nanoseconds, as Go's client does. Uses the `Retry-After` of a 429, or of a 503 that has one, in seconds or an HTTP
+--- date. Uses 5 to 10 seconds if the header reads as neither, is not past now, or is past an hour. Caps the wait at 5
+--- minutes. Returns 0 for any other failure.
 function Control.retry_after(why: Failure): integer
   return waits[why] or 0
 end
 
---- The failure of a call control rate-limited, of kind "library",
---- its `code` `status`, which [`Control.retry_after`] gives `wait_ns`
---- for: what a stand-in for [`Control.Client`] returns in a test.
+--- Returns a rate-limited failure of kind "library" with `code` set to `status`, for which [`Control.retry_after`]
+--- returns `wait_ns`. Intended for a test stand-in for [`Control.Client`].
 function Control.rate_limited(message: string, status: integer, wait_ns: integer): Failure
   local why = Failure.coded(message, status)
   waits[why] = wait_ns
   return why
 end
 
---- The failure of a request control answered with `response`'s status,
---- other than 200: of kind "library", its `code` the status, and
---- rate-limited where it asks the client to wait.
+--- Returns a failure of kind "library" for a non-200 `response`, with `code` set to its status and rate-limited when
+--- it asks the client to wait.
 local function status_refusal(what: string, response: H2.Response): Failure
   local wait = retry_after(response)
   -- The status is the failure to tell: a body that cannot be read adds no words to it.
@@ -723,12 +679,10 @@ local class Connected is Control.Client
     return assert(Json.encode(request))
   end
 
-  --- Internal: answers the c2n request a map message's `PingRequest`
-  --- carries, in a task of its own: `handler`'s response, posted to the
-  --- request's URL, which Go posts to `/` where it names no path. A
-  --- payload that is no HTTP/1 request is dropped, as Go drops it, and
-  --- so is a request past the most running at once. A handler that runs
-  --- past `limit_ns` is ended, unanswered.
+  --- Internal: handles the c2n request in a map message's `PingRequest` in its own task. Posts `handler`'s response
+  --- to the request's URL, or to `/` when the URL names no path (as Go does). Drops payloads that are not HTTP/1
+  --- requests, as Go does, and drops requests past the concurrency limit. Ends a handler that runs past `limit_ns`,
+  --- unanswered.
   function answer_c2n(self, ping: {string: Json.Value}, handler: function(Message.Request): Message.ResponseParts,
                       limit_ns: integer)
     local url, payload = ping["URL"], ping["Payload"]
@@ -788,8 +742,7 @@ local class Connected is Control.Client
       forget()
     end)
     self.c2n[task!] = true
-    -- A `<close>` of the handler's that raises as it is killed ends
-    -- nothing more.
+    -- Ignore errors if a handler's `<close>` raises when killed.
     timer = Poll.spawn(function()
       local slept = Clock.sleep(limit_ns)
       if slept == nil then return end
@@ -832,8 +785,7 @@ local class Connected is Control.Client
         end
       end
     end)
-    -- Ends the watchdog and the response however the poll ends, an
-    -- `on_netmap` that raises too.
+    -- Ends the watchdog and response however the poll exits, even if `on_netmap` raises.
     local _ <close>: Watched = { watchdog = watchdog, response = response }
     local compress = opts.compress ~= false
     local function finish(ok: true?, failure?: Failure): (true) | (nil, Failure)
@@ -931,8 +883,7 @@ local class Connected is Control.Client
     end
     for _, task in ipairs(running) do
       self.c2n[task] = nil
-      -- A handler that closes the client is in its own task, which kill
-      -- refuses: it is cancelled, and ends at its next wait.
+      -- If a handler closes the client from its own task, `kill` raises; cancel it so it ends at its next wait.
       local killed, _ = pcall(function() task:kill() end)
       if not killed then task:cancel() end
     end
@@ -941,12 +892,10 @@ local class Connected is Control.Client
   end
 end
 
---- Connects to the control server `opts` names: learns its Noise key
---- (unless `opts.control_key` gives it, or the program is in a web page
---- and the server is Tailscale's, whose key is built in), switches a
---- connection to the control protocol, completes the Noise handshake as
---- `opts.machine`, and starts HTTP/2 over it. Nil and a [`Failure`]
---- naming each attempt's failure. Raises outside a task of [`Poll.run`].
+--- Connects to the control server in `opts`. Learns its Noise key unless `opts.control_key` gives it, or the program
+--- runs in a web page against Tailscale's server (whose key is built in). Switches a connection to the control
+--- protocol, completes the Noise handshake as `opts.machine`, and starts HTTP/2 over it. Returns nil and a
+--- [`Failure`] listing each attempt's failure. Raises outside a task of [`Poll.run`].
 function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failure)
   if not Poll.in_task() then error("tailnet.control: connect runs in a task of Poll.run", 2) end
   if opts.machine.alg ~= "x25519" then error("tailnet.control: the machine key is X25519", 2) end
@@ -971,8 +920,8 @@ function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failur
     if key == nil then return nil, why end
     control = key
   end
-  -- A key of low order, which no server has, leaves the handshake no
-  -- secret: refused here, where Noise.initiate would raise.
+  -- A low-order key (which no server has) leaves the handshake without a secret. Refuse it here because
+  -- Noise.initiate would raise.
   if control.alg ~= "x25519" then return nil, refuse("the server's key is not X25519") end
   local _, low = opts.machine:agree(control)
   if low ~= nil then return nil, refuse("the server's key is of low order: " .. low.message) end

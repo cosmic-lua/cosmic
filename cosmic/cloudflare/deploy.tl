@@ -1,11 +1,13 @@
---- What [`Cloudflare.main`] does: makes what is at Cloudflare agree with an app. core/wasm/worker.mjs is what runs a program there.
+--- Implements [`Cloudflare.main`]: brings Cloudflare into agreement with an app definition. core/wasm/worker.mjs runs
+--- each program there.
 ---
---- What is there is asked first, and everything that can stop a deploy is found before anything is changed: the names are looked
---- up, the programs are built. Then [`plan`] says what differs, and that is made: first the stores, and then the Workers in the
---- app's order. Each step leaves what a second run goes on from.
+--- A deploy reads the remote state first and checks everything that can stop it before changing anything: it resolves
+--- names and builds the programs. [`plan`] then computes the differences, and the deploy applies them in order:
+--- stores first, then Workers in the app's order. Each step leaves state that a second run continues from.
 ---
---- An upload is one request, and Cloudflare changes from the old Worker to the new in one step. A first one of a program also
---- makes the class of durable object that keeps its files, which Cloudflare refuses to make twice.
+--- Each Worker upload is one request, and Cloudflare switches from the old Worker to the new one in one step. The
+--- first upload of a program also creates the durable object class that keeps its files, which Cloudflare refuses to
+--- create twice.
 ---
 --- [`Cloudflare.main`]: init.tl
 --- [`plan`]: plan.tl
@@ -30,24 +32,26 @@ local type Cloudflare = require("cosmic.cloudflare.definition")
 local type Failure = require("cosmic.failure")
 
 local record deploy
-  --- What a run reads and does: what a test stands in for.
+  --- Side effects of a deploy run, replaced by stubs in tests.
   record Io
     env: {string:string}
-    --- Writes a line to standard output: "", or why it did not go; and one to standard error.
+    --- Writes a line to standard output (returning "" or an error message) and to standard error.
     out: function(line: string): string
     err: function(line: string)
-    --- Sends a request to Cloudflare: the response, or nil and why none came.
+    --- Sends a request to Cloudflare and returns the response, or nil and an error message.
     send: remote.Send
-    --- Builds the program `name` at `path` for wasm: its bytes, or nil and why not.
+    --- Builds the program `name` at `path` for wasm and returns its bytes, or nil and an error message.
     build: function(path: string, name: string): string?, string
-    --- The script `name` of core/wasm, or nil and why not.
+    --- Returns the script `name` from core/wasm, or nil and an error message.
     script: function(name: string): string?, string
   end
-  --- The program `name` for wasm that `from`, the database of a program that `cosmic build` made, carries, or nil and why not.
+  --- Returns the wasm bytes for `name` embedded in `from` (a database produced by `cosmic build`), or nil and an
+  --- error message.
   carried: function(from: Sqlite.Handle, name: string): string?, string
-  --- Whether this program is `cosmic`, which can build, however it came to run the deploy.
+  --- Returns whether the running binary is `cosmic` itself (which can build programs), regardless of how the deploy
+  --- was invoked.
   in_cosmic: function(): boolean
-  --- The options of the line.
+  --- Command-line options for deploy.
   mut command: Flags.Command
 end
 
@@ -63,25 +67,25 @@ deploy.command = {
 
 local API <const> = "https://api.cloudflare.com/client/v4/accounts/"
 local TIMEOUT_NS <const> = Clock.seconds(300)
---- The runtime of that day is what core/wasm/worker_check.mjs tests: move the two together.
+--- Matches the compatibility date tested by core/wasm/worker_check.mjs: update both together.
 local COMPATIBLE <const> = "2026-12-01"
---- The scripts that go up beside a program: each is a file of core/wasm.
+--- Scripts uploaded beside a program, each from core/wasm.
 local SCRIPTS <const>: {string} = { "worker.mjs", "worker_files.mjs", "worker_http.mjs", "worker_stores.mjs", "host.mjs" }
 
 --- More than any program that a Worker takes.
 local MOST_BYTES <const> = 1 << 28
 
---- What the line asks for.
+--- Parsed command-line options.
 local record Asked
   --- Only show what would be done.
   plan: boolean
-  --- What to delete, as `d1/notes`.
+  --- Resource to delete, such as `d1/notes`.
   delete?: string
-  --- The secrets to set anew.
+  --- Secrets to update.
   anew: {string:boolean}
 end
 
---- What the line asks for, or nil and why it is refused.
+--- Parses and validates `line` against `app`, returning the options or nil and an error message.
 local function asked_of(line: Flags.Parsed, app: Cloudflare.App): Asked?, string
   if #line.words > 0 then
     return nil, "takes no positional arguments; the program defines what to deploy"
@@ -94,7 +98,7 @@ local function asked_of(line: Flags.Parsed, app: Cloudflare.App): Asked?, string
   end
   local anew: mut {string:boolean} = {}
   for _, name in ipairs(line.all["--secret"] or {}) do
-    -- Whoever gives the value too has it on the screen once and not twice.
+    -- Redacts any value passed with the name so it is not printed a second time.
     if secrets[name] ~= true then
       return nil, "--secret takes the name of a secret of the app, not '" .. (name:gsub("=.*", "=...")) .. "'"
     end
@@ -105,7 +109,7 @@ local function asked_of(line: Flags.Parsed, app: Cloudflare.App): Asked?, string
     if line.set["--plan"] == true or next(anew) ~= nil then
       return nil, "--delete cannot be combined with other flags"
     end
-    -- Somebody else gives a store any name.
+    -- Externally created stores can have any name.
     if delete:match("^worker/[a-z0-9_-]+$") == nil and delete:match("^d1/.") == nil and delete:match("^kv/.") == nil then
       return nil, "--delete takes worker/NAME, d1/NAME or kv/NAME, not '" .. delete .. "'"
     end
@@ -113,7 +117,7 @@ local function asked_of(line: Flags.Parsed, app: Cloudflare.App): Asked?, string
   return { plan = line.set["--plan"] == true, delete = delete, anew = anew }, ""
 end
 
---- What goes up for a Worker.
+--- Upload payload for a Worker.
 local record Content
   hash: string
   --- Of a program.
@@ -122,7 +126,7 @@ local record Content
   site?: files.Site
 end
 
---- What goes up for `worker`, or nil and why it cannot.
+--- Builds or reads the upload payload for `worker`, returning it or nil and an error message.
 local function content_of(io: deploy.Io, worker: Cloudflare.Worker): Content?, string
   local path = worker.program
   if path == nil then
@@ -150,7 +154,7 @@ local function content_of(io: deploy.Io, worker: Cloudflare.Worker): Content?, s
   return { modules = parts, hash = Hash.hex_sha256(table.concat(all, "\0")) }, ""
 end
 
---- Puts the Worker of `step` there: "", or why not. `ids` has the ids of the stores by `kind/name`.
+--- Uploads the Worker for `step`, returning "" or an error message. `ids` maps `kind/name` to store IDs.
 local function put(io: deploy.Io, app: Cloudflare.App, step: plan.Step, content: Content, ids: {string:string}, others: {string}): string
   local worker = step.worker
   local path = "/workers/scripts/" .. worker.name
@@ -183,9 +187,9 @@ local function put(io: deploy.Io, app: Cloudflare.App, step: plan.Step, content:
     end
     metadata, unwritten = Json.encode_any({
       main_module = SCRIPTS[1], compatibility_date = COMPATIBLE, tags = tags, annotations = annotations, bindings = bindings,
-      -- Nobody can read a secret back, so one that the app does not name is told of and not dropped.
+      -- Secrets cannot be read back, so keep any unlisted secret bindings and warn instead of dropping them.
       keep_bindings = { "secret_text" },
-      -- What the program says, and not each request: its log would have the address of whoever asks.
+      -- Log program output only, not per-request invocation logs, which record client addresses.
       observability = { enabled = true, logs = { enabled = true, invocation_logs = false } },
       migrations = if step.first then { new_tag = "v1", new_sqlite_classes = { plan.CLASS } } else nil end,
     })
@@ -200,14 +204,14 @@ local function put(io: deploy.Io, app: Cloudflare.App, step: plan.Step, content:
   return if said.body == nil then said.why else "" end
 end
 
---- Opens or closes the address of the Worker `name` on workers.dev: "", or why not.
+--- Enables or disables the workers.dev address for Worker `name`, returning "" or an error message.
 local function set_address(io: deploy.Io, name: string, open: boolean): string
   local said = remote.ask(io.send, { method = "POST", path = "/workers/scripts/" .. name .. "/subdomain", content_type = "application/json",
     body = '{"enabled":' .. tostring(open) .. ',"previews_enabled":false}' })
   return if said.body == nil then "its workers.dev address could not be updated: " .. said.why else "" end
 end
 
---- Deletes `what`, as `d1/notes`, unless something uses it: "", or why not.
+--- Deletes `what` (such as `d1/notes`) unless something still uses it, returning "" or an error message.
 local function delete(io: deploy.Io, app: Cloudflare.App, what: string): string
   local kind, name = what:match("^(%w+)/(.*)$")
   local store: plan.Kind? = if kind == "d1" then "d1" elseif kind == "kv" then "kv" else nil end
@@ -240,7 +244,7 @@ local function delete(io: deploy.Io, app: Cloudflare.App, what: string): string
     if called == name then id = one end
   end
   if id == nil then return "the account has no " .. what end
-  -- Of any app, or of none.
+  -- Check Workers of any app, including unowned ones.
   for worker, there in pairs(actual.workers) do
     for _, bindings in ipairs({ there.bindings, there.newest }) do
       for _, bound in ipairs(bindings) do
@@ -253,11 +257,11 @@ local function delete(io: deploy.Io, app: Cloudflare.App, what: string): string
   return remote.delete_store(io.send, store, id)
 end
 
---- Runs the line `argv` for `app` and returns the exit code.
+--- Runs the deploy command with `argv` for `app` and returns the exit code.
 function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   local command = deploy.command
   local function complain(why: string)
-    -- What a server says may hold what a terminal acts on.
+    -- Strip control characters so server responses cannot inject terminal escape sequences.
     io.err("deploy: " .. (why:gsub("%c", "?")))
   end
   local function refused(why: string): integer
@@ -299,12 +303,12 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
     return done()
   end
 
-  -- What stops a deploy is asked before the build, which takes longer.
+  -- Check remote state before building, because builds take longer.
   local actual, unknown = remote.actual(io.send, app)
   if actual == nil then return undone(unknown) end
   local taken = plan.refusal(app, actual)
   if taken ~= nil then return undone(taken) end
-  -- Which secrets are missing, and which addresses are open, does not depend on the content.
+  -- Missing secrets and open addresses do not depend on Worker content.
   local early = plan.of(app, actual, {}, asked.anew).steps
   local account, homeless = remote.address(io.send, "/workers/subdomain")
   if account == nil then return undone("the account's workers.dev subdomain: " .. homeless) end
@@ -318,7 +322,7 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   end
   for _, step in ipairs(early) do
     for _, name in ipairs(step.secrets) do
-      -- An empty one is most often one that CI does not have.
+      -- Treat an empty value as unset; in CI it usually means the secret is missing.
       if (io.env[name] or "") == "" then
         return undone(name .. ", a secret of " .. step.worker.name .. ", is not set here" .. (if asked.anew[name] == true then "" else ", and the Worker has none" end))
       end
@@ -358,7 +362,7 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   for _, step in ipairs(difference.steps) do
     local name = step.worker.name
     local there = actual.workers[name]
-    -- What is to be closed is closed before something new is there to see.
+    -- Disable workers.dev before uploading new code so the new Worker is never exposed there.
     if step.address and not step.open and not step.first then
       local why = set_address(io, name, false)
       if why ~= "" then return undone(name .. ": " .. why) end
@@ -378,13 +382,13 @@ function deploy.run(app: Cloudflare.App, argv: {string}, io: deploy.Io): integer
   return done()
 end
 
---- This program's own database, which is always the last.
+--- Returns this program's own database, which is always the last entry.
 local function own(): Sqlite.Handle
   local databases = Store.databases()
   return Array.at(databases, #databases)
 end
 
---- The script `name` that this program carries: `cosmic`, or one that `cosmic build` made of a deploy.
+--- Returns the embedded Worker script `name` from this binary (`cosmic` or a binary built by `cosmic build`).
 local function script(name: string): string?, string
   local rows = own():rows("SELECT data FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = "worker/" .. name } })
   local row = rows and rows[1]
@@ -412,10 +416,10 @@ function deploy.in_cosmic(): boolean
   return main ~= nil and main:text(1) == "cmd.cosmic.main"
 end
 
---- The program `name` at `path` for wasm. One that `cosmic build` made carries it. For one run from its source it is built by the
---- `cosmic` that runs this one, whose own complaints go to standard error.
+--- Returns the wasm bytes for `name` at `path`. A binary built by `cosmic build` reads them from its own database; a
+--- program run from source builds them with the running `cosmic` binary, whose errors go to standard error.
 local function build(path: string, name: string): string?, string
-  -- Any other program would start itself.
+  -- Only `cosmic` can relaunch itself to build; any other binary uses its carried wasm.
   if not deploy.in_cosmic() then return deploy.carried(own(), name) end
   local dir, unmade = Fs.mkdtemp("cosmic-deploy-")
   if dir == nil then return nil, tostring(unmade) end
@@ -436,7 +440,7 @@ local function build(path: string, name: string): string?, string
   return bytes, ""
 end
 
---- The world as it is, for a run with the variables `env`.
+--- Returns the production I/O implementation for a run with `env`.
 function deploy.world(env: {string:string}): deploy.Io
   local function send(request: remote.Request): Http.Reply?, string
     local headers: mut {string:string} = { Authorization = "Bearer " .. (request.token or env["CLOUDFLARE_API_TOKEN"] or "") }

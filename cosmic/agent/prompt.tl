@@ -1,14 +1,11 @@
 --- @public
---- The system prompt of `cosmic agent`, built as pi builds its own: a line
---- of who the model is, the tools in a line each, the rules the tools
---- bring, the project's instructions (each AGENTS.md or CLAUDE.md from
---- the root down to the working directory). It
---- names no path of the machine, only paths relative to the working
---- directory, so sessions in other directories read it from the cache;
---- the working directory and the MCP servers, which differ from one session
---- to the next, are a block of their own after it ([`Prompt.where`]). Code mode adds no section of its own: what a
---- snippet of `run` may do is in that tool's description, so a session
---- that never runs one pays for little more than the tool.
+--- Builds the system prompt for `cosmic agent`, structured like pi's: a role line, one line per tool, tool rules, and
+--- project instructions (each AGENTS.md or CLAUDE.md from the root down to the working directory).
+---
+--- The prompt contains no machine-specific paths, only paths relative to the working directory, so sessions in other
+--- directories can reuse the cached prompt. The working directory and MCP servers vary per session and go in a
+--- separate block after it ([`Prompt.where`]). Code mode adds no section of its own: what a `run` snippet may do
+--- lives in that tool's description, so a session that never runs code pays for little more than the tool itself.
 
 local AgentMcp = require("cosmic.agent.mcp")
 local Fs = require("cosmic.fs")
@@ -27,36 +24,36 @@ local record Prompt
     content: string
   end
 
-  --- What a prompt holds beside the project's instructions.
+  --- What a prompt includes besides the project's instructions.
   record Options
-    --- The tools the model is offered, each a line and its rules; [`Tools.all`] where nil, as an agent's.
+    --- Tools offered to the model, each with its line and rules. Defaults to [`Tools.all`], matching an agent.
     tools?: {Tools.Tool}
-    --- Whether a snippet may run programs (Host.bash), as the agent's `commands`; false where nil.
+    --- Whether a snippet may run programs (Host.bash), matching the agent's `commands`. Defaults to false.
     commands?: boolean
-    --- The cosmic.* modules a snippet may require, a line each, which the prompt lists where run is offered;
-    --- [`Host.modules`]' from this binary's docs where nil, "" for none.
+    --- The cosmic.* modules a snippet may require, one per line, listed when run is offered. Defaults to
+    --- [`Host.modules`] from this binary's docs; use "" for none.
     modules?: string
-    --- What a snippet loads code from, as the agent's `modules` ([`Worker.Options`]); [`Worker.MODULES`] where nil.
-    --- Without `cosmic` the prompt lists no `cosmic.*` module; with `.` it says a snippet may require the working
-    --- directory's own.
+    --- Where a snippet loads code from, matching the agent's `modules` ([`Worker.Options`]). Defaults to
+    --- [`Worker.MODULES`]. Without `cosmic`, the prompt lists no `cosmic.*` modules; with `.`, it says a snippet may
+    --- require modules from the working directory.
     loads?: {string}
-    --- The branch prefix of the agent's GitHub forge (cosmic.agent.github), where a credential is set:
-    --- the prompt then says how a snippet pushes and opens a pull request. Nil for no GitHub credential.
+    --- Branch prefix for the agent's GitHub forge (cosmic.agent.github) when a credential is set. When set, the
+    --- prompt explains how a snippet pushes and opens a pull request. Nil when no GitHub credential is set.
     github?: string
     --- Whether a snippet can ask to have a path opened to the sandbox ([`Host.request_access`]).
     requests?: boolean
   end
 end
 
---- The most bytes of an instructions file that is read.
+--- Maximum size in bytes read from an instructions file.
 local MOST_CONTEXT <const> = 1024 * 1024
 
---- The text of the instructions file `real`, the real name of `path` in the directory `dir`, as [`Prompt.contexts`]
---- takes it; nil and why where it is not taken.
+--- Reads the instructions file `real` (the resolved path of `path` in `dir`) using [`Prompt.contexts`] rules. Returns
+--- nil and a reason if the file is skipped.
 local function instructions_at(path: string, real: string, dir: string): string?, string
   local link, _ = Fs.readlink(path)
   if link ~= nil then
-    -- A repository may hold any link: the agent reads this file itself, outside what its sandbox holds a snippet to.
+    -- A repository can contain any symlink, and the agent reads this file outside the snippet sandbox.
     local tree, _ = Fs.absolute(dir)
     if tree == nil or not Fs.within(real, tree) then return nil, "it links out of its directory" end
     if real:lower():find("%.md$") == nil then
@@ -74,13 +71,11 @@ local function instructions_at(path: string, real: string, dir: string): string?
   return body, ""
 end
 
---- The instructions files that hold for `cwd`: in each directory from
---- the root down to it, its AGENTS.md, else its CLAUDE.md. One is read
---- where it is a regular file of at most 1 MiB; one that is a link, only
---- where it leads to an `.md` file below its own directory, so a
---- repository cannot send the model a key, a `.env` or a `.git/config`
---- of yours. `skipped`, where given, is told of each one left out for that,
---- and why. A link to a file already taken adds nothing, and is not told.
+--- Returns the instructions files for `cwd`: in each directory from the root down to `cwd`, its AGENTS.md or, if
+--- absent, its CLAUDE.md. Reads a regular file of at most 1 MiB. Follows a link only if it resolves to an `.md` file
+--- inside its own directory, so a repository cannot expose a key, a `.env` or a `.git/config` to the model. If
+--- `skipped` is given, calls it for each rejected file with the reason. Ignores a link to a file already included
+--- without calling `skipped`.
 function Prompt.contexts(cwd: string, skipped?: function(line: string)): {Prompt.Context}
   local dirs: mut {string} = {}
   local dir = cwd
@@ -111,9 +106,8 @@ function Prompt.contexts(cwd: string, skipped?: function(line: string)): {Prompt
   return out
 end
 
---- `path`, a file in `cwd` or in a directory above it, as seen from
---- `cwd`: its name, after a `../` for each directory up; `path` itself
---- where it is in neither.
+--- Returns `path` relative to `cwd` when `path` is in `cwd` or an ancestor directory, prefixed with `../` for each
+--- level up. Returns `path` unchanged otherwise.
 local function seen_from(path: string, cwd: string): string
   local dir = Fs.dirname(path)
   local here, up = (cwd:gsub("(.)/+$", "%1")), ""
@@ -125,11 +119,9 @@ local function seen_from(path: string, cwd: string): string
   return up .. Fs.basename(path)
 end
 
---- What follows the system prompt of a session in `cwd`, past its cache
---- mark: the working directory and each of `servers` (its name and what
---- it is for, which a snippet calls by `require("mcp.<name>")`), which the
---- system prompt leaves out so that it is the same in every directory and
---- for every set of servers.
+--- Returns the session-specific block that follows the cached system prompt. Includes `cwd` and each server in
+--- `servers` (its name and purpose, which a snippet loads with `require("mcp.<name>")`). Keeping these out of the
+--- system prompt lets sessions share the same cached prompt across directories and server sets.
 function Prompt.where(cwd: string, servers?: {AgentMcp.Server}): string
   local named: mut {Data.Server} = {}
   for _, server in ipairs(servers or {}) do
@@ -139,8 +131,8 @@ function Prompt.where(cwd: string, servers?: {AgentMcp.Server}): string
   return WhereText.render({ cwd = cwd, servers = if #named > 0 then named else nil end })
 end
 
---- The system prompt for `cwd`, with `contexts` as its project's instructions (each named by its path relative to `cwd`),
---- and `options`' tools.
+--- Builds the system prompt for `cwd` with `contexts` as the project instructions (each using its path relative to
+--- `cwd`) and the tools from `options`.
 -- The words are the text template prompt_text.tmpl (cosmic.template); this fills its record.
 function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.Options): string
   local offered = if options ~= nil and options.tools ~= nil then options.tools else Tools.all() end
@@ -170,7 +162,8 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     if options ~= nil and options.modules ~= nil then
       modules = options.modules
     else
-      -- A binary whose store withholds its docs (a test's) raises on reading them: the prompt lists none then.
+      -- A binary without embedded docs (such as a test binary) raises when reading them; the prompt then lists no
+      -- modules.
       local read, listed = pcall(require("cosmic.agent.host").modules)
       modules = if read then listed else nil end
     end

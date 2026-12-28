@@ -6,9 +6,8 @@ local Xml = require("cosmic.xml")
 
 local record Example end
 
---- A parser takes the text in chunks, split anywhere, and its `feed`
---- returns for each the events it completes: here the item names of a
---- feed, read as it arrives.
+--- A parser takes text in chunks, split anywhere, and `feed` returns the events each chunk completes. This example
+--- reads the item names of a feed as it arrives.
 function Example.parser()
   local p <close> = assert(Xml.parser())
   local titles: mut {string} = {}
@@ -33,9 +32,8 @@ function Example.parser()
   assert(table.concat(titles, "; ") == "One & two; Three")
 end
 
---- `events` reads a document whole; with `namespaces`, a name in one is
---- `{uri}local`. A document that is not well-formed is refused, naming
---- where.
+--- `events` reads a whole document. With `namespaces`, a name in a namespace is `{uri}local`. A document that is not
+--- well-formed is refused, showing where.
 function Example.events()
   local events = assert(Xml.events('<a xmlns="urn:x" id="7">hi</a>', { namespaces = true }))
   local first = assert(events[1])
@@ -46,9 +44,8 @@ function Example.events()
   print(why) -- xml: mismatched tag at line 1, column 9
 end
 
---- `write` turns events back into a document, here one built by hand;
---- a parser reads it back to the same events. It refuses events that are
---- no document, naming the event.
+--- `write` turns events into a document that a parser reads back to the same events. This example builds the events
+--- by hand. `write` refuses events that do not form a document, naming the event.
 function Example.write()
   local text = assert(Xml.write({
     { kind = "start", name = "note", attributes = { to = "Ann & Bob" } },
@@ -61,9 +58,8 @@ function Example.write()
   print(why) -- xml: <a> is not closed
 end
 
---- `tree` reads a small document whole; `child`, `children` and `text`
---- find what it holds. With `local_names`, a name loses its namespace,
---- so `r:id` reads as `id`.
+--- `tree` reads a small document whole. `child`, `children` and `text` find what it holds. With `local_names`, a name
+--- loses its namespace, so `r:id` reads as `id`.
 function Example.tree()
   local root = assert(Xml.tree([[
 <sheets xmlns="urn:main" xmlns:r="urn:rel">
@@ -78,9 +74,8 @@ function Example.tree()
   assert(Xml.text(note) == "Kept whole")
 end
 
---- `subtrees` reads one element at a time from a document fed in
---- chunks, here each `row`, so a document of any size is held a row at
---- a time.
+--- `subtrees` reads one element at a time from a document fed in chunks. This example reads each `row`, so a document
+--- of any size is held one row at a time.
 function Example.subtrees()
   local p <close> = assert(Xml.parser())
   local rows = Xml.subtrees("table/row")
@@ -96,9 +91,8 @@ function Example.subtrees()
   assert(total == 5, tostring(total))
 end
 
---- `writer` writes a document a batch of events at a time to a stream, so
---- a document too large to hold is never held: here a row at a time, to a
---- collector standing in for a file.
+--- `writer` writes a document a batch of events at a time to a stream, without holding the whole document in memory.
+--- This example writes one row at a time to a collector standing in for a file.
 function Example.writer()
   local out = Stream.collect()
   local w = Xml.writer(out)

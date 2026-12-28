@@ -1,9 +1,7 @@
---- A client of DERP, the relay Tailscale nodes fall back on when no
---- direct path joins them: each node keeps a connection to a DERP
---- server, and the server passes each packet sent there to the node
---- whose 32-byte X25519 public key it is addressed to. What is relayed
---- is already sealed end to end (WireGuard packets and disco messages),
---- so the server sees only who talks to whom.
+--- A client for DERP, the relay Tailscale nodes fall back on when no direct path joins them. Each node keeps a
+--- connection to a DERP server, which forwards each packet to the node addressed by its 32-byte X25519 public key.
+--- Relayed traffic (WireGuard packets and disco messages) is sealed end to end, so the server sees only who talks to
+--- whom.
 ---
 ---     Poll.run(function()
 ---       local secret = Key.generate("x25519")
@@ -15,20 +13,16 @@
 ---       end
 ---     end)
 ---
---- [`Derp.connect`] dials the server over TLS, asks for `/derp` with
---- `Upgrade: DERP`, and logs in: the server sends its public key, and
---- the client its own with a ClientInfo sealed to the server with NaCl
---- box. [`Derp.client`] does the same over a stream already open.
+--- [`Derp.connect`] dials the server over TLS, requests `/derp` with `Upgrade: DERP`, and logs in. The server sends
+--- its public key, and the client sends its own with a ClientInfo sealed to the server with NaCl box. [`Derp.client`]
+--- does the same over an existing stream.
 ---
---- A client is used from tasks of [`Poll.run`]: one task calls
---- [`Client.receive`] in a loop, and any task may send at the same
---- time; sends are written one frame at a time, in the order they
---- began. `receive` answers a server's ping with a pong itself. A
---- failure other than a cancel is every later call's too: a caller then
---- connects again.
+--- Use a client from tasks of [`Poll.run`]. One task calls [`Client.receive`] in a loop, while any task may send
+--- concurrently; sends write one frame at a time in the order they began. `receive` replies to server pings with a
+--- pong automatically. Any failure other than a cancel persists for all later calls, so the caller must reconnect.
 ---
---- [`cosmic.tailnet.derp_map`] reads the DERP map a control server
---- sends, whose regions and nodes say where the servers are.
+--- [`cosmic.tailnet.derp_map`] reads the DERP map from a control server, whose regions and nodes say where the
+--- servers are.
 ---
 --- The protocol is Tailscale's, version 2 (derp/derp.go in its tree).
 --- @public
@@ -54,26 +48,22 @@ local Url = require("cosmic.url")
 local HEAD_BYTES <const> = DerpWire.HEAD_BYTES
 local KEY_BYTES <const> = DerpWire.KEY_BYTES
 local MAX_PACKET <const> = 64 * 1024
---- How long looking a server up and connecting may take together, then
---- each wait to secure and log in; and how long after the upgrade's
---- request a read of its answer may begin.
+--- Time limit for looking up a server and connecting together, for each wait to secure and log in, and for a read of
+--- the upgrade response to begin after the request.
 local CONNECT_NS <const> = Clock.seconds(10)
---- How long the addresses a node gives are dialed alone, before those
---- its host name was looked up for beside them: enough to connect and
---- secure to a far server, so a working one is not dialed twice.
+--- How long to dial a node's given addresses alone before also dialing addresses resolved from its host name. This
+--- gives a far server enough time to connect and secure, so a working one is not dialed twice.
 local GIVEN_FIRST_NS <const> = Clock.seconds(1)
---- The port of a server in the clear, `derper -dev`'s, where the map
---- gives none.
+--- The default port for a plain HTTP server (`derper -dev`) when the map gives none.
 local HTTP_PORT <const> = 3340
 
---- A connection to a DERP server, logged in.
+--- A logged-in connection to a DERP server.
 local class Client
   --- This client's 32-byte public key: what peers send to.
   public: string
   --- The server's 32-byte public key.
   server_key: string
-  --- The numeric address of this end of the connection, where
-  --- [`Derp.connect`] dialed it; nil over a stream given.
+  --- The numeric local address of the connection when [`Derp.connect`] dialed it, or nil for a given stream.
   mut local_host?: string
   --- Internal: the stream to the server, read and written. No caller
   --- reads or writes this or any field below.
@@ -88,15 +78,13 @@ local class Client
   box_key: string
   --- Internal: whether a task is writing a frame.
   mut writing: boolean
-  --- Internal: where tasks wait to write, made once one has to.
+  --- Internal: where tasks wait to write, created when a task first has to wait.
   mut turn?: Poll.Notifier
-  --- Internal: runs as `write` leaves, however it leaves: a task
-  --- killed in the middle of a frame breaks the connection.
+  --- Internal: runs whenever `write` exits, because a task killed mid-frame breaks the connection.
   mut written?: Defer
   --- Internal: the failure every later call returns.
   mut failed?: Failure
-  --- Internal: a ping read whose pong is not yet written, returned
-  --- once it is.
+  --- Internal: a received ping whose pong is not yet written. Returned once the pong is written.
   mut ping_held?: DerpWire.Received
   --- Internal: whether `close` has run.
   mut closed: boolean
@@ -111,13 +99,10 @@ local class Client
   --- Internal: how many packets the server's rate has dropped.
   mut dropped: integer
 
-  --- Internal: writes `bytes`, one frame or more, whole, after any frame
-  --- another task is writing. A write that fails, or a task killed in
-  --- it, may have cut a frame short, after which the server would read
-  --- the rest as frames of their own; so it fails every later call, as
-  --- Go's bufio.Writer keeps its error. A wait for another task's write
-  --- that times out or is cancelled writes nothing and leaves the client
-  --- usable. No caller calls it.
+  --- Internal: writes `bytes` (one or more whole frames) after any write in progress from another task. A failed
+  --- write or a task killed mid-write may cut a frame short, causing the server to read the remaining bytes as
+  --- separate frames. Every later call then fails, as Go's bufio.Writer keeps its error. If waiting for another
+  --- task's write times out or is cancelled, nothing is written and the client stays usable. No caller calls it.
   function write(self, bytes: string): (true) | (nil, Failure)
     while true do
       if self.closed then return nil, Failure.new("derp: the client is closed") end
@@ -145,8 +130,7 @@ local class Client
     return true
   end
 
-  --- Internal: whether the server's rate lets `bytes` more go now. No
-  --- caller calls it.
+  --- Internal: returns whether the server's rate limit allows `bytes` more now. No caller calls it.
   function allowed(self, bytes: integer): boolean
     if self.rate <= 0 then return true end
     local now = Clock.monotonic_ns()
@@ -158,12 +142,10 @@ local class Client
     return true
   end
 
-  --- Sends `packet` to the client whose 32-byte public key is `dst`.
-  --- True once it is written, and true too where the server's rate
-  --- ([`Received.rate`]) drops it, as Tailscale's client does; such a
-  --- drop is counted in [`Client.drops`]. Nil
-  --- and a [`Failure`] for a packet past [`Derp.MAX_PACKET`] bytes,
-  --- or a failed write. A `dst` that is not 32 bytes raises.
+  --- Sends `packet` to the client with 32-byte public key `dst`. Returns true once written, and also when the
+  --- server's rate ([`Received.rate`]) drops it, as Tailscale's client does. Such drops are counted in
+  --- [`Client.drops`]. Returns nil and a [`Failure`] if `packet` exceeds [`Derp.MAX_PACKET`] bytes or the write
+  --- fails. Raises if `dst` is not 32 bytes.
   function send(self, dst: string, packet: string): (true) | (nil, Failure)
     if #dst ~= KEY_BYTES then error("derp: dst must be a 32-byte public key", 2) end
     if #packet > MAX_PACKET then
@@ -177,13 +159,10 @@ local class Client
     return self:write(DerpWire.frame(DerpWire.SEND_PACKET, dst .. packet))
   end
 
-  --- Sends each `{dst, packet}` of `packets`, as [`Client.send`] does,
-  --- in one write: what a busy sender has queued goes out together, as
-  --- Go's buffered writer flushes it. A packet past [`Derp.MAX_PACKET`],
-  --- or past the server's rate, is dropped and counted in
-  --- [`Client.drops`]. True unless the write failed; nil and a
-  --- [`Failure`] then. A `dst` that is not 32 bytes raises before any
-  --- packet is counted against the rate.
+  --- Sends each `{dst, packet}` in `packets` in one write, like [`Client.send`], so queued packets go out together as
+  --- Go's buffered writer flushes them. Any packet over [`Derp.MAX_PACKET`] bytes or over the server's rate is
+  --- dropped and counted in [`Client.drops`]. Returns true on success, or nil and a [`Failure`] if the write fails.
+  --- Raises if any `dst` is not 32 bytes, before counting any packet against the rate.
   function send_all(self, packets: {{string}}): (true) | (nil, Failure)
     for _, item in ipairs(packets) do
       if #item[1]! ~= KEY_BYTES then error("derp: dst must be a 32-byte public key", 2) end
@@ -201,14 +180,13 @@ local class Client
     return self:write(table.concat(frames))
   end
 
-  --- How many packets [`Client.send`] and [`Client.send_all`] have
-  --- dropped, too long or past the server's rate: a server that sets a rate too low to carry anything shows here.
+  --- Returns how many packets [`Client.send`] and [`Client.send_all`] have dropped for being too long or over the
+  --- server's rate. A server whose rate is too low to carry anything shows here.
   function drops(self): integer
     return self.dropped
   end
 
-  --- Sends a ping of 8 bytes `data`, which the server returns in a
-  --- `pong`. Other lengths raise.
+  --- Sends a ping with 8-byte `data`, which the server returns in a `pong`. Raises if `data` is not 8 bytes.
   function ping(self, data: string): (true) | (nil, Failure)
     if #data ~= 8 then error("derp: a ping's data must be 8 bytes", 2) end
     return self:write(DerpWire.frame(DerpWire.PING, data))
@@ -220,15 +198,11 @@ local class Client
     return self:write(DerpWire.frame(DerpWire.NOTE_PREFERRED, if preferred then "\1" else "\0" end))
   end
 
-  --- The next message the server sends, waiting for it: a packet, or
-  --- one that says something of the connection or a peer. A frame of
-  --- a type this client does not know is passed over, as the protocol
-  --- has it. A `ping` is answered with a `pong` before it is returned.
-  --- Nil and a [`Failure`] of kind "cancelled" consumes nothing and
-  --- leaves the client usable; any other failure (the connection ended
-  --- or went [`Derp.DEAD_NS`] without a frame, a malformed frame, a
-  --- write that failed) is every later call's. One task receives at a
-  --- time.
+  --- Waits for and returns the next message from the server: a packet, or a message about the connection or a peer.
+  --- Unknown frame types are skipped, as the protocol specifies. For a `ping`, sends a `pong` before returning it.
+  --- Returning nil and a [`Failure`] of kind "cancelled" consumes nothing and leaves the client usable. Any other
+  --- failure (a closed connection, [`Derp.DEAD_NS`] without a frame, a malformed frame, or a failed write) is
+  --- returned by every later call. Only one task may receive at a time.
   function receive(self): (DerpWire.Received) | (nil, Failure)
     if self.closed then return nil, Failure.new("derp: the client is closed") end
     local failed = self.failed
@@ -260,7 +234,7 @@ local class Client
         if message.kind == "ping" then
           local ok, unsent = self:write(DerpWire.frame(DerpWire.PONG, assert(message.data)))
           if not ok then
-            -- Kept, so the next call answers it and returns it.
+            -- Kept so the next call sends the pong and returns this ping.
             self.ping_held = message
             return nil, unsent
           end
@@ -293,46 +267,39 @@ local record Derp
   type Kind = DerpWire.Kind
   --- What the server sent, as [`Client.receive`] returns it.
   type Received = DerpWire.Received
-  --- A connection to a DERP server, logged in, returned by
-  --- [`Derp.connect`] and [`Derp.client`]. A class, so a `<close>` local
-  --- holds one.
+  --- A logged-in connection to a DERP server, returned by [`Derp.connect`] and [`Derp.client`]. Because it is a
+  --- class, a `<close>` local can hold one.
   type Client = Client
 
-  --- What [`Derp.connect`] and [`Derp.client`] take.
+  --- Options for [`Derp.connect`] and [`Derp.client`].
   record Options
-    --- The host the request names (`Host`). [`Derp.connect`] gives the
-    --- host it dials; [`Derp.client`] sends "localhost" when nil.
+    --- The `Host` header for the request. [`Derp.connect`] uses the host it dials; [`Derp.client`] sends "localhost"
+    --- when nil.
     host?: string
-    --- The server's 32-byte public key, when known (from
-    --- [`Client.server_key`] of an earlier connection): the request then
-    --- asks the server to skip its HTTP response (`Derp-Fast-Start`)
-    --- and the login goes with it. The login still waits for the
-    --- server's key frame, and fails where the key differs; Go's client
+    --- The server's 32-byte public key when known (from [`Client.server_key`] on an earlier connection). When set,
+    --- the request asks the server to skip its HTTP response (`Derp-Fast-Start`) and sends the login with the
+    --- request. Login still waits for the server's key frame and fails if the key differs, whereas Go's client
     --- returns without waiting.
     server_key?: string
     --- Tells the server, once logged in, that this is the client's home
     --- server ([`Client.note_preferred`]).
     preferred?: boolean
-    --- Of [`Derp.connect`]: the TLS client to dial with, in place of one
-    --- that trusts what [`cosmic.http`] does: a private CA's, say. A
-    --- [`cosmic.tailnet.derp_map.Node`] with `insecure_for_tests` or a
-    --- `sha256-raw:` cert name makes its own.
+    --- For [`Derp.connect`]: the TLS client to dial with instead of one that trusts what [`cosmic.http`] does, such
+    --- as one for a private CA. A [`cosmic.tailnet.derp_map.Node`] with `insecure_for_tests` or a `sha256-raw:` cert
+    --- name creates its own.
     tls?: Tls.Client
-    --- Of [`Derp.connect`] to a [`cosmic.tailnet.derp_map.Node`]: dials
-    --- it over plain HTTP, at port 3340 where its `derp_port` is 0, its
-    --- certificate not asked for: `derper -dev`'s server. With a URL,
-    --- whose scheme says which, it raises.
+    --- For [`Derp.connect`] with a [`cosmic.tailnet.derp_map.Node`]: dials over plain HTTP (port 3340 when
+    --- `derp_port` is 0) without requesting a certificate, for `derper -dev`. Raises when given with a URL, because
+    --- the URL scheme chooses HTTP or HTTPS.
     http?: boolean
-    --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
-    --- takes it, for tests.
+    --- For [`Derp.connect`]: host resolution options passed to [`Net.resolve`], for tests.
     resolve?: Net.ResolveOptions
   end
 
-  --- The most bytes of a packet [`Client.send`] sends, 64 KiB.
+  --- The maximum packet size [`Client.send`] sends, 64 KiB.
   MAX_PACKET: integer
-  --- How long a connection may go with nothing from the server before
-  --- it is taken as dead: two of the server's keepalive spans of 60
-  --- seconds.
+  --- How long a connection may receive nothing from the server before it is considered dead: two 60-second server
+  --- keepalive intervals.
   DEAD_NS: integer
 
   --- A `peer_gone` reason: the peer disconnected from this server.
@@ -352,8 +319,7 @@ Derp.NOT_HERE = 0x01
 -- TODO: take the server's key from the meta certificate (CN "derpkey"
 -- and the key's hex) of a TLS 1.3 chain for a fast start on the first
 -- connection, once cosmic.tls returns a server's whole chain, not its leaf.
---- The request that upgrades a connection to DERP, or nil and why
---- `host` cannot be written in one.
+--- Returns the HTTP request that upgrades a connection to DERP, or nil and a failure if `host` cannot be formatted.
 local function upgrade_request(host: string, path: string, fast: boolean): (string) | (nil, Failure)
   local fields: mut {Message.Field} = {
     { name = "Host", value = host }, { name = "User-Agent", value = "cosmic" },
@@ -363,7 +329,7 @@ local function upgrade_request(host: string, path: string, fast: boolean): (stri
   return Message.format_request({ method = "GET", target = path, fields = fields })
 end
 
---- Reads the server's key frame from `frames`: its key, or nil and why.
+--- Reads the server's key frame from `frames` and returns its key, or nil and a failure.
 local function server_key_of(frames: DerpWire.Frames): (string) | (nil, Failure)
   local frame, why = frames:next()
   if frame == nil then return nil, Failure.within(why, "derp: reading the server's key") end
@@ -377,16 +343,16 @@ local function server_key_of(frames: DerpWire.Frames): (string) | (nil, Failure)
   return payload:sub(#DerpWire.MAGIC + 1, #DerpWire.MAGIC + KEY_BYTES)
 end
 
---- The key `secret` and the server of public key `server_key` seal
---- under, or nil and why: a key of low order shares none.
+--- Returns the shared box key for `secret` and `server_key`, or nil and a failure (a low-order key has no shared
+--- key).
 local function shared_key(secret: Key.Secret, server_key: string): (string) | (nil, Failure)
   local server, why = Key.public("x25519", server_key)
   if server == nil then return nil, why end
   return Cipher.box_key(secret, server)
 end
 
---- [`Derp.client`] with the stream's closer, the path asked for, and whether the stream is `bare`: a WebSocket, whose
---- handshake was the upgrade.
+--- Implements [`Derp.client`] with a custom `closer`, request `path`, and `bare` flag (true for a WebSocket, whose
+--- handshake already performed the upgrade).
 local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: function(): (true) | (nil, Failure),
                          secret: Key.Secret, host: string, path: string, opts: Derp.Options,
                          bare: boolean): (Derp.Client) | (nil, Failure)
@@ -436,7 +402,7 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
   }
   c.written = Defer.new(function()
     if c.writing then
-      -- Left in the middle of a write: a task killed there.
+      -- Exited mid-write because the task was killed.
       c.writing = false
       if c.failed == nil then
         c.failed = Failure.new("derp: a task was killed while writing a frame")
@@ -444,7 +410,7 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
     end
     local turn = c.turn
     if turn == nil then return end
-    -- A failure wakes every waiter, each to return it; else the next.
+    -- On failure, wake every waiter so each returns the failure; otherwise wake the next waiter.
     if c.failed ~= nil then turn:notify_all() else turn:notify_one() end
   end)
   if opts.preferred == true then
@@ -454,17 +420,13 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
   return c
 end
 
---- Logs `secret`, an X25519 key, in to the DERP server at the other end
---- of a stream already open: sends the HTTP upgrade for `/derp` at
---- `opts.host`, reads the 101 and the server's key, and sends the
---- client's. It does not wait for the server's info, which
---- [`Client.receive`] returns first. The client owns both ends and
---- closes them. Nil and a [`Failure`] where the server refuses the
---- upgrade or its greeting is malformed; the ends are left open then.
---- Raises on an option of the wrong shape and on a key not X25519.
+--- Logs in with X25519 key `secret` to the DERP server on an open stream. Sends the HTTP upgrade for `/derp` at
+--- `opts.host`, reads the 101 response and the server's key, and sends the client's. Does not wait for the server's
+--- info, which [`Client.receive`] returns first. The returned client owns both stream ends and closes them. Returns
+--- nil and a [`Failure`] if the server refuses the upgrade or sends a malformed greeting, leaving both ends open.
+--- Raises if an option has the wrong shape or `secret` is not an X25519 key.
 ---
---- [`Derp.connect`] dials, then calls this; a test calls it over a
---- connection to a server of its own.
+--- [`Derp.connect`] dials and then calls this; tests call it over a connection to their own server.
 function Derp.client(reader: Stream.Reader, writer: Stream.Writer, secret: Key.Secret,
                      opts?: Derp.Options): (Derp.Client) | (nil, Failure)
   if secret.alg ~= "x25519" then error("derp: the secret must be an X25519 key", 2) end
@@ -477,10 +439,9 @@ end
 
 --- One family of addresses [`Derp.connect`] dials.
 local record Slot
-  --- The address, dialed as it is; nil to resolve the host.
+  --- The address to dial directly, or nil to resolve the host.
   address?: string
-  --- Of a host resolved: the family taken, "ipv4" or "ipv6"; nil for
-  --- either.
+  --- For a resolved host: the address family to use, "ipv4" or "ipv6", or nil for either.
   family?: string
 end
 
@@ -492,16 +453,14 @@ local record Target
   secure: boolean
   --- What is dialed, in turn.
   slots: mut {Slot}
-  --- The name the server's certificate is verified against, where it
-  --- is not `host`.
+  --- The name to verify the server's certificate against when it differs from `host`.
   mut cert_name?: string
-  --- The SHA-256 of the certificate expected, hex, where its chain is
-  --- not verified.
+  --- The expected certificate's SHA-256 in hex when the certificate chain is not verified.
   mut cert_sha256?: string
   insecure: boolean
 end
 
---- The target a URL, or a host with or without a port, names.
+--- Parses a URL, or a host with or without a port, into a target.
 local function url_target(text: string): (Target) | (nil, Failure)
   local url = if text:find("://", 1, true) then text else "https://" .. text end
   local parts, why = Url.parse(url)
@@ -519,14 +478,11 @@ local function url_target(text: string): (Target) | (nil, Failure)
   }
 end
 
--- TODO: dial a node's IPv6 first where it is preferred, as Go's
--- dialNode does, once magicsock knows which family works; its IPv4 is
--- dialed first, and the two raced ([`Net.dial`]).
---- The target `node` names. Its `ipv4` and `ipv6` each say how that
---- family is dialed, as Go's dialNode reads them: empty or nil, by
---- resolving the host name; an address of the family, that address;
---- anything else ("none"), not at all. Where `http`, it is dialed in
---- the clear, and its cert name is not looked at.
+-- TODO: dial a node's IPv6 first when preferred, as Go's dialNode does, once magicsock knows which family works.
+-- Until then, IPv4 is dialed first and the two are raced ([`Net.dial`]).
+--- Builds a target from `node`. Its `ipv4` and `ipv6` fields control how each family is dialed, matching Go's
+--- dialNode: empty or nil resolves the host name, an address of that family dials it directly, and anything else
+--- ("none") skips that family. When `http` is true, dials over plain HTTP and ignores the cert name.
 local function node_target(node: DerpMap.Node, http: boolean): (Target) | (nil, Failure)
   if node.host_name == "" then
     return nil, Failure.new("derp: node " .. node.name .. " names no host")
@@ -559,7 +515,7 @@ local function node_target(node: DerpMap.Node, http: boolean): (Target) | (nil, 
   return t
 end
 
---- The TLS client that dials `t`, or nil and why.
+--- Returns the TLS client for dialing `t`, or nil and a failure.
 local function tls_for(t: Target, given?: Tls.Client): (Tls.Client) | (nil, Failure)
   if t.insecure or t.cert_sha256 ~= nil then
     -- What a relay carries is sealed end to end (WireGuard, NaCl box)
@@ -571,7 +527,7 @@ local function tls_for(t: Target, given?: Tls.Client): (Tls.Client) | (nil, Fail
   return Tls.client({ classical = true })
 end
 
---- The addresses `t` gives, in turn.
+--- Returns the explicit addresses in `t`, in order.
 local function given_addresses(t: Target): {string}
   local addresses: mut {string} = {}
   for _, slot in ipairs(t.slots) do
@@ -581,9 +537,8 @@ local function given_addresses(t: Target): {string}
   return addresses
 end
 
---- The addresses the host of `t` has, looked up as `resolve` says
---- within what is left to `deadline`, of each family `t` gives no
---- address of, or nil and why there is none.
+--- Resolves `t.host` using `resolve` within the time remaining until `deadline`. Returns the resolved addresses for
+--- each family that `t` does not give an address for, or nil and a failure if none are found.
 local function looked_up(t: Target, resolve: Net.ResolveOptions?, deadline: integer): ({string}) | (nil, Failure)
   local how = resolve or {}
   local left_ns = math.max(deadline - Clock.monotonic_ns(), 0)
@@ -603,15 +558,14 @@ local function looked_up(t: Target, resolve: Net.ResolveOptions?, deadline: inte
   return addresses
 end
 
---- Two dials of one server, of which the first to connect is kept. As
---- the scope that holds it ends, by a kill too, it cancels the tasks
---- still dialing and closes a connection no one took.
+--- Races two dials to one server and keeps the first connection. When its scope ends, including on a kill, it cancels
+--- any tasks still dialing and closes an unclaimed connection.
 local class Race
   mut tasks: {Poll.Task}
   mut conn?: Net.Conn
   mut over: boolean
 
-  --- Takes `conn`, or closes it where it comes second.
+  --- Takes `conn`, or closes it if it arrives second.
   function offer(self, conn: Net.Conn)
     if self.over or self.conn ~= nil then
       local _, _ = conn:close()
@@ -632,11 +586,9 @@ local class Race
   end
 end
 
---- `dial`'s connection to an address of `given`, or to one `look_up`
---- finds: the lookup runs beside the dial of `given`, so that a resolver
---- that does not answer costs those addresses no time. What it finds is
---- dialed once `given` fails or has had GIVEN_FIRST_NS. Nil and why
---- where neither connects.
+--- Returns `dial`'s connection to an address in `given` or one returned by `look_up`, or nil and a failure if neither
+--- connects. The lookup runs alongside the dial of `given`, so an unresponsive resolver does not delay `given`.
+--- Addresses from `look_up` are dialed once `given` fails or GIVEN_FIRST_NS elapses.
 local function raced(given: {string}, look_up: function(): ({string}) | (nil, Failure),
                      dial: function({string}): (Net.Conn) | (nil, Failure)): (Net.Conn) | (nil, Failure)
   local won: Net.Conn? = nil
@@ -690,7 +642,7 @@ end
 -- a node's `cert_name`, as Go's SetConfigExpectedCert does, once
 -- cosmic.tls verifies a name other than the one it asks for; the
 -- cert name is asked for in its place.
---- A connection to `t`, secured where it is https, or nil and why.
+--- Returns a connection to `t`, secured if it is https, or nil and a failure.
 local function dialed(t: Target, given?: Tls.Client, resolve?: Net.ResolveOptions): (Net.Conn) | (nil, Failure)
   local deadline = Clock.monotonic_ns() + CONNECT_NS
   if t.port < 1 or t.port > 65535 then
@@ -741,31 +693,22 @@ end
 
 -- TODO: connect again with backoff, and go through a region's nodes in
 -- turn, in a wrapper magicsock owns: a client here is one connection.
---- Dials the DERP server `target` names and logs `secret`, an X25519
---- key, in to it ([`Derp.client`]). `target` is a URL
---- (`https://derp.example.com/derp`, or `http://` for a server in the
---- clear, such as `derper -dev`'s), a host with an optional port, taken
---- as https, or a [`cosmic.tailnet.derp_map.Node`] of a
+--- Dials the DERP server named by `target` and logs in with `secret`, an X25519 key ([`Derp.client`]). `target` is a
+--- URL (`https://derp.example.com/derp`, or `http://` for plaintext such as `derper -dev`), a host with an optional
+--- port (using https), or a [`cosmic.tailnet.derp_map.Node`] of a
 --- [`cosmic.tailnet.derp_map.Map`]: its IPv4 and then its IPv6 addresses
---- are dialed as its `ipv4` and `ipv6` say, its `derp_port` in place of
---- 443, and its `cert_name` verified (asked for by SNI in place of its
---- host name). A host name resolves to every address it
---- has, and they are raced as [`Net.dial`] races them, the families in
---- turn, until one connects. A [`cosmic.tailnet.derp_map.Node`] that
---- gives an address of one family alone is dialed there at once, while its host name is looked
---- up for the other, whose addresses are dialed too once the first
---- fails or has had a second. Nil and a [`Failure`]
---- where none connects, TLS fails, or the login fails.
+--- are dialed according to `ipv4` and `ipv6`, using `derp_port` instead of 443 and verifying `cert_name` (sent as SNI
+--- instead of its host name). A host name resolves to all its addresses, which [`Net.dial`] races across address
+--- families until one connects. For a [`cosmic.tailnet.derp_map.Node`] with only one address family, that address is
+--- dialed immediately while its host name is resolved for the other; those addresses are dialed once the first fails
+--- or after one second. Returns nil and a [`Failure`] if no address connects, TLS fails, or login fails.
 ---
---- Looking the host up, connecting and securing last at most 10 seconds
---- together, and each wait to log in at most as long. No read of the
---- upgrade's answer begins past 10 seconds from its request. Once logged
---- in, a wait lasts at most [`Derp.DEAD_NS`], twice the span the server
---- sends a keepalive in.
+--- Host lookup, connecting, and TLS take at most 10 seconds total, and each login wait lasts at most 10 seconds. No
+--- read of the upgrade response begins more than 10 seconds after the request. Once logged in, each wait lasts at
+--- most [`Derp.DEAD_NS`], twice the server's keepalive interval.
 ---
---- In a web page the browser opens a WebSocket, looks the host up and
---- checks its certificate by its host name: `tls` fails there, and so does
---- a node whose `cert_name` is another name or a certificate's hash.
+--- In a web page, the browser opens a WebSocket, resolves the host, and verifies the certificate against the host
+--- name. `tls` fails there, as does a node whose `cert_name` is another name or a certificate hash.
 function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
                       opts?: Derp.Options): (Derp.Client) | (nil, Failure)
   if secret.alg ~= "x25519" then error("derp: the secret must be an X25519 key", 2) end

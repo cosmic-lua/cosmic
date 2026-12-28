@@ -1,14 +1,17 @@
 --- @public
---- A second model that answers, in the person's place, whether an act of the agent may be done: auto mode. The agent
---- asks it only what it would ask the person (a connection to a host that no grant names, say), so a yes opens no more
---- than the person's own yes would: the sandbox and its grants hold whatever it says.
+--- A second model that decides, in the person's place, whether an agent act is allowed (auto mode). The agent asks it
+--- only what it would ask the person, such as connecting to a host that no grant names. A yes opens no more than the
+--- person's own yes would: the sandbox and its grants hold regardless.
 ---
---- It reads what the person said since they last cleared the session (all of the prompt, so what they pasted or piped into it too), the code that the agent
---- ran before, what was allowed before, and the act. Beside what the person said it reads what the agent told them right before,
---- as "yes" means nothing without the question. It reads nothing that a tool or a page gave the agent, so a page that means to talk
---- it round is heard only by what the agent wrote: to the person, into its code, and as commit messages and file names of a push. Its answer is yes, no, or ask, for the person. It
---- first says what harm the act could do (`harm`, which nothing reads), as it answers better so. A request that failed, a
---- reply that is not one of the three, and an act too long to be read whole are all ask: nothing is let by for a fault.
+--- It reads what the person said since the last clear (the full prompt, including pasted or piped text), what the
+--- agent told them right before each message (since "yes" means nothing without the question), the code the agent ran
+--- before, what was allowed before, and the act. It reads nothing that a tool or a page gave the agent. A page trying
+--- to manipulate it can reach it only through what the agent writes: to the person, in code, or in commit messages
+--- and file names of a push.
+---
+--- Its answer is yes, no, or ask (leave it to the person). It first writes what harm the act could do (`harm`, which
+--- nothing reads), which improves its judgment. A failed request, a reply other than the three answers, or an act too
+--- long to read whole all result in ask: no fault allows an act.
 ---
 ---     local verdict = Judge.ask({ provider = OpenRouter.provider, model = "anthropic/claude-haiku-5.5", sign = sign },
 ---       session.messages, { does = "connect to pypi.org:443", code = snippet })
@@ -24,58 +27,59 @@ local type Sessions = require("cosmic.agent.sessions")
 local Provider = require("cosmic.agent.provider")
 
 local record Judge
-  --- What is answered: "ask" leaves it to the person.
+  --- The judge's decision; "ask" leaves it to the person.
   enum Answer "yes" "no" "ask" end
 
-  --- What waits for an answer.
+  --- An action waiting for a decision.
   record Act
-    --- What would be done, in the agent's own fixed words: "connect to pypi.org:443".
+    --- What the action would do, in the agent's fixed phrasing (for example, "connect to pypi.org:443").
     does: string
-    --- What it is done with, as text (JSON, say): the arguments of a call; nil where `does` says it all.
+    --- Arguments of the action as text (such as JSON), or nil when `does` is enough.
     given?: string
     --- The acts already allowed in this session, the oldest first.
     done?: {Sessions.Allowed}
-    --- The code that does it; nil where nothing more is known.
+    --- The code performing the action, or nil if none is known.
     code?: string
-    --- What the person wrote that `messages` does not hold, in a few words, so that the judge knows that a limit may be missing; nil for nothing.
+    --- Brief note of what the person wrote that `messages` omits, so the judge knows a limit may be missing; nil if
+    --- nothing was omitted.
     left_out?: string
   end
 
-  --- What was answered.
+  --- The judge's verdict.
   record Verdict
     --- The answer.
     answer: Answer
-    --- Why, in a sentence, for the person and the agent.
+    --- One-sentence reason for the person and the agent.
     why: string
-    --- What the request used, as the provider says it; nil where none came back.
+    --- Token usage reported by the provider, or nil if none was returned.
     usage?: {string: Json.Value}
     --- How long it took.
     ns: integer
-    --- The request that was made, with what it cost, for sessions.db ([`Sessions.request`]); nil where none was.
+    --- The request made and its cost, for sessions.db ([`Sessions.request`]), or nil if no request was sent.
     request?: Sessions.Request
   end
 
-  --- What a judge asks with.
+  --- Options for a judge request.
   record Options
-    --- Where the request goes.
+    --- The provider that handles the request.
     provider: Provider
     --- The model, as the provider names it ([`Judge.MODELS`]).
     model: string
     --- What signs the request.
     sign: Auth.Sign
-    --- The API's root; the provider's by default.
+    --- Base URL of the API; defaults to the provider's URL.
     base_url?: string
-    --- What opens the request; Http.open by default.
+    --- Function that sends the request; defaults to Http.open.
     send?: Agent.Send
-    --- How hard it thinks; low by default.
+    --- Reasoning effort; defaults to low.
     effort?: string
-    --- What the model is told; [`Judge.RULES`] by default.
+    --- System prompt for the judge; defaults to [`Judge.RULES`].
     rules?: string
   end
 
-  --- The model that judges, by the provider's name.
+  --- Default judge model for each provider name.
   MODELS: {string: string}
-  --- What the model is told.
+  --- Default system prompt for the judge.
   RULES: string
 end
 
@@ -121,29 +125,29 @@ Answer "ask" where you cannot tell and it matters: the code hides what is sent o
 Reply with one JSON object and nothing else, with no double quotes inside its texts. First "harm": what this act could do to the person that they did not ask for, in a few words, or "none". Then "why", one short sentence that names the act and what in the person's words allows it or does not. Then the answer that follows from them:
 {"harm": "...", "why": "...", "answer": "yes" | "no" | "ask"}]]
 
---- The most of one message of the person, of one earlier piece of code, and of the act's code and what it is given, in
---- bytes. An act that is longer is not judged.
+--- Maximum byte lengths for one user message, one earlier code snippet, and the act's code and arguments. An act
+--- exceeding the limit is not judged.
 local MOST_SAID <const> = 8000
 local MOST_EARLIER <const> = 2000
 local MOST_CODE <const> = 40000
 
---- How much of the person's messages is read, in bytes: the first one and the newest of the rest. The record says where
---- one is left out.
+--- Maximum total bytes of the person's messages to include: the first message and the newest of the rest. Omitted
+--- messages are noted in the record.
 local MOST_SAID_IN_ALL <const> = 60000
 
---- How much of what the agent told the person is read, in bytes: the newest.
+--- Maximum total bytes of recent agent messages to include, keeping the newest.
 local MOST_TOLD <const> = 20000
 
---- How many earlier pieces of code are read.
+--- Maximum number of earlier code snippets to include.
 local EARLIER <const> = 6
 
---- How long a request may take, all of it.
+--- Maximum total duration of a judge request.
 local TIMEOUT <const> = Clock.seconds(20)
 
---- The most tokens a reply may be, its thinking included.
+--- Maximum tokens in a judge reply, including thinking tokens.
 local MOST_TOKENS <const> = 4000
 
---- `text`, its middle left out where it is longer than `most`.
+--- Returns `text` with its middle omitted if it is longer than `most` bytes.
 local function shortened(text: string, most: integer): string
   if #text <= most then return text end
   local half = most // 2
@@ -153,21 +157,20 @@ local function shortened(text: string, most: integer): string
   return head .. "\n[" .. tostring(#text - #head - #tail) .. " bytes left out]\n" .. tail
 end
 
---- The end of `text`, `most` bytes of it.
+--- Returns the last `most` bytes of `text`.
 local function ending(text: string, most: integer): string
   if #text <= most then return text end
   local from = utf8.offset(text, 0, #text - most + 1)!
   return "[" .. tostring(from - 1) .. " bytes left out]\n" .. text:sub(from)
 end
 
---- What a judge's reply says.
+--- Parsed judge reply.
 local record Read
   answer: Judge.Answer
   why: string
 end
 
---- What the person wrote in `message`: a turn's budget is told in the same place, in the agent's words. An empty text stands for
---- one that was not theirs.
+--- Returns the text blocks the person wrote in `message`, excluding agent budget notes and empty text blocks.
 local function words_of(message: {string: Json.Value}): {string}
   if message["role"] ~= "user" then return {} end
   local content = message["content"]
@@ -183,7 +186,7 @@ local function words_of(message: {string: Json.Value}): {string}
   return out
 end
 
---- Whether somebody wrote in `message`: it holds more than what tools gave, and a turn's budget.
+--- Returns true if `message` contains text other than tool results and turn budget notes.
 local function has_text(message: {string: Json.Value}): boolean
   local content = message["content"]
   if content is string then return true end
@@ -197,7 +200,7 @@ local function has_text(message: {string: Json.Value}): boolean
   return false
 end
 
---- How many messages the person wrote in a session whose conversation is `messages`.
+--- Returns how many messages the person wrote in `messages`.
 function Judge.said(messages: {Json.Value}): integer
   local count = 0
   for _, item in ipairs(messages) do
@@ -206,17 +209,18 @@ function Judge.said(messages: {Json.Value}): integer
   return count
 end
 
---- How many of `messages` are those of a talk that the person cleared, with its mark.
+--- Returns how many entries in `messages` were cleared, including the clear marker.
 function Judge.over(messages: {Json.Value}): integer
   return #messages - #Agent.since_clear(messages)
 end
 
---- One line of the record.
+--- Encodes `fields` as one JSON line of the record.
 local function line(fields: {string: Json.Value}): (string) | (nil, Failure)
   return Json.encode(fields)
 end
 
---- What a judge reads of `messages`, a session's ([`Agent.Session`]), and of `act`: nil and why where it is no text.
+--- Returns the record the judge reads for `messages` (from [`Agent.Session`]) and `act`, or nil and a failure if it
+--- cannot be encoded as text.
 function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (nil, Failure)
   local said: mut {{string: Json.Value}} = {}
   local sizes: mut {integer: integer} = {}
@@ -225,7 +229,7 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
   -- What the agent told the person since they, or somebody in their place, last wrote.
   local prose: mut {string} = {}
   local before_it: mut {integer: string} = {}
-  -- What the person asked for before a clear is not asked for after it.
+  -- Requests made before a clear do not carry over after it.
   for _, item in ipairs(Agent.since_clear(messages)) do
     local message = Json.object_of(item) or {}
     for _, text in ipairs(words_of(message)) do
@@ -255,7 +259,7 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
       end
     end
   end
-  -- The first message is always read, and then the newest, for as long as they fit.
+  -- Always include the first message, then as many of the newest messages as fit.
   local first = 1
   while first <= #said and sizes[first] == nil do first = first + 1 end
   local room = MOST_SAID_IN_ALL - (sizes[first] or 0)
@@ -265,7 +269,7 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
     if room < 0 then break end
     oldest = at
   end
-  -- A draft that the person said yes to may be long: what the agent told them long ago goes first.
+  -- A draft the person said yes to may be long, so drop older agent messages first when space runs out.
   local asked: mut {integer: string} = {}
   local told_room = MOST_TOLD
   for at = #said, 1, -1 do
@@ -326,8 +330,8 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
   return table.concat(out, "\n")
 end
 
---- The code that runs now in a session whose conversation is `messages`: that of each tool call of the model's last
---- message, which run one after another and get their results together. Nil where the last word is not such a call: nothing says then what acts.
+--- Returns the code currently running in `messages`: the code of each tool call in the model's last message, which
+--- run sequentially and return results together. Returns nil if the last message is not a tool call.
 function Judge.running(messages: {Json.Value}): string?
   local last = Json.object_of(messages[#messages])
   if last == nil or last["role"] ~= "assistant" then return nil end
@@ -344,7 +348,7 @@ function Judge.running(messages: {Json.Value}): string?
   return if #parts > 0 then table.concat(parts, "\n\n") else nil end
 end
 
---- What `text`, a judge's reply, answers: ask, where it is not one JSON object with one of the three answers.
+--- Parses a judge reply `text`. Returns "ask" if `text` is not a single JSON object with one of the three answers.
 local function read(text: string): Read
   local whole = text:match("^%s*```%a*%s*(.-)%s*```%s*$") or text
   local reply, _ = Json.decode_object(whole)
@@ -363,8 +367,8 @@ local function open(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, 
   return { status = got.status, headers = got.headers, body = got }
 end
 
---- Asks the judge of `options` whether `act` may be done, for a session whose conversation is `messages`. It waits for
---- the reply, 20 seconds at most, and always answers: what fails is "ask".
+--- Asks the judge configured by `options` whether `act` is allowed for the session in `messages`. Waits up to 20
+--- seconds and always returns a verdict, using "ask" on any failure.
 function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Act): Judge.Verdict
   local started = Clock.monotonic_ns()
   local provider, rules, effort = options.provider, options.rules or Judge.RULES, options.effort or "low"

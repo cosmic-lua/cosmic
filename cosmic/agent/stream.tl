@@ -1,13 +1,11 @@
 --- @public
---- A streamed reply of the Messages API (`"stream": true`), read as
---- server-sent events and put back together as the message the API
---- sends without a stream: its content blocks whole, a tool call's
---- input decoded, the usage of its start and its end in one. A call
---- whose input is not JSON (cut off by max_tokens, say) keeps an empty
---- input, and the message's `bad_calls` says why, by the call's id, so
---- the agent tells the model rather than fail the turn.
+--- Reassembles a streamed Messages API reply (`"stream": true`) from server-sent events into the same message shape
+--- as a non-streamed reply. Content blocks are complete, tool call inputs are decoded, and start and end usage counts
+--- are combined. If a tool call's input is not valid JSON (for example, cut off by max_tokens), its input stays empty
+--- and `bad_calls` records the reason by call id so the agent can tell the model instead of failing the turn.
 ---
---- The parts that any provider's stream needs are here too, for the readers of [`cosmic.agent.openai`], [`cosmic.agent.gemini`] and
+--- The parts that any provider's stream needs are here too, for the readers of [`cosmic.agent.openai`],
+--- [`cosmic.agent.gemini`] and
 --- [`cosmic.agent.openrouter`]: its events ([`Stream.events`]), a call's input, a count of tokens and an error's words.
 ---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
@@ -17,9 +15,8 @@ local Json = require("cosmic.json")
 local Sse = require("cosmic.http.sse")
 
 local record Stream
-  --- Reads the next bytes of the stream: `false` at its end, nil and a
-  --- failure where it failed, as a [`cosmic.stream`] Reader's `read`
-  --- does ([`Sse.read`] takes it as it is).
+  --- Reads the next bytes of the stream. Returns `false` at end of stream, or nil and a failure on error, matching a
+  --- [`cosmic.stream`] Reader's `read` ([`Sse.read`] takes it directly).
   type Read = function(): (string | false) | (nil, Failure)
 
   --- One piece of a content block as it streams in.
@@ -33,7 +30,7 @@ local record Stream
   end
 end
 
---- A copy of `v`, an object, that may be changed; empty where `v` is none.
+--- Returns a mutable shallow copy of the JSON object `v`, or an empty table if `v` is not an object.
 local function copy(v?: Json.Value): mut {string: Json.Value}
   local out: mut {string: Json.Value} = {}
   local from, _ = Json.to_object(v)
@@ -43,9 +40,9 @@ local function copy(v?: Json.Value): mut {string: Json.Value}
   return out
 end
 
---- Reads the events of a provider's stream until `act`, told of each as the JSON object it holds, answers true: whether
---- the reply is whole, as `act` or a `[DONE]` says, or false where the stream ended first; nil and why where it fails,
---- holds no event, or `act` says so.
+--- Reads events from a provider's stream and passes each JSON object to `act` until `act` returns true. Returns true
+--- if `act` or a `[DONE]` event completes the reply, or false if the stream ends first. Returns nil and a failure if
+--- reading fails, the stream has no events, or `act` fails.
 function Stream.events(read: Stream.Read, act: function(event: {string: Json.Value}): (boolean) | (nil, Failure)):
     (boolean) | (nil, Failure)
   local started, whole = false, false
@@ -67,8 +64,8 @@ function Stream.events(read: Stream.Read, act: function(event: {string: Json.Val
   return whole
 end
 
---- What the error `e` of a stream or a reply says, as the provider wrote it: its code, or else its type, and its
---- message; all of it where it has no message.
+--- Returns the error text from a stream or reply error `e`: its code (or type) and message, or the whole encoded
+--- value if it has no message.
 function Stream.said(e?: Json.Value): string
   if e == nil or e == Json.null then return "an error" end
   if e is string then return e end
@@ -84,9 +81,9 @@ function Stream.said(e?: Json.Value): string
   return named .. message
 end
 
---- The input of a tool's call that a stream gave as the text `json`, blank for none. Nil and why where that is
---- no JSON object (cut off by max_tokens, say): the why goes in the message's `bad_calls`, so the model is told and sends
---- the call again.
+--- Decodes a streamed tool call's `json` input, returning an empty table for blank text. Returns nil and a failure if
+--- `json` is not a JSON object (for example, cut off by max_tokens). The failure goes into the message's `bad_calls`
+--- so the model is told and can send the call again.
 function Stream.input(json: string): ({string: Json.Value}) | (nil, Failure)
   local none: {string: Json.Value} = {}
   if json:match("^%s*$") ~= nil then return none end
@@ -95,19 +92,19 @@ function Stream.input(json: string): ({string: Json.Value}) | (nil, Failure)
   return nil, Failure.new("its input is not a JSON object (" .. tostring(bad) .. "): " .. json:sub(1, 200))
 end
 
---- A count of tokens a reply gives, held to 0 to 2^53, so that counts add up to an integer.
+--- Returns a reply's token count, clamped between 0 and 2^53 so counts add up to an integer.
 function Stream.count(v?: Json.Value): integer
   return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
 end
 
---- The message streamed by `read`, or nil and why. `delta` is told of
---- each piece of content ([`Stream.Piece`]) as it comes, the first of them first.
+--- Reads and reassembles a streamed message from `read`, or returns nil and a failure. Calls `delta` with each
+--- content piece ([`Stream.Piece`]) as it arrives, in order.
 function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local message: mut {string: Json.Value} = {}
   local usage: mut {string: Json.Value} = {}
   local blocks: mut {integer: mut {string: Json.Value}} = {}
   local partial: mut {integer: string} = {}
-  -- The calls whose input came broken, by id: why.
+  -- Maps call id to error message for calls with invalid JSON input.
   local broken: mut {string: Json.Value} = {}
   local last = -1
   local started, stopped = false, false

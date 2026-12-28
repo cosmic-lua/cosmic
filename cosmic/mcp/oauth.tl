@@ -1,68 +1,47 @@
---- The client side of MCP authorization (revision 2026-07-28): how
---- [`McpClient.http`] signs in to a server that is an OAuth 2.1
---- resource server, as [`McpClient.HttpOptions.oauth`] asks.
+--- The client side of MCP authorization (revision 2026-07-28). It handles how [`McpClient.http`] signs in to an OAuth
+--- 2.1 resource server when [`McpClient.HttpOptions.oauth`] is set.
 ---
---- A 401 from the server starts a sign-in:
+--- A 401 response from the server starts a sign-in:
 ---
---- 1. The server's protected resource metadata (RFC 9728), from the
----    `resource_metadata` its challenge names, or its well-known URL.
----    Its `resource` must be the endpoint's URL, as the client uses it,
----    or the endpoint's origin where the metadata is at the origin's
----    own well-known URL.
---- 2. The metadata of its first authorization server (RFC 8414, or
----    OpenID Connect discovery), whose `issuer` must be the one named,
----    and which must take PKCE's S256: a server that does not say so is
----    refused.
---- 3. An authorization code, with PKCE and a `state`, at a redirect
----    to a listener of this client on 127.0.0.1: [`Options.open`] shows
----    the person the authorization URL. The redirect's `state` must be
----    the one sent, and its `iss` (RFC 9207) the issuer's.
---- 4. Tokens for that code, asked for with that `resource`, exactly as
----    the metadata names it (RFC 8707), so they are good at this server
----    and no other.
+--- 1. Fetch the server's protected resource metadata (RFC 9728) from the `resource_metadata` URL in the challenge or
+---    from its well-known URL. Its `resource` must match the endpoint URL the client uses, or the endpoint's origin
+---    when the metadata comes from the origin's well-known URL.
+--- 2. Fetch the metadata of its first authorization server (RFC 8414 or OpenID Connect discovery). Its `issuer` must
+---    match the named issuer, and it must advertise PKCE S256 support or it is refused.
+--- 3. Request an authorization code with PKCE and a `state` value, redirecting to a local listener on 127.0.0.1.
+---    [`Options.open`] shows the authorization URL to the person. The redirect's `state` must match the sent value,
+---    and its `iss` (RFC 9207) must match the issuer.
+--- 4. Exchange that code for tokens using the exact `resource` from the metadata (RFC 8707), binding the tokens to
+---    this server alone.
 ---
---- A 401 that says the token is refused (`invalid_token`) refreshes it
---- first, where there is a refresh token; a refresh that fails drops
---- the refresh token, and signs in. A token the refresh gave that is
---- refused too signs in. A sign-in asks for the scopes its issuer
---- already granted with those the challenge names, so a 403 of
---- `insufficient_scope` steps up. A request is sent again once after a refresh, once after a
---- 401's sign-in and once after a 403's, so a server that takes no
---- token ends it.
---- Requests of a session in flight at once sign in once: the others
---- wait for that sign-in, and use what it got.
+--- On a 401 with `invalid_token`, the client refreshes the token first if it has a refresh token. If the refresh
+--- fails, the client drops the refresh token and signs in. If the refreshed token is also refused, the client signs
+--- in. A sign-in requests both the scopes the issuer already granted and the scopes named in the challenge, so a 403
+--- with `insufficient_scope` steps up. A request retries at most once after a refresh, once after a 401 sign-in, and
+--- once after a 403 sign-in, so a server that rejects every token does not loop. Concurrent requests in the same
+--- session share one sign-in. The other requests wait for it and use the resulting token.
 ---
---- The client has a `client_id` already: one the authorization server
---- registered, with a `client_secret` where it gave one, or the https URL
---- of a client ID metadata document. It neither registers itself (dynamic
---- client registration, which the specification deprecates) nor serves the
---- document, and a server that does not say it takes such a document is
---- refused where the ID is a URL. The redirect URI is
---- `http://127.0.0.1:<port>/callback`, on a port the kernel chooses, so
---- the authorization server must take any port for a loopback redirect,
---- as RFC 8252 says. The authorization server used is
---- [`McpOAuth.Options.issuer`], which the metadata must then name, or the
---- first the metadata names.
+--- The client already has a `client_id`: either one registered with the authorization server (with a `client_secret`
+--- if issued) or the https URL of a client ID metadata document. The client does not register itself (dynamic client
+--- registration is deprecated by the specification) and does not serve the metadata document. If `client_id` is a
+--- URL, a server that does not advertise support for client ID metadata documents is refused. The redirect URI is
+--- `http://127.0.0.1:<port>/callback` on a kernel-chosen port, so the authorization server must accept any loopback
+--- redirect port (RFC 8252). The client uses [`McpOAuth.Options.issuer`] if set (and the metadata must list it), or
+--- otherwise the first authorization server the metadata lists.
 ---
---- Security: every URL of the flow must be https, or http to a loopback
---- address; one on this machine (a loopback or unspecified address,
---- `localhost` or a name under it) only where the endpoint is on it too.
---- For an endpoint elsewhere, each request goes to a public address or
---- fails, as [`Http.Options.public_only`] says: the server chooses the
---- URLs, and may name a host that resolves into this machine's network. The
---- endpoint's own host may be at any address and port, and so may those of
+--- Security: every URL in the flow must use https, or http to a loopback address. A URL pointing to this machine (a
+--- loopback or unspecified address, `localhost`, or a name under it) is allowed only when the endpoint is also on
+--- this machine. For a remote endpoint, each request must go to a public address or fail, as
+--- [`Http.Options.public_only`] requires. Because the server chooses the URLs, it could otherwise name a host that
+--- resolves into this machine's network. The endpoint's own host may be at any address and port, and so may those of
 --- [`McpOAuth.Options.private_hosts`]: list the authorization server there
---- where it is on a private network, or reached through a proxy that the
---- environment names. The authorization URL is the browser's to open, and
---- is not looked up.
---- The access token is sent only to the endpoint, and the refresh token
---- only to the token endpoint of the issuer that gave it; a client secret
---- goes only to that of the issuer the options name, as an endpoint may name
---- any. No redirect is followed. The listener for the redirect responds to a request at another
---- path, or one with another `state` (a page that guesses the port), and
---- keeps waiting; each connection has 5 seconds to send its request.
---- [`McpOAuth.Options.store`] keeps tokens between runs: what it writes is a
---- secret, to keep where only this user reads it.
+--- where it is on a private network, or reached through a proxy that the environment names. The authorization URL is
+--- the browser's to open, and is not looked up. The access token goes only to the endpoint, and the refresh token
+--- only to the token endpoint of the issuer that gave it. A client secret goes only to the token endpoint of the
+--- issuer the options name, because an endpoint may name any issuer. No redirect is followed. The redirect listener
+--- responds to a request at another path or with another `state` (a page that guesses the port), and keeps waiting.
+--- Each connection has 5 seconds to send its request. [`McpOAuth.Options.store`] keeps tokens between runs. What it
+--- writes is a secret. Keep it where only this user can read it.
 --- @public
 
 local Array = require("cosmic.array")
@@ -101,17 +80,16 @@ local record McpOAuth
     resource?: string
     --- Its token endpoint, where `refresh_token` goes.
     token_endpoint: string
-    --- Whether that takes a client secret in the form alone, not as Basic
-    --- credentials; nil for no.
+    --- Whether the token endpoint takes a client secret only in the form, not as Basic credentials. Nil means no.
     secret_in_form?: boolean
   end
 
   --- Where a client keeps tokens between runs.
   record Store
-    --- The tokens kept for the endpoint `resource`, or nil. Tokens whose
-    --- `resource` is neither the endpoint nor its origin are not used.
+    --- Returns the tokens kept for the endpoint `resource`, or nil. Tokens whose `resource` is neither the endpoint
+    --- nor its origin are not used.
     load: function(resource: string): Tokens?
-    --- Keeps `tokens` for the endpoint `resource`, in place of any.
+    --- Keeps `tokens` for the endpoint `resource`, replacing any previous tokens.
     save: function(resource: string, tokens: Tokens)
   end
 
@@ -120,27 +98,23 @@ local record McpOAuth
     --- The client's ID at the authorization server: one registered
     --- there, or the https URL of its client ID metadata document.
     client_id: string
-    --- The secret that authorization server gave with the ID, sent to its
-    --- token endpoint as Basic credentials, or in the form where it says it
-    --- takes only that; nil for a public client. It needs `issuer`.
+    --- The secret the authorization server gave with the client ID, or nil for a public client. The client sends it
+    --- to the token endpoint as Basic credentials, or in the form if the server says it takes only that. It needs
+    --- `issuer`.
     client_secret?: string
-    --- The authorization server to sign in at, by its issuer URL: an
-    --- endpoint whose metadata does not name it is refused. Nil takes the
-    --- first the metadata names.
+    --- The issuer URL of the authorization server to sign in at. An endpoint whose metadata does not list it is
+    --- refused. Nil uses the first issuer the metadata lists.
     issuer?: string
-    --- Shows the person `url`, where they sign in and consent: print
-    --- it, or open it in a browser. It returns once shown, before the
-    --- person is done; the redirect comes to the client.
+    --- Shows the person `url` to sign in and consent, for example by printing it or opening it in a browser. Returns
+    --- once `url` is shown, before the person finishes. The redirect comes to the client.
     open: function(url: string): (true) | (nil, Failure)
-    --- The scopes to ask for where neither the challenge nor the
-    --- server's metadata names any.
+    --- The scopes to ask for if neither the challenge nor the server's metadata lists any.
     scopes?: {string}
     --- Keeps tokens between runs; nil keeps them only in this session.
     store?: Store
-    --- The hosts besides the endpoint's own that the flow's requests may
-    --- reach at any address, each a name or an address with no port: an
-    --- authorization server on a private network. An endpoint on this
-    --- machine needs none.
+    --- Hosts besides the endpoint's own that the flow's requests may reach at any address, such as an authorization
+    --- server on a private network. Each entry is a name or an address with no port. An endpoint on this machine
+    --- needs none.
     private_hosts?: {string}
     --- How long each request of the flow may take (30 s).
     timeout_ns?: integer
@@ -156,11 +130,11 @@ local record McpOAuth
 
   --- What [`McpOAuth.new`] makes: the sign-in state of one endpoint.
   record Auth
-    --- The `Authorization` header to send, or nil before a sign-in.
+    --- Returns the `Authorization` header to send, or nil before a sign-in.
     authorization: function(): string?
-    --- After a response of `status` (401 or 403) with the challenge
-    --- `header`: refreshes (unless `opts.may_refresh` is false), signs in or steps up,
-    --- for the request to be sent again; how, or why it cannot be.
+    --- Handles a 401 or 403 response (`status`) with challenge `header`. Refreshes the token (unless
+    --- `opts.may_refresh` is false), signs in, or steps up so the caller can retry the request. Returns the remedy
+    --- taken, or nil and a failure.
     challenged: function(status: integer, header?: string, opts?: ChallengeOptions): (Remedy) | (nil, Failure)
   end
 
@@ -201,9 +175,9 @@ local function sender(reach: Reach): Oauth.Request
   end
 end
 
---- `text`'s parts where it is a URL the flow may use: https, or http to a loopback address; no number that is no
---- address in full, as a browser would read it as one; on this machine only where `local_ok` (the endpoint is too);
---- no user, no fragment.
+--- Returns the parsed parts of `text` if it is a URL the flow may use. It must be https (or http to a loopback
+--- address), with no user, no fragment, and no number that is not a full address (which a browser would read as one).
+--- Hosts on this machine are allowed only when `local_ok` is true.
 local function secure(text: string, what: string, local_ok: boolean): (Url.Parts) | (nil, Failure)
   local parts, why = Url.parse(text)
   if parts == nil then return nil, Failure.new("mcp: oauth: " .. what .. ": " .. why.message) end
@@ -224,8 +198,8 @@ local function secure(text: string, what: string, local_ok: boolean): (Url.Parts
   return parts
 end
 
---- The metadata document at `url`. Its `object` is nil where there is none: a 4xx, as many servers respond 401 or 403 for a
---- path they do not serve, and the next URL is to be tried.
+--- Fetches the metadata document at `url`. Its `object` is nil on a 4xx response so the caller can try the next URL,
+--- because many servers return 401 or 403 for paths they do not serve.
 local function fetch(url: string, reach: Reach, what: string): (Oauth.Document) | (nil, Failure)
   local got, why = Oauth.document(url, { timeout_ns = reach.timeout_ns, request = sender(reach) })
   if got == nil then return nil, Failure.within(why, "mcp: oauth: " .. what) end
@@ -254,8 +228,8 @@ local record Resource
   scopes?: {string}
 end
 
---- Whether the protected resource `resource` holds the endpoint `url`: it is `url`, or, where `root`, `url`'s
---- origin, with or without a trailing `/`, as metadata at the origin's own well-known URL names it.
+--- Whether the protected resource `resource` covers the endpoint `url`. Matches `url` itself, or (when `root` is
+--- true) `url`'s origin with or without a trailing `/`, as metadata at the origin's well-known URL names it.
 local function holds(resource: string, url: string, root: boolean): boolean
   if resource == url then return true end
   if not root then return false end
@@ -323,8 +297,8 @@ local function holds_text(list: {string}, value: string): boolean
   return false
 end
 
---- Whether the token endpoint of the metadata `doc` takes the client secret in the form alone, or why it takes none: RFC
---- 8414 has a server that lists no methods take Basic credentials.
+--- Whether the token endpoint in `doc` takes the client secret in the form alone, or a failure if it takes none.
+--- Under RFC 8414, a server that lists no methods accepts Basic credentials.
 local function in_form(doc: {string: Json.Value}, issuer: string): (boolean) | (nil, Failure)
   local methods = strings_of(doc["token_endpoint_auth_methods_supported"])
   if methods == nil or holds_text(methods, "client_secret_basic") then return false end
@@ -421,9 +395,9 @@ local record SignIn
   mut trouble?: Failure
 end
 
---- Responds to the one request `conn` sends, and puts in `got` what it settles. A request at another path, or with
---- another state (a page that guesses the port), settles nothing; the redirect with this `state` does, its `iss`
---- checked against `server`. Whether it settled it.
+--- Responds to the request on `conn` and records the outcome in `got`. Requests to another path or with another state
+--- (a page that guesses the port) settle nothing. A redirect with this `state` settles `got` after checking `iss`
+--- against `server`. Returns whether `got` was settled.
 local function receive(conn: Net.Conn, state: string, server: Issuer, got: SignIn): boolean
   local request = request_of(conn)
   local target = if request ~= nil then request.target else "" end
@@ -441,7 +415,7 @@ local function receive(conn: Net.Conn, state: string, server: Issuer, got: SignI
     reply(conn, 400, "This is not the sign-in this program is waiting for.\n")
     return false
   end
-  -- The first redirect settles it, before its response is written, which lets others run.
+  -- The first redirect settles `got` before writing its response, which lets other tasks run.
   if got.code ~= nil or got.trouble ~= nil then
     reply(conn, 400, "The sign-in has already come back.\n")
     return false
@@ -476,22 +450,22 @@ local READ_MOST <const> = 32
 --- How long a wait in a run of [`callback`]'s own goes on before it asks whether a [`Signal.guard`] caught a signal.
 local SIGNAL_SLICE_NS <const> = Clock.ms(100)
 
---- The code of the redirect to `listener` that carries `state`, taken before `deadline_ns`. Each connection is read in
---- a task of its own, so that one a browser opens ahead and leaves silent holds no other back; where the caller is in
---- a run but cannot let other tasks go on (under a C call, in a coroutine of its own), one after another. Closes
---- `listener`.
+--- Waits for the redirect to `listener` carrying `state` before `deadline_ns`, returns its code, and closes
+--- `listener`. Each connection is read in its own task so a silent connection opened ahead by a browser does not
+--- block others. If the caller is in a run that cannot yield to other tasks (under a C call or in its own coroutine),
+--- connections are read one at a time.
 local function callback(listener: Net.Listener, deadline_ns: integer, state: string, server: Issuer):
     (string) | (nil, Failure)
   local _closed <close> = listener
   local got: SignIn = {}
-  -- No signal a guard caught ends a wait in a run, where it ends one that holds the thread.
+  -- A signal caught by a guard does not interrupt a wait inside a run, unlike a wait that holds the thread.
   local own_run = assert(Waits.run)() == 0
   local in_turn = not own_run and not assert(Waits.parks)()
   local why: Failure? = nil
   Poll.within(function()
     local reading: mut {Poll.Task} = {}
-    -- However the wait ends: a silent connection would hold the run for its 5 s. Not killed, which a task that is being
-    -- killed cannot do.
+    -- Cancel readers however the wait ends, or a silent connection holds the run for 5 s. Uses cancel instead of kill
+    -- because a task being killed cannot kill another.
     local _ended <close> = Defer.new(function()
       for _, task in ipairs(reading) do
         task:cancel()
@@ -623,7 +597,7 @@ local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: strin
   return tokens_of(got, scopes, server, if resource ~= endpoint then resource else nil end)
 end
 
---- The sign-in state of the endpoint `resource` (its URL, as the client uses it), signing in as `opts` says.
+--- Returns the sign-in state for the endpoint `resource` (its URL, as the client uses it), using `opts`.
 function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   if opts.client_id == "" then
     error("mcp: oauth: opts.client_id is empty: give the ID the authorization server registered, or the https URL of a " ..
@@ -756,8 +730,8 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
       if expires == nil or Clock.now_ns() // 1000000000 + 30 < expires then
         return "Bearer " .. held.access_token
       end
-      -- One request alone spends the refresh token: a server that rotates it may revoke every token at its second use.
-      -- Only where that request's task is killed, its answer lost, does the next one spend it again.
+      -- Only one request spends the refresh token. A server that rotates it may revoke every token on a second use.
+      -- The next request spends it again only if that task is killed and its result is lost.
       local waited = flight:under_way()
       if waited then
         if not flight:wait_out() then return nil end
@@ -768,7 +742,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
       end
       -- A token that was just given is sent however soon it expires.
       if last ~= nil then return "Bearer " .. assert(tokens).access_token end
-      -- Where the other's sign-in or refresh failed, this one tries what is left of the tokens itself.
+      -- If the other request's sign-in or refresh failed, this request tries the remaining tokens itself.
       if not waited then return nil end
     end
   end
@@ -776,12 +750,12 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   local function challenged(status: integer, header?: string, how?: McpOAuth.ChallengeOptions): (McpOAuth.Remedy) | (nil, Failure)
     local may_refresh = how == nil or how.may_refresh ~= false
     while flight:under_way() do
-      -- Another request of the session signs in or refreshes now: wait for it, and send again with what it got.
+      -- Another request in the session is signing in or refreshing. Wait for it and resend with what it got.
       local refresh = renewing
       local ok, cut = flight:wait_out()
       if not ok then return nil, cut end
-      -- What the other did: a refresh lets this request, too, sign in if the token it gave is refused. One that
-      -- failed leaves the sign-in to this request, or to one of those that waited.
+      -- If the other request's refresh succeeded, this request can still sign in if the new token is refused. If that
+      -- refresh failed, this request or another waiting request runs the sign-in.
       if last ~= nil or not refresh then return last or "signed_in" end
     end
     local why = Failure.new("mcp: oauth: the sign-in failed")

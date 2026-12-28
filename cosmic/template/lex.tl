@@ -1,44 +1,37 @@
---- Cuts a template into runs of literal text and `{{ ... }}` actions,
---- applying the trim markers as it goes. Private to [`cosmic.template`].
+--- Cuts a template into runs of literal text and `{{ ... }}` actions, applying trim markers as it goes. Private to
+--- [`cosmic.template`].
 ---
---- Outside an action everything is literal text, byte for byte. Inside
---- one, words are separated by whitespace and by `|`, `,`, `:=` and `"`,
---- and each of `|`, `,` and `:=` is a word of its own; a word that starts with
---- `.` is a field path, one that starts with `$` a variable, and any other
---- a bare word. A `"` starts a
---- string, one token through the next unescaped `"`, so a `}}` in it does
---- not end the action: its value is its bytes, where `\"` stands for `"`
---- and `\\` for `\`. Any other backslash, and a newline before the
---- closing quote, are refused, so a string is on one line and the action
---- that holds it keeps the template's lines. The lexer does not know which
---- words are keywords, nor where a string may stand: `parse` decides that.
+--- Outside an action, everything is literal text, byte for byte. Inside an action, words are separated by whitespace
+--- and by `|`, `,`, `:=` and `"`. Each of `|`, `,` and `:=` is a word of its own. A word starting with `.` is a field
+--- path, one starting with `$` is a variable, and any other is a bare word. A `"` starts a string token that runs
+--- through the next unescaped `"`, so `}}` inside it does not end the action. A string's value is its bytes, with
+--- `\"` for `"` and `\\` for `\`. Any other backslash escape or a newline before the closing quote is refused, so a
+--- string stays on one line and the action keeps the template's line numbers. The lexer does not know which words are
+--- keywords or where a string may appear. `parse` decides that.
 ---
---- `{{-` (followed by whitespace) drops the whitespace before the action
---- and `-}}` (preceded by whitespace) the whitespace after it, newlines
---- included. A text run left empty by that is dropped; the line and
---- column of the one that remains are those of its first byte, so a later
---- stage never counts a dropped newline wrong.
+--- `{{-` (followed by whitespace) drops whitespace before the action, and `-}}` (preceded by whitespace) drops
+--- whitespace after it, including newlines. Any text run left empty is dropped. A remaining text run keeps the line
+--- and column of its first byte, so later stages never miscount dropped newlines.
 
 local Failure = require("cosmic.failure")
 local types = require("cosmic.template.types")
 
---- Where the lexer is: the next byte to read, and the line it is on and
---- the offset that line started at. One cursor, advanced in place, so
---- each helper keeps to the two result slots a fallible function has.
+--- Lexer position: the next byte to read, its line number, and the byte offset where that line started. Advanced in
+--- place so each fallible helper stays within two return values.
 local record Cursor
   mut pos: integer
   mut line: integer
   mut start: integer
 end
 
---- Whether byte `b` is the whitespace trim markers and actions skip; nil, a
---- read past either end of the text, is not.
+--- Returns whether byte `b` is whitespace that trim markers and actions skip. Returns false for nil (a read past
+--- either end of the text).
 local function blank(b: integer?): boolean
   return b == 32 or b == 9 or b == 10 or b == 13 or b == 12
 end
 
---- Moves `cur` to `upto`, counting the newlines it passes. It looks no further: a template on one line would else be
---- searched to its end at each word.
+--- Moves `cur` to `upto`, counting the newlines it passes. Stops at `upto` so a single-line template is not scanned
+--- to its end at each word.
 local function advance(src: string, cur: Cursor, upto: integer)
   local passed = src:sub(cur.pos, upto - 1)
   local at = passed:find("\n", 1, true)
@@ -50,14 +43,14 @@ local function advance(src: string, cur: Cursor, upto: integer)
   cur.pos = upto
 end
 
---- Where the `skip` bytes at `cur` end, as a line and column.
+--- Returns the line and column after skipping `skip` bytes from `cur`.
 local function after(src: string, cur: Cursor, skip: integer): integer, integer
   local moved: Cursor = { pos = cur.pos, line = cur.line, start = cur.start }
   advance(src, moved, cur.pos + skip)
   return moved.line, moved.pos - moved.start + 1
 end
 
---- The length of the whitespace `text` starts with.
+--- Returns the length of the leading whitespace in `text`.
 local function leading(text: string): integer
   local at = 1
   while at <= #text and blank(text:byte(at)) do
@@ -66,7 +59,7 @@ local function leading(text: string): integer
   return at - 1
 end
 
---- `text` less the whitespace it ends with.
+--- Returns `text` without its trailing whitespace.
 local function trimmed_end(text: string): string
   local at = #text
   while at > 0 and blank(text:byte(at)) do
@@ -75,8 +68,8 @@ local function trimmed_end(text: string): string
   return text:sub(1, at)
 end
 
---- Reads the string whose opening `"` is at `cur`, moving `cur` past its
---- closing one: its value, or nil and the reason it is refused.
+--- Reads the string whose opening `"` is at `cur`, advancing `cur` past its closing quote. Returns its value, or nil
+--- and a failure when refused.
 local function quoted(src: string, cur: Cursor, name: string): (string) | (nil, Failure)
   local col = cur.pos - cur.start + 1
   local out: mut {string} = {}
@@ -105,11 +98,9 @@ local function quoted(src: string, cur: Cursor, name: string): (string) | (nil, 
   end
 end
 
---- Reads one action's words, from just after its `{{` (and `{{-`'s dash)
---- to just after its `}}`, appending them to `tokens`. True when the
---- action ended in `-}}`; nil and the reason, as `name:line:col: ...`,
---- when a string in it is malformed or it never closes (at `line` and
---- `col`, its `{{`).
+--- Reads one action's words from just after `{{` (and `{{-`'s dash) to just after `}}`, appending them to `tokens`.
+--- Returns whether the action ended in `-}}`, or nil and a failure formatted as `name:line:col: ...` if a string is
+--- malformed or the action never closes (with `line` and `col` at its `{{`).
 local function words(src: string, cur: Cursor, tokens: mut {types.Token}, name: string, open_line: integer,
                      open_col: integer): (boolean) | (nil, Failure)
   local n = #src

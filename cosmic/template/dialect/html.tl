@@ -1,10 +1,8 @@
---- The dialect every template has, whether or not it says `{{use}}`: the
---- attributes of htmx that run their value as script, read it as JSON
---- that may run, or open a socket to a URL no slot rule can follow, are
---- refused a slot (with or without a `data-` prefix).
---- `{{use htmx}}` replaces the rule for the JSON attributes with a slot that
---- takes a `SafeJson`, and the one for `hx-trigger` with one that takes a
---- `SafeTrigger`; the rest stay. Private to [`cosmic.template`].
+--- The always-on dialect for every template, with or without `{{use}}`. It refuses slots (with or without a `data-`
+--- prefix) in htmx attributes that run their value as script, read it as JSON that may run, or open a socket to a URL
+--- no slot rule can follow. With `{{use htmx}}`, a slot in the JSON attributes takes a `SafeJson`, and a slot in
+--- `hx-trigger` takes a `SafeTrigger`. All other refusals stay. Private to
+--- [`cosmic.template`].
 
 local types = require("cosmic.template.types")
 
@@ -31,10 +29,9 @@ local def: types.Def = {
     ["hx-headers"] = JSON,
     ["hx-request"] = JSON,
     ["hx-trigger"] = TRIGGER,
-    -- The legacy form of htmx-ext-ws 2.0.2, `hx-ws="connect:URL"`, which
-    -- still opens a socket to a URL after a prefix no slot rule can follow.
-    -- A page that loads the extension reads it whether or not the template
-    -- says `{{use htmx}}`, so it is refused in every template; use ws-connect.
+    -- The legacy form of htmx-ext-ws 2.0.2 (`hx-ws="connect:URL"`) opens a socket to a URL after a prefix no slot
+    -- rule can follow. A page that loads the extension reads it with or without `{{use htmx}}`, so every template
+    -- refuses it. Use ws-connect instead.
     ["hx-ws"] = { class = "refused",
       why = "is the legacy WebSocket form, whose URL follows 'connect:'; use ws-connect" },
   },

@@ -1,10 +1,12 @@
 --- @public
---- The Messages API as a [`cosmic.agent.provider`]: the provider `cosmic
---- agent` uses unless `--provider` says another. A request asks the API
---- (beta headers) to fall back to another model where one refuses, to
---- say why the cache missed, and to take a summary of the conversation
---- ([`cosmic.agent.compaction`]) that the API itself wrote and signed, so
---- that the thinking in what comes after it still holds.
+--- The Messages API as a [`cosmic.agent.provider`]. `cosmic agent` uses it unless `--provider` names another.
+---
+--- Each request sends beta headers asking the API to:
+---
+--- - fall back to another model when one refuses
+--- - report why the cache missed
+--- - accept a conversation summary ([`cosmic.agent.compaction`]) that the API wrote and signed, so thinking after the
+---   summary still holds
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")
@@ -16,8 +18,8 @@ local Wasm = require("internal.cosmic.wasm")
 local record Anthropic
   --- The Messages API.
   provider: Provider
-  --- The most tokens a prompt may hold before a model's higher prices apply to all of it, by the model as the API names
-  --- it; none where one price holds ([`cosmic.agent.Price`]).
+  --- Maximum prompt tokens before higher pricing applies to the whole prompt, keyed by API model name. Models with a
+  --- single price have no entry ([`cosmic.agent.Price`]).
   SHORT_PROMPT: {string: integer}
 end
 
@@ -25,14 +27,13 @@ Anthropic.SHORT_PROMPT = { ["claude-haiku-5-5"] = 100000 }
 
 local VERSION <const> = "2026-10-21"
 local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-09-04"
---- What a request asks for besides, where the API is to drop thinking bound to other instructions, tools or messages than
---- it is sent with. Claude 5.6 refuses such a request otherwise (platform.claude.com, preserved-thinking/prefix-checks).
+--- Extra beta header that tells the API to drop thinking bound to different instructions, tools or messages. Without
+--- it, Claude 5.6 refuses such a request (platform.claude.com, preserved-thinking/prefix-checks).
 local BINDING <const> = "thinking-binding-controls-2026-08-01"
 
---- The conversation as the Messages API takes it: each message's role and content alone, so what another provider
---- keeps on a message (OpenRouter's `reasoning_details`) is left out. A summary that the API did not write on demand (its
---- block has no signature: another provider's model wrote it, or the server of an older cosmic) goes as the user's
---- words, and the block of one that failed is left out.
+--- Returns `messages` in Messages API form, keeping only role and content on each message so extra provider fields
+--- (such as OpenRouter's `reasoning_details`) are dropped. An unsigned summary block (written by another provider or
+--- an older cosmic) goes as user text. A failed summary block is omitted.
 local function messages_of(messages: {Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
   for _, item in ipairs(messages) do
@@ -79,33 +80,31 @@ local function body(input: Provider.Input): mut {string: Json.Value}
       else { type = "adaptive" } end,
     output_config = { effort = input.effort },
     cache_control = { type = "ephemeral" },
-    -- Each model falls back to another on the server where it refuses
-    -- and the server has one for it.
+    -- The server falls back to another model when a model refuses and a fallback exists.
     fallbacks = "default",
   }
-  -- The system prompt has a cache mark of its own, as the tools have:
-  -- both are read by each session whose project has the same
-  -- instructions, whatever its directory and messages. The working
-  -- directory comes after the mark. The API takes no empty block.
+  -- The system prompt has its own cache mark, like the tools. Sessions with the same project instructions share both
+  -- cache entries regardless of working directory or messages. The working directory comes after the mark. The API
+  -- rejects empty blocks.
   local system: mut {Json.Value} = {}
   if input.system ~= "" then
     system[#system + 1] = { type = "text", text = input.system, cache_control = { type = "ephemeral" } }
   end
   if input.where ~= "" then system[#system + 1] = { type = "text", text = input.where } end
   if #system > 0 then out["system"] = Json.array(system) end
-  -- The reply says why the cache missed, against the last reply; naming
-  -- none still asks, so that the API keeps this one to name next.
+  -- Requests cache-miss diagnostics against the last reply. Sending null still opts in so the API keeps this reply
+  -- for the next request.
   local last = input.last_reply
   out["diagnostics"] = { previous_message_id = if last ~= nil and last ~= "" then last else Json.null end }
   return out
 end
 
---- The most tokens a summary is asked for at an effort of xhigh or max, its thinking included: the API asks for as many
---- at the least there (platform.claude.com, compaction-on-demand).
+--- Token budget for a summary at xhigh or max effort, including thinking. The API requires at least this many tokens
+--- at those effort levels (platform.claude.com, compaction-on-demand).
 local LONG_SUMMARY <const> = 64000
 
---- The body of a request that asks the model to sum up the conversation of `input`: that of a reply, so that the
---- conversation is read from the cache, and what to sum up.
+--- Returns the request body to summarize the conversation in `input`. It reuses the reply body so the conversation
+--- hits the cache, and adds the compaction instructions.
 local function summary(input: Provider.Input): {string: Json.Value}
   local thinks_long = input.effort == "xhigh" or input.effort == "max"
   local out = body(if thinks_long then { ...input, max_tokens = LONG_SUMMARY } else input end)
@@ -113,7 +112,7 @@ local function summary(input: Provider.Input): {string: Json.Value}
   return out
 end
 
---- What prompts `model` takes: only from where they cost more is known here.
+--- Returns the prompt context limits for `model`. Only the higher-price threshold is known here.
 local function context(model: string): Provider.Context?
   return { price_step = Anthropic.SHORT_PROMPT[model] }
 end
@@ -124,7 +123,7 @@ local function headers(signed: {string: string}, drops_thinking: boolean): {stri
   local more = signed["anthropic-beta"]
   local betas = if drops_thinking then BETAS .. "," .. BINDING else BETAS end
   h["anthropic-beta"] = if more ~= nil then betas .. "," .. more else betas end
-  -- Without it the API lets no web page read its answer.
+  -- Without this header, the API blocks web pages from reading the response.
   if Wasm.here then h["anthropic-dangerous-direct-browser-access"] = "true" end
   return h
 end

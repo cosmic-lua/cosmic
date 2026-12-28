@@ -1,14 +1,11 @@
---- Tailscale's keys as text: a machine key, a node key and a disco key
---- are each an X25519 key ([`Key.Secret`] and [`Key.Public`] of
---- [`cosmic.key`]), and Tailscale writes each kind with a prefix of its
---- own and the 32 bytes in lower-case hex, as its control protocol's
---- JSON carries them and as Go's `tailscale.com/types/key` reads them:
+--- Tailscale's text format for keys. Machine, node and disco keys are each X25519 keys ([`Key.Secret`] and
+--- [`Key.Public`] of [`cosmic.key`]). Tailscale writes each kind as its own prefix followed by 32 bytes in lower-case
+--- hex, matching its control protocol's JSON and Go's `tailscale.com/types/key`:
 ---
---- - a secret key of a machine or a node: `privkey:` and 64 hex digits;
+--- - a machine or node secret key: `privkey:` and 64 hex digits;
 --- - a machine's public key: `mkey:`;
---- - a node's public key: `nodekey:`, which WireGuard knows the node by;
---- - a disco key's public key: `discokey:`, which a node's discovery
----   messages are sealed to.
+--- - a node's public key: `nodekey:`, which WireGuard uses to identify the node;
+--- - a disco key's public key: `discokey:`, to which a node's discovery messages are sealed.
 ---
 ---     local node = TailKey.generate()
 ---     local text = TailKey.public_text("node", node.public) -- "nodekey:3e84..."
@@ -54,8 +51,8 @@ local function prefix_of(kind: TailKey.Kind): string
   return prefix
 end
 
---- The 32 bytes `text` spells after `prefix`, or nil and why. The why
---- never echoes the text, which may hold a secret.
+--- Returns the 32 bytes encoded in hex after `prefix` in `text`, or nil and a failure. The failure never echoes
+--- `text`, which may hold a secret.
 local function bytes_after(text: string, prefix: string): (string) | (nil, Failure)
   if text:sub(1, #prefix) ~= prefix then
     return nil, Failure.new(("tailnet.key: the text does not start with %q"):format(prefix))
@@ -72,21 +69,18 @@ local function bytes_after(text: string, prefix: string): (string) | (nil, Failu
   return bytes
 end
 
---- A new X25519 key drawn from the system's entropy, clamped as
---- Tailscale clamps every machine, node and disco key it makes (RFC 7748
---- section 5: the low three bits cleared, the top bit cleared and the
---- next set), so its [`TailKey.private_text`] is the text Go would write
---- for it. X25519 clamps as it computes, so a key read unclamped agrees
---- the same. Raises when the entropy source fails.
+--- Returns a new X25519 key drawn from system entropy. The key is clamped as Tailscale clamps every machine, node and
+--- disco key (RFC 7748 section 5: low three bits cleared, top bit cleared, next bit set), so [`TailKey.private_text`]
+--- matches what Go writes. X25519 clamps during computation, so an unclamped key computes the same result. Raises if
+--- the entropy source fails.
 function TailKey.generate(): Key.Secret
   local raw = assert(Rand.entropy(32))
   local clamped = string.char(raw:byte(1)! & 248) .. raw:sub(2, 31) .. string.char((raw:byte(32)! & 127) | 64)
   return assert(Key.secret("x25519", clamped))
 end
 
---- The text of the X25519 secret key `secret`: `privkey:` and its 32
---- bytes in hex. It holds the secret: keep it where only its owner
---- reads. Raises on a key that is not X25519.
+--- Returns the text of the X25519 secret key `secret`: `privkey:` and its 32 bytes in hex. The returned string holds
+--- the secret; keep it readable only by its owner. Raises if `secret` is not X25519.
 function TailKey.private_text(secret: Key.Secret): string
   if secret.alg ~= "x25519" then
     error(("tailnet.key: a Tailscale key is X25519, not %s"):format(secret.alg), 2)
@@ -94,19 +88,17 @@ function TailKey.private_text(secret: Key.Secret): string
   return TailKey.PRIVATE_PREFIX .. Codec.hex(secret.secret)
 end
 
---- The secret key `text` spells, as [`TailKey.private_text`] writes it,
---- or nil and a [`Failure`] that does not echo the text: a prefix that is
---- not `privkey:`, or other than 64 hex digits after it. Either case of
---- hex is read.
+--- Parses a secret key in the format [`TailKey.private_text`] writes, accepting upper-case or lower-case hex. Returns
+--- nil and a [`Failure`] (without echoing `text`) if the prefix is not `privkey:` or is not followed by 64 hex
+--- digits.
 function TailKey.parse_private(text: string): (Key.Secret) | (nil, Failure)
   local bytes, why = bytes_after(text, TailKey.PRIVATE_PREFIX)
   if bytes == nil then return nil, why end
   return Key.secret("x25519", bytes)
 end
 
---- The text of a public key of `kind`: its prefix and the 32 bytes in
---- hex. `public` is an X25519 [`Key.Public`] or its 32 bytes. Raises on a
---- kind not listed, a key that is not X25519, or bytes not 32 long.
+--- Returns the text of a public key of `kind`: its prefix and 32 bytes in hex. `public` is an X25519 [`Key.Public`]
+--- or its 32 raw bytes. Raises if `kind` is invalid, the key is not X25519, or the byte string is not 32 bytes long.
 function TailKey.public_text(kind: TailKey.Kind, public: Key.Public | string): string
   local prefix = prefix_of(kind)
   local bytes: string
@@ -124,9 +116,8 @@ function TailKey.public_text(kind: TailKey.Kind, public: Key.Public | string): s
   return prefix .. Codec.hex(bytes)
 end
 
---- The public key of `kind` that `text` spells, or nil and a [`Failure`]:
---- a prefix not of `kind` (`nodekey:` where a machine key was wanted), or
---- other than 64 hex digits after it. Raises on a kind not listed.
+--- Parses a public key of `kind` from `text`. Returns nil and a [`Failure`] if the prefix does not match `kind` (such
+--- as `nodekey:` for a machine key) or is not followed by 64 hex digits. Raises if `kind` is invalid.
 function TailKey.parse_public(kind: TailKey.Kind, text: string): (Key.Public) | (nil, Failure)
   local bytes, why = bytes_after(text, prefix_of(kind))
   if bytes == nil then return nil, why end

@@ -1,15 +1,13 @@
 --- @public
---- What `cosmic agent`'s tools are held to: a [`cosmic.sandbox`] policy, made
---- from the working directory and the user's flags. run's worker runs under
---- it, as this program, needing no grant of it (`cosmic docs
---- cosmic.agent.worker`); so does what Host.bash runs, with --commands.
+--- Builds the [`cosmic.sandbox`] policy for `cosmic agent`'s tools from the working directory and the user's flags.
+--- run's worker runs under this policy as this program and needs no grant for it (`cosmic docs cosmic.agent.worker`).
+--- Commands started by Host.bash with --commands run under it too.
 ---
 ---     local p = assert(Policy.of("/work", { mode = "write", network = false, grants = {} }))
 ---     assert(Sandbox.permits(p, "/work/a.txt", "write"))
 ---
---- The tools run in a sandbox (cosmic.sandbox), unless --sandbox off.
---- `cosmic agent policy` prints the one they would run under here, path by
---- path, with the same flags:
+--- The tools run in a sandbox (cosmic.sandbox) unless --sandbox off is given. `cosmic agent policy` prints the policy
+--- for the current directory, path by path, with the same flags:
 ---
 ---     --sandbox write   the default: the working directory and the
 ---                       sandbox's home (below) are read, written and run
@@ -31,97 +29,76 @@
 ---                       say more: w writes, x runs, c creates and removes;
 ---                       given again for each path
 ---
---- The host's programs are the system's (/usr, /bin, /lib and the
---- files a libc reads) and those of each directory on PATH, read and
---- run in. A bin or sbin brings the prefix that holds it (/usr/local,
---- /opt/homebrew, /opt/node22), where its programs find their
---- libraries, if the prefix is two levels deep or more, outside your
---- home, and does not hold the working directory; else the bin comes
---- alone (~/.local/bin). A directory that is or holds the working
---- directory or your home (/, $HOME), or lies in the agent's own data or
---- cache, is not granted, whatever PATH says. A Nix profile brings
---- /nix/store. What a program needs beside its bin in your home
---- (~/.rustup for rustup's cargo) takes a --grant. A command's PATH is
---- yours with each directory by its real name, since a link to one
---- (/opt/maven) is not there. An entry reached through a link that leads
---- out of the working directory, the home or a --grant is left out, as a
---- command may have made the link: `cosmic agent` says so when it starts.
---- Name its real path in PATH to have it. Programs may map memory to run
---- (the jit promise), as node, java and other JIT compilers do.
+--- Host programs are granted read and execute access. They include the system directories (/usr, /bin, /lib, and
+--- files libc reads) and each directory on PATH. A bin or sbin directory also grants its parent prefix (/usr/local,
+--- /opt/homebrew, /opt/node22) so its programs can find their libraries, if the prefix is at least two levels deep,
+--- outside your home, and does not contain the working directory. Otherwise, only the bin directory is granted
+--- (~/.local/bin).
 ---
---- Snippets run under the policy: on Linux in a root of its own, where
---- what was not granted is not there, in its own pid namespace, with at
---- most 512 processes; on macOS under Seatbelt. A process holds at
---- most 4096 files open. TMPDIR is a fresh
---- temporary directory (with --commands, one in the commands' home,
---- below, where a program written to it runs), and the environment holds PATH, LANG, LC_ALL
---- and TERM alone (JAVA_HOME and the like are not passed), so no key
---- of yours reaches a command; with --network, SSL_CERT_FILE too, and
---- the file it names is read; on Linux USER
---- and LOGNAME are agent.
+--- Regardless of PATH, a directory is not granted if it is or contains the working directory or your home (/, $HOME),
+--- or lies in the agent's own data or cache. A Nix profile also grants /nix/store. Files a program needs in your home
+--- outside its bin directory (~/.rustup for rustup's cargo) require --grant.
 ---
---- The commands have a home of their own, not yours, kept from one
---- session to the next ($XDG_CACHE_HOME/cosmic/agent/home,
---- or ~/.cache/cosmic/agent/home). It is their HOME, and its .cache their
---- XDG_CACHE_HOME, so what tools keep under a home outlives a command:
---- cosmic's binary, pip's and go's caches and modules, npm's, cargo's.
---- It is held to your user (0700), and read and run in alone under
---- --sandbox read. The first download needs --network; later runs find
---- it there. Every session in every directory shares the home, and
---- what one session's commands leave there another's may run, its
---- dotfiles too (a ~/.gitconfig alias, a .bashrc, an .npmrc), even
---- under --sandbox read: keep nothing secret in it, trust it no more
---- than the least trusted repository the agent writes in, and `cosmic agent
---- policy clear-home` to start clean. `cosmic agent policy` makes the home
---- where it is not there. Where there is no cache directory, HOME is the
---- sandbox's fresh /tmp on Linux, and unset on macOS.
+--- A command gets your PATH with each directory resolved to its real path, because a symlink to a directory
+--- (/opt/maven) is not granted. Any entry reached through a symlink leading out of the working directory, the home,
+--- or a --grant is skipped, because a command may have created the link. `cosmic agent` warns about this on startup.
+--- Put the real path in PATH to include it. Programs may map executable memory (the jit promise), as node, java, and
+--- other JIT compilers do.
 ---
---- In a checkout of cosmic under --sandbox write, the pinned release and
---- zig that your own cosmic cache holds (its bootstrap and zig
---- directories) are read there, and COSMIC_CACHE_SEED names the cache, so
---- bin/cosmic copies them into the commands' home and builds with no
---- --network.
+--- Snippets run under this policy. On Linux, they run in their own root (where ungranted paths do not exist) and PID
+--- namespace, limited to 512 processes. On macOS, they run under Seatbelt. Each process can open at most 4096 files.
 ---
---- With --commands under --sandbox write, TMPDIR is a directory in that
---- home (agent-tmp.XXXXXX/tmp), made for the session's run worker and removed
---- with it ([`cosmic.agent.worker`]), so a test or a build that writes a
---- program to its temporary directory runs it. /tmp itself runs no file.
---- As the rest of the home, it is there for the commands of the other
---- sessions live meanwhile.
+--- TMPDIR is a fresh temporary directory. With --commands, it lives inside the commands' home (below) so programs
+--- written there can run. The environment passes only PATH, LANG, LC_ALL, and TERM (not JAVA_HOME or similar
+--- variables), so none of your keys reach a command. With --network, SSL_CERT_FILE is also passed and the file it
+--- names is granted read access. On Linux, USER and LOGNAME are set to agent.
 ---
---- A command may not sandbox what it runs again: Landlock holds it,
---- beside the root of its own on Linux, and no program under Landlock
---- makes a root. `cosmic test` says so and runs its tests unsandboxed,
---- held as the command is. Nor may a command make a unix socket.
+--- Commands have their own home directory, kept across sessions ($XDG_CACHE_HOME/cosmic/agent/home, or
+--- ~/.cache/cosmic/agent/home). It serves as HOME, and its .cache serves as XDG_CACHE_HOME, so tool state outlives a
+--- command (cosmic's binary, pip, go, npm, and cargo caches and modules). The directory is mode 0700 for your user,
+--- and is read and execute only under --sandbox read. The first download needs --network, and later runs reuse the
+--- cached files.
 ---
---- On Linux, a command has a loopback of its own (127.0.0.1): it can
---- start a server and call it, so the tests of one run. No service of
---- the host is on it but one that --connect names by its address
---- (127.0.0.1:PORT), which the relay reaches; a program that heeds the
---- proxy variables then asks the relay for every port of 127.0.0.1, its
---- own server's too.
+--- Every session in every directory shares this home. What one session's commands leave there, another session's
+--- commands may run, including dotfiles (a ~/.gitconfig alias, a .bashrc, an .npmrc), even under --sandbox read. Keep
+--- no secrets in it, and trust it no more than the least trusted repository the agent writes in. Run
+--- `cosmic agent policy clear-home` to start clean. `cosmic agent policy` creates the home if it does not exist. If
+--- no cache directory exists, HOME is the sandbox's fresh /tmp on Linux, and unset on macOS.
 ---
---- A repository in the working directory is the commands' to change, its
---- .git too: they run git, commit, clone and make repositories. So a
---- command may leave a hook, or a setting such as core.fsmonitor, that
---- your next git command there runs outside the sandbox, with your
---- rights. So does a script or a source that they changed, when you next
---- run or build the project: in a checkout of cosmic, bin/cosmic builds
---- itself from them. After a run you do not trust, look at .git/hooks,
---- .git/config and what changed, or run with --sandbox read. In a git worktree, whose .git is a
---- file ("gitdir: path"), or a submodule, the git directories it names are
---- granted as the working directory is, where they are named as git names
---- them (.git, name.git, .bare, or within one) and name the worktree back;
---- one with another name needs --grant.
+--- In a cosmic checkout under --sandbox write, the pinned release and zig in your own cosmic cache (its bootstrap and
+--- zig directories) are granted read access, and COSMIC_CACHE_SEED points to that cache. bin/cosmic then copies them
+--- into the commands' home and builds without --network.
 ---
---- The program that runs the agent is read and run: where the working
---- directory holds it (./bin/cosmic), what holds it there (./bin) is
---- capped to rx: a running program reads its modules from its file as it
---- needs them, so a snippet that changed the file would run as the agent.
+--- With --commands under --sandbox write, TMPDIR is a directory in the commands' home (agent-tmp.XXXXXX/tmp), created
+--- for the session's run worker and removed with it ([`cosmic.agent.worker`]). This lets a test or build write and
+--- run a program in its temporary directory, since /tmp does not allow executing files. Like the rest of the home, it
+--- is visible to other sessions running at the same time.
 ---
---- A command's process group ends when it ends, times out, or the turn
---- is stopped; on Linux, so does what it started outside the group,
---- and in a root of its own nothing outlives it.
+--- A command cannot create a nested sandbox. On Linux, Landlock restricts the command alongside its own root, and a
+--- process under Landlock cannot create a new root. `cosmic test` notes this and runs its tests unsandboxed inside
+--- the command's existing sandbox. A command also cannot create a unix socket.
+---
+--- On Linux, a command gets its own loopback interface (127.0.0.1), so it can start and call a local server during
+--- tests. Host services are not reachable on it unless --connect names them by address (127.0.0.1:PORT), which goes
+--- through the relay. A program that honors the proxy variables then sends every 127.0.0.1 port to the relay,
+--- including its own server.
+---
+--- Commands can modify a repository in the working directory, including .git, so they can run git, commit, clone, and
+--- create repositories. A command can therefore leave a hook or a setting such as core.fsmonitor that your next git
+--- command runs outside the sandbox with your rights. The same applies to any script or source file the command
+--- changed when you next run or build the project: in a cosmic checkout, bin/cosmic rebuilds itself from those
+--- sources. After an untrusted run, inspect .git/hooks, .git/config, and the changed files, or use --sandbox read.
+---
+--- In a git worktree (where .git is a "gitdir: path" file) or a submodule, the referenced git directories get the
+--- same access as the working directory if they use standard git names (.git, name.git, .bare, or inside one) and
+--- point back to the worktree. Any other name requires --grant.
+---
+--- The binary running the agent is granted read and execute access. If it lives in the working directory
+--- (./bin/cosmic), its parent directory (./bin) is capped to rx. A running program loads modules from its own file on
+--- demand, so a snippet that modified the binary would run code as the agent.
+---
+--- A command's process group ends when the command exits, times out, or the turn stops. On Linux, processes started
+--- outside the group end too, and nothing outlives the command in its own root.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -131,91 +108,75 @@ local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 
 local record Policy
-  --- What the user asked for.
+  --- Policy configuration requested by the user.
   record Config
-    --- "write" (the default): the working directory read and written;
-    --- "read": read alone; "off": no sandbox.
+    --- Sandbox mode: "write" (default) allows reading and writing the working directory, "read" allows reading only,
+    --- and "off" disables the sandbox.
     mode: string
-    --- Whether snippets may reach the network: every name, by the grant `*:*`.
+    --- Whether snippets may reach the network (grants `*:*`).
     network: boolean
-    --- More `connect` targets, `host:port` ([`Sandbox.Policy`]): an
-    --- address written out here, loopback or private too, may be reached,
-    --- as `--connect 127.0.0.1:8123` lets a local server be; a name
-    --- reaches public addresses alone.
+    --- Additional `connect` targets as `host:port` ([`Sandbox.Policy`]). An explicit IP address (including loopback
+    --- or private addresses, such as `--connect 127.0.0.1:8123` for a local server) is reachable. A hostname reaches
+    --- public addresses only.
     connect?: {string}
-    --- Whether a person is asked about each target that nothing above grants
-    --- ([`cosmic.child`]'s `ask_connect`): the tools are then given
-    --- `cert_file`, as with `network`.
+    --- Whether the user is prompted for targets not granted above ([`cosmic.child`]'s `ask_connect`). When true,
+    --- tools also receive `cert_file`, as with `network`.
     asks?: boolean
-    --- More paths, each with its letters of "rwxc", relative to the working
-    --- directory or absolute. Each is granted by its real path, and refused
-    --- where it is reached through a link a snippet of an earlier run may
-    --- have planted: one beneath the working directory, the kept home or
-    --- another of these that leads out of it.
+    --- Additional path grants, each with permission letters from "rwxc", relative to the working directory or
+    --- absolute. Each is granted by its real path. A path is refused if it passes through a symlink that an earlier
+    --- snippet may have planted beneath the working directory, the kept home, or another grant and that leads outside
+    --- it.
     grants: {Sandbox.Path}
     --- On macOS, the mark that finds the processes of the run's commands
     --- at its end ([`Sandbox.mark`]).
     mark?: string
-    --- Who the commits of the commands are by: their GIT_AUTHOR_ and GIT_COMMITTER_ NAME and EMAIL, as your own git
-    --- config, which they do not read, would say. Nil for the repository's config alone.
+    --- The author and committer for commits made by commands (sets GIT_AUTHOR_ and GIT_COMMITTER_ NAME and EMAIL,
+    --- since commands do not read your git config). Nil uses the repository's config alone.
     person?: Git.Person
-    --- A home of the sandbox's own, kept from one session to the next:
-    --- the commands' HOME, its .cache their XDG_CACHE_HOME, so a tool's
-    --- downloads and builds (cosmic's, pip's, go's, npm's) outlive a
-    --- command. Read, written and run in (read and run in alone in mode
-    --- read); made where it is not there, and held to its owner (0700).
-    --- Nil for none: then HOME is the sandbox's fresh /tmp on Linux.
+    --- A persistent home directory for the sandbox. Commands get it as HOME and its .cache as XDG_CACHE_HOME, so tool
+    --- downloads and builds (cosmic, pip, go, npm) outlive a command. It is granted read, write and execute (read and
+    --- execute only in read mode), created if missing, and restricted to its owner (0700). If nil, HOME is the
+    --- sandbox's fresh /tmp on Linux.
     home?: string
-    --- The user's own cosmic cache directory (~/.cache/cosmic). In a
-    --- checkout of cosmic in mode write, with a `home`, its `bootstrap`
-    --- and `zig` directories are read alone and the commands' environment
-    --- names it as COSMIC_CACHE_SEED, so bin/cosmic copies the pinned
-    --- release and zig from there rather than download them. Nothing else
-    --- in it is granted.
+    --- The user's cosmic cache directory (~/.cache/cosmic). In a cosmic checkout in write mode with a `home`, its
+    --- `bootstrap` and `zig` directories are granted read-only and COSMIC_CACHE_SEED is set to it. That lets
+    --- bin/cosmic copy the pinned release and zig instead of downloading them. Nothing else in it is granted.
     seed?: string
-    --- The PATH the commands are given: each absolute directory of it is
-    --- read and run in, so the host's programs run where they were put
-    --- (/usr/local, /opt/homebrew, a Nix profile), not only the system's.
+    --- The PATH given to commands. Each absolute directory in it is granted read and execute, so host programs
+    --- (/usr/local, /opt/homebrew, a Nix profile) run alongside system ones.
     path?: string
-    --- The user's own home, of which only PATH's own directories are
-    --- granted, not what holds them.
+    --- The user's home directory. Inside it, only the directories in PATH are granted, not their parent directories.
     user_home?: string
-    --- Directories no PATH entry and no grant may reach, and the working
-    --- directory may not hold: the agent's data and cache, and its MCP
-    --- config's.
+    --- Directories that no PATH entry or grant may reach, and that the working directory may not contain: the agent's
+    --- data, cache and MCP config directories.
     kept_out?: {string}
-    --- The user's $SSL_CERT_FILE: with `network`, the tools read it and
-    --- are given it, so a request through a proxy that signs with its
-    --- own root (as a company's does) is trusted as the user's are. It
-    --- must be a file, outside `kept_out`; one not there is not given, nor
-    --- one reached through a link that leads out of the working directory,
-    --- the home or a grant, as with an entry of `path`.
+    --- The user's $SSL_CERT_FILE. With `network`, tools receive it and can read it, so requests through a proxy that
+    --- signs with its own root are trusted. It must be an existing file outside `kept_out`. A missing path, or one
+    --- reached through a link that leads out of the working directory, the home or a grant (as with `path`), is
+    --- omitted.
     cert_file?: string
-    --- The program that runs the agent (Proc.executable). Where a
-    --- writable grant holds it, the entry beneath that grant which holds
-    --- it is capped to rx, so a snippet cannot patch the agent as it runs
-    --- (see the module's notes); where no grant holds it, it is granted rx, so the commands
-    --- can run `cosmic` by its path.
+    --- The program that runs the agent (Proc.executable). If a writable grant contains it, the entry beneath that
+    --- grant holding it is capped to rx so a snippet cannot patch the running agent (see the module's notes). If no
+    --- grant contains it, it is granted rx so commands can run `cosmic` by its path.
     executable?: string
   end
 
   --- What the agent's own process needs beside what it starts, for
   --- [`Policy.session`].
   record Session
-    --- Directories it keeps in, read, written and made in: its sessions
-    --- database's and its cache's. Each must be there.
+    --- Directories the agent reads, writes and creates in: its sessions database directory and its cache directory.
+    --- Each must exist.
     keeps: {string}
-    --- Files it reads: the instructions files over the working directory,
-    --- the MCP config, the identity token's file, the certificates.
+    --- Files the agent reads: instructions files above the working directory, the MCP config, the identity token file
+    --- and certificates.
     reads: {string}
-    --- What it reaches: the API's host and port, and the MCP servers'
-    --- at a url.
+    --- Hosts and ports the agent connects to: the API host and port, and MCP servers with a URL.
     connect: {string}
     --- The variables passed on to it, by name.
     env: {string}
     --- More variables set for it, beside `COSMIC_AGENT_HELD`.
     set_env?: {string: string}
-    --- What each MCP server it starts over stdio is held to.
+    --- The sandbox policy for each stdio MCP server the agent starts.
     servers: {Sandbox.Policy}
   end
 
@@ -225,8 +186,8 @@ end
 local MODES <const>: {string: boolean} = { write = true, read = true, off = true }
 --- The most processes and threads one snippet's worker may run at once.
 local PROCESSES <const> = 512
---- The most descriptors each may hold open, where this process holds as many: a policy that says nothing is given
---- 1024, which a cold zig build, cosmic's own among them, runs past.
+--- The most open file descriptors each sandboxed process may hold, up to this process's limit. The default policy
+--- limit of 1024 is too low for a cold zig build, including cosmic's own.
 local OPEN_FILES <const> = 4096
 
 -- What most programs read beyond the system profile, where the host has it.
@@ -235,24 +196,24 @@ local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki"
 
 local darwin <const> = Sandbox.on_macos
 
---- What of a cosmic cache directory bin/cosmic copies where COSMIC_CACHE_SEED names one: the pinned releases
---- (bin/cosmic-bootstrap) and the pinned zigs (internal/build/zig_fetch.tl).
+--- Subdirectories of COSMIC_CACHE_SEED that bin/cosmic copies: pinned releases (bin/cosmic-bootstrap) and pinned zigs
+--- (internal/build/zig_fetch.tl).
 local SEEDS <const>: {string} = { "bootstrap", "zig" }
 
---- Whether a file is at `path`; false where nothing is, or it cannot be looked at.
+--- Returns whether a file exists at `path`; false if missing or inaccessible.
 local function is_file(path: string): boolean
   local status, _ = Fs.status(path)
   return status ~= nil and status.exists and not status.is_dir
 end
 
---- Whether a directory is at `path`; false where nothing is, or it cannot be looked at.
+--- Returns whether a directory exists at `path`; false if missing or inaccessible.
 local function is_dir(path: string): boolean
   local status, _ = Fs.status(path)
   return status ~= nil and status.is_dir
 end
 
---- `path`, absolute and through its links, as far as it is there: the longest leading part that is there, resolved,
---- and the rest after it as written (with no "." or "..").
+--- Returns `path` as an absolute path with links resolved as far as it exists: the longest existing prefix is
+--- resolved, and the remaining segments are appended as written (with no "." or "..").
 local function reached(path: string): string
   local rest: mut {string} = {}
   local at = path
@@ -280,15 +241,15 @@ local function in_any(path: string, dirs: {string}): boolean
   return false
 end
 
---- `path` as a name from `root`: itself where it is absolute.
+--- Returns `path` resolved relative to `root`, or `path` itself if it is absolute.
 local function whole_from(root: string, path: string): string
   return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
 end
 
---- Whether the directory `dir` is named as one that git keeps a repository in: `.git`, `project.git` or `.bare`, or
---- lies within one, as a submodule's. A command that could write a directory for one run can make it look
---- like the repository of the working directory, which every later run is granted. So one with another name, which may
---- hold anything of the person's, is granted only where the person names it.
+--- Returns whether `dir` is named like a git repository (`.git`, `project.git` or `.bare`) or lies inside one (such
+--- as a submodule). A command with write access in one run could disguise another directory as the working
+--- directory's repository, which every later run is granted. A directory with another name may hold unrelated user
+--- files, so it is granted only when explicitly named.
 local function named_as_git(dir: string): boolean
   for name in dir:lower():gmatch("[^/]+") do
     if name:sub(-4) == ".git" or name == ".bare" then return true end
@@ -296,15 +257,15 @@ local function named_as_git(dir: string): boolean
   return false
 end
 
---- Where the git worktree checked out at `root` keeps its repository, where that is outside `root` ([`Git.outside`]) and
---- named as git names one.
+--- Returns the repository directories for a git worktree at `root`, when they lie outside `root` ([`Git.outside`])
+--- and have a git repository name.
 local function worktree_dirs(root: string): {string}
   local dirs = Git.outside(root)
   return if named_as_git(dirs[#dirs] or "") then dirs else {} end
 end
 
---- [`OPEN_FILES`], or this process's own soft limit where that is lower: one the system has taken, where macOS may
---- refuse a limit its hard one allows (kern.maxfilesperproc), and no command would start.
+--- Returns [`OPEN_FILES`], or this process's soft limit if lower. Using the existing soft limit avoids macOS refusing
+--- a higher limit that its hard limit allows (kern.maxfilesperproc), which would prevent any command from starting.
 local function open_files(): integer
   local held, _ = sys.getrlimit(sys.RLIMIT_NOFILE)
   return if held ~= nil then math.min(held.soft, OPEN_FILES) else OPEN_FILES end
@@ -316,12 +277,10 @@ function Policy.commits_as(person: Git.Person): {string: string}
     GIT_COMMITTER_EMAIL = person.email }
 end
 
---- What the sandbox's commands are given, past the variables passed on:
---- a home of their own, not the user's (the kept `home`, else on Linux
---- its fresh /tmp), and on Linux a name, so user lookups
---- (getpass.getuser) work; and `path`, PATH as its directories' real
---- names, which the sandbox shows where a link to one (/opt/maven) is
---- not there; and `seed`, the user's cosmic cache ([`Policy.Config`]).
+--- Returns the extra environment variables set for sandbox commands beyond those passed through. Sets a dedicated
+--- home instead of the user's (the persistent `home`, or the fresh /tmp on Linux), and sets a user name on Linux so
+--- user lookups (getpass.getuser) work. Also sets `path` (real directory names for PATH, which the sandbox shows when
+--- a link like /opt/maven is absent) and `seed` (the user's cosmic cache, [`Policy.Config`]).
 local function env_of(linux: boolean, home?: string, path?: string, cert?: string, seed?: string,
                       person?: Git.Person): {string: string}?
   local out: mut {string: string} = {}
@@ -339,7 +298,7 @@ local function env_of(linux: boolean, home?: string, path?: string, cert?: strin
   return out
 end
 
---- `path`, each absolute directory of it by its real name.
+--- Returns `path` with each absolute directory replaced by its real path.
 local function real_path(path: string): string
   local out: mut {string} = {}
   for entry in path:gmatch("[^:]+") do
@@ -353,10 +312,8 @@ local function real_path(path: string): string
   return table.concat(out, ":")
 end
 
---- What a link that leads to a path to grant is held to
---- ([`PlantedLink.walk`]): the working directory `root` and the kept home,
---- which an earlier run may have written whatever this one's mode is, and
---- each grant `config` asks for.
+--- Returns the roots used to check links for granted paths ([`PlantedLink.walk`]): the working directory `root`, the
+--- persistent home (which an earlier run may have written regardless of this run's mode), and each grant in `config`.
 local function planting_roots(root: string, config: Policy.Config): {PlantedLink.Root}
   local roots: mut {PlantedLink.Root} = { { real = root, writes = true } }
   if config.home ~= nil then
@@ -371,19 +328,14 @@ local function planting_roots(root: string, config: Policy.Config): {PlantedLink
   return roots
 end
 
---- Where the programs of the PATH `path` live, each by its real name,
---- once. A directory named bin or sbin brings its prefix (/usr/local,
---- /opt/homebrew, /opt/node22), where programs find their libraries and
---- links lead, where the prefix is two levels deep or more, outside
---- `user_home`, and holds nothing `guarded`; else the directory alone.
---- A directory that is or holds one of `guarded` (the working
---- directory, the user's home), or that lies in one of `kept_out` (the
---- agent's data and cache) or holds one, is not granted at all, so a PATH of / or $HOME
---- grants nothing. A Nix profile's links lead into /nix/store, which
---- comes with it. Where the user's home is not known, no prefix comes.
---- An entry reached through a link that leads out of one of `roots`
---- ([`PlantedLink.walk`]) is left out too, and one that is a root brings
---- its prefix only by its own name.
+--- Returns the unique real directories for programs in `path`. A bin or sbin directory brings its parent prefix
+--- (/usr/local, /opt/homebrew, /opt/node22) so programs find their libraries and symlink targets. The prefix is used
+--- only when `user_home` is known and the prefix is at least two levels deep, outside `user_home`, and holds nothing
+--- in `guarded`. Otherwise only the directory itself is used. Any directory that matches or holds an entry in
+--- `guarded` (the working directory, the user's home), or overlaps `kept_out` (the agent's data and cache), is
+--- skipped. A PATH of / or $HOME therefore grants nothing. A Nix profile's links lead into /nix/store, which is
+--- included with it. An entry reached through a link leading out of `roots` ([`PlantedLink.walk`]) is skipped. An
+--- entry that is itself a root brings its prefix only by its own name.
 local function program_dirs(path: string, user_home: string?, guarded: {string}, kept_out: {string},
                             roots: {PlantedLink.Root}): {string}
   local out: mut {string} = {}
@@ -439,7 +391,7 @@ local function program_dirs(path: string, user_home: string?, guarded: {string},
       end
     end
   end
-  -- What the system grants already, or another of these holds, is left out.
+  -- Skip directories already granted by the system or contained in another granted directory.
   local kept: mut {string} = {}
   for _, dir in ipairs(out) do
     local inside = Fs.within(dir, "/usr") or Fs.within(dir, "/bin")
@@ -462,10 +414,9 @@ local function connect_of(config: Policy.Config): {string}
   return out
 end
 
---- The grants of `config` in the working directory `root`, each by its real
---- path, or nil and why one is refused. The start of a sandbox refuses a
---- planted link too, and would meet none in a real path: so each is walked
---- here, by the name it was given, past `roots`.
+--- Returns the grants of `config` in `root` by their real paths, or nil and a failure if one is refused. Starting a
+--- sandbox also refuses planted links, which a resolved path would hide, so each grant is walked here by its given
+--- name against `roots`.
 local function opened_by(root: string, config: Policy.Config, roots: {PlantedLink.Root}): ({Sandbox.Path}) | (nil, Failure)
   local out: mut {Sandbox.Path} = {}
   for _, g in ipairs(config.grants) do
@@ -473,16 +424,15 @@ local function opened_by(root: string, config: Policy.Config, roots: {PlantedLin
     if walked.refused ~= "" then
       return nil, Failure.new("--grant " .. g.path .. ": " .. walked.refused .. "; grant the real path")
     end
-    -- One that is not there keeps its name, which the start refuses.
+    -- A missing path keeps its given name so sandbox startup refuses it.
     out[#out + 1] = { path = walked.real or whole_from(root, g.path), letters = g.letters }
   end
   return out
 end
 
---- The real path of the file `path`, named from `cwd`, for the agent
---- itself to read: nil and ENOENT where it is not there, nil and why, with
---- the errno 0, where it is reached through a link that a command may have
---- planted, as a grant of `config` would be refused.
+--- Returns the real path of `path` (resolved from `cwd`) for the agent to read. Returns nil and ENOENT if the file
+--- does not exist. Returns nil and a failure with errno 0 if `path` is reached through a link a command may have
+--- planted, matching how `config` grants are refused.
 function Policy.reach(cwd: string, config: Policy.Config, path: string): (string) | (nil, Failure)
   local root, root_why = Fs.absolute(cwd)
   if root == nil then return nil, root_why end
@@ -492,11 +442,10 @@ function Policy.reach(cwd: string, config: Policy.Config, path: string): (string
   return walked.real
 end
 
---- What [`Policy.of`] leaves out of the policy `config` asks for in `cwd`
---- though the person's environment names it, since a command may have
---- planted a link that leads there: a line for each entry of PATH, for
---- SSL_CERT_FILE and for a worktree's repository, saying why and what to do. A directory that is there all
---- the same, by a grant or by another entry, is not told of.
+--- Returns warnings for items [`Policy.of`] omits from `config` in `cwd` even though the environment names them,
+--- because a command may have planted a link there. Includes one line for each omitted PATH entry, SSL_CERT_FILE, or
+--- worktree repository, stating the reason and what to do. Omits any directory that is still granted through a grant
+--- or another entry.
 function Policy.left_out(cwd: string, config: Policy.Config): {string}
   local out: mut {string} = {}
   local root, _ = Fs.absolute(cwd)
@@ -506,7 +455,7 @@ function Policy.left_out(cwd: string, config: Policy.Config): {string}
     local why = PlantedLink.walk(path, roots).refused
     return if why ~= "" then name .. " " .. path .. " is left out: " .. why .. "; name its real path there" else "" end
   end
-  -- A directory that a grant with x holds, or that another entry names well, is there all the same.
+  -- A directory covered by an executable grant or another valid entry is still available.
   local there: mut {string} = { root }
   if config.home ~= nil then there[#there + 1] = reached(config.home) end
   for _, g in ipairs(config.grants) do
@@ -525,7 +474,7 @@ function Policy.left_out(cwd: string, config: Policy.Config): {string}
     local line, real = look("PATH's", entry), reached(entry)
     if line ~= "" and not in_any(real, there) then
       out[#out + 1] = line
-      -- Told of once.
+      -- Report each path once.
       there[#there + 1] = real
     end
   end
@@ -550,8 +499,8 @@ function Policy.left_out(cwd: string, config: Policy.Config): {string}
   return out
 end
 
---- The policy `config` asks for in `cwd`, or nil and why where it cannot
---- be made. Mode off has none, and is refused.
+--- Returns the sandbox policy for `config` in `cwd`, or nil and a failure if it cannot be built. Mode off has no
+--- policy and fails.
 function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil, Failure)
   if MODES[config.mode] ~= true then return nil, Failure.new("--sandbox is write, read or off") end
   if config.mode == "off" then return nil, Failure.new("--sandbox off has no policy") end
@@ -561,8 +510,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
   local roots = planting_roots(root, config)
   local opened, opened_why = opened_by(root, config, roots)
   if opened == nil then return nil, opened_why end
-  -- The working directory is granted whole, so one that holds what is kept
-  -- out would hand the tools every session kept and the commands' home.
+  -- The working directory is granted whole, so one containing a kept-out directory would expose all saved sessions
+  -- and the commands' home to tools.
   for _, kept in ipairs(config.kept_out or {}) do
     local real, _ = Fs.absolute(kept)
     local held = real or kept
@@ -605,8 +554,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
     elseif held == nil then
       grants[#grants + 1] = { path = real, letters = "rx" }
     elseif held.letters:find("[wc]") ~= nil then
-      -- The entry beneath the grant, not the file alone: a directory
-      -- renamed away with the file in it leaves its name to be made anew.
+      -- Cap the entry directly beneath the grant, not just the file: renaming a parent directory away would let a new
+      -- file be created at the old path.
       local entry = real
       while Fs.dirname(entry) ~= held.path and Fs.dirname(entry) ~= entry do
         entry = Fs.dirname(entry)
@@ -620,8 +569,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
   end
   local cert: string? = nil
   local cert_file = config.cert_file
-  -- One that is not there, is not a file, or is reached through a link that leads out of a grant, is given as none:
-  -- a stale variable does not refuse each run.
+  -- Skip a cert file that is missing, is not a regular file, or is reached through a link leading out of a grant, so
+  -- a stale variable does not block every run.
   local real_cert: string? = nil
   if (config.network or config.asks == true or #(config.connect or {}) > 0) and cert_file ~= nil and cert_file ~= "" then
     real_cert = PlantedLink.walk(whole_from(root, cert_file), roots).real
@@ -646,7 +595,7 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
   if home ~= nil then
     local made, made_why = Fs.mkdirs(home .. "/.cache", 0x1c0)
     if not made then return nil, Failure.within(made_why, "the sandbox's home") end
-    -- Refused where another user owns it; closed to others where it was open.
+    -- Fails if another user owns it; restricts permissions to the owner if it was open to others.
     local held, held_why = Fs.chmod(home, 0x1c0)
     if not held then return nil, Failure.within(held_why, "the sandbox's home") end
     local real, real_why = Fs.absolute(home)
@@ -654,9 +603,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
     home = real
     grants[#grants + 1] = { path = real, letters = letters }
   end
-  -- Only where bin/cosmic would fetch them and has a home of its own to
-  -- copy them into. A directory that is a link elsewhere is left: it is
-  -- not there by its name in the sandbox.
+  -- Only grant seed directories when bin/cosmic would fetch them and has a dedicated home to copy them into. Skip any
+  -- directory that is a symlink elsewhere, since it is not at that path in the sandbox.
   local seed: string? = nil
   if config.seed ~= nil and home ~= nil and config.mode == "write" and is_file(root .. "/bin/cosmic-bootstrap") then
     local real, _ = Fs.absolute(config.seed)
@@ -670,12 +618,12 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
     end
   end
   local linux = not darwin()
-  -- The kernel counts a sandbox's processes from Linux 5.17 on. Its release is `uname`'s, which a sandbox whose
-  -- /proc is its own (no /proc/sys) reads too.
+  -- Linux 5.17 and later count processes per sandbox. `uname` reports the release even inside a sandbox with its own
+  -- /proc (no /proc/sys).
   local names, _ = sys.uname()
   local counts = linux and names ~= nil and Sandbox.counts_per_namespace(names.release)
-  -- No nest, with which cosmic test would sandbox its tests here too: it gives up Landlock, and files are then held by the
-  -- root alone.
+  -- Omit nest. Allowing cosmic test to sandbox its tests here gives up Landlock, so files are restricted by the root
+  -- alone.
   local calls: {Sandbox.Promise} = { "fork", "fattr", "jit" }
   for _, promise in ipairs(calls) do
     grants[#grants + 1] = { calls = promise }
@@ -684,8 +632,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
   for _, target in ipairs(targets) do
     grants[#grants + 1] = { connect = target }
   end
-  -- A network of the command's own, with nothing in it but loopback: a test of a server runs. One that reaches a host has
-  -- such a network already, whose 127.0.0.1 a target may name. macOS has no network but the host's.
+  -- Give the command its own loopback-only network so server tests can run. A command with connect targets already
+  -- has its own network, where a target may name 127.0.0.1. macOS uses only the host network.
   if linux and #targets == 0 then grants[#grants + 1] = { loopback = "127.0.0.1" } end
   for _, name in ipairs({ "system", "programs", "proc" }) do
     grants[#grants + 1] = { profile = name }
@@ -698,9 +646,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
     grants = grants,
     setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed, config.person),
       mark = config.mark },
-    -- On Linux a root of its own: what it was not granted is not there,
-    -- and it owns what it was, whoever runs the agent. macOS has no
-    -- namespaces to give it one.
+    -- On Linux, give the sandbox its own root: ungranted paths do not exist, and the sandbox owns granted paths
+    -- regardless of who runs the agent. macOS has no namespaces for this.
     isolate = if linux then { "file" } else nil end,
     limits = { processes = if counts then PROCESSES else nil end, open_files = open_files() },
   }
@@ -709,13 +656,11 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
   return merged
 end
 
---- What the agent's own process is held to on Linux, around `tools`,
---- the policy its tools run under: a root of its own holding what the
---- tools and the MCP servers it starts are granted (a child is held to
---- what holds its parent too), what it keeps and reads, the calls they
---- may make, and nest, so it builds their roots; it reaches the API and
---- what they reach. `COSMIC_AGENT_HELD` is set, so it does not hold
---- itself again.
+--- Returns the Linux sandbox policy for the agent's own process, wrapping `tools`. It gives the agent its own root
+--- containing everything granted to `tools` and the MCP servers it starts (a child inherits its parent's
+--- restrictions). It also grants what the agent keeps and reads, the system calls that the tools and servers may
+--- make, and nest so it can build child roots. It allows connections to the API and to what the tools and servers
+--- reach. It sets `COSMIC_AGENT_HELD` so the agent does not sandbox itself again.
 ---
 ---     local tools = assert(Policy.of("/work", { mode = "write", network = false, grants = {} }))
 ---     local p = assert(Policy.session(tools, { keeps = {}, reads = {},
@@ -726,8 +671,7 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): (Sandbo
   local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "proc" } }
   for _, policy in ipairs(held) do
     for _, g in ipairs(Sandbox.paths(policy)) do
-      -- What a grant with `from` shows is the host's `from`, which the
-      -- agent's root holds at its own name.
+      -- A grant with `from` exposes the host path `from`, so the agent's root keeps it at that path.
       grants[#grants + 1] = { path = g.from or g.path, letters = g.letters }
     end
     for _, promise in ipairs(Sandbox.calls(policy)) do
@@ -736,8 +680,8 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): (Sandbo
     for _, target in ipairs(Sandbox.connects(policy)) do
       grants[#grants + 1] = { connect = target }
     end
-    -- The relay of the server's own sandbox makes a credential's requests, through the session's; the agent, which
-    -- starts it, holds the value.
+    -- The server sandbox's relay sends credential requests through the session sandbox's relay. The agent starts that
+    -- relay and holds the credential value.
     for _, held_back in ipairs(Sandbox.credentials(policy)) do
       grants[#grants + 1] = { connect = held_back.host .. ":443" }
     end
@@ -745,7 +689,7 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): (Sandbo
       grants[#grants + 1] = { profile = profile }
     end
   end
-  -- What a cap holds the tools to holds the agent and its servers too: it has no cause to write it.
+  -- Caps on `tools` apply to the agent and its servers too, because the agent has no reason to write those paths.
   for _, cap in ipairs(Sandbox.caps(tools)) do
     grants[#grants + 1] = cap
   end
@@ -773,7 +717,7 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): (Sandbo
   return session_policy
 end
 
---- The bytes the files under `dir` hold, links not followed.
+--- Returns the total size in bytes of files under `dir`, without following links.
 local function size_of(dir: string): integer
   local files, _ = Fs.walk(dir)
   local total = 0
@@ -784,16 +728,15 @@ local function size_of(dir: string): integer
   return total
 end
 
---- `n` bytes, as a person reads them.
+--- Formats `n` bytes as a human-readable string.
 local function bytes(n: integer): string
   if n < 1024 * 1024 then return string.format("%.1f KB", n / 1024) end
   if n < 1024 * 1024 * 1024 then return string.format("%.1f MB", n / (1024 * 1024)) end
   return string.format("%.1f GB", n / (1024 * 1024 * 1024))
 end
 
---- What the merged policy `p` lets the tools reach, a line each, for
---- `cosmic agent policy`; `home` is the sandbox's kept home, shown with
---- what it holds.
+--- Returns lines describing what the merged policy `p` lets tools reach, for `cosmic agent policy`. If `home` is the
+--- sandbox's kept home directory, includes it with its size.
 function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   local out: mut {string} = {}
   local setup = p.setup or {}

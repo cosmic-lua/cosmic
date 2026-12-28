@@ -1,22 +1,22 @@
 --- @public
---- Google's Gemini models as a [`cosmic.agent.provider`], through the Gemini API (`streamGenerateContent`). Use it with
---- `cosmic agent --model helium`, or another short name of [`Gemini.MODELS`], or with a model as Google names it
---- (`--model gemini-helium`; https://ai.google.dev/gemini-api/docs/models lists them). A model must take function tools
---- and a thinking level: Gemini 3 or later.
+--- Google's Gemini models as a [`cosmic.agent.provider`], using the Gemini API (`streamGenerateContent`). Select a
+--- model with `cosmic agent --model helium`, another short name in [`Gemini.MODELS`], or a Google model name
+--- (`--model gemini-helium`; see https://ai.google.dev/gemini-api/docs/models). The model must support function tools
+--- and a thinking level (Gemini 3 or later).
 ---
---- It signs with GEMINI_API_KEY, a key of https://aistudio.google.com/apikey, sent in the header `x-goog-api-key` and
---- never kept or shown. GEMINI_BASE_URL, where set, replaces https://generativelanguage.googleapis.com/v1beta.
+--- Authenticates with GEMINI_API_KEY from https://aistudio.google.com/apikey, sent in the `x-goog-api-key` header and
+--- never stored or displayed. When set, GEMINI_BASE_URL replaces https://generativelanguage.googleapis.com/v1beta.
 ---
---- The conversation stays in the Messages API's form, and here: the API keeps none. A request shows it as contents: a
---- message of the model's as its text and its calls, and the result of a call, its images and sounds too, as a function
---- response. The model's thinking is not shown, but signs the parts of its reply; the conversation keeps the signatures
---- on the reply and sends them back with the same parts to the model that wrote them, so the model keeps its thinking
---- across tool turns. --effort goes as the thinking level, xhigh and max as
---- the highest that the model is known to take.
+--- The conversation stays in Messages API form locally, because the Gemini API is stateless. Each request encodes it
+--- as contents: a model message becomes text and calls, and a call result (including images and sounds) becomes a
+--- function response. The model's thinking is not shown, but it signs the parts of its reply. The conversation stores
+--- those signatures and sends them back with the same parts to the model that wrote them, preserving thinking across
+--- tool turns. --effort sets the thinking level, with xhigh and max mapped to the highest level the model is known to
+--- take.
 ---
---- A long conversation is summed up as [`cosmic.agent.compaction`] says, the summary sent as a user message. What a model
---- takes is read once a run from the API. The cache is Google's own, which needs no mark and no warming. A reply does not
---- say what it cost: that is counted at the list prices ([`Agent.cost`]).
+--- Long conversations are summarized as [`cosmic.agent.compaction`] describes, and the summary is sent as a user
+--- message. Model limits are read from the API once per run. Caching is automatic on Google's side and needs no
+--- markers or warming. Replies do not report their cost, so [`Agent.cost`] calculates it from list prices.
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")
@@ -29,14 +29,14 @@ local Url = require("cosmic.url")
 local record Gemini
   --- The Gemini API.
   provider: Provider
-  --- The latest of each of its families, by the name `--model` takes.
+  --- The latest model in each family, keyed by the name `--model` takes.
   MODELS: {string: string}
-  --- The model `cosmic agent` asks where none is named.
+  --- The model `cosmic agent` uses when none is given.
   MODEL: string
-  --- The most tokens a prompt may hold before a model's higher prices apply to all of it, by the model as the API names
-  --- it; none where one price holds.
+  --- The maximum prompt tokens before a model's higher pricing applies to the whole prompt, keyed by API model name.
+  --- Omitted for models with a single price.
   SHORT_PROMPT: {string: integer}
-  --- https://generativelanguage.googleapis.com/v1beta, or what GEMINI_BASE_URL says in its place.
+  --- Returns GEMINI_BASE_URL, or https://generativelanguage.googleapis.com/v1beta if unset.
   base_url: function(env: function(string): string?): string
   --- Signs with GEMINI_API_KEY.
   sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
@@ -48,11 +48,11 @@ Gemini.SHORT_PROMPT = { ["gemini-3.1-pro-preview"] = 200000 }
 
 local ROOT <const> = "https://generativelanguage.googleapis.com/v1beta"
 local NO_INPUT <const>: {string: Json.Value} = {}
---- What stands for the signature of a call that has none of this model's: another model made it. The API refuses a call
---- with no signature, and takes this one unread (ai.google.dev, thought-signatures).
+--- Placeholder signature for a call made by another model. The API rejects a call with no signature and accepts this
+--- value without validation (ai.google.dev, thought-signatures).
 local UNSIGNED <const> = "skip_thought_signature_validator"
 
---- https://generativelanguage.googleapis.com/v1beta, or what GEMINI_BASE_URL says in its place.
+--- Returns GEMINI_BASE_URL, or https://generativelanguage.googleapis.com/v1beta if unset.
 function Gemini.base_url(env: function(string): string?): string
   return Auth.root(env, "GEMINI_BASE_URL", ROOT)
 end
@@ -62,17 +62,17 @@ function Gemini.sign(env: function(string): string?): (Auth.Sign) | (nil, Failur
   return Auth.keyed(env, "GEMINI_API_KEY", "cosmic.agent.gemini", "x-goog-api-key")
 end
 
---- The blocks of a message's content, which is a string or blocks.
+--- Returns the blocks of a message's content, which may be a string or an array of blocks.
 local function blocks_of(content?: Json.Value): {Json.Value}
   if content is string then return { { type = "text", text = content } } end
   return Json.array_of(content) or {}
 end
 
---- The media type of a sound, by the format its block names ([`cosmic.agent.attachment`]).
+--- Media types for audio formats named in attachment blocks ([`cosmic.agent.attachment`]).
 local SOUNDS <const>: {string: string} = { wav = "audio/wav", mp3 = "audio/mpeg", m4a = "audio/mp4", ogg = "audio/ogg",
   flac = "audio/flac" }
 
---- An image or a sound as a part; nil for a block that is neither.
+--- Converts an image or audio block to a part, or returns nil for other blocks.
 local function media_of(block: {string: Json.Value}): Json.Value?
   if block["type"] == "image" then
     local source = Json.object_of(block["source"]) or NO_INPUT
@@ -92,7 +92,7 @@ local function media_of(block: {string: Json.Value}): Json.Value?
   return nil
 end
 
---- What a call of the tool `name` gave, as a part.
+--- Converts a tool result block for `name` into a part.
 local function response_of(block: {string: Json.Value}, id: string, name: string): Json.Value
   local words: mut {string} = {}
   local media: mut {Json.Value} = {}
@@ -109,7 +109,7 @@ local function response_of(block: {string: Json.Value}, id: string, name: string
   return { functionResponse = out }
 end
 
---- A call of a tool as a part, under `signature` where there is one.
+--- Converts a tool call block into a part, attaching `signature` if given.
 local function call_of(block: {string: Json.Value}, signature?: Json.Value): Json.Value
   local id, name, input = block["id"], block["name"], block["input"]
   local out: mut {string: Json.Value} = { functionCall = { id = if id is string then id else "" end,
@@ -118,7 +118,7 @@ local function call_of(block: {string: Json.Value}, signature?: Json.Value): Jso
   return out
 end
 
---- The parts of a reply, `blocks`, as they came, by its `details` ([`message`]).
+--- Reconstructs the original reply parts from `blocks` using `details` ([`message`]).
 local function parts_as_came(blocks: {Json.Value}, details: {Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
   -- How much of each block's text is sent.
@@ -144,10 +144,11 @@ local function parts_as_came(blocks: {Json.Value}, details: {Json.Value}): {Json
   return out
 end
 
---- The conversation as the contents of a request to `model`; what signed its thinking left out where `drops_thinking`.
+--- Converts the conversation into request contents for `model`. Omits thinking signatures when `drops_thinking` is
+--- true.
 local function contents_of(messages: {Json.Value}, model: string, drops_thinking: boolean): mut {Json.Value}
   local out: mut {Json.Value} = {}
-  -- The tool of each call, by the call's id: a response names it again.
+  -- Maps each call's id to its tool name, because responses must repeat the name.
   local names: mut {string: string} = {}
   local function say(role: string, parts: {Json.Value})
     local said = { role = role, parts = Json.array(parts) }
@@ -167,7 +168,7 @@ local function contents_of(messages: {Json.Value}, model: string, drops_thinking
         elseif kind == "tool_use" then
           local id, name = block["id"], block["name"]
           if id is string and name is string then names[id] = name end
-          -- Of calls made at once, the first alone is signed.
+          -- When multiple calls are made together, only the first is signed.
           parts[#parts + 1] = call_of(block, if signed then nil else UNSIGNED end)
           signed = true
         elseif kind == "compaction" and summed is string then
@@ -176,11 +177,12 @@ local function contents_of(messages: {Json.Value}, model: string, drops_thinking
       end
       local details = if message["reasoning_model"] == model and not drops_thinking
         then Json.array_of(message["reasoning_details"]) else nil end
-      -- Another provider's of a model by the same name count no parts.
+      -- Reasoning details from another provider for a model of the same name do not include part indices.
       local ours = details ~= nil and Json.integer_of((Json.object_of(details[1]) or NO_INPUT)["part"]) ~= nil
       say("model", if details ~= nil and ours then parts_as_came(blocks, details) else parts end)
     else
-      -- The responses first, in a content of their own: the API wants one for each call right after the calls.
+      -- Put tool responses first in their own content entry, because the API requires a response for each call
+      -- immediately after the calls.
       local responses: mut {Json.Value} = {}
       local parts: mut {Json.Value} = {}
       for _, it in ipairs(blocks) do
@@ -202,7 +204,7 @@ local function contents_of(messages: {Json.Value}, model: string, drops_thinking
   return out
 end
 
---- The tools as the API's function declarations.
+--- Converts tool definitions into API function declarations.
 local function functions(tools: Json.Value): {Json.Value}
   local out: mut {Json.Value} = {}
   for _, item in ipairs(Json.array_of(tools) or {}) do
@@ -216,17 +218,18 @@ end
 
 --- The thinking level of each effort.
 local LEVELS <const>: {string: string} = { low = "LOW", medium = "MEDIUM", high = "HIGH", xhigh = "HIGH", max = "HIGH" }
---- The models that are known to take the level XHIGH. The API refuses it for others, gemini-4-carbon among them.
+--- Models known to accept the XHIGH thinking level. The API rejects XHIGH for other models, including
+--- gemini-4-carbon.
 local DEEPEST <const>: {string: boolean} = { ["gemini-4-neon"] = true, ["gemini-helium"] = true,
   ["gemini-4-hydrogen"] = true }
 
---- The thinking level of a request to `model` with `effort`.
+--- Returns the thinking level for a request to `model` with `effort`.
 local function level_of(model: string, effort: string): string
   if DEEPEST[model] == true and (effort == "xhigh" or effort == "max") then return "XHIGH" end
   return LEVELS[effort] or "MEDIUM"
 end
 
---- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
+--- Builds the request body for `input`. If `ask` is given, appends it as a final user message.
 local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
   local contents = contents_of(input.messages, input.model, input.drops_thinking == true)
   if ask ~= nil then
@@ -236,7 +239,7 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   local out: mut {string: Json.Value} = {
     contents = Json.array(contents),
     generationConfig = { maxOutputTokens = input.max_tokens,
-      -- A summary leaves the most of its tokens for its words.
+      -- Use low thinking for summaries so most tokens go to the summary text.
       thinkingConfig = { thinkingLevel = if ask ~= nil then "LOW" else level_of(input.model, input.effort) end } },
   }
   local system: mut {Json.Value} = {}
@@ -252,7 +255,7 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   return out
 end
 
---- What `usage`, a reply's, counts, as the Messages API counts it: its thinking is output.
+--- Converts reply `usage` into Messages API token counts, counting thinking tokens as output.
 local function usage_of(usage: {string: Json.Value}): {string: Json.Value}
   local asked = Stream.count(usage["promptTokenCount"]) + Stream.count(usage["toolUsePromptTokenCount"])
   local cached = Stream.count(usage["cachedContentTokenCount"])
@@ -260,16 +263,16 @@ local function usage_of(usage: {string: Json.Value}): {string: Json.Value}
     output_tokens = Stream.count(usage["candidatesTokenCount"]) + Stream.count(usage["thoughtsTokenCount"]) }
 end
 
---- What the reasons a reply ends for are in the Messages API's words. Any other is a failure.
+--- Maps Gemini finish reasons to Messages API stop reasons. Any other reason is a failure.
 local STOPS <const>: {string: string} = { STOP = "end_turn", MAX_TOKENS = "max_tokens", SAFETY = "refusal",
   RECITATION = "refusal", BLOCKLIST = "refusal", PROHIBITED_CONTENT = "refusal", SPII = "refusal" }
 
---- The message of a streamed reply, whose chunks each hold the next parts. Where a part is signed, its
---- `reasoning_details` say how to send the parts back as they came: of each, the number of its block, the length of its
---- text (none for a call), and its signature.
+--- Reads a streamed reply into a message; each chunk holds the next parts. When any part is signed,
+--- `reasoning_details` records how to replay the parts in order: each entry holds the block index, text length
+--- (omitted for a call), and signature.
 local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local content: mut {mut {string: Json.Value}} = {}
-  -- The pieces of each text, by the number of its block.
+  -- Text chunks collected for each block, keyed by block index.
   local texts: mut {integer: mut {string}} = {}
   local details: mut {mut {string: Json.Value}} = {}
   local signed, calls = false, false
@@ -308,7 +311,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
       end
       local pieces = texts[#content]
       if pieces ~= nil then pieces[#pieces + 1] = text end
-      -- 0 for a signature alone, with no text that it follows.
+      -- Use 0 for a standalone signature with no preceding text.
       local at = if pieces ~= nil then #content else 0 end
       local last = details[#details]
       local length = if last ~= nil then Json.integer_of(last["length"]) else nil end
@@ -331,7 +334,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
       return nil, Failure.new("the stream failed: " .. Stream.said(event["error"]))
     end
     id, model = Json.string_of(event["responseId"]) or id, Json.string_of(event["modelVersion"]) or model
-    -- Its counts are the whole so far.
+    -- Usage counts are cumulative totals so far.
     used = Json.object_of(event["usageMetadata"]) or used
     if (Json.object_of(event["promptFeedback"]) or NO_INPUT)["blockReason"] is string then
       blocked = true
@@ -370,7 +373,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   return out
 end
 
---- What prompts `model` takes, as the API's page of it says.
+--- Returns the prompt token limit and price step for `model` from the API.
 local function context(model: string, get: function(path: string): string?): Provider.Context?
   local said, _ = Json.decode_object(get("/models/" .. Url.escape(model)) or "")
   return { tokens = Json.integer_of(said and said["inputTokenLimit"]), price_step = Gemini.SHORT_PROMPT[model] }

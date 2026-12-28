@@ -1,8 +1,6 @@
---- Time that a test holds: from [`Testing.hold`] to the end of the block, a
---- sleep, a timeout or a timer is over as soon as nothing else can happen, and
---- the clock reads exactly what it would have read. The code under test
---- changes in nothing: it calls [`Clock.sleep`], [`Clock.monotonic_ns`] and
---- [`cosmic.poll`]'s waits as ever.
+--- Clock control for tests: from [`Testing.hold`] to the end of the block, a sleep, timeout, or timer finishes as
+--- soon as nothing else can run, and the clock reads what it would have read. The code under test does not change: it
+--- calls [`Clock.sleep`], [`Clock.monotonic_ns`] and [`cosmic.poll`]'s waits as usual.
 ---
 ---     local Clock = require("cosmic.clock")
 ---     local Testing = require("cosmic.clock.testing")
@@ -14,24 +12,19 @@
 ---       assert(time:passed() == Clock.seconds(30))
 ---     end
 ---
---- The clock stands still while code runs, so a slow host makes no timeout early.
---- It moves only when every task waits: it then goes to the nearest
---- deadline at once. To let time pass, a test calls [`Clock.sleep`].
+--- The clock stands still while code runs, so a slow host does not trigger timeouts early. It advances only when
+--- every task waits, jumping at once to the nearest deadline. To let time pass, a test calls [`Clock.sleep`].
 ---
---- While this process has a child it has not reaped, the clock runs as the
---- host's does, since the child lives by that one. What holds the whole
---- thread in C, as SQLite's lock wait outside a task does, waits by the
---- host's clock and does not move the held one. A request of [`cosmic.http`]
---- lives by the held clock: a server in the same process answers in time, and
---- one in another program that this process did not start may be too late.
+--- While this process has an unreaped child, the clock follows the host's clock because the child runs on it. Code
+--- that blocks the whole thread in C, such as SQLite's lock wait outside a task, waits by the host's clock and does
+--- not advance the held clock. A [`cosmic.http`] request uses the held clock: a server in the same process responds
+--- in time, while a server in another program not started by this process may be too late.
 ---
---- Take the hold before [`Poll.run`], which it raises in. What is made
---- under a hold and used after it, such as a cache or a pacer, keeps times
---- of the held clock, which may be far ahead.
+--- Take the hold before [`Poll.run`]; taking a hold inside [`Poll.run`] raises. Anything created under a hold and
+--- used afterward, such as a cache or a pacer, keeps timestamps from the held clock, which may be far ahead.
 ---
---- A program that holds no clock pays nothing for this: a hold puts its own
---- functions in the place of the system calls that read a clock or wait, and its
---- close puts the system's back.
+--- A program that does not hold the clock pays no overhead. A hold replaces the clock and wait system calls, and
+--- closing it restores them.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -47,14 +40,14 @@ local MS <const> = 1000000
 --- on without it: the host may deliver what a loopback socket was sent a
 --- moment after the send returns.
 local SETTLE_MS <const> = 1
---- The same before the clock goes on by `long_ms` or more. That is often the limit of a wait for a peer rather than a
---- pause, and a loaded macOS has taken more than 1 ms to deliver what the peer had sent: the wait then timed out for no
---- reason. Linux mostly delivers as the send returns, so there only the longest waits pay for it.
+--- The same settle time when the clock advances by `long_ms` or more. Those waits are often peer timeouts rather than
+--- pauses, and a loaded macOS can take more than 1 ms to deliver data from a peer, causing spurious timeouts. Linux
+--- usually delivers data as the send returns, so only the longest waits pay this cost there.
 local LONG_SETTLE_MS <const> = 50
 local system, _ = sys.uname()
 local long_ms <const> = if system ~= nil and system.sysname == "Darwin" then 200 else 5000 end
 
---- The host's own calls, which a hold puts others in the place of.
+--- The host's own calls, which a hold replaces.
 local host_clock <const>, host_sleep <const> = sys.clock_gettime, sys.nanosleep
 local host_poll <const>, host_epoll_wait <const> = sys.poll, sys.epoll_wait
 
@@ -81,7 +74,7 @@ local class Hold
   --- Internal: the host's reading up to which its time is counted; nil
   --- while nothing lives by the host's clock.
   mut followed_ns?: integer
-  --- How long the held clock has gone on since the hold began, in nanoseconds.
+  --- Returns the nanoseconds elapsed on the held clock since the hold began.
   function passed(self): integer
     return Clock.monotonic_ns() - self.began_ns
   end
@@ -98,21 +91,20 @@ local class Hold
   end
 end
 
---- Brings `hold` up to the host's clock where a child lives by it; whether one does.
+--- Advances `hold` to match the host's clock while a child process exists. Returns whether a child exists.
 local function follow(hold: Hold): boolean
   local lives = testing.has_child()
   local since = hold.followed_ns
   if not lives and since == nil then return false end
-  -- The time to the reading that finds it over counts too: it may have been one long wait.
+  -- Time up to the reading that detects the child has exited counts too, since it may have been one long wait.
   local now = host_ns()
   hold.at_ns = hold.at_ns + (now - (since or now))
   hold.followed_ns = if lives then now else nil end
   return lives
 end
 
---- What a wait of `ms` milliseconds (-1 for no limit) found, on the held
---- clock: `look` waits as long as it is told on the host's, and `none` says
---- whether what it returned is nothing.
+--- Runs a wait of `ms` milliseconds (-1 for no limit) on the held clock. `look` waits on the host clock for the given
+--- milliseconds, and `none` reports whether the result is empty.
 local function wait_for(hold: Hold, ms: integer, look: function(ms: integer): ({integer}) | (nil, string, integer),
                         none: function(found: {integer}): boolean): ({integer}) | (nil, string, integer)
   -- With no limit, only a descriptor ends it.
@@ -141,9 +133,8 @@ local record Testing
   end
 end
 
---- Holds the clock until what it returns closes: keep it in a `<close>`
---- variable. Raises while another hold is open, and in a run of [`Poll.run`]:
---- its tasks would go on past the hold with deadlines of the held clock.
+--- Holds the clock until the returned handle closes; keep it in a `<close>` variable. Raises if another hold is open,
+--- or inside [`Poll.run`], where tasks could outlive the hold with held-clock deadlines.
 function Testing.hold(opts?: Testing.Options): Testing.Hold
   if Poll.in_task() then error("clock: take the hold before Poll.run, not in it", 2) end
   if held.hold ~= nil then error("clock: a test holds the clock already", 2) end

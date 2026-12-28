@@ -19,7 +19,7 @@ local class Abort
   detail?: string
   --- More members of a problem body.
   extra?: {string: Json.Value}
-  --- Headers set on the response, whichever page answers it.
+  --- Headers set on the response, whichever error page is sent.
   headers?: {string: string}
 end
 
@@ -37,8 +37,8 @@ local function key_of(headers: {string: string | {string}}, name: string): strin
   return Fields.names(headers, name)[1]
 end
 
---- Sets header `name` of `res` to a string or a list, replacing the
---- header in any case; the first of the two helpers below.
+--- Sets header `name` of `res` to a string or a list, replacing any existing header with the same name regardless of
+--- case.
 local function put(res: Types.Response, name: string, value: string | {string})
   local headers: mut {string: string | {string}} = {}
   local want = name:lower()
@@ -123,13 +123,13 @@ function Response.add_header(res: Types.Response, name: string, value: string)
   end
 end
 
---- `why`, [`Json.encode`]'s, without the "json: " it starts with.
+--- Returns `why` from [`Json.encode`] without its leading "json: " prefix.
 local function unprefixed(why: string): string
   return (why:gsub("^json: ", ""))
 end
 
---- Raises, for the constructor's caller, where `status` is no status the
---- server can send: [`Server.Reply`] takes an integer from 200 to 999.
+--- Raises for the constructor's caller if `status` is not an integer from 200 to 999, the range [`Server.Reply`]
+--- accepts.
 local function check_status(status: integer, level: integer)
   if status < 200 or status > 999 then
     error("web: a response's status must be an integer from 200 to 999, not " .. tostring(status), level)
@@ -185,8 +185,8 @@ function Response.local_path(target: string): boolean
   return not target:find("[%z\1-\31\127]")
 end
 
---- Whether `target` is an absolute http or https URL; if it is not, why,
---- or "" where it does not even start as one.
+--- Returns whether `target` is an absolute http or https URL. If it is not, also returns a reason, or "" if `target`
+--- does not start with an http or https scheme.
 local function absolute_url(target: string): boolean, string
   if not target:find("^[Hh][Tt][Tt][Pp][Ss]?://") then return false, "" end
   if target:find("[%z\1-\31\127]") then return false, "it holds a control byte" end
@@ -279,7 +279,7 @@ function Response.abort(status: integer, detail?: string, extra?: {string: Json.
   error(abort, 0)
 end
 
---- The abort `err` is, or nil when it is any other raise.
+--- Returns `err` as an abort, or nil if `err` is any other raise.
 function Response.aborted(err: any): Response.Abort?
   if err is Abort then return err end
   return nil

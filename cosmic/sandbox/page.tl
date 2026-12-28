@@ -1,7 +1,7 @@
---- The start of a program under a policy in a web page, where the page's host (core/wasm/host.mjs, `Policy`) holds it:
---- each call by which a program opens a file or a stream, starts another or signals one is the host's, so the host refuses
---- what no grant gives. [`Child.start`] asks here what of a policy ([`cosmic.sandbox`]) that host holds, and hands it on
---- as text.
+--- Policy support for starting a program in a web page, where the page's host (core/wasm/host.mjs, `Policy`) enforces
+--- the policy. Every call to open a file or stream, start a program, or signal one goes through the host, which
+--- refuses anything no grant allows. [`Child.start`] checks here what part of a [`cosmic.sandbox`] policy the host
+--- supports and passes it on as text.
 --- @tree
 
 local Failure = require("cosmic.failure")
@@ -23,8 +23,8 @@ end
 
 local refuse <const> = Failure.refuser("sandbox")
 
---- Why a page cannot hold `policy`, one with no profile left in it, or "". A field it has no part in is refused, never
---- passed over: a program its caller thinks held must be held so.
+--- Returns why a web page cannot hold `policy` (with no profiles left in it), or "" if it can. Any field the page
+--- does not support is refused, never ignored, so a program is always held to what its caller asked for.
 function Page.unsupported(policy: Rules.Policy): string
   local setup = policy.setup or {}
   if #(policy.isolate or {}) > 0 then
@@ -78,8 +78,8 @@ function Page.unsupported(policy: Rules.Policy): string
   return ""
 end
 
---- The real path of `path`, which `what` of a policy names, walked past no link that a program held to one of `roots` may
---- have put there; or nil and why.
+--- Returns the real path of `path` (named by `what` in a policy), refusing any link that a program held to one of
+--- `roots` could have planted. Returns nil and a Failure on error.
 local function real_path(what: string, path: string, roots: {PlantedLink.Root}): (string) | (nil, Failure)
   local walked = PlantedLink.walk(path, roots)
   if walked.refused ~= "" then
@@ -92,8 +92,9 @@ local function real_path(what: string, path: string, roots: {PlantedLink.Root}):
   return found
 end
 
---- What the host is told of `policy`, which [`Page.unsupported`] found nothing in, for a program that starts in
---- `cwd`, nil for this one's own. Nil and why where a path is not there, or a link that a held program may have put there leads out.
+--- Returns the plan to send to the host for `policy` (which must pass [`Page.unsupported`]) for a program starting in
+--- `cwd` (or this process's current directory if `cwd` is nil). Returns nil and a Failure if a path does not exist or
+--- a link that a held program could have planted leads out.
 function Page.plan(policy: Rules.Policy, cwd?: string): (Page.Plan) | (nil, Failure)
   local here, trouble, errno = sys.realpath(cwd or ".")
   if here == nil then return nil, Failure.within(Failure.of_errno(errno, trouble), cwd or ".") end
@@ -120,8 +121,9 @@ function Page.plan(policy: Rules.Policy, cwd?: string): (Page.Plan) | (nil, Fail
   return { paths = paths, caps = caps, calls = rules.calls(named), connect = rules.connects(named) }
 end
 
---- `plan` as the JSON that the host reads. It is written here, not by [`cosmic.json`], which would make each edit to that
---- module one to all that starts a child. Text that is not UTF-8 is refused: the host would read another path.
+--- Returns `plan` encoded as the JSON the host reads. It is written here rather than with [`cosmic.json`] so edits to
+--- that module do not affect everything that starts a child. Refuses non-UTF-8 text because the host would read a
+--- different path.
 function Page.text(plan: Page.Plan): (string) | (nil, Failure)
   local function quoted(text: string): string
     return '"' .. (text:gsub('[%c"\\]', function(c: string): string

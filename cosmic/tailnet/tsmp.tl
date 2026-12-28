@@ -1,14 +1,11 @@
---- TSMP, the messages Tailscale nodes send each other inside the tunnel
---- as IP packets of protocol 99, as Go's `net/packet` writes them: the
---- ping of `tailscale ping --tsmp` and its pong, which the peer's
---- Tailscale answers and not its IP stack.
+--- TSMP messages travel between Tailscale nodes inside the tunnel as IP protocol 99 packets, matching Go's
+--- `net/packet`. This module handles the ping of `tailscale ping --tsmp` and its pong, which the peer's Tailscale
+--- replies to rather than its IP stack.
 --- @computes
 
--- TODO: the other messages: a reject, which tells a peer why its
--- connection was dropped (its filter, its shields), and a node's disco
--- key told to a peer whose map is behind; both are passed over. Waits
--- on a program that shows a peer's reasons, or a tailnet whose control
--- is often out of reach.
+-- TODO: handle the other TSMP messages: reject (why a peer dropped a connection, such as its filter or shields) and
+-- disco key (sent to a peer whose map is behind). Both are ignored for now. Waits on a program that shows a peer's
+-- reasons, or a tailnet whose control is often out of reach.
 
 --- The first byte of each kind.
 local PING <const> = "p"
@@ -17,7 +14,7 @@ local PONG <const> = "o"
 --- The bytes of data a ping carries and its pong returns.
 local DATA_BYTES <const> = 8
 
---- A TSMP message read.
+--- A parsed TSMP message.
 local record TsmpMessage
   --- Which one it is.
   kind: "ping" | "pong"
@@ -36,19 +33,18 @@ end
 Tsmp.PROTOCOL = 99
 Tsmp.DATA_BYTES = DATA_BYTES
 
---- The payload of a ping carrying the 8 bytes `data`.
+--- Returns the payload of a ping carrying the 8 bytes `data`.
 function Tsmp.ping(data: string): string
   return PING .. data
 end
 
---- The payload of the pong of the ping that carried `data`, from a node
---- whose peerapi listens at `port` (0 for none).
+--- Returns the pong payload for a ping carrying `data`, from a node whose peerapi listens on `port` (0 for none).
 function Tsmp.pong(data: string, port: integer): string
   return PONG .. data .. string.pack(">I2", port)
 end
 
---- The ping or pong that `payload` holds, nil for any other message or
---- one cut short. Bytes past those it reads are ignored, as Go does.
+--- Returns the ping or pong in `payload`, or nil for any other message or a truncated one. Extra trailing bytes are
+--- ignored, as in Go.
 function Tsmp.parse(payload: string): Tsmp.Message?
   if #payload < 1 + DATA_BYTES then return nil end
   local first = payload:sub(1, 1)

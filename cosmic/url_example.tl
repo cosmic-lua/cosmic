@@ -6,9 +6,8 @@ local Url = require("cosmic.url")
 local record Example
 end
 
---- A file name or a search term goes into a URL escaped, one piece at a
---- time: the space, `&` and `/` it holds stay data rather than ending
---- the segment or the query value.
+--- Escape a file name or search term one piece at a time before putting it in a URL. Its space, `&` and `/` stay data
+--- instead of ending the segment or the query value.
 function Example.escape()
   local name = "Q3 report/final.pdf"
   local url = "https://example.com/files/" .. Url.escape(name) .. "?q=" .. Url.escape("a&b c")
@@ -16,8 +15,7 @@ function Example.escape()
   assert(url == "https://example.com/files/Q3%20report%2Ffinal.pdf?q=a%26b%20c", url)
 end
 
---- An escape reads back in either case; a `%` without two hex digits is
---- a failure the caller handles, naming its byte.
+--- Unescaping accepts hex digits in either case. A `%` without two hex digits returns a failure naming its byte.
 function Example.unescape()
   assert(assert(Url.unescape("caf%C3%a9")) == "caf\xc3\xa9")
   local text, why = Url.unescape("100%")
@@ -25,9 +23,8 @@ function Example.unescape()
   assert(text == nil and tostring(why) == "url: '%' at byte 4 is not followed by two hex digits", why)
 end
 
---- A server maps a request's path to a file under its root by the
---- segments: empty ones and `.` drop out, and one that would climb out
---- of the root, escaped or not, is refused.
+--- Maps a request path to a file under a root directory by its segments. Empty segments and `.` drop out. Any segment
+--- that would climb out of the root, escaped or not, is refused.
 function Example.segments()
   local segs = assert(Url.segments("/docs//a%20b/./index.html"))
   assert(table.concat(segs, "|") == "docs|a b|index.html")
@@ -48,9 +45,8 @@ function Example.parse()
   print(why) -- url: the URL holds a space at byte 22; escape a path segment or query value with Url.escape
 end
 
---- A search form's fields read off a query string: `+` is a space, a name
---- sent twice keeps both values in order, and a bad escape is a failure
---- for the caller to respond to with a 400.
+--- Reads a search form's fields from a query string. `+` becomes a space, and a name sent twice keeps both values in
+--- order. A bad escape returns a failure so the caller can respond with 400.
 function Example.query()
   local q = assert(Url.decode_query("q=hello+world&tag=a&tag=b%2Bc&page=2"))
   assert(Url.query_first(q, "q") == "hello world")
@@ -64,8 +60,7 @@ function Example.query()
   print(why) -- url: '%' at byte 6 is not followed by two hex digits
 end
 
---- `resolve` follows a reference from a base, as a link is followed from
---- the page that holds it; a base that is a path alone resolves paths.
+--- `resolve` follows a reference from a base, like a link on a page. A base that is only a path resolves paths.
 function Example.resolve()
   print(Url.resolve("https://example.com/docs/guide/intro.html", "../api/index.html"))
   -- https://example.com/docs/api/index.html
