@@ -62,16 +62,22 @@ local function test_a_volume_is_kept_in_one_file(tmp: string)
   assert(names(tmp .. "/w") == "kept synced")
 end
 
---- A journal of a disk in a page has 256 KiB of room (core/wasm/host.mjs), so no removal may need more: not of a large file, nor
---- of many at a time. A journal that keeps its bytes shows the longest there was.
+--- Pieces that the volume holds.
+local function pieces(volume: Volume.Open): integer
+  return assert(volume.files.db:one("SELECT count(*) FROM piece"))!:integer(1)
+end
+
+--- Has the files with no name seem to have lost it long ago.
+local function age(volume: Volume.Open)
+  assert(volume.files.db:run("UPDATE file SET changed = 0 WHERE path IS NULL"))
+end
+
+--- A journal of a disk in a page has 1 MiB of room (core/wasm/host.mjs), so a removal of files must do with less, however large
+--- they are and however many go at a time. A journal that keeps its bytes shows the longest there was.
 local function test_a_removal_needs_a_short_journal(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
-  local db = volume.files.db
-  assert(db:exec("PRAGMA journal_mode = PERSIST"))
+  assert(volume.files.db:exec("PRAGMA journal_mode = PERSIST"))
   assert(volume:mount(tmp .. "/v"))
-  local function pieces(): integer
-    return assert(db:one("SELECT count(*) FROM piece"))!:integer(1)
-  end
   assert(Fs.write(tmp .. "/v/large", ("x"):rep(24 << 20)))
   for i = 1, 40 do
     assert(Fs.write(tmp .. "/v/small" .. tostring(i), ("x"):rep(200000)))
@@ -81,13 +87,56 @@ local function test_a_removal_needs_a_short_journal(tmp: string)
   for i = 1, 40 do
     assert(Fs.remove(tmp .. "/v/small" .. tostring(i)))
   end
-  assert(pieces() > 1500, "the files with no name went at once")
-  -- As if they had lost their names long ago.
-  assert(db:run("UPDATE file SET changed = 0 WHERE path IS NULL"))
+  assert(pieces(volume) > 1500, "the files with no name went at once")
+  age(volume)
   assert(Fs.remove(tmp .. "/v/last"))
-  assert(pieces() == 1, tostring(pieces()) .. " pieces are left")
+  assert(pieces(volume) == 1, tostring(pieces(volume)) .. " pieces are left")
   local longest = assert(sys.stat(tmp .. "/v.db-journal")).size
   assert(longest < 200000, "a journal had " .. tostring(longest) .. " bytes")
+end
+
+--- What a full disk has no room to delete stays for a later change, and does not refuse the removal that came upon it.
+local function test_a_full_volume_removes_files(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local db = volume.files.db
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/large", ("x"):rep(8 << 20)))
+  for i = 1, 2 do
+    assert(Fs.write(tmp .. "/v/f" .. tostring(i), "x"))
+  end
+  -- Each piece that goes takes a page more than it gives back, and there are 40.
+  assert(db:exec("CREATE TABLE more (b BLOB); CREATE TRIGGER grows AFTER DELETE ON piece BEGIN INSERT INTO more VALUES (zeroblob(20000)); END"))
+  assert(Fs.remove(tmp .. "/v/large"))
+  age(volume)
+  assert(db:exec("PRAGMA max_page_count = " .. tostring(assert(db:one("PRAGMA page_count"))!:integer(1) + 40)))
+  assert(Fs.remove(tmp .. "/v/f1"))
+  assert(Fs.read(tmp .. "/v/f1") == nil)
+  local left = pieces(volume)
+  assert(left > 400 and left < 500, tostring(left) .. " pieces are left")
+  assert(db:exec("PRAGMA max_page_count = 1000000"))
+  assert(Fs.remove(tmp .. "/v/f2"))
+  assert(pieces(volume) == 2, tostring(pieces(volume)) .. " pieces are left")
+end
+
+--- A file that is deleted in part, as by a program that ended, is gone for who has it open, and goes with the next change.
+local function test_a_file_deleted_in_part_is_gone(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local db = volume.files.db
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/f", ("x"):rep(100000)))
+  assert(Fs.write(tmp .. "/v/g", "x"))
+  local id = assert(db:one("SELECT id FROM file WHERE path = '/f'"))!:integer(1)
+  local file = assert(volume.files:held(id))
+  assert(file.size == 100000 and assert(volume.files:read(id, 0, 3)) == "xxx")
+  assert(db:run("UPDATE file SET path = NULL, directory = NULL, changed = -1 WHERE id = ?1", { id }))
+  assert(db:run("DELETE FROM piece WHERE id = ?1", { id << 24 }))
+  local _, _, held = volume.files:held(id)
+  local _, _, got = volume.files:read(id, 0, 3)
+  local _, _, written = volume.files:write(id, 0, "y")
+  local _, _, set = volume.files:set(id, 384, nil)
+  assert(held == sys.ENOENT and got == sys.ENOENT and written == sys.ENOENT and set == sys.ENOENT)
+  assert(Fs.remove(tmp .. "/v/g"))
+  assert(pieces(volume) == 1 and db:one("SELECT 1 FROM file WHERE id = ?1", { id }) == nil)
 end
 
 local function test_a_database_of_something_else_is_refused(tmp: string)

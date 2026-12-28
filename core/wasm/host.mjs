@@ -738,7 +738,7 @@ const LOG = DIRTY_MOST * (BLOCK + SEAL) + 2 ** 18;
 const HELD_MOST = 2048;
 // How much place in the storage the journal of a database takes at once, where there is as much, and keeps however short it is, over a
 // new opening too: a full storage then still takes the next journal, without which SQLite could not even remove what fills it.
-const ROOM = 2 ** 18;
+const ROOM = 2 ** 20;
 
 function digest(bytes) {
   let sum = 0x811c9dc5;

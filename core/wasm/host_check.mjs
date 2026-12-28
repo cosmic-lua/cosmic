@@ -350,7 +350,7 @@ async function fills() {
     pools.delete('full');
     storage.room = Infinity;
   }
-  // A full storage takes a journal of 200,000 bytes where the disk ever had a short one, after a stop or a new opening too. An empty one
+  // A full storage takes a journal of 800,000 bytes where the disk ever had a short one, after a stop or a new opening too. An empty one
   // keeps no more than its room over an opening.
   for (const how of ['open', 'close', 'stop', 'power']) for (const size of [1000, 3 * 2 ** 20]) for (const committed of [false, true]) {
     storage.exact = true;
@@ -370,8 +370,8 @@ async function fills() {
     for (let round = 0; round < 3; round++) {
       await again();
       assert.equal(file.size, 0);
-      if (how !== 'open') assert.equal(file.length, 8192 + 2 ** 18);
-      const bytes = new Uint8Array(200_000).fill(2 + round);
+      if (how !== 'open') assert.equal(file.length, 8192 + 2 ** 20);
+      const bytes = new Uint8Array(800_000).fill(2 + round);
       file.write(bytes, 0);
       if (round < 2) pool.commit();
       assert.deepEqual(contents(file), bytes);
@@ -402,7 +402,7 @@ async function fills() {
     assert.deepEqual(contents(file), long);
     file.resize(0);
     pool.commit();
-    assert.equal(file.length, 8192 + 2 ** 18);
+    assert.equal(file.length, 8192 + 2 ** 20);
     assert.equal(file.length, file.handle.getSize());
     // What no commit wrote goes at the next opening, where the log is of another file by then.
     storage.room = Infinity;
@@ -412,7 +412,7 @@ async function fills() {
     other.write(new Uint8Array(1), 0);
     pool.close();
     pool = await PrivateFiles.open('full', sealed);
-    assert.equal(pool.named.get('/a.db-journal').length, 8192 + 2 ** 18);
+    assert.equal(pool.named.get('/a.db-journal').length, 8192 + 2 ** 20);
     pool.close();
     pools.delete('full');
   }
