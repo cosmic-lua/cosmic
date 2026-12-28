@@ -635,6 +635,6 @@ end
 local function test_a_loopback_grant_is_refused_where_no_start_named_a_namespace()
   local said = Restrict.in_child(restricted([[{ grants = { { loopback = "127.0.0.1" } } }]], ""),
     { env = { COSMIC_SANDBOX_OUTSIDE_NET = "" } })
-  assert(assert(said.lines["restrict"]):find("^nil") and said.raw:find("no start named the network namespace", 1,
+  assert(assert(said.lines["restrict"]):find("^nil") and said.raw:find("no start recorded the outside network namespace", 1,
     true) ~= nil, said.raw)
 end

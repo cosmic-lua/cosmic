@@ -14,8 +14,8 @@ end
 local WORDS: {string} = { "timeout", "interval", "ttl", "max_age", "wait", "grace", "leeway", "keepalive", "expires_in" }
 
 --- The fields and parameters that still name no unit, by `<module> <symbol>`.
--- TODO: rename [`Test.Policy`]'s `timeout` to `timeout_seconds` once ci/cosmic-driver.pin names a release with it,
--- since the pinned release checks ci/'s tests, which set it.
+-- TODO: rename [`Test.Policy`]'s `timeout` to `timeout_seconds` once internal/ci/cosmic-driver.pin names a release with it,
+-- since the pinned release checks internal/ci/'s tests, which set it.
 local held_back: {string} = { "cosmic.test Needs.timeout" }
 
 --- Whether `name` is a length of time that names no unit.

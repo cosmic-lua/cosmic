@@ -734,7 +734,7 @@ end
 --- A passing run's summary, after `test: `: an outcome a reader sees
 --- at a glance, then the figures. A figure the summary adds goes after
 --- `stood`: CI's driver reads the figures before it by their places
---- (ci/suite_output.tl). A test this host skipped, or has nothing to check with, is no pass and is counted apart, not
+--- (internal/ci/suite_output.tl). A test this host skipped, or has nothing to check with, is no pass and is counted apart, not
 --- among those that ran. A run where none ran and some stood
 --- says why, and how to run them, last of the figures.
 function test_report.passed(counts: test_report.Passed, elapsed: string): string
@@ -749,8 +749,8 @@ function test_report.passed(counts: test_report.Passed, elapsed: string): string
     (if counts.every > 0 then (tostring(counts.every) .. " run every time (no key holds them), ") else "" end) ..
     (if counts.shared > 0 then (tostring(counts.shared) .. " of them on another checkout's verdict, ") else "" end) ..
     (if counts.ran == 0 and counts.cached > 0 then (if counts.cached == 1 then
-      "none ran, as nothing the test that stood is keyed on changed since its verdict (--all runs it), " else
-      "none ran, as nothing the tests that stood are keyed on changed since their verdicts (--all runs them), " end)
+      "none ran, because nothing in the standing test's key changed since its verdict (--all runs it), " else
+      "none ran, because nothing in the standing tests' keys changed since their verdicts (--all runs them), " end)
       else "" end) ..
     elapsed
 end

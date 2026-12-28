@@ -1,5 +1,5 @@
 --- The launcher's choice of a target, run on the shell the template renders: the kernel names the machine, and
---- uname where it does not. The full launch, cache and all, is ci/fixtures/launcher_test.tl's. Also here: where
+--- uname where it does not. The full launch, cache and all, is internal/ci/fixtures/launcher_test.tl's. Also here: where
 --- the launcher keeps its cores, held to the Teal rule for it; the list of the host's programs the launcher runs, held
 --- to the launcher's text; and what the modules that run it grant, held to that list.
 
@@ -364,7 +364,7 @@ local function test_the_shell_header_fits_its_capacity_with_every_target_arm()
     local fixture, fixture_trouble = artifact.test_prefix(records, cores, with)
     assert(fixture ~= nil, "the fixture header: " .. fixture_trouble)
     -- A line opening with an arm's quoted name is the arm the manifest
-    -- selects (ci/fixtures/runtime_test.tl reads it so), so the launcher's
+    -- selects (internal/ci/fixtures/runtime_test.tl reads it so), so the launcher's
     -- own code must open no other line that way.
     for _, header in ipairs({ release, fixture }) do
       for _, host in ipairs({ "'Linux x86_64'", "'Linux aarch64'", "'Darwin arm64'" }) do

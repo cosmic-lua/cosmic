@@ -54,7 +54,7 @@
 --- - `env:<NAME>`: the run's environment holds the variable NAME, which
 ---   the module passes to its workers (`env` of [`Test.policy`]). A
 ---   module that tests what a run of another program prepares for it (a
----   fixture of ci/, whose variables say where its inputs are) requires
+---   fixture of internal/ci/, whose variables say where its inputs are) requires
 ---   each variable it reads, so its tests are `na` in a run that is not
 ---   that one, with no worker started.
 ---
@@ -211,7 +211,7 @@ function host_names.parse(name: string): host_names.Spec?, string
     end
   elseif base == "env" then
     if not argument:match("^[A-Za-z_][A-Za-z0-9_]*$") then
-      return nil, string.format("%q: `env:` takes a variable's name: letters, digits and \"_\", not first a digit", name)
+      return nil, string.format("%q: `env:` takes a variable's name: letters, digits and \"_\", not starting with a digit", name)
     end
   elseif base == "cpu" then
     if argument:find("[^a-z0-9_+]") ~= nil or ("+" .. argument .. "+"):find("++", 1, true) ~= nil then

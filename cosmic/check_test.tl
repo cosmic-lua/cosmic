@@ -67,7 +67,7 @@ local function test_a_tl_file_is_checked_by_the_hook(tmp: string)
   local path = tmp .. "/x.tl"
   assert(Fs.write(path, "local x = 1\n"))
   local _, without = Check.file(path)
-  assert(tostring(without):find("no checker answers here", 1, true) ~= nil, tostring(without))
+  assert(tostring(without):find("no checker is set", 1, true) ~= nil, tostring(without))
   local seen = ""
   assert(Check.file(path, { teal = function(p: string, text: string): {string}
     seen = p .. ":" .. text

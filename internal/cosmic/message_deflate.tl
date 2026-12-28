@@ -93,7 +93,7 @@ local class Codec
     end
     if #out > max then
       free(inflater)
-      return nil, Failure.coded(("websocket: a message inflates to more than the %d bytes taken"):format(max), 1009)
+      return nil, Failure.coded(("websocket: message inflates past the %d-byte limit"):format(max), 1009)
     end
     if inflater:done() then
       -- The peer ended the deflate stream with the message (RFC 7692

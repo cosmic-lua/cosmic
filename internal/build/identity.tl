@@ -128,32 +128,29 @@ local tool_dirs: {string:boolean} = {
   ["bin"] = true,
 }
 
---- Directories of cosmic's own tree whose modules the tree builds, checks
---- and tests but the tool never carries: `ci/`, the CI driver, which runs
---- on the release ci/cosmic-driver.pin names from a copy of `ci/` alone
---- (.github/scripts/cosmic-driver.sh), never as part of the tool. So an
---- edit under `ci/` moves no fingerprint and rebuilds no tool.
-local not_carried: {string:boolean} = {
-  ["ci"] = true,
-}
+--- Whether `file`, a path in cosmic's own tree, is of the CI driver's modules, which the tree builds, checks and tests but
+--- the tool never carries: they run on the release internal/ci/cosmic-driver.pin names, from a copy of them and `cmd/ci/`
+--- alone (internal/ci/stage.tl). So an edit under `internal/ci/` moves no fingerprint and rebuilds no tool.
+local function not_carried(file: string): boolean
+  return String.starts_with(file, "internal/ci/")
+end
 
---- The directory, from the root, that `file`, a path in cosmic's own tree,
---- runs alone from a copy of (`ci/` for a file under it, a directory
---- [`not_carried`] names), or nil where it runs as part of the tree. A
---- link there may name only what that copy holds.
-function identity.runs_apart(file: string): string?
-  local first = identity.first_of(file)
-  if first ~= file and not_carried[first] == true then return first .. "/" end
+--- The directories, from the root, that `file`, a path in cosmic's own tree, runs alone from a copy of (the CI
+--- driver's), or nil where it runs as part of the tree. A link there may name only what that copy holds.
+function identity.runs_apart(file: string): {string}?
+  if not_carried(file) or String.starts_with(file, "cmd/ci/") then
+    return { "internal/ci/", "cmd/ci/" }
+  end
   return nil
 end
 
 --- Whether `file`, a path in cosmic's own tree, is a fixture of the CI
---- driver: a test under `ci/fixtures/`, which the tree builds and checks
+--- driver: a test under `internal/ci/fixtures/`, which the tree builds and checks
 --- as a module of its own but runs only in the fixture project the driver
---- places it in ([`ci.orchestration.fixture_project`]), where the
+--- places it in ([`internal.ci.orchestration.fixture_project`]), where the
 --- variables it reads are set. So `cosmic test` in the tree never runs one.
 function identity.is_driver_fixture(file: string): boolean
-  return file:sub(1, #"ci/fixtures/") == "ci/fixtures/"
+  return file:sub(1, #"internal/ci/fixtures/") == "internal/ci/fixtures/"
 end
 
 --- The top-level directory an entry sits under, or the entry itself
@@ -212,10 +209,6 @@ function identity.skip_in_own_tree(entry: string, name: string): boolean
     return entry ~= first and name:sub(1, 1) == "."
   end
   if name:sub(1, 1) == "." then
-    return true
-  end
-  -- A stale ci/o, from when ci/ was a tree of its own, is a build directory, not input.
-  if not_carried[first] == true and entry == first .. "/o" then
     return true
   end
   if first == "vendor" then
@@ -346,7 +339,7 @@ function identity.is_tool(file: string, own_tree: boolean): boolean
   if first == "vendor" then
     return file:sub(-4) == "/PIN"
   end
-  if String.ends_with(file, "_test.tl") or not_carried[first] == true or
+  if String.ends_with(file, "_test.tl") or not_carried(file) or
       (identity.apart_from_tool(file) and tool_files[file] ~= true) then
     return false
   end
@@ -396,7 +389,7 @@ function identity.hash_over(db: Sqlite.Handle, where: string): string?, string
   if rows == nil then
     return nil, tostring(trouble)
   end
-  local row = assert(rows[1], "a hash query answers one row")
+  local row = assert(rows[1], "a hash query returns one row")
   return row:text(1), ""
 end
 
@@ -464,7 +457,7 @@ end
 --- The seed ([`internal/build/seed.txt`] and each file of the compiler it lists) is in it too: a boot compiles the compiler the tool carries from
 --- those files alone (core/bridge.lua's `bootstrap`), and a rebuild by the running tool carries its own compiler on, so
 --- an edit to one of them (lang/check/init.tl, say) is a tool that only a boot makes. Its files of the standard library
---- are not ([`is_library`]); that the pinned release still compiles those is asked by `check-islands` (ci/islands.tl).
+--- are not ([`is_library`]); that the pinned release still compiles those is asked by `check-islands` (internal/ci/islands.tl).
 ---
 --- Both fingerprints are written into `meta` for the projection to carry
 --- into the binary, which is how a binary knows what it was built from,
@@ -544,7 +537,7 @@ end
 --- The pins and declarations of the compiler's basis, as one text: the pin
 --- of Lua, the declarations the checker types a program against ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]),
 --- and Lua's patches: the whole of `runtime_basis`, which the identity of the
---- code that compiles holds ([`internal.build.code_identity`]). [`ci/cosmic-driver.pin`], which names the release that
+--- code that compiles holds ([`internal.build.code_identity`]). [`internal/ci/cosmic-driver.pin`], which names the release that
 --- seeds a boot, is not in it: a boot loads
 --- the seed's source compiled twice (core/bridge.lua's `bootstrap`),
 --- and the compiler it carries is the second stage, a function of that
@@ -723,7 +716,7 @@ local function identity_of(db: Database, each: Recorded, requires: CodeWalk.Requ
   end
   local function hash(name: string): string?, string return hashes[name], "" end
   return CodeHash.identity({ names = names, hash = hash,
-    tail = assert(tail[1], "a select of one expression answers one row"):text(1) })
+    tail = assert(tail[1], "a select of one expression returns one row"):text(1) })
 end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
@@ -768,7 +761,7 @@ function identity.runtime_basis(db: Database): string?, string
   if rows == nil then
     return nil, tostring(trouble)
   end
-  return assert(rows[1], "a hash query answers one row"):text(1), ""
+  return assert(rows[1], "a hash query returns one row"):text(1), ""
 end
 
 --- The identities, computed over the tree and written into `meta` for

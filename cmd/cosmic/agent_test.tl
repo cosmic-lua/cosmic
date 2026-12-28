@@ -180,7 +180,7 @@ local function test_budget_ends_a_turn()
     { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" }, text_reply("never") })
   assert(r.code ~= 0 and #a.sent == 1 and r.err:find("the turn's budget is spent: 1 request, of 1", 1, true) ~= nil,
     r.err)
-  assert(r.err:find("go on with `cosmic agent ask %-%-session %d+ 'go on'` and a larger %-%-budget") ~= nil, r.err)
+  assert(r.err:find("continue with `cosmic agent ask %-%-session %d+ 'go on'` and a larger %-%-budget") ~= nil, r.err)
   -- A prompt with a budget is kept as blocks, and the sessions list still shows its words.
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("%$0%.000%s+go\n?$") ~= nil, listed.out)
@@ -322,8 +322,8 @@ local function test_json_rpc_and_resume_on_the_command_line()
   assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
   local _, images = assert(Json.encode(sent(a, 2))):gsub(png, "")
   assert(images == 2, tostring(images))
-  for _, why in ipairs({ "takes no audio", "attachment 1: neither an image", "attachment 1 is not base64",
-      "attachment 1 is not a string", "attachments is a list", "steer takes no attachments" }) do
+  for _, why in ipairs({ "does not support audio", "attachment 1: neither an image", "attachment 1 is not base64",
+      "attachment 1 is not a base64 string", "attachments must be a list", "steer takes no attachments" }) do
     assert(r.out:find(why, 1, true) ~= nil, why .. " in " .. r.out)
   end
   -- A steer with files is refused during a turn too, not taken without them.
@@ -379,7 +379,7 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local went_on, _ = Json.to_array(sent(a, 1)["messages"])
   assert(r.code == 0 and went_on ~= nil and #went_on == 7, r.err)
-  assert(r.err:find("going on with session " .. id .. " (6 messages, claude-sonnet-5-6)", 1, true) ~= nil, r.err)
+  assert(r.err:find("continuing session " .. id .. " (6 messages, claude-sonnet-5-6)", 1, true) ~= nil, r.err)
   r, a = cli({ "ask", "fifth" }, KEYED, { text_reply("five") })
   assert(r.code == 0, r.err)
   local fresh, _ = Json.to_array(sent(a, 1)["messages"])
@@ -407,10 +407,10 @@ local function test_sessions_are_kept_and_go_on()
     local line = if sub == "rpc" then '{"type":"prompt","text":"eighth"}' else "eighth" end
     r, a = cli({ sub }, KEYED, { text_reply("eight") }, { line })
     local alone, _ = Json.to_array(sent(a, 1)["messages"])
-    assert(r.code == 0 and alone ~= nil and #alone == 1 and r.err:find("going on with", 1, true) == nil, r.err)
+    assert(r.code == 0 and alone ~= nil and #alone == 1 and r.err:find("continuing", 1, true) == nil, r.err)
     r, a = cli({ sub, "--continue" }, KEYED, { text_reply("eight") }, { line })
     local went, _ = Json.to_array(sent(a, 1)["messages"])
-    assert(r.code == 0 and went ~= nil and #went == 3 and r.err:find("going on with session", 1, true) ~= nil, r.err)
+    assert(r.code == 0 and went ~= nil and #went == 3 and r.err:find("continuing session", 1, true) ~= nil, r.err)
   end
   -- A session another run holds is left alone by a fresh run, and refused when asked for.
   local newest = assert(cli({ "sessions" }, KEYED, {}).out:match("\n%s*(%d+)"))
@@ -493,7 +493,7 @@ local function test_the_sandbox_on_the_command_line()
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)
   -- policy says what runs.
   local shown = cli({ "policy" }, KEYED, {})
-  assert(shown.out:find("^programs: none run without %-%-commands") ~= nil, shown.out)
+  assert(shown.out:find("^programs: none without %-%-commands") ~= nil, shown.out)
   local with_bash = cli({ "policy", "--commands" }, KEYED, {})
   assert(with_bash.out:find("^programs: Host.bash runs") ~= nil, with_bash.out)
   -- On macOS a run under --sandbox write marks the processes of its
@@ -518,7 +518,7 @@ local function test_the_sandbox_on_the_command_line()
   if Sandbox.on_macos() then
     assert(#after == 1 and after[1] == live, table.concat(after, " "))
   else
-    assert(#after == 2, "a mark is made on macOS alone: " .. table.concat(after, " "))
+    assert(#after == 2, "a mark is made only on macOS: " .. table.concat(after, " "))
   end
   local _, _ = sys.close(live_fd)
 end
@@ -544,9 +544,9 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   assert(assert(Fs.read(home .. "/.config/cosmic/agent-keys.json")) == '{"openai":"' .. secret .. '"}\n')
   local listed = cli({ "key" }, KEYED, {})
   assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. home ..
-      "/.config/cosmic/agent-keys.json\nopenrouter: none\ngithub: none", listed.out)
+      "/.config/cosmic/agent-keys.json\ngemini: none\nopenrouter: none\ngithub: none", listed.out)
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
-  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none\ngithub: none")
+  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none")
   for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
       { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
     local refused = cli(bad, {}, {}, { secret })
@@ -566,7 +566,7 @@ local function test_model_chooses_who_answers_fresh_sessions()
   r, a = cli({ "ask", "x" }, KEYED, { text_reply("ok") })
   assert(a.sent[1]!["model"] == "claude-opus-5-6")
   r = cli({ "model", "haiku" }, KEYED, {})
-  assert(r.code == 0 and r.out:find("Fresh sessions ask claude-haiku-5-5", 1, true) == 1, r.out .. r.err)
+  assert(r.code == 0 and r.out:find("New sessions use claude-haiku-5-5", 1, true) == 1, r.out .. r.err)
   assert(assert(Fs.read(home .. "/.config/cosmic/settings")) == "agent: model haiku\n")
   r = cli({ "model", "--json" }, KEYED, {})
   assert(r.out:find('{"fresh":true,"model":"claude-haiku-5-5","name":"haiku","provider":"anthropic"}', 1, true) ~= nil and
@@ -638,7 +638,7 @@ local function test_a_choice_that_does_not_fit_is_said()
   r, a = cli({ "ask", "--provider", "anthropic", "x" }, KEYED, { text_reply("ok") })
   assert(r.code == 0 and a.sent[1]!["model"] == "claude-opus-5-6", r.err)
   local both = { ANTHROPIC_API_KEY = "k", OPENAI_API_KEY = "k", COSMIC_AGENT_PROVIDER = "openai" }
-  assert(cli({ "model", "haiku" }, both, {}).out:find("COSMIC_AGENT_PROVIDER names another", 1, true) ~= nil)
+  assert(cli({ "model", "haiku" }, both, {}).out:find("COSMIC_AGENT_PROVIDER sets another", 1, true) ~= nil)
 end
 
 --- A prompt over rpc has the model that it names answer from then on, and one whose model cannot be had goes to no other.
@@ -648,7 +648,7 @@ local function test_a_prompt_over_rpc_names_its_model()
     '{"type":"prompt","text":"b","model":"sol"}', '{"type":"steer","text":"c","model":"haiku"}', '{"type":"prompt","text":"d","model":1}',
     '{"type":"prompt","text":"e","model":"haiku"}', '{"type":"prompt","text":"f"}' })
   assert(#a.sent == 2 and a.sent[1]!["model"] == "claude-haiku-5-5" and a.sent[2]!["model"] == "claude-haiku-5-5", r.out)
-  for _, part in ipairs({ "--model takes opus", "no credential: set OPENAI_API_KEY", "no attachments and no model", "model is the name of a model",
+  for _, part in ipairs({ "--model takes opus", "no credential: set OPENAI_API_KEY", "no attachments and no model", "model must be a string naming a model",
       '{"model":"claude-haiku-5-5","type":"model"}' }) do
     assert(r.out:find(part, 1, true) ~= nil, part .. " is not in " .. r.out)
   end
@@ -690,7 +690,7 @@ local function test_a_chat_changes_its_model()
   assert(r.code == 0 and #a.sent == 2, r.err)
   assert(a.sent[1]!["model"] == "claude-sonnet-5-6" and a.sent[2]!["model"] == "claude-haiku-5-5", r.err)
   assert(r.err:find("claude-sonnet-5-6 answers, by anthropic", 1, true) ~= nil and
-      r.err:find("goes on with claude-haiku-5-5", 1, true) ~= nil and r.err:find("/model: --model takes opus", 1, true) ~= nil, r.err)
+      r.err:find("now uses claude-haiku-5-5", 1, true) ~= nil and r.err:find("/model: --model takes opus", 1, true) ~= nil, r.err)
   r = cli({ "rpc", "--continue" }, KEYED, {})
   assert(r.out:find('"model":"claude-haiku-5-5","type":"session"', 1, true) ~= nil, r.out)
 end
@@ -758,7 +758,7 @@ local function test_the_model_or_the_keys_choose_the_provider()
         return { status = 404, headers = {}, body = Stream.from_string("") }
       end
       local headers, body = opts.headers or {}, opts.body
-      url, by = to, (headers["authorization"] or headers["x-api-key"] or "") .. " " ..
+      url, by = to, (headers["authorization"] or headers["x-api-key"] or headers["x-goog-api-key"] or "") .. " " ..
         tostring(assert(Json.decode_object(if body is string then body else "" end))["model"])
       return { status = 200, headers = {}, body = Stream.from_string(wire) }
     end
@@ -768,21 +768,26 @@ local function test_the_model_or_the_keys_choose_the_provider()
   end
   local url, by, err = asked({ "ask", "x" }, { OPENAI_API_KEY = "o" })
   assert(url == "https://api.openai.com/v1/responses" and by == "Bearer o gpt-6.2-sol", url .. " " .. by .. err)
-  assert(err:find("gpt-6.2-sol answers, by openai (--model names another, and cosmic agent model chooses one)", 1, true) ~= nil, err)
+  assert(err:find("gpt-6.2-sol answers, by openai (use --model to override, or cosmic agent model to choose one)", 1, true) ~= nil, err)
   url, by, err = asked({ "ask", "x" }, both)
   assert(by == "k " .. Agent.MODELS.opus and err:find(Agent.MODELS.opus .. " answers, by anthropic", 1, true) ~= nil, by .. err)
   url, by = asked({ "ask", "x" }, { OPENROUTER_API_KEY = "r" })
   assert(url == "https://openrouter.ai/api/v1/chat/completions" and by == "Bearer r " .. OpenRouter.MODEL, url .. " " .. by)
+  local google = "https://generativelanguage.googleapis.com/v1beta/models/"
+  url, by = asked({ "ask", "x" }, { GEMINI_API_KEY = "g" })
+  assert(url == google .. "gemini-helium:streamGenerateContent?alt=sse" and by == "g nil", url .. " " .. by)
+  url = asked({ "ask", "--model", "gemini-9", "x" }, { GEMINI_API_KEY = "g", OPENAI_API_KEY = "o" })
+  assert(url == google .. "gemini-9:streamGenerateContent?alt=sse", url)
   url, by, err = asked({ "ask", "--model", "luna", "x" }, both)
   assert(by == "Bearer o gpt-6-luna" and not err:find("answers", 1, true), by .. err)
   url, by = asked({ "ask", "--continue", "x" }, both)
   assert(by == "Bearer o gpt-6-luna" and url == "https://api.openai.com/v1/responses", by .. url)
   local other = cli({ "ask", "--continue", "--provider", "anthropic", "x" }, KEYED, {})
-  assert(other.code == Flags.REFUSED and other.err:find("is one of --provider openai", 1, true) ~= nil, other.err)
+  assert(other.code == Flags.REFUSED and other.err:find("belongs to --provider openai", 1, true) ~= nil, other.err)
   -- A model whose name says no provider is sent to none by a guess.
   asked({ "ask", "--provider", "openai", "--model", "mine", "x" }, both)
   local unsaid = cli({ "ask", "--continue", "x" }, KEYED, {})
-  assert(unsaid.code == Flags.REFUSED and unsaid.err:find("model mine does not say whose it is", 1, true) ~= nil, unsaid.err)
+  assert(unsaid.code == Flags.REFUSED and unsaid.err:find("model mine has no known provider", 1, true) ~= nil, unsaid.err)
   url, by = asked({ "ask", "--continue", "--provider", "openai", "x" }, both)
   assert(by == "Bearer o mine" and url == "https://api.openai.com/v1/responses", by .. url)
 
@@ -877,8 +882,8 @@ local function test_a_chats_line_sends_the_pictures_it_names()
     { "make a logo.png", "what is in " .. png:gsub(" ", "\\ ") .. "?", "and in '" .. text .. "'?" })
   assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
   assert(images(a, 1) == 0 and images(a, 2) == 1 and images(a, 3) == 1, r.err)
-  assert(r.err:find("takes the picture " .. png, 1, true) ~= nil, r.err)
-  assert(r.err:find("goes without a picture: " .. text .. ": ", 1, true) ~= nil and
+  assert(r.err:find("attached picture " .. png, 1, true) ~= nil, r.err)
+  assert(r.err:find("sending prompt without picture: " .. text .. ": ", 1, true) ~= nil and
       r.err:find("logo.png", 1, true) == nil, r.err)
   r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
     text_reply("one"), text_reply("two") }, { "first" }, { "see '" .. png .. "'", "/exit" })
@@ -889,7 +894,7 @@ local function test_a_chats_line_sends_the_pictures_it_names()
     text_reply("one") }, { "first" }, { "stop, keep logo.png", "/exit" })
   assert(r.code == 0 and #a.sent == 2 and said(a, 2):find("stop, keep logo.png", 1, true) ~= nil, r.out .. r.err)
   r = cli({ "chat" }, KEYED, { "400 no pictures" }, { "see '" .. png .. "'" })
-  assert(r.err:find("start another chat", 1, true) ~= nil, r.err)
+  assert(r.err:find("start a new chat", 1, true) ~= nil, r.err)
 end
 
 --- `--run-text` gives the model the file's words for the run tool, and `prompt` shows them.
@@ -907,7 +912,7 @@ local function test_a_run_text_file_is_what_the_model_reads_of_run()
   for _, sub in ipairs({ "ask", "prompt" }) do
     local words = if sub == "ask" then { sub, "--run-text", file, "hi" } else { sub, "--run-text", file } end
     local empty = cli(words, KEYED, {})
-    assert(empty.code == Flags.UNDONE and empty.err:find("it is empty", 1, true) ~= nil, empty.err)
+    assert(empty.code == Flags.UNDONE and empty.err:find("file is empty", 1, true) ~= nil, empty.err)
   end
   local gone = cli({ "ask", "--run-text", file .. ".none", "hi" }, KEYED, {})
   assert(gone.code == Flags.UNDONE and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
@@ -950,16 +955,16 @@ local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
   local text = dir .. "/notes.txt"
   assert(Fs.write(text, "words"))
   local refused, a = cli({ "ask", "--audio", wav, "what is said?" }, KEYED, { text_reply("never") })
-  assert(refused.code ~= 0 and refused.err:find("takes no audio", 1, true) ~= nil, refused.err)
+  assert(refused.code ~= 0 and refused.err:find("does not support audio", 1, true) ~= nil, refused.err)
   assert(#a.sent == 0)
   -- Refused before the session starts: --json shows no session event that no end event follows.
   local json = cli({ "ask", "--json", "--audio", wav, "x" }, KEYED, {})
-  assert(json.code == Flags.REFUSED and json.out == "" and json.err:find("takes no audio", 1, true) ~= nil,
+  assert(json.code == Flags.REFUSED and json.out == "" and json.err:find("does not support audio", 1, true) ~= nil,
     json.out .. json.err)
   -- A session already started on the Messages API is refused alike, and keeps going without the clip.
   assert(cli({ "ask", "hi" }, KEYED, { text_reply("hello") }).code == 0)
   local kept = cli({ "ask", "--json", "--audio", wav, "x" }, KEYED, {})
-  assert(kept.code == Flags.REFUSED and kept.out == "" and kept.err:find("takes no audio", 1, true) ~= nil,
+  assert(kept.code == Flags.REFUSED and kept.out == "" and kept.err:find("does not support audio", 1, true) ~= nil,
     kept.out .. kept.err)
   local bad = cli({ "ask", "--audio", text, "x" }, KEYED, {})
   assert(bad.code == Flags.UNDONE and bad.err:find("not audio", 1, true) ~= nil and

@@ -299,7 +299,7 @@ local function ranges(command: Command, text: string): {{integer}}
       end
       out[#out + 1] = { math.tointeger(tonumber(from)) or 1, math.tointeger(tonumber(to)) or math.maxinteger }
     else
-      command:stop("`" .. text .. "` is no list; write 1,3-5")
+      command:stop("`" .. text .. "` is not a valid list; write 1,3-5")
     end
   end
   return out
@@ -551,7 +551,7 @@ local function sort(command: Command): integer
     local f, c, fl, rest = text:match("^(%d+)%.?(%d*)([a-zA-Z]*)(.*)$")
     local tf, tc, tl = (rest or ""):match("^,(%d+)%.?(%d*)([a-zA-Z]*)$")
     if f == nil or (rest ~= "" and tf == nil) then
-      command:stop("`" .. text .. "` is no key; write 2 or 2,3n")
+      command:stop("`" .. text .. "` is not a valid key; write 2 or 2,3n")
     end
     local own = (fl or "") .. (tl or "")
     keys[#keys + 1] = {
@@ -1071,7 +1071,7 @@ local function seq(command: Command): integer
   local places = 0
   for _, word in ipairs(words) do
     local n = tonumber(word)
-    if n == nil then command:misused("`" .. word .. "` is no number") end
+    if n == nil then command:misused("`" .. word .. "` is not a number") end
     numbers[#numbers + 1] = n
     if math.type(n) == "float" then places = math.max(places, #(word:match("%.(%d*)$") or "")) end
   end
@@ -1079,7 +1079,7 @@ local function seq(command: Command): integer
   local first = if #numbers > 1 then Array.at(numbers, 1) else 1 end
   local step = if #numbers > 2 then Array.at(numbers, 2) else 1 end
   local last = Array.at(numbers, #numbers)
-  if step == 0 then command:stop("the step is 0") end
+  if step == 0 then command:stop("step cannot be 0") end
   local function shown(n: number): string
     if format ~= nil then return string.format(format, n) end
     return if places > 0 then string.format("%." .. tostring(places) .. "f", n) else string.format("%.0f", n) end
@@ -1284,7 +1284,7 @@ end
 local function fold(command: Command): integer
   local options = command:options("bsw:", { width = "w", spaces = "s" })
   local width = command:count(options, "w", 80)
-  if width < 1 then command:stop("the width is below 1") end
+  if width < 1 then command:stop("width must be at least 1") end
   command:each(options.words, function(input: Input, _: string)
     lines(input, function(line: string, ended: boolean)
       local wide = utf8.len(line) ~= nil
@@ -1413,7 +1413,7 @@ local function based(five: boolean): function(Command): integer
           local decoded, _ = Codec.unbase64(text)
           data = decoded
         end
-        if data == nil then command:stop("the input is no " .. command.name) end
+        if data == nil then command:stop("input is not valid " .. command.name) end
         command.out:write(data)
       end
       while true do
@@ -1546,8 +1546,8 @@ end
 
 local Text: Commands.Applets = {
   cat = { usage = "[-nbsvetA] [FILE]...", about = "print files", run = cat },
-  head = { usage = "[-n LINES] [-c BYTES] [-qv] [FILE]...", about = "the first lines", run = head },
-  tail = { usage = "[-f] [-n LINES] [-c BYTES] [-qv] [FILE]...", about = "the last lines; -f waits for more", run = tail },
+  head = { usage = "[-n LINES] [-c BYTES] [-qv] [FILE]...", about = "print the first lines", run = head },
+  tail = { usage = "[-f] [-n LINES] [-c BYTES] [-qv] [FILE]...", about = "print the last lines; -f waits for more", run = tail },
   wc = { usage = "[-lwcmL] [FILE]...", about = "count lines, words and bytes", run = wc },
   cut = { usage = "-f LIST [-d MARK] [-s] | -c LIST [FILE]...", about = "print fields or characters of lines", run = cut },
   tr = { usage = "[-cds] SET [SET]", about = "change or delete characters", run = tr },
@@ -1556,20 +1556,20 @@ local Text: Commands.Applets = {
   grep = { usage = "[-EFivwxclLnqhHorsa] [-m N] [-A N] [-B N] [-C N] [-e PATTERN] [-f FILE] [PATTERN] [FILE]...", about = "print lines that match a pattern", run = Grep.of("") },
   egrep = { usage = "[options] PATTERN [FILE]...", about = "grep -E", run = Grep.of("E") },
   fgrep = { usage = "[options] TEXT [FILE]...", about = "grep -F", run = Grep.of("F") },
-  tee = { usage = "[-a] [FILE]...", about = "copy the input to files and on", run = tee },
+  tee = { usage = "[-a] [FILE]...", about = "copy input to files and standard output", run = tee },
   seq = { usage = "[-w] [-s MARK] [FIRST [STEP]] LAST", about = "count", run = seq },
   paste = { usage = "[-s] [-d MARKS] [FILE]...", about = "join lines side by side", run = paste },
   comm = { usage = "[-123] FILE FILE", about = "compare two sorted files", run = comm },
   join = { usage = "[-t MARK] [-1 FIELD] [-2 FIELD] [-a FILE] [-v FILE] [-o LIST] FILE FILE", about = "join lines that share a field", run = join_files },
   nl = { usage = "[-b STYLE] [-w WIDTH] [-s MARK] [-v FIRST] [FILE]...", about = "number lines", run = nl },
-  fold = { usage = "[-s] [-w WIDTH] [FILE]...", about = "cut long lines", run = fold },
-  expand = { usage = "[-i] [-t WIDTH] [FILE]...", about = "tabs to spaces", run = expand },
-  unexpand = { usage = "[-a] [-t WIDTH] [FILE]...", about = "spaces to tabs", run = unexpand },
-  base64 = { usage = "[-d] [-w WIDTH] [FILE]", about = "write or read base64", run = based(false) },
-  base32 = { usage = "[-d] [-w WIDTH] [FILE]", about = "write or read base32", run = based(true) },
-  strings = { usage = "[-f] [-n LENGTH] [-t o|d|x] [FILE]...", about = "the text in binary files", run = strings },
+  fold = { usage = "[-s] [-w WIDTH] [FILE]...", about = "wrap long lines", run = fold },
+  expand = { usage = "[-i] [-t WIDTH] [FILE]...", about = "convert tabs to spaces", run = expand },
+  unexpand = { usage = "[-a] [-t WIDTH] [FILE]...", about = "convert spaces to tabs", run = unexpand },
+  base64 = { usage = "[-d] [-w WIDTH] [FILE]", about = "encode or decode base64", run = based(false) },
+  base32 = { usage = "[-d] [-w WIDTH] [FILE]", about = "encode or decode base32", run = based(true) },
+  strings = { usage = "[-f] [-n LENGTH] [-t o|d|x] [FILE]...", about = "print text in binary files", run = strings },
   column = { usage = "[-t] [-s MARKS] [-o MARK] [FILE]...", about = "set lines in columns", run = column },
-  tac = { usage = "[FILE]...", about = "print lines, the last first", run = function(command: Command): integer
+  tac = { usage = "[FILE]...", about = "print lines in reverse order", run = function(command: Command): integer
     command:each(command:options("").words, function(input: Input, _: string)
       local list: mut {string} = {}
       lines(input, function(line: string, ended: boolean)
@@ -1599,7 +1599,7 @@ local Text: Commands.Applets = {
       local low, high = span:match("^(%d+)%-(%d+)$")
       local from, to = math.tointeger(tonumber(low or "")), math.tointeger(tonumber(high or ""))
       if from == nil or to == nil or to - from > 10000000 then
-        command:stop("`" .. span .. "` is no range")
+        command:stop("`" .. span .. "` is not a valid range")
       end
       local numbers: mut {string} = {}
       for n = from, to do

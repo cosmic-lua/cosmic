@@ -135,7 +135,7 @@ end
   local name = failure("suite.undeclared_test test_name")
   assert(name:find("\"sh\" is a bare name, and this test's sandbox has none of the system's " ..
       "programs a PATH search would find it among: a test that starts a host program", 1, true), name)
-  assert(not name:find("answers where a shell would find it", 1, true), name)
+  assert(not name:find("returns where a shell would find it", 1, true), name)
   if loader ~= nil and loader:sub(1, 1) == "/" then
     local loaded = failure("suite.undeclared_test test_loader")
     local top = assert(loader:match("^/[^/]+"))

@@ -131,7 +131,7 @@ end
 local function test_a_damaged_image_past_the_limit_says_so()
   local bytes = assert(Image.encode({ width = 1200, height = 1200, rgba = assert(Rand.entropy(1 << 20)):rep(6):sub(1, 1200 * 1200 * 4) }))
   local none, why = Attachment.new(bytes:sub(1, #bytes - 100000))
-  assert(none == nil and has(tostring(why), "can not be made smaller: image: "), why)
+  assert(none == nil and has(tostring(why), "cannot be made smaller: image: "), why)
 end
 
 local function test_an_image_file_over_32_mib_is_refused()
@@ -245,7 +245,7 @@ end
 local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
   local k = agent_fixture.kept({ agent_fixture.text_reply("never") })
   local ok, why = k.session:prompt("listen", { (assert(Attachment.new(WAV))) })
-  assert(not ok and has(tostring(why), "takes no audio") and has(tostring(why), "--provider openrouter"), why)
+  assert(not ok and has(tostring(why), "does not support audio") and has(tostring(why), "--provider gemini"), why)
   assert(#k.session.messages == 0 and #k.api.sent == 0)
   -- A session that already holds audio is refused before a request, not by the API each turn.
   local audio = Attachment.block((assert(Attachment.new(WAV))))
@@ -253,7 +253,7 @@ local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
     { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) } })
   assert(held.session.holds_audio)
   local again, again_why = held.session:prompt("and now?")
-  assert(not again and has(tostring(again_why), "holds audio") and has(tostring(again_why), "--provider openrouter") and
+  assert(not again and has(tostring(again_why), "holds audio") and has(tostring(again_why), "--provider gemini") and
       has(tostring(again_why), "with cosmic agent ask") and not has(tostring(again_why), "--continue"), again_why)
   assert(#held.api.sent == 0)
   -- An image is no audio, on any provider.

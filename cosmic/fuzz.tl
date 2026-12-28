@@ -503,7 +503,7 @@ local function attempt_all(p: Fuzz.Property, input: string, budget: integer, sta
     if got.refused > 0 then
       differs = starved_differs(got.text, want.text, starve.once)
     elseif got.text ~= want.text then
-      differs = "it returned otherwise with no allocation refused"
+      differs = "it returned differently with no allocation refused"
     end
     if differs ~= nil then
       return failed(("%s: returned %q, where unstarved it returns %q: %s"):format(how, got.text, want.text, differs))
@@ -511,7 +511,7 @@ local function attempt_all(p: Fuzz.Property, input: string, budget: integer, sta
   end
   local again, again_why = attempt(p.check, input, budget)
   if not again then
-    return failed(("after a run %s, the check no longer holds: %s"):format(how, again_why))
+    return failed(("after a run %s, the check fails: %s"):format(how, again_why))
   end
   return { held = true, why = "", by_starving = false }
 end
@@ -718,7 +718,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   -- may reach no label at all by chance: `requires` holds of a whole run.
   local whole = p.iters ~= nil or iters >= DEFAULT_ITERS
   local cost = p.cost or 1
-  if cost < 1 then error(("fuzz %s: a cost of %d, under 1"):format(p.name, cost), 0) end
+  if cost < 1 then error(("fuzz %s: cost %d is under 1"):format(p.name, cost), 0) end
   if p.iters == nil and iters > DEFAULT_ITERS then
     iters = math.max(DEFAULT_ITERS, iters // cost)
   end
@@ -738,7 +738,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   if dir ~= nil then
     kept = dir .. "/" .. slug(p.name) .. ".input"
     print(("fuzz %s: seed=%d iters=%d; the input under test is kept at %s%s"):
-        format(p.name, seed, iters, kept, if goes then ", which goes when the test ends" else "" end))
+        format(p.name, seed, iters, kept, if goes then ", which is removed when the test ends" else "" end))
   end
   -- Where the kept input is, for a report: nowhere once a directory that goes with its test is gone, where the
   -- report shows up to WHOLE_BYTES of it instead.
@@ -746,7 +746,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   local function where_kept(): string
     if kept == nil then return "not kept: the property names no dir" end
     if goes then
-      return "kept at " .. kept .. ", which went when the test ended: the report holds the input, or FUZZ_CASE " ..
+      return "kept at " .. kept .. ", which was removed when the test ended: the report holds the input, or FUZZ_CASE " ..
         "draws it again"
     end
     return "kept at " .. kept
@@ -814,7 +814,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
       local again = attempt_all(p, input, budget, starve).held
       if again then
         error(("fuzz %s: %s: flaky: failed (%s), then held when the same input was " ..
-          "checked again; it depends on something beside its input\n" ..
+          "checked again; it depends on something other than its input\n" ..
           "  input (%s, hex): %s\n  %s\n  reproduce: %s"):
             format(p.name, where, reason, String.counted(#input, "byte"), shown(input, shown_most), where_kept(),
               reproduce), 0)

@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "macos",
 
@@ -7,12 +7,12 @@
   # often does otherwise: how a program starts, spawns a child or is
   # sandboxed. Main meets every other change there in the daily run alone
   # (ci.yml), after it landed. A train boards no pull request whose newest
-  # check here did not pass (ci/train.tl's `waits`), and one with no such
+  # check here did not pass (internal/ci/train.tl's `waits`), and one with no such
   # check as before: about one in eight has one. It takes about 25 minutes,
   # and the macOS runners are few, so a path goes in the list where failures show it belongs.
   # GitHub starts no run, and the train then waits for none, where the list is
   # first met past the 300th file changed, or by a change of the base branch.
-  # ci/README.md says more.
+  # internal/ci/README.md says more.
   "on": {
     pull_request: {
       types: ["opened", "synchronize", "reopened"],
@@ -57,7 +57,7 @@
       name: "macos",
       "runs-on": "macos-15",
       "timeout-minutes": 60,
-      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      defaults: {run: {shell: "sh"}},
       env: {
         COSMIC_WORKER: "macos-aarch64",
         TARGET: "aarch64-macos",
@@ -75,24 +75,15 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "macos-aarch64", shell: "sh"},
+          with: {leg: "macos-aarch64"},
         },
         {
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "macos-aarch64", runner: "macos-15", shell: "sh"},
+          with: {host: "macos-aarch64", runner: "macos-15"},
         },
-        {
-          name: "restore compiles and parses",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
-          with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-macos-aarch64-",
-            "restore-keys": "compiles-macos-aarch64-\n",
-          },
-        },
-        {name: "move the tree to a path with a space", run: "sh ../.github/scripts/place-tree.sh"},
+        {name: "move the tree to a path with a space", run: "cosmic-ci place-tree"},
         {name: "build and boot", run: "cosmic-ci platform boot"},
         {name: "run the native suite", run: "cosmic-ci platform local-suite"},
         {name: "run the darwin suite", run: "cosmic-ci platform darwin-suite"},
@@ -105,7 +96,6 @@
             setup: "${{ steps.setup.outcome }}",
             name: "macos",
             diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics",
-            shell: "sh",
           },
         },
       ],

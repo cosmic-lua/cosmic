@@ -405,7 +405,7 @@ tasks["docedit"] = function()
 end
 
 tasks["json-legs"] = function()
-  local capabilities = assert(Json.decode_object(text_of("ci/capabilities.json")))
+  local capabilities = assert(Json.decode_object(text_of("internal/ci/capabilities.json")))
   local legs = Json.object_of(capabilities["legs"]) or {}
   local rows: mut {Row} = {}
   for name, members in pairs(legs) do
@@ -458,7 +458,7 @@ end
 
 tasks["darwin-dirs"] = function()
   local names: mut {string} = {}
-  for _, line in ipairs(lines_of(text_of("ci/darwin-tests.txt"))) do
+  for _, line in ipairs(lines_of(text_of("internal/ci/darwin-tests.txt"))) do
     if line:sub(1, 1) ~= "#" and line:match("^%s*$") == nil then
       names[#names + 1] = line:match("^([^/]*)") or line
     end

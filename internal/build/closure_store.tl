@@ -544,11 +544,11 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
       "SELECT coalesce((SELECT group_concat(key || ' ' || lower(hex(value)), char(10) " ..
         "ORDER BY key) FROM meta WHERE key IN " .. closure_meta .. "), '')")
     if shared == nil then return nil, tostring(shared_trouble) end
-    local shared_row = assert(shared[1], "the shared meta query answers one row")
+    local shared_row = assert(shared[1], "the shared meta query returns one row")
     local image, image_trouble = db:rows(
       "SELECT coalesce((SELECT lower(hex(value)) FROM meta WHERE key = '" .. gated_meta .. "'), '')")
     if image == nil then return nil, tostring(image_trouble) end
-    local image_row = assert(image[1], "the gated meta query answers one row")
+    local image_row = assert(image[1], "the gated meta query returns one row")
     local decl_rows, decl_trouble = db:rows(
       "SELECT path, lower(hex(sha256(source))), CAST(inflate(source) AS TEXT) FROM decls " ..
         "ORDER BY path")

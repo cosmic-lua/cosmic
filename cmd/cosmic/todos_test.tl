@@ -451,7 +451,7 @@ local record_text = text({
   "--- replace",
   "   -- TODO: upstream's own",
   "   local x = 2",
-  "   -- TODO: ours, once ci/cosmic-driver.pin names",
+  "   -- TODO: ours, once internal/ci/cosmic-driver.pin names",
   "   -- a release carrying it",
   "--- end",
 })
@@ -462,7 +462,7 @@ local function test_a_patch_record_s_todos_are_its_note_s_and_replace_block_s()
   assert(support.nth(found, 1).line == 2 and support.nth(found, 1).last == 2, support.nth(found, 1).line)
   assert(support.nth(found, 1).text == "drop this once upstream takes it", support.nth(found, 1).text)
   assert(support.nth(found, 2).line == 9 and support.nth(found, 2).last == 10, tostring(support.nth(found, 2).line) .. "-" .. tostring(support.nth(found, 2).last))
-  assert(support.nth(found, 2).text == "ours, once ci/cosmic-driver.pin names a release carrying it",
+  assert(support.nth(found, 2).text == "ours, once internal/ci/cosmic-driver.pin names a release carrying it",
     support.nth(found, 2).text)
 
   -- A fence of its own; a note opening with the TODO; a TODO only
@@ -552,9 +552,9 @@ local function test_own_tree_lists_a_patch_record_s_own_todos()
   end
   table.sort(seen)
   assert(table.concat(seen, "|") == "aaa/copy.txt:2: drop this once upstream takes it|" ..
-      "aaa/copy.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it|" ..
+      "aaa/copy.txt:9: ours, once internal/ci/cosmic-driver.pin names a release carrying it|" ..
       "patch/lua/01-x.txt:2: drop this once upstream takes it|" ..
-      "patch/lua/01-x.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it",
+      "patch/lua/01-x.txt:9: ours, once internal/ci/cosmic-driver.pin names a release carrying it",
     table.concat(seen, "|"))
   local hits: mut {string} = {}
   for id in pairs((assert(todos.search(handle.db, "\"cosmic-driver.pin\"")))) do
@@ -741,7 +741,7 @@ local function test_todos_refuses_a_held_database_of_another_schema(tmp: string)
   assert(held:exec("ROLLBACK"))
   assert(held:close())
   assert(result.code == 5, tostring(result.code) .. ": " .. result.stdout .. result.stderr)
-  assert(result.stderr:find("another tool's", 1, true), result.stderr)
+  assert(result.stderr:find("another tool", 1, true), result.stderr)
   assert(not result.stdout:find("a.tl", 1, true), result.stdout)
 end
 

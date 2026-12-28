@@ -434,7 +434,7 @@ local function test_an_archive_that_readers_list_differently_is_refused()
   end
   local first, second = one("a.txt"), one("b.txt")
   local reader, why = Zip.open_string(first:sub(1, #first - 22) .. second)
-  assert(reader == nil and tostring(why):find("`zip -A` may correct its offsets", 1, true) ~= nil, tostring(why))
+  assert(reader == nil and tostring(why):find("`zip -A` may fix its offsets", 1, true) ~= nil, tostring(why))
 end
 
 local function test_a_nul_byte_in_an_entry_name_is_refused()

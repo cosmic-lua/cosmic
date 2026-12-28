@@ -83,30 +83,55 @@ int cosmic_open_socket (lua_State *L) {
   return 1;
 }
 
-/* poll(2) watches a run's descriptors, and no signal ends a wait. */
+/* poll(2) watches a run's descriptors, that of a guard's signals too. */
 int cosmic_sys_epoll_create (lua_State *L) { return cosmic_wasm_without(L); }
 int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
-int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); return 1; }
 
-/* A guard over signals that never come: it opens, sees none and closes. A
- * wait on it names a descriptor that is never ready, which no file has. */
-static int guards;
+/* A guard holds SIGHUP, SIGINT and SIGTERM as core/spawn.c's does. While one is open the host has the file of this
+ * program's signals open (core/wasm/process.c): it hands them on there and ends the program by none of them. In a
+ * host with no processes none comes, and a wait names a descriptor that is never ready, which no file has. */
+static int guards, signals = -1;
+static long long signals_read_to;
 static int watches[65];
 static bool watched (void) {
   for (int number = 1; number <= 64; number++) if (watches[number] > 0) return true;
   return false;
 }
-bool cosmic_wasm_signal_wanted (int number) {
-  bool guarded = number == SIGHUP || number == SIGINT || number == SIGTERM;
-  return number > 0 && number <= 64 && ((guarded && guards > 0) || watches[number] > 0);
+bool cosmic_wasm_signal_watched (int number) { return number > 0 && number <= 64 && watches[number] > 0; }
+int cosmic_sys_child_signal_fd (lua_State *L) {
+  lua_pushinteger(L, guards == 0 ? -1 : signals >= 0 ? signals : COSMIC_NEVER_READY);
+  return 1;
 }
-int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, guards > 0 ? COSMIC_NEVER_READY : -1); return 1; }
-int cosmic_sys_guard_child_signals (lua_State *L) { guards++; lua_pushinteger(L, 0); return 1; }
-int cosmic_sys_unguard_child_signals (lua_State *L) { guards -= guards > 0; lua_pushinteger(L, 0); return 1; }
-int cosmic_sys_child_signal_read (lua_State *L) { lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_guard_child_signals (lua_State *L) {
+  if (guards++ == 0) signals = cosmic_wasm_signals();
+  signals_read_to = cosmic_wasm_signal_stamp();
+  lua_pushinteger(L, signals_read_to);
+  return 1;
+}
+int cosmic_sys_unguard_child_signals (lua_State *L) {
+  long long read_to = luaL_checkinteger(L, 1), stamp = cosmic_wasm_signal_stamp();
+  if (guards > 0 && --guards == 0) {
+    if (signals >= 0) close(signals);
+    signals = -1;
+  } else {
+    signals_read_to = read_to;
+  }
+  lua_pushinteger(L, stamp);
+  return 1;
+}
+int cosmic_sys_child_signal_read (lua_State *L) {
+  long long stamp = cosmic_wasm_signal_stamp();
+  if (lua_toboolean(L, 1)) signals_read_to = stamp;
+  lua_pushinteger(L, stamp);
+  return 1;
+}
+int cosmic_sys_child_signal_caught (lua_State *L) {
+  lua_pushboolean(L, guards > 0 && cosmic_wasm_signal_stamp() != signals_read_to);
+  return 1;
+}
 
-/* A watch of a signal is the same: it opens, and counts none. */
+/* A watch opens, and counts none: no other signal comes. */
 int cosmic_sys_watch_signal_fd (lua_State *L) { lua_pushinteger(L, watched() ? COSMIC_NEVER_READY : -1); return 1; }
 static int watch_by (lua_State *L, int change) {
   lua_Integer number = luaL_checkinteger(L, 1);
@@ -153,7 +178,7 @@ int cosmic_sys_cpu_features (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_cpu_count (lua_State *L) { lua_pushinteger(L, 1); return 1; }
 
 /* The stand-ins below do what each does where a process has no such thing:
- * no signal is ever caught, no profile is ever taken. */
+ * no signal comes while a program computes, no profile is ever taken. */
 bool cosmic_signal_caught (void) { return false; }
 void cosmic_fd_closed (int fd) { (void)fd; }
 /* The host names the core it runs (core/wasm/process.c), or names none. */

@@ -482,7 +482,7 @@ local function test_cert_says_why_it_wrote_nothing(tmp: string)
   assert(bad.code == 2 and bad.err:find("not years or months", 1, true) ~= nil, bad.err)
   assert(#bad.seen == 0, table.concat(bad.seen, "\n"))
   local same = run(tmp, { "cert", "--cert-file", "x", "--key-file", "x" })
-  assert(same.code == 2 and same.err:find("name one file", 1, true) ~= nil, same.err)
+  assert(same.code == 2 and same.err:find("name the same file", 1, true) ~= nil, same.err)
 end
 
 --- Ping prints the round trip and the path the reply came by.
@@ -511,7 +511,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   -- Each line, and the usage its refusal ends with: the subcommand's own, or the verb's where it names none.
   local lines: {{string}} = { {}, { "status", "--kind", "disco" }, { "whois" }, { "status", "x" },
     { "cert", "a", "b" }, { "file", "get" }, { "file", "list", "x" } }
-  local usages: {string} = { "<browse|cert|connect|down|file|forward|logout|ping|proxy|run|serve|status|up|whois> ...",
+  local usages: {string} = { "<browse|cert|connect|down|exec|file|forward|logout|machine|ping|proxy|run|serve|status|up|whois> ...",
     "status [options]", "whois [--json] <address|name>", "status [options]", "cert [options] [domain]",
     "file get [options] <dir>", "file list [options]" }
   for i, words in ipairs(lines) do
@@ -523,7 +523,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   end
   -- A line that names no subcommand, or one that is none, gets the words every verb refuses those with.
   local none = run(tmp, {}, nil, true)
-  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, connect, file, forward, ping, proxy, run, status, whois;") ~= nil, none.err)
+  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, connect, exec, file, forward, machine, ping, proxy, run, status, whois;") ~= nil, none.err)
   local mistyped = run(tmp, { "stauts" })
   assert(mistyped.err:find("^cosmic: tailscale: no such command: stauts; did you mean status%?;") ~= nil, mistyped.err)
   local action = run(tmp, { "file", "lsit" })

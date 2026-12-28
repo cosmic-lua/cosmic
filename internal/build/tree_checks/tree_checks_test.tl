@@ -215,7 +215,7 @@ local function test_anchors_sharing_a_name_are_refused(dir: string)
     ["cosmic/shapes.tl"] = anchor("Shapes", "test"),
   })
   local found = tree_docs.anchors(shared, expected)
-  assert(#found == 1 and found[1]:find("`cosmic docs test` answers both", 1, true) ~= nil,
+  assert(#found == 1 and found[1]:find("`cosmic docs test` returns both", 1, true) ~= nil,
     table.concat(found, "\n"))
   local apart = fixture.database(dir, {
     ["cosmic/verbs.tl"] = anchor("Verbs", "test"),
@@ -224,7 +224,7 @@ local function test_anchors_sharing_a_name_are_refused(dir: string)
   found = tree_docs.anchors(apart, expected)
   assert(#found == 0, table.concat(found, "\n"))
   found = tree_docs.anchors(apart, { "cosmic.verbs Verbs", "cosmic.gone Gone" })
-  assert(#found == 1 and found[1] == "cosmic.gone Gone is no longer taken for a doc anchor",
+  assert(#found == 1 and found[1] == "cosmic.gone Gone is not recognized as a doc anchor",
     table.concat(found, "\n"))
 end
 
@@ -365,7 +365,7 @@ local function test_a_query_no_example_answers_is_refused(dir: string)
   local found = tree_docs.queries(db, { "records_and_their_fields" })
   assert(#found == 0, table.concat(found, "\n"))
   found = tree_docs.queries(db, { "records_and_their_fields", "unions_and_their_members" })
-  assert(#found == 1 and found[1]:find("^`cosmic docs unions_and_their_members` answers nothing") ~=
+  assert(#found == 1 and found[1]:find("^`cosmic docs unions_and_their_members` returns nothing") ~=
       nil, table.concat(found, "\n"))
 end
 
@@ -462,8 +462,8 @@ local function test_a_public_failure_in_words_is_refused(dir: string)
   })
   local found = tree_failures.worded(db)
   assert(#found == 2, table.concat(found, "\n"))
-  assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes answers a failure") ~= nil, found[1])
-  assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes returns a failure") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read returns a failure") ~= nil, found[2])
 end
 
 --- A length of time names its unit, as a field or a parameter.
@@ -1020,18 +1020,7 @@ local function test_the_standard_library_is_the_public_cosmic_tree()
   assert(tree_build.standard("./cosmic/child/group.tl"))
   assert(not tree_build.standard("internal/cosmic/buffer.tl"))
   assert(not tree_build.standard("internal/build/fix/init.tl"))
-  assert(not tree_build.standard("ci/cosmic/thing.tl"))
-end
-
---- A module that requires `root` is one root-tests.sh names whole, or it would run nowhere.
-local function test_a_module_that_requires_root_is_one_the_root_run_names()
-  local script = "test cosmic/a_test.tl ci/c_test.tl:test_x \\\n"
-  local found = tree_build.unrun_as_root({ ["cosmic.a_test"] = { "nest", "root" }, ["b_test"] = { "nest" } }, script)
-  assert(#found == 0, table.concat(found, "\n"))
-  found = tree_build.unrun_as_root({ ["cosmic.b_test"] = { "root" }, ["ci.c_test"] = { "root" } }, script)
-  assert(#found == 2, table.concat(found, "\n"))
-  assert(support.nth(found, 1):find("ci.c_test requires root, and", 1, true) == 1, found[1])
-  assert(support.nth(found, 2):find("does not name cosmic/b_test.tl", 1, true) ~= nil, found[2])
+  assert(not tree_build.standard("internal/ci/cosmic/thing.tl"))
 end
 
 --- A requirement a test module declares that no CI leg promises is
@@ -1063,32 +1052,32 @@ local function test_a_requirement_no_leg_promises_is_refused()
   assert(#refused == 1 and refused[1]:find("leg linux promises \"nope\", which is refused", 1, true) ~= nil, refused[1])
 end
 
---- A fixture of the CI driver is held apart: an `env:` name it requires is one ci/orchestration.tl sets on a line of
+--- A fixture of the CI driver is held apart: an `env:` name it requires is one internal/ci/orchestration.tl sets on a line of
 --- code (a comment is not one), and any other name is one a leg promises, as a test module's is.
 local function test_a_fixture_requirement_the_driver_never_sets_or_no_leg_promises_is_refused()
   local legs: {string:{string}} = { ["linux"] = { "sandbox", "landlock:3" } }
   local driver = "local extra = { COSMIC_FIXTURE_TARGET = target }\n-- COSMIC_FIXTURE_GONE is only a comment\n"
   local declared: {string:{string}} = {
-    ["ci.fixtures.a_test"] = { "env:COSMIC_FIXTURE_TARGET", "landlock:2" },
-    ["ci.fixtures.b_test"] = { "env:COSMIC_FIXTURE_GONE", "root", "os:linux" },
+    ["internal.ci.fixtures.a_test"] = { "env:COSMIC_FIXTURE_TARGET", "landlock:2" },
+    ["internal.ci.fixtures.b_test"] = { "env:COSMIC_FIXTURE_GONE", "root", "os:linux" },
   }
   local found = tree_build.fixture_promises(declared, legs, driver)
   assert(#found == 2, table.concat(found, "\n"))
-  assert(support.nth(found, 1):find("ci.fixtures.b_test requires env:COSMIC_FIXTURE_GONE, which ci/orchestration.tl " ..
+  assert(support.nth(found, 1):find("internal.ci.fixtures.b_test requires env:COSMIC_FIXTURE_GONE, which internal/ci/orchestration.tl " ..
       "never sets", 1, true), found[1])
-  assert(support.nth(found, 2):find("ci.fixtures.b_test requires root, which no CI leg promises", 1, true), found[2])
+  assert(support.nth(found, 2):find("internal.ci.fixtures.b_test requires root, which no CI leg promises", 1, true), found[2])
   assert(#tree_build.fixture_promises({}, { linux = { "nope" } }, driver) == 0, "a refused promise is told once")
-  local longer = tree_build.fixture_promises({ ["ci.fixtures.c_test"] = { "env:COSMIC_FIXTURE_TARG", "nope" } },
+  local longer = tree_build.fixture_promises({ ["internal.ci.fixtures.c_test"] = { "env:COSMIC_FIXTURE_TARG", "nope" } },
     { linux = { "nope" } }, driver)
   assert(#longer == 2, "a longer name set is not the name, and a refused promise meets nothing: " ..
       table.concat(longer, "\n"))
 end
 
---- The legs are read out of ci/capabilities.json, and a file
+--- The legs are read out of internal/ci/capabilities.json, and a file
 --- that holds no `legs` of lists of names is refused.
 local function test_the_legs_are_read_from_the_capabilities_file(dir: string)
-  assert(Fs.mkdirs(dir .. "/ci"))
-  local path = dir .. "/ci/capabilities.json"
+  assert(Fs.mkdirs(dir .. "/internal/ci"))
+  local path = dir .. "/internal/ci/capabilities.json"
   assert(Fs.write(path, '{"legs": {"x": ["sandbox", "nest"], "y": []}}'))
   local legs = assert(tree_build.legs(dir))
   local x, y = legs["x"]!, legs["y"]!
@@ -1110,15 +1099,15 @@ local function test_the_declared_requirements_are_read_by_module()
   assert(db:exec("INSERT INTO inputs VALUES ('m.a_test', 'h1'), ('m.b_test', 'h2')"))
   assert(db:exec("INSERT INTO test_inputs VALUES ('h1', 1, 'place', '3 1 40 12'), ('h1', 2, 'requires', 'nest'), " ..
       "('h1', 3, 'requires', 'proc'), ('h2', 1, 'host', '/proc')"))
-  assert(db:exec("INSERT INTO inputs VALUES ('ci.fixtures.f_test', 'h3')"))
+  assert(db:exec("INSERT INTO inputs VALUES ('internal.ci.fixtures.f_test', 'h3')"))
   assert(db:exec("INSERT INTO test_inputs VALUES ('h3', 1, 'requires', 'env:COSMIC_FIXTURE_ROOT')"))
   local found = assert(tree_build.requirements(db))
   local needs = found["m.a_test"]
   assert(needs, "m.a_test has requirements")
   assert(#needs == 2 and needs[1] == "nest" and needs[2] == "proc")
-  assert(found["m.b_test"] == nil and found["ci.fixtures.f_test"] == nil)
+  assert(found["m.b_test"] == nil and found["internal.ci.fixtures.f_test"] == nil)
   local fixtures = assert(tree_build.fixture_requirements(db))
-  local declared_by = fixtures["ci.fixtures.f_test"]
+  local declared_by = fixtures["internal.ci.fixtures.f_test"]
   assert(declared_by ~= nil and #declared_by == 1 and declared_by[1] == "env:COSMIC_FIXTURE_ROOT" and
       fixtures["m.a_test"] == nil)
   local _, _ = db:close()
@@ -1131,7 +1120,7 @@ local function test_a_module_granted_the_zig_cache_requires_pinned_zig()
   assert(db:exec("CREATE TABLE inputs (path TEXT, source_hash TEXT)"))
   assert(db:exec("CREATE TABLE test_inputs (source_hash TEXT, ordinal INTEGER, field TEXT, value TEXT)"))
   assert(db:exec("INSERT INTO inputs VALUES ('m.a_test', 'h1'), ('m.b_test', 'h2'), ('m.c_test', 'h3'), " ..
-      "('ci.fixtures.format_test', 'h4')"))
+      "('internal.ci.fixtures.format_test', 'h4')"))
   assert(db:exec("INSERT INTO test_inputs VALUES ('h1', 1, 'caches', 'zig'), ('h2', 1, 'caches', 'zig'), " ..
       "('h2', 2, 'requires', 'pinned_zig'), ('h3', 1, 'caches', 'bootstrap'), ('h4', 1, 'caches', 'zig')"))
   local found = assert(tree_build.unguarded_zig(db))
@@ -1346,10 +1335,10 @@ local function test_a_public_doc_naming_internals_is_refused(dir: string)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
---- A file under `ci/testdata` that does not type-check is named with its
+--- A file under `internal/ci/testdata` that does not type-check is named with its
 --- line; a test module is not refused for functions nothing calls, any other file for an unused one.
 local function test_ci_testdata_type_errors_are_named(dir: string)
-  local base = dir .. "/tree/ci/testdata/sub"
+  local base = dir .. "/tree/internal/ci/testdata/sub"
   assert(Fs.mkdirs(base))
   assert(Fs.write(base .. "/good_test.tl", "local function test_x()\n  assert(true)\nend\n"))
   assert(Fs.write(base .. "/bad.tl", "local x: integer = \"s\"\nreturn x\n"))
@@ -1357,33 +1346,33 @@ local function test_ci_testdata_type_errors_are_named(dir: string)
   assert(Fs.write(base .. "/foreign.tl", "local m = require(\"ci.nowhere\")\nreturn m\n"))
   local found = tree_ci.ci_testdata(dir .. "/tree")
   local all = table.concat(found, "\n")
-  assert(found[1] ~= nil and support.nth(found, 1):find("^ci/testdata/sub/bad%.tl:1:") ~= nil, all)
-  assert(all:find("ci/testdata/sub/foreign.tl", 1, true) ~= nil, all)
+  assert(found[1] ~= nil and support.nth(found, 1):find("^internal/ci/testdata/sub/bad%.tl:1:") ~= nil, all)
+  assert(all:find("internal/ci/testdata/sub/foreign.tl", 1, true) ~= nil, all)
   assert(all:find("good_test", 1, true) == nil, all)
-  assert(all:find("ci/testdata/sub/loose.tl:1:", 1, true) ~= nil, all)
+  assert(all:find("internal/ci/testdata/sub/loose.tl:1:", 1, true) ~= nil, all)
   assert(#tree_ci.ci_testdata(dir .. "/nowhere") == 0)
 end
 
 --- An unused local is as unused as an unused import: a test module under
---- `ci/testdata` is not refused for one, and any other file is.
+--- `internal/ci/testdata` is not refused for one, and any other file is.
 local function test_an_unused_local_in_ci_testdata_follows_the_unused_rule(dir: string)
-  local base = dir .. "/tree/ci/testdata/sub"
+  local base = dir .. "/tree/internal/ci/testdata/sub"
   assert(Fs.mkdirs(base))
   assert(Fs.write(base .. "/zz_test.tl", "local function test_x()\n  local lonely = 1\n  assert(true)\nend\n"))
   assert(Fs.write(base .. "/label.tl", "do\n  local lonely = 1\nend\nreturn 1\n"))
   local found = tree_ci.ci_testdata(dir .. "/tree")
   local all = table.concat(found, "\n")
   assert(all:find("zz_test", 1, true) == nil, all)
-  assert(all:find("ci/testdata/sub/label.tl:2:", 1, true) ~= nil, all)
+  assert(all:find("internal/ci/testdata/sub/label.tl:2:", 1, true) ~= nil, all)
 end
 
---- A module of `ci/` may require only `ci.*` and `cosmic.*`, which the pinned release gives it from the stage; one that
+--- A module of `internal/ci/` may require only `internal.ci.*` and `cosmic.*`, which the pinned release gives it from the stage; one that
 --- requires another module of the tree is named. Fixtures and testdata, projects of their own, are not read.
 local function test_a_ci_module_that_requires_outside_ci_and_the_stdlib_is_named(dir: string)
-  local base = dir .. "/reqtree/ci"
+  local base = dir .. "/reqtree/internal/ci"
   assert(Fs.mkdirs(base .. "/fixtures/x"))
   assert(Fs.mkdirs(base .. "/testdata"))
-  assert(Fs.write(base .. "/fine.tl", "local Fs = require(\"cosmic.fs\")\nlocal o = require(\"ci.other\")\n" ..
+  assert(Fs.write(base .. "/fine.tl", "local Fs = require(\"cosmic.fs\")\nlocal o = require(\"internal.ci.other\")\n" ..
       "return { Fs, o }\n"))
   assert(Fs.write(base .. "/reach.tl", "local identity = require(\"internal.build.identity\")\nreturn identity\n"))
   assert(Fs.write(base .. "/fixtures/x/main.tl", "local a = require(\"lang.ast\")\nreturn a\n"))
@@ -1391,7 +1380,7 @@ local function test_a_ci_module_that_requires_outside_ci_and_the_stdlib_is_named
   local found = tree_ci.ci_requires(dir .. "/reqtree")
   local all = table.concat(found, "\n")
   assert(#found == 1, all)
-  assert(all:find("ci/reach.tl: requires `internal.build.identity`", 1, true) ~= nil, all)
+  assert(all:find("internal/ci/reach.tl: requires `internal.build.identity`", 1, true) ~= nil, all)
 end
 
 --- The projection the tree checks build is the one a lookup reads ([`writer.other_code`]): in the one mode there is, it is

@@ -17,7 +17,7 @@
 ---
 --- It needs a pty and the sandbox's own start, which the test workers
 --- have neither of, so the CI fixture runs it unsandboxed
---- (ci/fixtures/self_driven_test.tl); `cosmic test/terminal/relay.tl` runs
+--- (internal/ci/fixtures/self_driven_test.tl); `cosmic test/terminal/relay.tl` runs
 --- it by hand.
 
 local Child = require("cosmic.child")

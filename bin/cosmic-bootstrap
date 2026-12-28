@@ -11,10 +11,10 @@
 #
 # What this runs is written in the checker's grammar, which the release
 # reads by default. `--standalone` on a file of this
-# checkout is refused unless ci/bootstrap-files.txt lists it (below);
+# checkout is refused unless internal/ci/bootstrap-files.txt lists it (below);
 # `bin/cosmic check` type-checks the listed files on the pinned
 # release (`check-islands`, internal/build/fix/pinned_ci.tl), which checks a
-# staged copy of ci/ there too, as CI's `cosmic-ci` runs it.
+# staged copy of internal/ci/ there too, as CI's `cosmic-ci` runs it.
 #
 # COSMIC_BOOTSTRAP, when set, names another cosmic to stand in for the
 # pin's -- the tree's own tool, say -- for every one of them, and
@@ -24,7 +24,7 @@
 # directory still finds it. With COSMIC_BOOTSTRAP_VERIFY, which asks for
 # the pin's digest-checked cosmic, it is refused.
 #
-# The pin is ci/cosmic-driver.pin, the release CI runs as its driver
+# The pin is internal/ci/cosmic-driver.pin, the release CI runs as its driver
 # too: a commit, that commit's release URL, and the binary's sha256, one
 # per line. The binary is cached by digest, as
 # $XDG_CACHE_HOME/cosmic/bootstrap/cosmic-<sha256> (default
@@ -80,7 +80,7 @@ dir_of() {
 
 dir_of "$0"
 root=$(CDPATH= cd -- "$dir/.." && pwd)
-pin=$root/ci/cosmic-driver.pin
+pin=$root/internal/ci/cosmic-driver.pin
 
 die() {
   printf 'bin/cosmic-bootstrap: %s\n' "$1" >&2
@@ -193,22 +193,23 @@ verified() {
 
 # A file of this checkout runs on a cosmic the tree does not control standalone
 # only as `--standalone <file>`, or `<file>` under COSMIC_STANDALONE=1, which is
-# the same run, and only if ci/bootstrap-files.txt lists it: `check-islands`
-# (ci/README.md) type-checks exactly those on the pinned release. The one other
+# the same run, and only if internal/ci/bootstrap-files.txt lists it: `check-islands`
+# (internal/ci/README.md) type-checks exactly those on the pinned release. The one other
 # way a file reaches the release, `<file>` alone, builds the tree around it,
-# which is how CI runs its own driver (`cosmic-ci`, ci/driver.tl in a copy of
-# ci/ staged outside the checkout, .github/scripts/cosmic-driver.sh), and
+# which is how CI's gate runs its two commands (internal/ci/gate.tl in a copy
+# staged outside the checkout, internal/ci/stage.tl), how a local check runs
+# the driver (internal/build/fix/pinned_ci.tl), and
 # eval/agent its evals from eval/: projects the pinned release checks as a
 # whole. It is allowed for a file under the checkout's eval/ and refused for
-# any other of the checkout, ci/ among them: ci/ is a part of cosmic's own
+# any other of the checkout, internal/ci/ among them: internal/ci/ is a part of cosmic's own
 # tree, which the release refuses as a project. The
 # target and the checkout are compared as `pwd -P` resolves them, a link in the
 # file's own name followed (`cd -P`, so a `..` after a linked directory is the
 # physical one), so a link from outside into the checkout does not
 # get around it, and a target whose directory cannot be resolved is refused,
 # not let by. A file outside the checkout is not this script's to hold. The
-# list is read as ci/islands.tl (`Islands.paths`) reads it, and as
-# internal/build/ci_tree_test.tl, which cannot require ci/, copies it: one path a line,
+# list is read as internal/ci/islands.tl (`Islands.paths`) reads it, and as
+# internal/build/ci_tree_test.tl, which cannot require internal/ci/, copies it: one path a line,
 # what a `#` starts dropped, white space (a CR too) trimmed from both ends.
 check_listed() {
   check_target "$1" listed
@@ -238,10 +239,10 @@ check_target() {
         case $relative in
           eval/*) return 0 ;;
         esac
-        die "$relative is a file of the checkout outside eval/, which runs on the pinned release only as \`--standalone <file>\`, listed in ci/bootstrap-files.txt; the CI driver runs from a staged copy of ci/ (cosmic-ci)"
+        die "$relative is a file of the checkout outside eval/, which runs on the pinned release only as \`--standalone <file>\`, listed in internal/ci/bootstrap-files.txt; the CI driver runs from a staged copy of internal/ci/ (cosmic-ci)"
       fi
-      [ -f "$root/ci/bootstrap-files.txt" ] ||
-        die "no $root/ci/bootstrap-files.txt, which lists the files of the checkout that may run --standalone"
+      [ -f "$root/internal/ci/bootstrap-files.txt" ] ||
+        die "no $root/internal/ci/bootstrap-files.txt, which lists the files of the checkout that may run --standalone"
       # Read in the shell, not with sed and grep: two forks less a call.
       found=
       while IFS= read -r entry || [ -n "$entry" ]; do
@@ -252,9 +253,9 @@ check_target() {
           found=1
           break
         fi
-      done < "$root/ci/bootstrap-files.txt"
+      done < "$root/internal/ci/bootstrap-files.txt"
       if [ -z "$found" ]; then
-        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic check .\`, which checks it on the pinned release"
+        die "$relative is not in internal/ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic check .\`, which checks it on the pinned release"
       fi
       ;;
   esac
@@ -262,7 +263,7 @@ check_target() {
 
 case "${1-}" in
   sandbox)
-    die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to ci/bootstrap-files.txt, so it is refused here"
+    die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to internal/ci/bootstrap-files.txt, so it is refused here"
     ;;
   check)
     # `check --standalone <file>...` type-checks files without running
@@ -298,7 +299,7 @@ esac
 # the entry point cannot run an unlisted file by the documented paths. (The
 # release's own path stays reachable, in the cache and to any process running
 # on it; `--raw-path` names it, for a caller that must read or copy the binary,
-# and ci/README.md lists those callers. Deliberate use of it is a review matter.)
+# and internal/ci/README.md lists those callers. Deliberate use of it is a review matter.)
 # The entry point is a small script, one for each checkout path and release, at
 # $XDG_CACHE_HOME/cosmic/bootstrap/entry-<sha256 of the two> (default
 # ~/.cache/...): they accumulate there, a few lines each, and are never pruned;

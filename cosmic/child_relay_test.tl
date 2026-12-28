@@ -1096,7 +1096,7 @@ local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
   if ChildPolicy.unsandboxable(message) and not message:find("Poll.run", 1, true) then
     Test.skip(message, ChildPolicy.need(message))
   end
-  assert(message:find('connect "100.64.0.9:5432" goes through the tailnet node', 1, true) ~= nil, message)
+  assert(message:find('connect "100.64.0.9:5432" goes through this process\'s tailnet node', 1, true) ~= nil, message)
   assert(#node.dialled == 0)
   assert(node.asked == 1, "the start read its node's status " .. tostring(node.asked) .. " times")
 end
@@ -1196,19 +1196,19 @@ local function test_one_child_reaches_another_through_a_route(tmp: string)
       policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
       routes = { ["c:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
     })
-    assert(stray == nil and tostring(stray_why):find('routes "c:8080" is no connect target', 1, true) ~= nil,
+    assert(stray == nil and tostring(stray_why):find('routes "c:8080" is not a connect target', 1, true) ~= nil,
       tostring(stray_why))
     local wide, wide_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
       policy = { setup = { database = { path = database } }, grants = { { connect = "b:*" } } },
       routes = { ["b:*"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
     })
-    assert(wide == nil and tostring(wide_why):find("names no single host and port", 1, true) ~= nil, tostring(wide_why))
+    assert(wide == nil and tostring(wide_why):find("does not name a single host and port", 1, true) ~= nil, tostring(wide_why))
     local twice, twice_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
       policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
       routes = { ["b:8080"] = gate:route(), ["B.:8080"] = gate:route() }, stdout = "null", stderr = "null",
       timeout_ns = Clock.seconds(60),
     })
-    assert(twice == nil and tostring(twice_why):find("name one target", 1, true) ~= nil, tostring(twice_why))
+    assert(twice == nil and tostring(twice_why):find("name the same target", 1, true) ~= nil, tostring(twice_why))
     local bare, bare_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
       policy = { setup = { database = { path = database } } },
       routes = { ["b:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),

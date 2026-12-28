@@ -127,7 +127,7 @@ function verb.read(text: string, name: string): verb.Process?, string
     local word = line:match("^(%S+)")
     if word == "process" then
       local p, up, c, rate = line:match("^process (%d+) parent (%d+) clock (%a+) hz (%d+)$")
-      if p == nil then return nil, name .. ": a process line it cannot read: " .. line end
+      if p == nil then return nil, name .. ": unreadable process line: " .. line end
       pid, parent, clock, hz = whole(p) or 0, whole(up) or 0, c or "cpu", whole(rate) or 0
       seen_process = true
     elseif word == "command" then
@@ -135,18 +135,18 @@ function verb.read(text: string, name: string): verb.Process?, string
     elseif word == "total" then
       local wall, cpu, sampled, dropped, other, rss = line:match(
         "^total wall_ns (%d+) cpu_ns (%d+) sampled_us (%d+) dropped_us (%d+) other_us (%d+) peak_rss_kb (%d+)$")
-      if wall == nil then return nil, name .. ": a total line it cannot read: " .. line end
+      if wall == nil then return nil, name .. ": unreadable total line: " .. line end
       wall_ns, cpu_ns, sampled_us = whole(wall) or 0, whole(cpu) or 0, whole(sampled) or 0
       dropped_us, other_us, peak_rss_kb = whole(dropped) or 0, whole(other) or 0, whole(rss) or 0
     elseif word == "span" then
       local path, count, wall, cpu, heap = line:match("^span (%S+) (%d+) (%d+) (%d+) (%d+)$")
-      if path == nil then return nil, name .. ": a span line it cannot read: " .. line end
+      if path == nil then return nil, name .. ": unreadable span line: " .. line end
       spans[#spans + 1] = { path = path, count = whole(count) or 0, wall_ns = whole(wall) or 0,
         cpu_ns = whole(cpu) or 0, heap_kb = whole(heap) or 0 }
     elseif word == "sample" then
       local stack, at, us = line:match("^sample (%S+) (%S+) (%d+)$")
       if stack == nil or at == nil then
-        return nil, name .. ": a sample line it cannot read: " .. line
+        return nil, name .. ": unreadable sample line: " .. line
       end
       local frames: mut {string} = {}
       -- A sample with no frame at all writes `-` in their place.
@@ -655,7 +655,7 @@ local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, 
     end
   end
   if #processes == 0 then
-    if only ~= nil then return nil, ("no profile of process %d"):format(only) end
+    if only ~= nil then return nil, ("no profile for process %d"):format(only) end
     local first = ""
     if #skipped == 1 then
       first = " (" .. skipped[1] .. ")"
@@ -738,7 +738,7 @@ verb.spec = {
   tests = { "cmd.cosmic.profile_test", "cmd.cosmic.profile_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`profile` prints its report and nothing after; it exits 0 when it printed, 2 when it refuses its command line, 5 when it cannot read a file, a file named itself is not a profile, no profile is left, or a write fails.",
+  exits = "`profile` prints its report and nothing after; it exits 0 when it prints, 2 when it refuses its command line, and 5 when it cannot read a file, a named file is not a profile, no profile is left, or a write fails.",
   passthrough = "it reads profiles a profiled run wrote, so its exit status is the verdict (cmd/cosmic/profile_test.tl)",
 }
 

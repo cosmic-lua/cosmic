@@ -15,7 +15,7 @@
 --- A second run changes nothing the first did not. CI's format-check step runs `cosmic check .` over the whole
 --- tree.
 ---
---- A run over the whole of cosmic's own tree (or `--changed`) also checks `ci/`, the CI driver, on the pinned release it
+--- A run over the whole of cosmic's own tree (or `--changed`) also checks `internal/ci/`, the CI driver, on the pinned release it
 --- runs on, from a copy staged as CI runs it, beside its own checks ([`internal.build.fix.pinned_ci`]).
 ---
 --- It also lays out YAML in flow style ([`internal.build.flow`]): a file it is named, and, in cosmic's own tree, the files under
@@ -665,7 +665,7 @@ for _, module in ipairs(file_checks) do
 end
 
 --- What the closure of `file_checks` stops at: a module that only runs a program for a check. [`cosmic.child`] runs
---- clang, zig and the bootstrap for [`internal.build.c`] and [`internal/build/zig.tl`], whose binaries bin/ and ci/cosmic-driver.pin pin;
+--- clang, zig and the bootstrap for [`internal.build.c`] and [`internal/build/zig.tl`], whose binaries bin/ and internal/ci/cosmic-driver.pin pin;
 --- through it the closure took the sandbox, the network and the tailnet, so a change to any of them laid out the
 --- whole tree. Only the C rules read what it runs, and a run of `--changed` holds every C file to them only where one
 --- changed; a change to it that moves what clang says is caught by internal/build/c's tests, by the next run holding the C
@@ -687,7 +687,7 @@ local file_check_dirs: {string: string} = {
 --- script that fetches it; and the cosmic the C rules run clang through. Any other path of core/ or bin/ is part of
 --- the program that lays out every file.
 local function c_check_path(path: string): boolean
-  if path == "bin/zig" or path == "bin/zig.pin" or path == "ci/cosmic-driver.pin" then
+  if path == "bin/zig" or path == "bin/zig.pin" or path == "internal/ci/cosmic-driver.pin" then
     return true
   end
   return path:match("^core/[^/]+%.h$") ~= nil
@@ -708,7 +708,7 @@ local file_check_files: {string: string} = {
   ["internal/build/artifact.tl"] = "the program is written by internal/build/artifact.tl",
   ["internal/cosmic/artifact_layout.tl"] = "the program is written by internal/cosmic/artifact_layout.tl",
   ["internal/build/patch.tl"] = "the program's vendored libraries are patched by internal/build/patch.tl",
-  ["ci/cosmic-driver.pin"] = "the C rules run clang through the cosmic it pins",
+  ["internal/ci/cosmic-driver.pin"] = "the C rules run clang through the cosmic it pins",
 }
 
 --- `path` as a path under `root` without a leading `./` or trailing
@@ -1334,7 +1334,7 @@ function fix.link_context(root: string, own: boolean,
     return said_cache
   end
   -- A module's file is its name's path, or the `init.tl` of the directory it names.
-  -- `ci/` also runs on the pinned release from a copy of it alone, whose `check` refuses a link it cannot follow.
+  -- `internal/ci/` also runs on the pinned release from a copy of it alone, whose `check` refuses a link it cannot follow.
   if own then context.apart = identity.runs_apart end
   context.refused = function(module: string): boolean
     local path = module:gsub("%.", "/")
@@ -1511,7 +1511,7 @@ local record Fix
   -- Whether a narrowed run's build failed: `unbuilt` is set too where it passed and left out a file apart that the run
   -- names, whose projection is the tree's as it stands.
   mut build_failed?: boolean
-  --- The check of `ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
+  --- The check of `internal/ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
 
   -- The links ([`check_links`]).
@@ -1534,7 +1534,7 @@ local function rename_first(ctx: Fix): integer?
     return 5
   end
   if #done.left > 0 then
-    voice.complain("--rename left " .. String.counted(#done.left, "line") .. " named above: edit them by hand")
+    voice.complain("--rename left " .. String.counted(#done.left, "line") .. " listed above: edit them by hand")
     return 1
   end
   ctx.renamed = done.written
@@ -1563,7 +1563,7 @@ local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
   return code
 end
 
---- Starts the check of `ci/` on the pinned release beside a run over the whole tree.
+--- Starts the check of `internal/ci/` on the pinned release beside a run over the whole tree.
 local function start_projects(ctx: Fix)
   if not assert(ctx.picked).whole then return end
   if PinnedCi.applies(assert(ctx.root)) then

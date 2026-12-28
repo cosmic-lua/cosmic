@@ -181,7 +181,7 @@ local function carry(ws: WebSocket.Socket, at: string): string?
   while true do
     local message, why = ws:receive()
     if message == nil then
-      if why.kind == "timeout" then return "it gave no sign of life" end
+      if why.kind == "timeout" then return "it timed out" end
       return nil
     end
     if message.kind == "close" then return nil end
@@ -195,7 +195,7 @@ local function carry(ws: WebSocket.Socket, at: string): string?
     end
     if strange then
       local _, _ = ws:close(1008, "not a WireGuard message")
-      return "it sent what is no WireGuard message"
+      return "it sent something that is not a WireGuard message"
     end
   end
 end
@@ -212,7 +212,7 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
   local served: mut {string: boolean} = {}
   for _, given in ipairs(opts.endpoints) do
     local endpoint = Relay.endpoint(given)
-    if endpoint == nil then error("wireguard: " .. given .. " is no host:port", 2) end
+    if endpoint == nil then error("wireguard: " .. given .. " is not host:port", 2) end
     served[endpoint] = true
   end
   local token, log = opts.token, opts.log
@@ -257,7 +257,7 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
     -- Last: the lookup may wait while others come.
     if clients >= opts.clients then
       log("refused a client of " .. endpoint .. ": " .. tostring(clients) .. " are served, the most at once")
-      return refusal(503, "this relay serves all the clients it takes")
+      return refusal(503, "this relay is at its client limit")
     end
     local reply = WebSocket.accept(req, function(ws: WebSocket.Socket)
       clients = clients + 1
@@ -267,7 +267,7 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
       log("a client of " .. endpoint .. " " .. (if why ~= nil then "was cut off: " .. why else "went" end))
     end, { protocols = { Relay.PROTOCOL }, origins = opts.origins, timeout_ns = SOCKET_NS, max_message_bytes = MESSAGE_MOST })
     if reply.status ~= 101 then
-      log("refused a client of " .. endpoint .. ": it asked for no WebSocket")
+      log("refused a client of " .. endpoint .. ": it did not request a WebSocket")
     end
     return reply
   end

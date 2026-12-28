@@ -243,7 +243,7 @@ local record Test
     --- Files of the project root's parent directory the tests read, each
     --- a path relative to that directory of plain names (none empty, `.` or
     --- `..`, and no `$` anywhere) with no trailing "/": for a project that lives in a directory of
-    --- another (the CI driver's `ci/`) and reads that tree's files. A
+    --- another (the CI driver's `internal/ci/`) and reads that tree's files. A
     --- sandboxed worker has each, read-only, at its fixed place beside
     --- /tree ([`Test.parent`] names it), and its key holds the file's
     --- contents and its relative path, never where the project is. A file
@@ -569,7 +569,7 @@ end
 
 --- Where this worker reads `relative`, a file of the project root's parent
 --- directory that the module's policy declared with a grant
---- `{ path = "/parent/<relative>", letters = "r" }`: for the project `ci/`
+--- `{ path = "/parent/<relative>", letters = "r" }`: for the project `internal/ci/`
 --- of the main tree, `Test.parent(".github/workflows/ci.yml")` is the main
 --- tree's workflow. A sandboxed worker has it read-only at a fixed place
 --- beside /tree; an unsandboxed one has it in the real parent directory.
@@ -840,7 +840,7 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     for number in pairs(given.fds or {}) do
       if relaunch.fds[number] ~= nil then
         error("test: cosmic: descriptor " .. tostring(number) ..
-            " is the one the relaunch hands the program its artifact, core or database as", 2)
+            " is reserved by relaunch for the program's artifact, core or database", 2)
       end
     end
   end

@@ -139,7 +139,7 @@ end
 
 --- What signs requests, from the environment `env` reads: nil and why where it has no key.
 function OpenRouter.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
-  return Auth.bearer(env, "OPENROUTER_API_KEY", "cosmic.agent.openrouter")
+  return Auth.keyed(env, "OPENROUTER_API_KEY", "cosmic.agent.openrouter")
 end
 
 --- The text of a message's content, which is a string or blocks.
@@ -605,7 +605,7 @@ local function explain(status: integer, text: string): string
       "reply asked for: add credit at https://openrouter.ai/credits or pick a cheaper --model. " .. told
   elseif (status == 404 or status == 400) and (told:lower():find("support image", 1, true) ~= nil or told:lower():find("image input", 1, true) ~= nil) then
     return "OpenRouter has no endpoint that takes images for this model (" .. at .. "): pick a model that does " ..
-      "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image, in a new session where this one holds images. " .. told
+      "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image, in a new session if this one holds images. " .. told
   elseif (status == 404 or status == 400) and told:lower():find("no endpoints found", 1, true) ~= nil and told:lower():find("audio", 1, true) ~= nil then
     return "OpenRouter has no endpoint that takes audio for this model (" .. at .. "): pick a model that does " ..
       "(https://openrouter.ai/models?input_modalities=audio), or send the prompt without --audio. " .. told
@@ -619,7 +619,7 @@ end
 OpenRouter.provider = {
   name = "openrouter",
   base_url = ROOT,
-  path = "/chat/completions",
+  path = function(_: string): string return "/chat/completions" end,
   betas = "",
   warms = false,
   diagnoses = false,

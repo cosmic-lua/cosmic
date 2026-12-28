@@ -365,7 +365,7 @@ local class Shell
   --- Runs `body`, which the commands of a command are in. A task of its own begins with a new stack, so commands may stand
   --- in one another deeper than one stack takes.
   function deeper(self, body: function())
-    if self.calls > 2000 then Flow.leave(2, "commands stand in one another too deep") end
+    if self.calls > 2000 then Flow.leave(2, "commands are nested too deep") end
     self.calls = self.calls + 1
     if self.calls % 12 ~= 0 then
       local ok, trouble = pcall(body)
@@ -490,7 +490,7 @@ local class Shell
         if bare == "?" then
           Flow.leave(2, name .. ": " .. (if text == "" then "is not set" else text end))
         end
-        if name:find("^[%a_]") == nil then Flow.leave(2, "$" .. name .. " cannot be set so") end
+        if name:find("^[%a_]") == nil then Flow.leave(2, "$" .. name .. " cannot be assigned") end
         self:set(name, text)
         value = text
       end
@@ -1124,7 +1124,7 @@ local class Shell
         local names = self:words({ one.target })
         local name = names[1]
         if name == nil or #names > 1 then
-          self:say("a redirection names one file")
+          self:say("a redirection must name one file")
           return false
         end
         local both = op == "&>" or op == "&>>" or (op == ">&" and name:find("^[%d-]+$") == nil)
@@ -1331,7 +1331,7 @@ local class Shell
   function program(self, argv: {string}): integer
     local name = argv[1] or ""
     if name == "" then
-      self:say("`` names no command")
+      self:say("empty command name")
       return 127
     end
     for _, fd in ipairs({ 1, 2 }) do
@@ -1363,7 +1363,7 @@ local class Shell
       end
       return self:script(name, Commands.after(argv, 1))
     end
-    self:say(name .. ": command not found; `help` lists the shell's own")
+    self:say(name .. ": command not found; run `help` to list commands")
     return 127
   end
 

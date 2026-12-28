@@ -1,5 +1,5 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "js",
 
@@ -7,11 +7,15 @@
   # Node says, as a program that runs as a Worker is to Cloudflare's own runtime, and a train boards none whose newest check here did not pass. What else changes the library is held by the types alone (js/js_tool_test.tl),
   # and by the day's run. That one, or one by hand, makes and holds those of the newest release, with the js/ of that release, and puts them at
   # run.cosmic.as/VERSION/, with the name that a pin of the release has, to stay there as they are.
+  # A pull request here also has a page of `cosmic pack --page` tried in the browsers of the runners' images: Firefox and Chrome in `js`,
+  # and Safari in `safari`, for which a train waits too.
   "on": {
     pull_request: {
       types: ["opened", "synchronize", "reopened"],
       paths: [
         ".github/workflows/js.yml",
+        "internal/ci/testdata/wasm/cmd/kept/**",
+        "cmd/cosmic/pack.tl",
         "core/wasm/**",
         "cosmic/cloudflare/**",
         "js/**",
@@ -62,18 +66,32 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", shell: "sh"},
+          with: {leg: "linux-x86_64"},
+        },
+        {name: "build and boot", run: "cosmic-ci platform boot"},
+        {
+          name: "lay out a page",
+          if: "github.event_name == 'pull_request'",
+          run: "bin/cosmic pack --page \"$RUNNER_TEMP/page\"",
         },
         {
-          name: "restore compiles and parses",
-          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          if: "github.event_name == 'pull_request'",
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
-            path: "${{ runner.temp }}/build-cache",
-            key: "compiles-linux-x86_64-",
-            "restore-keys": "compiles-linux-x86_64-\n",
+            name: "page",
+            path: "${{ runner.temp }}/page",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            overwrite: true,
           },
         },
-        {name: "build and boot", "working-directory": "ci", run: "cosmic-ci platform boot"},
+        {
+          name: "try the page in Firefox and Chrome",
+          if: "github.event_name == 'pull_request'",
+          "timeout-minutes": 5,
+          # reads: core/wasm/page_check.mjs
+          run: "node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" firefox geckodriver && node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" chrome chromedriver",
+        },
         {
           name: "make the modules",
           # reads: js/generate.tl
@@ -112,6 +130,44 @@
             "if-no-files-found": "error",
             overwrite: true,
           },
+        },
+      ],
+    },
+    # Safari is on macOS alone, which needs no build for it: the core for wasm is the same everywhere.
+    safari: {
+      name: "safari",
+      needs: "js",
+      if: "!cancelled() && github.event_name == 'pull_request' && needs.js.result == 'success'",
+      "runs-on": "macos-15",
+      "timeout-minutes": 10,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"sparse-checkout": "internal/ci/testdata/wasm\ncore/wasm\n", "persist-credentials": false},
+        },
+        {
+          name: "download the page",
+          id: "page-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "page", path: "${{ runner.temp }}/page"},
+        },
+        {
+          name: "download the page: wait before the second try",
+          if: "steps.page-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"${{ runner.temp }}/page\"; sleep 30",
+        },
+        {
+          name: "download the page: second try",
+          if: "steps.page-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {name: "page", path: "${{ runner.temp }}/page"},
+        },
+        {
+          name: "try the page in Safari",
+          # reads: core/wasm/page_check.mjs
+          run: "sudo safaridriver --enable && node core/wasm/page_check.mjs \"$RUNNER_TEMP/page\" safari safaridriver",
         },
       ],
     },

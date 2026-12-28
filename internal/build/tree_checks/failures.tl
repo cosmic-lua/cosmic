@@ -45,7 +45,7 @@ function tree_failures.worded(db: Build): {string}
   for _, row in ipairs(rows) do
     if tree_failures.words(row:text(3)) then
       out[#out + 1] = row:text(4) .. ":" .. tostring(row:integer(5)) .. ": " .. row:text(1) .. " " .. row:text(2) ..
-        " answers a failure as a string, which holds no kind, errno or path: return `(T) | (nil, Failure)` " ..
+        " returns a failure as a string, which holds no kind, errno or path: return `(T) | (nil, Failure)` " ..
         "(cosmic/failure.tl), `(true) | (nil, Failure)` where it has no value to return"
     end
   end

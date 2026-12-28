@@ -21,7 +21,7 @@
 --- verdicts that side earned without the other's change (the shared
 --- verdict cache is keyed without the tree's location): set it to "" and
 --- run internal/build/harness_epoch_test.tl, which fails and prints a fresh
---- value. A train puts off a change that kept one (ci/train.tl's `epoch_kept`).
+--- value. A train puts off a change that kept one (internal/ci/train.tl's `epoch_kept`).
 ---
 --- The rule the harness keeps, which `library` and its test hold it to.
 --- Its modules are:
@@ -67,7 +67,7 @@ harness_epoch.library = {
     "counted by, whose session a test that imports it shares",
   ["cosmic.env"] = "the worker's environment, which its key holds, is read and built " ..
     "through it",
-  ["cosmic.failure"] = "cosmic.fs answers its failures as one (`Fs.read` and the rest), " ..
+  ["cosmic.failure"] = "cosmic.fs returns its failures as one (`Fs.read` and the rest), " ..
     "which the harness reads where a read or a write of the worker fails",
   ["cosmic.fs"] = "places each read, bind and unveil (`within`, `relative`), writes " ..
     "the worker's report, and probes the paths a module requires of the host " ..
@@ -80,11 +80,13 @@ harness_epoch.library = {
     "directory by; it requires raw bindings alone",
   ["internal.cosmic.interpreter"] = "internal.build.confine names the `#!` or ELF interpreter a start " ..
     "in a sandboxed worker found missing; it reads the file with raw bindings and requires nothing else",
+  ["internal.cosmic.mounts"] = "cosmic.hash asks it whether a file it digests is on a mounted cosmic.volume, " ..
+    "which no worker mounts for the harness; it holds one empty field, and requires nothing",
   ["internal.cosmic.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..
     "`relaunch` names; cosmic.web.assets for the module it is (`main`), and cosmic.doc for that and the " ..
     "build it attaches (`projection`); a worker is no source run and sets only `test`, the module it loads, which " ..
     "cosmic.web.assets reads so that a test is no built program",
-  ["internal.cosmic.measured"] = "cosmic.sqlite and cosmic.proc look whether the program measures itself; it holds two fields " ..
+  ["internal.cosmic.measured"] = "cosmic.sqlite and cosmic.proc check whether the program measures itself; it holds two fields " ..
     "cosmic.measure sets and no code",
   ["internal.cosmic.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
     "task of Poll.run, and cosmic.fs whether a read that has nothing yet can; it holds two fields cosmic.poll sets and no code",
@@ -99,7 +101,7 @@ harness_epoch.library = {
     "directory is, where the worker finds its tree's and builds its own",
   ["cosmic.sandbox"] = "`merge` resolves a policy's profiles into the grants a worker " ..
     "is held to (`internal.build.test_key`'s `police`); held alone, what it requires is not walked",
-  ["cosmic.sandbox.policy"] = "the policy layer cosmic.sandbox answers under its own " ..
+  ["cosmic.sandbox.policy"] = "the policy layer cosmic.sandbox exposes under its own " ..
     "name: its `merge` and the profiles it joins decide the grants a worker is held to " ..
     "(`internal.build.test_key`'s `police`); held alone, what it requires is not walked",
   -- Kept, though an edit to it moves every key: the harness reads rows

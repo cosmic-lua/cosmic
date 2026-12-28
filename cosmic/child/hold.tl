@@ -178,12 +178,12 @@ function Hold.unmet(merged: Rules.Policy): string
   if held > most then
     return "grants: the policy holds " .. tostring(held) ..
       (if file then ", and the sandbox's /proc is one more" else ", tmp's included" end) ..
-      ", past the most a start takes, " .. tostring(most) .. "; grant a directory above them instead"
+      ", past the limit of " .. tostring(most) .. "; grant a directory above them instead"
   end
   if require("cosmic.sandbox").nests(merged) and not file then
-    return "calls \"nest\" needs isolate \"file\": the root of the program's own is what " ..
-      "holds its files once Landlock's hold is given up, since the kernel refuses a mount to " ..
-      "a process Landlock holds"
+    return "calls \"nest\" requires isolate \"file\": the program's own root " ..
+      "restricts its files once Landlock is dropped, because the kernel refuses mounts in " ..
+      "a Landlock-restricted process"
   end
   for _, grant in ipairs(Sandbox.paths(merged)) do
     if grant.from ~= nil and not file then
@@ -192,12 +192,12 @@ function Hold.unmet(merged: Rules.Policy): string
     end
   end
   if (merged.limits or {}).processes ~= nil and not isolates(merged, "proc") and not file then
-    return "limits.processes counts the processes of a user namespace of the sandbox's own, " ..
-      "which isolate \"proc\" or \"file\" makes: add one"
+    return "limits.processes counts the processes in the sandbox's own user namespace, " ..
+      "which isolate \"proc\" or \"file\" creates: add one"
   end
   if (merged.limits or {}).tmp_bytes ~= nil and not (file and setup.tmp == true) then
-    return "limits.tmp_bytes is the size of a /tmp of the sandbox's own, which setup.tmp " ..
-      "makes under isolate \"file\": add both"
+    return "limits.tmp_bytes sets the size of the sandbox's own /tmp, which setup.tmp " ..
+      "creates under isolate \"file\": add both"
   end
   for name, _ in pairs(setup.set_env_digests or {}) do
     return "set_env_digests \"" .. name .. "\" holds a digest, not the value to set; the " ..
@@ -275,15 +275,15 @@ function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rule
     end
     if not file and not require("cosmic.sandbox").on_macos() then
       return nil, "cap \"" .. cap .. "\" is beneath grant \"" .. held.under.path .. "\", which gives " ..
-        held.over .. ": Landlock cannot take a grant's letters back beneath it, and a read-only " ..
-        "bind holds it in a root of the program's own; add isolate \"file\""
+        held.over .. ": Landlock cannot revoke a grant's letters beneath it; a read-only " ..
+        "bind enforces it in the program's own root; add isolate \"file\""
     end
   end
   local most = if file then MAX_ISOLATED_GRANTS else MAX_GRANTS end
   local held = #require("cosmic.sandbox").paths(joined) + #live
   if held > most then
     return nil, "grants: the policy holds " .. tostring(held) .. ", its caps' binds included, past " ..
-      "the most a start takes, " .. tostring(most) .. "; grant a directory above them instead"
+      "the limit of " .. tostring(most) .. "; grant a directory above them instead"
   end
   return joined, ""
 end
@@ -409,14 +409,14 @@ function Hold.unix_unheld(merged: Rules.Policy, base: string, nest: boolean): st
       if nest then
         return "a `u` grant under isolate file beside " .. what .. " (" ..
           string.format("%q", grant.path) .. ") needs Landlock, which calls \"nest\" gives " ..
-          "up: the granted socket cannot be told from another socket in the root, and the " ..
-          "root holds every socket a granted directory holds. Grant the socket alone (and " ..
+          "up: the granted socket cannot be distinguished from other sockets in the root, and the " ..
+          "root exposes every socket in a granted directory. Grant the socket alone (and " ..
           "files), or leave nest out"
       end
       return "a `u` grant under isolate file needs Landlock ABI 9 beside " .. what .. " (" ..
         string.format("%q", grant.path) .. "): this kernel gives ABI " .. tostring(abi) ..
-        ", where the granted socket cannot be told from another socket in the root, and " ..
-        "the root holds every socket a granted directory holds. Grant the socket alone " ..
+        ", where the granted socket cannot be distinguished from other sockets in the root, and " ..
+        "the root exposes every socket in a granted directory. Grant the socket alone " ..
         "(and files, and `tmp`), or run a kernel with ABI 9"
     end
   end
@@ -438,13 +438,13 @@ function Hold.nest_unheld(merged: Rules.Policy, base: string): string
     local st, _ = sys.stat(named(grant.from or grant.path, base))
     local directory = st ~= nil and st.kind == "dir"
     if lettered(letters, "x") and not lettered(letters, "r") then
-      return what .. " runs files it cannot read, which a root cannot hold once \"nest\" gives " ..
+      return what .. " runs files it cannot read, which a root cannot enforce once \"nest\" gives " ..
         "up Landlock: add `r`"
     elseif lettered(letters, "c") and not lettered(letters, "w") then
-      return what .. " creates what it cannot write, which a root cannot hold once \"nest\" gives " ..
+      return what .. " creates what it cannot write, which a root cannot enforce once \"nest\" gives " ..
         "up Landlock: add `w`"
     elseif directory and lettered(letters, "w") and not lettered(letters, "c") then
-      return what .. " writes files but makes and removes none, which a root cannot hold once " ..
+      return what .. " writes files but cannot create or remove them, which a root cannot enforce once " ..
         "\"nest\" gives up Landlock: a writable directory is one a program may create in " ..
         "too; add `c`"
     end
@@ -502,8 +502,8 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
   if not platform and own == 0 then
     local merged_user = setup.user
     if merged_user ~= nil then
-      return nil, "user " .. tostring(merged_user) .. ": a program runs as a user of the policy's only " ..
-        "where it is sandboxed, on Linux"
+      return nil, "user " .. tostring(merged_user) .. ": a policy user applies only " ..
+        "where the program is sandboxed, on Linux"
     end
     return nil, ""
   end
@@ -514,8 +514,8 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
     if merged_user ~= nil and (merged_user ~= own or (merged_group ~= nil and merged_group ~= group)) then
       local merged_group2 = setup.group
       return nil, "user " .. tostring(merged_user) .. (if merged_group2 ~= nil then ", group " .. tostring(merged_group2) else "" end) ..
-        ": only a root caller chooses the user its program runs as, and this process is user " ..
-        tostring(own) .. ", group " .. tostring(group) .. ", which its program runs as: name that or none"
+        ": only a root caller can choose the program's user; this process is user " ..
+        tostring(own) .. ", group " .. tostring(group) .. ", so its program runs as them: specify them or omit them"
     end
     return nil, ""
   end
@@ -523,20 +523,20 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
   -- mapping nothing, so it asks no CAP_SETFCAP, which a container may leave out.
   local mayed, _, _ = raw.may_map_ids(namespaced)
   if not mayed and namespaced then
-    return nil, "this process is root, and a program of a policy never runs as root: it runs " ..
-      "as a user of its own, mapped into its user namespace from outside, which needs " ..
-      "CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect here (a container may leave out " ..
-      "CAP_SETFCAP: add it, start from another user, or use a policy that makes no namespace)"
+    return nil, "this process is root, and a sandboxed program never runs as root: it runs " ..
+      "as its own user, mapped into its user namespace from outside, which needs " ..
+      "CAP_SETUID, CAP_SETGID and CAP_SETFCAP (a container may drop " ..
+      "CAP_SETFCAP: add it, start as another user, or use a policy without namespaces)"
   elseif not mayed then
-    return nil, "this process is root, and a program of a policy never runs as root: it gives " ..
-      "root up for a user of its own, which needs CAP_SETUID and CAP_SETGID in effect here: " ..
-      "add them, or start from another user"
+    return nil, "this process is root, and a sandboxed program never runs as root: it drops " ..
+      "root for its own user, which needs CAP_SETUID and CAP_SETGID: " ..
+      "add them, or start as another user"
   end
   local uid_map, _ = Fs.read("/proc/self/uid_map")
   local gid_map, _ = Fs.read("/proc/self/gid_map")
   if uid_map == nil or gid_map == nil then
-    return nil, "this process's user and group maps cannot be read, so the user a program " ..
-      "of a policy runs as (never root) cannot be chosen: /proc/self/uid_map"
+    return nil, "cannot read this process's user and group maps to choose the non-root " ..
+      "user for the sandboxed program: /proc/self/uid_map"
   end
   local user = setup.user
   if user ~= nil then
@@ -546,9 +546,9 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
         "process's user namespace does not map both, so its program cannot run as them"
     end
     if Sandbox.in_pool(uid_map, gid_map, user) or Sandbox.in_pool(uid_map, gid_map, group) then
-      return nil, "user " .. tostring(user) .. " and group " .. tostring(group) .. ": one is of the pool a " ..
-        "root caller's sandboxes are each given a user from, which a concurrent one may be " ..
-        "given: name one outside it"
+      return nil, "user " .. tostring(user) .. " and group " .. tostring(group) .. ": one is in the ID pool reserved for a " ..
+        "root caller's sandboxes, which a concurrent sandbox may " ..
+        "use: choose one outside that pool"
     end
     return { uid = user, gid = group }, ""
   end
@@ -740,8 +740,8 @@ local function shared_core(core: string): string?, string
   local parent = Fs.dirname(SHARED_CORES)
   local up, _ = sys.lstat(parent)
   if not roots_alone(up) then
-    return nil, parent .. " is not a directory of root's that only root may write, where " ..
-      "the copy of this program's core a root caller's program runs is kept"
+    return nil, parent .. " must be a root-owned directory writable only by root; it stores " ..
+      "the copy of this program's core that a root caller's sandbox runs"
   end
   local made, made_trouble, made_errno = sys.mkdir(SHARED_CORES, 0x1ed)
   if made then
@@ -752,7 +752,7 @@ local function shared_core(core: string): string?, string
   end
   local st, _ = sys.lstat(SHARED_CORES)
   if st == nil or not roots_alone(st) or (st.mode & 0xfff) ~= 0x1ed then
-    return nil, SHARED_CORES .. " is not a directory of root's, mode 0755: remove it, and the " ..
+    return nil, SHARED_CORES .. " must be a root-owned directory with mode 0755: remove it, and the " ..
       "next start makes it again"
   end
   local lock, lock_trouble = sys.open(SHARED_CORES .. "/.lock", sys.O_RDWR | sys.O_CREAT, 0x180)
@@ -794,7 +794,7 @@ local function shared_core(core: string): string?, string
       local _ = Hold.retire_copies(SHARED_CORES, name, now, "/proc")
     else
       -- Undated, another start's pass could remove it before this one runs it.
-      failure = copy .. ": dating its use: " .. date_trouble
+      failure = copy .. ": updating its timestamp: " .. date_trouble
     end
   end
   local _, _ = sys.close(lock)

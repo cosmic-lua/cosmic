@@ -24,16 +24,16 @@
 ---
 --- The conversation keeps an image as the Messages API writes it, a
 --- block of type `image` with its bytes in base64, and a sound as a block
---- of type `input_audio` (the form OpenRouter takes); each request sends
+--- of type `input_audio` (OpenRouter's form); each request sends
 --- them again (the cache holds them), so a long session that carries many
 --- costs more input. A request takes at most 32 MB, so a session keeps at
 --- most 24 MiB of them in base64 ([`Attachment.SESSION_MAX`]): a prompt
 --- whose attachments would pass that is refused, and a fresh session (or
 --- a prompt without them) goes on. [`cosmic.agent.openrouter`] sends an
 --- image as an `image_url` of a data URL; a model there that takes no images is
---- refused by the provider, and the error says so. Only OpenRouter takes
---- sound: the Messages API takes none, so a session on it refuses a prompt
---- that carries one.
+--- refused by the provider, and the error says so. OpenRouter and
+--- Google ([`cosmic.agent.gemini`]) take sound: the Messages API takes none, so a
+--- session on it refuses a prompt that carries one.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -59,7 +59,7 @@ local record Attachment
     media_type: string
     --- The bytes to send (not base64): the file's, or those of a large
     --- image made smaller.
-    data: string
+    data: Codec.Bytes
   end
 
   --- What one kind may be, in one prompt.
@@ -98,7 +98,7 @@ Attachment.SESSION_MAX = 24 * 1024 * 1024
 Attachment.LIMITS = {
   -- The API takes 5 MiB of base64, which is 3/4 of that in bytes.
   image = { max_bytes = (5 * 1024 * 1024 * 3) // 4, max_count = 20, max_total = 20 * 1024 * 1024, noun = "image",
-    size = "3.75 MiB, which is 5 MiB in base64, the API's most",
+    size = "3.75 MiB, which is 5 MiB in base64, the API limit",
     convert = "it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)" },
   audio = { max_bytes = 10 * 1024 * 1024, max_count = 5, max_total = 20 * 1024 * 1024, noun = "clip",
     size = "10 MiB", convert = "it is none of WAV, MP3, M4A, Ogg (Opus or Vorbis) or FLAC (convert it, for example with `ffmpeg -i in.wma out.mp3`)" },
@@ -179,7 +179,7 @@ end
 
 --- The attachment `data` is, or nil and why: its media type is read from its bytes. Where `kind` is given, an
 --- attachment of the other kind is refused. A large image is made smaller, as the module says.
-function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
+function Attachment.new(data: Codec.Bytes, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
   local sniffed = Mime.sniff(data)
   local found = if sniffed ~= nil then KINDS[sniffed] else nil end
   -- What an MP4 file holds may be told at its end, which a file cut at the limit lacks.
@@ -199,7 +199,7 @@ function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item)
     local why: Failure? = nil
     item, why = shrunk(item)
     if why ~= nil and #item.data > limits.max_bytes then
-      return nil, Failure.new("the image is more than " .. limits.size .. ", and it can not be made smaller: " .. tostring(why))
+      return nil, Failure.new("the image is more than " .. limits.size .. ", and it cannot be made smaller: " .. tostring(why))
     end
   end
   if #item.data > limits.max_bytes then

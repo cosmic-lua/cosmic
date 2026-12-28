@@ -510,7 +510,7 @@ local function test_refuse_answers_a_content_length_past_the_limit()
     assert(said.headers["x-from"] == "app" and said.headers["connection"] == "close")
     assert(post("/elsewhere", 11).status == 308)
     local streamed = post("/reader", 11)
-    assert(streamed.status == 413 and watched.read_from and watched.closed)
+    assert(streamed.status == 413 and watched.read_from)
     assert(post("/raise", 11).status == 500)
     assert(post("/none", 11).status == 500)
     assert(post("/words", 10).status == 200)
@@ -525,6 +525,8 @@ local function test_refuse_answers_a_content_length_past_the_limit()
     assert(why == req.body_refused and why ~= nil and why.code == 413)
     return { status = 413, headers = { ["X-From"] = "app" }, body = tostring(got) .. " " .. tostring(why) }
   end })
+  -- Asked once the server has stopped: a client has the reply before the server closes what it read it from.
+  assert(watched.closed)
   assert(handled == 1, tostring(handled))
   assert(#troubles == 2 and trouble_at(troubles, 1):find("POST /raise: .*no words") ~= nil, table.concat(troubles, "\n"))
 end
@@ -759,10 +761,10 @@ local function test_serving_in_a_task_says_how_to_reach_the_server_from_one_prog
       local _, _ = Server.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, handle = function(_: Server.Request): Server.Reply
         return { status = 200, body = "ok" }
       end }
-    end, "make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
+    end, "send them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
     local of_serving = Test.raises(function()
       local _, _ = Server.serving({ handle = echo }, function(_: Net.Address) end)
-    end, "make them in the function it is given")
+    end, "send them in the function you pass it")
     for _, why in ipairs({ of_serve, of_serving }) do
       assert(why:find("^cosmic%.http%.server_test:") ~= nil, why)
     end

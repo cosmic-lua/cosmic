@@ -163,7 +163,7 @@ local function test_frames_sent_are_gos()
   assert(client:note_preferred(false))
   assert(taken(sent) == GO_NOT_PREFERRED)
   local too_big, why = client:send(SERVER_PUBLIC, string.rep("x", Derp.MAX_PACKET + 1))
-  assert(too_big == nil and why.message:find("past the most", 1, true) ~= nil)
+  assert(too_big == nil and why.message:find("past the limit", 1, true) ~= nil)
   Test.raises(function() local _, _ = client:send("short", "x") end, "32-byte")
   assert(client:close())
 end

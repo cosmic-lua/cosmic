@@ -1,175 +1,188 @@
 # contributing
 
-how a change gets from an idea to main. [`AGENTS.md`] holds the build
-and test loop; this doc holds the pull request around it. two docs hold
-the rest, for when a step below names them: [`doc/landing.md`] (trains,
-landing by hand, the pins) and [`doc/markers.md`] (held findings, Teal
-layout).
+How a change gets from an idea to main. [`AGENTS.md`] covers the build
+and test loop. This doc covers the pull request around it. Two other
+docs hold the rest when a step below refers to them: [`doc/landing.md`]
+(trains, landing by hand, the pins) and [`doc/markers.md`] (held
+findings, Teal layout).
 
 ## split the work
 
-each PR stands alone and passes CI. changes that would conflict go in
-one PR, or in PRs landed one after another, each started from main once
-the one before has merged, or from the branch of the one before. a branch
-lands with its own commits, so a child never conflicts with its parent's; it
-holds the parent's changes too, so make it ready only once the parent has landed:
-else a train lands the parent with it, a draft or not.
+Each PR stands alone and passes CI. Put changes that would conflict in
+one PR, or land them in sequence. Start each later PR from main after
+the previous one merges, or from the previous PR's branch. A branch
+lands with its own commits, so a child branch never conflicts with its
+parent's commits. Because the child holds the parent's changes too, mark
+it ready only after the parent has landed. Otherwise a train lands the
+parent with it, whether the parent is a draft or not.
 
 ## start a branch
 
-1. look for the API first. `bin/cosmic docs <words>` searches every doc
+1. Look for the API first. `bin/cosmic docs <words>` searches every doc
    comment and example by what it does (`cosmic docs find program path`
-   prints [`Proc.find`]). open PRs may carry it too.
-2. cut one branch per PR, named for the change, fresh from
-   `origin/main`, in a worktree of its own. never reuse a branch whose PR
-   has merged or closed, even one a session was started on or told to push to.
+   prints [`Proc.find`]). Open PRs may carry it too.
+2. Cut one branch per PR, named for the change, fresh from `origin/main`
+   in its own worktree. Never reuse a branch whose PR has merged or
+   closed, even if a session started on it or was told to push to it.
 
    ```text
    git fetch origin
    git worktree add -b <branch> ../wt-<name> origin/main
    ```
 
-3. `bin/zig build boot` there. a copy of another cosmic is no substitute,
-   and a tool built from another path refuses the checkout. it writes a tool
-   that carries the host's core alone, which is all the loop runs. zig's
-   caches and the Teal compile cache are shared by every checkout, so a
-   fresh worktree compiles little. `COSMIC_BOOT_SEED=0` builds the core
-   where a boot would take the pinned release's
-   ([`internal/build/seeded_boot.tl`]). [`doc/design.md`] ("targets") lists
-   what CPU the core needs.
+3. Run `bin/zig build boot` there. A copy of another cosmic is no
+   substitute, and a tool built from another path refuses the checkout.
+   The boot writes a tool that carries only the host's core, which is
+   all the loop runs. All checkouts share Zig's caches and the Teal compile
+   cache, so a fresh worktree compiles little. Set `COSMIC_BOOT_SEED=0`
+   to build the core when a boot would take the pinned release's core
+   ([`internal/build/seeded_boot.tl`]). [`doc/design.md`] ("targets")
+   lists what CPU the core needs.
 
 ## check before pushing
 
-every change:
+For every change:
 
-- has a test that fails without it ([`doc/testing.md`]).
-- `bin/cosmic fix <changed-paths>`, then `bin/cosmic test` on the tests of
-  what changed. a documentation-only edit needs `fix` alone; comments
-  follow [`doc/writing.md`].
-- `bin/cosmic check .` where it touches what the whole-tree checks read, or
-  a stdlib API that `ci/` or a file of [`ci/bootstrap-files.txt`] uses: it
-  checks `ci/` on the pinned release too. 1 to 2 minutes where main's
-  checks stand ([`internal/build/landed.tl`]), 3 to 11 where the checking
-  code changed (`timeout 2400`). with `COSMIC_CORE_SALT=bytes` it takes no
-  verdict from main, as in CI.
-- the full suite, `timeout 2700 bin/cosmic test`, which `hand-over` below
-  runs.
+- Add a test that fails without the change ([`doc/testing.md`]).
+- Run `bin/cosmic fix <changed-paths>`, then `bin/cosmic test` on the
+  tests for what changed. A documentation-only edit needs `fix` alone.
+  Comments follow [`doc/writing.md`].
+- Run `bin/cosmic check .` when the change touches what the whole-tree
+  checks read, or a stdlib API used by `internal/ci/` or a file in
+  [`internal/ci/bootstrap-files.txt`]. It checks `internal/ci/` on the
+  pinned release too. It takes 1 to 2 minutes when main's checks stand
+  ([`internal/build/landed.tl`]), and 3 to 11 minutes when the checking
+  code changed (`timeout 2400`). With `COSMIC_CORE_SALT=bytes`, it takes
+  no verdict from main, as in CI.
+- Run the full suite with `timeout 2700 bin/cosmic test`, which
+  `hand-over` below runs.
 
-and, by what it changes:
+Also, depending on what you change:
 
-- C: the checklist in [`doc/c.md`], and `bin/cosmic test --checked FILE`,
-  which runs the tests that reach the C on the checked core.
-- `.github/`: `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`.
-- `ci/`: `bin/cosmic test ci` and `bin/cosmic check .`.
-- how the running tool rebuilds itself (`internal/build/reboot`,
-  `internal/build/identity`, the seed, the startup handshake):
-  `ci/run-local boot self-rebuild`, about 2 minutes after the boot.
-- the artifact format, the launcher or `cosmic build`:
-  `bin/zig build boot -Dboot-cores=all` first, so that the tests that need
-  every core (`all_cores`) run, and `ci/run-local boot assemble portable`,
-  some 30 minutes: no pull request and no train runs the portable suite.
-- what macOS may handle otherwise (the launcher, vendored C, the zig pin, code
-  that names macOS): a run of CI there before it lands, since no train runs
-  macOS, and a pull request only for changes to how a program starts, spawns
-  or is sandboxed ([`doc/landing.md`]).
+- C: Follow the checklist in [`doc/c.md`], and run
+  `bin/cosmic test --checked FILE` to run the tests that reach the C on
+  the checked core.
+- `.github/`: Run
+  `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`.
+- `internal/ci/`: Run `bin/cosmic test internal/ci` and
+  `bin/cosmic check .`.
+- How the running tool rebuilds itself (`internal/build/reboot`,
+  `internal/build/identity`, the seed, the startup handshake): Run
+  `internal/ci/run-local boot self-rebuild` (about 2 minutes after the
+  boot).
+- The artifact format, the launcher, or `cosmic build`: Run
+  `bin/zig build boot -Dboot-cores=all` first so tests that need every
+  core (`all_cores`) run. Then run
+  `internal/ci/run-local boot assemble portable` (about 30 minutes).
+  Neither pull requests nor trains run the portable suite.
+- Anything macOS may handle differently (the launcher, vendored C, the
+  zig pin, code that names macOS): Run CI on macOS before landing. No
+  train runs macOS, and a pull request runs macOS only for changes to
+  how a program starts, spawns, or is sandboxed ([`doc/landing.md`]).
 
-no other change needs [`ci/run-local`]. the rest of what it runs (55 minutes
-in all) a pull request's CI or its train runs too on linux-x86_64, and only
-the daily run on the other platforms. it is for a failure
-there that you want to see here: `ci/run-local fixtures` runs edited
-`ci/fixtures/` again ([`ci/README.md`]). the launcher fixture's core is a
-stand-in that checks nothing: a case about the real core belongs in
-[`ci/fixtures/runtime_test.tl`].
+No other change needs [`internal/ci/run-local`]. Pull request CI or a
+train runs the rest of it (55 minutes in all) on linux-x86_64, and only
+the daily run covers the other platforms. Use [`internal/ci/run-local`] to
+reproduce a failure from CI locally. `internal/ci/run-local fixtures` reruns edited
+`internal/ci/fixtures/` ([`internal/ci/README.md`]). The launcher
+fixture's core is a stand-in that checks nothing. Put cases about the
+real core in [`internal/ci/fixtures/runtime_test.tl`].
 
-a scripted edit (`sed`, a string replace) says nothing where its text is
-not found, and `cosmic fix` may have laid that text out anew since you
-read it. make the script fail unless it replaced as many places as you
-expect, and read `git diff` before you commit.
+A scripted edit (`sed` or a string replace) stays silent when its target
+text is not found, and `cosmic fix` may have reformatted that text since
+you read it. Make the script fail unless it replaces the exact number of
+places you expect, and read `git diff` before you commit.
 
-a finding of the checker is fixed in the code: no marker (`-- checked:
-map_field`) is added outside the tests, and `fix` removes the stale ones
+Fix checker findings in the code. Do not add markers
+(`-- checked: map_field`) outside tests. `fix` removes stale markers
 ([`doc/markers.md`]).
 
 ## review
 
-a second person or agent reviews the diff before it merges: a fresh
-reader with the worktree path and `git diff origin/main...HEAD`, asked
-to break the change. they look for a case it gets wrong, a test that
-would pass without the fix, a rule of [`AGENTS.md`] broken, a gap with
-no `TODO:`, and a comment that is wrong. every claim is checked against
-the code, not the diff's story. each finding is marked BLOCKING or nit,
-with a file and line.
+A second person or agent reviews the diff before it merges. Give a fresh
+reader the worktree path and `git diff origin/main...HEAD`, and ask them
+to break the change. They look for:
 
-fix every BLOCKING finding and each nit that is cheap and plainly
-right. say in the PR description why any are left. re-run the checks, and
-review again after a large fix.
+- a case the change gets wrong,
+- a test that would pass without the fix,
+- a broken [`AGENTS.md`] rule,
+- a gap with no `TODO:`, and
+- a wrong comment.
+
+The reviewer checks every claim against the code, not the diff's story,
+and marks each finding BLOCKING or nit with a file and line.
+
+Fix every BLOCKING finding and every nit that is cheap and plainly
+right. State in the PR description why you left any others. Re-run the
+checks, and review again after a large fix.
 
 ## TODOs
 
-the policy is in [`doc/writing.md`]
-([todo comments](writing.md#todo-comments)): leave each TODO the moment it
-is due. when the work is done, list every `TODO:` it added, with
+The policy is in [`doc/writing.md`] ([todo
+comments](writing.md#todo-comments)): leave each TODO the moment it is
+due. When the work is done, list every `TODO:` it added, with
 `file:line` and what it waits on, in the summary and the PR description.
-take the list from this, from the worktree root, and do not write "none"
-from memory:
+Run this command from the worktree root to get the list. Do not write
+"none" from memory:
 
 ```text
 bin/cosmic todos list $(git diff --name-only --diff-filter=d origin/main...HEAD)
 ```
 
-the change's own TODOs are those with no commit yet or with a commit
-listed by `git log origin/main..HEAD`. the ones it resolved are the
+The change's own TODOs are those with no commit yet or with a commit
+listed by `git log origin/main..HEAD`. The ones it resolved are the
 removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 
 ## open the PR
 
-`bin/cosmic ci/driver.tl hand-over --title "area: summary" --body FILE`
-([`ci/hand_over.tl`]), once its review is done and its findings are fixed. it
-merges main, checks the tree, runs the changed tests with `--check-types` and
-the whole suite, pushes the branch and opens the PR, ready for a train; with
-`--draft` too, a draft. where a check fails it says which lines failed and
-pushes nothing. without options it only checks: run that before the review,
-and a test whose inputs did not change since is not run again. to open a PR
-it needs `GH_TOKEN`. review again if the merge conflicted.
+Once the review is done and its findings are fixed, run
+`bin/cosmic cmd/ci/main.tl hand-over --title "area: summary" --body FILE`
+([`internal/ci/hand_over.tl`]). It merges main, checks the tree, runs
+the changed tests with `--check-types` and the whole suite, pushes the
+branch, and opens a PR ready for a train. Add `--draft` to open a draft
+PR. If a check fails, it says which lines failed and pushes nothing.
+Without options, it only checks. Run that before the review. A test
+whose inputs did not change does not run again. It needs `GH_TOKEN` to
+open a PR. If the merge conflicted, review again.
 
-the description says what changed and why, how it was verified, what
-review found and what was done about it, and lists each TODO added
-(`file:line`, what it waits on) and each resolved, or "none".
+The PR description covers:
+
+- what changed and why
+- how you verified it
+- what the review found and what you did about it
+- each TODO added (`file:line`, what it waits on) and each resolved, or
+  "none"
 
 ## merge
 
-a train lands a ready pull request once its `gate` check is green. do not
-merge it by the button, do not turn auto-merge on, and never push to main.
-make it a draft to hold it. a comment on it says why a train could not take
-it or put it off: find the cause, fix it in the worktree, run the checks
-again and push. never skip or disable a test to get green.
+A train lands a ready pull request once its `gate` check is green. Do
+not merge it with the button, do not turn auto-merge on, and never push
+to main. Make it a draft to hold it. If a train cannot take the PR or
+puts it off, a comment on the PR says why. Find the cause, fix it in the
+worktree, run the checks again, and push. Never skip or disable a test
+to get green.
 
-[`doc/landing.md`] says what each job and train runs, how to test on macOS or
-another platform before landing, and how a change under
-`.github/workflows/`, which no train takes, lands by hand
-(`bin/cosmic ci/driver.tl train-by-hand NUMBER...`).
+[`doc/landing.md`] says what each job and train runs, and how to test on
+macOS or another platform before landing. No train takes a change under
+`.github/workflows/`. [`doc/landing.md`] also says how to land one by
+hand (`bin/cosmic cmd/ci/main.tl train-by-hand NUMBER...`).
 
-once it has merged, `git worktree remove <path>`, `git branch -d <branch>`,
-and delete the worktree's build
-directory ([`internal/build/paths.tl`] names it).
+Once the PR merges, run `git worktree remove <path>` and
+`git branch -d <branch>`, and delete the worktree's build directory
+([`internal/build/paths.tl`] names it).
 
 ## moving the driver pin
 
-[`bin/zig`], [`bin/vendor`], `ci/` and the standalone scripts run on the
-release [`ci/cosmic-driver.pin`] names, and a boot compiles its first compiler
-with it. so what a change adds reaches them only once the pin moves, which it
-can once a prerelease holds the change. [`doc/landing.md`] says how to move it,
-and the pin of the vendored libraries.
+[`bin/zig`], [`bin/vendor`], `internal/ci/`, and the standalone scripts
+run on the release that [`internal/ci/cosmic-driver.pin`] names. A boot
+also compiles its first compiler with that release. A change reaches
+them only after the pin moves, which can happen once a prerelease holds
+the change. [`doc/landing.md`] says how to move the driver pin and the
+vendored libraries pin.
 
 [`AGENTS.md`]: ../AGENTS.md
 [`bin/vendor`]: ../bin/vendor
 [`bin/zig`]: ../bin/zig
-[`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
-[`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/fixtures/runtime_test.tl`]: ../ci/fixtures/runtime_test.tl
-[`ci/hand_over.tl`]: ../ci/hand_over.tl
-[`ci/README.md`]: ../ci/README.md
-[`ci/run-local`]: ../ci/run-local
 [`doc/c.md`]: c.md
 [`doc/design.md`]: design.md
 [`doc/landing.md`]: landing.md
@@ -179,4 +192,10 @@ and the pin of the vendored libraries.
 [`internal/build/landed.tl`]: ../internal/build/landed.tl
 [`internal/build/paths.tl`]: ../internal/build/paths.tl
 [`internal/build/seeded_boot.tl`]: ../internal/build/seeded_boot.tl
+[`internal/ci/bootstrap-files.txt`]: ../internal/ci/bootstrap-files.txt
+[`internal/ci/cosmic-driver.pin`]: ../internal/ci/cosmic-driver.pin
+[`internal/ci/fixtures/runtime_test.tl`]: ../internal/ci/fixtures/runtime_test.tl
+[`internal/ci/hand_over.tl`]: ../internal/ci/hand_over.tl
+[`internal/ci/README.md`]: ../internal/ci/README.md
+[`internal/ci/run-local`]: ../internal/ci/run-local
 [`Proc.find`]: ../cosmic/proc.tl

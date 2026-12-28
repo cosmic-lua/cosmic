@@ -117,9 +117,9 @@ local function test_a_recheck_boots_an_unchanged_checkout_once(tmp: string)
   assert(Fs.write(checkout .. "/internal/build/importer.tl", "return { 1 }\n"))
   assert(boots(), "a checkout that changed was not booted")
   -- A file the tool does not carry can be what a rebuild was refused for.
-  assert(Fs.mkdirs(checkout .. "/ci"))
-  assert(Fs.write(checkout .. "/ci/driver.tl", "return {}\n"))
-  assert(boots(), "a checkout whose ci/ changed was not booted")
+  assert(Fs.mkdirs(checkout .. "/internal/ci"))
+  assert(Fs.write(checkout .. "/internal/ci/job.tl", "return {}\n"))
+  assert(boots(), "a checkout whose internal/ci/ changed was not booted")
   assert(Fs.write(checkout .. "/bin/cosmic-bootstrap", "#!/bin/sh\n"))
   assert(boots(), "a checkout whose bootstrap launcher changed was not booted")
 end
@@ -343,7 +343,7 @@ end
 --- A rebuild whose compile failed because the compiler moved boots, as a
 --- core change does, and re-enters the tool the boot wrote. (That a
 --- rebuild tells such a failure from the tree's own is held by
---- ci/fixtures/self_rebuild_test.tl, on a stale tool.)
+--- internal/ci/fixtures/self_rebuild_test.tl, on a stale tool.)
 local function test_rebuild_failed_boots_when_the_compiler_moved(tmp: string)
   local root = tree_with_zig(tmp, 1)
   local code = reboot.rebuild_failed(root, { "test" },
@@ -462,7 +462,7 @@ local function test_own_tool_is_a_binary_under_the_trees_outputs(tmp: string)
   -- The name /proc/self/exe reads once the running file is removed is refused, not rebuilt over; a file that has that
   -- name is a name like any.
   local removed, why = tree.own_tool(root, layout.tool .. " (deleted)")
-  assert(removed == nil and why:find("this tool's file " .. layout.tool .. " was removed while it runs", 1, true) ~= nil,
+  assert(removed == nil and why:find("this tool's file " .. layout.tool .. " was removed while running", 1, true) ~= nil,
     tostring(removed) .. " " .. why)
   local release, release_why = tree.own_tool(root, tmp .. "/elsewhere/cosmic (deleted)")
   assert(release == false, "a removed tool outside the build directory runs on: " .. tostring(release) .. release_why)
@@ -545,9 +545,9 @@ local function test_carries_tree_code_compares_every_module(tmp: string)
   assert(Fs.write(tmp .. "/internal/build/bind.tl", source .. "-- edited\n"))
   assert(not carries(), "an edited module carried the tree's code")
   assert(Fs.write(tmp .. "/internal/build/bind.tl", source))
-  assert(Fs.mkdirs(tmp .. "/ci"))
-  assert(Fs.write(tmp .. "/ci/driver.tl", "return {}\n"))
-  assert(carries(), "a module under ci/, which no tool carries, was held against it")
+  assert(Fs.mkdirs(tmp .. "/internal/ci"))
+  assert(Fs.write(tmp .. "/internal/ci/job.tl", "return {}\n"))
+  assert(carries(), "a module under internal/ci/, which no tool carries, was held against it")
   assert(Fs.write(tmp .. "/internal/build/nowhere.tl", "return {}\n"))
   assert(not carries(), "a module the binary does not carry carried the tree's code")
 end
@@ -555,7 +555,7 @@ end
 --- The line that says why the tool is stale names the modules of the tree
 --- the binary does not carry as the tree has them, the edited ones ahead of
 --- the new, a few and a count of the rest; it says nothing where none
---- moved, and counts no module under ci/, which no tool carries.
+--- moved, and counts no module under internal/ci/, which no tool carries.
 local function test_the_reason_names_the_modules_that_moved(tmp: string)
   local function why(): string
     local handle = assert(work.open(tmp))
@@ -575,12 +575,12 @@ local function test_the_reason_names_the_modules_that_moved(tmp: string)
   end
   local many = why()
   assert(many:find("6 modules moved: internal.build.bind, internal.build.a, internal.build.b and 3 more", 1, true), many)
-  -- A module under ci/, which no tool carries, is no reason for the tool to be stale.
+  -- A module under internal/ci/, which no tool carries, is no reason for the tool to be stale.
   for _, name in ipairs({ "a", "b", "c", "d", "e" }) do
     assert(Fs.remove(tmp .. "/internal/build/" .. name .. ".tl"))
   end
-  assert(Fs.mkdirs(tmp .. "/ci"))
-  assert(Fs.write(tmp .. "/ci/driver.tl", "return {}\n"))
+  assert(Fs.mkdirs(tmp .. "/internal/ci"))
+  assert(Fs.write(tmp .. "/internal/ci/job.tl", "return {}\n"))
   assert(why() == " (1 module moved: internal.build.bind)", why())
 end
 
@@ -1046,7 +1046,7 @@ local function test_a_fresh_tool_that_carries_no_stamps_builds_its_database_agai
   local _, said = complaints(function(): string
     return tostring(reboot.recheck({ "x.tl" }, project, own))
   end)
-  assert(not said:find("building it again", 1, true), said)
+  assert(not said:find("rebuilding it", 1, true), said)
   local meta: mut {string:string} = {}
   for key, value in pairs(own.meta) do
     meta[key] = value
@@ -1056,6 +1056,6 @@ local function test_a_fresh_tool_that_carries_no_stamps_builds_its_database_agai
   local _, rebuilt = complaints(function(): string
     return tostring(reboot.recheck({ "x.tl" }, project, other))
   end)
-  assert(rebuilt:find("the tool's database was built by other code than its own; building it again", 1, true),
+  assert(rebuilt:find("the tool's database was built by code other than its own; rebuilding it", 1, true),
     rebuilt)
 end

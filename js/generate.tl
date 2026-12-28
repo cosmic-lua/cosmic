@@ -3,15 +3,20 @@
 ---
 --- A page imports `DIR/qr.js`. All modules share one cosmic, `cosmic.wasm`, which the first import starts. `--left` prints what the library
 --- has and JavaScript does not get, with the reason, and makes nothing.
+---
+--- `DIR/cosmic/` is cosmic itself, the tool, as `cosmic pack --page` writes it: a page runs any of its commands from there, on files of its own.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Glue = require("js.glue")
 local Hash = require("cosmic.hash")
 local Page = require("js.page")
 local Proc = require("cosmic.proc")
+local Row = require("internal.ci.artifact_row")
+local Stamp = require("internal.build.commit_stamp")
 local Types = require("js.types")
 
 local function read(path: string): string
@@ -37,6 +42,26 @@ local function build(library: Types.Library, at: string): string
   return read(at .. "/out/js")
 end
 
+--- What a page waits for beside the main module: to say the version, run a chunk or a file, check a file, start a shell, and serve programs as a
+--- machine. [`js/check.mjs`] holds the list to those: a module that one of them requires and that is not here comes late.
+local FIRST <const>: {string} = {
+  "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version", "cmd.cosmic.eval", "internal.build.chunk_requires", "internal.build.standalone",
+  "internal.build.pipeline", "lang.check.entry", "cmd.cosmic.verb_list", "cmd.cosmic.verb_help", "cmd.cosmic.tree_root", "cmd.cosmic.check",
+  "cmd.cosmic.help.check", "cmd.cosmic.sh", "cmd.cosmic.help.sh", "internal.build.bare", "internal.build.line_editor", "internal.shell.session",
+  "cmd.cosmic.machine", "cmd.cosmic.help.machine",
+}
+
+--- Writes this cosmic, named as the commit of the tree, in the folder `dir`.
+local function tool(dir: string)
+  local made = assert(Fs.mkdtemp("js-tool-"))
+  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(made) end)
+  local own = read(assert(Proc.executable()))
+  write(made .. "/cosmic", Row.with(own, made .. "/cosmic.db", nil, (assert(Stamp.read(".")))))
+  local ran = assert(Child.run({ assert(Proc.executable()), "pack", made .. "/cosmic", "--page", dir, "--first", table.concat(FIRST, ",") },
+    { stderr = "inherit", timeout_ns = Clock.minutes(2) }))
+  assert(ran.code == 0, "cosmic was not packed for a page")
+end
+
 local function main(args: {string}): integer
   local dir, left = "js/out", false
   for _, word in ipairs(args) do
@@ -60,13 +85,14 @@ local function main(args: {string}): integer
     end
   end
   write(dir .. "/cosmic.wasm", wasm)
-  for _, name in ipairs({ "host.mjs", "worker_http.mjs" }) do
+  for _, name in ipairs({ "host.mjs", "passkey.mjs", "worker_http.mjs" }) do
     write(dir .. "/" .. name, read("core/wasm/" .. name))
   end
   local core, count = read("js/core.js"):gsub("'@INTEGRITY@'", "'sha256-" .. Codec.base64(Hash.sha256(wasm)) .. "'")
   assert(count == 1, "js/core.js has no place for the hash of cosmic.wasm")
   write(dir .. "/core.js", core)
   write(dir .. "/core.d.ts", read("js/core.d.ts"))
+  tool(dir .. "/cosmic")
   local asked = 0
   for file, one in pairs(Page.write(library)) do
     write(("%s/%s.js"):format(dir, file), one.js)

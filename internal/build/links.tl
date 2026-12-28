@@ -362,10 +362,13 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
         end
         local target = link_resolve.linkable(resolver, absolute, span.content, declared, module_level,
           markdown)
-        -- A file that also runs alone from a copy of its directory gains no link out of it: there it names nothing.
-        if target ~= nil and target.kind ~= "declared" and apart ~= nil and
-            file_of(target):sub(1, #apart) ~= apart then
-          target = nil
+        -- A file that also runs alone from a copy of some directories gains no link out of them: there it names nothing.
+        if target ~= nil and target.kind ~= "declared" and apart ~= nil then
+          local led, stays = file_of(target), false
+          for _, directory in ipairs(apart) do
+            stays = stays or String.starts_with(led, directory)
+          end
+          if not stays then target = nil end
         end
         if target ~= nil then
           local said = if target.kind == "declared" then target.name

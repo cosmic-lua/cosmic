@@ -398,7 +398,7 @@ local class Client
             local _, _ = unsent:close()
           end
         end
-        error("web: test client: the server would answer 500 for this reply: " .. tostring(trouble), 0)
+        error("web: test client: the server would return 500 for this reply: " .. tostring(trouble), 0)
       end
       local lines = lines_of(reply)
       local body = ""
@@ -439,7 +439,7 @@ local class Client
       answered[1] = made
     end)
     local result = answered[1]
-    if result == nil then error("web: test client: the loop ended before the app answered", 0) end
+    if result == nil then error("web: test client: the loop ended before the app responded", 0) end
     for _, line in ipairs(result.lines["set-cookie"] or {}) do
       self:remember(line, prepared.path)
     end
@@ -696,7 +696,7 @@ local function loopback_request(self: Testing.Loopback, method: string, path: st
     body = if prepared.body ~= "" then prepared.body else nil end,
   })
   if bytes == nil then
-    error("web: with_server: " .. tostring(why) .. "; send a request no client may send with `raw`", 2)
+    error("web: with_server: " .. tostring(why) .. "; use `raw` to send a request no client may send", 2)
   end
   return loopback_raw(self, bytes, method)
 end
@@ -722,7 +722,7 @@ function Testing.with_server(app: Types.App, fn: function(client: Testing.Loopba
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local address = addresses[1]
       if address == nil then
-        failures[1] = "web: with_server: the server listened on no address"
+        failures[1] = "web: with_server: the server did not listen on any address"
         server:stop()
         return
       end

@@ -216,7 +216,7 @@ local function test_debug_is_off_unless_asked_and_a_bad_response_is_a_fault_only
   end
   local plain = Web.app{ routes = { Web.get("/bad", bad) } }
   assert(plain.spec.debug == false)
-  assert(Test.raises(function() Web.test_client(plain):get("/bad") end):find("would answer 500", 1, true))
+  assert(Test.raises(function() Web.test_client(plain):get("/bad") end):find("would return 500", 1, true))
   local debugging = Web.app{ routes = { Web.get("/bad", bad) }, debug = true, sink = WebSinkFixture.recording().sink }
   local res = Web.test_client(debugging):get("/bad")
   assert(res.status == 500 and res.body:find("cannot be sent", 1, true) ~= nil, res.body)

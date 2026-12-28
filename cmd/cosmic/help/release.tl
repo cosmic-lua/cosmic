@@ -39,7 +39,7 @@
 --- What it does with the release:
 ---
 --- - With no command, it prints the release as the three lines of
----   ci/cosmic-driver.pin (commit, URL, sha256), or as an object with
+---   internal/ci/cosmic-driver.pin (commit, URL, sha256), or as an object with
 ---   `--json`. It downloads no binary.
 --- - `list` prints the matches instead, latest commit first, up to `-n`
 ---   (default 20, one request each): the time each was published and its
@@ -76,8 +76,8 @@ local Flags = require("cosmic.flags")
 --- `own` with the options every `release` command takes: which release it is.
 local function release_spec(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
   local spec: mut {string: boolean | Flags.Option} = {
-    ["--commit"] = { value = "hex", about = "the release whose commit starts with this, 7 to 40 hex digits" },
-    ["--until"] = { value = "time", about = "the newest published at or before this RFC 3339 time, or by the end of this date (UTC)" },
+    ["--commit"] = { value = "hex", about = "select the release whose commit starts with this (7 to 40 hex digits)" },
+    ["--until"] = { value = "time", about = "select the newest release at or before this RFC 3339 time, or by the end of this UTC date" },
   }
   for name, option in pairs(own) do
     spec[name] = option
@@ -86,7 +86,7 @@ local function release_spec(own: {string: boolean | Flags.Option}): {string: boo
 end
 
 local SYSTEM <const>: Flags.Option = { value = "system",
-  about = "the host program of this system (linux-x86_64, linux-aarch64, macos-arm64), not the portable binary" }
+  about = "select the host binary for this system (linux-x86_64, linux-aarch64, macos-arm64), not the portable one" }
 
 --- `own` with the options that keep a `release` command's verified binary: `-o` and `--cache`.
 local function kept(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
@@ -105,10 +105,10 @@ local command: Flags.Command = {
   about = "find, verify and download a release",
   usage = "[list | get | pin | launcher] [options]",
   examples = {
-    { line = "", about = "the latest release" },
+    { line = "", about = "show the latest release" },
     { line = "list", about = "list the recent releases" },
     { line = "get -o cosmic", about = "download and verify the latest" },
-    { line = "pin --commit 1a2b3c4 ci/cosmic-driver.pin", about = "pin a project to a release" },
+    { line = "pin --commit 1a2b3c4 internal/ci/cosmic-driver.pin", about = "pin a project to a release" },
   },
   subcommands = {
     show = {
@@ -122,7 +122,7 @@ local command: Flags.Command = {
       about = "print the matching releases, newest first, verifying none",
       spec = release_spec({
         ["-n"] = { value = "count", integer = { min = 1 }, default = "20", about = "print at most this many" },
-        ["--json"] = { about = "print a JSON object per release, one a line" },
+        ["--json"] = { about = "print one JSON object per release, one per line" },
       }),
     },
     get = {
@@ -130,7 +130,7 @@ local command: Flags.Command = {
       spec = release_spec(kept({})),
     },
     pin = {
-      about = "write the release as ci/cosmic-driver.pin's three lines to a file, or - (standard output), once verified",
+      about = "verify the release and write internal/ci/cosmic-driver.pin's three lines to a file or - (standard output)",
       usage = "[options] <file>|-",
       spec = release_spec(kept({})),
     },

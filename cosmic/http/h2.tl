@@ -399,7 +399,7 @@ local class FrameReader is H2.Frames
         self:join()
         local length, kind, flags, stream = string.unpack(">I3BBI4", self.buffer, self.at)
         if length > self.max then
-          return nil, Failure.coded("h2: a frame of " .. String.counted(length, "byte") .. " is past the most, " .. tostring(self.max),
+          return nil, Failure.coded("h2: a frame of " .. String.counted(length, "byte") .. " exceeds the maximum of " .. tostring(self.max),
             H2.FRAME_SIZE_ERROR)
         end
         self.kind, self.flags, self.stream, self.length = kind, flags, stream & MOST_STREAM, length

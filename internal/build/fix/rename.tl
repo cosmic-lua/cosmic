@@ -60,16 +60,17 @@ local type Splice = Rename.Splice
 --- What is told of a line of a file [`Rename.pinned`] names.
 local PINNED <const> = "it runs on the pinned release"
 
---- Which files of the tree at `root` run on the release ci/cosmic-driver.pin names, whose standard library has only a
---- member's old name: `ci/` and what ci/bootstrap-files.txt lists. None in a tree without that list.
+--- Which files of the tree at `root` run on the release internal/ci/cosmic-driver.pin names, whose standard library has only a
+--- member's old name: the CI driver's (`cmd/ci/`, `internal/ci/`) and what internal/ci/bootstrap-files.txt lists. None in a tree without that list.
 function Rename.pinned(root: string): function(file: string): boolean
-  local text, _ = Fs.read(root .. "/ci/bootstrap-files.txt")
+  local text, _ = Fs.read(root .. "/internal/ci/bootstrap-files.txt")
   local listed: mut {string: boolean} = {}
   for line in String.lines(text or "") do
     listed[String.trim((line:gsub("#.*", "")))] = true
   end
   return function(file: string): boolean
-    return text ~= nil and (listed[file] == true or String.starts_with(file, "ci/"))
+    return text ~= nil and (listed[file] == true or String.starts_with(file, "cmd/ci/") or
+      String.starts_with(file, "internal/ci/"))
   end
 end
 
@@ -989,14 +990,14 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     if one.why == PINNED then on_release = true end
   end
   if on_release then
-    voice.say("--rename: the release ci/cosmic-driver.pin names has " .. last .. " and not " .. new ..
+    voice.say("--rename: the release internal/ci/cosmic-driver.pin names has " .. last .. " and not " .. new ..
         ", and the tree has " .. new .. " alone: there, write what works with both (a local function in place of a call, no link), with a TODO that waits on " ..
-        "ci/cosmic-driver.pin")
+        "internal/ci/cosmic-driver.pin")
   end
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
       (if #told > 0 then ", " .. String.counted(#told, "line") .. " left"
-        else "; the build below names any place left" end) .. ", " .. clock.took(started))
+        else "; the build below lists any place left" end) .. ", " .. clock.took(started))
   return { module = entry.module, written = written, left = told, places = count }
 end
 

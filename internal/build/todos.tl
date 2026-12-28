@@ -8,7 +8,7 @@
 --- records, whose notes and replace blocks alone are the tree's own:
 --- [`internal.build.todo_record`]) and, through
 --- `scanned`, everything else the walk passes: scripts and, in cosmic's
---- own tree, `bin/`, `eval/`, `ci/` and `.github/` (workflows, actions
+--- own tree, `bin/`, `eval/`, `internal/ci/` and `.github/` (workflows, actions
 --- and scripts). `scanned` fingerprints those files, which are read only
 --- when the fingerprint moves. Blame is kept in `blames`, and only this
 --- verb runs git. With no git, or outside a repository, TODOs are still
@@ -845,7 +845,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     end
     if readable == nil then
       work.tell_other_schema("todos", working, other or "", root)
-      log:complain("todos: no TODOs listed, the working database being another tool's")
+      log:complain("todos: no TODOs listed; the working database belongs to another tool")
       return nil, 5
     end
     -- Rows this process did not stage: another code's it reads none of.
@@ -858,7 +858,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     if staged_by ~= nil then
       local _, _ = readable:close()
       work.tell_other_code("todos", working, staged_by, root)
-      log:complain("todos: no TODOs listed, the working database being staged by another tool's code")
+      log:complain("todos: no TODOs listed; another tool's code staged the working database")
       return nil, 5
     end
     -- A file whose tables are not this tool's, though its stamps say so, is read no more than another tool's is.
@@ -870,7 +870,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
         return nil, 5
       end
       work.tell_other_schema("todos", working, "of another shape", root)
-      log:complain("todos: no TODOs listed, the working database being another tool's")
+      log:complain("todos: no TODOs listed; the working database belongs to another tool")
       return nil, 5
     end
     db = typed

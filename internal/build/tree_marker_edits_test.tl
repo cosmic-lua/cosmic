@@ -1,12 +1,12 @@
---- Each edit the self-rebuild fixture (ci/fixtures/self_rebuild_test.tl) makes to a copy of the tree, made here to the
+--- Each edit the self-rebuild fixture (internal/ci/fixtures/self_rebuild_test.tl) makes to a copy of the tree, made here to the
 --- tree's own file and type-checked against the tree: the fixture runs only under the CI driver, so an edit that uses a
 --- name its file no longer declares (a dropped `require`), or calls a function with a wrong argument, would fail first on
---- a CI leg. It lives outside `ci/`, whose modules may require only `ci.*` and `cosmic.*`, as it checks with the tree's
+--- a CI leg. It lives outside `internal/ci/`, whose modules may require only `internal.ci.*` and `cosmic.*`, as it checks with the tree's
 --- own build ([`internal.build.driver`]).
 local Driver = require("internal.build.driver")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local TreeMarkers = require("ci.tree_markers")
+local TreeMarkers = require("internal.ci.tree_markers")
 local TreeProgram = require("internal.build.tree_program")
 
 --- The edited files, the modules they require through others, and the declarations of the globals and of the bindings
@@ -14,7 +14,7 @@ local TreeProgram = require("internal.build.tree_program")
 Test.policy{
   grants = {
     { path = "internal/build", letters = "r" },
-    { path = "ci", letters = "r" },
+    { path = "internal/ci", letters = "r" },
     { path = "cmd", letters = "r" },
     { path = "core", letters = "r" },
     { path = "cosmic", letters = "r" },
@@ -108,12 +108,12 @@ local function test_each_edit_type_checks_in_its_file()
   for _, edit in ipairs(TreeMarkers.edits) do
     local text = assert(texts[edit.path])
     local edited, missing = TreeMarkers.applied(text, edit)
-    assert(edited ~= nil, edit.path .. " holds no line `" .. missing .. "`; update ci/tree_markers.tl")
+    assert(edited ~= nil, edit.path .. " holds no line `" .. missing .. "`; update internal/ci/tree_markers.tl")
     for _, line in ipairs(added(build, edit.path, text, edited)) do
       found[#found + 1] = edit.path .. " with the fixture's edit: " .. line
     end
   end
-  assert(#found == 0, "an edit of ci/tree_markers.tl does not type-check in its file; change the edit or the file: " ..
+  assert(#found == 0, "an edit of internal/ci/tree_markers.tl does not type-check in its file; change the edit or the file: " ..
       table.concat(found, "; "))
 end
 

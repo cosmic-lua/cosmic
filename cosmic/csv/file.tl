@@ -157,7 +157,7 @@ end
 --- while it loads, not a pipe.
 function CsvFile.load(handle: Sqlite.Handle, name: string, source: CsvFile.Source): (CsvFile.Loaded) | (nil, Failure)
   if (source.path == nil) == (source.text == nil) then
-    error("csv: load reads a path or a text, one of them", 2)
+    error("csv: load requires either path or text, not both", 2)
   end
   local delimiter = CsvDelimiter.of(source.delimiter)
   if delimiter == "\0" then
@@ -184,7 +184,7 @@ function CsvFile.load(handle: Sqlite.Handle, name: string, source: CsvFile.Sourc
     end
     parameter = "filename=" .. literal(path)
   else
-    error("csv: load reads a path or a text, one of them", 2)
+    error("csv: load requires either path or text, not both", 2)
   end
   parameter = parameter .. ", delimiter=" .. literal(delimiter)
   local function copied(): (CsvFile.Loaded?, Failure?)

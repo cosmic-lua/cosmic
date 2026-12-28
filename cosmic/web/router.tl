@@ -428,7 +428,7 @@ function Compile.mount(route: Types.Route, ctx: Router.Context, root: Types.Node
   end
   local node = descend(root, segments, what)
   if not empty(node) then
-    refuse(what, "routes already stand at or under its prefix, which the mount answers")
+    refuse(what, "routes already exist at or under its prefix, which the mount handles")
   end
   local full_segments = joined(ctx.prefix, segments)
   local full_prefix = pattern_text(full_segments, false)
@@ -440,7 +440,7 @@ function Compile.mount(route: Types.Route, ctx: Router.Context, root: Types.Node
     own[#own + 1] = mw
   end
   if route.name ~= "" and route.name:find(":", 1, true) ~= nil then
-    refuse(what, "a mount's name holds no ':'")
+    refuse(what, "a mount's name cannot contain ':'")
   end
   local mount: Types.Mount = { prefix = full_prefix }
   if route.fallback ~= nil then

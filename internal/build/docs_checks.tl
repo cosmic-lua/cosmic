@@ -284,7 +284,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
         end
         if reached ~= nil and not (found and reached.exact) then
           out[#out + 1] = label .. ": lists `" .. name .. "`, but `cosmic docs " ..
-            asked .. "` does not answer with it"
+            asked .. "` does not return it"
         end
       end
     end
@@ -311,7 +311,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
       end
       if not answered then
         out[#out + 1] = summary.module .. ": `cosmic docs " .. summary.module ..
-          "` does not answer with its page"
+          "` does not return its page"
       end
     end
   end
@@ -366,7 +366,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
           end
         end
         if found ~= nil and answer == nil then
-          out[#out + 1] = where .. ": `cosmic docs " .. source_symbol .. "` does not answer with it"
+          out[#out + 1] = where .. ": `cosmic docs " .. source_symbol .. "` does not return it"
         elseif answer ~= nil and containers[kind] == true then
           inspect(module .. " " .. source_symbol, answer)
         end
@@ -678,8 +678,8 @@ function docs_checks.searches(db: Build, wanted?: {docs_checks.Search}): {string
       end
       if not reached then
         out[#out + 1] = "`cosmic docs " .. search.query .. "` does not find " .. table.concat(search.reaches, " or ") ..
-          " in its first three answers: " .. (if #answers > 0 then table.concat(answers, ", ") else "none" end) ..
-          "; word the doc comment that says these words another way"
+          " in its first three results: " .. (if #answers > 0 then table.concat(answers, ", ") else "none" end) ..
+          "; reword the doc comment that uses these words"
       end
     end
   end

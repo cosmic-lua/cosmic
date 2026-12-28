@@ -94,7 +94,7 @@ local function test_a_secret_others_may_read_is_refused(tmp: string)
   assert(ProxyLine.secret(path) == "secret")
   assert(Fs.chmod(path, 416))
   local text, why = ProxyLine.secret(path)
-  assert(text == nil and why == path .. ": its group or others may read it (chmod 600 it)", why)
+  assert(text == nil and why == path .. ": group or others can read it (run chmod 600)", why)
 end
 
 --- A UDP port of the loopback that nothing holds.

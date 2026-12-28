@@ -56,17 +56,19 @@ local function test_a_member_is_renamed_through_an_alias(tmp: string)
   assert((result.stdout .. result.stderr):find("fix: 2 Teal files", 1, true), result.stdout .. result.stderr)
 end
 
---- A file that runs on the pinned release (`ci/`, and what ci/bootstrap-files.txt lists) keeps the old name of a member it
+--- A file that runs on the pinned release (the CI driver, and what internal/ci/bootstrap-files.txt lists) keeps the old name of a member it
 --- does not declare, and each place is told, a key and a link too. One such a file declares is renamed everywhere.
 local function test_a_rename_leaves_the_files_of_the_pinned_release(tmp: string)
   local project = project_in(tmp)
-  assert(Fs.mkdirs(project .. "/ci"))
-  assert(Fs.write(project .. "/ci/bootstrap-files.txt", "# The files.\ntill.tl # a script\n"))
+  assert(Fs.mkdirs(project .. "/internal/ci"))
+  assert(Fs.write(project .. "/internal/ci/bootstrap-files.txt", "# The files.\ntill.tl # a script\n"))
   local till = "local Money = require(\"money\")\n\n--- With [`Money.format`].\nlocal function show(): string\n" ..
     "  return Money.format(1)\nend\n\nreturn show\n"
   assert(Fs.write(project .. "/till.tl", till))
   local job = "local Shop = require(\"shop\")\n\nlocal line: Shop.Line = { name = \"tea\", cents = 1 }\n\nreturn line\n"
-  assert(Fs.write(project .. "/ci/job.tl", job))
+  assert(Fs.write(project .. "/internal/ci/job.tl", job))
+  assert(Fs.mkdirs(project .. "/cmd/ci"))
+  assert(Fs.write(project .. "/cmd/ci/run.tl", job))
   local result = cosmic(project, { "fix", "--rename", "Money.format=render" })
   local said = result.stdout .. result.stderr
   assert(result.code == 1, said)
@@ -79,10 +81,14 @@ local function test_a_rename_leaves_the_files_of_the_pinned_release(tmp: string)
   assert(Fs.write(project .. "/till.tl", "local record Empty\nend\n\nreturn Empty\n"))
   local keyed = cosmic(project, { "fix", "--rename", "Shop.Line.name=label" })
   said = keyed.stdout .. keyed.stderr
-  assert(keyed.code == 1 and read(project .. "/ci/job.tl") == job, said)
-  assert(said:find("--rename left ci/job.tl:3: it runs on the pinned release", 1, true), said)
-  assert(Fs.write(project .. "/ci/bootstrap-files.txt", "money.tl\ntill.tl\n"))
-  assert(Fs.write(project .. "/ci/job.tl", "local record Empty\nend\n\nreturn Empty\n"))
+  assert(keyed.code == 1 and read(project .. "/internal/ci/job.tl") == job, said)
+  assert(read(project .. "/cmd/ci/run.tl") == job, said)
+  for _, file in ipairs({ "internal/ci/job.tl", "cmd/ci/run.tl" }) do
+    assert(said:find("--rename left " .. file .. ":3: it runs on the pinned release", 1, true), said)
+  end
+  assert(Fs.write(project .. "/internal/ci/bootstrap-files.txt", "money.tl\ntill.tl\n"))
+  assert(Fs.write(project .. "/internal/ci/job.tl", "local record Empty\nend\n\nreturn Empty\n"))
+  assert(Fs.remove(project .. "/cmd/ci/run.tl"))
   assert(Fs.write(project .. "/till.tl", (till:gsub("format", "render"))))
   local own = cosmic(project, { "fix", "--rename", "Money.render=spell" })
   assert(own.code == 0, own.stdout .. own.stderr)

@@ -111,7 +111,7 @@ local function fingerprinted(path: string, sha256: string): string
   local digits = sha256:sub(1, 10)
   local dir, name = path:match("^(.-)([^/]+)$")
   if dir == nil or name == nil then
-    error(("static: cannot fingerprint %q, which names no file"):format(path), 2)
+    error(("static: cannot fingerprint %q: path has no file name"):format(path), 2)
   end
   local stem, ext = name:match("^(.+)(%.[^.]+)$")
   if stem == nil or ext == nil then return dir .. name .. "." .. digits end

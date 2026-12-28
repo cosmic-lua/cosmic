@@ -1,12 +1,12 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "train",
 
   # Lands the pull requests that are ready and passed their checks, several at once:
   # each step builds a branch `train/run-<run id>-<attempt>` of them, whose push runs
   # ci.yml, moves main to that very commit once it passed, or takes
-  # a failed train apart (ci/train.tl). It starts when any run of ci ends:
+  # a failed train apart (internal/ci/train.tl). It starts when any run of ci ends:
   # a train's, or a pull request's, which may board then; when one of macos
   # or js does, which some pull requests wait for; and when one of
   # find.yml does, which says whose change failed a train. The schedule is
@@ -68,7 +68,6 @@
         },
         {
           name: "land the train that passed, or build the next",
-          "working-directory": "ci",
           run: "cosmic-ci train",
           env: {
             GH_TOKEN: "${{ github.token }}",

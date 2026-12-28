@@ -55,7 +55,7 @@ local function unhex(text: string): string?, string
     return nil, ("hex text of odd length %d"):format(#text)
   end
   -- `at` is where the core met a byte that is no digit, so it is inside `text`.
-  local byte = assert(text:byte(at), "unhex answered a position outside the text")
+  local byte = assert(text:byte(at), "unhex returned a position outside the text")
   return nil, ("byte 0x%02x at %d is not a hex digit"):format(byte, at)
 end
 key_parts.unhex = unhex
@@ -90,7 +90,7 @@ local tree_marker <const> = "\0tree"
 ---
 --- Nothing here can see a test break either rule. CI moves its checkout,
 --- before it builds the tool it runs, to a path with a space
---- (.github/scripts/place-tree.sh), which catches a test that such a
+--- (internal/ci/place_tree.tl), which catches a test that such a
 --- path breaks, on a run that runs the test.
 function key_parts.tree_name(path: string, tree: string, output?: string): string
   if ("/" .. path .. "/"):find("/%.%./") ~= nil then return path end

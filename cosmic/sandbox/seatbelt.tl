@@ -553,7 +553,7 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
     count = count + 1
   end
   if count > process.SEATBELT_PARAMETER_MAX then
-    return refuse("grants: the paths the profile holds, " .. tostring(count) .. ", are past the most it takes, " ..
+    return refuse("grants: the paths the profile holds, " .. tostring(count) .. ", are past the limit of " ..
         tostring(process.SEATBELT_PARAMETER_MAX) .. "; grant a directory above them instead")
   end
   return { text = table.concat(text, "\n") .. "\n", parameters = parameters, rlimits = rules.rlimits(merged.limits),
@@ -569,8 +569,8 @@ end
 function Seatbelt.credentials_unmet(merged: rules.Policy, user: integer, group: integer): string
   local setup = merged.setup or {}
   if user == 0 then
-    return "this process is root, and a program of a policy never runs as root, which " ..
-      "Seatbelt cannot change the user to: start as another user"
+    return "this process is root; a program of a policy never runs as root, and " ..
+      "Seatbelt cannot change the user: start as another user"
   end
   local differs: mut {string} = {}
   local merged_user = setup.user

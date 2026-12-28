@@ -52,7 +52,7 @@ end
 
 --- Signs with OPENAI_API_KEY.
 function OpenAI.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
-  return Auth.bearer(env, "OPENAI_API_KEY", "cosmic.agent.openai")
+  return Auth.keyed(env, "OPENAI_API_KEY", "cosmic.agent.openai")
 end
 
 --- The blocks of a message's content, which is a string or blocks.
@@ -340,7 +340,7 @@ end
 OpenAI.provider = {
   name = "openai",
   base_url = ROOT,
-  path = "/responses",
+  path = function(_: string): string return "/responses" end,
   betas = "",
   warms = false,
   diagnoses = false,

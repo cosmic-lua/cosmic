@@ -130,7 +130,7 @@ end
 function Declared.source(name: string, paths: {string}): (mut {Source}) | (nil, Failure)
   local wanted = name:gsub(":", ".")
   local word = wanted:match("([%w_]+)$")
-  if word == nil then return nil, Failure.new(name .. " is no name of a declaration") end
+  if word == nil then return nil, Failure.new(name .. " is not a declaration name") end
   local found: mut {Source} = {}
   local near: mut {string} = {}
   for _, path in ipairs(paths) do
@@ -154,7 +154,7 @@ function Declared.source(name: string, paths: {string}): (mut {Source}) | (nil, 
     end
   end
   if #found == 0 and #near > 0 then
-    return nil, Failure.new("nothing declares " .. name .. "; of its last name there is\n" ..
+    return nil, Failure.new("nothing declares " .. name .. "; declarations with that last name:\n" ..
         table.concat(near, "\n", 1, math.min(#near, 10)) .. (if #near > 10 then "\nand " .. tostring(#near - 10) ..
             " more" else "" end))
   end

@@ -74,7 +74,7 @@ function MeasureTables.open(path: string, anew: boolean): (Sqlite.Handle) | (nil
   if db == nil or held == nil or held:integer(2) > 0 or held:integer(1) > 0 then
     if db ~= nil then local _, _ = db:close() end
     if not anew then
-      return nil, why or Failure.new(path .. " holds something else than measures: name another file")
+      return nil, why or Failure.new(path .. " does not hold measures: name another file")
     end
     for _, tail in ipairs({ "", "-journal" }) do
       local _, _ = Fs.remove(path .. tail)

@@ -94,7 +94,7 @@ local function packer(format: Codes.Format, suffix: string, unpacks: boolean, pr
     end
     local ending = options.values["S"] or suffix
     if ending == "" or String.contains(ending, "/") then
-      command:misused("`" .. ending .. "` is no ending of a name")
+      command:misused("`" .. ending .. "` is not a valid suffix")
     end
     local function run(input: Flow.Input, output?: Flow.Output, name: string): boolean
       local text = input:read()
@@ -105,7 +105,7 @@ local function packer(format: Codes.Format, suffix: string, unpacks: boolean, pr
       local step: Stream.Transform = coder_of(command, format, back, level)
       local function put(made: string?, trouble: Failure?): boolean
         if made == nil then
-          command:fail(name .. ": " .. (if trouble ~= nil then trouble.message else "it is broken" end))
+          command:fail(name .. ": " .. (if trouble ~= nil then trouble.message else "invalid compressed data" end))
           return false
         end
         if output ~= nil then output:write(made) end
@@ -128,7 +128,7 @@ local function packer(format: Codes.Format, suffix: string, unpacks: boolean, pr
     for _, name in ipairs(names) do
       if name == "-" or show then
         if not back and at_terminal(command) and not options:has("f") then
-          command:stop("compressed bytes are not written to a terminal; -f does so, and `" .. command.name .. " FILE` makes a file")
+          command:stop("refusing to write compressed data to a terminal; use -f to force, or `" .. command.name .. " FILE` to write a file")
         end
         local open = command:begin(name)
         if open ~= nil and open.input ~= nil then
@@ -147,7 +147,7 @@ local function packer(format: Codes.Format, suffix: string, unpacks: boolean, pr
         end
         bare = bare or name:match("^(.+)%.tgz$") or name:match("^(.+)%.tbz2?$") or name:match("^(.+)%.txz$")
         if bare == nil then
-          command:fail(name .. ": its name does not end in " .. ending .. ", so it is left")
+          command:fail(name .. ": does not end in " .. ending .. "; skipped")
           continue
         end
         target = if String.ends_with(name, ending) or String.ends_with(name, suffix) then bare else bare .. ".tar" end
@@ -158,15 +158,15 @@ local function packer(format: Codes.Format, suffix: string, unpacks: boolean, pr
       local at = command:stat(name)
       local entry = command:stat(name, true)
       if entry ~= nil and entry.kind == "link" and not options:has("f") then
-        command:fail(name .. ": it is a link, and is left; -f takes what it leads to")
+        command:fail(name .. ": is a symbolic link; use -f to follow it")
         continue
       end
       if at == nil or at.kind ~= "file" then
-        command:fail(name .. ": " .. (if at == nil then "No such file or directory" else "it is no file" end))
+        command:fail(name .. ": " .. (if at == nil then "No such file or directory" else "not a regular file" end))
         continue
       end
       if command:stat(target) ~= nil and not options:has("f") then
-        command:fail(target .. ": there is one already; -f writes over it")
+        command:fail(target .. ": already exists; use -f to overwrite")
         continue
       end
       local open = command:begin(name)
@@ -249,7 +249,7 @@ local function add(command: Command, to: Stream.ArchiveWriter, name: string, as:
     local ok, why = to:add_symlink(path, target, { mtime = at.mtime })
     return command:did(name, ok, why)
   elseif at.kind ~= "file" then
-    command:say(name .. ": it is no file, directory or link, and is left out")
+    command:say(name .. ": not a regular file, directory or link; skipped")
     return true
   end
   local file, trouble = Stream.open(command:path(name))
@@ -331,7 +331,7 @@ local function tar(command: Command): integer
   if options:has("c") then
     if #names == 0 then command:misused("give the files to pack") end
     if name == "-" and at_terminal(command) then
-      command:stop("an archive is not written to a terminal; -f FILE makes a file")
+      command:stop("refusing to write an archive to a terminal; use -f FILE to write a file")
     end
     local format: Codes.Format? = if options:has("z") then "gzip" elseif options:has("j") then "bz2" elseif options:has("J") then "xz" elseif options:has("Z") then "zstd" else nil end
     if format == nil and options:has("a") then
@@ -357,7 +357,7 @@ local function tar(command: Command): integer
         if options:has("v") then
           (if name == "-" then command.err else command.out end):write(as .. (if at.kind == "dir" then "/" else "" end) .. "\n")
         end
-        if not add(command, out, path, as, at) then command:stop("the archive is not whole") end
+        if not add(command, out, path, as, at) then command:stop("archive is incomplete") end
       end)
     end
     local ok, why = out:close()
@@ -444,7 +444,7 @@ local function zip(command: Command): integer
     target = target .. ".zip"
   end
   if target ~= "-" and command:stat(target) ~= nil then
-    command:stop(target .. ": there is one already, and this zip adds to none; remove it first")
+    command:stop(target .. ": already exists, and this zip cannot update archives; remove it first")
   end
   local open = command:create(target)
   local out = Zip.writer(writer(open.output or command.out))
@@ -463,7 +463,7 @@ local function zip(command: Command): integer
         command.out:write("  adding: " .. path .. (if at.kind == "dir" then "/" else "" end) .. "\n")
       end
       if not add(command, out, path, if options:has("j") then command:base(path) else path end, at) then
-        command:stop("the archive is not whole")
+        command:stop("archive is incomplete")
       end
     end
     if options:has("r") then
@@ -500,7 +500,7 @@ local function flat(command: Command, archive: Stream.ArchiveReader, options: Co
     local there = command:stat(to, true)
     if there ~= nil and not options:has("o") then
       if not options:has("n") then
-        command:fail(to .. ": there is one already, and it was left; -o writes over it")
+        command:fail(to .. ": already exists; use -o to overwrite")
       end
       continue
     end
@@ -567,7 +567,7 @@ local function unzip(command: Command): integer
       end
     end
     if clash ~= nil then
-      command:fail(clash! .. ": there is one already, and it was left; -o writes over what is there, -n leaves it and says nothing")
+      command:fail(clash! .. ": already exists; use -o to overwrite or -n to skip quietly")
     end
     return command.status
   end

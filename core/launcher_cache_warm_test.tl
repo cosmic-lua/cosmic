@@ -210,7 +210,7 @@ end
 
 --- A stamped entry damaged in place with its old modification time, shorter than its core or of its length, reaches
 --- the warm start, is refused by startup and removed with its stamp, so the next launch extracts it again and runs.
---- (One damaged with a later time takes the launcher's full path, which repairs it: ci/fixtures/runtime_test.tl.)
+--- (One damaged with a later time takes the launcher's full path, which repairs it: internal/ci/fixtures/runtime_test.tl.)
 local function test_a_warm_start_removes_a_damaged_entry(tmp: string)
   local program, cache = stamped_cache(tmp)
   local entry = entry_of(cache)

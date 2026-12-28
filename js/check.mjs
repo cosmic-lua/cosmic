@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'; import crypto from 'node:crypto'; impor
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname + '/out'), load = file => import(pathToFileURL(`${dir}/${file}.js`));
 const all = Object.assign({}, ...await Promise.all(readdirSync(dir).filter(file => file.endsWith('.js')).map(file => load(file.slice(0, -3)))));
-const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, Http, Net, Tailnet, CosmicError, files} = all;
+const {Hash, Key, Cipher, Codec, Password, Jose, Rand, Srp, Webauthn, X509, Bigint, Qr, Csv, Sqlite, Json, Yaml, Regex, Compress, Html, Markdown, Time, Url, Protobuf, Vector, Svg, Stream, Zip, Tar, Mime, Http, Net, Tailnet, Agent, Attachment, Sessions, Image, CosmicError, files} = all;
 const bytes = text => new TextEncoder().encode(text), text = data => new TextDecoder().decode(data), same = (a, b) => assert.deepEqual(new Uint8Array(a), new Uint8Array(b));
 const fails = (work, kind, words) => assert.throws(work, error => error instanceof CosmicError && error.kind === kind && words.test(error.message) || assert.fail(`${error?.name} ${error?.kind}: ${error?.message}`));
 
@@ -65,7 +65,7 @@ const tests = {
     assert.deepEqual(Csv.decode('a,b\n1,"x, y"\n'), [['a', 'b'], ['1', 'x, y']]);
     assert.deepEqual(Yaml.decode('{a: [1, 2.5, ~, {b: false}, ~], __proto__: x, l: [], m: {}}'), JSON.parse('{"a": [1, 2.5, null, {"b": false}, null], "__proto__": "x", "l": [], "m": {}}'));
     assert.equal(Json.encode({b: [], a: {}}), '{"a":{},"b":[]}');
-    assert.throws(() => Yaml.decode('9007199254740993'), RangeError); assert.equal(Json.encode(9007199254740993n), '9007199254740993');
+    assert.equal(Yaml.decode('9007199254740993'), 9007199254740993n); assert.equal(Json.encode(9007199254740993n), '9007199254740993');
     assert.deepEqual(Yaml.decode('a: [1, two]\nb: ~\n'), {a: [1, 'two'], b: null});
     const pattern = Regex.compile('(\\w+)@(\\w+)'); assert.equal(pattern.find('to me@here now').text, 'me@here'); assert.equal(pattern.find('nobody'), null);
     const packed = Compress.encode('gzip', 'a'.repeat(1000)); assert(packed.length < 100);
@@ -178,6 +178,33 @@ const tests = {
     await assert.rejects(node.dial('peer', 80), CosmicError); assert.equal(node[Symbol.dispose ?? Symbol.for('Symbol.dispose')], undefined);
     await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await node[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')](); await assert.rejects(node.addresses(), /released/);
   },
+  async 'an agent takes a turn, with a tool of the page'() {
+    const asked = [], seen = [], said = (type, more) => `event: ${type}\ndata: ${JSON.stringify({type, ...more})}\n\n`;
+    const reply = (block, delta, stop_reason) => new Response(said('message_start', {message: {id: 'm', role: 'assistant', model: 'm', content: [], usage: {input_tokens: 1}}}) + said('content_block_start', {index: 0, content_block: block}) +
+      said('content_block_delta', {index: 0, delta}) + said('content_block_stop', {index: 0}) + said('message_delta', {delta: {stop_reason}, usage: {output_tokens: 1}}) + said('message_stop'), {headers: {'content-type': 'text/event-stream'}});
+    const run = async ({a, b}, context) => { await after(5); assert.equal(await context.stopped(), false); return {text: `${a + b}`, is_error: false}; };
+    const agent = await Agent.new({cwd: '/', sign: async () => ({'x-api-key': 'k'}), tools: [{name: 'add', snippet: 'Adds', guidelines: [], description: 'Adds a and b.', schema: {type: 'object'}, run}]});
+    agent.on = event => { seen.push(event.kind); if (event.kind === 'message') assert.equal(typeof event.at, 'bigint'); }; agent.before = async call => call.input.a === 2 ? null : 'no'; agent.model = 'claude-haiku-5-5';
+    await served(async (url, how) => {
+      asked.push({headers: new Headers(how.headers), ...JSON.parse(await new Response(how.body).text())});
+      return asked.length === 1 ? reply({type: 'tool_use', id: 't', name: 'add', input: {}}, {type: 'input_json_delta', partial_json: '{"a": 2, "b": 3}'}, 'tool_use') : reply({type: 'text', text: ''}, {type: 'text_delta', text: 'five'}, 'end_turn');
+    }, () => agent.prompt('2 and 3?'));
+    assert.equal(asked[0].headers.get('x-api-key'), 'k'); assert.equal(asked[0].headers.get('anthropic-dangerous-direct-browser-access'), 'true'); assert.equal(asked[0].model, 'claude-haiku-5-5');
+    assert.equal(asked[1].messages.at(-1).content[0].content, '5'); assert.equal(agent.on_failed, null); assert.equal(agent.messages.length, 4); assert.equal(agent.messages[3].content[0].text, 'five');
+    assert.deepEqual(seen, ['message', 'message', 'request', 'tool', 'result', 'message', 'delta', 'message', 'request', 'text']);
+    // One that throws is an error that the model reads, and what is kept goes on in another agent.
+    const db = await Sessions.open('/sessions.db'), id = await Sessions.start(db, '/', 'm', 1), big = 9007199254740993n;
+    const png = Image.encode({width: 1, height: 1, rgba: new Uint8Array([1, 2, 3, 4])});
+    const kept = await Agent.new({cwd: '/', sign: () => ({'x-api-key': 'k'}), db, id, tools: [{name: 'add', snippet: 'Adds', guidelines: [], description: 'Adds.', schema: {type: 'object'}, run() { throw new Error('mine'); }}]});
+    asked.length = 0;
+    await served(async (url, how) => {
+      asked.push(JSON.parse(await new Response(how.body).text()));
+      return asked.length === 1 ? reply({type: 'tool_use', id: 't', name: 'add', input: {}}, {type: 'input_json_delta', partial_json: `{"a": ${big}}`}, 'tool_use') : reply({type: 'text', text: ''}, {type: 'text_delta', text: 'ok'}, 'end_turn');
+    }, async () => kept.prompt('go', [await Attachment.new(png)]));
+    assert.match(asked[1].messages.at(-1).content[0].content, /add raised: .*mine/); assert.equal(asked[0].messages[0].content.find(one => one.type === 'image').source.data, Buffer.from(png).toString('base64'));
+    assert.equal(kept.messages[1].content[0].input.a, big); assert.equal((await Sessions.load(db, id)).messages.length, 4); assert.equal(typeof kept.on, 'object'); await kept.close();
+    agent.on = null; await agent.close(); await agent[Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')]();
+  },
   async 'what a page throws in a task of the library is an uncaught error, and ends nothing'() {
     const mine = new Error('mine'), uncaught = new Promise(done => process.once('uncaughtException', done));
     await Net.with_loopback(() => { throw mine; }, async port => { const conn = await Net.dial('127.0.0.1', port, {timeout_ns: 5e9}); await conn.read(); await conn.close(); });
@@ -204,6 +231,30 @@ const tests = {
     assert(count > 200, `${count}`);
   },
 };
+/** Cosmic itself, as a page runs it: its commands do what they do elsewhere, and read nothing that the page did not wait for. */
+async function tool() {
+  const folder = `${dir}/cosmic`, {Host, PartedBytes} = await import(pathToFileURL(`${folder}/host.mjs`)), index = JSON.parse(readFileSync(`${folder}/program/index.json`));
+  const count = readdirSync(`${folder}/program`).length - 1, part = number => new Uint8Array(readFileSync(`${folder}/program/${number}.wasm`)), late = [];
+  const module = await WebAssembly.compile(readFileSync(`${folder}/core.wasm`)), bytes = new PartedBytes({...index, url: folder}, Array.from({length: index.start}, (_, number) => part(number)));
+  bytes.load = url => { const number = Number(/(\d+)\.wasm$/.exec(url)[1]); late.push(number); return part(number); };
+  const whole = Buffer.alloc(index.size), source = 'local function main(): integer\n  print("ran", 6 * 7)\n  return 3\nend\nreturn main\n'; const given = one => new TextEncoder().encode(one); let said = '';
+  const run = async (words, input = '', last = null) => {
+    said = ''; late.length = 0;
+    const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], env: {HOME: '/root', PWD: '/work', PATH: '/bin'}, out: (_, some) => { said += text(some); if (last?.test(said)) host.stdin.end(); },
+      files: {'/cosmic.db': bytes, '/work/good.tl': given(source), '/work/bad.tl': given(source.replace('3', '"3"'))}});
+    host.stdin.opened(); host.stdin.push(given(input)); if (!last) host.stdin.end();
+    return host.run(module);
+  };
+  // A late part costs time alone, so it holds back no release: only the pull request that changes this.
+  const slow = (word, late) => { if (late.length) { const why = `${word} loads parts that a page does not wait for (${late}): FIRST of js/generate.tl lacks a module`; if (process.env.GITHUB_REF === 'refs/heads/main') console.log(why); else assert.fail(why); } };
+  const runs = [[['--version'], 0, /^cosmic /], [['-e', 'print(1 + 1)'], 0, /^2$/m], [['good.tl'], 3, /^ran\t42$/m], [['check', 'good.tl'], 0, /./], [['check', 'bad.tl'], 1, /integer/],
+    [['sh', '-i'], 0, /hello/, 'echo hello\nexit\n'],
+    [['machine'], 0, /"output":"Mgo=".*"exit":0/s, '{"id":"1","start":{"words":["-e","print(1 + 1)"]}}\n', /"(exit|error)"/]];
+  for (const [words, code, says, input, last] of runs) { assert.equal(await run(words, input, last), code, said); assert.match(said, says); slow(words[0], late); }
+  assert(index.start < count / 4, `a page waits for ${index.start} of ${count} parts`);
+  assert.equal(bytes.read(whole, 0), index.size); assert.equal(crypto.createHash('sha256').update(whole).digest('hex'), index.sha256);
+}
+tests['cosmic itself runs from the parts that a page waits for'] = tool;
 let bad = 0;
 for (const [name, test] of Object.entries(tests)) try { const began = performance.now(); await test(); console.log(`ok   ${name}, ${Math.round(performance.now() - began)} ms`); } catch (error) { bad++; console.log(`FAIL ${name}: ${error.stack}`); }
 process.exit(bad ? 1 : 0);

@@ -36,7 +36,7 @@ end
 local function test_frames_refuse_what_is_no_message()
   local cases: {string: string} = {
     ["Content-Type: x\r\n\r\n{}"] = "no Content-Length",
-    ["Content-Length: 1x\r\n\r\n{}"] = "no length",
+    ["Content-Length: 1x\r\n\r\n{}"] = "an invalid Content-Length",
     ["Content-Length: 10\r\n\r\n{}"] = "ended inside a message",
     ["Content-Length: 2\r\n"] = "ended inside a header",
   }

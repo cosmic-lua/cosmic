@@ -1,10 +1,10 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "fuzz",
 
   # The run that searches: CI's suites, which gate a merge, draw only a few
-  # inputs of one seed for each property (ci/orchestration.tl).
+  # inputs of one seed for each property (internal/ci/orchestration.tl).
   # This one draws a seed of its own each week, from the run's id, and
   # fuzzes on a checked core, so the properties keep meeting inputs no
   # run has checked. A failure's report names the `FUZZ_CASE` that checks
@@ -72,7 +72,7 @@
       },
       "runs-on": "ubuntu-24.04",
       # As ci.yml's checked job on linux-x86_64's host: its image, started
-      # by leg-setup as every Linux leg's is (.github/scripts/leg-container.sh:
+      # by leg-setup as every Linux leg's is (internal/ci/leg_container.tl:
       # the userns switch off, the narrowed seccomp profile,
       # the cosmic-leg AppArmor profile), so a fuzzed test confines its children as the
       # suite's do there and its workers see the tree at /tree
@@ -85,10 +85,10 @@
       # The last two scheduled runs in a job container (47672402596,
       # 46282733077) built for 18 min and were cancelled at 60 while still
       # fuzzing; the restored cache cuts the build to about 6. The fuzz step ends
-      # by itself after 181 at most (ci/fuzz.tl), so its log and summary are kept.
+      # by itself after 181 at most (internal/ci/fuzz.tl), so its log and summary are kept.
       "timeout-minutes": 210,
       defaults: {
-        run: {"working-directory": "ci", shell: "leg-shell {0}"},
+        run: {shell: "leg-shell {0}"},
       },
       # leg-shell passes only the variables of the names it lists (COSMIC_*
       # among them) to the container, so the fuzz step sets FUZZ_* from these.
@@ -116,24 +116,23 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"},
         },
 
         {
           name: "install AddressSanitizer",
           if: "matrix.core == 'address'",
-          "working-directory": ".",
           shell: "leg-shell --root {0}",
-          run: "sh .github/scripts/address-sanitizer.sh",
+          run: "bin/cosmic-bootstrap --standalone internal/ci/address_sanitizer.tl",
         },
 
         # A restore gives each cached file a new inode, which zig reads as
-        # a changed source (ci/zig_restat.tl); the build then uses the
+        # a changed source (internal/ci/zig_restat.tl); the build then uses the
         # restored project cache in place, as the driver's builds do
-        # (ci/orchestration.tl's `request_for`).
+        # (internal/ci/orchestration.tl's `request_for`).
         {
           name: "build and boot the core",
-          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build sanitized $COSMIC_FUZZ_OPTIONS",
+          run: "cosmic-ci zig-restat && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build sanitized $COSMIC_FUZZ_OPTIONS",
         },
 
         {

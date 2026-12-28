@@ -16,6 +16,14 @@ out
 ]==], "")
 end
 
+--- A program of a web page is a database alone, so the shell reads none as a script; here the system refuses to run it.
+local function test_a_database_is_no_script()
+  Transcript.holds([==[
+$ printf 'SQLite format 3\0\necho ran\n' > d; chmod 755 d; ./d 2> /dev/null; echo $?
+126
+]==], "")
+end
+
 local function test_programs_that_share_descriptors()
   Transcript.holds([==[
 $ /bin/echo hi > /dev/null; echo $?; /bin/sh -c 'echo e >&2; echo rc $?' 2> /dev/null; /bin/cat < /dev/null; echo q | /bin/cat > /dev/null; echo $?

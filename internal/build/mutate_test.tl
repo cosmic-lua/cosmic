@@ -175,13 +175,13 @@ INSERT INTO modules SELECT column1, column2, column3, deflate(column4) FROM (VAL
   ('serve', 'cmd/cosmic/serve.tl', 'module', ''), ('main', 'cmd/cosmic/main.tl', 'module', ''),
   ('serve_test', 'cmd/cosmic/serve_test.tl', 'test', ''), ('main_test', 'cmd/cosmic/main_test.tl', 'test', ''),
   ('serve_more_test', 'cmd/cosmic/serve_more_test.tl', 'test', ''),
-  ('ci.fixtures.f_test', 'ci/fixtures/f_test.tl', 'test', ''),
+  ('internal.ci.fixtures.f_test', 'internal/ci/fixtures/f_test.tl', 'test', ''),
   ('alone_test', 'cosmic/serve_alone_test.tl', 'test', ''),
   ('serve_tool_test', 'cmd/cosmic/serve_tool_test.tl', 'test', 'Test.policy{ profiles = { "system", "cosmic" } }'),
   ('other_tool_test', 'cmd/cosmic/other_tool_test.tl', 'test', 'Test.policy{ timeout = 3, profiles = {
     "cosmic" } }'));
 INSERT INTO imports VALUES ('main', 'serve'), ('serve_test', 'serve'), ('main_test', 'main'),
-  ('serve_more_test', 'main'), ('ci.fixtures.f_test', 'serve');
+  ('serve_more_test', 'main'), ('internal.ci.fixtures.f_test', 'serve');
 ]==]))
   assert(db:close())
   local function told(stages: {{string}}): string
@@ -195,7 +195,7 @@ INSERT INTO imports VALUES ('main', 'serve'), ('serve_test', 'serve'), ('main_te
   assert(own == "cmd/cosmic/serve_test.tl; cmd/cosmic/serve_more_test.tl,cmd/cosmic/serve_tool_test.tl; " ..
       "cmd/cosmic/main_test.tl; cmd/cosmic/other_tool_test.tl", own)
   local project = told((assert(mutate.chosen(path, "cmd/cosmic/serve.tl", false))))
-  assert(project == "cmd/cosmic/serve_test.tl,ci/fixtures/f_test.tl; cmd/cosmic/serve_more_test.tl; " ..
+  assert(project == "cmd/cosmic/serve_test.tl,internal/ci/fixtures/f_test.tl; cmd/cosmic/serve_more_test.tl; " ..
       "cmd/cosmic/main_test.tl", project)
   local none, _ = mutate.chosen(path, "nope.tl", true)
   assert(none == nil, "a file that is no module has no tests")

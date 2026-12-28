@@ -1,21 +1,19 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 #
 # What each of ci.yml's leg jobs, and macos.yml's, (platform, and checked in both phases) does
-# before its verdicts: start a Linux leg's container, restore the pinned
-# zig and the leg's zig build outputs, and bootstrap the pinned CI
-# driver. A job uses it after its checkout, as one step with
+# before its verdicts: bootstrap the pinned CI driver, restore the leg's
+# compiles, start a Linux leg's container, and restore the pinned
+# zig and the leg's zig build outputs. A job uses it after its checkout, as one step with
 # `id: setup`, and asks `steps.setup.outcome` where it asks whether
-# the driver is there: the bootstrap is the last step, and the restores
-# before it do not fail. Its outputs are the cache names and restores
+# the driver is there. Its outputs are the cache names and restores
 # the job's saves read.
 #
 # Neither a job's `defaults.run` nor its `working-directory` reaches a
-# composite action's steps (cosmic-driver's header), so the job passes
-# its shell as `shell`.
+# composite action's steps (cosmic-driver's header), so each says its own.
 {
   name: "leg-setup",
-  description: "Start a CI leg's container, restore its zig and build outputs, and bootstrap the CI driver",
+  description: "Bootstrap the CI driver, start a CI leg's container, and restore its compiles, zig and build outputs",
 
   inputs: {
     leg: {description: "The platform leg whose build caches the job uses", required: true},
@@ -24,17 +22,13 @@
       required: false,
       default: "",
     },
-    shell: {
-      description: "The shell the job's steps run under (`leg-shell {0}` in a container, else sh)",
-      required: false,
-      default: "sh",
-    },
   },
 
   outputs: {
     vendor: {description: "Zig build cache prefix for this leg and vendor inputs", value: "${{ steps.names.outputs.vendor }}"},
     core: {description: "Core inputs hash", value: "${{ steps.names.outputs.core }}"},
     since: {description: "Run start in Unix seconds for cache trimming", value: "${{ steps.names.outputs.since }}"},
+    "compiles-matched-key": {description: "The key of the compiles restored, empty for none", value: "${{ steps.compiles-restore.outputs.cache-matched-key }}"},
     "zig-hit": {description: "Whether the pinned zig was restored whole", value: "${{ steps.zig-restore.outputs.cache-hit }}"},
     "zig-key": {description: "The pinned zig's cache key", value: "${{ steps.zig-restore.outputs.cache-primary-key }}"},
     "build-matched-key": {description: "The key of the zig build outputs restored, empty for none", value: "${{ steps.zig-cache-restore.outputs.cache-matched-key }}"},
@@ -47,17 +41,44 @@
   runs: {
     using: "composite",
     steps: [
+      # First, on the host: all that follows may run Teal on it. The first `cosmic-ci`
+      # builds the driver, some 6 s with no compiles, so no step runs it before the compiles
+      # are restored, nor before the run's start is named, which their trim
+      # counts from.
+      {
+        name: "bootstrap the pinned CI driver",
+        id: "driver",
+        uses: "./.github/actions/cosmic-driver",
+        with: {"zig-cache": true},
+      },
+      {
+        name: "name the zig build cache, and the run's start",
+        id: "names",
+        uses: "./.github/actions/cache-names",
+        with: {leg: "${{ inputs.leg }}"},
+      },
+      # The compiles and parses of main's newest run of this leg, the driver's
+      # own among them.
+      {
+        name: "restore compiles and parses",
+        id: "compiles-restore",
+        uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+        with: {
+          path: "${{ runner.temp }}/build-cache",
+          key: "compiles-${{ inputs.leg }}-",
+          "restore-keys": "compiles-${{ inputs.leg }}-\n",
+        },
+      },
       # A Linux leg's container, started by a step (not `container:`) so
       # the host can be set up for spawn's sandbox first
-      # (.github/scripts/leg-container.sh, ci/README.md's "the Linux
+      # (internal/ci/leg_container.tl, internal/ci/README.md's "the Linux
       # legs' container").
       {
         name: "start the leg's container",
         if: "inputs.image != ''",
-        "working-directory": ".",
         shell: "sh",
         env: {IMAGE: "${{ inputs.image }}", TOKEN: "${{ github.token }}", ACTOR: "${{ github.actor }}"},
-        run: "sh .github/scripts/leg-container.sh start \"$IMAGE\"",
+        run: "cosmic-ci leg-container start \"$IMAGE\"",
       },
       # As root in the container: `runner` takes the workspace's owner's
       # uid, so it owns what the host's actions write. The ubuntu image
@@ -78,12 +99,6 @@
           path: "${{ runner.temp }}/cache/cosmic/zig",
           key: "zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/zig.pin', 'patch/zig-lib/**') }}",
         },
-      },
-      {
-        name: "name the zig build cache, and the run's start",
-        id: "names",
-        uses: "./.github/actions/cache-names",
-        with: {leg: "${{ inputs.leg }}"},
       },
       # TODO: find what a run adds to the cache when its inputs match
       # the entry it restored, and compiles again on every such run:
@@ -137,7 +152,7 @@
       # the daily run) wrote over that very entry for this core, where the
       # entry is of another core: a core change saves no whole entry
       # (ci.yml's "save zig build outputs"), so without it every run
-      # compiles and links the core again (.github/scripts/zig-core-delta.sh).
+      # compiles and links the core again (internal/ci/zig_core_delta.tl).
       {
         name: "restore zig build outputs of this core",
         id: "zig-core-restore",
@@ -151,15 +166,8 @@
       {
         name: "lay the outputs of this core over the entry",
         if: "steps.zig-core-restore.outputs.cache-hit == 'true'",
-        "working-directory": ".",
         shell: "sh",
-        run: "sh .github/scripts/zig-core-delta.sh apply \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
-      },
-      {
-        name: "bootstrap the pinned CI driver",
-        id: "driver",
-        uses: "./.github/actions/cosmic-driver",
-        with: {"zig-cache": true, shell: "${{ inputs.shell }}"},
+        run: "cosmic-ci zig-core-delta apply \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
       },
     ],
   },

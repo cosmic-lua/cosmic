@@ -221,7 +221,7 @@ local function test_a_policy_of_too_many_grants_fails_before_it_makes_anything(t
     local none, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = { grants = grants, setup = { tmp = true } } })
     assert(none == nil, "a start over the most was made")
     assert(why.message:find("^child: start: sandbox: policy: grants: "), why)
-    assert(why.message:find("takes, " .. tostring(most) .. ";", 1, true), why)
+    assert(why.message:find("past the limit of " .. tostring(most) .. ";", 1, true), why)
     assert(#sandbox_directories() == before, tostring(count) .. " grants left a directory behind")
   end
 end
@@ -288,26 +288,6 @@ local function test_nest_refuses_what_a_root_cannot_hold(tmp: string)
   assert(run:find("add `r`", 1, true), run)
   local created = without("c", extra)
   assert(created:find("add `w`", 1, true), created)
-end
-
---- A root caller that cannot map the user its child runs as is refused
---- before any child, naming why. It needs a worker that is root whose
---- capabilities lack CAP_SETUID, CAP_SETGID or CAP_SETFCAP in effect, so it
---- is skipped (Test.skip) where the worker is not root, as in every
---- sandboxed run, and where root can map, which is the host that runs the
---- tests of a root caller in cosmic/child_policy_root_user_test.tl.
-local function test_a_root_caller_that_cannot_map_a_user_fails_naming_why()
-  if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own", "root")
-    return
-  end
-  if confine.may_map_ids() then
-    Test.skip("this process can map the user a sandbox runs as, so none of its starts is refused for it")
-    return
-  end
-  local handle, why = Child.start({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = { isolate = { "proc" }, grants = { { profile = "system" } } }, cwd = "/" })
-  assert(handle == nil, "the start was not refused")
-  assert(why.message:find("never runs as root", 1, true) and why.message:find("CAP_SETFCAP", 1, true), why)
 end
 
 --- A program and a directory to start it in.

@@ -33,27 +33,29 @@ local ARG <const> = "writes the global `arg` of the program it runs, by a cast o
 local ROWS <const>: {string: Row} = {
   ["cmd/cosmic/dispatch.tl"] = { codes = { "cast_refused", "unchecked_binding" }, why = ARG },
   ["cmd/cosmic/invoke.tl"] = { codes = { "field_fixed" },
-    why = "replaces functions of the system for a command that runs inside this process, and puts them back" },
+    why = "replaces system functions for a command that runs in this process, then restores them" },
   ["cosmic/coverage.tl"] = HANDED,
   ["cosmic/fuzz.tl"] = HANDED,
   ["cosmic/json.tl"] = { codes = { "is_on_record" },
-    why = "tells an object from an array of a value the decoder made, whose items it does not read again" },
+    why = "distinguishes an object from an array in a decoded value without re-reading its items" },
   ["cosmic/shape.tl"] = { codes = { "cast_refused" }, why = "gives a value the type whose shape it has just checked" },
   ["cosmic/store.tl"] = HANDED,
   ["internal/build/artifact.tl"] = HANDED,
   ["internal/build/assertions.tl"] = { codes = { "any_use", "cast_refused", "unchecked_binding", "overload_value" },
-    why = HANDED.why .. "; and it keeps Lua's own `assert` whole and replaces the globals `assert` and `must`, by a cast of `_G`" },
+    why = HANDED.why .. "; it keeps Lua's `assert` intact and replaces the globals `assert` and `must` by casting `_G`" },
   ["internal/build/confine.tl"] = { codes = { "field_fixed" },
-    why = "wraps the function that starts a process, to hear what the worker's sandbox refused, and puts it back" },
+    why = "wraps the process-start function to record what the worker's sandbox refused, then restores it" },
   ["internal/build/coverage_hits.tl"] = HANDED,
   ["internal/build/removed_fix.tl"] = { codes = { "is_on_record" },
-    why = "tells a function by its type, whose parameters nothing can check as it runs" },
+    why = "checks a function by its type, whose parameters cannot be checked at run time" },
+  ["internal/cosmic/volume_calls.tl"] = { codes = { "field_fixed" },
+    why = "handles system calls for files on a mounted volume, then restores the system functions" },
   ["internal/build/standalone.tl"] = { codes = { "is_on_record", "cast_refused", "unchecked_binding" },
-    why = ARG .. "; and tells a program's `main` by its type" },
+    why = ARG .. "; and checks a program's `main` by its type" },
   ["internal/build/syntax_match.tl"] = { codes = { "any_use" },
-    why = "gives a node of a parsed tree its type by the kind it has just read" },
+    why = "gives a parsed tree node its type based on the kind it just read" },
   ["internal/build/test_worker.tl"] = { codes = { "any_use", "cast_refused", "unchecked_binding", "is_on_record" },
-    why = HANDED.why .. "; it compares the globals before and after a test, by a cast of `_G`, and tells a test by its type" },
+    why = HANDED.why .. "; it compares globals before and after a test by casting `_G`, and checks a test by its type" },
 }
 
 --- Whether `file` is a test's, whose markers nothing limits.
@@ -81,7 +83,7 @@ function MarkedFiles.refused(file: string, text: string): {string}
         left[code] = nil
         if allowed[code] ~= true then
           out[#out + 1] = file .. ":" .. tostring(mark.at) .. ": a marker holds " .. code ..
-            ", and this file may hold none: fix the finding (internal/build/marked_files.tl names the files that may)"
+            ", and this file may hold none: fix the finding (internal/build/marked_files.tl lists the files that may)"
         end
       end
     end

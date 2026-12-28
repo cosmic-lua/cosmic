@@ -150,7 +150,7 @@ local function retold(tmp: string, path: string, rows: {string: string})
   assert(Fs.write(path, assert(Store.host_program(assert(Fs.read(scratch)))), 0x1ed))
 end
 
---- A release names itself by the row ci/prerelease.tl adds; a build that is no release and has no checkout has no name.
+--- A release names itself by the row internal/ci/prerelease.tl adds; a build that is no release and has no checkout has no name.
 local function test_version_names_the_release(tmp: string)
   local name = "20261221-" .. ("0123456789"):rep(4)
   local function version(rows: {string: string}): string, string

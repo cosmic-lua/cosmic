@@ -151,7 +151,7 @@ function remote.ask(send: remote.Send, asked: remote.Request): remote.Said
   return { absent = absent, why = "Cloudflare refused " .. asked.method .. " " .. asked.path .. ": HTTP " .. tostring(reply.status) ..
       (if #said > 0 then ": " .. table.concat(said, "; ") else "" end) ..
       (if reply.status == 401 or reply.status == 403 then
-        "; CLOUDFLARE_API_TOKEN must be a token that may edit " .. right .. " in the account CLOUDFLARE_ACCOUNT_ID" else "" end) }
+        "; CLOUDFLARE_API_TOKEN must have permission to edit " .. right .. " in the account CLOUDFLARE_ACCOUNT_ID" else "" end) }
 end
 
 --- `parts` as a body of multipart/form-data, and its Content-Type.

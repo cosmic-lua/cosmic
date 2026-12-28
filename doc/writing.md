@@ -1,185 +1,225 @@
 # writing
 
-how prose is written here: docs, doc comments, line comments, and the
-instructions in `AGENTS.md`. the rules in the first section hold for
-all of it. the sections after add what docs, comments and links need.
+These rules cover all prose in cosmic: docs, doc comments, line
+comments, the instructions in `AGENTS.md`, and the text a program shows
+(help, errors and labels). The rules in the first
+section hold for all of it. The sections after add what docs, comments
+and links need.
 
 ## the rules
 
-1. **correct.** it matches the code as it is. check every name, path,
-   flag, count and cross-reference it gives. when prose and code
-   disagree, one is a bug: see "docs are always right" for a doc and
-   "comments" for a comment.
-2. **necessary.** it says what the code does not show: a reason, an
-   invariant, a contract, a hazard. prose that restates the code goes.
-3. **clear.** one reading is enough. see "the language".
-4. **concise.** as long as the idea, no longer. cut a clause that
-   repeats the one before it and any qualification the reader does not
-   need to act.
-5. **no history.** prose describes the thing now, not how it got that
-   way: no "used to", "previously", "no longer", "we changed", no
-   commit, PR or issue numbers, no story of a debugging session. a
-   `TODO:` is not history: it names a gap and what it waits on
-   ([todo comments](#todo-comments)), and stays.
+1. **Correct.** Prose matches the code as it is. Check every name, path,
+   flag, count and cross-reference. When prose and code disagree, one is
+   a bug: see "docs are always right" for a doc and "comments" for a
+   comment.
+2. **Necessary.** Prose says what the code does not show: a reason, an
+   invariant, a contract, a hazard. Delete prose that restates the code.
+3. **Clear.** One reading is enough. See [voice and
+   language](#voice-and-language).
+4. **Concise.** Keep prose as long as the idea, no longer. Cut any
+   clause that repeats the one before it and any qualification the
+   reader does not need to act.
+5. **No history.** Prose describes the thing now, not how it got that
+   way. Do not write "used to", "previously", "no longer" or "we
+   changed", and do not include commit, PR or issue numbers or debugging
+   stories. A `TODO:` is not history: it names a gap and what it waits
+   on ([todo comments](#todo-comments)), and stays.
 
 ## docs are always right
 
-a doc describes either the current state or an intended one. either
-way, when the code and the doc disagree, the code is wrong and the
-code changes. a doc is never edited to match a bug.
+A doc describes either the current state or an intended one. Either way,
+when the code and the doc disagree, the code is wrong and the code
+changes. Never edit a doc to match a bug.
 
-intended behavior that is not yet built is labeled as intended. an
-example that cannot run yet uses `skip=intended`.
+Label intended behavior that is not yet built as intended. An example
+that cannot run yet uses `skip=intended`.
 
 ## every example runs
 
-a doc includes examples. every example is compiled by the build, and
-run when it says what it prints. there is no third kind, other than
-an explicit skip with a reason.
+A doc includes examples. The build compiles every example and runs it
+when it says what it prints. The only exception is an explicit skip with
+a reason.
 
-an example is the shape Go gave it: a function-sized unit with its
-own scope, compiled every time, run when it declares its output. a
-doc compiles to one Teal file, the same shape as a hand-written test
-file and discovered the same way; each example inside it becomes its
-own function, never a chunk shared with the others, so a `return` at
-an example's end is an ordinary function return and two examples
-declaring the same local name never collide. nothing else is
-different: the compiled file is a test file, run by the same runner,
-under the same assertion and the same eventual isolation, with no
-doctest machinery of its own.
+An example follows the Go model: a function-sized unit with its own
+scope. A doc compiles to one Teal file with the same shape and discovery
+as a hand-written test file. Each example becomes its own function, not
+a shared chunk. Because of that, a `return` at an example's end is an
+ordinary function return, and two examples declaring the same local name
+never collide. The compiled file is a plain test file. The same runner
+runs it under the same assertion and eventual isolation, with no doctest
+machinery of its own.
 
-- a fenced block tagged `teal` or `lua` opens an example, becoming a
-  function's first statements, or joins the one before it when
-  tagged `teal continue`, adding more statements to that same
-  function. it compiles under the checker.
-- a block tagged `teal file=<path>` is a file in that example's
-  project rather than a statement in its function; a multi-file
-  guide is one example with several files and one entry, the block
-  without a `file=`. the entry's own code runs with a `tmp` variable
-  in scope, naming the fresh directory holding those files, so it
-  reads one back with a path like `tmp .. "/<path>"`.
-- a block tagged `output` that follows an example is what the entry
-  prints, captured and asserted line by line as that function's own
-  assertion. an example with no `output` block compiles and does
-  not run.
-- a block tagged `teal skip=<reason>` produces no function at all,
-  only a comment carrying the reason. `skip=intended` marks an
-  example that waits on work not yet done; `skip=network` marks one
-  that needs a host the build does not have. a shebang line, real
-  only as a file's first line, is always a skip, shown for reading,
-  never run.
-- a block tagged `sh` is command lines for a reader's shell. each line
-  that is not blank or a `#` comment runs `cosmic` with the words after
-  it, split as a shell splits them, in the example's directory (its
-  `file=` blocks are there). there is no shell, so any command but
-  `cosmic` is refused, and so is each of `` |&;<>()$`*?[]{}~ `` outside
-  quotes (and `$` or `` ` `` inside double quotes). show such a line in
-  a `text` block.
-- a `sh` block with an `output` block after it runs. what its lines
-  print on stdout is held to that output; stderr is not shown. a line
-  exits 0, or the status a trailing `# exits <n>` names, and any other
-  status fails the example. a `sh` block with no `output` block does
-  not run. a `cosmic test` in one runs its tests unsandboxed, inside the
-  example's own sandbox. a doc with a `sh` block declares the `cosmic` profile in its
-  policy line (below), which lets its examples start `cosmic`.
-- a block tagged `text` is prose in a box. nothing runs.
-- a line `<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->`, alone and outside any
-  fence, is what the doc's examples are held to and read beyond their
-  default inputs, as a test module's `Test.policy { ... }` declares it
-  ([`cosmic.test`]).
-  it renders as nothing, and a doc has one at most.
+- A fenced block tagged `teal` or `lua` opens an example and becomes a
+  function's first statements. A block tagged `teal continue` adds
+  statements to the previous example's function. Both compile under the
+  checker.
+- A block tagged `teal file=<path>` defines a file in the example's
+  project instead of statements in its function. A multi-file guide is
+  one example with several files and one entry block (the block without
+  `file=`). The entry runs with `tmp` in scope, holding the path to the
+  fresh directory with those files, so it can read a file with
+  `tmp .. "/<path>"`.
+- A block tagged `output` after an example gives what the entry prints.
+  The runner captures that output and asserts it line by line as the
+  function's assertion. An example with no `output` block compiles and
+  does not run.
+- A block tagged `teal skip=<reason>` produces only a comment with the
+  reason and no function. `skip=intended` marks an example that waits on
+  work not yet done. `skip=network` marks one that needs a host the
+  build does not have. A shebang line is real only as a file's first
+  line, so it is always a skip: shown for reading, never run.
+- A block tagged `sh` holds command lines for a reader's shell. Each
+  line that is not blank or a `#` comment runs `cosmic` in the example's
+  directory (where its `file=` blocks live), splitting the arguments as
+  a shell does. No shell runs these lines, so the runner refuses any
+  command other than `cosmic`. It also refuses each of
+  `` |&;<>()$`*?[]{}~ `` outside quotes, and `$` or `` ` `` inside double quotes. Show lines
+  that use those in a `text` block.
+- A `sh` block followed by an `output` block runs, and the runner
+  asserts its stdout against that output. Stderr is not shown. Each line
+  must exit 0, or the status named by a trailing `# exits <n>`; any
+  other status fails the example. A `sh` block with no `output` block
+  does not run. A `cosmic test` command inside a `sh` block runs its
+  tests unsandboxed, inside the example's own sandbox. A doc with a `sh`
+  block declares the `cosmic` profile in its policy line (below) so its
+  examples can start `cosmic`.
+- A block tagged `text` is prose in a box. Nothing runs.
+- A line
+  `<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->`,
+  alone and outside any fence, declares the policy for the doc's
+  examples and what they read beyond their default inputs, like
+  `Test.policy { ... }` in a test module ([`cosmic.test`]). It renders
+  as nothing, and a doc has at most one.
 
-the build keys each example by content hash like any test and
-records its verdict beside the tests. a doc whose example fails is a
-failing gate. a skip that no longer needs to be one is a lint
-finding.
+The build keys each example by content hash like any test and records
+its verdict beside the tests. A doc whose example fails is a failing
+gate. A skip that is not needed is a lint finding.
 
 ## docs are short and stand alone
 
-a doc says one thing. a reader gets what they need from that doc
-without opening another, except by a link they choose to follow.
-prefer a second short doc to a long one.
+A doc says one thing. A reader gets what they need from that doc without
+opening another, except by a link they choose to follow. Prefer a second
+short doc to a long one.
 
-a doc states what something is for and the details a reader needs to
-use it.
+A doc states what something is for and the details a reader needs to use
+it.
 
-## the language
+## voice and language
 
-clear technical English in the spirit of a simplified style, not
-under its rules. concretely:
+All of cosmic has one voice: an engineer who tells a colleague what is
+true and what to do. It is calm, exact and plain. It is the same in a
+guide, a comment, a help text, an error and a screen. The language is
+about 80% of the way to ASD-STE100, Simplified Technical English.
 
-- one idea per sentence. short sentences. a verb in each.
-- say the thing, not a name for the thing. expand an acronym once.
-- prefer the plain word: `use` over `utilize`, `before` over `prior
-  to`, `if` over `in the event that`.
-- state facts. "the build fails" not "the build should fail".
-- an example is worth a paragraph of description. in a doc it runs.
-- name the thing, not a pronoun three clauses back.
-- break a chain of dashes, colons and semicolons into sentences.
-- one term for one concept, and one concept for one term. the
-  [glossary](#glossary) sets the terms that drift. a new text uses
-  them, and a change to old text moves it to them.
+The voice:
+
+- Speak to the reader as "you" when they do something. Name the thing
+  that acts in all other sentences: "the build fails", "cosmic writes
+  the file". Do not write "we", "let's" or "I".
+- Use the present tense and the active voice.
+- Tell the reader what to do with a command: "Run `cosmic fix`". Do not
+  write "please", "simply", "just" or "easily".
+- State facts. Write "the build fails", not "the build should fail".
+  Give no praise, jokes, idioms or figures of speech.
+- Start a sentence with a capital letter, except where it starts with a
+  name in lower case (cosmic, main). Headings are in lower case.
+
+The language:
+
+- Put one idea in a sentence. Keep a sentence under about 25 words.
+- Put the main point first, then its condition or its reason. When a
+  step has a condition, put the condition first: "If the check fails,
+  run it again".
+- Use the short, common word: "use" and not "utilize", "before" and not
+  "prior to", "if" and not "in the event that", "to" and not "in order
+  to".
+- Say the thing, not a name for the thing. Expand an acronym once.
+- Repeat a noun where "it", "this" or "one" could mean two things.
+- Keep the small words ("the", "that", "is") in full sentences.
+- Break a chain of dashes, colons and semicolons into sentences. Use no
+  long dash.
+- Make a list when a sentence gives three or more conditions or steps.
+- Give an example in place of a paragraph of description. In a doc, the
+  example runs.
+- Use one term for one concept, and one concept for one term. The
+  [glossary](#glossary) sets the terms that drift. New text uses them, and a change to old text moves it to
+  them.
+
+Each kind of text has its own form:
+
+- **An error** says what is wrong, then what to do about it. It gives the
+  value that it refuses. It does not blame the reader or say sorry.
+- **A help text** starts with a verb: "list the files", "write the
+  edits". A one-line help text has no capital at its start and no period
+  at its end.
+- **A label** on a screen is one to three words. A button is a verb.
+- **A doc comment** of a function starts with what the function does:
+  "Returns the size", "Writes `data` to `path`". That of a field says
+  what the field holds, and may be a phrase: "The size in bytes."
 
 ### glossary
 
-- **returns**: what a function gives back. not "answers", which reads
-  as a reply. "returns nil and a failure", "returns true".
-- **raises**: an error that unwinds the stack. not "throws" or
+- **returns**: what a function gives back. Not "answers", which reads as
+  a reply. "returns nil and a failure", "returns true".
+- **raises**: an error that unwinds the stack. Not "throws" or
   "complains".
-- **fails**: a check, a test or a command that does not pass. a
-  function that returns nil and a Failure "fails"; one that raises
-  "raises".
-- **lists**: gives several items. not "names" for more than one.
+- **fails**: a check, a test or a command that does not pass. A function
+  that returns nil and a Failure "fails". One that raises "raises".
+- **lists**: gives several items. Not "names" for more than one.
 - **is responsible for**: not "answers for".
 
 ## comments
 
-a comment says what the code cannot: why it is this way, what it
-guarantees, what it assumes, what would break if it changed. a reader
-who has the code in front of them learns something from each comment.
+A comment says what the code cannot: why it is this way, what it
+guarantees, what it assumes, and what would break if it changed. A
+reader who has the code in front of them learns something from each
+comment.
 
-this holds for every comment in the tree: Teal and Lua (`--` and `---`),
-C and Zig (`//`, `/* */`, `///`), shell and YAML (`#`). `vendor/` is not
-ours and is never edited.
+This holds for every comment in the tree: Teal and Lua (`--` and `---`),
+C and Zig (`//`, `/* */`, `///`), shell and YAML (`#`). `vendor/` is
+third-party code and is never edited.
 
-a comment that disagrees with the code is a bug: fix whichever is wrong.
-if the code is wrong, that is a separate change with a test, not a
+A comment that disagrees with the code is a bug. Fix whichever is wrong.
+If the code is wrong, that is a separate change with a test, not a
 comment edit.
 
-a regression test's comment says what failure it guards against, in the
+A regression test's comment says what failure it guards against, in the
 present or conditional, not what the code once did.
 
-when a comment exists because the code is hard to follow, prefer clearer
-code (a better name, an extracted function, a named constant, a simpler
-branch) and drop the comment it made unnecessary. keep such a refactor
-small, local and behavior-preserving. a larger one is its own change.
+When a comment exists because the code is hard to follow, write clearer
+code (a better name, an extracted function, a named constant or a
+simpler branch) and drop the comment. Keep such a refactor small, local
+and behavior-preserving. A larger one is its own change.
 
 ### doc comments
 
-a doc comment (`///` in Zig, the block above a public C function, and
-in Teal the run of comment lines directly above a declaration, a
-record's field or an enum's value: its `---` lines where it has any,
-else its `--` lines) is the reference `cosmic docs` shows. a trailing
-comment is none, nor is a comment inside a table constructor, so a
-table's entries are documented by the record that types it. write a
-Teal doc with `---`, so a `--` note beside it stays out. a doc says
-what a caller needs: what the function takes and returns, how it
-fails, what it guarantees. it says so in prose, and names a parameter
-in backticks where it needs a word: the signature gives the names and
-types, so `@param` and `@return` lines are refused. a string that
-holds bytes and not text is a [`Codec.Bytes`] there, so the signature says that too. it does not describe
-the implementation unless the caller must know it. a module's leading `---` block says what the module is
-for and the rules that hold across it.
+`cosmic docs` shows doc comments as reference. A doc comment is a `///`
+block in Zig, the comment block above a public C function, or in Teal
+the run of comment lines directly above a declaration, a record's field
+or an enum's value. In Teal, `cosmic docs` uses the `---` lines when
+present, and otherwise the `--` lines. Trailing comments and comments
+inside a table constructor are not doc comments, so document a table's
+entries on the record that types it. Write a Teal doc comment with `---`
+so a `--` note beside it stays out.
 
-a function the record a module returns declares as a field, and the
-module defines as `function Record.f`, is documented once, on the
-field, where a reader of the record looks. `cosmic docs` shows the
-field's doc unless the definition has a `---` doc of its own, which
-then wins; a `--` note above the definition does not displace it.
+A doc comment says what a caller needs: what the function takes and
+returns, how it fails, and what it guarantees. Write it in prose and put
+a parameter name in backticks when you refer to it. The signature gives
+the names and types, so `@param` and `@return` lines are refused. A
+string that holds bytes instead of text uses [`Codec.Bytes`] in the
+signature, so the signature says that too. Do not describe the
+implementation unless the caller must know it. A module's leading `---`
+block says what the module is for and the rules that hold across it.
+
+When a module returns a record that declares a function as a field and
+defines it as `function Record.f`, document it once on the field, where
+a reader of the record looks. `cosmic docs` shows the field's doc unless
+the definition has its own `---` doc, which wins. A `--` note above the
+definition does not displace the field's doc.
 
 ### examples
 
-a comment that restates the code:
+A comment that restates the code:
 
 ```text
 -- Close the descriptor and return the error.
@@ -187,14 +227,14 @@ sys.close(fd)
 return nil, trouble
 ```
 
-delete it. when a line needs its reason, give only the reason:
+Delete it. When a line needs its reason, give only the reason:
 
 ```text
 -- Before anything can fail: `finish` measures from it.
 job.started_ns = Clock.monotonic_ns()
 ```
 
-a comment that repeats itself:
+A comment that repeats itself:
 
 ```text
 --- Writes all bytes, replacing the path. This is the whole-file alternative
@@ -203,7 +243,7 @@ a comment that repeats itself:
 --- not crash durability: neither the file nor its directory is synchronized.
 ```
 
-"replacing", "replaces" and "atomic" each appear twice. one pass:
+"replacing", "replaces" and "atomic" each appear twice. One pass:
 
 ```text
 --- Writes `data` to `path` through a temporary file and a rename: a
@@ -212,7 +252,7 @@ a comment that repeats itself:
 --- can still lose the write.
 ```
 
-narrative in a regression test:
+Narrative in a regression test:
 
 ```text
 local function test_download_never_writes_through_a_planted_part_file(tmp: string)
@@ -220,7 +260,7 @@ local function test_download_never_writes_through_a_planted_part_file(tmp: strin
   -- someone else put there, and sharing it with a concurrent download
 ```
 
-say what the test guards against:
+Say what the test guards against:
 
 ```text
 local function test_download_never_writes_through_a_planted_part_file(tmp: string)
@@ -228,7 +268,7 @@ local function test_download_never_writes_through_a_planted_part_file(tmp: strin
   -- there and share the file with a concurrent download.
 ```
 
-too dense to read once:
+Too dense to read once:
 
 ```text
 --- Whether the running binary's database was compiled or written by
@@ -240,7 +280,7 @@ too dense to read once:
 --- was written by a binary from before they did, and is unsettled too.
 ```
 
-split the answer from the reason, one idea per sentence:
+Split the answer from the reason, one idea per sentence:
 
 ```text
 --- Whether the running binary's database was compiled or written by
@@ -251,20 +291,20 @@ split the answer from the reason, one idea per sentence:
 --- records neither identity is unsettled too.
 ```
 
-a comment standing in for a name:
+A comment standing in for a name:
 
 ```text
 if (n > 4096) /* longer than a page: read it in chunks */
 ```
 
-name the constant and the comment is not needed:
+Name the constant and the comment is not needed:
 
 ```text
 enum { page_size = 4096 };
 if (n > page_size)
 ```
 
-a comment kept as it is, because it says why, which the code cannot:
+A comment kept as it is, because it says why, which the code cannot:
 
 ```text
 -- A regular file says how big it is, so its bytes come in one read
@@ -274,43 +314,46 @@ a comment kept as it is, because it says why, which the code cannot:
 
 ## todo comments
 
-leave a `TODO:` the moment one is due, not at the end of the work. one
-is due when a change settles for less than the right fix because
-something is missing (an API, a binding, a module, a patch the bootstrap
-pin lacks): put it where the better fix would go and name what it waits
-on ("once cosmic.sys carries ftruncate"), so the workaround can be found
-and undone. one is also due for a gap met along the way and left alone:
-say what is wrong and what the fix would be.
+Leave a `TODO:` the moment one is due, not at the end of the work. A
+`TODO:` is due when a change settles for less than the right fix because
+something is missing (an API, a binding, a module or a patch the
+bootstrap pin lacks). Put it where the better fix would go and name what
+it waits on ("once cosmic.sys carries ftruncate"), so the workaround can
+be found and undone. A `TODO:` is also due for a gap you meet along the
+way and leave alone. Say what is wrong and what the fix would be.
 
-a `TODO:` whose fix cannot be made yet still goes in now, naming the
-unmet dependency ("once #2011 merges"). one that waits on the bootstrap
-pin says "once ci/cosmic-driver.pin names ...", word for word, so the
-change that moves the pin finds it. in a doc comment, a `TODO:` is a
-separate `--` comment set off from the doc by a blank line.
+A `TODO:` whose fix cannot be made yet still goes in now, naming the
+unmet dependency ("once #2011 merges"). One that waits on the bootstrap
+pin says "once internal/ci/cosmic-driver.pin names ...", word for word,
+so the change that moves the pin finds it. In a doc comment, put a
+`TODO:` in a separate `--` comment set off from the doc by a blank line.
 
-a feature no caller needs yet is no `TODO:`: log it in the todo folder,
-outside the tree (`cosmic todos --overlay <dir> add`), or leave it out. a
-limit decided for good is a plain comment with the reason it stays. a gap named anywhere else (a reply, a summary, a "known
-limits" line in a PR description) is a `TODO:` not yet written: write it
-in the code first.
+A feature no caller needs yet is not a `TODO:`. Log it in the todo
+folder outside the tree (`cosmic todos --overlay <dir> add`), or leave
+it out. A limit decided for good is a plain comment with the reason it
+stays. A gap named anywhere else (a reply, a summary or a "known limits"
+line in a PR description) is a `TODO:` not yet written. Write it in the
+code first.
 
-when the work is done, list every `TODO:` it added in the summary and
+When the work is done, list every `TODO:` you added in the summary and
 the PR description ([`doc/contributing.md`]).
 
 ## links
 
-a comment or a Markdown file links to what it names with `` [`x`] ``,
-`[text](target)`, or `[text][label]` and a `[label]: target` line.
-`cosmic fix` fails a link that does not resolve. it also rewrites a code
-span that names one symbol or file in full into a link, and
-`cosmic check` fails on each it would rewrite. a name in backticks that
-names nothing, and brackets in any other shape, are prose. so is a line
-that opens like a definition and gives a number (`[1,0,0]: -25.0`) or
-goes on in words (`[0]: the first slot`). a name with
-no `.` or `:` resolves only to a declaration of its own file, the Lua
-standard library or a file: write another module's symbol in full
-([`cosmic.fs.read`]). what a module keeps to itself is linked from another
-file only in full, so a new private name breaks no link elsewhere. a
+A comment or a Markdown file links to what it names with `` [`x`] ``,
+`[text](target)`, or `[text][label]` paired with a `[label]: target`
+line. `cosmic fix` fails on a link that does not resolve. It also
+rewrites a code span that names one symbol or file in full into a link,
+and `cosmic check` fails on each span it would rewrite.
+
+A name in backticks that names nothing, and brackets in any other shape,
+are prose. So is a line that opens like a definition and gives a number
+(`[1,0,0]: -25.0`) or goes on in words (`[0]: the first slot`).
+
+A name with no `.` or `:` resolves only to a declaration in its own
+file, the Lua standard library or a file. Write another module's symbol
+in full ([`cosmic.fs.read`]). A private symbol is linked from another
+file only in full, so a new private name breaks no link elsewhere. A
 shortcut that matches two things fails, so spell it in full.
 [`internal/build/links.tl`] holds the rules, the order of resolution and
 what counts as prose.
@@ -322,23 +365,27 @@ what counts as prose.
 
 ## auditing
 
-1. work in a worktree of its own and boot it
-   ([`doc/contributing.md`]).
-2. read each file whole. judge a comment against the code around it,
-   and a cross-reference against what it names (`bin/cosmic docs`,
+1. Work in a worktree of its own and boot it ([`doc/contributing.md`]).
+2. Read each file whole. Judge a comment against the code around it, and
+   a cross-reference against what it names (`bin/cosmic docs`,
    `bin/cosmic uses`, grep).
-3. fix what fails the standard. leave a comment that meets it alone:
-   an audit is not a rewrite into one voice, and churn costs reviewers.
-4. a comment that is wrong because the code is wrong is a bug report,
-   not a comment fix. leave the comment, add a `TODO:` naming the
+3. Fix what fails the standard, and leave what meets it alone. Churn
+   costs reviewers. [`cmd/polish/main.tl`] asks a model for the new
+   words (`bin/cosmic cmd/polish/main.tl --help`). It can change the
+   meaning of a sentence, so compare each edit with the old text and the
+   code.
+4. A comment that is wrong because the code is wrong is a bug report,
+   not a comment fix. Leave the comment, add a `TODO:` naming the
    defect, and list it in the PR.
-5. a comment edit in a harness module ([`internal/build/harness_epoch.tl`]) moves
-   no digest: the harness is held by its bytecode without debug
-   information. do nothing more, and do not bump `epoch`.
-6. one PR per coherent part of the tree, titled `<area>: audit
-   comments`. its description gives the kinds of change made with a few
-   examples, any refactor, and any defect found.
+5. A comment edit in a harness module
+   ([`internal/build/harness_epoch.tl`]) moves no digest, because the
+   harness is held by its bytecode without debug information. Do nothing
+   more, and do not bump `epoch`.
+6. Open one PR per coherent part of the tree, titled
+   `<area>: audit comments`. Its description lists the kinds of change
+   made with a few examples, any refactor, and any defect found.
 
+[`cmd/polish/main.tl`]: ../cmd/polish/main.tl
 [`Codec.Bytes`]: ../cosmic/codec.tl
 [`cosmic.fs.read`]: ../cosmic/fs.tl
 [`cosmic.test`]: ../cosmic/test.tl

@@ -513,7 +513,7 @@ local function digest_of(db: Sqlite.Handle, parts: {string}, quoted: string, whe
     "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) " ..
       "FROM (SELECT " .. table.concat(parts, " || ',' || ") .. ' AS r FROM "' .. quoted .. '"' .. where .. ")")
   if digest == nil then return nil, tostring(trouble) end
-  local row = assert(digest[1], "a query of aggregates alone answers one row")
+  local row = assert(digest[1], "a query of aggregates alone returns one row")
   return row:text(1), ""
 end
 
@@ -1501,7 +1501,7 @@ local default_system: {string} = { "/etc/os-release", "/proc/sys/kernel/osreleas
 --- worker can read. A Rapid Security Response updates the cryptex, not
 --- the sealed volume, and names itself only in the cryptex's
 --- (ProductVersionExtra), which the kernel's text holds beside the
---- volume's ([`kernel_text`]), as ci/host_id.tl's does.
+--- volume's ([`kernel_text`]), as internal/ci/host_id.tl's does.
 local darwin_system: {string} = { "/System/Library/CoreServices/SystemVersion.plist",
   "/System/Library/CoreServices/SystemVersion.plist", "",
   "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist" }
@@ -1644,7 +1644,7 @@ end
 --- looks, for a test; a field it leaves nil is this host's own. Of
 --- these, what differs between runners of one CI leg -- the kernel --
 --- names the leg's verdict cache too ([`host_kernel`],
---- ci/host_id.tl): a change to how it is keyed changes both,
+--- internal/ci/host_id.tl): a change to how it is keyed changes both,
 --- and the command.
 function declared_key.host_identity(digests: declared_key.Digests,
                                     sources?: declared_key.HostSources): string
@@ -1756,7 +1756,7 @@ end
 --- as the first 16 hex digits of a sha256: the kernel's series
 --- ([`kernel_text`]), a missing release as empty -- on macOS, the system
 --- volume's SystemVersion.plist and the OS cryptex's (`darwin_system`).
---- It is what ci/host_id.tl's `kernel` returns, which names a
+--- It is what internal/ci/host_id.tl's `kernel` returns, which names a
 --- leg's verdict cache, so a run restores one whose keys its host
 --- reaches. The processor's features are no part of it: runners of
 --- other processors share a cache, and the rows of the modules that

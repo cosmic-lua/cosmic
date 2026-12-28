@@ -479,13 +479,13 @@ local function validity(text: string): integer?, string
     return nil, "--min-validity is days, hours, minutes and seconds, not years or months: " .. text
   end
   local days, rest = d.days or 0, d.ns or 0
-  if days < 0 or rest < 0 then return nil, "--min-validity is not negative: " .. text end
+  if days < 0 or rest < 0 then return nil, "--min-validity cannot be negative: " .. text end
   -- Past what nanoseconds hold, and no certificate lives so long.
   if days > (math.maxinteger - rest) // DAY_NS then
     return nil, "--min-validity is too long: " .. text
   end
   local ns = days * DAY_NS + rest
-  if ns < 0 then return nil, "--min-validity is not negative: " .. text end
+  if ns < 0 then return nil, "--min-validity cannot be negative: " .. text end
   return ns, ""
 end
 
@@ -515,7 +515,7 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
     return refuse(complain, bare.empty_file, "cert")
   end
   if cert_file ~= nil and cert_file == key_file and cert_file ~= "-" then
-    return refuse(complain, "--cert-file and --key-file name one file, which the key would write over", "cert")
+    return refuse(complain, "--cert-file and --key-file name the same file, which the key would overwrite", "cert")
   end
   local domain = parsed.words[1]
   if domain ~= nil then
@@ -886,7 +886,7 @@ local SUBCOMMANDS <const>: {string: function(verb.Io, function(string), Tailscal
 
 --- The commands that join a tailnet as a node of their own.
 local JOINING <const>: {string: boolean} = {
-  proxy = true, browse = true, run = true, connect = true, forward = true,
+  proxy = true, browse = true, run = true, connect = true, forward = true, exec = true, machine = true,
 }
 
 --- Runs the subcommand Flags.dispatch read (`read`): asks the daemon, or
@@ -925,11 +925,12 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
---- The slot of the program of a `run` in `argv`; nil for none, and for
+--- The slot of the program of a `run` or an `exec` in `argv`; nil for none, and for
 --- any other subcommand.
 function verb.program_slot(argv: {string}): integer?
-  if argv[2] ~= "run" then return nil end
-  return assert(assert(assert(Verb.subcommands)["run"]).rest)(argv, 3)
+  local sub = argv[2]
+  if sub ~= "run" and sub ~= "exec" then return nil end
+  return assert(assert(assert(Verb.subcommands)[sub]).rest)(argv, 3)
 end
 
 --- The `tailscale` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
@@ -943,7 +944,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   program_slot = verb.program_slot,
-  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy, browse and forward run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), and connect 0 once the connection ended, 5 where it failed or no node runs.",
+  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy, browse, forward and machine run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), its exec with the status of the program of the other machine, 5 where that machine could not be reached or was lost, and connect 0 once the connection ended, 5 where it failed or no node runs.",
   passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl, cmd/cosmic/tailnet_test.tl)",
 }
 

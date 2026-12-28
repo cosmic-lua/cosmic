@@ -425,7 +425,7 @@ local function misplaced(dir: string): Failure?
   local names, _ = Fs.list(whole)
   for _, name in ipairs(names or {}) do
     if name:sub(-5) == ".json" and name ~= CACHE_NAME then
-      return Failure.new(dir .. " is a log's folder of items, not the log's: give " .. Fs.dirname(whole))
+      return Failure.new(dir .. " is the items folder, not the log folder: give " .. Fs.dirname(whole))
     end
   end
   return nil
@@ -602,7 +602,7 @@ function Todos.problems(todo: Todos.Todo): {string}
     size("--evidence", todo.evidence, 10, 1500, "give the test, the time, and the branch or run link")
   end
   if #todo.cost > 400 or #todo.notes > 2000 or #todo.why > 800 then
-    bad("--cost may be 400 bytes, --why 800 and --notes 2000")
+    bad("--cost is at most 400 bytes, --why 800 and --notes 2000")
   end
   return out
 end
@@ -837,7 +837,7 @@ end
 function Todos.unpick(db: Sqlite.Handle, dir: string, title: string, why: string): (integer) | (nil, Failure)
   if #why < 10 or #why > 300 or why:find("\n", 1, true) ~= nil then
     return nil, Failure.new("--why is " .. plural.count(#why, "byte") ..
-        "; say in one line of 10 to 300 of them why the pick is let go")
+        "; say in one line (10 to 300 bytes) why you are unpicking it")
   end
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
@@ -870,7 +870,7 @@ function Todos.verify_refusal(verdict: string, evidence: string): string?
     return "--as " .. verdict .. " is not a verdict; use fixed, open or obsolete"
   end
   if #evidence < 10 or #evidence > 800 then
-    return "--evidence is " .. plural.count(#evidence, "byte") .. "; give file and line, PR or command in 10 to 800 of them"
+    return "--evidence is " .. plural.count(#evidence, "byte") .. "; give a file and line, PR or command in 10 to 800 bytes"
   end
   return nil
 end
@@ -1151,7 +1151,7 @@ end
 --- `dir` is the log's folder. `sighting` is when and where, 10 to 800 bytes.
 function Todos.seen(db: Sqlite.Handle, dir: string, title: string, sighting: string): (integer) | (nil, Failure)
   if #sighting < 10 or #sighting > 800 then
-    return nil, Failure.new("--evidence is " .. plural.count(#sighting, "byte") .. "; give when and where in 10 to 800 of them")
+    return nil, Failure.new("--evidence is " .. plural.count(#sighting, "byte") .. "; give when and where in 10 to 800 bytes")
   end
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end

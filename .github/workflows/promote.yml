@@ -1,12 +1,12 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
-# JSON5 read alike; a longer script lives under .github/scripts/.
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
 {
   name: "promote release",
 
   # Each Monday, makes the newest <YYYYMMDD>-<commit> prerelease that
   # prerelease.yml published (from a green full run of main) the
   # repository's latest release, so `releases/latest` follows main
-  # weekly (ci/release_promote.tl). A release still being uploaded (a draft)
+  # weekly (internal/ci/release_promote.tl). A release still being uploaded (a draft)
   # is passed over. The job fails where the release's commit is not in
   # main's history or its tag names another commit; where the release passes
   # and is already no prerelease, nothing is done. A manual run promotes the same one, or
@@ -33,7 +33,7 @@
   jobs: {
     promote: {
       # Main's copy alone holds the write token: a manual run of another
-      # branch would run that branch's ci/ with it.
+      # branch would run that branch's internal/ci/ with it.
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       # To edit a release; nothing else.
       permissions: {contents: "write"},
@@ -44,7 +44,7 @@
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {
-            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout": "/cmd/ci/\n/internal/ci/\n/bin/cosmic-bootstrap\n/.github/actions/cosmic-driver/\n",
             "sparse-checkout-cone-mode": false,
             "persist-credentials": false,
           },
@@ -55,7 +55,6 @@
         },
         {
           name: "promote the newest prerelease to the latest release",
-          "working-directory": "ci",
           env: {
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",

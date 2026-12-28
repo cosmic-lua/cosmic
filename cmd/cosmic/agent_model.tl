@@ -1,6 +1,7 @@
 --- The models that `cosmic agent model` offers: the names that `--model` takes, of the providers there is a key of.
 
 local Agent = require("cosmic.agent")
+local Gemini = require("cosmic.agent.gemini")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
 
@@ -19,13 +20,14 @@ end
 local MOST_LIKE <const> = 8
 
 --- The short names of a provider's models, the most able first.
-local NAMES <const>: {string: {string}} = { anthropic = { "opus", "sonnet", "haiku" }, openai = { "astra", "sol", "terra", "luna" } }
+local NAMES <const>: {string: {string}} = { anthropic = { "opus", "sonnet", "haiku" }, openai = { "astra", "sol", "terra", "luna" },
+  gemini = { "carbon", "neon", "helium", "lite" } }
 
 --- The models of the providers `signed`. `list` gives those of OpenRouter, or nil where they cannot be had: what
 --- cosmic asks where none is named stands for them then.
 function Model.rows(signed: {string}, list: function(): {string}?): {Model.Row}
   local out: mut {Model.Row} = {}
-  local named: {string: {string: string}} = { openai = OpenAI.MODELS, anthropic = { opus = Agent.MODELS.opus,
+  local named: {string: {string: string}} = { openai = OpenAI.MODELS, gemini = Gemini.MODELS, anthropic = { opus = Agent.MODELS.opus,
     sonnet = Agent.MODELS.sonnet, haiku = Agent.MODELS.haiku } }
   for _, provider in ipairs(signed) do
     local ids = named[provider]

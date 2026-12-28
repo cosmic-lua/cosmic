@@ -409,7 +409,7 @@ local function instruction_lines_of(rec: Recording, path: string): {integer}?, s
   local _, _ = db:close()
   if rows == nil then return nil, projection .. ": " .. tostring(rows_trouble) end
   local row = rows[1]
-  if row == nil then return nil, "no module of the projection" end
+  if row == nil then return nil, "module not in the projection" end
   local lines, why = lua_tail.instruction_lines(row:blob(1), path)
   if lines == nil then return nil, why end
   local defines, defines_why = lua_tail.defined_lines(row:blob(1), path)
@@ -721,7 +721,7 @@ local function deadline_hint(name: string): string
   local view = test_key.worker_view()
   local iters = view["FUZZ_ITERS"]
   if iters == nil or not test_names.is_fuzz(name) or view["FUZZ_SECONDS"] ~= nil then return "" end
-  return "\n  FUZZ_ITERS=" .. iters .. " lengthens no deadline: give a longer --timeout SECONDS; with neither that nor " ..
+  return "\n  FUZZ_ITERS=" .. iters .. " does not extend the deadline: pass a longer --timeout SECONDS; without that or " ..
     "COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N draws for N s at most under ten times that"
 end
 
@@ -883,8 +883,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     if scratch ~= nil then
       message = message .. "\n  its directory is kept: " .. scratch .. "/real"
     elseif job.own_scratch == true then
-      message = message .. "\n  its directory was a tmpfs of its worker's own, gone with it " ..
-        "(" .. test_sandbox.switch .. "=0 keeps one on the host)"
+      message = message .. "\n  its directory was a worker tmpfs and was removed with the worker " ..
+        "(" .. test_sandbox.switch .. "=0 keeps it on the host)"
     end
     local failure = id .. ": " .. message
     rec.failures[#rec.failures + 1] = failure
@@ -1047,7 +1047,7 @@ local function keep_profiles(run: JobRun, job: Job, result: Child.Result?)
   if relayed == nil or relayed == "" then return end
   local trouble = worker.keep_relayed(relayed, dir)
   if trouble ~= "" then
-    run.rec.errors[#run.rec.errors + 1] = job.m.path .. ": its worker's profiles were not all kept: " .. trouble
+    run.rec.errors[#run.rec.errors + 1] = job.m.path .. ": could not keep all worker profiles: " .. trouble
   end
 end
 
@@ -1385,7 +1385,7 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
         return false
       end
     else
-      broken = "its worker wrote what no worker writes: " .. (found.why or found.kind)
+      broken = "its worker wrote an unexpected message: " .. (found.why or found.kind)
     end
   end
   batch.buffer = buffer:sub(at)
@@ -1416,9 +1416,9 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
     -- A worker that hung with no copy running is followed by a worker for each test, and the run says so.
     if flying == nil then
-      run.rec.errors[#run.rec.errors + 1] = batch.lead.m.path .. ": its worker ran past the module's time with no " ..
+      run.rec.errors[#run.rec.errors + 1] = batch.lead.m.path .. ": its worker exceeded the module timeout with no " ..
         "test running, " .. (if batch.forked then "between two tests" else "loading the module" end) ..
-        ", and was ended; each test left has a worker of its own"
+        ", and was stopped; each remaining test runs in its own worker"
     end
     over(run, batch, result, words(stop_trouble), flying ~= nil and batch.forked)
     return false
@@ -1676,7 +1676,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
   end
   if run.most > 0 and run.starved > 0 then
     local _, _ = logger.summary("test", "memory: " .. plural.count(run.starved, "worker's start", "workers' starts") ..
-        " refused for memory and put back; at most " .. tostring(run.most) .. " ran at once after the last")
+        " refused for memory and requeued; at most " .. tostring(run.most) .. " ran at once afterward")
   end
   if run.workers + run.refusals > 0 then
     local said = "forks: " .. plural.count(run.copies, "test") .. " ran in copies of " ..
@@ -1704,7 +1704,7 @@ local function sandbox_here(): test_sandbox_probe.Answer
   end
   local directory, trouble = test_sandbox_probe.directory()
   if directory == nil then
-    return { ok = false, why = "a directory to try it in: " .. trouble, broken = true }
+    return { ok = false, why = "could not create a probe directory: " .. trouble, broken = true }
   end
   local env: mut {string:string} = {}
   for name, value in pairs(test_key.worker_view()) do
@@ -1925,7 +1925,7 @@ local function prune_trees(root: string)
         " unused for thirty days or whose checkout is gone")
   end
   if #report.checkouts > 0 then
-    log:say("test: removed the checkout of a compare against a commit (--against) that no compare used for " ..
+    log:say("test: removed a --against commit checkout unused for " ..
         "thirty days")
   end
   for _, line in ipairs(report.troubles) do
@@ -1941,7 +1941,7 @@ local function prune_cores()
   if core == nil or Fs.basename(core):find("^core%-") == nil then return end
   local removed = launcher_cores.retire(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
   if #removed > 0 then
-    log:say("test: removed " .. plural.count(#removed, "cached core") .. " no start used for thirty days")
+    log:say("test: removed " .. plural.count(#removed, "cached core") .. " unused for thirty days")
   end
 end
 
@@ -2083,7 +2083,7 @@ local function choose_sandbox(ctx: Run): integer?
   -- through a file COSMIC_VERDICT_CACHE names ([`shared_verdicts.chosen`]):
   -- no sandbox held what its tests read, so what it reached is another
   -- checkout's to stand on only where both were asked to.
-  local unenforced = "each test is keyed by what it declares, which nothing holds it to"
+  local unenforced = "each test is keyed by its declared inputs, which are not enforced"
   local sandboxed, sandbox_summary = false, ""
   -- A run started, however deep, in a worker a Landlock ruleset holds
   -- can sandbox none of its own, whose roots are made of mounts: it
@@ -2091,9 +2091,9 @@ local function choose_sandbox(ctx: Run): integer?
   -- run them unsandboxed and pass having confined nothing.
   local holder = Env.read(confine.held_variable)
   if sandbox_mode ~= "off" and holder ~= nil and holder ~= "" then
-    return given_up(handle, "this run was started in " .. holder .. "'s worker, which a " ..
-        "Landlock ruleset holds, under which the kernel refuses every mount, and so every " ..
-        "worker's sandbox: declare the grant { calls = \"nest\" } in its Test.policy, or start the run with " ..
+    return given_up(handle, "this run started inside " .. holder .. "'s worker, which is confined by a " ..
+        "Landlock ruleset. The kernel refuses mounts under Landlock, so workers cannot be " ..
+        "sandboxed. Declare the grant { calls = \"nest\" } in its Test.policy, or run with " ..
         test_sandbox.switch .. "=0")
   end
   if sandbox_mode ~= "off" then
@@ -2104,7 +2104,7 @@ local function choose_sandbox(ctx: Run): integer?
     if answer.broken then
       -- Neither a limit of the host nor a sandbox: a run that went on
       -- unsandboxed would pass having confined nothing.
-      return given_up(handle, "the probe of whether workers can be sandboxed failed: " .. why)
+      return given_up(handle, "the sandbox probe failed: " .. why)
     end
     if sandboxed then
       ctx.runtime = test_key.sandboxed_runtime(assert(ctx.runtime), assert(ctx.harness).modules)
@@ -2406,7 +2406,7 @@ local function select_tests(ctx: Run): integer?
   -- A share of the whole suite writes the C functions its tests did not
   -- enter where COSMIC_TEST_UNENTERED names a file: a function no share
   -- entered is one the whole suite does not, which a join of every
-  -- share's file finds (CI's merge queue, ci/unentered.tl).
+  -- share's file finds (CI's merge queue, internal/ci/unentered.tl).
   local unentered_out = Env.read("COSMIC_TEST_UNENTERED") or ""
   ctx.unentered_out = if shard ~= nil and #selectors == 0 and unentered_out ~= "" then unentered_out else nil end
   -- Said after the sandbox, last on the summary line, whichever verdict.
@@ -2571,8 +2571,8 @@ local function gather_key_inputs(ctx: Run): integer?
           local _, _ = work.rollback(handle)
           local _, _ = work.close(handle)
           log:complain("test: --check-types: " .. name .. ", which the tests of " .. m.path .. " may load, was compiled " ..
-              "without its checks: internal.build.checked_reach does not follow what reaches it; a run of the whole " ..
-              "tree compiles every module with them")
+              "without checks because internal.build.checked_reach missed it; run the whole " ..
+              "tree to compile every module with checks")
           return 1
         end
       end
@@ -2703,7 +2703,7 @@ local function look_up_verdicts(ctx: Run)
   local parts: mut {{string}} = {}
   if rec.shared ~= nil or census_asked == true then
     parts = {
-      -- As ci/host_id.tl names CI's verdict cache.
+      -- As internal/ci/host_id.tl names CI's verdict cache.
       { "host kernel", declared_key.host_kernel() },
       { "host", assert(rec.host):sub(1, 12) },
       { "system", (rec.system or ""):sub(1, 12) },
@@ -2784,7 +2784,7 @@ local function look_up_verdicts(ctx: Run)
   end
   if unsealed > 0 then
     log:say(keying .. plural.count(unsealed, "test") .. " run the whole program, not a sealed " ..
-        "database of their closure: this program is no portable artifact")
+        "database of their closure: this program is not a portable artifact")
   end
   log:say(string.format(keying .. "%s keyed by their declared inputs in %.1f ms (%s read)",
     plural.count(tests, "test"), test_key.digests_of(rec).spent_ns / 1e6,
@@ -2880,7 +2880,7 @@ local function execute(ctx: Run): integer?
         -- The guard ends the process as it closes, before a hold of the run's would.
         local held = ctx.held_lines
         if held ~= nil then held:release() end
-        log:complain("test: cancelled; every running test was ended")
+        log:complain("test: cancelled; all running tests were stopped")
         return 130
       end
     end
@@ -2962,8 +2962,8 @@ local function say_violations(rec: Recording)
     end
   end
   local distinct = #rec.violation_order
-  log:say(string.format("test: run-time types: %s, %d distinct, at %s (a parameter declared under cosmic/, " ..
-      "or a return, a field write or a local in its code outside a test, fails the test that meets it; the rest are reported only)%s; all of them: cosmic sql --build 'SELECT * FROM " ..
+  log:say(string.format("test: run-time types: %s, %d distinct, at %s (under cosmic/, a declared parameter " ..
+      "or a return, field write, or local outside tests fails the test; the rest are reported only)%s; query: cosmic sql --build 'SELECT * FROM " ..
       "type_violations'",
     plural.count(total, "violation"), distinct, plural.count(places, "place"),
     if rec.violations_dropped > 0 then string.format("; %s more went unrecorded",
@@ -3187,7 +3187,7 @@ local function settle(ctx: Run)
       errors[#errors + 1] = said
     end
     function_lines[1] = string.format("test: C functions %d/%d entered by shard %d of %d; " ..
-        "the %s it did not enter are in %s, for the join of every share",
+        "the %s not entered are in %s to combine across all shards",
       entered.entered, entered.total - entered.exempted - #entered.unavailable, this_share.index, this_share.count,
       plural.count(#entered.unentered, "function"), out)
   elseif ctx.own_tree == true and #assert(ctx.selectors) == 0 and #functions > 0 and ctx.shard == nil then
@@ -3425,8 +3425,8 @@ end
 local function stopped_at(ctx: Run, code: integer): integer
   if code == 1 and #TestSelection.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by)) > 0 then
     if #assert(ctx.judged_by) == 0 and #assert(ctx.selectors) > 0 then
-      log:complain("test: some files did not compile, and a test in one of them is not found by its name: " ..
-          "`cosmic check .` says why")
+      log:complain("test: some files did not compile, so tests in them are not found by name; " ..
+          "run `cosmic check .` to see why")
     end
     return exit_status.uncompiled
   end

@@ -30,12 +30,12 @@ local Flags = require("cosmic.flags")
 local TodoItems = require("internal.build.todo_items_cli")
 
 local command: Flags.Command = {
-  about = "TODOs of the tree, and a folder of items",
+  about = "list TODOs, or manage a folder of items",
   usage = "[--overlay DIR] [--oldest] [--json] | [--overlay DIR] <command> [words...]",
   examples = {
-    { line = "", about = "every TODO of the tree" },
-    { line = "--overlay ideas list perf", about = "TODOs and items about perf" },
-    { line = "--overlay ideas show agent-sort-lines", about = "one item in full" },
+    { line = "", about = "list every TODO in the tree" },
+    { line = "--overlay ideas list perf", about = "list TODOs and items about perf" },
+    { line = "--overlay ideas show agent-sort-lines", about = "show one item in full" },
   },
   spec = {
     ["--overlay"] = {

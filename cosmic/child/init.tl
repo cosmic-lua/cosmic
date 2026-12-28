@@ -83,6 +83,7 @@
 --- dropped, and nothing is kept for the Result.
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local type RelayConfig = require("internal.cosmic.relay_config")
@@ -174,7 +175,8 @@ local record Result
   --- Every captured stream by the child's descriptor number, stdout and
   --- stderr included.
   captured: mut {integer:string}
-  --- Whether any captured stream lost its beginning to `capture_limit`.
+  --- Whether any captured stream lost its beginning to `capture_limit`, or a file of a [`cosmic.volume`] that an output
+  --- goes to did not take all of it, as where the disk is full.
   truncated: boolean
   --- What settling the child could not clear, in words: members of its
   --- process group still alive after SIGKILL, or a policy's `tmp`
@@ -839,6 +841,8 @@ local record Pipe
   --- The Reader ended this pipe, explicitly or after an escaped writer.
   mut reader_closed: boolean
   mut consuming: boolean
+  --- The file of a mounted volume that the output is for, which this process writes.
+  sink?: integer
 end
 
 --- Bounds and borrowed destinations for [`Handle.drain`].
@@ -1096,6 +1100,12 @@ end
 --- limit. Chunks are joined only when the kept size doubles, so a long
 --- stream costs amortized linear time.
 local function keep(self: Handle, stream: Pipe, data: string)
+  local sink = stream.sink
+  if sink ~= nil then
+    local put, _, _ = sys.write(sink, data)
+    if put ~= #data then stream.truncated = true end
+    return
+  end
   if stream.streamed then
     stream.tail = stream.tail + 1
     stream.queue[stream.tail] = data
@@ -1128,6 +1138,8 @@ local function end_stream(stream: Pipe)
   if fd ~= nil then
     close_fd(fd)
     stream.fd = nil
+    local sink = stream.sink
+    if sink ~= nil then local _, _ = sys.close(sink) end
   end
 end
 
@@ -1203,6 +1215,8 @@ local services: {Kind:Service} = {
       if stream.streamed and owner._limit - stream.size < want then
         want = owner._limit - stream.size
       end
+      -- Another task's pump filled it since this one began to wait; a read of no bytes would look like its end.
+      if want <= 0 then return end
       -- `live` held the entry to an open descriptor.
       local fd = stream.fd
       if fd == nil then return end
@@ -1415,6 +1429,12 @@ end
 -- promise lets it chmod), or one a surviving descendant keeps filling:
 -- the settle says so on the Result's `remains`.
 local function remove_tmp(self: Handle): string
+  local uncopy = self._uncopy
+  self._uncopy = nil
+  if uncopy ~= nil then
+    local gone, trouble = uncopy()
+    if not gone then return "child: the copy of the program was not removed: " .. trouble end
+  end
   local dir = self._tmp
   if dir == nil then return "" end
   self._tmp = nil
@@ -1578,7 +1598,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
     for _, stream in ipairs(streams) do
       if not stream.streamed then
         end_stream(stream)
-        captured[stream.child_fd] = text_of(self, stream)
+        if stream.sink == nil then captured[stream.child_fd] = text_of(self, stream) end
         if stream.truncated then truncated = true end
       end
     end
@@ -2076,6 +2096,8 @@ local class Handle
   --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
+  --- What removes the copy of the child's program, which lies in a volume; nil for none.
+  mut _uncopy: (function(): (true) | (nil, string))?
   --- The descriptor [`Hold.remove_tmp`] takes with it, or nil.
   mut _tmp_above: integer?
   --- The directory of the certificates the program is to trust, removed once
@@ -2249,7 +2271,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
-    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
+    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _uncopy = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
@@ -2478,6 +2500,8 @@ local record Wiring
   ours: mut {integer}
   streams: mut {Pipe}
   mut input_fd?: integer
+  --- What `input_fd` is fed.
+  mut input?: string
   mut feed_fd?: integer
 end
 
@@ -2494,8 +2518,8 @@ end
 
 --- A pipe whose read end is ours and whose write end the child gets
 --- as `child_fd`; the stream records it, as the caller's to read when
---- `streamed`.
-local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean): integer?, string
+--- `streamed`, or this process's to write to `sink`.
+local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean, sink?: integer): integer?, string
   local ends, trouble = sys.pipe()
   if ends == nil then return nil, trouble end
   wiring.child_ends[#wiring.child_ends + 1] = ends.writer
@@ -2504,7 +2528,7 @@ local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean): i
   if not nonblocking then return nil, nonblocking_trouble end
   wiring.streams[#wiring.streams + 1] = {
     fd = ends.reader, child_fd = child_fd, chunks = {}, queue = {}, size = 0, truncated = false,
-    streamed = streamed == true, head = 1, tail = 0, reader_closed = false, consuming = false,
+    streamed = streamed == true, head = 1, tail = 0, reader_closed = false, consuming = false, sink = sink,
   }
   return ends.writer, ""
 end
@@ -2525,9 +2549,17 @@ local function wire_output(wiring: Wiring, child_fd: integer,
     return capture(wiring, child_fd, how == "stream")
   elseif how == "null" then
     return null(wiring, sys.O_WRONLY)
-  elseif how is integer then
-    return how, ""
   end
+  local mounted = Mounts.now
+  local fd = if how is integer then how else child_fd end
+  if mounted ~= nil and mounted.holds(fd) then
+    -- The child has no such descriptor: it writes a pipe, and a wait on it writes the file.
+    local sink, trouble = sys.dup(fd)
+    if sink == nil then return nil, trouble end
+    wiring.ours[#wiring.ours + 1] = sink
+    return capture(wiring, child_fd, false, sink)
+  end
+  if how is integer then return how, "" end
   return nil, ""
 end
 
@@ -2536,9 +2568,19 @@ end
 local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}?, string
   local slots: mut {integer:integer} = {}
   local stdin = descriptor(opts.stdin, "stdin", STDIN_WORDS)
+  local input = opts.input
+  if input == nil and (pty == nil or pty.streams[0] ~= true) and (stdin == "inherit" or stdin is integer) then
+    local mounted = Mounts.now
+    local from = if stdin is integer then stdin else 0 end
+    if mounted ~= nil and mounted.holds(from) then
+      local rest, trouble = mounted.rest(from)
+      if rest == nil then return nil, trouble end
+      input = rest
+    end
+  end
   if pty ~= nil and pty.streams[0] == true then
     slots[0] = pty.slave
-  elseif opts.input ~= nil or stdin == "stream" then
+  elseif input ~= nil or stdin == "stream" then
     local ends, trouble = sys.pipe()
     if ends == nil then return nil, trouble end
     wiring.child_ends[#wiring.child_ends + 1] = ends.reader
@@ -2551,8 +2593,8 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
     if not ignored then return nil, ignore_trouble end
     local nonblocking, nonblocking_trouble = sys.set_nonblocking(ends.writer, true)
     if not nonblocking then return nil, nonblocking_trouble end
-    if opts.input ~= nil then
-      wiring.input_fd = ends.writer
+    if input ~= nil then
+      wiring.input_fd, wiring.input = ends.writer, input
     else
       wiring.feed_fd = ends.writer
     end
@@ -2574,7 +2616,11 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
     slots[2] = pty.slave
   else
     local stderr = descriptor(opts.stderr, "stderr", STDERR_WORDS)
-    if stderr == "stdout" then
+    local mounted = Mounts.now
+    local to_out = if opts.stdout is integer then opts.stdout else 1 end
+    local to_err = if stderr is integer then stderr else 2 end
+    local shared = mounted ~= nil and (stderr is integer or stderr == "inherit") and slots[1] ~= nil and mounted.same(to_out, to_err)
+    if stderr == "stdout" or shared then
       slots[2] = slots[1] or 1
     else
       local err, err_trouble = wire_output(wiring, 2, stderr)
@@ -2591,7 +2637,10 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
     table.sort(numbers)
     for _, number in ipairs(numbers) do
       local value = fds[number]
-      if value is integer then
+      local mounted = Mounts.now
+      if value is integer and mounted ~= nil and mounted.holds(value) then
+        return nil, "fds[" .. tostring(number) .. "] is a file of a mounted volume, which only this process has open"
+      elseif value is integer then
         slots[number] = value
       else
         local fd, trouble = capture(wiring, number)
@@ -3421,7 +3470,7 @@ local function count_refused(merged: Rules.Policy, nest: boolean, file: boolean,
   if most_held > MAX_GRANTS then
     return "sandbox: grants: with the paths the start adds (the program's start files, its core, a " ..
       "database and " .. (if file then "the sandbox's /proc" else "tmp's directory" end) .. ", where it has " ..
-      "them), the start holds " .. tostring(most_held) .. ", past the most a start takes, " .. tostring(MAX_GRANTS) ..
+      "them), the start holds " .. tostring(most_held) .. ", past the limit of " .. tostring(MAX_GRANTS) ..
       "; grant a directory above them instead"
   end
   return ""
@@ -4056,7 +4105,7 @@ local function relay_route(connect: {string}, opts: Options, status: TsStatus.St
     if decide ~= nil then
       return nil, "ask_connect is answered by this process, which serves the relay in a task of Poll.run: start the child in one"
     end
-    local how = if plan.own == 0 then "goes through the tailnet node, which this process serves" else
+    local how = if plan.own == 0 then "goes through this process's tailnet node, which serves" else
       "is routed by this process, which serves" end
     return nil, "connect \"" .. routed[1]! .. "\" " .. how .. " the relay in a task of Poll.run: start the child in one"
   end
@@ -4460,7 +4509,7 @@ local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {s
         "this process's PATH holds a program it may run there either"
     end
     return ": " .. name .. " is run as a path, with no PATH search; Proc.find(" ..
-      name .. ") answers where a shell would find it: " .. on_path
+      name .. ") returns where a shell would find it: " .. on_path
   elseif errno == sys.EINVAL or errno == sys.EMFILE then
     return descriptor_limit_hint(slots)
   elseif (errno == sys.EACCES or errno == sys.EPERM) and not string.find(tostring(trouble), ":", 1, true) and
@@ -4506,7 +4555,7 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
       if not looked then
         if not tostring(terminal):find("retained", 1, true) then error(terminal, 0) end
       elseif terminal then
-        return nil, "terminal fds[" .. tostring(number) .. "] is a terminal, which a held program may not hold: pass a pipe"
+        return nil, "terminal fds[" .. tostring(number) .. "] is a terminal, which a held program cannot use: pass a pipe"
       end
     end
   end
@@ -4525,8 +4574,8 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
   if held ~= nil and held.fds ~= nil then
     for number, fd in pairs(held.fds) do
       if slots[number] ~= nil then
-        return nil, "fds[" .. tostring(number) .. "] is a descriptor this program's " ..
-          "relaunch hands it (its artifact, core or database) on: name another"
+        return nil, "fds[" .. tostring(number) .. "] is reserved for this program's " ..
+          "relaunch (its artifact, core or database): choose another"
       end
       extra[number] = fd
     end
@@ -4559,6 +4608,11 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
         return refuse("start: sandbox: terminal stdio[" .. tostring(i - 1) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)")
       end
     end
+  end
+  local mounted = Mounts.now
+  if policy ~= nil and mounted ~= nil and mounted.within(opts.cwd) then
+    return refuse("start: " .. (if opts.cwd ~= nil then "cwd" else "the current directory" end) ..
+        " is in a mounted volume, which a program under a policy does not have: name another in cwd")
   end
   local held: Held?
   if policy ~= nil then
@@ -4652,17 +4706,92 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       return refuse("start: sandbox: " .. why)
     end
   end
+  local copy: Mounts.Copied? = nil
+  local run_argv = if held ~= nil and held.argv ~= nil then held.argv else argv end
+  if mounted ~= nil and held == nil then
+    local handed = mounted.handed(cwd)
+    if handed.refused ~= nil then
+      unwire(wiring, false)
+      return refuse("start: cwd: " .. handed.refused)
+    end
+    local keys = handed.keys
+    local told = ""
+    if keys ~= nil then
+      local reader, trouble = Mounts.pipe_of(keys)
+      if reader == nil then
+        unwire(wiring, false)
+        return refuse("start: the keys of the mounted volumes: " .. trouble)
+      end
+      wiring.child_ends[#wiring.child_ends + 1] = reader
+      local number = 3
+      while (extra or {})[number] ~= nil do number = number + 1 end
+      told = Mounts.told(reader, number) or ""
+      local more: mut {integer:integer} = { [number] = reader }
+      for given_number, fd in pairs(extra or {}) do
+        more[given_number] = fd
+      end
+      extra = more
+    end
+    local made, why, code = mounted.program(path!, cwd)
+    if made ~= nil then
+      copy, path = made, made.path
+      if made.lock ~= nil then
+        -- Past those a script names, which have one digit.
+        local number = 10
+        while (extra or {})[number] ~= nil do number = number + 1 end
+        local more: mut {integer:integer} = { [number] = made.lock }
+        for given_number, fd in pairs(extra or {}) do
+          more[given_number] = fd
+        end
+        extra = more
+      end
+    elseif why ~= "" then
+      unwire(wiring, false)
+      return nil, Failure.system(code, nil, "child: start: " .. path! .. ": " .. why)
+    end
+    local given: mut {string:string} = {}
+    for name, value in pairs(env or sys.environ()) do
+      given[name] = value
+    end
+    given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    local core = if copy ~= nil then copy.core else nil end
+    -- Another user may not reach this one's core. On a pty there is no second try: the first took the terminal.
+    if core ~= nil and credentials == nil and pty == nil then
+      path = core.path
+      local words: mut {string} = { core.path, table.unpack(core.words) }
+      table.move(argv, 2, #argv, #words + 1, words)
+      run_argv = words
+      for name, value in pairs(core.env) do
+        given[name] = value
+      end
+      -- As the launcher does with a start that the caller's environment describes.
+      given["COSMIC_PORTABLE_ARTIFACT_FD"] = nil
+      given["COSMIC_PORTABLE_CORE_FD"] = nil
+      given["COSMIC_PORTABLE_CORE_HASHED"] = nil
+    end
+    env = given
+    cwd = handed.cwd or cwd
+  end
   -- Nothing but the spawn lies between the directory's making and its
   -- owner, the handle: a spawn that raises (an argument it refuses) must
   -- not leave it, nor the descriptors wired, behind.
-  local run_argv = if held ~= nil and held.argv ~= nil then held.argv else argv end
+  --
   -- The pty's path is the terminal where stdin is on it.
   local terminal: boolean | string = false
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
-    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
+  local start: raw_process.SpawnOptions = { path = path!, argv = run_argv, environment = env, cwd = cwd,
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) }
+  local called, pid, trouble, errno = pcall(raw.spawn, start)
+  if called and pid == nil and copy ~= nil and run_argv ~= argv then
+    -- The core was removed since, or a policy keeps this process from it and lets it run another file.
+    path = copy.path
+    called, pid, trouble, errno = pcall(raw.spawn, { ...start, path = copy.path, argv = argv })
+  end
+  if (not called or pid == nil) and copy ~= nil and copy.remove ~= nil then
+    local _, _ = copy.remove()
+  end
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]!) end
@@ -4690,6 +4819,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp, h._tmp_above = held.tmp, held.tmp_above end
+  if copy ~= nil then h._uncopy = copy.remove end
   if cgroup ~= nil then
     h._cgroup = cgroup.path
     local _, _ = sys.close(cgroup.procs)
@@ -4698,7 +4828,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   if #wiring.streams > 0 then h._streams = wiring.streams end
   local input_fd = wiring.input_fd
   if input_fd ~= nil then
-    local input = assert(opts.input)
+    local input = assert(wiring.input)
     h._input_fd, h._input, h._input_at = input_fd, input, 0
     if #input == 0 then end_input(h) end
   end
@@ -4809,7 +4939,7 @@ function Relays.begin(prep: RelayPrep, channel: integer?): RelayLaunch?, string
   local written, write_trouble = feed:write(prep.config .. "\n")
   if not written then
     kill_relay(relay)
-    return nil, "the relay would not take its config: " .. tostring(write_trouble)
+    return nil, "cannot write the relay's config: " .. tostring(write_trouble)
   end
   local launch: RelayLaunch = { handle = relay, lines = Stream.lines(reader) }
   local began, why = relay_says(launch, "opened", prep.log)
@@ -4997,7 +5127,7 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local streams: mut {integer:boolean} = {}
   for _, number in ipairs(pty.streams) do
     if number < 0 or number > 2 or streams[number] == true then
-      error("child: pty streams are each of 0, 1 and 2 once", 2)
+      error("child: each pty stream must be 0, 1 or 2, without duplicates", 2)
     end
     streams[number] = true
   end
@@ -5009,10 +5139,10 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local rows = pty.rows
   local columns = pty.columns
   if (rows == nil) ~= (columns == nil) then
-    error("child: a pty's rows and columns are given together", 2)
+    error("child: a pty's rows and columns must be given together", 2)
   end
   if rows ~= nil and columns ~= nil and (rows < 0 or rows > 65535 or columns < 0 or columns > 65535) then
-    error("child: a pty's rows and columns are each in 0..65535", 2)
+    error("child: a pty's rows and columns must each be in 0..65535", 2)
   end
   local made, why = sys.openpty()
   if made == nil then return nil, Failure.new("child: pty: " .. why) end

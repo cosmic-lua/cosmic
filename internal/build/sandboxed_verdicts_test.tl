@@ -494,7 +494,7 @@ end
 --- checkout is at a path of its own, and the tool records it (`built_from`). A sandboxed worker sees it only through /proc mount info, which no test reads.
 local function test_a_tool_test_stands_across_a_rebuild_at_another_path(tmp: string)
   local rebuild, ran = tool_project(tmp)
-  rebuild("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', '/ci/one/checkout')")
+  rebuild("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', '/internal/ci/one/checkout')")
   ran("0 ran, 2 stood")
   -- "/tree" is where a worker's own root is: a tool built there behaves differently in a sandbox.
   rebuild("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', '/tree')")
@@ -1461,7 +1461,7 @@ local function test_a_start_refused_for_memory_is_put_back_and_fails_no_test(tmp
     env["COSMIC_TEST_REFUSED_STARTS"] = refused
     local text = run(root, tmp .. "/" .. refused .. ".out", env, words, true)
     skip_if_unsandboxed(text)
-    assert(text:find("1 worker's start refused for memory and put back", 1, true), text)
+    assert(text:find("1 worker's start refused for memory and requeued", 1, true), text)
     assert(text:find("4 tests ran in copies of 2 workers", 1, true), text)
     assert(text:find("5 tests passed in 2 modules; 5 ran", 1, true), text)
   end

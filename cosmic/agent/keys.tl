@@ -27,9 +27,9 @@ local record Keys
   GITHUB: string
 end
 
-Keys.PROVIDERS = { "anthropic", "openai", "openrouter" }
-Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", openrouter = "OPENROUTER_API_KEY",
-  github = "GITHUB_TOKEN" }
+Keys.PROVIDERS = { "anthropic", "openai", "gemini", "openrouter" }
+Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", gemini = "GEMINI_API_KEY",
+  openrouter = "OPENROUTER_API_KEY", github = "GITHUB_TOKEN" }
 Keys.GITHUB = "github"
 
 --- Where the keys are, in the user's configuration directory as `env` reads it; nil where it names no home.
@@ -68,12 +68,18 @@ end
 --- What is wrong with `key` as one of `provider`'s, or nil: each provider's keys begin in their own way, so that one
 --- pasted for another provider, which would be sent to it, is refused.
 function Keys.fault(provider: string, key: string): string?
+  if provider == "gemini" then
+    if key:sub(1, 4) ~= "AIza" and key:sub(1, 3) ~= "AQ." then
+      return "a key of gemini begins with AIza or AQ."
+    end
+    return if #key < 16 or #key > 1000 or key:find("[^%w_.%-]") ~= nil then "it is not a whole key" else nil end
+  end
   local begins = if provider == "anthropic" then "sk-ant-" elseif provider == "openrouter" then "sk-or-" else "sk-" end
   local others = provider == "openai" and (key:sub(1, 7) == "sk-ant-" or key:sub(1, 6) == "sk-or-")
   if key:sub(1, #begins) ~= begins or others then
     return "a key of " .. provider .. " begins with " .. begins
   end
-  if #key < 16 or #key > 1000 or key:find("[^%w_%-]") ~= nil then return "it is no whole key" end
+  if #key < 16 or #key > 1000 or key:find("[^%w_%-]") ~= nil then return "it is not a whole key" end
   return nil
 end
 
@@ -91,7 +97,7 @@ function Keys.change(path: string, provider: string, change: function(kept: stri
   local _lock <close> = Defer.new(function() local _, _ = sys.close(fd) end)
   local locked, busy, busy_errno = sys.flock(fd, "exclusive", LOCK_MS)
   if not locked then
-    return nil, Failure.of_errno(busy_errno, "another process changes the keys: " .. tostring(busy), path .. ".lock")
+    return nil, Failure.of_errno(busy_errno, "another process is changing the keys: " .. tostring(busy), path .. ".lock")
   end
   local keys, why = Keys.read(path)
   if keys == nil then return nil, why end

@@ -55,19 +55,19 @@ end
 
 local function test_a_moved_todo_is_found_by_its_hash_in_another_file()
   local old = Code.rows({ source("internal/build/lsp/init.tl", 4, "split the server"), source("internal/build/x.tl", 2, "tidy") })
-  local new = Code.rows({ source("cmd/cosmic/lsp.tl", 9, "split the server"), source("ci/x.tl", 2, "tidy") })
+  local new = Code.rows({ source("cmd/cosmic/lsp.tl", 9, "split the server"), source("internal/ci/x.tl", 2, "tidy") })
   local at = Code.state(new, old[1]!.key, alike, "")
   assert(at.state == "moved" and at.row!.path == "cmd/cosmic/lsp.tl", at.state)
-  assert(Code.state(new, old[2]!.key, alike, "").row!.path == "ci/x.tl")
+  assert(Code.state(new, old[2]!.key, alike, "").row!.path == "internal/ci/x.tl")
   -- Two files with the text: the one named like the old file, else none.
-  local two = Code.rows({ source("ci/x.tl", 2, "tidy"), source("ci/y.tl", 2, "tidy") })
-  assert(Code.state(two, old[2]!.key, alike, "").row!.path == "ci/x.tl")
-  local neither = Code.rows({ source("ci/y.tl", 2, "tidy"), source("ci/z.tl", 2, "tidy") })
+  local two = Code.rows({ source("internal/ci/x.tl", 2, "tidy"), source("internal/ci/y.tl", 2, "tidy") })
+  assert(Code.state(two, old[2]!.key, alike, "").row!.path == "internal/ci/x.tl")
+  local neither = Code.rows({ source("internal/ci/y.tl", 2, "tidy"), source("internal/ci/z.tl", 2, "tidy") })
   assert(Code.state(neither, old[2]!.key, alike, "").state == "gone")
   -- A taken key is skipped, so the other copy is the one.
-  assert(Code.state(neither, old[2]!.key, alike, "", { [neither[1]!.key] = true }).row!.path == "ci/z.tl")
+  assert(Code.state(neither, old[2]!.key, alike, "", { [neither[1]!.key] = true }).row!.path == "internal/ci/z.tl")
   -- A TODO edited in its own file beats a copy of its old text elsewhere.
-  local edited = Code.rows({ source("internal/build/x.tl", 2, "tidy up"), source("ci/x.tl", 2, "tidy") })
+  local edited = Code.rows({ source("internal/build/x.tl", 2, "tidy up"), source("internal/ci/x.tl", 2, "tidy") })
   local close = function(a: string, b: string): number
     return (if a == b or b == "tidy up" then 1.0 else 0.0 end)
   end

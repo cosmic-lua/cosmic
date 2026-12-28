@@ -548,7 +548,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   local function unasked(req: Types.Request, why: Failure): Types.Response
     local sink = req.app.spec.sink
     if sink ~= nil then sink:line("tailnet: " .. tostring(why)) end
-    return Response.problem(503, "who this request is from cannot be told")
+    return Response.problem(503, "cannot determine who sent this request")
   end
   -- Whether root, as the daemon runs, or this program's own user made
   -- the connection at the socket `path`; the sink is told of another
@@ -561,12 +561,12 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   local function from_daemon(req: Types.Request, path: string): boolean
     local uid = req.raw.peer_user
     if uid ~= nil and (uid == 0 or uid == me) then return true end
-    local whom = if uid ~= nil then "user " .. tostring(uid) else "a user the system does not name" end
+    local whom = if uid ~= nil then "user " .. tostring(uid) else "an unknown user" end
     local sink = req.app.spec.sink
     if sink ~= nil and told[whom] ~= true then
       told[whom] = true
       sink:line("tailnet: " .. whom .. " connected to " .. path ..
-          ", neither root nor this program's user, so its requests name nobody: tailscaled must run as one of them")
+          ", neither root nor this program's user, so its requests have no identity: tailscaled must run as one of them")
     end
     return false
   end
@@ -677,7 +677,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       if funneled then req:set(FUNNEL, true) end
       if identity ~= nil then
         if not host_ok(req) then
-          return Response.problem(403, "this host name is not one of this node's")
+          return Response.problem(403, "this host name does not belong to this node")
         end
         if cross_site(req) then
           return Response.problem(403, "a page of another site cannot act as this tailnet visitor")
@@ -741,7 +741,7 @@ local function through_serve(client: Tailscale.Client, via: Types.TailnetVia,
   -- The most a socket's path holds on macOS, less its NUL; Linux holds 107.
   if #socket > 103 then
     local _, _ = Fs.remove_tree(dir)
-    return nil, Failure.new("web: tailnet: the socket's path " .. socket .. " is longer than a socket's path may be: set a shorter TMPDIR")
+    return nil, Failure.new("web: tailnet: the socket's path " .. socket .. " is too long for a socket path: set a shorter TMPDIR")
   end
   local spec: Tailscale.ServeSpec = { domain = domain, port = port, funnel = via == "funnel", proxy = "unix:" .. socket }
   return {
@@ -821,7 +821,7 @@ function Tailnet.serving(o: Types.TailnetServe): (Reached) | (nil, Failure)
     end
   end
   if #listeners == 0 then
-    return nil, Failure.new("web: tailnet: the host can listen at none of the node's addresses: " ..
+    return nil, Failure.new("web: tailnet: the host cannot listen on any of the node's addresses: " ..
         table.concat(unlistened, "; "))
   end
   return { listeners = listeners, certs = client:certs(domain) }

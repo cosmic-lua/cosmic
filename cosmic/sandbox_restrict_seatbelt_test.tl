@@ -93,7 +93,7 @@ local function in_child(chunk: string): Said
     local name, value = line:match("^([%w_]+)=(.*)$")
     if name ~= nil and value ~= nil then said.lines[name] = value end
   end
-  assert(result.code == 0, "the child ended " .. tostring(result.code) .. ": " .. said.raw)
+  assert(result.code == 0, "the child exited with code " .. tostring(result.code) .. ": " .. said.raw)
   return said
 end
 

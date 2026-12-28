@@ -986,7 +986,7 @@ end
 function Input.described<T>(spec: Shape.Spec<T>, what?: string): Shape.Node
   local describe = spec.describe
   if describe == nil then
-    error(("input: %s is not a record spec: only Shape.record_of builds one that names its fields"):format(
+    error(("input: %s is not a record spec: only Shape.record_of builds one that lists its fields"):format(
       what or "the spec"), 2)
   end
   return describe()

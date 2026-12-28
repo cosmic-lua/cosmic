@@ -47,7 +47,7 @@ local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
 local default_timeout_s = 10
 --- The default for a checked run -- `--check-types`, or a run on the checked core -- whose checks make a test
 --- slower (the checked core about 3 times over the suite and 5.5 times for a compile-heavy module). It is the limit
---- CI's checked legs run under (ci/orchestration.tl's `checked_suite_test_timeout_s` and
+--- CI's checked legs run under (internal/ci/orchestration.tl's `checked_suite_test_timeout_s` and
 --- `checked_narrowing_test_timeout_s`), so a checked run on a four-core host does not end tests at 10 s that CI's
 --- checked legs pass. A `cosmic test` a test starts on the checked core has it too; one a `--check-types` run's
 --- test starts on a release core does not ([`Test.environment`] passes neither variable on).
@@ -149,7 +149,7 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
     elseif limits.timeout_ns <= Clock.seconds(fuzz_seconds) then
       return nil, ("%s is no longer than %s=%d: a fuzz property may draw inputs for that long, and its test " ..
         "would time out before it shrinks and reports what failed; give --timeout %d (ten times %s, as " ..
-        "fuzz.yml gives 1200 for 120), or name no deadline and it is that"):format(given,
+        "fuzz.yml gives 1200 for 120), or omit the deadline to use that"):format(given,
           fuzz_seconds_variable, read_seconds, wanted, fuzz_seconds_variable)
     end
   end
@@ -201,7 +201,7 @@ local function mutation_run(argv: {string}, root: string, asked: string, parsed:
   local relative = absolute:sub(#root + 2)
   local status, _ = Fs.status(absolute)
   if status == nil or not status.exists or relative:sub(-3) ~= ".tl" then
-    log:complain("test: --mutate: " .. file .. " is no Teal file of the tree; name one, as `--mutate cosmic/acme.tl`")
+    log:complain("test: --mutate: " .. file .. " is not a Teal file in the tree; name one, as `--mutate cosmic/acme.tl`")
     return 2
   end
   local old, new = parsed.values["--old"], parsed.values["--new"]

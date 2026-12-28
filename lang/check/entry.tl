@@ -127,7 +127,7 @@ function Entry.returned(ctx: Ctx, node: Ast.Exp, got: Type)
   end
   if program and not functions then
     report(ctx, "entry_signature", node, "a built program calls its main module, and this returns " .. tq(ctx, got) ..
-        ", which is no function", "return the function `function(argv: {string}): integer`")
+        ", which is not a function", "return the function `function(argv: {string}): integer`")
   else
     local before = #ctx.errors
     local which = if #members == 1 then "the" else "a" end

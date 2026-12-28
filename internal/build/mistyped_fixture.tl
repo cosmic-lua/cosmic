@@ -19,10 +19,10 @@ function mistyped_fixture.raised(chunk: function(...: any): any..., entry: any):
   -- A checked run (`cosmic test --check-types`) checks a typed parameter on entry, so the
   -- mistyped value is refused there before the option's own check can see it.
   if Test.mode().types_checked then
-    Test.skip("a checked run refuses the mistyped value at the typed parameter it is handed to, first")
+    Test.skip("a checked run refuses the mistyped value at the typed parameter first")
   end
   local said = chunk(entry)
-  assert(said is string, "the chunk answered no string")
+  assert(said is string, "the chunk did not return a string")
   return said
 end
 

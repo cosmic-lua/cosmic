@@ -157,7 +157,7 @@ end
 function Stun.response(tx_id: string, host: string, port: integer): string
   checked_tx_id(tx_id)
   local parsed = Ip.address(host)
-  if parsed == nil then error("stun: " .. tostring(host) .. " is no numeric address", 2) end
+  if parsed == nil then error("stun: " .. tostring(host) .. " is not a numeric address", 2) end
   local bytes = Ip.unmapped(parsed)
   local family = if #bytes == 4 then 1 else 2 end
   local mask = COOKIE .. tx_id

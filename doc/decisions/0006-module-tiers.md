@@ -11,10 +11,10 @@ side: [`cosmic.fs`] is core, [`cosmic.http`] and [`cosmic.zip`] are second.
 
 ## question
 
-What test, documentation, portability and maintenance evidence moves a module
-from one tier to the next, and is a second-tier module that ships held to the
-same bar as a core one? The other answer is that a tier is a reading
-order alone, and every shipped module meets one bar.
+What test, documentation, portability and maintenance evidence moves a
+module from one tier to the next? Is a second-tier module that ships
+held to the same bar as a core one? The other answer is that a tier is a
+reading order alone, and every shipped module meets one bar.
 
 [`cosmic.fs`]: ../../cosmic/fs.tl
 [`cosmic.http`]: ../../cosmic/http/init.tl

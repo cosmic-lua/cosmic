@@ -149,7 +149,7 @@ end
 --- each read and write. The directories above it are not checked: keep
 --- it under one only its owner (or root) may change.
 function Store.dir(path: string): Store.State
-  if path == "" then error("tailnet: a store's directory is a path", 2) end
+  if path == "" then error("tailnet: a store's directory path must not be empty", 2) end
   local dir: Dir = { path = path, values = nil }
   return dir
 end

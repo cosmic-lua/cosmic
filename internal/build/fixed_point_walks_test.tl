@@ -1,4 +1,4 @@
---- Where each module the fixed-point fixture (ci/fixtures/fixed_point_test.tl) edits sits among the walks a rebuilt
+--- Where each module the fixed-point fixture (internal/ci/fixtures/fixed_point_test.tl) edits sits among the walks a rebuilt
 --- tool is held to: the code that compiles ([`code_identity.coded`], the walk [`CodeWalk.pipeline`]), the
 --- writer's ([`identity.writer_modules`]) and the code that works out the tool's stamps (internal.build.stamps and all it requires). Each case of the fixture says
 --- how its rebuilt tool settles, from where its module sits, but no pull request runs it: a require that moves its
@@ -77,7 +77,7 @@ local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
     check(c, "the code that compiles", c.coded, coded)
     check(c, "the stamping code", c.stamps, stamps)
   end
-  assert(#wrong == 0, "move the require, or the case in ci/fixtures/fixed_point_test.tl and here: " ..
+  assert(#wrong == 0, "move the require, or the case in internal/ci/fixtures/fixed_point_test.tl and here: " ..
       table.concat(wrong, "; "))
 end
 

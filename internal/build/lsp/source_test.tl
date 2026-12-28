@@ -281,7 +281,7 @@ local function test_a_refusal_found_in_one_documents_check_is_told_to_the_others
       told = (if first ~= nil then first.message else "" end)
     end
   end
-  assert(told == "the build refuses this tree: x.tl and x/init.tl both answer to import path 'x'; delete or rename one; " ..
+  assert(told == "the build refuses this tree: x.tl and x/init.tl both map to import path 'x'; delete or rename one; " ..
       "modules are as last staged", told)
 end
 
@@ -337,7 +337,7 @@ local function test_a_database_of_another_schema_is_neither_staged_nor_read()
   local before = assert(Fs.stat(working)).ino
   assert(Fs.write(root .. "/lib/shapes.tl", STRINGS))
   local other = send({ save(root, "lib/shapes.tl") })
-  assert(other.err:find("is of schema another", 1, true), other.err)
+  assert(other.err:find("uses schema another", 1, true), other.err)
   assert(assert(Fs.stat(working)).ino == before, "the file was removed")
   -- None of its modules is read.
   -- The document is told the editor could not stage, and finds no module.
@@ -429,7 +429,7 @@ local function test_a_database_made_again_of_another_schema_under_the_session_is
       stamp_another(copy)
       assert(Fs.rename(copy, working))
     end)
-  assert(ran.err:find("is of schema another", 1, true), "not said: " .. ran.err)
+  assert(ran.err:find("uses schema another", 1, true), "not said: " .. ran.err)
   assert(ran.tally.reopened == 1, tostring(ran.tally.reopened))
   assert(counts(ran) == "0,2", "a module of another schema's file is read: " .. counts(ran))
   local told = messages_of(nth(ran, 2))
@@ -452,11 +452,11 @@ local function test_a_busy_database_found_of_another_schema_is_said_so()
   assert(held:exec("COMMIT"))
   assert(held:close())
   local other = send({ change(root, "main.tl", main .. "\n") })
-  assert(other.err:find("is of schema another", 1, true), "not said: " .. other.err .. counts(other) .. " reopened " .. tostring(other.tally.reopened) .. " stages " .. tostring(other.tally.stages))
+  assert(other.err:find("uses schema another", 1, true), "not said: " .. other.err .. counts(other) .. " reopened " .. tostring(other.tally.reopened) .. " stages " .. tostring(other.tally.stages))
   -- What the session has said so far: each once.
   local said = send({ change(root, "main.tl", main) }).err
   local _, busy_times = said:gsub("holds the write lock", "")
-  local _, other_times = said:gsub("is of schema another", "")
+  local _, other_times = said:gsub("uses schema another", "")
   assert(busy_times == 1 and other_times == 1, said)
 end
 
@@ -532,7 +532,7 @@ local function test_a_stage_that_fails_answers_from_the_last()
   assert(Fs.write(root .. "/lib/shapes.tl", STRINGS))
   assert(Fs.write(root .. "/lib/broken.tl", "local = \n"))
   local ran = send({ save(root, "lib/broken.tl") })
-  assert(ran.err:find("cosmic: lsp: not staged, answering from the tree as last staged", 1, true),
+  assert(ran.err:find("cosmic: lsp: not staged; using the tree as last staged", 1, true),
     ran.err)
   assert(ran.tally.stages == 1, tostring(ran.tally.stages))
   -- The document still reads the modules as last staged, and is told the build's refusal.

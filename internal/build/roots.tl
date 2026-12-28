@@ -146,7 +146,7 @@ local function parse_certdata(text: string): {roots.Root}?, string
       if line == "END" then
         local bytes = octal(open)
         if bytes == nil then
-          return nil, "line " .. tostring(number) .. ": " .. name .. " holds what is no octal"
+          return nil, "line " .. tostring(number) .. ": " .. name .. " is not valid octal"
         end
         object[name] = bytes
         value_lines = nil
@@ -178,7 +178,7 @@ local function parse_certdata(text: string): {roots.Root}?, string
     return nil, name .. " is not closed by END"
   end
   if not begun then
-    return nil, "holds no BEGINDATA"
+    return nil, "missing BEGINDATA"
   end
   local trusted: mut {string:boolean} = {}
   for _, one in ipairs(objects) do
@@ -197,7 +197,7 @@ local function parse_certdata(text: string): {roots.Root}?, string
       end
       local after = distrust_after(one["CKA_NSS_SERVER_DISTRUST_AFTER"])
       if after == nil then
-        return nil, label .. ": its server distrust date is no UTCTime"
+        return nil, label .. ": server distrust date is not a UTCTime"
       end
       trusted[key] = false
       found[#found + 1] = { label = label, der = der, distrust_after = after }
@@ -205,7 +205,7 @@ local function parse_certdata(text: string): {roots.Root}?, string
   end
   for _, unmet in pairs(trusted) do
     if unmet then
-      return nil, "a server trust names no certificate in the file"
+      return nil, "a server trust matches no certificate in the file"
     end
   end
   return found, ""
@@ -279,12 +279,12 @@ function roots.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean
     return false, path .. ": " .. parse_trouble
   end
   if #found == 0 then
-    return false, path .. ": holds no certificate"
+    return false, path .. ": contains no certificates"
   end
   for i, one in ipairs(found) do
     local readable, why = Http.check_certificate(one.der)
     if not readable then
-      return false, ("%s: certificate %d (%s) is one the TLS stack cannot read: %s"):format(
+      return false, ("%s: certificate %d (%s) is unreadable by the TLS stack: %s"):format(
         path, i, if one.label ~= "" then one.label else "unlabelled" end, tostring(why))
     end
   end

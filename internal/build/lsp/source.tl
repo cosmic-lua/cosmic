@@ -441,15 +441,15 @@ local function staged_by_other(src: source.View, db: Sqlite.Handle): boolean
   if other == nil and trouble ~= "" then
     if work.first_time("lsp other_code unread", working) then
       src.err("cosmic: lsp: " .. working .. ": reading which code staged it: " .. trouble ..
-          "; finding no module in it until it is read")
+          "; skipping its modules until it can be read")
     end
     return true
   end
   if other == nil then return false end
   if work.first_time("lsp other_code " .. other, working) then
     src.err("cosmic: lsp: " .. working .. " was staged by " .. work.code_name(other) ..
-        ", not this tool's; finding no module in it, which this tool's code may misread, " ..
-        "until a stage of this tool makes it this tool's")
+        ", not this tool's; skipping its modules, since this tool may misread it, " ..
+        "until this tool stages it")
   end
   return true
 end
@@ -548,11 +548,11 @@ end
 
 --- What a session says of a tree its tool was not checked against
 --- ([`rebuild.Where`]'s `unchecked`).
-local unchecked_line <const> = "this tool was not checked against the tree when it started, " ..
-  "since another cosmic run held the tree's build or its database was another tool's, so its " ..
-  "code may be older than the tree's: until a document opened or saved later finds that run ended and holds " ..
-  "the tool to the tree, it stages nothing, " ..
-  "and answers from what the tree last staged, or finds no module where another tool's code " ..
+local unchecked_line <const> = "this tool was not checked against the tree at startup " ..
+  "because another cosmic run held the build or another tool owned the database. Its " ..
+  "code may be older than the tree's. Until an opened or saved document finds that run ended and checks " ..
+  "the tool against the tree, it stages nothing " ..
+  "and uses what the tree last staged, or finds no module where another tool's code " ..
   "staged it"
 
 --- Stages the tree when it is yet to be ([`source.View`]'s `pending`),
@@ -612,13 +612,13 @@ local function refreshed(src: source.View)
     src.staged_once = false
     src.refusing = false
     if other ~= nil then
-      src.trouble = tostring(src.working) .. " is of schema " .. other .. ", another tool's; not staging or reading it " ..
-        "until a `cosmic test` of this tool makes it again"
+      src.trouble = tostring(src.working) .. " uses schema " .. other .. ", another tool's; not staging or reading it " ..
+        "until `cosmic test` of this tool recreates it"
     else
       src.trouble = ""
     end
     if other ~= nil and (where == nil or where.other_schema ~= other) then
-      src.err("cosmic: lsp: " .. tostring(src.working) .. " is of schema " .. other ..
+      src.err("cosmic: lsp: " .. tostring(src.working) .. " uses schema " .. other ..
           ", another tool's; not staging or reading it until a `cosmic test` of this tool makes it again")
     end
     return
@@ -634,7 +634,7 @@ local function refreshed(src: source.View)
   if staged ~= nil and staged.busy then
     if not src.told_busy then
       src.err("cosmic: lsp: " .. work.holding(tostring(src.working)) ..
-          "; not staging, answering from the tree as last committed")
+          "; not staging; using the tree as last committed")
       src.told_busy = true
     end
     -- What the last stage reported stands: this one did not look at the tree, so it neither clears the refusal nor adds one.
@@ -645,7 +645,7 @@ local function refreshed(src: source.View)
   local refusing = staged ~= nil and staged.refused ~= ""
   if staged == nil or refusing then
     if staged ~= nil then trouble = staged.refused end
-    src.err("cosmic: lsp: not staged, answering from the tree as last staged: " .. trouble)
+    src.err("cosmic: lsp: not staged; using the tree as last staged: " .. trouble)
     src.trouble, src.refusing = trouble, refusing
   else
     src.tally.stages = src.tally.stages + 1
@@ -1421,7 +1421,7 @@ local function prune_extracted(src: source.View, directory: string)
     if #entry == 64 and entry:find("^[0-9a-f]+$") ~= nil and named[entry] == nil then
       local removed, trouble = Fs.remove_tree(directory .. "/" .. entry)
       if not removed then
-        src.err("cosmic: lsp: removing the source of a binary no longer in use: " .. tostring(trouble))
+        src.err("cosmic: lsp: removing the source of an unused binary: " .. tostring(trouble))
       end
     end
   end
@@ -1457,7 +1457,7 @@ function source.extracted(src: source.View, placed: source.Placed): string?
     made, trouble = wrote_ok, if wrote_ok then "" else tostring(wrote_why) end
   end
   if not made then
-    src.err("cosmic: lsp: the source of " .. file .. " of the binary: " .. trouble)
+    src.err("cosmic: lsp: source " .. file .. " in the binary: " .. trouble)
     return nil
   end
   return path

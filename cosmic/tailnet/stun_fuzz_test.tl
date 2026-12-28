@@ -131,7 +131,7 @@ local function fuzz_any_packet_reads_without_raising(): Fuzz.Target
       end
       Fuzz.label("read")
       if not Stun.is_binding(input) then return false, "read, but not told as a binding message" end
-      if Ip.address(got.host) == nil then return false, "no numeric address: " .. got.host end
+      if Ip.address(got.host) == nil then return false, "not a numeric address: " .. got.host end
       return got.port >= 0 and got.port <= 65535 and #got.tx_id == Stun.TX_ID_BYTES, "a port or id out of range"
     end,
   })

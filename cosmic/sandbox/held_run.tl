@@ -447,7 +447,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
                      by?: HeldRun.Signals): (Child.Result) | (nil, Failure)
   local caller = if by ~= nil then by.caller else nil end
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
-    return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
+    return nil, Failure.new("held run: start: the program's standard streams are this process's, so options cannot set them")
   end
   local layered, policy_why = Child.policy_of(start)
   if layered == nil then return nil, Failure.within(policy_why, "held run: start") end

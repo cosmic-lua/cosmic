@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Machine = require("internal.shell.machine")
+local Mounts = require("internal.cosmic.mounts")
 local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -83,6 +84,23 @@ local function whole_path(path: string, cwd: string): string
   return table.concat(out, ":")
 end
 
+--- The names of programs that `cosmic` stands in for, by a verb of the same name, where there is none on `PATH`.
+local STANDS_IN <const>: {string: boolean} = { git = true }
+
+--- Where `path`, a value of `PATH`, has the program `name` for one that starts in `cwd`, or nil. One of the system that `cosmic`
+--- stands in for is passed over in a directory of a volume, whose files it does not see.
+local function on_path(name: string, path: string, cwd: string): string?
+  local at, _ = Proc.find(name, whole_path(path, cwd))
+  local mounted = Mounts.now
+  if at ~= nil and STANDS_IN[name] == true and mounted ~= nil and mounted.within(cwd) and not mounted.within(at) then
+    return nil
+  end
+  return at
+end
+
+--- What an SQLite database begins with.
+local DATABASE <const> = "SQLite format 3\0"
+
 --- What starts the program `name`: the words before its arguments; nil where there is none.
 local function found(name: string, launch: Shells.Launch): string?
   -- `cosmic` is this one, not another on the way.
@@ -90,19 +108,22 @@ local function found(name: string, launch: Shells.Launch): string?
   if Programs.served(name) then return "/bin/" .. name end
   local path = if name:sub(1, 1) == "/" then name else launch.cwd .. "/" .. name end
   if name:find("/", 1, true) == nil then
-    local at, _ = Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd))
+    local at = on_path(name, launch.env["PATH"] or "", launch.cwd)
     if at == nil or not in_wasm then return at end
     path = at
   end
   local file, _ = Fs.open_read(path)
   if file == nil then return nil end
-  local head = file:read(6)
+  local start, _ = file:read(#DATABASE)
   local _, _ = file:close()
+  -- What a build in a web page writes: a program there is its database alone.
+  if start == DATABASE then return path end
+  local head = if start == nil or start == false then "" else start:sub(1, 6) end
   -- What the page does itself (program.js of the desktop).
   if in_wasm and head == "#!page" then return path end
   -- A file with no mark of a program is one of the shell's own commands. So is a script in a web page, which has no other
   -- program to read it.
-  if head == nil or head == false or ((in_wasm or head:sub(1, 2) ~= "#!") and head:find("[^\t\n\r -~]") == nil) then
+  if head == "" or ((in_wasm or head:sub(1, 2) ~= "#!") and head:find("[^\t\n\r -~]") == nil) then
     return nil
   end
   return path
@@ -300,9 +321,6 @@ local function start(asked: Shells.Launch): integer?
   return Child.shell_status(result)
 end
 
---- The names of programs that `cosmic` stands in for, by a verb of the same name, where there is none on `PATH`.
-local STANDS_IN <const>: {string: boolean} = { git = true }
-
 --- Runs a program to its end and gives its status, or nil where there is none of that name.
 function Programs.launch(launch: Shells.Launch): integer?
   local name = launch.argv[1] or ""
@@ -311,7 +329,7 @@ function Programs.launch(launch: Shells.Launch): integer?
     -- A page has no terminal to draw on; it edits a file in a window.
     asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits }
   end
-  if STANDS_IN[name] == true and Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd)) == nil then
+  if STANDS_IN[name] == true and on_path(name, launch.env["PATH"] or "", launch.cwd) == nil then
     local argv: mut {string} = { "cosmic" }
     for _, word in ipairs(launch.argv) do
       argv[#argv + 1] = word
@@ -328,7 +346,7 @@ function Programs.find(name: string, path: string, cwd: string): string?
     local own, _ = Proc.executable()
     return own
   end
-  local at, _ = Proc.find(name, whole_path(path, cwd))
+  local at = on_path(name, path, cwd)
   return if at == nil and STANDS_IN[name] == true then "cosmic " .. name else at end
 end
 

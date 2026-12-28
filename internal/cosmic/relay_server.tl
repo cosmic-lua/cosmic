@@ -965,7 +965,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       run.refused = run.refused + 1
       run.log(("#%d mixed: refused: %s"):format(id, if why == Poll.TIMEOUT then
         ("nothing received within %s"):format(span(run.terms.first_ns)) else
-        "the program closed before its request was whole" end))
+        "the program closed before its request was complete" end))
       Front.close_refused(client)
       return
     end
@@ -1158,7 +1158,7 @@ end
 local function chosen(given: integer?, default: integer, name: string): integer
   if given == nil then return default end
   if given < 1 then
-    error(("relay: %s must be an integer from 1"):format(name), 3)
+    error(("relay: %s must be an integer of at least 1"):format(name), 3)
   end
   return given
 end
@@ -1239,9 +1239,9 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
   local spec_upstream = spec.upstream
   if spec_upstream ~= nil then
     local up = spec_upstream
-    run.log(("upstream proxy %s: it resolves the names it is asked for, so the relay's address checks do " ..
-      "not apply to what it reaches; names are still matched against the grants, and the proxy's own " ..
-      "address is the one the caller's https_proxy names, so the relay connects to it without the program being granted it"):format(target(up.host, up.port)))
+    run.log(("upstream proxy %s: the proxy resolves names itself, so the relay's address checks do not " ..
+      "apply to what it reaches. Names are still checked against grants. The relay connects to " ..
+      "the proxy address from https_proxy without a separate grant for it"):format(target(up.host, up.port)))
   end
   local function listen(listener: Net.Listener?, protocol: string)
     if listener ~= nil then

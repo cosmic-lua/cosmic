@@ -1,5 +1,5 @@
 --- Which refused files of cosmic's own tree a line of `cosmic fix` has rewritten ([`internal.build.fix.mend`]). That a rebuild
---- writes them is tested over a whole tree, in ci/fixtures/self_rebuild_test.tl.
+--- writes them is tested over a whole tree, in internal/ci/fixtures/self_rebuild_test.tl.
 
 local FixMend = require("internal.build.fix.mend")
 local Test = require("cosmic.test")

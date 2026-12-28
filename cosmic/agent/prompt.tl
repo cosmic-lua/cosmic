@@ -60,12 +60,12 @@ local function instructions_at(path: string, real: string, dir: string): string?
     local tree, _ = Fs.absolute(dir)
     if tree == nil or not Fs.within(real, tree) then return nil, "it links out of its directory" end
     if real:lower():find("%.md$") == nil then
-      return nil, "it links to a file that is no .md file"
+      return nil, "it links to a file that is not a .md file"
     end
   end
   local status, _ = Fs.status(real)
   local st = if status ~= nil then status.stat else nil end
-  if st == nil or st.kind ~= "file" then return nil, "it is no regular file" end
+  if st == nil or st.kind ~= "file" then return nil, "it is not a regular file" end
   local body, why = Fs.read(real, MOST_CONTEXT + 1)
   if body == nil then return nil, tostring(why) end
   if #body > MOST_CONTEXT then

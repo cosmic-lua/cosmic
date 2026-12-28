@@ -1,74 +1,80 @@
 # SQL functions
 
-Every SQLite handle cosmic opens, through [`cosmic.sqlite`] or [`cosmic.store`],
-has the SQL functions, table-valued functions, virtual tables and
-collations listed here, with no extension to load, and no others.
+Every SQLite handle cosmic opens through [`cosmic.sqlite`] or
+[`cosmic.store`] includes the SQL functions, table-valued functions,
+virtual tables and collations listed here, and no others. You do not
+load any extension.
 
-To try one from the shell, `cosmic sql '<statement>' <file>` runs a
-read-only statement against a database file; no `sqlite3` binary or
-other language is needed.
+To try one from the shell, run `cosmic sql '<statement>' <file>`. It
+runs a read-only statement against a database file without a `sqlite3`
+binary or another language.
 
 Each entry starts with the name in backticks. An entry for SQLite's own
 functions is short and links to SQLite's page for the rest. An entry for
 what cosmic adds says what a caller needs.
 
-A caller's own SQL may use every name here. A view or trigger that a
-database file holds may not use some of them, so that reading a file does
-not run what its author chose:
+A caller's own SQL may use every name here. A view or trigger in a
+database file may not use some of them, so reading a file does not run
+what its author chose:
 
-- `dbstat`, `csv`, cosmic's own functions but the [vector](#vector-search) ones,
-  `base64`, `base85` and `sqlite_log` are
-  direct-only: only the caller's own SQL uses them. A `csv` table may
-  only be made in the `temp` schema, which no database file holds.
-- The rest that SQLite does not mark innocuous, since cosmic turns
-  SQLite's [`trusted_schema`](https://sqlite.org/pragma.html#pragma_trusted_schema)
-  off on every handle: the percentile aggregates, FTS5's `bm25`,
-  `highlight`, `snippet`, `fts5()` and `fts5_get_locale`, `MATCH` against
-  an FTS5 table, `rtreecheck`, `rtreenode` and `rtreedepth`, and the
-  `pragma_*`, `fts5vocab` and `carray` tables. A trigger may still write to an FTS5
-  table or an R*Tree, and a view may still read an R*Tree.
-  `PRAGMA trusted_schema = 1` on a [`cosmic.sqlite`] handle allows these
-  again, for a file the caller trusts; a [`cosmic.store`] handle, which
-  permits only queries, refuses it.
+- `dbstat`, `csv`, cosmic's own functions except the
+  [vector](#vector-search) functions, `base64`, `base85` and
+  `sqlite_log` are direct-only: only the caller's own SQL can use them.
+  A `csv` table can only exist in the `temp` schema, which no database
+  file holds.
+- cosmic turns SQLite's
+  [`trusted_schema`](https://sqlite.org/pragma.html#pragma_trusted_schema)
+  off on every handle. A view or trigger then cannot use the other
+  functions and tables that SQLite does not mark innocuous. These are
+  the percentile aggregates, FTS5's `bm25`, `highlight`, `snippet`,
+  `fts5()` and `fts5_get_locale`, `MATCH` against an FTS5 table,
+  `rtreecheck`, `rtreenode`, `rtreedepth`, and the `pragma_*`,
+  `fts5vocab` and `carray` tables. A trigger may still write to an FTS5
+  table or an R*Tree, and a view may still read an R*Tree. On a
+  [`cosmic.sqlite`] handle, `PRAGMA trusted_schema = 1` allows them
+  again for a trusted file. A [`cosmic.store`] handle permits only
+  queries and refuses that pragma.
 
-Every handle is also in SQLite's [defensive
-mode](https://sqlite.org/c3ref/c_dbconfig_defensive.html), and checks each
-cell's size as it reads it: no SQL can write `sqlite_schema` or the shadow
-tables of an FTS5 or R*Tree table, and `PRAGMA schema_version = N` and
-`PRAGMA journal_mode = OFF` change nothing. `Sqlite.open(path, {
-writable = true, defensive = false })` turns defensive mode off, for code
-that writes the schema itself.
+Every handle also runs in SQLite's [defensive
+mode](https://sqlite.org/c3ref/c_dbconfig_defensive.html) and checks
+each cell's size as it reads it. No SQL can write `sqlite_schema` or the
+shadow tables of an FTS5 or R*Tree table, and
+`PRAGMA schema_version = N` and `PRAGMA journal_mode = OFF` do nothing.
+`Sqlite.open(path, { writable = true, defensive = false })` turns
+defensive mode off for code that writes the schema itself.
 
-A call waits up to a minute at another connection's lock, and a signal
-stops the wait: `busy_timeout_ns` sets another wait. A file that readers
-share beside one writer opens in write-ahead mode: `Sqlite.open(path, {
-writable = true, wal = true })`. A commit is kept through a loss of power;
-`synchronous = "normal"` makes it cheaper in write-ahead mode, for a cache
-that may lose its last commits.
+A call waits up to one minute for another connection's lock, and a
+signal stops the wait. Set `busy_timeout_ns` to change that limit. For a
+file that readers share with one writer, open it in write-ahead mode
+with `Sqlite.open(path, { writable = true, wal = true })`. Commits
+survive a power loss by default. In write-ahead mode,
+`synchronous = "normal"` makes commits faster for a cache that can lose
+its latest commits.
 
-`db:rows(sql, values)` returns every row a query yields; `db:one(sql,
-values)` returns its first, `nil` alone where it yields none, or `nil`
-and why: `assert(db:one("select count(*) from t")):integer(1)`. A query
-stops at its first row; a write with `returning` makes all its changes.
+`db:rows(sql, values)` returns every row a query yields.
+`db:one(sql, values)` returns the first row, `nil` alone when the query
+yields no rows, or `nil` and an error:
+`assert(db:one("select count(*) from t")):integer(1)`. A query stops at
+its first row, while a write with `returning` makes all its changes.
 
-A value goes in a statement as a bound parameter, in a list with one
-value per `?N`: `db:run("insert into t values (?1, ?2)", { 4, "d" })`.
-An integer, a float, a string and a boolean bind as themselves (a string
-as text, a boolean as 1 or 0). `Sqlite.blob(bytes)` binds bytes as a
-blob, and [`Sqlite.NULL`] binds NULL, since a list cannot hold `nil`: for
-a `note: string?`, write `{ note or Sqlite.NULL }`. A table or column
-name that comes from data goes in as `Sqlite.identifier(name)`, which
-quotes it so SQL reads it as that one name; `Sqlite.literal(text)` quotes
-a text for the few places SQL takes no parameter, such as a column's
-`DEFAULT`.
+Pass values to a statement as bound parameters in a list, with one value
+per `?N`: `db:run("insert into t values (?1, ?2)", { 4, "d" })`.
+Integers, floats, strings and booleans bind directly (a string as text,
+a boolean as 1 or 0). `Sqlite.blob(bytes)` binds bytes as a blob, and
+[`Sqlite.NULL`] binds NULL because a list cannot hold `nil`. For a
+`note: string?`, write `{ note or Sqlite.NULL }`. For a table or column
+name from data, use `Sqlite.identifier(name)` to quote it as one
+identifier. Use `Sqlite.literal(text)` to quote text in the few places
+where SQL does not allow a parameter, such as a column's `DEFAULT`.
 
-`db:migrate(steps)` brings a schema up to date: each step is SQL, or a
-function of the handle, that makes the next `PRAGMA user_version`. The
-steps the database lacks run in one transaction. A version past the last
-step is refused, and so is version 0 on a database that holds a schema
-already; to adopt such a database, set its `user_version` to the step it
-is at, once. On a handle opened with no `writable`, `migrate` runs no
-step: it says whether the database is at the last one.
+`db:migrate(steps)` brings a schema up to date. Each step is a SQL
+string or a function taking the handle, and advances
+`PRAGMA user_version` by one. The steps the database lacks run in one
+transaction. `db:migrate` refuses a version past the last step, and
+refuses version 0 on a database that already has a schema. To adopt an
+existing database, set its `user_version` to its current step once. On a
+read-only handle (opened without `writable`), `migrate` runs no steps
+and reports whether the database is at the latest step.
 
 ```teal
 local Sqlite = require("cosmic.sqlite")
@@ -81,15 +87,18 @@ local version = assert(db:migrate({
 assert(version == 2)
 ```
 
-`local schema Name [[DDL]]` names the tables a database holds, for a
+`local schema Name [[DDL]]` declares the tables a database holds, for a
 program whose schema does not change. `open` and `memory` take it as
-`schema`: a new file opened `writable` gets the tables, and a file that
-does not hold them, column for column, fails at open and names what
-differs. The handle they give is of the type `Name`, and the checker
-reads the SQL sent to it against the DDL, wherever it goes: a table or
-column the DDL does not create, a values list of the wrong length, and
-`row:text(1)` of an `INTEGER` column of a `STRICT` table are refused
-where they are written.
+`schema`. A new file opened `writable` gets the tables. A file that does
+not hold them, column for column, fails at open and lists what differs.
+
+The returned handle has type `Name`. Wherever the handle goes, the
+checker verifies the SQL sent to it against the DDL. It refuses these
+where they are written:
+
+- a table or column the DDL does not create
+- a values list of the wrong length
+- reading an `INTEGER` column of a `STRICT` table with `row:text(1)`
 
 ```teal
 local Sqlite = require("cosmic.sqlite")
@@ -122,8 +131,8 @@ print(row:number(1), row:number(2), row:text(3), row:integer(4))
 
 ## quoting
 
-Double quotes always name an identifier: cosmic builds SQLite with
-`SQLITE_DQS=0`, so `"abc"` is a column or table, never a string, and
+Double quotes always name an identifier. cosmic builds SQLite with
+`SQLITE_DQS=0`, so `"abc"` is a column or table, never a string.
 `WHERE name = "bob"` fails with "no such column". A string takes single
 quotes, `'bob'`, with a quote inside it doubled (`'it''s'`). This holds
 for [`cosmic.sqlite`], [`cosmic.store`] and `cosmic sql`.
@@ -276,22 +285,26 @@ Each is also a window function.
 
 ## JSON
 
-SQLite's [JSON functions](https://sqlite.org/json1.html). They read JSON5,
-and in cosmic's SQLite `#` line comments too, as [`cosmic.json`] does
-given `hash_comments`. A `jsonb_` function below does what its `json_`
-namesake does, writing SQLite's binary JSON instead of text.
+SQLite's [JSON functions](https://sqlite.org/json1.html). They read
+JSON5. In cosmic's SQLite, they also read `#` line comments, as
+[`cosmic.json`] does with `hash_comments`. A `jsonb_` function below
+does what its `json_` namesake does, writing SQLite's binary JSON
+instead of text.
 
-A JSON value passed through a scalar subquery arrives as text: wrap it in
-`json()` to embed it as JSON.
+A JSON value passed through a scalar subquery arrives as text. Wrap it
+in `json()` to embed it as JSON.
 
 - `json(X)`: X as minified JSON text.
 - `json_array(X, ...)`: a JSON array of its arguments.
-- `json_array_insert(J, PATH, X, ...)`: J with X inserted into the array at PATH.
+- `json_array_insert(J, PATH, X, ...)`: J with X inserted into the array
+  at PATH.
 - `json_array_length(J, PATH)`: the length of the array at PATH.
-- `json_error_position(J)`: 0 for well-formed JSON, else where the first error is.
+- `json_error_position(J)`: 0 for well-formed JSON, else where the first
+  error is.
 - `json_extract(J, PATH, ...)`: the values at the PATHs.
 - `json_group_array(X)`: an aggregate: the values as a JSON array.
-- `json_group_object(NAME, X)`: an aggregate: the pairs as a JSON object.
+- `json_group_object(NAME, X)`: an aggregate: the pairs as a JSON
+  object.
 - `json_insert(J, PATH, X, ...)`: J with X at PATH, where nothing is.
 - `json_object(NAME, X, ...)`: a JSON object of the pairs.
 - `json_patch(J, PATCH)`: J with the RFC 7396 merge patch applied.
@@ -301,10 +314,12 @@ A JSON value passed through a scalar subquery arrives as text: wrap it in
 - `json_replace(J, PATH, X, ...)`: J with X at PATH, where something is.
 - `json_set(J, PATH, X, ...)`: J with X at PATH, either way.
 - `json_type(J, PATH)`: the type of the value at PATH.
-- `json_valid(J, FLAGS)`: whether J is well-formed, by the kinds FLAGS allows.
+- `json_valid(J, FLAGS)`: whether J is well-formed, by the kinds FLAGS
+  allows.
 - `jsonb(X)`: X as binary JSON.
 - `jsonb_array(X, ...)`: as `json_array`, in binary JSON.
-- `jsonb_array_insert(J, PATH, X, ...)`: as `json_array_insert`, in binary JSON.
+- `jsonb_array_insert(J, PATH, X, ...)`: as `json_array_insert`, in
+  binary JSON.
 - `jsonb_extract(J, PATH, ...)`: as `json_extract`, in binary JSON.
 - `jsonb_group_array(X)`: as `json_group_array`, in binary JSON.
 - `jsonb_group_object(NAME, X)`: as `json_group_object`, in binary JSON.
@@ -314,7 +329,8 @@ A JSON value passed through a scalar subquery arrives as text: wrap it in
 - `jsonb_remove(J, PATH, ...)`: as `json_remove`, in binary JSON.
 - `jsonb_replace(J, PATH, X, ...)`: as `json_replace`, in binary JSON.
 - `jsonb_set(J, PATH, X, ...)`: as `json_set`, in binary JSON.
-- `json_each(J, PATH)`: a table of the members of the array or object at PATH.
+- `json_each(J, PATH)`: a table of the members of the array or object at
+  PATH.
 - `json_tree(J, PATH)`: a table of every value under PATH, recursively.
 - `jsonb_each(J, PATH)`: as `json_each`, its values in binary JSON.
 - `jsonb_tree(J, PATH)`: as `json_tree`, its values in binary JSON.
@@ -323,67 +339,76 @@ A JSON value passed through a scalar subquery arrives as text: wrap it in
 
 SQLite's [FTS5](https://sqlite.org/fts5.html).
 
-- `fts5`: the virtual table, `CREATE VIRTUAL TABLE t USING fts5(columns)`.
+- `fts5`: the virtual table,
+  `CREATE VIRTUAL TABLE t USING fts5(columns)`.
 - `fts5vocab`: a virtual table of an FTS5 table's terms and counts.
 - `bm25(T)`: a row's relevance to the query, lower is better.
-- `highlight(T, COLUMN, OPEN, CLOSE)`: the column's text with each match wrapped.
-- `snippet(T, COLUMN, OPEN, CLOSE, ELLIPSIS, TOKENS)`: a short excerpt around the matches.
+- `highlight(T, COLUMN, OPEN, CLOSE)`: the column's text with each match
+  wrapped.
+- `snippet(T, COLUMN, OPEN, CLOSE, ELLIPSIS, TOKENS)`: a short excerpt
+  around the matches.
 - `fts5_source_id()`: the check-in FTS5 was built from.
-- `fts5_locale(LOCALE, TEXT)`: TEXT tagged with LOCALE for a locale-aware tokenizer.
-- `fts5_get_locale(T, COLUMN)`: the locale a column's value was tagged with.
-- `fts5_insttoken(TEXT)`: a query term matched against token instances only.
+- `fts5_locale(LOCALE, TEXT)`: TEXT tagged with LOCALE for a
+  locale-aware tokenizer.
+- `fts5_get_locale(T, COLUMN)`: the locale a column's value was tagged
+  with.
+- `fts5_insttoken(TEXT)`: a query term matched against token instances
+  only.
 
-An external-content table (`content='t'`) kept in step by triggers is
-not updated by `INSERT OR REPLACE` on its content table: the delete
-trigger does not fire for the replaced row unless `PRAGMA
-recursive_triggers` is on, so the old row's postings stay: a `MATCH`
-still finds the replaced text, and `INSERT INTO fts(fts, rank)
-VALUES('integrity-check', 1)`, which compares the index with the
-content table, reports the database malformed. Write the upsert as
-`INSERT ... ON CONFLICT(id) DO UPDATE`, which runs the update trigger.
+`INSERT OR REPLACE` on a content table does not update an
+external-content FTS5 table (`content='t'`) that triggers keep in step.
+Unless `PRAGMA recursive_triggers` is on, the delete trigger does not
+fire for the replaced row, so the old row's postings stay. A `MATCH`
+still finds the replaced text, and
+`INSERT INTO fts(fts, rank) VALUES('integrity-check', 1)` compares the
+index with the content table and reports the database malformed. Write
+the upsert as `INSERT ... ON CONFLICT(id) DO UPDATE`, which runs the
+update trigger.
 
 ## R*Tree
 
-SQLite's [R*Tree](https://sqlite.org/rtree.html): an index of boxes, from
-one dimension (a range) to five, that finds which boxes overlap or lie
-within another.
+SQLite's [R*Tree](https://sqlite.org/rtree.html): an index of boxes,
+from one dimension (a range) to five, that finds which boxes overlap or
+lie within another.
 
-- `rtree`: the virtual table, `CREATE VIRTUAL TABLE t USING rtree(id,
-  min0, max0, ...)`, with an integer id and a minimum and maximum for
-  each dimension. Coordinates are kept as 32-bit reals, rounded outward,
-  so a box is never smaller than the one given.
-- `rtree_i32`: the same, with 32-bit integer coordinates: a real is
+- `rtree`: the virtual table,
+  `CREATE VIRTUAL TABLE t USING rtree(id, min0, max0, ...)`, with an
+  integer id and a minimum and maximum for each dimension. Coordinates
+  are kept as 32-bit reals, rounded outward, so a box is never smaller
+  than the one given.
+- `rtree_i32`: the same, with 32-bit integer coordinates. A real is
   truncated toward zero, so a box may shrink, and a value past the
   32-bit range is held to it.
-- `rtreecheck(T)`: `ok`, or what is wrong with the R*Tree T's structure;
+- `rtreecheck(T)`: `ok`, or what is wrong with the R*Tree T's structure.
   `rtreecheck(S, T)` checks T in schema S. A T that is not an R*Tree
-  fails the query. The check reads each node once: a damaged tree that
-  leads it back to a node it has read, or to a node number below 1, is
-  reported, not walked.
-- `rtreenode(D, B)`: an R*Tree node of D dimensions, from its blob in the
-  `_node` table, as text, its coordinates read as 32-bit reals even for
-  `rtree_i32`; NULL for D outside 1 to 5 or a blob too short to be a
-  node.
-- `rtreedepth(B)`: the depth of an R*Tree, from its root node's blob; a
-  B that is not a blob of at least 2 bytes fails the query.
+  fails the query. The check reads each node once. If a damaged tree
+  leads back to a node already read or to a node number below 1, the
+  check reports it instead of walking it.
+- `rtreenode(D, B)`: an R*Tree node of D dimensions as text, from its
+  blob in the `_node` table. Its coordinates are read as 32-bit reals
+  even for `rtree_i32`. Returns NULL if D is outside 1 to 5 or the blob
+  is too short to be a node.
+- `rtreedepth(B)`: the depth of an R*Tree from its root node's blob. A B
+  that is not a blob of at least 2 bytes fails the query.
 
 ## CSV
 
-- `csv`: a CSV as a virtual table, made only in the `temp` schema:
-  `CREATE VIRTUAL TABLE temp.t USING csv(filename='rows.csv')`, or
-  `data='...'` for the text itself, with `delimiter='X'` for a byte X
-  between fields other than a comma, never a quote, CR or LF. Its columns
-  are `c0`, `c1`, ..., one for each field of the header, every cell is
-  TEXT, and a row's `rowid` is the line its record begins on. The header
-  is its first row, so the rows of data are `WHERE rowid > (SELECT rowid FROM temp.t LIMIT 1)`.
-  [`cosmic.csv`]'s `load` copies a CSV into a table through it, naming
-  and typing the columns, and `cosmic sql` a csv or tsv file.
+- `csv`: a CSV virtual table, created only in the `temp` schema:
+  `CREATE VIRTUAL TABLE temp.t USING csv(filename='rows.csv')`. Use
+  `data='...'` for the text itself and `delimiter='X'` for a byte X
+  between fields other than a comma (never a quote, CR or LF). Its
+  columns are `c0`, `c1`, ..., one for each field of the header. Every
+  cell is TEXT, and a row's `rowid` is the line its record begins on.
+  The header is the first row, so select data rows with
+  `WHERE rowid > (SELECT rowid FROM temp.t LIMIT 1)`. [`cosmic.csv`]'s
+  `load` uses `csv` to copy a CSV into a table with named and typed
+  columns, and `cosmic sql` does the same for a csv or tsv file.
 
-  It reads what [`cosmic.csv`]'s `table` reads, with the same scanner: a
-  record of another width than the header's, a stray quote and a quote
-  never closed fail the query, naming the line and column, and a blank
-  line is a row only under a header of one field. A NUL byte, a file that
-  cannot be read and a header wider than a table may be are refused too.
+  `csv` uses the same scanner as [`cosmic.csv`]'s `table`. A record with
+  a different width from the header, a stray quote or an unclosed quote
+  fails the query with the line and column. A blank line is a row only
+  when the header has one field. A NUL byte, an unreadable file and a
+  header with more columns than a table allows are also refused.
 
 ## prepared statements
 
@@ -415,15 +440,16 @@ print(row:integer(1), row:integer(2))
 
 ## bound lists
 
-- `carray(?N)`: a table of the elements of the list bound at parameter
-  N, in its `value` column, in order: a [`cosmic.sqlite`] Value of
-  `integers`, `numbers`, `texts` or `blobs`, as `{ integers = { 1, 2 } }`.
-  A NaN in `numbers` reads as NULL. `x IN carray(?1)` tests membership in
-  the list. Any other value at N gives no rows, and a list used as a
-  value, compared, stored or returned, is NULL. The forms that take a
-  count and a C type, which [SQLite describes](https://sqlite.org/carray.html),
-  read only an array C binds: from SQL they give no rows, or fail for a
-  type they do not name.
+- `carray(?N)`: a table whose `value` column holds the elements of the
+  list bound at parameter N, in order. Bind a [`cosmic.sqlite`] Value of
+  `integers`, `numbers`, `texts` or `blobs`, such as
+  `{ integers = { 1, 2 } }`. A NaN in `numbers` reads as NULL.
+  `x IN carray(?1)` tests membership in the list. Any other value at N
+  gives no rows. A list used as a value (compared, stored or returned)
+  is NULL. The forms that take a count and a C type, which [SQLite
+  describes](https://sqlite.org/carray.html), read only an array that C
+  binds. From SQL, those forms give no rows, or fail for a type they do
+  not name.
 
 ## introspection
 
@@ -448,29 +474,31 @@ cosmic's own functions. Each returns NULL for a NULL argument.
 
 ## vector search
 
-Functions for embeddings, under [pgvector](https://github.com/pgvector/pgvector)'s
-names. A vector is a blob of little-endian 32-bit floats, what an
-embedding API's base64 `float32` decodes to, or wherever one is read, a
-text such as `'[1, 2.5, -3]'`, of 1 to 16000 finite numbers. Each returns
-NULL for a NULL argument, and refuses vectors of different dimensions.
-Unlike cosmic's other functions
-they are innocuous, so a view, a generated column or an expression index
-in a database file may use them.
+Functions for embeddings, using
+[pgvector](https://github.com/pgvector/pgvector)'s names. A vector is a
+blob of little-endian 32-bit floats (what an embedding API's base64
+`float32` decodes to) of 1 to 16000 finite numbers. Wherever a function
+reads a vector, it also accepts text such as `'[1, 2.5, -3]'`. Each
+function returns NULL for a NULL argument and refuses vectors of
+different dimensions. Unlike cosmic's other functions, these are
+innocuous, so a view, a generated column or an expression index in a
+database file may use them.
 
-- `vector(X)`: X as a blob of floats, so a text is parsed once. It
-  refuses a blob that holds a NaN or an infinity; the distance functions
-  do not look, to keep a scan fast, and return NaN for such a vector.
+- `vector(X)`: X as a blob of floats, so text is parsed once. It refuses
+  a blob that holds a NaN or an infinity. The distance functions do not
+  check, to keep scans fast, and return NaN for such a vector.
 - `vector_text(X)`: X as text, `[1,2.5,-3]`.
 - `vector_dims(X)`: the number of dimensions.
 - `l2_distance(A, B)`: the Euclidean distance.
 - `l1_distance(A, B)`: the taxicab distance, the sum of the differences.
-- `inner_product(A, B)`: the dot product; the cosine, for normalized vectors.
+- `inner_product(A, B)`: the dot product; the cosine, for normalized
+  vectors.
 - `cosine_distance(A, B)`: one minus the cosine, from 0 to 2; NULL for a
   vector of zeros.
 - `l2_normalize(X)`: X scaled to length 1.
 - `subvector(X, S, N)`: N dimensions from the Sth, counted from 1: the
-  head of a Matryoshka embedding. The range is clipped as SQL's
-  `substr` clips it, and it is an error only to leave no dimension.
+  head of a Matryoshka embedding. The range is clipped as SQL's `substr`
+  clips it, and it is an error only to leave no dimension.
 - `binary_quantize(X)`: a bit per dimension, set where it is above zero,
   the first in the high bit of the first byte.
 - `hamming_distance(A, B)`: how many bits two bit vectors of the same
@@ -478,49 +506,48 @@ in a database file may use them.
   one of 16 have the same length and compare.
 - `jaccard_distance(A, B)`: one minus the share of set bits two bit
   vectors of the same length have in common.
-- `vector_block(ID, X [, STORAGE])`: an aggregate: the rows of its group
-  packed into one blob, a [block](#packed-rows), or NULL for no rows. ID
-  is an integer. X is a vector, which must be finite, and as wide as the
-  group's first. STORAGE is `'f32'` (the default), `'f16'` or `'int8'`, how
-  the block holds the numbers, as [`cosmic.vector`]'s corpus does; for
-  `'f16'` X holds numbers under 65520 in magnitude. A row whose X is NULL
-  is left out.
+- `vector_block(ID, X [, STORAGE])`: an aggregate that packs the rows of
+  its group into one [block](#packed-rows) blob, or returns NULL for no
+  rows. ID is an integer. X is a finite vector with the same dimensions
+  as the group's first. STORAGE is `'f32'` (the default), `'f16'` or
+  `'int8'`, matching [`cosmic.vector`]'s corpus storage. For `'f16'`, X
+  must hold numbers under 65520 in magnitude. A row whose X is NULL is
+  skipped.
 - `vector_block_search(BLOCK, QUERY, K [, METRIC])`: a table-valued
-  function: the K rows of BLOCK nearest to QUERY, as `id` and `distance`,
-  nearest first, equal distances in order of the lower id. METRIC is
-  `'inner_product'` (the default), `'cosine'` or `'l2'`. The distance is
-  lower for nearer rows: the negative inner product (pgvector's `<#>`,
-  so `ORDER BY distance` ranks the rows `inner_product(A, B) DESC`
-  would), `cosine_distance` (NULL for a vector of zeros, which comes
-  last) or `l2_distance`. The scores are those of a
-  [`cosmic.vector`] corpus of the block's storage, so they agree with a
-  corpus's to the bit (a cosine that rounds just past 1 is clamped, as
-  `cosine_distance` clamps it, and rows at the same distance then rank by
-  id) and with the per-row functions to the rounding of a float sum; an
-  `'int8'` block's are those of the quantized numbers. A NULL BLOCK,
-  QUERY or K returns no rows. QUERY must have the block's dimensions and
-  hold finite numbers, K is an integer from 1, and a block is checked
-  before any of it is read ([layout](#packed-rows)). The arguments are
-  hidden columns named `block`, `query`, `k` and `metric`, so a table that
-  joins it and has a column of one of those names is qualified
-  (`blocks.block`). `k` and `metric` read back what was given (`metric`
-  the default's name when it was left out); `block` and `query` read NULL.
-  A NULL METRIC is an error. List the tables that supply the arguments
-  before the function: a comma join does, and a `CROSS JOIN` the other way
-  round has no plan for the block ("no query solution") and returns no rows
-  for a metric.
+  function that returns the K rows of BLOCK nearest to QUERY as `id` and
+  `distance`, nearest first, with ties ordered by lower id. METRIC is
+  `'inner_product'` (the default), `'cosine'` or `'l2'`. Lower distance
+  means a nearer row: negative inner product (pgvector's `<#>`, so
+  `ORDER BY distance` matches `inner_product(A, B) DESC`),
+  `cosine_distance` (NULL for a vector of zeros, which sorts last) or
+  `l2_distance`. The scores match a [`cosmic.vector`] corpus of the same
+  storage bit for bit. A cosine that rounds past 1 is clamped as
+  `cosine_distance` clamps it, and tied rows rank by id. Scores agree
+  with the per-row functions up to float-sum rounding, and an `'int8'`
+  block uses the quantized numbers. A NULL BLOCK, QUERY or K returns no
+  rows, and a NULL METRIC is an error. QUERY must match the block's
+  dimensions and hold finite numbers. K must be an integer from 1 up.
+  The block is checked before any of it is read
+  ([layout](#packed-rows)). The arguments are hidden columns named
+  `block`, `query`, `k` and `metric`. If a joined table has a column of
+  one of those names, qualify that column (for example, `blocks.block`).
+  `k` and `metric` read back what was passed (`metric` gives the default
+  name when omitted), while `block` and `query` read NULL. List the
+  tables that supply the arguments before the function. A comma join
+  does this. A `CROSS JOIN` in the other order has no plan for the block
+  ("no query solution") and returns no rows for a metric.
 
 A search is an `ORDER BY` over every row a `WHERE` keeps, so a filter
-never loses a match, and a hybrid search blends it with FTS5's ranking.
-Write `NULLS LAST` after an `ORDER BY` over `cosine_distance`: SQLite
-sorts NULL before every number, so without it the rows of zeros, which
-have no direction and so no distance, would rank first.
-Reading the rows costs more than the arithmetic: a 768-dimension vector
-is 3 KB, about a whole 4096-byte page, so a scan reads a page per row,
-and reading any other column of that row, such as bits stored beside
-the floats, costs the same. Bit vectors in a table of their own pack
-about 40 rows to a page, which a first pass reads without touching the
-floats.
+never loses a match. A hybrid search blends it with FTS5's ranking.
+Write `NULLS LAST` after an `ORDER BY` over `cosine_distance`. SQLite
+sorts NULL before every number, so without `NULLS LAST` the rows of
+zeros, which have no direction and no distance, rank first.
+
+Reading the rows costs more than the arithmetic. A 768-dimension vector
+is 3 KB, nearly a whole 4096-byte page, so a scan reads one page per
+row. Reading any other column of that row, such as bits stored beside
+the floats, costs the same. Bit vectors in their own table pack about 40
+rows per page, so a first pass reads them without touching the floats.
 `Example.vector_search` in [`cosmic/sqlite_example.tl`] runs one end to
 end. The [semantic search guide](semantic-search.md) builds a whole
 corpus: embeddings from an API, chunking, hybrid search, an in-memory
@@ -547,13 +574,14 @@ ORDER BY cosine_distance(c.embedding, ?1) NULLS LAST LIMIT 10;
 
 A table with a row per vector reads a page per row (above), however few
 bytes the scan wants. A block holds many vectors in one row, so a scan
-reads one row for a few dozen and the arithmetic is what remains.
-`vector_block` packs the rows of a group, `vector_block_search` joins the
-blocks and returns each one's nearest rows, and an `ORDER BY` with a
-`LIMIT` over them is the global nearest. A `WHERE` on the table of
-blocks drops whole blocks, so filter on columns the block table keeps
-(a tenant, a range of ids) and group by them. A tenant whose ids are not
-in one run gets part-full blocks: number its rows with `row_number()`.
+reads one row for a few dozen vectors, and the arithmetic is what
+remains. `vector_block` packs the rows of a group. `vector_block_search`
+joins the blocks and returns each block's nearest rows. An `ORDER BY`
+with a `LIMIT` over those rows gives the global nearest. A `WHERE` on
+the block table drops whole blocks, so filter on columns the block table
+keeps (a tenant, a range of ids) and group by them. A tenant whose ids
+are not in one run gets part-full blocks. Number its rows with
+`row_number()`.
 
 ```text
 CREATE TABLE blocks AS
@@ -567,45 +595,45 @@ WHERE blocks.tenant = 'a'
 ORDER BY h.distance NULLS LAST, h.id LIMIT 10;
 ```
 
-A block is derived data: rebuild the blocks a change touched, or search
-the rows not yet packed with the per-row functions beside them. The
-[semantic search guide](semantic-search.md#packed-rows) has the numbers, the
-sizes to pack and an example that does both. [`Vector.load_blocks`]
+A block is derived data. Rebuild the blocks a change touched, or use the
+per-row functions to search the rows not yet packed beside them. The
+[semantic search guide](semantic-search.md#packed-rows) has the numbers,
+the sizes to pack and an example that does both. [`Vector.load_blocks`]
 fills a corpus from the blocks without reading the vectors one by one.
 
-A block is the following, little-endian, each section starting at a
-multiple of 8 bytes, and nothing after it, so its length is a function
-of its header:
+A block uses little-endian byte order. Each section starts at a multiple
+of 8 bytes, with nothing after the last section, so its length is a
+function of its header:
 
-- The bytes `VBLK`, a byte for the storage (0 `f32`, 1 `f16`, 2 `int8`), three
-  zero bytes, the dimensions and the count of vectors, each a 32-bit
-  integer;
-- the ids, a 64-bit integer each;
-- the inverse of each vector's length, a 32-bit float each (0 for a
-  vector of zeros), which `cosine` reads;
-- for `int8` only, each vector's scale, sum of its squared codes and sum
-  of its codes, 12 bytes each;
-- the vectors back to back: `dims` numbers each, 32-bit floats, 16-bit
-  floats or signed bytes.
+- The bytes `VBLK`, a storage byte (0 `f32`, 1 `f16`, 2 `int8`), three
+  zero bytes, the dimensions and the count of vectors (each a 32-bit
+  integer).
+- The ids, a 64-bit integer each.
+- The inverse of each vector's length, a 32-bit float each (0 for a
+  vector of zeros), which `cosine` reads.
+- For `int8` only, each vector's scale, sum of its squared codes and sum
+  of its codes, 12 bytes each.
+- The vectors back to back: `dims` numbers each, as 32-bit floats,
+  16-bit floats or signed bytes.
 
-A function that is given anything else, a blob of another length than
-its header's, a header it does not write, or a length or scale out of
-range (not a number, negative, or for a scale over what makes a code
-a finite number), refuses it by name and reads nothing. A search does not
-read a vector's own numbers or an int8 vector's sums again, as the
-aggregate wrote them: a block made by hand that lies about them ranks its
-rows by whatever the kernels make of the lie, which may differ between
-processors, and [`Vector.load_blocks`] refuses such a block (numbers that
-are not finite, an int8 sum that is not its codes').
+A function refuses any other blob by name and reads nothing. This
+includes a blob whose length differs from its header, a header it does
+not write, or a length or scale out of range (not a number, negative, or
+a scale too large to make a code a finite number). A search does not
+re-check a vector's numbers or an int8 vector's sums, because the
+aggregate wrote them. If a hand-made block lies about them, a search
+ranks its rows by whatever the kernels make of the lie, which may differ
+between processors. [`Vector.load_blocks`] refuses such a block (numbers
+that are not finite, or an int8 sum that does not match its codes).
 
-A statement scanning blocks ends with the error `interrupted` when a
-[`Signal.guard`] of [`cosmic.signal`] has caught SIGHUP, SIGINT or SIGTERM,
-within a few hundred vectors of work.
+When a [`Signal.guard`] of [`cosmic.signal`] has caught SIGHUP, SIGINT
+or SIGTERM, a statement scanning blocks ends with the error
+`interrupted` within a few hundred vectors of work.
 
 ## SQLite's extensions
 
-Extensions from SQLite's source tree (`ext/misc/`), compiled into the
-core, and `regexp`, which is cosmic's own.
+cosmic compiles these extensions from SQLite's source tree (`ext/misc/`)
+into the core, along with `regexp`, which is cosmic's own.
 
 ```teal
 local Sqlite = require("cosmic.sqlite")
@@ -622,17 +650,17 @@ print(row:text(1), row:text(2), row:text(3))
 0,10,20	a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11	3.3
 ```
 
-- `generate_series(START, STOP, STEP)`: a table of the integers from START
-  to STOP by STEP (1 by default), in its `value` column.
-- `regexp(PATTERN, X)`: the `X REGEXP PATTERN` operator, on the engine of
-  [`cosmic.regex`]: the same syntax (groups, named groups, classes,
-  repeats, `(?i)` and the other inline flags) and the same linear time,
-  so a pattern means the same in SQL and in Teal. It is 1 when the
-  pattern matches anywhere in X and 0 when not; NULL in either gives
-  NULL. A statement compiles each pattern once, however many rows it
-  reads. A malformed pattern fails the statement with
-  `regexp: <why>, at byte <n> of the pattern`.
-- `regexpi(PATTERN, X)`: as `regexp` with the `i` flag: it folds case
+- `generate_series(START, STOP, STEP)`: a table of the integers from
+  START to STOP by STEP (1 by default), in its `value` column.
+- `regexp(PATTERN, X)`: the `X REGEXP PATTERN` operator, backed by
+  [`cosmic.regex`]. It uses the same syntax (groups, named groups,
+  classes, repeats, `(?i)` and the other inline flags) and the same
+  linear time, so a pattern means the same in SQL and in Teal. It
+  returns 1 when the pattern matches anywhere in X, 0 when it does not,
+  and NULL when either argument is NULL. A statement compiles each
+  pattern once, however many rows it reads. A malformed pattern fails
+  the statement with `regexp: <why>, at byte <n> of the pattern`.
+- `regexpi(PATTERN, X)`: like `regexp` with the `i` flag. It folds case
   as [`cosmic.regex`] does (ASCII, Latin-1, Greek and Cyrillic letters).
 - `decimal(X)`: X as exact decimal text. A real is expanded in full.
 - `decimal_exp(X)`: X in exponential notation, as `+1.2345e+03`.
@@ -640,24 +668,29 @@ print(row:text(1), row:text(2), row:text(3))
 - `decimal_sub(X, Y)`: the exact difference.
 - `decimal_mul(X, Y)`: the exact product.
 - `decimal_cmp(X, Y)`: -1, 0 or 1 as X is below, equal to or above Y.
-- `decimal_sum(X)`: an aggregate: the exact sum.
-- `decimal_pow2(N)`: 2 to the power N, exactly, in exponential notation; NULL unless N is an integer.
-- `tointeger(X)`: X as an integer when no value is lost, else NULL. A real
-  converts when it is a whole number an integer holds; text when it is an
-  integer literal, a sign and digits alone, that an integer holds; an
-  8-byte blob as a little-endian integer.
-- `toreal(X)`: X as a real, or NULL. An integer converts when a real holds
-  it exactly. Text converts when SQLite reads all of it as a number, as
-  `CAST` does, with no space before or after, rounded as `CAST` rounds it;
-  it is NULL when it is an integer literal in the 64-bit range that a real
-  does not hold exactly, overflows to an infinity, or is a nonzero number
-  that underflows to zero. An 8-byte blob is read as a big-endian
-  real.
+- `decimal_sum(X)`: an aggregate that returns the exact sum.
+- `decimal_pow2(N)`: 2 to the power N, exactly, in exponential notation,
+  or NULL unless N is an integer.
+- `tointeger(X)`: X as an integer when no value is lost, else NULL. A
+  real converts when it is a whole number that fits in an integer. Text
+  converts when it is an integer literal (a sign and digits alone) that
+  fits in an integer. An 8-byte blob converts as a little-endian
+  integer.
+- `toreal(X)`: X as a real, or NULL. An integer converts when a real
+  holds it exactly. Text converts when SQLite reads all of it as a
+  number, as `CAST` does, with no space before or after, rounded as
+  `CAST` rounds it. It returns NULL if the text is an integer literal in
+  the 64-bit range that a real does not hold exactly, overflows to
+  infinity, or is a nonzero number that underflows to zero. An 8-byte
+  blob is read as a big-endian real.
 - `uuid()`: a random version 4 UUID, as text.
-- `uuid_str(X)`: a UUID in its canonical text, from a 16-byte blob or text, or NULL.
-- `uuid_blob(X)`: a UUID as a 16-byte blob, from text or a blob, or NULL.
+- `uuid_str(X)`: a UUID in its canonical text, from a 16-byte blob or
+  text, or NULL.
+- `uuid_blob(X)`: a UUID as a 16-byte blob, from text or a blob, or
+  NULL.
 - `base64(X)`: a blob as base64 text, in lines; or such text as a blob.
-- `base85(X)`: a blob as SQLite's base85 text, in lines; or such text as a blob.
+- `base85(X)`: a blob as SQLite's base85 text, in lines; or such text as
+  a blob.
 - `is_base85(X)`: whether the text is base85 that `base85` reads.
 
 ## collations
@@ -676,9 +709,12 @@ and `decimal` and `uint` from [SQLite's extensions](#sqlites-extensions).
 
 ## copying tables between files
 
-A handle that is open `writable` attaches another database file and copies from it in SQL. `ATTACH` names the file and a
-schema; `create table ... as select` and `insert into ... select` read through that schema. A handle may attach 10
-databases until `handle:limit("attached", n)` raises that, to at most 125 ([`Sqlite.open`] has the rule).
+A handle open with `writable` attaches another database file and copies
+from it in SQL. `ATTACH` names the file and a schema.
+`create table ... as select` and `insert into ... select` read through
+that schema. A handle attaches at most 10 databases until
+`handle:limit("attached", n)` increases that limit, up to 125
+([`Sqlite.open`] has the rule).
 
 ```teal
 local Fs = require("cosmic.fs")

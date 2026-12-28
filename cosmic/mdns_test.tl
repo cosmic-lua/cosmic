@@ -2105,7 +2105,7 @@ local function test_what_a_responder_cannot_publish_is_refused_with_the_reason()
   local long_host = table.concat({ label, label, label, label, "local" }, ".")
   local cases: {string: {Mdns.Published}} = {
     ["no instance"] = {},
-    ["no service type"] = { { ...good, service = "http" } },
+    ["not a service type"] = { { ...good, service = "http" } },
     ["a sub-type"] = { { ...good, service = "_printer._sub._http._tcp" } },
     ["an empty name"] = { { ...good, name = "" } },
     ["a name over a label"] = { { ...good, name = ("n"):rep(64) } },
@@ -2129,7 +2129,7 @@ local function test_what_a_responder_cannot_publish_is_refused_with_the_reason()
       assert(why.message:find("port", 1, true) ~= nil, tostring(why))
     end
     if what == "records past one answer" then
-      assert(why.message:find("longer than one answer", 1, true) ~= nil, tostring(why))
+      assert(why.message:find("too large for one responder reply", 1, true) ~= nil, tostring(why))
     end
     tried = tried + 1
   end

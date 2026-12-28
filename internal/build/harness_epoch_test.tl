@@ -34,7 +34,7 @@ local LibraryNames = require("internal.cosmic.library_names")
 --- turn asks for the harness's digests once per module, which digests each
 --- module again: 4 s in all on an idle host's release core. The limit is
 --- for CI's native suites, which give a test 10 s
---- (ci/orchestration.tl) on a runner loaded with the whole suite.
+--- (internal/ci/orchestration.tl) on a runner loaded with the whole suite.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } }, timeout = 60 }
 
 local projection = build_paths.resolve(".").projection
@@ -244,7 +244,7 @@ local function test_the_harness_holds_what_it_runs_requires()
   end
   local missing: mut {string} = {}
   for _, name in ipairs(found.runs) do
-    assert(tree[name] == true, name .. " is no module of the tree")
+    assert(tree[name] == true, name .. " is not a module of the tree")
     for _, wanted in ipairs(by_value[name] or {}) do
       if tree[wanted] == true and named[wanted] ~= true and (unfollowed[name] or {})[wanted] ~= true then
         missing[#missing + 1] = name .. " requires " .. wanted

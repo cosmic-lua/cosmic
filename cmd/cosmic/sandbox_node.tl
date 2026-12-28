@@ -88,7 +88,7 @@ local function failures(say: function(line: string)): sandbox_node.Failed
     if said[key] == true then return end
     said[key] = true
     count = count + 1
-    say(if count > FAILURES then "more connections the tailnet node did not make are left out here" else line end)
+    say(if count > FAILURES then "more failed connections from the tailnet node are omitted" else line end)
   end
 end
 

@@ -598,7 +598,7 @@ local function test_serving_leaves_out_an_address_the_host_cannot_listen_at(tmp:
     end,
   })
   local got = table.concat(said, "|")
-  assert(got:find("^127%.0%.0%.1:8443|web: tailnet: the host can listen at none of the node's addresses: " ..
+  assert(got:find("^127%.0%.0%.1:8443|web: tailnet: the host cannot listen on any of the node's addresses: " ..
       "192%.0%.2%.1:0: Address not available$") ~= nil, got)
 end
 

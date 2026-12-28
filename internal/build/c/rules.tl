@@ -172,11 +172,11 @@ local exempt: {string: string} = {
     "its answer, and the answer's \"fd\" key, exist before the file is opened, " ..
     "so setting the descriptor into it allocates nothing",
   ["core/syscalls.h cosmic_sys_sandbox_platform true-alone"] =
-    "its other branch, compiled off Linux, answers false with ENOSYS, which " ..
+    "its other branch, compiled off Linux, returns false with ENOSYS, which " ..
     "the check's Linux compile does not see",
   ["core/promises.c cosmic_promises_apply constant-return"] =
-    "its Linux branch answers an errno or 0; the macOS compile, where no " ..
-    "seccomp filter exists, answers ENOSYS on every path, which is the " ..
+    "its Linux branch returns an errno or 0; the macOS compile, where no " ..
+    "seccomp filter exists, returns ENOSYS on every path, which is the " ..
     "function's contract there",
   ["core/promises.c cosmic_no_x_apply constant-return"] =
     "as cosmic_promises_apply: an errno or 0 on Linux, ENOSYS on every path " ..
@@ -185,7 +185,7 @@ local exempt: {string: string} = {
     "Lua's own lobject.c calls it (patch/lua/80-float-read-fast.txt), which this check does not read",
   ["core/startup_hook.c cosmic_startup_test_pause constant-return"] =
     "a link-time seam: the product hook always lets startup go on, and " ..
-    "test/portable/startup_hook.c, linked in its place, answers whether it may",
+    "test/portable/startup_hook.c, linked in its place, returns whether it may",
 }
 
 --- The calls that take a resource, and the argument that receives it

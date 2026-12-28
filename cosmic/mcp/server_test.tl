@@ -229,7 +229,7 @@ local function test_a_spec_that_does_not_hold_raises()
   end
   Test.raises(function()
     Server.new{ info = { name = "x", version = "1" }, tools = { { tool = { name = "a b", inputSchema = schema }, call = call } } }
-  end, "not 1 to 128")
+  end, "must be 1 to 128")
   Test.raises(function()
     Server.new{ info = { name = "x", version = "1" }, tools = {
       { tool = { name = "a", inputSchema = schema }, call = call }, { tool = { name = "a", inputSchema = schema }, call = call } } }
@@ -336,7 +336,7 @@ local function test_limits_that_do_not_fit_raise_where_the_tool_is_made()
       end,
   }) do
     local ok, why = pcall(make)
-    assert(not ok and tostring(why):find("server_test:%d+: mcp: tool page: the limits of Page: sise is no field") ~= nil, tostring(why))
+    assert(not ok and tostring(why):find("server_test:%d+: mcp: tool page: the limits of Page: sise is not a field") ~= nil, tostring(why))
   end
 end
 
@@ -500,10 +500,10 @@ local function test_a_client_reads_a_list_up_to_its_bytes()
   local _, resources = three:resources()
   local _, templates = three:templates()
   local _, prompts = three:prompts()
-  assert(tostring(tools) == "mcp: tools/list answered more than 8388608 bytes", tostring(tools))
-  assert(tostring(resources) == "mcp: resources/list answered more than 8388608 bytes", tostring(resources))
-  assert(tostring(templates) == "mcp: resources/templates/list answered more than 8388608 bytes", tostring(templates))
-  assert(tostring(prompts) == "mcp: prompts/list answered more than 8388608 bytes", tostring(prompts))
+  assert(tostring(tools) == "mcp: tools/list returned more than 8388608 bytes", tostring(tools))
+  assert(tostring(resources) == "mcp: resources/list returned more than 8388608 bytes", tostring(resources))
+  assert(tostring(templates) == "mcp: resources/templates/list returned more than 8388608 bytes", tostring(templates))
+  assert(tostring(prompts) == "mcp: prompts/list returned more than 8388608 bytes", tostring(prompts))
 end
 
 --- A server of the tool `measure`, which returns `answer`, promising `promised` where given.
@@ -1130,7 +1130,7 @@ local function test_kept_state_is_sealed_to_its_arguments()
     local good = object(sent(same, state)["result"])
     assert(object(list(good["content"])[1])["text"] == "no name, round 2", same)
     local refused = sent(other, state)
-    assert(refused["result"] == nil and tostring(object(refused["error"])["message"]):find("requestState does not hold", 1,
+    assert(refused["result"] == nil and tostring(object(refused["error"])["message"]):find("requestState is not valid", 1,
       true) ~= nil, other)
   end
 end

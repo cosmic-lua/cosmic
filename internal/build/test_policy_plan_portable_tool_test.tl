@@ -31,7 +31,7 @@ Test.policy{
 
 local scratch_in = support.scratch_in
 
---- A tree tested by a tool of another tree (ci/, run by ../o/bin/cosmic) is
+--- A tree tested by a tool of another tree (internal/ci/, run by ../o/bin/cosmic) is
 --- started by a name with ".." in it: [`Proc.executable`] keeps it as given,
 --- and so does the artifact path of the relaunch. A grant may not name
 --- "..", so the plan names the program, and the artifact a worker that

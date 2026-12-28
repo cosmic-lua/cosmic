@@ -511,7 +511,7 @@ function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asser
         "`assert` tells none of them apart from the others: it passes one list whose first value is never nil or " ..
           "false where the first value of each other list is `nil` or `false`, and these lists are not so"
         end
-      report(ctx, "alternatives_as_value", last, subject(ctx, last) .. " answers one of " .. tostring(#several) ..
+      report(ctx, "alternatives_as_value", last, subject(ctx, last) .. " returns one of " .. tostring(#several) ..
           " lists of values, and " .. said,
         "bind its values and test the one that tells the lists apart (`local " .. Naming.bound(several) .. " = " .. call ..
           "`)" .. Naming.json_hint(call))
@@ -687,7 +687,7 @@ function Calls.spill_note(ctx: Ctx, args: {Ast.Exp}, n: integer, position: integ
   local call = text_of(ctx, last)
   local answers = n - #args + 1
   local landed = if arity == true then "are passed as further arguments" else "land in the following parameters" end
-  return "; " .. quoted(call) .. " is the last argument and answers " .. tostring(answers) .. " values, so " ..
+  return "; " .. quoted(call) .. " is the last argument and returns " .. tostring(answers) .. " values, so " ..
     (if answers == 2 then "value 2" else "values 2.." .. tostring(answers) end) .. " " ..
     (if answers == 2 and arity ~= true then "lands in the following parameter" else landed end) .. ": write `(" .. call ..
     ")` to pass its first value alone, or bind it to a local" ..
@@ -810,11 +810,11 @@ function Calls.hooks(ctx: Ctx): Generics.Hooks
 end
 
 Calls.fixes = {
-  pcall = "`pcall` passes on at most 6 values, takes a function that answers at most 3 values or any number of one type " ..
+  pcall = "`pcall` passes on at most 6 values, takes a function that returns at most 3 values or any number of one type " ..
     "(`T...`), or alternatives (`(T) | (nil, Failure)`) where it is not generic, and takes no function that may be nil, nor one " ..
-    "with an optional second parameter that would not take what it answers (call that in a function of your own, " ..
+    "with an optional second parameter that would not take what it returns (call that in a function of your own, " ..
     "`function(): T return f() end`): pass arguments one overload accepts, in its order",
-  xpcall = "`xpcall` passes on at most 3 values, takes a function that answers at most 3 values or any number of one " ..
+  xpcall = "`xpcall` passes on at most 3 values, takes a function that returns at most 3 values or any number of one " ..
     "type (`T...`), or alternatives (`(T) | (nil, Failure)`) where neither it nor the handler is generic, and takes no " ..
     "function that may be nil: pass arguments one overload accepts, in its order",
   ["table.sort"] = "pass a comparator (`table.sort(xs, function(a, b) return a.key < b.key end)`), because `<` orders only " ..
@@ -1168,7 +1168,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   for _, i in ipairs(unbound) do
     local letter = quoted(Calls.parameter_name(ctx, c, i))
     local msg = name .. " is generic, and nothing fixes its type parameter " .. letter .. ": no argument has it, and the " ..
-      "call is not expected to answer it"
+      "call is not expected to return it"
     problems[#problems + 1] = msg
     if loud then
       local silent = silent_function(ctx, c, args, off, i)
@@ -1202,7 +1202,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
             { held_name, show(ctx, bound) })
         elseif loud and builtin then
           report(ctx, "bound_unmet", node, msg,
-            if bound.tag == "Numeric" then "pass `integer` or `number` values: their arithmetic answers their own type" elseif
+            if bound.tag == "Numeric" then "pass `integer` or `number` values: their arithmetic returns their own type" elseif
               bound.tag == "Key" then "pass " .. Types.bound_meets("Key") .. ": a map is keyed by one of them" elseif
               bound.tag == "Some" then "pass a value that is never nil: test it against `nil` first, or declare it so" elseif
               held.tag == "named" and held.decl.kind == "class" then Operands.compare_fix(ctx, held) else

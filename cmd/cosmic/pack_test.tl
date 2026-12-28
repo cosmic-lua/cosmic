@@ -9,6 +9,8 @@ local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Json = require("cosmic.json")
+local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
@@ -120,7 +122,7 @@ local function test_a_core_left_out_is_a_placeholder()
   local split = assert(artifact.split(linux.bytes))
   assert(assert(artifact.core_of(split.head, "linux-aarch64", decode)).bytes == arm)
   local none, why = artifact.core_of(split.head, "macos-arm64", decode)
-  assert(none == nil and why:find("no core for macos-arm64: it was packed without it", 1, true) ~= nil, why)
+  assert(none == nil and why:find("no core for macos-arm64: packed without this target", 1, true) ~= nil, why)
   -- A host program can leave cores out as it is written, and back.
   local host = assert(pack.repack(portable, {}, { "launcher", "linux-aarch64" }, "linux-x86_64"))
   assert(states(host.bytes) == "launcher kept, linux-x86_64 runs, linux-aarch64 placeholder, macos-arm64 kept, wasi-wasm32 kept",
@@ -142,9 +144,9 @@ local function test_what_it_cannot_do_is_refused_by_name()
   assert(none == nil and why:find("no core", 1, true) ~= nil, why)
   local linux = assert(pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64"))
   none, why = pack.repack(linux.bytes, { "macos-arm64" }, {}, "linux-x86_64")
-  assert(none == nil and why:find("--with takes launcher alone", 1, true) ~= nil, why)
+  assert(none == nil and why:find("--with takes only launcher", 1, true) ~= nil, why)
   none, why = pack.repack(portable, { "launcher" }, { "launcher" }, "linux-x86_64")
-  assert(none == nil and why:find("both in --with and --without", 1, true) ~= nil, why)
+  assert(none == nil and why:find("in both --with and --without", 1, true) ~= nil, why)
   none, why = pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64", "linux-aarch64")
   assert(none == nil and why:find("keeps its launcher", 1, true) ~= nil, why)
   -- A host program that keeps nothing has no launcher to add back.
@@ -216,7 +218,7 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(same.code == 5 and Fs.read(tmp .. "/h") == host, same.stderr)
   -- A command line wrong whatever the file is refused before it is read.
   local flags = invoke.run({ "pack", tmp .. "/none", "-o", tmp .. "/x", "--with", "linux-x86_64" }, { cwd = tmp })
-  assert(flags.code == 2 and flags.stderr:find("--with takes launcher alone", 1, true) ~= nil, flags.stderr)
+  assert(flags.code == 2 and flags.stderr:find("--with takes only launcher", 1, true) ~= nil, flags.stderr)
 end
 
 --- A file with one changed byte in its database, or in a core or a stub
@@ -323,19 +325,77 @@ local function test_a_host_core_compressed_otherwise_is_laid_out_again()
     states(without.bytes))
 end
 
---- A page gets the core for wasm, the database and the scripts, and a program without that core gives none.
+--- A portable program of the stand-in cores and a database whose main module loads `near`, which loads `nearer`, and
+--- requires `far` in a function. `wide` is what nothing requires.
+local function paged_program(tmp: string): string
+  local db = assert(Sqlite.open(tmp .. "/made.db", { writable = true }))
+  assert(db:exec([[CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
+    CREATE TABLE modules (path TEXT PRIMARY KEY NOT NULL, file TEXT NOT NULL, kind TEXT NOT NULL, source_hash BLOB NOT NULL,
+      key BLOB NOT NULL, bytecode BLOB NOT NULL, tests TEXT NOT NULL, source BLOB NOT NULL);
+    CREATE TABLE imports (path TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY (path, requires)) WITHOUT ROWID;
+    INSERT INTO meta VALUES ('main', 'main');
+    INSERT INTO imports VALUES ('near', 'wide'), ('main', 'near'), ('main', 'far'), ('main', 'erased'), ('near', 'nearer')]]))
+  local sources: {string:string} = {
+    main = 'local Near = require("near")\nlocal type Erased = require("erased")\nlocal function f()\n  return require("far")\nend\n',
+    near = "--- `require('wide')` is no code.\nlocal Nearer =\n  require 'nearer'\n",
+  }
+  for _, name in ipairs({ "erased", "far", "main", "near", "nearer", "wide" }) do
+    local source = sources[name] or "return 1\n"
+    assert(db:run("INSERT INTO modules VALUES (?1, ?1, 'module', x'00', x'00', ?2, '', ?3)", { { text = name },
+      { blob = ("<%s>"):format(name):rep(300000 // (#name + 2)) }, { blob = Compress.encode("raw", source) } }))
+  end
+  assert(db:close())
+  local prefix = assert(artifact.prefix(records, cores, nil, {
+    stubs = { x86 = "STUB-x86", arm = "STUB-arm", mac = "STUB-mac" },
+    compress = compress,
+  }))
+  return (assert(artifact.program(prefix, assert(Fs.read(tmp .. "/made.db")))))
+end
+
+--- The parts that a start waits for, of the page in the folder `dir`, and all of them.
+local function parts_of(dir: string): string, string
+  local index = assert(Json.decode_object(assert(Fs.read(dir .. "/program/index.json"))))
+  local start = assert(Json.integer_of(index["start"]))
+  local parts: mut {string} = {}
+  for i = 1, #assert(Fs.list(dir .. "/program")) - 1 do
+    parts[i] = assert(Fs.read(("%s/program/%d.wasm"):format(dir, i - 1)))
+  end
+  return table.concat(parts, "", 1, start), table.concat(parts)
+end
+
+--- A page gets the core for wasm, the database in parts and the scripts, and a program without that core gives none.
 local function test_a_page_gets_what_it_runs_the_program_from(tmp: string)
-  local portable = portable_program()
-  assert(pack.page(portable, tmp .. "/site") == 5)
+  local portable = paged_program(tmp)
+  assert(Fs.mkdirs(tmp .. "/site/program"))
+  assert(Fs.write(tmp .. "/site/program/99.wasm", "of an earlier program"))
+  assert(Fs.write(tmp .. "/site/program/main.tl", "not of cosmic's"))
+  assert(pack.page(portable, tmp .. "/site", {}))
   local split = assert(artifact.split(portable))
-  assert(Fs.read(tmp .. "/site/program.db") == split.database and Fs.read(tmp .. "/site/launcher.bin") == split.head)
+  assert(Fs.status(tmp .. "/site/program/main.tl")!.exists and not Fs.status(tmp .. "/site/program/99.wasm")!.exists)
+  assert(Fs.remove(tmp .. "/site/program/main.tl"))
+  local start, all = parts_of(tmp .. "/site")
+  assert(Fs.read(tmp .. "/site/launcher.bin") == split.head and #all == #split.database)
+  for name, wanted in pairs({ main = true, near = true, nearer = true, far = false, erased = false, wide = false }) do
+    -- What fills the last part of a start is of the modules that follow: `far` has more than that.
+    local at = ("<%s>"):format(name)
+    local _, count = start:gsub(at, at)
+    local whole = 300000 // #at
+    assert((count > (whole * 9) // 10) == wanted, ("%s: %d of %d"):format(name, count, whole))
+  end
+  assert(assert(all:find("<far><far>", 1, true)) < assert(all:find("<wide><wide>", 1, true)), "what a function requires follows")
   assert(Fs.read(tmp .. "/site/core.wasm") == assert(artifact.core_of(split.head, "wasi-wasm32", decode)).bytes)
   assert(assert(Fs.read(tmp .. "/site/host.mjs")):find("export class Host", 1, true) ~= nil)
   assert(Fs.write(tmp .. "/p", portable))
-  local ran = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/again" }, { cwd = tmp })
+  local ran = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/again", "--first", "wide" }, { cwd = tmp })
   assert(ran.code == 0 and Fs.read(tmp .. "/again/launcher.bin") == split.head, ran.stderr)
+  assert((parts_of(tmp .. "/again")):find("<wide><wide>", 1, true) ~= nil, "a module of --first is not in a start")
   assert(assert(Fs.read(tmp .. "/again/worker_http.mjs")):find("export class Incoming", 1, true) ~= nil)
+  assert(assert(Fs.read(tmp .. "/again/passkey.mjs")):find("export async function askPasskey", 1, true) ~= nil)
+  local unknown = invoke.run({ "pack", tmp .. "/p", "--page", tmp .. "/again", "--first", "none" }, { cwd = tmp })
+  assert(unknown.code == 5 and unknown.stderr:find("no module none", 1, true) ~= nil, unknown.stderr)
+  local alone = invoke.run({ "pack", tmp .. "/p", "--first", "wide" }, { cwd = tmp })
+  assert(alone.code == 2 and alone.stderr:find("goes with --page", 1, true) ~= nil, alone.stderr)
   local fewer = assert(pack.repack(portable, {}, { "wasi-wasm32" }, "linux-x86_64")).bytes
-  local none, why = pack.page(fewer, tmp .. "/none")
+  local none, why = pack.page(fewer, tmp .. "/none", {})
   assert(none == nil and why ~= "", why)
 end

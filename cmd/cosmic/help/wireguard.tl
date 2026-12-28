@@ -109,7 +109,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a proxy into a WireGuard tunnel, or a relay",
+  about = "proxy into a WireGuard tunnel, or relay",
   usage = "<proxy|relay> ...",
   examples = {
     { line = "proxy home.conf", about = "serve a proxy into the tunnel at 127.0.0.1:1080, with no WireGuard installed" },
@@ -134,7 +134,7 @@ local command: Flags.Command = {
           about = "where the relay listens (default 127.0.0.1:1081, or 0.0.0.0:443 with --domain)" },
         ["--domain"] = { value = "name", about = "this machine's public name, to serve wss:// with a certificate for it" },
         ["--agree-tos"] = { about = "accept the certificate authority's terms of service; needed with --domain" },
-        ["--directory"] = { value = "url", about = "another ACME server's directory than Let's Encrypt's; needs --state" },
+        ["--directory"] = { value = "url", about = "use another ACME server directory instead of Let's Encrypt; needs --state" },
         ["--state"] = { value = "dir",
           about = "where the certificate is kept (default $XDG_DATA_HOME/cosmic/wireguard-relay/<name>)" },
         ["--token-file"] = { value = "file", about = "a file holding the token every client gives; needed" },

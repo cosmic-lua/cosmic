@@ -28,7 +28,7 @@ end
 
 local exempt: {string: string} = {
   ["internal/build/acme_fixture.tl:no_pause"] =
-    "a stand-in for the client's pause, whose slot declares the failure a real pause may answer",
+    "a stand-in for the client's pause, whose slot declares the failure a real pause may return",
 }
 
 local parsing: {string: string} = {
@@ -109,7 +109,7 @@ function rules.quieted_names(): {string}
 end
 
 --- Whether a module is held to the discipline: every module and main
---- of cosmic's own tree, `ci/`'s among them, not its tests, examples,
+--- of cosmic's own tree, `internal/ci/`'s among them, not its tests, examples,
 --- declarations, or generated doctests. `kind` is the module's kind as
 --- the importer staged it. `generated` is whether a generator wrote it.
 function rules.applies(kind: string, generated?: boolean): boolean

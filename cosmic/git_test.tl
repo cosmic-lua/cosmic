@@ -1132,7 +1132,7 @@ local function test_worktree_add_remove_and_prune(tmp: string)
   assert(repo:worktree_remove(path, { force = true }))
   assert(not assert(Fs.status(path)).exists and not assert(Fs.status(admin)).exists)
   local refused, refused_why = repo:worktree_remove(root)
-  assert(refused == nil and tostring(refused_why):find("no linked worktree", 1, true) ~= nil, tostring(refused_why))
+  assert(refused == nil and tostring(refused_why):find("not a linked worktree", 1, true) ~= nil, tostring(refused_why))
   -- Prune: a worktree whose directory is gone goes; a locked one stays.
   local third = tmp .. "/third"
   assert(repo:worktree_add(third, "HEAD"))

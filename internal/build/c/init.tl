@@ -296,7 +296,7 @@ end
 --- ([`internal.build.standalone`]), which bin/zig's run of internal/build/zig.tl reads and
 --- writes, as [`Fs.cache_dir`] vouches for it, or nil where it vouches for
 --- none. Withheld, every compile runs internal/build/zig.tl checked afresh: about
---- 0.8 s on the release ci/cosmic-driver.pin names, so a check of a few
+--- 0.8 s on the release internal/ci/cosmic-driver.pin names, so a check of a few
 --- files under each variant took seconds more than its compiles.
 local function standalone_compiles(variables: {string:string}): string?
   local dir, _ = Fs.cache_dir("standalone", { environment = variables })
@@ -362,7 +362,7 @@ function c.bootstrap_cosmic(root: string, variables: {string:string}, digest: st
   })
   found = cached()
   if found ~= nil then return found, "" end
-  local why = "the bootstrap cosmic ci/cosmic-driver.pin names is not cached" ..
+  local why = "the bootstrap cosmic internal/ci/cosmic-driver.pin names is not cached" ..
     (if path ~= nil then " at " .. path else "" end)
   if result == nil then
     local there_status, _ = Fs.status(script)
@@ -408,7 +408,7 @@ local function toolchain(root: string, variables: {string:string}, direct: boole
     local value = variables[name]
     if value ~= nil and value ~= "" then return nil, {}, nil end
   end
-  local pin, _ = Fs.read(root .. "/ci/cosmic-driver.pin")
+  local pin, _ = Fs.read(root .. "/internal/ci/cosmic-driver.pin")
   local cache, _ = Fs.cache_dir("zig", { environment = variables, make = false })
   if cache == nil then return nil, {}, nil end
   local install, _ = Zig.pinned_install(root, cache)
@@ -1072,7 +1072,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         if done == nil then
           local trouble = failed.message
           if failed.kind == "timeout" then
-            trouble = "clang gave no answer in " .. plural.count(limit_s, "second")
+            trouble = "clang did not finish in " .. plural.count(limit_s, "second")
           end
           for _, handle in ipairs(running) do
             local _, _ = handle:close()
@@ -1159,7 +1159,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     -- The scripts and pins only where [`bin/zig`] runs the compile.
     if not direct then
       for _, path in ipairs({ "bin/zig", "bin/cosmic-bootstrap", "bin/zig.pin", "internal/build/zig.tl",
-          "ci/cosmic-driver.pin", "ci/bootstrap-files.txt" }) do
+          "internal/ci/cosmic-driver.pin", "internal/ci/bootstrap-files.txt" }) do
         give(root .. "/" .. path)
       end
     end

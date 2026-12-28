@@ -10,70 +10,70 @@ Fix a warning rather than silencing it. `-Wcast-qual` is left out only
 because the core's calls take const-dropping casts by design.
 
 Begin a C file with a comment that says what it is, at least 20
-characters longer than its path. The build puts a `#line` directive in the
-comment's place, so that an error names the tree's file, not its copy in
-zig's cache.
+characters longer than its path. The build puts a `#line` directive in
+the comment's place, so that an error names the tree's file, not its
+copy in zig's cache.
 
 `cosmic check` runs clang's static analyzer over the same files, and
-fails on a finding. A file that names a macro of another system or
-architecture, such as `__APPLE__`, or includes a header of the tree that
-does, is also analyzed for the target that has it. So a finding in macOS
-code fails on Linux. `cosmic fix` does the same
-for each file it is given. A pass is kept in the build directory, and a file
-whose inputs have not changed is not analyzed again. No build runs the
-analyzer.
+fails on a finding. If a file uses a macro for another system or
+architecture, such as `__APPLE__`, or includes a tree header that does,
+the analyzer also runs for that target. As a result, a finding in macOS
+code fails on Linux. `cosmic fix` does the same for each file it is
+given. The build directory caches each pass, so a file whose inputs have
+not changed is not analyzed again. Builds do not run the analyzer.
 
 ## calling a vendored library
 
 The release Linux cores can link only the vendored functions that
-[`core/vendor_symbols.zig`] names. When a link fails with `undefined
-symbol: <name>` for one of them, add it there.
+[`core/vendor_symbols.zig`] lists. If a link fails with
+`undefined symbol: <name>` for a vendored function, add it there.
 
 ## a parser in Wuffs
 
 A loop over a peer's bytes that is too slow in Teal can move into the
 core in [Wuffs] rather than C, as [`core/hpack.wuffs`] and
-[`core/delta.wuffs`] did. Its compiler refuses a program unless it can
-prove that no index leaves its bounds and no sum overflows by accident.
-It does not prove that a loop ends or that the answer is right: tests do
-that. Measure first: a loop gains where many bytes become few Lua
-values.
+[`core/delta.wuffs`] do. The Wuffs compiler refuses a program unless it
+can prove that no index leaves its bounds and no sum overflows by
+accident. It does not prove that a loop ends or that the result is
+right; tests do that. Measure first: a loop gains where many bytes
+become few Lua values.
 
 - `core/NAME.wuffs` is the parser: bytes in, bytes and numbers out. It
   allocates nothing.
-- `core/NAME_wuffs.h` is the C the compiler makes of it. Do not edit it.
-- `core/NAME.c` ([`core/json.c`] for `jsontape`) includes that header, sizes the buffers and makes the Lua
-  values. Limits, and what a failure means, stay in Teal. Coverage watches
-  no function of a parser, but it watches what is inlined into this file:
-  call a method that loops over many bytes through a function declared
-  `PARSER_CALL` ([`core/wuffs.h`]) where a measurement shows a gain. The
-  marks take up to a third of the time over HTML, and nothing that shows in
-  [`core/chunks.wuffs`] and [`core/protobuf.wuffs`].
+- `core/NAME_wuffs.h` is the C that the compiler generates from it. Do
+  not edit it.
+- `core/NAME.c` ([`core/json.c`] for `jsontape`) includes that header,
+  sizes the buffers and makes the Lua values. Limits, and what a failure
+  means, stay in Teal. Coverage does not instrument parser functions,
+  but it does instrument code inlined into this file. If a measurement
+  shows a gain, call a method that loops over many bytes through a
+  function declared `PARSER_CALL` ([`core/wuffs.h`]). Coverage marks
+  take up to a third of the time over HTML, and nothing measurable in
+  [`core/chunks.wuffs`] or [`core/protobuf.wuffs`].
 
-After an edit of a `.wuffs` file, run
-[`bin/wuffs-parsers`] with Go on `PATH`, and
-commit both files. A build needs no Go.
-[`internal/build/wuffs_parsers_test.tl`] fails where the header was made
-from another text, and CI where it is not what the
-compiler makes (`bin/wuffs-parsers --check`).
+After editing a `.wuffs` file, run [`bin/wuffs-parsers`] with Go on
+`PATH` and commit both files. A build does not need Go.
+[`internal/build/wuffs_parsers_test.tl`] fails if the header was
+generated from different source, and CI fails if the header does not
+match the compiler's output (`bin/wuffs-parsers --check`).
 
-The compiler has two faults to write around: no public function may return
-`base.bool`, and one with a `base.io_reader` or `base.io_writer` argument
-may not return a status. Pass slices instead.
+The compiler has two bugs to work around: no public function may return
+`base.bool`, and a function with a `base.io_reader` or `base.io_writer`
+argument may not return a status. Pass slices instead.
 
-C that reads bytes anyone may send can move too, for the proof alone, as
-[`core/protobuf.wuffs`] did. The proof covers what the parser reads, not
-what C makes of the numbers it answers: take a length for C from a slice
-(`rest = rest[.. length]`, then `rest.length()`), so that the compiler
-demands its check.
+C that reads bytes anyone may send can move to Wuffs for the proof
+alone, as [`core/protobuf.wuffs`] does. The proof covers what the parser
+reads, not what C does with the numbers it returns. Take a length for C
+from a slice (`rest = rest[.. length]`, then `rest.length()`), so the
+compiler requires its check.
 
 ## a proof of the C
 
-[`test/proofs/run.tl`] proves with [CBMC] that some functions of the C
-around these parsers keep to their memory, for every input up to a bound.
-Its rows name the functions and the bounds. Run it after a change to a
-file it names, or to that file's parser. No CI job does. It
-needs `cbmc` on `PATH`, and all of it takes about 15 minutes:
+[`test/proofs/run.tl`] uses [CBMC] to prove that some C functions around
+these parsers stay within their memory for every input up to a bound.
+Its rows list the functions and the bounds. Run it after changing a file
+it lists or that file's parser. No CI job runs it. It needs `cbmc` on
+`PATH`, and a full run takes about 15 minutes:
 
 ```sh
 bin/cosmic test/proofs/run.tl
@@ -82,22 +82,22 @@ bin/cosmic test/proofs/run.tl tags delta
 
 A new proof is a row there:
 
-- Where the parser and the C are proven together, the bound is a few
-  bytes: the solver's time grows fast. For long inputs, put a stand-in in
-  place of the parser, which returns all that the parser may, as
-  [`test/proofs/tags_parts.h`] does. Take what it returns only from what
-  the `.wuffs` proves, or prove it apart, as
+- When proving the parser and the C together, keep the bound to a few
+  bytes because the solver's time grows fast. For long inputs, replace
+  the parser with a stand-in that returns every value the parser can, as
+  [`test/proofs/tags_parts.h`] does. Derive its return values only from
+  what the `.wuffs` file proves, or prove them separately, as
   [`test/proofs/protobuf_reader.h`] does.
-- A proof whose stand-in returns too little passes and proves nothing. So
-  each row names a fault to plant, and fails where the proof does not
-  find it.
+- A proof with a stand-in that returns too little passes and proves
+  nothing. Each row names a fault to plant, and fails if the proof does
+  not find it.
 
 ## what `cosmic fix` checks
 
-`cosmic fix` writes each C file back in Lua's own layout
-([`internal/build/c/layout.tl`]), then holds it to the items marked (checked) below, as
-[`internal/build/c/rules.tl`] defines them. A case a rule cannot see past goes in
-`exempt` there, with its reason.
+`cosmic fix` formats each C file in Lua's layout
+([`internal/build/c/layout.tl`]) and checks it against the items marked
+(checked) below, defined in [`internal/build/c/rules.tl`]. Put any case
+a rule cannot handle in `exempt` there, with its reason.
 
 ## the checklist
 
@@ -106,45 +106,46 @@ When writing or reviewing C, check for:
 - A value pushed above an open `luaL_Buffer`: only `luaL_addvalue` may
   find one there. Every other buffer call needs the buffer's own slot on
   top. (checked)
-- A pointer into a Lua string kept after the value leaves the stack. Copy
-  it first. (checked, for a string counted from the top)
+- A pointer into a Lua string kept after the value leaves the stack.
+  Copy it first. (checked, for a string counted from the top)
 - A resource held in a C local across a Lua call that can allocate: any
-  call can raise on memory. Hold it in a guard ([`core/guard.h`]), or, for
-  one the caller is to own, acquire it after everything that allocates.
+  such call can raise on memory. Hold it in a guard ([`core/guard.h`]).
+  If the caller will own it, acquire it after all allocating calls.
   (checked)
 - An integer argument cast to `int`. Use `cosmic_checkint` or
   `cosmic_optint` ([`core/check.h`]), which refuse a value that does not
   fit. (checked)
-- A binding's failure in another shape than its contract's: a degenerate
-  argument raises, and a runtime failure returns `nil` or `false`, a
-  message, and an errno ([`core/fail.h`]): `false` through
-  `cosmic_fail_effect` for one declared `boolean`, `nil` through
-  `cosmic_fail` for one declared a value, never `boolean|nil`. (checked:
-  what a binding returns, against its declaration in
-  [`core/syscalls.h`]) A binding outside the syscall table typed
-  `(T) | (nil, Failure)` in its `.d.tl` returns `nil` and a Failure
-  through `cosmic_failure`, its value alone on success.
-- A header's function returning `int` that only ever returns 0, 1 or a
-  truth: it is a pass or a fail, so it returns `bool`, true for success.
-  One forwarding a library's status stays `int`, its contract said where
-  it is declared. (checked)
+- A binding whose failure shape breaks its contract. A degenerate
+  argument raises. A runtime failure returns `nil` or `false`, a
+  message, and an errno ([`core/fail.h`]). Use `cosmic_fail_effect`
+  (`false`) for a `boolean` declaration and `cosmic_fail` (`nil`) for a
+  value declaration, never `boolean|nil`. (checked: what a binding
+  returns, against its declaration in [`core/syscalls.h`]) A binding
+  outside the syscall table typed `(T) | (nil, Failure)` in its `.d.tl`
+  returns its value alone on success, or `nil` and a Failure through
+  `cosmic_failure`.
+- A header function returning `int` that only ever returns 0, 1 or a
+  truth value. Return `bool` instead, with true for success. A function
+  forwarding a library status stays `int`, with its contract stated at
+  its declaration. (checked)
 - A function of external linkage returning the same constant on every
   path: it returns `void`. (checked)
-- A binding that returns `true` and nothing else on every path: it returns
-  nothing. (checked)
-- A function a header declares that only its own file refers to: it is
-  `static` there and out of the header. (checked, only when every C file
-  is checked at once, as CI's `cosmic check .` does)
+- A binding that returns `true` and nothing else on every path: it
+  returns nothing. (checked)
+- A function declared in a header that only its own file uses. Make it
+  `static` in that file and remove it from the header. (checked, only
+  when every C file is checked at once, as CI's `cosmic check .` does)
 - A function that never returns without `_Noreturn`.
-- A new C function without a test that enters it: a whole run fails for
-  one unless [`internal/build/c_functions.tl`] exempts it with the reason no test
-  can. Allocation-failure paths are walked on the checked core in
+- A new C function with no test that calls it. A full test run fails
+  unless [`internal/build/c_functions.tl`] exempts it with the reason no
+  test can reach it. Allocation-failure paths run on the checked core in
   [`core/allocation_test.tl`].
 
-Run the tests that reach a change to C on the checked core too, whose C
-stops at undefined behavior and failed assertions:
-`bin/cosmic test --checked cosmic/string_test.tl` builds it and runs the
-file on it. [`doc/contributing.md`] lists the rest of the checks.
+Also run tests that reach C changes on the checked core, which stops at
+undefined behavior and failed assertions. For example,
+`bin/cosmic test --checked cosmic/string_test.tl` builds the checked
+core and runs that test file on it. [`doc/contributing.md`] lists the
+rest of the checks.
 
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h

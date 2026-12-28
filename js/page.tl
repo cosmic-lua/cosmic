@@ -54,6 +54,12 @@ local record Out
   invoked: {integer: integer}
 end
 
+--- The name of the class of an object, which no module has: `Provider_` for the record that a module itself is.
+local function class_of(t: Types.Type): string
+  local name = descriptor(t):sub(2)
+  return if name:find("_", 1, true) == nil then name .. "_" else name end
+end
+
 --- The JavaScript that says what `t` is, to `core.js`.
 local function describes(out: Out, files: {string: string}, t: Types.Type): string
   local plain, of, key = PLAIN[t.kind], t.of, t.key
@@ -147,6 +153,12 @@ function Shown.parameters(one: Types.Function, into: boolean, waits: boolean): s
   return table.concat(out, ", ")
 end
 
+--- What a field is set to, which has no place to be left out.
+function Shown.given_to(one: Types.Function, waits: boolean): string
+  local param = one.params[1]
+  return if param == nil then "" else ("%s: %s"):format(param.name, Shown.type_of(param.type, true, waits)) end
+end
+
 --- What a function gives: nothing, a value, or an array of several.
 function Shown.results(all: {Types.Type}, into: boolean, waits: boolean): string
   local first = all[1]
@@ -233,7 +245,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
     end
     local args = given(one, false)
     local name = if of ~= nil then of.teal .. ":" .. one.name else out.module.name .. "." .. one.name end
-    return ("return %s(%d, %s, [%s], [%s], [%s]);"):format(if out.module.waits and not one.value then "wait" else "call" end, at - 1, quoted(name), table.concat(takes, ", "), table.concat(gives, ", "),
+    return ("return %s(%d, %s, [%s], [%s], [%s]);"):format(if out.module.waits and not one.value and one.sets ~= true then "wait" else "call" end, at - 1, quoted(name), table.concat(takes, ", "), table.concat(gives, ", "),
       if of == nil then args elseif args == "" then "this" else "this, " .. args end)
   end
   local made: mut {string: Page.Files} = {}
@@ -280,7 +292,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
           -- One that gives promises has other types than one that does not.
           if (waits[super.module or ""] == true) == module.waits then add(extends, super.ts) end
         end
-        add(js, ("class %s extends %s {"):format(descriptor(t):sub(2), if module.waits then "Waiting" else "Held" end))
+        add(js, ("class %s extends %s {"):format(class_of(t), if module.waits then "Waiting" else "Held" end))
         add(js, ("  static is = [%s];"):format(table.concat(is, ", ")))
         add(ts, ("  interface %s extends %s {"):format(short, if #extends == 0 then (if module.waits then "AsyncDisposable" else "Disposable" end) else table.concat(extends, ", ") end))
         for at, ask in ipairs(asks) do
@@ -293,9 +305,11 @@ function Page.write(library: Types.Library): {string: Page.Files}
                 add(js, ("  static ends = %s;"):format(quoted(ends)))
               end
               add(js, if one.value then ("  get %s() { %s }"):format(one.name, calls(out, one, at, t))
+                elseif one.sets == true then ("  set %s(value) { %s }"):format(one.name, (calls(out, one, at, t):gsub("^return ", "")))
                 else ("  %s(%s) { %s }"):format(one.name, given(one, true), calls(out, one, at, t)) end)
               comment(ts, one.doc, "    ")
-              add(ts, if one.value then ("    readonly %s: %s;"):format(one.name, Shown.results(one.results, false, module.waits)) else ("    %s(%s): %s;"):format(Shown.method(one.name), Shown.parameters(one, true, module.waits), Shown.given(one.results, false, module.waits)) end)
+              add(ts, if one.value then ("    get %s(): %s;"):format(one.name, Shown.results(one.results, false, module.waits))
+                elseif one.sets == true then ("    set %s(%s);"):format(one.name, Shown.given_to(one, module.waits)) else ("    %s(%s): %s;"):format(Shown.method(one.name), Shown.parameters(one, true, module.waits), Shown.given(one.results, false, module.waits)) end)
             elseif ask.does == "spells" then
               add(js, ("  toString() { return call(%d, %s, [T.self], [T.string], [this]); }"):format(at - 1, quoted(t.teal)))
               add(ts, "    toString(): string;")
@@ -305,7 +319,7 @@ function Page.write(library: Types.Library): {string: Page.Files}
           end
         end
         add(js, "}")
-        add(js, ("export const %s = T.held(%s, %s);"):format(descriptor(t), descriptor(t):sub(2), quoted(t.teal)))
+        add(js, ("export const %s = T.held(%s, %s);"):format(descriptor(t), class_of(t), quoted(t.teal)))
         add(ts, "  }")
       elseif t.kind == "record" then
         local fields: mut {string} = {}

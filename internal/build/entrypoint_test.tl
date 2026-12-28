@@ -8,7 +8,6 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local sys = require("cosmic.sys")
 
 --- The two scripts under test, and the host's programs they run: the
 --- shell and the commands they call, each granted where a host has it,
@@ -46,13 +45,13 @@ local function checkout(tmp: string): string, string
   assert(Fs.mkdirs(root .. "/bin"))
   assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.mkdirs(root .. "/sub/dir"))
-  assert(Fs.mkdirs(root .. "/ci"))
+  assert(Fs.mkdirs(root .. "/internal/ci"))
   for _, name in ipairs({ "cosmic", "cosmic-bootstrap" }) do
     assert(Fs.write(root .. "/bin/" .. name, (assert(Fs.read("bin/" .. name))), 0x1ed))
   end
   assert(Fs.write(root .. "/internal/build/paths.tl", "-- read by the stand-in, never run\n"))
   -- bin/cosmic-bootstrap runs internal/build/paths.tl standalone only where the checkout lists it.
-  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "internal/build/paths.tl\ninternal/build/zig.tl\n"))
+  assert(Fs.write(root .. "/internal/ci/bootstrap-files.txt", "internal/build/paths.tl\ninternal/build/zig.tl\n"))
   assert(Fs.write(root .. "/internal/build/zig.tl", "-- checked by the stand-in, never run\n"))
   local bootstrap = tmp .. "/bootstrap cosmic"
   assert(Fs.write(bootstrap, [[#!/bin/sh
@@ -167,8 +166,8 @@ end
 --- release, not on the tree; one that failed with the file accepted says nothing more. Either exits as any failed boot does.
 local function test_a_boot_the_pinned_release_refuses_names_the_pin(tmp: string)
   local root, bootstrap = checkout(tmp)
-  local note = "bin/cosmic: internal/build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release " ..
-    "ci/cosmic-driver.pin names, not on the tree"
+  local note = "bin/cosmic: internal/build/zig.tl is in internal/ci/bootstrap-files.txt, so it runs on the release " ..
+    "internal/ci/cosmic-driver.pin names, not on the tree"
   local refused = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = "4", ZIG_TL_REFUSED = "1" })
   assert(refused.code == 3, tostring(refused.stderr))
   assert(tostring(refused.stderr):find(note, 1, true), tostring(refused.stderr))
@@ -189,7 +188,7 @@ end
 
 --- A pin of the release `digest` in the checkout `root`.
 local function pin(root: string, digest: string)
-  assert(Fs.write(root .. "/ci/cosmic-driver.pin", "commit\nurl\n" .. digest .. "\n"))
+  assert(Fs.write(root .. "/internal/ci/cosmic-driver.pin", "commit\nurl\n" .. digest .. "\n"))
 end
 
 --- A checkout whose bin/cosmic-bootstrap is a stand-in that appends a line to `$CALLS` and answers `$BASE/tree`, the
@@ -293,27 +292,4 @@ local function test_a_kept_answer_is_not_taken_where_others_could_have_written(t
   assert(Fs.symlink(real .. "/moved", record))
   assert(asked(tmp, root, base) == 1, "a linked record was taken")
   assert(asked(tmp, root, base) == 0, "the linked record was not replaced")
-end
-
---- The kept answer is taken only where this user owns the record and each directory the tool is reached through: given
---- to another user in turn, each has the resolver asked. Only root may give a file away, and no sandboxed worker is
---- root: .github/scripts/root-tests.sh runs it.
-local function test_a_kept_answer_another_user_owns_is_not_taken(tmp: string)
-  local root = kept_checkout(tmp)
-  local real = assert(Fs.absolute(tmp))
-  local base = real .. "/xdg/cosmic/trees"
-  assert(asked(tmp, root, base) == 1 and asked(tmp, root, base) == 0)
-  local function gave(path: string, uid: integer): boolean
-    local _, _, refused = sys.lchown(path, uid, sys.getegid())
-    return refused == nil
-  end
-  local record = record_of(tmp, root)
-  for _, path in ipairs({ record, base, base .. "/tree", real .. "/xdg", real .. "/xdg/cosmic" }) do
-    if not gave(path, sys.geteuid() + 1) then
-      Test.skip("this user cannot give a file to another", "root")
-    end
-    assert(asked(tmp, root, base) == 1, "the kept answer was taken though another user owns " .. path)
-    assert(path == record or gave(path, sys.geteuid()))
-    assert(asked(tmp, root, base) == 0, path)
-  end
 end
