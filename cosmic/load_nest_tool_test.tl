@@ -1,8 +1,9 @@
 --- [`cosmic.load`] and [`cosmic.teal`] in a test of a project, in the sandbox that a run of its tests makes.
 
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local tool_fixture = require("internal.build.tool_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } } }
 
@@ -48,6 +49,12 @@ local function test_it_checks()
   assert(#found == 1 and found[1]!.line == 3, tostring(#found))
 end
 ]==]))
-  local ran = tool_fixture.cosmic(tmp, { "test" })
-  assert(ran.code == 0 and ran.out:find("sandbox: each worker is held to its inputs", 1, true) ~= nil, ran.out .. ran.err)
+  -- In the sandbox also where this test runs without one.
+  local env = Test.environment()
+  env["COSMIC_TEST_SANDBOX"] = "1"
+  local started = Test.cosmic({ "test" }, { cwd = tmp, env = env, stdout = "capture", stderr = "capture",
+    timeout_ns = Clock.seconds(60) })
+  local ran = assert(Child.run(started.argv, started.options))
+  local out = (ran.stdout or "") .. (ran.stderr or "")
+  assert(ran.code == 0 and out:find("sandbox: each worker is held to its inputs", 1, true) ~= nil, out)
 end
