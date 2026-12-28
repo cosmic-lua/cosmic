@@ -85,6 +85,7 @@
         },
         {name: "move the tree to a path with a space", run: "cosmic-ci place-tree"},
         {name: "build and boot", run: "cosmic-ci platform boot"},
+        {name: "watch", run: "for i in 1 2 3; do COSMIC_TEST_SANDBOX=0 bin/cosmic test --all cosmic/watch_test.tl cosmic/watch_example.tl || bad=1; done; COSMIC_TEST_SANDBOX=0 bin/cosmic test $(ls cosmic/volume*_test.tl) && test -z \"$bad\""},
         {name: "run the native suite", run: "cosmic-ci platform local-suite"},
         {name: "run the darwin suite", run: "cosmic-ci platform darwin-suite"},
         {
