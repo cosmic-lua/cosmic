@@ -1465,7 +1465,7 @@ local function sweep(temporary: string)
 end
 
 --- Copies the file `node` of `files` to a new file at `path`.
-local function copied(files: VolumeFiles, node: Node, path: string): (true) | (nil, string, integer)
+local function copied(files: Files, node: Node, path: string): (true) | (nil, string, integer)
   local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
   if to == nil then return nil, why, errno end
   local put, put_why, put_errno = files:copy(node.id, to)
