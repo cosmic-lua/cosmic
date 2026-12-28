@@ -1012,7 +1012,8 @@ local services: {Kind:Service} = {
         -- Every pump of a child watches all its streams. Another task reading a streamed output may be waiting on
         -- this descriptor for the bytes this read took. Wake it to find them queued, because the descriptor will not
         -- wake it again.
-        if stream.streamed then Poll.answer(fd, sys.POLLIN) end
+        -- One that waits for the child learns so when what is held for a volume's file is due.
+        if stream.streamed or stream.sink ~= nil then Poll.answer(fd, sys.POLLIN) end
       end
     end,
     broken = function(e: Entry, trouble: string) fail_stream(assert(e.output), trouble) end,

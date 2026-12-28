@@ -30,25 +30,33 @@ local function test_a_program_without_volumes_is_in_no_other_directory(tmp: stri
   assert(held == nil and tostring(why):find("cwd is in a mounted volume", 1, true) ~= nil, tostring(why))
 end
 
---- What a program writes to a file of a volume is held for larger writes, but not until the program ends.
+--- What a program writes to a file of a volume is there while the program runs: a short output at once, in its place among
+--- what others write there, and the end of a long one, which is held for larger writes, soon after.
 local function test_an_output_is_in_the_volume_while_the_program_runs(tmp: string)
   local volume <close> = assert(Volume.memory())
   assert(volume:mount(tmp .. "/v"))
   local path = tmp .. "/v/out"
   local output, input = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT)), assert(sys.pipe())
-  local running <close> = assert(Child.start({ "/bin/sh", "-c", "echo one; read line; echo two" },
+  local running <close> = assert(Child.start({ "/bin/sh", "-c", "echo one; read line; echo \"$line$line$line$line$line$line$line$line\"; read line; echo two" },
     { stdin = input.reader, stdout = output, timeout_ns = LONG }))
   assert(sys.close(input.reader))
-  assert(sys.close(output))
-  while Fs.read(path) == "" do
-    assert(not assert(running:try_wait()).finished)
-    assert(Clock.sleep(Clock.ms(5)))
+  local feed = Stream.from_fd(input.writer)
+  local function holds(size: integer)
+    while assert(Fs.stat(path)).size < size do
+      assert(not assert(running:try_wait()).finished)
+      assert(Clock.sleep(Clock.ms(5)))
+    end
   end
-  assert(Fs.read(path) == "one\n")
+  holds(4)
+  assert(sys.write(output, "between\n"))
+  assert(sys.close(output))
+  local line = ("x"):rep(50000)
+  assert(sys.write(input.writer, line .. "\n"))
+  holds(400013)
   assert(sys.write(input.writer, "go\n"))
-  assert(sys.close(input.writer))
   assert(assert(running:wait()).ok)
-  assert(Fs.read(path) == "one\ntwo\n")
+  assert(feed:close())
+  assert(Fs.read(path) == "one\nbetween\n" .. line:rep(8) .. "\ntwo\n")
 end
 
 --- A parent that is killed leaves the copy. It stays while the program runs, and the next start from a volume then
