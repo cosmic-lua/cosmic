@@ -1398,7 +1398,7 @@ local function handed(cwd?: string): Mounts.Handed
   end
   local fields: mut {string} = { if lasting then directory or "" else "" end }
   local keys: mut {string} = {}
-  -- To mount at a name that leads through a link gives the other name too.
+  -- A mount at a name that leads through a link has two names, and is told once, by both.
   local linked: mut {string: boolean} = {}
   for _, mount in ipairs(mounts) do
     if mount.directory ~= mount.resolved then linked[mount.resolved] = true end
@@ -1414,6 +1414,7 @@ local function handed(cwd?: string): Mounts.Handed
     -- One in memory is this process's own.
     if source ~= nil then
       fields[#fields + 1] = mount.directory
+      fields[#fields + 1] = mount.resolved
       fields[#fields + 1] = source
       fields[#fields + 1] = (if mount.files.snapshot ~= nil then tostring(mount.files.snapshot) else "" end)
       local key = mount.files.key
@@ -1526,41 +1527,91 @@ function VolumeCalls.unpacked(text: string): {string}
   end
 end
 
---- Puts the root of `files` at `directory`, an absolute path whose parent is there.
---- It takes the place of a locked one there.
+--- Mounts `files` as the program that started this one had it: at the clean path `directory`, and at `direct`, the same
+--- with no link on the way. Neither is looked up, as what leads there may have been that program's alone.
+function VolumeCalls.adopt(files: VolumeFiles, directory: string, direct: string)
+  if #mounts == 0 then
+    outside = system_directory()
+    install()
+  end
+  turns = turns + 1
+  mounts[#mounts + 1] = { directory = direct, resolved = direct, files = files, turn = turns }
+  if directory ~= direct then
+    mounts[#mounts + 1] = { directory = directory, resolved = direct, files = files, turn = turns }
+  end
+  table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
+end
+
+--- Puts the root of `files` at `directory`, an absolute path whose parent is there. It takes the place of a volume there
+--- that is locked, and of a directory of [`VolumeCalls.lead`].
 function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil, string, integer)
   local clean = tidy(directory)
-  for _, mount in ipairs(mounts) do
-    if mount.files.locked and mount.directory == clean then
-      local _ = VolumeCalls.unmount(mount.files, clean)
-      break
-    end
-  end
-  if #mounts == 0 then outside = system_directory() end
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
-  for _, mount in ipairs(mounts) do
-    if mount.directory == clean or mount.resolved == clean then
-      return nil, refused(volume_files.EBUSY)
-    end
-  end
   local there, why, errno = sys.stat(parent(clean))
   if there == nil then return nil, why, errno end
   if there.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
   local above, above_why, above_errno = sys.realpath(parent(clean))
   if above == nil then return nil, above_why, above_errno end
   local whole = (if above == "/" then "" else above end) .. clean:match("/[^/]*$")!
-  for _, mount in ipairs(mounts) do
-    if mount.resolved == whole then return nil, refused(volume_files.EBUSY) end
+  local before = mounts
+  local locked: VolumeFiles? = nil
+  for _, mount in ipairs(before) do
+    if mount.directory == clean and mount.files.locked then locked = mount.files end
   end
-  if #mounts == 0 then install() end
-  turns = turns + 1
-  mounts[#mounts + 1] = { directory = whole, resolved = whole, files = files, turn = turns }
-  if clean ~= whole then
-    mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files, turn = turns }
+  for _, mount in ipairs(before) do
+    local here_too = mount.directory == clean or mount.resolved == clean or
+      mount.directory == whole or mount.resolved == whole
+    if here_too and mount.files ~= locked and not mount.files.placeholder then
+      return nil, refused(volume_files.EBUSY)
+    end
   end
-  table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
+  -- Who is in the one that goes is then in the new one.
+  local entered = false
+  for _, mount in ipairs(before) do
+    if mount.directory == clean or mount.directory == whole then
+      entered = entered or (inside ~= nil and inside!.mount.files == mount.files)
+      local _ = VolumeCalls.unmount(mount.files, mount.directory)
+    end
+  end
+  VolumeCalls.adopt(files, clean, whole)
+  if entered then local _, _, _ = calls_chdir(whole) end
   return true
+end
+
+--- Has a directory at `path` and at each place above it. A new one is a volume that `empty` gives. Where the path is
+--- `straight`, no part of it was a link for the program that mounted a volume beneath it, so one that the disk has is hidden.
+local function lead_to(path: string, straight: boolean, empty: function(): VolumeFiles)
+  if path == "/" then return end
+  if not straight then
+    local st, _, _ = calls_stat(path)
+    if st ~= nil and st.kind == "dir" then return end
+  end
+  -- One that is locked tells nothing of what it holds.
+  local mount = mount_of(path)
+  if mount ~= nil and mount.files.locked then return end
+  lead_to(parent(path), straight, empty)
+  if straight then
+    local st, _, _ = calls_lstat(path)
+    if st ~= nil and st.kind == "dir" then return end
+  end
+  local files = empty()
+  local mounted, _, _ = VolumeCalls.mount(files, path)
+  -- What a link leads to may be a volume that was not at this name.
+  if mounted == nil then VolumeCalls.adopt(files, path, path) end
+end
+
+--- Has a directory at each place above a mount where there is none: one that `empty` gives, which holds nothing but the way
+--- to that mount.
+function VolumeCalls.lead(empty: function(): VolumeFiles)
+  -- What is added is among the mounts at once.
+  local given: mut {Mount} = {}
+  for i, mount in ipairs(mounts) do
+    given[i] = mount
+  end
+  for _, mount in ipairs(given) do
+    lead_to(parent(mount.directory), mount.directory == mount.resolved, empty)
+  end
 end
 
 --- Takes `files` from `directory`, or from every directory where that is nil. Its descriptors stay open.
