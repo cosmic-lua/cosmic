@@ -28,6 +28,9 @@ local AT_ONCE <const> = 4
 --- What opens the disk of a machine, and what the machine puts into the requests of its programs.
 local DISK_KEY <const>, KEY <const> = ("k"):rep(32), "sk-of-the-person-0123456789"
 
+--- Why a host does not go on from an image that its key does not open.
+local UNOPENED <const> = "the image is of another key, or not whole"
+
 local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 
 --- One run of the program, while it lasts.
@@ -38,9 +41,10 @@ local record Running
   mut said: string
 end
 
---- What a host of a case is given: the image that it is saved to, and the database of the program.
+--- What a host of a case is given: the image that it is saved to, the file of its key, and the database of the program.
 local record Files
   image: string
+  key: string
   database: string
 end
 
@@ -124,6 +128,7 @@ local function main(words: {string}): integer
   local database = scratch .. "/program.db"
   assert(Fs.write(database, database_of(program)))
   assert(Fs.write(scratch .. "/tool.db", database_of(tool)))
+  assert(Fs.write(scratch .. "/key", ("i"):rep(32)))
   local failed = 0
 
   --- Runs a host for `case` to its end and adds what it prints to `run`. Saves it once `run` has `saves`, or else has it
@@ -133,6 +138,8 @@ local function main(words: {string}): integer
     if case.saves ~= nil then
       argv[#argv + 1] = "--image"
       argv[#argv + 1] = files.image
+      argv[#argv + 1] = "--image-key"
+      argv[#argv + 1] = files.key
     end
     for _, option in ipairs(case.options or {}) do
       argv[#argv + 1] = option
@@ -173,11 +180,12 @@ local function main(words: {string}): integer
   local function passes(case: Case, root: string): boolean
     local began = Clock.monotonic_ns()
     local run: Running = { root = root, said = "" }
-    local files: Files = { image = root .. ".image", database = if case.tool == true then scratch .. "/tool.db" else database end }
+    local files: Files = { image = root .. ".image", key = scratch .. "/key", database = if case.tool == true then scratch .. "/tool.db" else database end }
     local saved = true
     if case.between ~= nil then
-      files = { image = files.image, database = root .. ".db" }
+      files = { image = files.image, key = root .. ".key", database = root .. ".db" }
       assert(Fs.write(files.database, assert(Fs.read(database))))
+      assert(Fs.write(files.key, assert(Fs.read(scratch .. "/key"))))
     end
     if case.saves ~= nil then
       saved = Child.shell_status(runs(case, run, files, case.saves)) == 137 and assert(Fs.stat(files.image)).size > 0
@@ -195,6 +203,8 @@ local function main(words: {string}): integer
     if case.reads ~= nil then run.said = case.reads(run.said) end
     local passed = saved and ended.code == 0 and run.said == wanted
     if case.refused ~= nil then passed = passed and (ended.stderr or ""):find(case.refused, 1, true) ~= nil end
+    -- An image is used once, and one that this key does not open stays.
+    if case.saves ~= nil then passed = passed and (Fs.stat(files.image) ~= nil) == (case.refused == UNOPENED) end
     print(("%s %s, %d ms"):format(if passed then "passed" else "FAILED" end, case.name, (Clock.monotonic_ns() - began) // 1000000))
     if not passed then print("it ended with " .. tostring(Child.shell_status(ended)) .. " and printed:\n" .. run.said .. (ended.stderr or "") .. "instead of:\n" .. wanted!) end
     return passed
@@ -244,7 +254,17 @@ local function main(words: {string}): integer
       { name = "saved held", words = { "naps" }, saves = "naps\n", prints = "naps\nslept it all true\n", options = { "--policy", '{"paths":[{"path":"/","letters":"rwxc"}]}' } },
       { name = "saved, then cut short", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
         assert(Fs.write(files.image, assert(Fs.read(files.image)):sub(1, -5000)))
-      end, refused = "the image is not whole" },
+      end, refused = UNOPENED },
+      { name = "saved, then one byte changed", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
+        local image = assert(Fs.read(files.image))
+        local at = #image - 100000
+        assert(Fs.write(files.image, image:sub(1, at - 1) .. string.char(image:byte(at)! ~ 1) .. image:sub(at + 1)))
+      end, refused = UNOPENED },
+      { name = "saved, then another key", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
+        -- The program's own words are in its memory, and not to be read in the file.
+        assert(assert(Fs.read(files.image)):find("slept it all", 1, true) == nil)
+        assert(Fs.write(files.key, ("j"):rep(32)))
+      end, refused = UNOPENED },
       { name = "saved, then changed", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
         assert(Fs.write(files.database, assert(Fs.read(files.database))))
       end, refused = "a file that a program had open has changed" },
