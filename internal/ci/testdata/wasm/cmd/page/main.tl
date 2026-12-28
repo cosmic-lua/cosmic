@@ -18,6 +18,7 @@ local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
 local Volume = require("cosmic.volume")
+local Watch = require("cosmic.watch")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 
@@ -36,6 +37,8 @@ local function in_child(word: string): integer
   elseif word == "get" then
     local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
     print("child got " .. reply.body)
+  elseif word:sub(1, 1) == "/" then
+    assert(Fs.write(word, "by a child"))
   elseif word == "becomes safe" then
     local argv, env, _, _ = Proc.relaunch_command({ "safe" })
     if argv == nil then error(tostring(env)) end
@@ -416,6 +419,57 @@ local function offered(): integer
   return 0
 end
 
+--- What a watch tells of files, in the page's own directory and in a volume: of the changes of this program and of a child, and of
+--- one that no program of this host makes.
+local function watches(): integer
+  local volume <close> = assert(Volume.open("/tmp/watched.db"))
+  assert(volume:mount("/tmp/volume"))
+  Poll.run(function()
+    for _, at in ipairs({ "/tmp/watched", "/tmp/volume" }) do
+      assert(Fs.mkdirs(at .. "/dir"))
+      assert(Fs.write(at .. "/file", "one"))
+      local watch <close> = assert(Watch.open({ at .. "/file", at .. "/dir", at .. "/none" }))
+      local function told(after: string)
+        local names: mut {string} = {}
+        local changed = watch:wait(Clock.seconds(20))
+        while changed ~= nil do
+          for _, name in ipairs(changed) do
+            if not table.concat(names, " "):find(name, 1, true) then
+              names[#names + 1] = name:sub(#at + 2)
+            end
+          end
+          changed = watch:wait(Clock.ms(50))
+        end
+        table.sort(names)
+        print(after .. ": " .. table.concat(names, " "))
+      end
+      assert(Fs.append(at .. "/file", "two"))
+      told("an append")
+      assert(Fs.write(at .. "/file", "three"))
+      told("another file in its place")
+      local _ = child(at .. "/file", { timeout_ns = Clock.seconds(20) })
+      told("a child's")
+      local _ = child(at .. "/dir/new", { timeout_ns = Clock.seconds(20) })
+      told("a child's in the directory")
+      assert(Fs.append(at .. "/dir/new", "more"))
+      told("an append there")
+      assert(Fs.write(at .. "/none", "some"))
+      told("a new file")
+      assert(sys.chmod(at .. "/file", 0x180))
+      told("a mode")
+      assert(Fs.rename(at .. "/dir", at .. "/moved"))
+      told("a move")
+      assert(Fs.write(at .. "/beside", "x"))
+      local _, quiet = watch:wait(Clock.ms(50))
+      print("beside them " .. tostring(quiet))
+    end
+    local watch <close> = assert(Watch.open({ "/shared/shared.db" }))
+    print("the page writes")
+    print("told of " .. assert(watch:wait(Clock.seconds(20)))[1]!)
+  end)
+  return 0
+end
+
 --- What a child does with the files that its parent serves.
 local function uses_directory(): integer
   print("has " .. table.concat(assert(Fs.list("/windows")), " ") .. ", " .. assert(Fs.read("/windows/body")))
@@ -502,6 +556,7 @@ local function main(words: {string}): integer
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
   if word == "pipes" then return pipes() end
+  if word == "watches" then return watches() end
   if word == "directories" then return serves_directory() end
   if word == "directory" then return uses_directory() end
   if word == "turns" then return two_writers() end

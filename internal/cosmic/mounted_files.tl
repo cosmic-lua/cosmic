@@ -39,6 +39,15 @@ local record Opening
   waits: boolean
 end
 
+--- What a file was at one moment, for a watch to compare.
+local record Mark
+  --- Its path; "" once it has none.
+  name: string
+  --- What stands for its bytes and its mode, or for the names in a directory and the files there. Each change makes
+  --- another of it.
+  state: string
+end
+
 local interface Files
   --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
   --- nobody but this process has.
@@ -60,6 +69,13 @@ local interface Files
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
 
+  --- Called after each change of files that nobody but this process has. [`./internal/cosmic/volume_calls.tl`] sets it, for
+  --- those who watch.
+  mut told?: function()
+
+  --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
+  --- cannot be watched is refused.
+  marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
   --- What is at `path`, or nil and ENOENT.
   find: function(Files, path: string): (Node) | (nil, string, integer)
   --- The open file `id`, which may have lost its name; ENOENT where it is gone for good.
@@ -101,6 +117,7 @@ end
 
 local record MountedFiles
   type Node = Node
+  type Mark = Mark
   type Holder = Holder
   type Opening = Opening
   type Files = Files
