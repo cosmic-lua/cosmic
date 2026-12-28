@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.mcp.server`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.mcp.server`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -28,11 +27,9 @@ local record Divided
   quotient: number
 end
 
---- A server of one tool over HTTP, which lets in a request that holds
---- its token. Its arguments and its result are records, which give its schemas.
---- A call's arguments are held to theirs before the handler runs, and a
---- failure the handler returns goes to the model as a result it can read.
---- A program that serves the client that started it calls
+--- Serves one tool over HTTP and accepts requests that carry its token. Record types define the tool's argument and
+--- result schemas. Arguments are checked against their schema before the handler runs. If the handler returns a
+--- failure, the model receives it as a readable result. A program that serves the client that started it calls
 --- `server:serve_stdio()` in place of the handler.
 function Example.new()
   local server = McpServer.new{
@@ -71,10 +68,10 @@ function Example.new()
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
---- One message answered with no transport, as a test of a server asks it.
+--- Handles one message with no transport, as a server test does.
 function Example.answer()
   local server = McpServer.new{ info = { name = "empty", version = "1.0.0" } }
-  -- A client of an earlier revision opens with `initialize`, which this one refuses.
+  -- A client of an earlier revision opens with `initialize`, which the server refuses.
   local old = server:answer('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}')
   print(old.status, old.body)
   local refusal = assert(Json.object_of(assert(Json.decode_object(assert(old.body)))["error"]))

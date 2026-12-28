@@ -1,23 +1,18 @@
---- HTTP/2 for [`Server.serve`] (RFC 9113): one connection's streams, each
---- request handed to the server's handler in a task of its own, its body
---- a Reader read as the client sends it and its reply sent as HEADERS and
---- DATA under the client's windows. The frame codec is
---- [`cosmic.http.h2`]'s and the header compression [`cosmic.http.hpack`];
---- what the client does alike is [`cosmic.http.h2_connection`]'s, and the
---- rules of a header list are [`cosmic.http.h2_rules`]'s.
+--- HTTP/2 for [`Server.serve`] (RFC 9113). Each request on a connection runs the server's handler in its own task.
+--- The request body is a Reader fed as the client sends data, and the reply goes out as HEADERS and DATA within the
+--- client's windows. Frame encoding lives in [`cosmic.http.h2`], header compression in [`cosmic.http.hpack`], shared
+--- connection logic in [`cosmic.http.h2_connection`], and header-list rules in [`cosmic.http.h2_rules`].
 ---
---- What a client may make the server hold is bounded: the streams whose
---- handlers run at once (`max_streams`, and a stream the client resets
---- counts until its handler returns, so resetting streams as fast as
---- they open runs no more handlers: CVE-2023-44487), a header block
---- (CONTINUATION frames counted with their heads: CVE-2024-27316), the
---- body bytes not yet read (the windows), what waits to be written (the
---- reader stops reading while the client does not take it: CVE-2019-9512,
---- CVE-2019-9515), and the frames that make work and no progress -- PING,
---- SETTINGS, PRIORITY, RST_STREAM, a refused stream, an empty DATA or
---- CONTINUATION, a frame of a type RFC 9113 does not name -- which spend
---- from a budget that refills with time, past which the connection ends
---- with ENHANCE_YOUR_CALM (CVE-2019-9518 and kin).
+--- The server bounds what a client can make it hold:
+---
+--- - Concurrent handlers (`max_streams`). A reset stream still counts until its handler returns, so rapid resets
+---   cannot start extra handlers (CVE-2023-44487).
+--- - Header blocks, counting CONTINUATION frames with their head (CVE-2024-27316).
+--- - Unread request body bytes, bounded by flow-control windows.
+--- - Queued writes. The reader stops reading when the client stops taking data (CVE-2019-9512, CVE-2019-9515).
+--- - Frames that make work without progress: PING, SETTINGS, PRIORITY, RST_STREAM, refused streams, empty DATA or
+---   CONTINUATION frames, and frame types not in RFC 9113. These spend from a budget that refills over time;
+---   exhausting it ends the connection with ENHANCE_YOUR_CALM (CVE-2019-9518 and kin).
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
@@ -44,26 +39,22 @@ local record h2_server
     path: string
     --- What follows its first "?", "" when none.
     query: string
-    --- The fields by name, a repeated name's values joined as HTTP/1's
-    --- are; `host` is the `:authority` where one was sent.
+    --- The fields by name, with repeated values joined as in HTTP/1. `host` holds `:authority` when sent.
     headers: {string: string}
-    --- The content-length, 0 for a request whose HEADERS ended it, nil
-    --- where neither says.
+    --- The content-length, 0 if HEADERS ended the stream, or nil if neither is set.
     length?: integer
     --- The client sent `Expect: 100-continue`.
     continue: boolean
   end
 
-  --- A request's body, as the handler reads it: as [`wire.Body`]
-  --- says, its `state` and `failure` telling how it stands.
+  --- A request's body as the handler reads it. Like [`wire.Body`], `state` and `failure` report its status.
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: wire.BodyState
-    --- Nil until it fails; then why, which each read returns until the
-    --- body is closed.
+    --- Nil until the body fails; then the failure, which each read returns until the body is closed.
     mut failure?: Failure
-    --- Holds the body to `bytes`: false, the body now "over", where its
-    --- content-length or what came already is past them.
+    --- Limits the body to `bytes`. Returns false and marks the body "over" if its content-length or the bytes already
+    --- received exceed `bytes`.
     limit: function(Body, bytes: integer): boolean
   end
 
@@ -73,12 +64,10 @@ local record h2_server
     head: Head
     --- Its body.
     body: Body
-    --- Whether the client has gone: reset the stream, or ended the
-    --- connection.
+    --- Returns true if the client reset the stream or ended the connection.
     gone: function(): boolean
-    --- Waits until `gone`, at most `timeout_ns` (no limit when nil):
-    --- true once it is, false once the time passes or the task is
-    --- cancelled.
+    --- Waits until `gone` is true, for at most `timeout_ns` (no limit when nil). Returns true when the client is
+    --- gone, or false on timeout or task cancellation.
     wait_gone: function(timeout_ns?: integer): boolean
   end
 
@@ -92,25 +81,22 @@ local record h2_server
     body?: string | Stream.Reader
     --- Its size, as [`wire.Reply`]'s `length`.
     length?: integer
-    --- A Reader closed, from another task, once the client goes: a
-    --- stream that lasts as long as its client.
+    --- A Reader closed from another task when the client disconnects, for a stream that lasts as long as its client.
     watched?: Stream.Reader
   end
 
   --- How a connection is served.
   record Options
-    --- Calls the handler: the reply to send, or nil to send none (the
-    --- stream is gone). It raises nothing.
+    --- Handles a request and returns the reply to send, or nil to send none (the stream is gone). Does not raise.
     handle: function(Call): Reply?
     --- Takes a trouble the server's operator should see.
     report: function(trouble: string)
     --- The Date of a reply sent now.
     date: function(): string
-    --- Told when the connection has no stream open (true) and when it
-    --- has one again (false).
+    --- Called with true when the connection has no open streams, and false when a stream opens.
     idle: function(idle: boolean)
-    --- Given, once, what ends the connection gracefully: a GOAWAY, the
-    --- streams open finishing, and no new one.
+    --- Called once with a function that ends the connection gracefully: it sends GOAWAY, lets open streams finish,
+    --- and accepts no new ones.
     started: function(stop: function())
     --- The most streams whose handlers run at once.
     max_streams: integer
@@ -121,9 +107,8 @@ local record h2_server
     --- The most bytes of a field, or of the request line, as HTTP/1.1
     --- writes it.
     line_bytes: integer
-    --- How long any one wait of a body's read takes, and how long in all
-    --- replies wait for the client's window before it has taken another
-    --- [`PACE`] bytes of them.
+    --- Maximum wait for a single body read, and total time replies may wait for the client's window before the client
+    --- takes another [`PACE`] bytes.
     timeout_ns: integer
     --- How long a connection with no stream open is kept.
     idle_ns: integer
@@ -147,19 +132,15 @@ local STREAM_WINDOW <const> = 256 * 1024
 --- The window of the connection, all its streams' bodies together: given
 --- back as a handler reads, so it bounds the bytes a connection holds.
 local CONNECTION_WINDOW <const> = 1024 * 1024
---- The largest frame a client may send, as its SETTINGS name it: a large
---- body then comes in a quarter of the frames. What a connection may hold
---- is bounded by its window, by `HEADS_HELD` of the largest header lists
---- and by one frame not yet whole, for which a handler's read waits at
---- most `timeout_ns`.
+--- The largest frame a client may send, advertised in SETTINGS, so a large body arrives in a quarter of the frames.
+--- Connection memory is bounded by the connection window, `HEADS_HELD` maximum-size header lists, and one incomplete
+--- frame (for which a read waits at most `timeout_ns`).
 local READ_FRAME_SIZE <const> = 64 * 1024
---- How many of the largest header lists the streams of a connection
---- may hold at once: past them a stream is refused, so a client cannot
---- make each of `max_streams` streams hold one (HPACK makes a large one
---- a few bytes on the wire).
+--- Maximum number of full-size header lists a connection's streams may hold at once. Past this limit, new streams are
+--- refused so a client cannot fill every stream in `max_streams` (HPACK compresses a large list to a few bytes).
 local HEADS_HELD <const> = 8
---- How many bytes of its replies a client must take for each `timeout_ns`
---- they wait for its window: as many as one write of an HTTP/1.1 reply.
+--- Bytes of reply data a client must take per `timeout_ns` spent waiting for its window, matching one HTTP/1.1 reply
+--- write.
 local PACE <const> = 64 * 1024
 --- The most one write sends, but for a head in one larger frame.
 local WRITE_MOST <const> = 64 * 1024
@@ -169,8 +150,7 @@ local FRAME_MOST <const> = WRITE_MOST - h2_rules.HEAD_BYTES
 --- How long the writer has to send what is queued once the connection ends.
 local FLUSH_NS <const> = Clock.seconds(1)
 
---- A Reader of `first`, then of `rest`: the bytes read past the preface
---- of a connection in the clear, before its own.
+--- Reads `first`, then `rest`: used for bytes already read past a cleartext connection's preface.
 local class Prefixed is Stream.Reader
   mut first: string
   rest: Stream.Reader
@@ -225,13 +205,13 @@ local record Exchange is h2_connection.Exchange
   mut reset: boolean
   --- The reply was sent whole.
   mut done: boolean
-  --- How many bytes its reply waits to queue, 0 for a head; whether it is
-  --- the reply's turn to; and whether the wait is counted in `short`.
+  --- Bytes the reply is waiting to queue (0 for a head), whether it is the reply's turn to send, and whether the wait
+  --- is counted in `short`.
   mut want: integer
   mut turn: boolean
   mut short: boolean
-  --- When that last changed, what its own waits then came to, reckoned as
-  --- the connection's are, and the connection's `fresh_at` at the time.
+  --- When `short` last changed, the stream's accumulated wait time at that point (counted like the connection's), and
+  --- the connection's `fresh_at` then.
   mut short_at: integer
   mut short_ns: integer
   mut fresh: integer
@@ -257,7 +237,7 @@ local function give_back_stream(c: Link, x: Exchange, n: integer)
   if not x.released and not x.remote_ended then h2_connection.give_back(c.core, x.flow, x.id, n) end
 end
 
---- Takes `x` off the streams frames go to, giving back what it held.
+--- Removes `x` from the active streams and returns its held window bytes.
 local function release(c: Link, x: Exchange)
   if x.released then return end
   x.released = true
@@ -304,7 +284,7 @@ local function remote_end(c: Link, x: Exchange)
   if x.done then release(c, x) end
 end
 
---- Why a body past its limit of `bytes` fails.
+--- Returns the failure for a body that exceeds `bytes`.
 local function past(bytes: integer): Failure
   return Failure.coded("http: the body is past " .. String.counted(bytes, "byte"), 413)
 end
@@ -398,8 +378,8 @@ local class RequestBody is h2_server.Body
   end
 end
 
---- Why `fields` is no request's header list (a malformed request: a
---- stream error), or the status the server answers it with, or its head.
+--- Returns the request head for `fields`, or nil with the reason `fields` is malformed (a stream error) or the status
+--- the server sends.
 local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: boolean):
     (h2_server.Head) | (nil, string, integer)
   local pseudo: mut {string: string} = {}
@@ -492,26 +472,24 @@ local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: b
     continue = continued }
 end
 
---- What the client's windows let `x`'s reply send now of what it waits to:
---- 1 for a head, which no window bounds.
+--- Returns how many bytes of `x`'s waiting reply the client's windows allow now, or 1 for a head (which is not
+--- bounded by a window).
 local function window_of(c: Link, x: Exchange): integer
   if x.want == 0 then return 1 end
   return math.min(x.want, c.core.flow.send_window, x.flow.send_window, c.core.peer_frame_size, FRAME_MOST)
 end
 
---- What the waits of `x`'s reply for the client's window come to since the
---- connection last counted from 0, the time it did not wait taken off.
+--- Returns the net time `x`'s reply has waited for the client's window since the connection last counted from 0,
+--- subtracting time spent not waiting.
 local function short_for(c: Link, x: Exchange, now: integer): integer
   local before = if x.fresh == c.fresh_at then x.short_ns else 0 end
   local since = now - math.max(x.short_at, c.fresh_at)
   return if x.short then before + since else math.max(0, before - since) end
 end
 
---- Counts `x` among the replies that wait for the client's window, or no
---- more. The time during which any of them does counts against the
---- connection, and the time during which none does counts back. A bound for
---- each reply would leave the connection up for as long as the client gave
---- one a byte of window before its time, or opened another.
+--- Adds or removes `x` from the replies waiting for the client's window. Time with any waiting reply counts against
+--- the connection, and time with none counts back down. A per-reply limit would let a client keep the connection
+--- alive by trickling a byte of window or opening new streams.
 local function set_short(c: Link, x: Exchange, short: boolean)
   if x.short == short then return end
   local now = Clock.monotonic_ns()
@@ -528,16 +506,15 @@ local function set_short(c: Link, x: Exchange, short: boolean)
   end
 end
 
---- Counts afresh what replies wait for the client's window.
+--- Resets the connection's window-wait counter.
 local function short_afresh(c: Link)
   local now = Clock.monotonic_ns()
   c.short_ns, c.short_at, c.fresh_at = 0, now, now
 end
 
---- Ends what a client that took too little holds: no stream opens after
---- this, and the replies that waited for most of the time are reset, one
---- whose body is being read now too. One that only began to wait goes on,
---- as the other requests in flight do.
+--- Cuts off a slow client: no new streams open after this, and replies that waited for at least half the timeout are
+--- reset (including one whose body is being read). Replies that only just began waiting and other in-flight requests
+--- continue.
 local function end_short(c: Link)
   local now = Clock.monotonic_ns()
   local short: mut {Exchange} = {}
@@ -551,8 +528,7 @@ local function end_short(c: Link)
   goaway(c, H2.NO_ERROR, "replies waited too long for the client's window")
 end
 
---- Gives the turn to the reply that has waited longest of those the
---- client's windows let go on, where the queue has room.
+--- Gives the send turn to the longest-waiting reply that has window space, if the queue has room.
 local function pass_turn(c: Link)
   local next_up: Exchange? = nil
   for _, x in ipairs(c.waiting) do
@@ -572,11 +548,10 @@ local function pass_turn(c: Link)
   end
 end
 
---- Waits for `x`'s turn to queue `want` bytes of its reply (0 for a
---- head): how many it may, or 0 where the stream or the connection ended.
---- The caller queues them without waiting. A wait for the queue alone has
---- no bound here: the write that empties it, which then passes the turn on,
---- has its own, and ends the connection.
+--- Waits for `x`'s turn to queue `want` bytes of its reply (0 for a head). Returns how many bytes it may queue, or 0
+--- if the stream or the connection ended. The caller queues them without waiting. A wait for the queue alone has no
+--- bound here. The write that empties the queue then passes the turn on. That write has its own time limit, and the
+--- connection ends when the write exceeds it.
 local function room_for(c: Link, x: Exchange, want: integer): integer
   if x.reset or c.core.failed ~= nil then return 0 end
   x.want = want
@@ -617,8 +592,8 @@ local function room_for(c: Link, x: Exchange, want: integer): integer
   return room
 end
 
---- Queues `text` as DATA of `x`, ending the stream after it where
---- `last`: false where the stream or the connection ended first.
+--- Queues `text` as DATA of `x`, ending the stream after it if `last` is true. Returns false if the stream or the
+--- connection ended first.
 local function send_data(c: Link, x: Exchange, text: string, last: boolean): boolean
   local at = 1
   repeat
@@ -663,7 +638,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
   }
   for _, line in ipairs(wire.lines(reply.headers, "content-length")) do
     local name = line.name:lower()
-    -- What only HTTP/1.1 carries a handler may still give: it is left out.
+    -- A handler may still include headers that only HTTP/1.1 carries. Omit them.
     if h2_rules.CONNECTION_FIELDS[name] ~= true then
       local value = line.value
       if value is string then
@@ -740,21 +715,20 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
   end
 end
 
---- The server's own reply of `status`, saying `why` in its body.
+--- Returns the server's own reply with `status` and `why` in its body.
 function h2_server.own(status: integer, why: string): h2_server.Reply
   local text = ("%d %s"):format(status, wire.reason(status))
   if why ~= "" then text = text .. ": " .. why end
   return { status = status, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = text .. "\n" }
 end
 
---- Serves stream `x` in its own task: its handler's reply, or the
---- server's own of `status` where it has one.
+--- Serves stream `x` in its own task, sending its handler's reply or the server's own reply of `status` when given.
 local function run_stream(c: Link, x: Exchange, head?: h2_server.Head, status?: integer, why?: string)
   local method = if head ~= nil then head.method else "GET" end
   local _ending <close> = Defer.new(function()
     x.done = true
     if not x.released then
-      -- The client may still be sending a body no one reads: it stops.
+      -- Reset the stream if the client is still sending an unread body.
       if x.remote_ended then release(c, x) else reset(c, x, H2.NO_ERROR) end
     end
     c.active = c.active - 1
@@ -802,8 +776,7 @@ local function run_stream(c: Link, x: Exchange, head?: h2_server.Head, status?: 
   end
 end
 
---- Opens stream `id` for the header list `fields` (nil and `why` for
---- one past the most).
+--- Opens stream `id` for the header list `fields` (nil and `why` when the header list exceeds the limit).
 local function open_stream(c: Link, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean): h2_connection.Fault?
   c.last_id = id
   if c.draining then return spend(c.core) end
@@ -862,7 +835,7 @@ end
 local class Link is h2_connection.Role<Exchange>
   --- What the server shares with the client.
   core: h2_connection.Core<Exchange>
-  --- What the client is sent.
+  --- The writer for bytes sent to the client.
   writer: Stream.Writer
   o: h2_server.Options
   --- The handlers running: what `max_streams` bounds.
@@ -873,9 +846,8 @@ local class Link is h2_connection.Role<Exchange>
   mut sent: integer
   --- What `sent` was when the client last made its [`PACE`].
   mut paced: integer
-  --- How many replies wait for the client's window; what their waits come
-  --- to against `timeout_ns` (see [`set_short`]), up to `short_at`; and
-  --- when that was last counted from 0.
+  --- The count of replies waiting for the client's window (`short`), their combined wait against `timeout_ns` up to
+  --- `short_at` (`short_ns`, see [`set_short`]), and when that count last started from 0 (`fresh_at`).
   mut short: integer
   mut short_ns: integer
   mut short_at: integer
@@ -884,12 +856,12 @@ local class Link is h2_connection.Role<Exchange>
   waiting: mut {Exchange}
   --- Woken when a stream opens or ends, or the connection ends or drains.
   busy: Poll.Notifier
-  --- GOAWAY went: no stream opens.
+  --- True after GOAWAY is sent; no new streams open.
   mut draining: boolean
   --- The handlers' tasks.
   tasks: mut {Poll.Task: boolean}
-  --- The header list bytes of the streams whose handlers run, each
-  --- field its name and value plus 32: held to HEADS_HELD header lists.
+  --- Header list bytes of streams with running handlers, counting each field's name and value plus 32. Capped at
+  --- HEADS_HELD header lists.
   mut head_bytes: integer
 
   function idle(self, id: integer): boolean
@@ -936,7 +908,7 @@ local class Link is h2_connection.Role<Exchange>
       return nil
     end
     x.flow.receive_window = x.flow.receive_window - length
-    -- Padding is read by no one: given back now.
+    -- No one reads padding, so give it back now.
     give_back_connection(self, length - #data)
     give_back_stream(self, x, length - #data)
     x.received = x.received + #data
@@ -990,7 +962,7 @@ local class Link is h2_connection.Role<Exchange>
     pass_turn(self)
   end
 
-  --- The connection's own task ends one idle too long.
+  --- The connection's own task ends a connection that stays idle too long.
   function on_quiet(self, _: boolean) end
 
   function on_end(self)
@@ -1006,7 +978,7 @@ local class Link is h2_connection.Role<Exchange>
     self:fail(Failure.coded("h2: " .. words .. " (" .. error_name(code) .. ")", code))
   end
 
-  --- Ends the connection: every stream gone, the writer finishing.
+  --- Ends the connection, closing every stream and letting the writer finish.
   function fail(self, why: Failure)
     if self.core.failed ~= nil then return end
     self.core.failed = why
@@ -1023,9 +995,8 @@ local class Link is h2_connection.Role<Exchange>
   end
 end
 
---- Writes what is queued each time it wakes, until the connection has
---- ended and the queue is empty: at most [`WRITE_MOST`] bytes at once, so
---- that each has the connection's time limit, as over HTTP/1.1.
+--- Writes queued data each time it wakes, until the connection ends and the queue is empty. Writes at most
+--- [`WRITE_MOST`] bytes at once so each write has the connection's time limit, as in HTTP/1.1.
 local function run_writer(c: Link)
   while true do
     local queue = c.core.queue
@@ -1056,14 +1027,14 @@ local function run_writer(c: Link)
   end
 end
 
---- Reads the client's preface from `reader`: the bytes read past it,
---- or nil where the client sent another.
+--- Reads the client's preface from `reader`. Returns any bytes read past the preface, or nil if the preface does not
+--- match.
 local function preface(reader: Stream.Reader): string?
   local got = ""
   local want = #H2.PREFACE
   while #got < want do
     local chunk, why = reader:read()
-    -- A quiet client: the connection's own task ends one idle too long.
+    -- The connection's own task ends a quiet client that stays idle too long.
     if chunk == nil and why.kind == "timeout" then chunk = "" end
     if chunk == nil or chunk == false then return nil end
     got = got .. chunk
@@ -1072,11 +1043,9 @@ local function preface(reader: Stream.Reader): string?
   return got:sub(want + 1)
 end
 
---- Serves HTTP/2 over a connection (a TLS session that chose `h2`, or a
---- connection in the clear that began with the preface) whose bytes
---- `source` reads, `first` the bytes of it read already, and `writer`
---- writes, until the client or the server ends it. Both are the
---- caller's to close.
+--- Serves HTTP/2 over a connection (a TLS session that chose `h2`, or a cleartext connection that began with the
+--- preface) until the client or the server ends it. Reads from `source` after any bytes already read in `first`, and
+--- writes to `writer`. The caller closes both `source` and `writer`.
 function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: string, o: h2_server.Options)
   local reader: Prefixed = { first = first, rest = source, skip = nil }
   local c: Link = {
@@ -1090,9 +1059,8 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
   enqueue(c.core, frame_bytes(H2.SETTINGS, 0, 0, settings))
   enqueue(c.core, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
   local writing = Poll.spawn(function() run_writer(c) end)
-  -- The preface is read in the reader's task, so a client that sends it
-  -- slowly is idle, as one sending nothing is: closed after `idle_ns`,
-  -- and first to make room.
+  -- Read the preface in the reader's task so a client sending it slowly counts as idle, like one sending nothing. It
+  -- closes after `idle_ns` and is first to make room.
   local reader_task = Poll.spawn(function()
     local rest = preface(reader)
     if rest == nil then
@@ -1117,9 +1085,8 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       end
     end
   end
-  -- Nothing is killed from a task that is itself being killed, as the
-  -- connection's is where the server stops past its grace: this one
-  -- does it then.
+  -- A task being killed cannot kill other tasks, which happens to the connection's task when the server stops past
+  -- its grace period. This task kills them instead.
   local over = Poll.notifier()
   local ender = Poll.spawn(function()
     local _, _ = over:wait()
@@ -1137,7 +1104,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
   end)
   local began = Clock.monotonic_ns()
   local settled_at = began + math.min(wire.FRESH_NS, o.idle_ns)
-  --- How long the connection is still fresh, 0 once it is not.
+  --- Returns how long the connection is still fresh, or 0 once it is not.
   local function fresh(): integer
     return if c.last_id == 0 and not c.draining then math.max(0, settled_at - Clock.monotonic_ns()) else 0 end
   end
@@ -1146,8 +1113,8 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
     leaving = true
     if fresh() == 0 then goaway(c, H2.NO_ERROR, "") end
   end)
-  -- The connection's own task: ends one idle past `idle_ns`, and one
-  -- draining once its last stream is done.
+  -- The connection's own task ends a connection that is idle past `idle_ns`, or a draining connection once its last
+  -- stream finishes.
   while c.core.failed == nil do
     local unsettled = fresh()
     if leaving and unsettled == 0 then goaway(c, H2.NO_ERROR, "") end

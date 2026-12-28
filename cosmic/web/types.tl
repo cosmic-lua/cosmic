@@ -287,19 +287,14 @@ local record Types
     --- For a typed route: the body limit, the names left out of a
     --- re-render and the rest of [`Input.Options`].
     input_options?: InputOptions
-    --- The most bytes of a request body the server reads for this route,
-    --- in place of [`Web.serve`]'s `limits.body_bytes` (1 MiB): so an
-    --- upload route takes more than the rest, or a form route less. The
-    --- app refuses a larger body with 413 before the handler runs: at
-    --- once for a Content-Length past it, inside the app's middleware and
-    --- as its other errors ([`AppSpec.error_view`]). It
-    --- bounds what the server reads; a reader's own `max_bytes` still
-    --- bounds what the handler takes. An integer from 0. A request to a
-    --- host outside `trusted_hosts`, or in the clear under `acme`, keeps
-    --- the server's limit; one that middleware turns away may still have
-    --- this much read and dropped, so raise it only on routes that take
-    --- large bodies. A mount of a handler ([`Web.mount_handler`]) keeps
-    --- the server's limit.
+    --- The maximum request body size in bytes the server reads for this route, in place of [`Web.serve`]'s
+    --- `limits.body_bytes` (1 MiB). An integer of 0 or more. Use it so an upload route takes more than the rest, or a
+    --- form route less. The app refuses a larger body with 413 before the handler runs, at once for a Content-Length
+    --- past it. The 413 runs inside the app's middleware and behaves like other app errors ([`AppSpec.error_view`]).
+    --- This limit bounds what the server reads; a reader's own `max_bytes` still bounds what the handler takes. A
+    --- request to a host outside `trusted_hosts`, or in the clear under `acme`, keeps the server's limit. A request
+    --- that middleware turns away may still have this much read and dropped, so raise this limit only on routes that
+    --- take large bodies. A mount of a handler ([`Web.mount_handler`]) keeps the server's limit.
     body_limit?: integer
   end
 
@@ -312,9 +307,8 @@ local record Types
     --- The mount's middleware, outermost first, around its whole router,
     --- so a 404 or 405 raised inside passes through it.
     middleware?: {Middleware}
-    --- Resolves `url_for(<mount name>, params)` for a handler mount: the
-    --- full URL, given the mount's full prefix (outer mounts included)
-    --- and the params as strings. Nil and a Failure for params it cannot
+    --- Resolves `url_for(<mount name>, params)` for a handler mount. Takes the mount's full prefix (outer mounts
+    --- included) and the params as strings, and returns the full URL. Returns nil and a Failure for params it cannot
     --- resolve.
     reverse?: function(prefix: string, params: {string:string}): (string) | (nil, Failure)
   end
@@ -347,11 +341,9 @@ local record Types
     --- Plain text for a person ("must be a whole number"); it holds no
     --- more of the submitted value than a JSON type error names.
     message: string
-    --- A stable code for a program: "required", "integer", "number",
-    --- "boolean", "one_of", "type", "unknown", "repeated" and "invalid" (a
-    --- handler's own, [`Input.fail`]) for a value that fails its spec, and
-    --- "json", "utf8", "too_large", "content_type" and "malformed" for
-    --- input that cannot be read.
+    --- A stable code for a program. For a value that fails its spec: "required", "integer", "number", "boolean",
+    --- "one_of", "type", "unknown", "repeated", or "invalid" (a handler's own, [`Input.fail`]). For input that cannot
+    --- be read: "json", "utf8", "too_large", "content_type", or "malformed".
     code: string
   end
 
@@ -372,8 +364,8 @@ local record Types
     submitted?: Url.Query
   end
 
-  --- What a reader or binder of cosmic.web.input returns: the value, or
-  --- why there is none: `invalid` is set exactly when `value` is nil.
+  --- What a reader or binder of cosmic.web.input returns: the value, or why there is none. `invalid` is set exactly
+  --- when `value` is nil.
   record Parsed<T>
     --- What was read or bound; nil when `invalid` is set.
     value?: T
@@ -384,10 +376,9 @@ local record Types
   --- What the readers and binders of cosmic.web.input take; every
   --- field is optional.
   record InputOptions
-    --- The largest body read, in bytes (64 KiB; 16 MiB for
-    --- [`Input.multipart`]). The server's own limit comes first where it
-    --- is lower: a larger upload needs its route given a `body_limit` as
-    --- high ([`RouteOptions.body_limit`]).
+    --- The largest body read, in bytes (64 KiB; 16 MiB for [`Input.multipart`]). The server's own limit applies first
+    --- when it is lower, so a larger upload also needs its route's `body_limit` set at least as high
+    --- ([`RouteOptions.body_limit`]).
     max_bytes?: integer
     --- Field names left out of [`Invalid.submitted`]: passwords, tokens.
     secret?: {string}
@@ -406,9 +397,8 @@ local record Types
     max_files?: integer
     --- Most parts of either kind (100).
     max_parts?: integer
-    --- The directory file parts are spooled to, under random names. It must
-    --- exist. Without one, a private directory made under the system's temp
-    --- directory is removed with its files when the request ends.
+    --- The directory file parts are spooled to, under random names. It must exist. If omitted, a private directory is
+    --- created under the system temp directory and removed with its files when the request ends.
     dir?: string
   end
 
@@ -432,11 +422,11 @@ local record Types
     body: Body<B>
   end
 
-  --- A handler that reads its request's path, query and body into checked records before it runs: [`Web.typed`]
-  --- makes one, and a route takes it where it takes a [`Handler`].
+  --- A handler that reads its request's path, query and body into checked records before it runs. [`Web.typed`] makes
+  --- one, and a route takes it where it takes a [`Handler`].
   record TypedHandler
-    --- The plain handler for a route taking `methods` at `pattern`, and what it reads; raises, naming the
-    --- pattern, where the input does not suit them.
+    --- Returns the plain handler and what it reads for a route taking `methods` at `pattern`. Raises, naming the
+    --- pattern, if the input does not suit them.
     bind: function(methods: {string}, pattern: string, opts?: RouteOptions): Bound
   end
 
@@ -499,8 +489,7 @@ local record Types
     mut info?: RouteInfo
     --- A mount of a handler: the handler with its middleware folded in.
     mut handler?: Handler
-    --- With `handler`, the terminal inside the same middleware: what
-    --- answers where the handler may not run.
+    --- With `handler`, the terminal inside the same middleware: what responds when the handler may not run.
     mut miss?: Handler
     --- A mount of routes: their router.
     mut router?: Router
@@ -536,16 +525,13 @@ local record Types
 
   --- Routes compiled for matching: see [`Web.router`].
   interface Router
-    --- What an app would do with a request of `method` for `path`, as the
-    --- client sent it, without running a handler. "match" has the route and
-    --- params; "not_allowed" and "options" have `allow`; "redirect" the
-    --- `location`; "bad_path" the `detail`.
+    --- Returns what an app would do with a request of `method` for `path`, as the client sent it, without running a
+    --- handler. "match" has the route and params; "not_allowed" and "options" have `allow`; "redirect" has
+    --- `location`; "bad_path" has `detail`.
     match: function(self: Router, method: string, path: string): Outcome
-    --- The URL of the route named `name`, filled with `params`, with
-    --- `query` appended in name order; nil and a Failure for an unknown name, a
-    --- missing or extra parameter, or a mount without a reverse. A `:param`
-    --- is escaped as [`Html.url_part`] does, a `*rest` split on "/" and
-    --- each piece escaped.
+    --- Returns the URL of the route named `name`, filled with `params`, with `query` appended in name order. Returns
+    --- nil and a Failure for an unknown name, a missing or extra parameter, or a mount without a reverse. Each
+    --- `:param` is escaped as [`Html.url_part`] does; a `*rest` is split on "/" and each piece is escaped.
     reverse: function(self: Router, name: string, params?: {string: string | integer},
         query?: {string:string}): (string) | (nil, Failure)
 
@@ -570,14 +556,11 @@ local record Types
     routes?: {Route}
     --- The app's middleware, outermost first.
     middleware?: {Middleware}
-    --- Called once before the listeners open, in a task of the server's
-    --- event loop, so it may wait on [`cosmic.poll`] (an HTTP fetch, a
-    --- child); returns the function that cleans up after the server
-    --- stops, or false for none. Nil and a Failure stops [`Web.serve`] before it
-    --- listens. A task it spawns (a sweep on a timer) must end once the
-    --- app stops, by `app:on_stop` or `app:stopping()`: the server's
-    --- run, and so [`Web.serve`], waits for it, and the cleanup runs
-    --- only after.
+    --- Called once before the listeners open, in a task of the server's event loop, so it may wait on [`cosmic.poll`]
+    --- (an HTTP fetch, a child). Returns the function that cleans up after the server stops, or false for none.
+    --- Returning nil and a Failure stops [`Web.serve`] before it listens. Any task it spawns (a sweep on a timer)
+    --- must end once the app stops, by `app:on_stop` or `app:stopping()`. The server's run, and so [`Web.serve`],
+    --- waits for it, and the cleanup runs only after.
     lifespan?: function(app: App): (Shutdown | false) | (nil, Failure)
     --- Responds to a fault with a page holding its message and stack
     --- (false by default, never taken from the environment): it

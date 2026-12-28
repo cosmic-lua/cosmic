@@ -1,6 +1,5 @@
---- A Content-Security-Policy as data: a [`Csp.Policy`] of directives and
---- their sources, the policy [`cosmic.web.headers.middleware`]'s `csp` takes, and the
---- header value it formats to.
+--- Content-Security-Policy as data: [`Csp.Policy`] holds directives and their sources for
+--- [`cosmic.web.headers.middleware`]'s `csp` option and formats them to a header value.
 ---
 ---     local policy = Csp.htmx_default()
 ---     print(Csp.format(policy))
@@ -20,10 +19,9 @@ end
 
 local DIRECTIVE <const> = "^[a-z][a-z0-9-]*$"
 
---- A policy that lets an htmx app load its own scripts, styles, images, fonts
---- and connections and nothing else: no inline script or style, no plugins,
---- no `<base>`, forms only to this origin, never framed. Put `{nonce}` in
---- `script-src` to allow the layout's inline scripts.
+--- Returns a policy that lets an htmx app load its own scripts, styles, images, fonts and connections, and nothing
+--- else. It forbids inline scripts and styles, plugins, `<base>`, framing, and forms to other origins. Put `{nonce}`
+--- in `script-src` to allow the layout's inline scripts.
 function Csp.htmx_default(): Csp.Policy
   return { directives = {
     ["default-src"] = { "'self'" },
@@ -39,10 +37,9 @@ function Csp.htmx_default(): Csp.Policy
   } }
 end
 
---- The policy as a header value: directives in name order, each name then
---- its sources, joined by "; ". Raises for a name or source that could
---- end its directive, and for a "{nonce}" source with no `nonce`. `nonce`
---- is the request's nonce, base64url.
+--- Returns the policy as a header value: directives in name order, each name then its sources, joined by "; ". Raises
+--- for a name or source that could end its directive, or for a "{nonce}" source with no `nonce`. `nonce` is the
+--- request's base64url nonce.
 function Csp.format(p: Csp.Policy, nonce?: string): string
   local names: mut {string} = {}
   for name in pairs(p.directives) do

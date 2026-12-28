@@ -19,12 +19,9 @@ local Web = require("cosmic.web")
 local record Example
 end
 
---- Ada signs up, which makes her account with a user handle drawn at
---- random and keeps it in the session, and registers a passkey for the
---- new account; a second sign-up under her name is refused, since it
---- would add a stranger's passkey to her account. Later, another browser
---- logs in with the passkey and no name at all. The authenticator here
---- is a stand-in that returns what `navigator.credentials` would.
+--- Ada signs up, creating an account with a random user handle stored in the session, and registers a passkey. A
+--- second sign-up under her name is refused because it would add a stranger's passkey to her account. Later, another
+--- browser logs in with the passkey and no name. A stand-in authenticator returns what `navigator.credentials` would.
 function Example.passkeys()
   local origin = "https://example.com"
   local db = assert(Sqlite.memory())

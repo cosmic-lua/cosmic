@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.http.server`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.http.server`], shown by `cosmic docs` under the symbol each one demonstrates and run
+--- by `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
@@ -14,15 +13,13 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- A key-value store over HTTP: PUT stores a body under its path, GET
---- (and HEAD) fetches it, 404 when there is none. A HEAD is handled as
---- the GET is: the server sends its head, Content-Length included, and
---- drops the body. The server writes each reply's Content-Length, Date
---- and Connection itself. A real one
---- listens at `Net.tcp("127.0.0.1", 8080)` for any client; here it
---- listens on the loopback at a port the kernel chooses, and the client writes raw HTTP over
---- [`Net.connect`], two requests pipelined, since [`Http.get`] holds the
---- thread the server runs on until it returns.
+--- A key-value store over HTTP: PUT stores a body under its path, and GET or HEAD fetches it (returning 404 when
+--- missing). HEAD is handled like GET: the server sends the headers, including Content-Length, and drops the body.
+--- The server writes Content-Length, Date, and Connection on each reply itself.
+---
+--- A real server listens at `Net.tcp("127.0.0.1", 8080)` for any client. Here it listens on loopback at a
+--- kernel-chosen port, and the client pipelines two raw HTTP requests over [`Net.connect`], because [`Http.get`]
+--- would block the server's thread until it returns.
 function Example.serve()
   local store: mut {string:string} = {}
   assert(Server.serve{
@@ -52,9 +49,8 @@ function Example.serve()
   })
 end
 
---- What a handler returns for a GET of a file it holds in memory, honoring
---- Range: 206 with the span asked for, 416 for a range holding none of
---- its bytes, and 200 with the whole for no Range, or one it ignores.
+--- A handler for a GET of a file in memory that honors Range. It returns 206 with the requested span, 416 when the
+--- range holds none of its bytes, and 200 with the whole file when Range is absent or ignored.
 function Example.range()
   local data = "0123456789"
   local function answer(range: string?): Server.Reply
@@ -76,8 +72,8 @@ function Example.range()
   assert(answer("bytes=0-1,5-6").status == 200 and answer(nil).status == 200)
 end
 
---- What a handler returns for a GET a client may already hold: 304, with
---- no body, where If-None-Match names the version it would send.
+--- What a handler returns for a GET a client may already hold: 304 with no body when If-None-Match matches the
+--- version the handler would send.
 function Example.none_match()
   local etag = '"v7"'
   local function answer(if_none_match: string?): Server.Reply
@@ -91,10 +87,9 @@ function Example.none_match()
   assert(answer('"v6"').status == 200 and answer(nil).status == 200)
 end
 
---- Which coding a handler compresses a reply in, for the
---- `Accept-Encoding` the request sent: the best weight wins, a weight
---- of 0 refuses, and a client that sends none takes identity. nil is a
---- client that refuses identity and every coding offered.
+--- Chooses the coding to compress a reply with from the request's `Accept-Encoding` header. The highest weight wins,
+--- a weight of 0 refuses a coding, and a missing header takes identity. A nil result means the client refuses
+--- identity and every offered coding.
 function Example.encoding()
   local function pick(header: string?): string
     return Server.encoding(header, { "zstd", "gzip" }) or "none"

@@ -1,5 +1,5 @@
---- CSV files: the records of one in one call ([`CsvFile.read`]), and a copy of one into a table of a database
---- ([`CsvFile.load`]), which reads a text as well. [`cosmic.csv`] reads and writes the text, and touches no file.
+--- Reads a CSV file in one call ([`CsvFile.read`]) or copies CSV from a file or text into a database table
+--- ([`CsvFile.load`]). [`cosmic.csv`] reads and writes CSV text without touching files.
 ---
 ---     local people = CsvFile.read("people.csv")!
 ---     local loaded = CsvFile.load(db, "people", { path = "people.csv" })!
@@ -8,31 +8,28 @@
 local Csv = require("cosmic.csv")
 
 local record CsvFile
-  --- Where [`CsvFile.load`] reads CSV from: `path` or `text`, one of them.
+  --- Input for [`CsvFile.load`]. Set exactly one of `path` or `text`.
   record Source
-    --- A file to read, a part at a time as the rows are copied.
+    --- Path to a file, read incrementally as rows are copied.
     mut path?: string
     --- The CSV itself. It may not hold a NUL byte.
     mut text?: string
-    --- Keep every cell as the text it is, the empty one `''`.
+    --- When true, keep every cell as text, with empty cells as `''`.
     raw?: boolean
-    --- The one byte between fields, as [`Csv.Options`] says (default `,`);
-    --- it may not be NUL either.
+    --- Single-byte field separator, as in [`Csv.Options`] (default `,`). Must not be NUL.
     delimiter?: string
-    --- Names a column may not have, beside `rowid`, `oid` and `_rowid_`,
-    --- compared with case folded: a header field that is one gets `_2`
-    --- after it, as [`Csv.column_names`] renames.
+    --- Extra reserved column names, in addition to `rowid`, `oid` and `_rowid_` (matched case-insensitively).
+    --- Matching header fields are renamed with a `_2` suffix, as in [`Csv.column_names`].
     reserved?: {string}
   end
 
-  --- What [`CsvFile.load`] made.
+  --- Result of [`CsvFile.load`].
   record Loaded
-    --- The rows copied.
+    --- Number of rows copied.
     count: integer
-    --- The header's names as [`Csv.table`] gives them, a row's keys.
+    --- Header names as returned by [`Csv.table`], used as row keys.
     keys: {string}
-    --- The table's columns of cells, in order: each key, renamed when it
-    --- is reserved.
+    --- Column names in the created table, in order. Each is the corresponding key, renamed if reserved.
     columns: {string}
   end
 end
@@ -42,15 +39,12 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local CsvDelimiter = require("internal.cosmic.csv_delimiter")
 
---- What a function returns for a failure of this module: nil and a
---- [`Failure`] under the module's name, about `path` when one is given.
+--- Returns nil and a [`Failure`] prefixed with the module name, including `path` when given.
 local refuse <const> = Failure.refuser("csv")
 
---- The records of the CSV at `path`, as [`Csv.decode`] reads its text, in
---- one call. Nil and a [`Failure`] where it cannot be read or is not CSV;
---- the message names `path`. Where the first record is a header,
---- [`Csv.table`] of the text (`Csv.table(Fs.read(path)!)`) names the
---- columns.
+--- Reads `path` and decodes its CSV records with [`Csv.decode`]. Returns nil and a [`Failure`] naming `path` if the
+--- file cannot be read or is not valid CSV. When the first record is a header, use `Csv.table(Fs.read(path)!)`
+--- ([`Csv.table`]) to get named columns.
 ---
 ---     for _, record in ipairs(CsvFile.read("people.csv")!) do print(record[1]) end
 function CsvFile.read(path: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
@@ -63,12 +57,9 @@ end
 
 local literal, identifier = Sqlite.literal, Sqlite.identifier
 
---- An SQL expression for `column`'s cell, typed as `cosmic sql`
---- types a CSV's cells (internal/build/dataset.tl): NULL when empty, an INTEGER or
---- REAL when it is plainly a number, and its text otherwise. `toreal`
---- returns NULL for a number that underflows, which `cosmic sql` reads as
---- 0.0, or overflows, which it keeps as text; adding 0.0 makes -0.0 the
---- 0.0 it reads.
+--- Returns an SQL expression for `column` typed as `cosmic sql` types CSV cells (internal/build/dataset.tl): NULL
+--- when empty, INTEGER or REAL when plainly a number, and text otherwise. `toreal` returns NULL on underflow (which
+--- `cosmic sql` reads as 0.0) or overflow (which it keeps as text). Adding 0.0 normalizes -0.0 to 0.0.
 local function typed(column: string): string
   return (([[CASE WHEN @ = '' THEN NULL
 WHEN @ GLOB '*[^0-9.eE+-]*' THEN @
@@ -81,7 +72,7 @@ end
 --- A name no other load on the handle holds, for its CSV table in temp.
 local counts: integer = 0
 
---- The copy [`CsvFile.load`] makes, through a `csv` table in temp named `own` and made with the arguments `parameter`.
+--- Copies CSV data for [`CsvFile.load`] through a `csv` temp table named `own`, created with `parameter`.
 local function copy_through(handle: Sqlite.Handle, name: string, source: CsvFile.Source, own: string,
                             parameter: string): (CsvFile.Loaded) | (nil, Failure)
   local path = source.path
@@ -136,25 +127,24 @@ local function copy_through(handle: Sqlite.Handle, name: string, source: CsvFile
   return { count = copied, keys = keys, columns = names }
 end
 
---- Copies CSV, from a file or text, into a new table `name` in the main
---- schema of `handle`, through the `csv` virtual table, which gives SQLite
---- the cells with no Lua value made for any. It reads what `table` reads,
---- with `source.delimiter` between fields, and refuses what `table` refuses
---- in the same words: its header names the columns as `table` names them,
---- then `rowid`, `oid`, `_rowid_` and `source.reserved` are renamed as
---- [`Csv.column_names`] renames, each with no declared type, and blank
---- lines are read by the header's width. A cell is typed as
---- `cosmic sql` types one: NULL when empty, an INTEGER or REAL when
---- plainly a number (`-`, digits with no leading zero, an optional
---- fraction and exponent), and TEXT otherwise; with `source.raw` every
---- cell is the text `table` reads. Returns what it made, or nil and why:
---- for what `table` refuses, a table `name` the main schema already
---- holds, a file that cannot be opened or read, a NUL byte, CSV with no
---- header, or a header wider than SQLite's 2000 columns. Nothing is left
---- behind on a failure. Raises unless exactly one of `path` and `text` is
---- given, and for a delimiter `table` would raise for, or NUL. A `path` is
---- read more than once, so it names a regular file that stays as it is
---- while it loads, not a pipe.
+--- Copies CSV from a file or text into a new table `name` in the main schema of `handle`. Uses the `csv` virtual
+--- table so SQLite reads cells without creating Lua values.
+---
+--- Reads what `table` reads with `source.delimiter` between fields, and refuses what `table` refuses with the same
+--- messages. The header names the columns as `table` names them; `rowid`, `oid`, `_rowid_` and `source.reserved` are
+--- then renamed as in [`Csv.column_names`]. Columns have no declared type, and blank lines are read at the header's
+--- width.
+---
+--- Cells are typed as `cosmic sql` types them: NULL when empty, INTEGER or REAL when plainly a number (optional `-`,
+--- digits with no leading zero, optional fraction and exponent), and TEXT otherwise. With `source.raw`, every cell is
+--- kept as the text `table` reads.
+---
+--- Returns the loaded summary, or nil and a Failure if `table` refuses the input, `name` already exists in the main
+--- schema, the file cannot be opened or read, a NUL byte appears, the CSV has no header, or the header exceeds
+--- SQLite's 2000 columns. Leaves nothing behind on failure.
+---
+--- Raises unless exactly one of `path` and `text` is set, or if the delimiter is NUL or invalid for `table`. `path`
+--- is read more than once, so it must be a regular file that stays unchanged while loading, not a pipe.
 function CsvFile.load(handle: Sqlite.Handle, name: string, source: CsvFile.Source): (CsvFile.Loaded) | (nil, Failure)
   if (source.path == nil) == (source.text == nil) then
     error("csv: load requires either path or text, not both", 2)
@@ -198,8 +188,8 @@ function CsvFile.load(handle: Sqlite.Handle, name: string, source: CsvFile.Sourc
     end
   end
   local called, made, why = pcall(copied)
-  -- The text is let go however the copy ends, and first: it takes no
-  -- memory, where the rest may raise for want of it.
+  -- Release the text first regardless of how the copy ended: freeing it needs no memory, whereas the steps below may
+  -- raise on out-of-memory.
   if text ~= nil then assert(handle.connection:csv_text(own)) end
   if not called then
     -- The copy raised between its steps, so its savepoint may still stand.

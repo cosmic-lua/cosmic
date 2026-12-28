@@ -1,13 +1,9 @@
---- Connections handed into a sandbox: a process that listens where its
---- sandboxed child may not (at a tailnet node it holds, say) passes each
---- connection it accepts and admits to the child over a channel, a unix
---- stream socket whose other end the child holds. The child accepts them
---- there as at any listener, and never holds the listener, the node or
---- its keys.
+--- Passes accepted connections into a sandboxed child over a unix stream socket. A process that listens where its
+--- child cannot (for example, on a tailnet node) accepts and filters connections, then sends each admitted connection
+--- over the channel. The child accepts them like any listener without holding the listener, the node, or its keys.
 ---
---- The starting process opens a passage, hands its child end to the
---- child as a descriptor ([`Child.Options.fds`]), and serves it from a
---- listener in a task of its run:
+--- The starter opens a passage, passes its child end as a file descriptor ([`Child.Options.fds`]), and serves a
+--- listener into it in a task:
 ---
 ---     local gate <close> = assert(Passage.open())
 ---     local child = assert(Child.start(argv, { timeout_ns = Child.FOREVER, policy = policy,
@@ -21,34 +17,30 @@
 ---       end })
 ---     end)
 ---
---- The child takes the passage as a listener, which [`Net.serve`] and
---- [`cosmic.web`] serve as any:
+--- The child wraps the passage as a listener for [`Net.serve`] or [`cosmic.web`]:
 ---
 ---     local listener <close> = assert(Passage.listen(3))
 ---     local conn = assert(listener:accept())
 ---     print(conn:peer().host) -- the tailnet peer's address, as the starter named it
 ---
---- For each connection the starter makes a pair of connected sockets,
---- sends one end over the channel (`sendfds`), and writes one line on the
---- other before any byte of the connection, after its length in five
---- digits (so that the child reads the line whole, and nothing past it):
+--- For each connection, the starter creates a connected socket pair and sends one end over the channel (`sendfds`).
+--- Before forwarding any connection bytes, it writes a five-digit length followed by one header line on the other
+--- end, so the child reads the exact line and nothing past it:
 ---
 ---     <length><peer host> <peer port> <at host> <at port>[ <whois>]
 ---
---- naming the peer and the address it reached, which the child's
---- connection answers as its `peer` and `address`. Where [`Gate.serve`]
---- is given `whois`, the line ends with who the peer is, as
---- [`cosmic.tailscale.Tailscale.whois_encode`] writes it, or `null`
---- for no node of the tailnet; [`cosmic.web.Web.tailnet`] reads it in the
---- child, which has no tailnet node of its own to ask. The child writes one
---- `+` on the channel for each end it receives; the starter holds the
---- end it sent until then, as macOS shuts a socket in flight that no
---- process holds, and passes no more once 64 ends wait for that. Where the starter
---- names none (`-` and 0: no TCP address, or a host past 64 bytes), they
---- answer the socket's own, a unix address naming no file. The starter
---- then carries bytes both ways. A connection `accept` refuses is closed
---- in the starter and never reaches the child. After the starter closes
---- the passage, every `accept` of the child's fails at once.
+--- The line gives the peer and local addresses, which the child's connection returns from `peer` and `address`. When
+--- [`Gate.serve`] has a `whois` callback, the line ends with the peer identity encoded by
+--- [`cosmic.tailscale.Tailscale.whois_encode`], or `null` for a non-tailnet peer; [`cosmic.web.Web.tailnet`] reads
+--- this in the child, which has no tailnet node of its own.
+---
+--- The child writes `+` on the channel for each socket end it receives. The starter holds the sent end until that `+`
+--- arrives (macOS closes an in-flight socket if no process holds it) and stops passing once 64 ends are waiting. When
+--- the starter sends `-` and 0 (no TCP address, or a host over 64 bytes), `peer` and `address` return the socket's
+--- own unnamed unix address.
+---
+--- The starter then carries bytes in both directions. A connection that `accept` refuses is closed in the starter and
+--- never reaches the child. Once the starter closes the passage, every `accept` in the child fails immediately.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -68,40 +60,35 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
 
---- Asked each time before accept takes what is queued: one that finds
---- something there never waits, where a cancel is otherwise seen, and
---- one whose wait has ended may be cancelled before it goes on.
+--- Checked before accept takes a queued item. An accept that finds an item ready never waits (where cancellation is
+--- normally observed), and one waking from a wait may be cancelled before continuing.
 local task_cancelled = assert(Waits.cancelled, "passage: cosmic.poll sets cancelled as it loads")
 
---- Called before accept takes anything: a loop that always has
---- something queued would otherwise let other tasks run, and cancel it,
---- only in the read of an opening line, which loses that connection.
+--- Called before accept takes a queued item. Otherwise, a loop with work always queued yields (and observes
+--- cancellation) only while reading an opening line, which drops that connection.
 local give_way = assert(Waits.give_way, "passage: cosmic.poll sets give_way as it loads")
 
---- The most bytes of the line that opens a passed connection, whois
---- included: a connection whose line would be longer is not passed.
+--- Maximum byte length of a passed connection's opening line, including whois. A connection with a longer line is not
+--- passed.
 local MOST_LINE <const> = 16384
 
---- How many digits say that line's length, before it.
+--- Number of length digits preceding the opening line.
 local LENGTH_DIGITS <const> = 5
 
---- The longest host the line names; a longer one is named `-`.
+--- Maximum host length in the opening line; longer hosts are sent as `-`.
 local MOST_HOST <const> = 64
 
---- How many connections the starter passes at once, from its `accept`
---- to the end of their carrying; past that it accepts no more until one
---- ends.
+--- Maximum connections the starter carries at once, from `accept` until they finish. Beyond this limit, it stops
+--- accepting until one ends.
 local MOST_AT_ONCE <const> = 64
 
---- How many sent ends the starter holds for the child to take; past
---- that it passes no more.
+--- Maximum sent socket ends the starter holds waiting for the child. Beyond this limit, it stops passing new ones.
 local MOST_HELD <const> = 64
 
---- How long the child waits for that line once the end has arrived.
+--- How long the child waits for the opening line after receiving a socket end.
 local LINE_NS <const> = Clock.seconds(10)
 
---- How long a carried connection may pass no byte either way before the
---- starter ends it.
+--- Idle timeout before the starter closes a carried connection with no traffic in either direction.
 local IDLE_NS <const> = Clock.seconds(300)
 
 --- A field of the opening line: a host, which holds no space or control
@@ -115,7 +102,7 @@ local function host_of(address: Net.Address?): string, integer
   return host, address.port or 0
 end
 
---- The address a pair of fields names, or nil for `-`.
+--- Returns the address for `host` and `port`, or nil for `-`.
 local function address_of(host: string, port: integer): Net.Address?
   if host == "-" then return nil end
   return { kind = "tcp", host = host, port = port }
@@ -123,29 +110,23 @@ end
 
 --- How [`Gate.serve`] admits connections.
 local record ServeOptions
-  --- Whether a connection may reach the child, asked before any of its
-  --- bytes do: its `peer` is where it came from, and over a
-  --- [`cosmic.tailnet`] node's listener, [`cosmic.web.tailnet.Node.whois`] says who that is.
-  --- Nil admits every connection.
+  --- Decides whether a connection may reach the child, called before any of its bytes do. Its `peer` is where it came
+  --- from, and over a [`cosmic.tailnet`] node's listener, [`cosmic.web.tailnet.Node.whois`] says who that is. Nil
+  --- admits every connection.
   accept?: function(conn: Net.Conn): boolean
-  --- Who a connection admitted comes from, told to the child on its
-  --- opening line ([`cosmic.net.passage`]): over a [`cosmic.tailnet`]
-  --- node's listener, [`cosmic.web.tailnet.Node.whois`] of its `peer` and `address`
-  --- hosts. False, or a whois whose `own` is true, is told as no node
-  --- of the tailnet; nil and a Failure, or a raise, closes the
-  --- connection, as an app that cannot tell who asks admits nobody.
-  --- Nil tells the child nothing of who.
+  --- Identifies who an admitted connection comes from, sent to the child on its opening line
+  --- ([`cosmic.net.passage`]). Over a [`cosmic.tailnet`] node's listener, this is [`cosmic.web.tailnet.Node.whois`]
+  --- of its `peer` and `address` hosts. Returning false or a whois with `own` true tells the child the peer is not a
+  --- tailnet node. Returning nil and a Failure, or raising, closes the connection because an app that cannot tell who
+  --- asks admits nobody. Nil omits the caller identity.
   whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
-  --- Given why a connection was closed that `accept` did not refuse (its
-  --- `whois` failed, a raise with its stack, the child took no end), or
-  --- why the listener failed to accept, the first of failures in a row;
-  --- nil to write each to stderr, as [`Net.ServeSpec.on_error`]. What it
-  --- raises ends the run.
+  --- Called when a connection closes for a reason other than `accept` refusing it (its `whois` failed, a callback
+  --- raised with its stack, or the child took no end), or on the first of consecutive listener accept failures. Nil
+  --- writes each message to stderr, as [`Net.ServeSpec.on_error`] does. Anything `on_error` raises ends the run.
   on_error?: function(trouble: string)
 end
 
---- What `accept` or `whois` raised, with the stack it raised from, which
---- is gone once xpcall returns.
+--- Returns what `accept` or `whois` raised with the stack it raised from, which is gone once xpcall returns.
 local function traced(err: any): string
   return errors.trace(tostring(err), 2)
 end
@@ -160,8 +141,8 @@ local function report(opts: ServeOptions?, trouble: string)
   local _, _ = Fs.stderr:write("passage: " .. trouble .. "\n")
 end
 
---- The next `count` bytes of the opening line of `from`, or nil and why
---- it gave fewer: "cancelled" as such, for its caller to tell.
+--- Returns the next `count` bytes of `from`'s opening line, or nil and a Failure if fewer arrive. Preserves a
+--- "cancelled" failure so the caller can distinguish it.
 local function exactly(from: Stream.Reader, count: integer): (string) | (nil, Failure)
   local got = ""
   while #got < count do
@@ -176,8 +157,7 @@ local function exactly(from: Stream.Reader, count: integer): (string) | (nil, Fa
   return got
 end
 
---- The opening line `from` begins with, read by its length, and nothing
---- past it.
+--- Returns the opening line of `from`, reading only its declared length and nothing past it.
 local function opening(from: Stream.Reader): (string) | (nil, Failure)
   local digits, digits_why = exactly(from, LENGTH_DIGITS)
   if digits == nil then return nil, digits_why end
@@ -205,17 +185,12 @@ local class Listener is Net.Acceptor
   --- Internal: how many ends were taken that the starter was not told of.
   mut owed: integer
 
-  --- The next connection the starter passes, once it has come and its
-  --- opening line has been read, waiting as long as `wait_ns` (nil for
-  --- the listener's own limit) for it to come, and then at most ten
-  --- seconds at a time for that line, which the starter writes at once.
-  --- Nil and a [`Failure`] where none comes in time, the starter has
-  --- closed its end, or what came is no connection of this protocol,
-  --- whose end is closed, as one there was no descriptor free for is.
-  --- A cancelled task's call fails "cancelled" even where a connection
-  --- is there to take, and leaves it to the next call. One cancelled
-  --- while it reads the opening line fails so too, and closes that
-  --- connection.
+  --- Returns the next connection the starter passes once it arrives and its opening line is read. Waits up to
+  --- `wait_ns` (nil uses the listener's limit) for the connection, then at most ten seconds at a time for the opening
+  --- line, which the starter writes at once. Returns nil and a [`Failure`] if none arrives in time, the starter
+  --- closed its end, or what arrived is not a connection of this protocol; an invalid connection is closed, as is one
+  --- with no free descriptor. A cancelled task fails "cancelled" even if a connection is ready, leaving it for the
+  --- next call. A task cancelled while reading the opening line also fails "cancelled" and closes that connection.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
@@ -223,7 +198,7 @@ local class Listener is Net.Acceptor
     local deadline = Clock.deadline(wait)
     while self.open do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
-      -- Where the starter is gone, receiving says so.
+      -- If the starter is gone, receiving reports it.
       local _, _ = self:tell()
       local errno = 0
       local taken, received = pcall(function(): {raw.Socket}?
@@ -248,9 +223,8 @@ local class Listener is Net.Acceptor
         return self:opened(socket)
       end
       if not taken or errno == raw.EPROTO then
-        -- The starter has gone, or its frame gave no end this process can
-        -- hold: the starter is told that one is done with all the same, which
-        -- fails where it has gone: a Gate closes its channel both ways.
+        -- The starter is gone, or its frame gave no end this process can hold. Tell the starter one end is done
+        -- either way; that fails if it is gone, because a Gate closes its channel both ways.
         self.owed = self.owed + 1
         local heard, _ = self:tell()
         if not heard then
@@ -268,9 +242,8 @@ local class Listener is Net.Acceptor
     return nil, Failure.closed("passage: the listener is closed")
   end
 
-  --- Internal: tells the starter of each end taken that it was not told
-  --- of, with one `+`, so that it lets go of its own. It waits for
-  --- nothing: what a full channel does not take, the next `accept` tells.
+  --- Internal: sends one `+` for each unacknowledged end so the starter releases its copy. Does not wait; any `+` a
+  --- full channel rejects is sent on the next `accept`.
   function tell(self): (true) | (nil, Failure)
     while self.owed > 0 do
       local sent, why, errno = raw.send(self.socket:fd(), string.rep("+", self.owed))
@@ -284,7 +257,7 @@ local class Listener is Net.Acceptor
     return true
   end
 
-  --- Internal: the connection over `socket`, once its opening line is read.
+  --- Internal: returns the connection over `socket` once its opening line is read.
   function opened(self, socket: raw.Socket): (Net.Conn) | (nil, Failure)
     local reading = Connection.new(socket, LINE_NS)
     local line, why = opening(reading)
@@ -312,8 +285,7 @@ local class Listener is Net.Acceptor
     local _, _ = self:close()
   end
 
-  --- Stops listening, closing the channel: the starter serves no more.
-  --- Safe to call more than once.
+  --- Stops listening and closes the channel so the starter stops serving. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
     if self.open then
       self.open = false
@@ -327,7 +299,7 @@ end
 --- What one [`Gate.serve`] call holds: whether it has ended, how many
 --- connections it is passing, and what it must close or cancel at its end.
 local record Serving
-  --- Whether it has ended: what it admits from then is closed.
+  --- Whether serving has ended; any connection admitted afterward is closed.
   mut ended: boolean
   --- How many connections it is passing now.
   mut busy: integer
@@ -364,24 +336,21 @@ local class Gate
   --- Internal: whether the child's end is gone, or it broke the protocol.
   mut gone: boolean
 
-  --- Closes this process's copy of the child's end, once the child holds
-  --- it (once [`Child.start`] returns): from then the channel ends when
-  --- the child does. Until then [`serve`] cannot see the child end.
+  --- Closes this process's copy of the child's end once the child holds it (after [`Child.start`] returns). From then
+  --- on, the channel closes when the child ends; until then, [`serve`] cannot detect that the child has ended.
   function started(self)
     local _, _ = self.theirs:close()
   end
 
-  --- Internal: reads the child's word on the channel: each `+` lets go of
-  --- the oldest end held; its end closing, or any other byte, is the
-  --- child gone, which ends every serving. Stops once nothing is held and
-  --- nothing served.
+  --- Internal: reads from the child on the channel. Each `+` releases the oldest held end; the child closing its end
+  --- or sending any other byte marks it gone and ends every serving. Stops when nothing is held and nothing is being
+  --- served.
   function hear(self)
     while not self.closed and not self.gone do
       local data, _, errno = raw.recv(self.mine:fd(), 256)
       if data == nil and errno == raw.EAGAIN then
         local ready, _ = Poll.readable(self.mine:fd())
-        -- Cancelled by `quiet` or `close`, which have let it go already
-        -- (a new one may hear by now).
+        -- Cancelled by `quiet` or `close`, which already cleared it (a new task may be hearing by now).
         if not ready then return end
       elseif data == nil or data == "" or data:find("[^+]") ~= nil then
         self:went()
@@ -400,7 +369,7 @@ local class Gate
     self.hearing = nil
   end
 
-  --- Internal: stops hearing where nothing is held and nothing served.
+  --- Internal: stops hearing when nothing is held and nothing is being served.
   function quiet(self)
     local hearing = self.hearing
     if hearing ~= nil and #self.held == 0 and next(self.serving) == nil then
@@ -409,7 +378,7 @@ local class Gate
     end
   end
 
-  --- Internal: the child is gone: let go of what is held, end each serving.
+  --- Internal: marks the child gone, releases all held ends, and ends every serving.
   function went(self)
     self.gone = true
     for _, held in ipairs(self.held) do
@@ -422,18 +391,17 @@ local class Gate
     end
   end
 
-  --- Internal: starts hearing the child, unless it is already.
+  --- Internal: starts hearing the child if not already doing so.
   function listening(self)
     local hearing = self.hearing
-    -- One of a run that has ended (a task of it raised) hears no more.
+    -- A task from a previous run that ended (because a task raised) hears no more.
     if (hearing == nil or hearing:has_ended()) and not self.gone and not self.closed then
       self.hearing = Poll.spawn(function() self:hear() end)
     end
   end
 
-  --- Internal: sends the child one end of a new pair, opened with the
-  --- line naming `peer` and `at`, and `whois` where given; the other
-  --- end, or nil and why.
+  --- Internal: sends the child one end of a new socket pair with an opening line for `peer`, `at`, and optional
+  --- `whois`. Returns the other end, or nil and a Failure.
   function handed(self, peer: Net.Address?, at: Net.Address?, whois?: string): (Net.Conn) | (nil, Failure)
     local peer_host, peer_port = host_of(peer)
     local at_host, at_port = host_of(at)
@@ -445,10 +413,9 @@ local class Gate
     end
     if self.closed then return nil, Failure.new("passage: the gate is closed") end
     if self.gone then return nil, Failure.new("passage: the child's end is gone") end
-    -- Heard from here on: after a run that raised, what frees the places
-    -- may wait unread.
+    -- Ensure a hearing task is running: after a run that raised, acknowledgments that free slots may wait unread.
     if #self.held >= MOST_HELD then self:listening() end
-    -- A child slow to accept is waited on, as a full channel is.
+    -- Waits on a child that is slow to accept, as with a full channel.
     local waited = Clock.monotonic_ns() + LINE_NS
     while #self.held >= MOST_HELD and not self.closed and not self.gone do
       if Clock.monotonic_ns() >= waited then
@@ -479,10 +446,9 @@ local class Gate
     return conn
   end
 
-  --- Internal: passes `conn` to the child, unless `serving` has ended, and
-  --- carries it until both directions end; with `whois`, telling the
-  --- child who it comes from. True once it was carried, or `serving` or
-  --- the child ended; nil and why where it could not be passed.
+  --- Internal: passes `conn` to the child unless `serving` has ended, forwarding data until both directions end. If
+  --- `whois` is given, sends the caller identity to the child. Returns true once done or when `serving` or the child
+  --- ends, or nil and a Failure if passing fails.
   function pass(self, conn: Net.Conn, serving: Serving, whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)): (true) | (nil, Failure)
     local told: string? = nil
     if whois ~= nil then
@@ -525,29 +491,22 @@ local class Gate
     return true
   end
 
-  --- Accepts connections at `listener` and passes each to the child, in a
-  --- task of its own, until the child ends (its end of the channel closes,
-  --- once [`started`], or it writes anything but one `+` per end sent),
-  --- [`close`] is called, `listener` is closed for good, or this task is
-  --- cancelled;
-  --- then every connection this call carries, or is still admitting, is
-  --- closed. `opts.accept` is asked of each connection first, before any
-  --- byte reaches the child: one it answers false for, or raises for, is
-  --- closed; then `opts.whois`, whose answer the child is told. What
-  --- fails or raises goes to `opts.on_error`. A failed
-  --- `accept` of the listener is waited out (a timeout at once, any other
-  --- a tenth of a second later) and asked again, as
-  --- [`Net.serve`] does, but for one closed for good ([`Failure.closed`]),
-  --- which ends serving. At most 64 connections are passed at once; past
-  --- that the next waits to be accepted. The listener stays the caller's.
-  --- In a task of [`Poll.run`].
+  --- Accepts connections on `listener` and passes each to the child in its own task. Must run in a task of
+  --- [`Poll.run`]. Stops when the child ends (its channel end closes after [`started`], or it writes anything other
+  --- than one `+` per end sent), [`close`] is called, `listener` closes for good ([`Failure.closed`]), or this task
+  --- is cancelled. When serving stops, every connection this call carries or is still admitting is closed. For each
+  --- connection, `opts.accept` runs first, before any byte reaches the child; if it returns false or raises, the
+  --- connection closes. Then `opts.whois` runs and its result is sent to the child. Any failure or raise goes to
+  --- `opts.on_error`. A failed listener `accept` retries immediately on a timeout or after a tenth of a second
+  --- otherwise, as [`Net.serve`] does, except [`Failure.closed`], which ends serving. At most 64 connections are
+  --- passed at once; beyond that, the next connection waits to be accepted. The listener stays the caller's.
   function serve(self, listener: Net.Acceptor, opts?: ServeOptions)
     local accept = if opts ~= nil then opts.accept else nil end
     local whois = if opts ~= nil then opts.whois else nil end
     local serving: Serving = { ended = false, busy = 0, live = {}, tasks = {}, backs = {} }
     self.serving[serving] = true
-    -- However this ends, as the run closing its tasks for a raise does: a
-    -- serving left in the gate would keep a later run hearing for ever.
+    -- Clean up however this ends, including when the run closes its tasks on a raise. A serving left in the gate
+    -- would keep a later run hearing forever.
     local _ <close> = Defer.new(function()
       self:ended(serving)
       local accepting = serving.accepting
@@ -614,8 +573,7 @@ local class Gate
     local _, _ = accepting:join()
   end
 
-  --- Internal: ends `serving`: what it admits from now is closed, and what
-  --- it carries is closed now.
+  --- Internal: ends `serving`, closing every connection it carries now and any it admits afterward.
   function ended(self, serving: Serving)
     serving.ended = true
     self.serving[serving] = nil
@@ -630,14 +588,11 @@ local class Gate
     end
   end
 
-  --- A connection to the child made here, with no listener: what this
-  --- process reaches the child at itself. `peer` is the address the child
-  --- is told it came from; nil names none, and the child's connection
-  --- then answers its socket's own. It waits for no read or write (set
-  --- one with `set_timeout`). Nil and a [`Failure`] where the gate is
-  --- closed, the child's end is gone, or 64 ends wait for the child to
-  --- take them for ten seconds. Until the child takes the end, the gate
-  --- reads its channel in a task of the run: close the gate in the run.
+  --- Opens a direct connection to the child without a listener. `peer` is the address reported to the child; if nil,
+  --- the child's connection returns its socket's own address. The connection has no read or write timeout (set one
+  --- with `set_timeout`). Returns nil and a [`Failure`] if the gate is closed, the child's end is gone, or 64 ends
+  --- wait unaccepted for ten seconds. Until the child takes the end, the gate reads its channel in a task of the run;
+  --- close the gate within the run.
   function dial(self, peer?: Net.Address): (Net.Conn) | (nil, Failure)
     local conn, failure = self:handed(peer, nil)
     if conn == nil then return nil, failure end
@@ -645,12 +600,10 @@ local class Gate
     return conn
   end
 
-  --- What makes another child's connections to this one, as that
-  --- child's start routes a target ([`Child.Options.routes`]): each is a
-  --- [`dial`], this child told it came from `peer` (nil names none), so
-  --- that sandboxes reach each other with no network of the host's
-  --- between them. The target's host and port are not passed on, and
-  --- its timeout is not: a dial waits as [`dial`] does.
+  --- Returns a route function for [`Child.Options.routes`] that connects another child to this one. Each connection
+  --- calls [`dial`] with `peer` as the reported origin (nil reports none), letting sandboxes reach each other without
+  --- using the host network. The target's host, port, and timeout are ignored; each connection waits as [`dial`]
+  --- does.
   ---
   ---     local b = assert(Passage.open())
   ---     -- child b listens at descriptor 3: Passage.listen(3)
@@ -669,8 +622,8 @@ local class Gate
     end
   end
 
-  --- Closes both ends of the channel and ends every [`serve`]: what they
-  --- carry is closed. Safe to call more than once.
+  --- Closes both ends of the channel, ends every [`serve`], and closes the connections they carry. Safe to call more
+  --- than once.
   function close(self)
     if not self.closed then
       self.closed = true
@@ -705,8 +658,8 @@ end
 
 passage.opening = opening
 
---- A new passage: a channel whose `child_fd` a child is handed. Nil and
---- a [`Failure`] where no socket pair can be made.
+--- Opens a new passage whose `child_fd` can be handed to a child. Returns nil and a [`Failure`] if no socket pair can
+--- be created.
 function passage.open(): (Gate) | (nil, Failure)
   local pair, why = raw.pair()
   if pair == nil then return nil, Failure.new("passage: cannot create socket pair: " .. why) end
@@ -715,20 +668,16 @@ function passage.open(): (Gate) | (nil, Failure)
   return made
 end
 
---- The child's side: the passage at descriptor `fd`, as a listener, which
---- takes `fd` over: it is closed here, and the listener holds a copy
---- closed on exec, so that closing the listener ends the starter's
---- serving. `opts.timeout_ns` is how long its `accept` waits by default.
---- Anything but a unix stream socket fails nil and a [`Failure`], and
---- leaves `fd` open.
+--- Returns a listener for the child's side of the passage at descriptor `fd`. Takes ownership of `fd`, closing it and
+--- holding a close-on-exec copy so that closing the listener ends the starter's serving. `opts.timeout_ns` sets the
+--- default wait for `accept`. Returns nil and a [`Failure`] if `fd` is not a unix stream socket, leaving `fd` open.
 function passage.listen(fd: integer, opts?: Net.ListenOptions): (Listener) | (nil, Failure)
   local adopted, why = raw.adopt_unix(fd)
   if adopted == nil then
     return nil, Failure.new("passage: descriptor " .. tostring(fd) .. " is not a unix stream socket: " .. why)
   end
-  -- The listener holds the channel alone, closed on exec, so that its
-  -- `close`, or this process's end, ends the starter's serving: a copy
-  -- left at `fd`, or one a program this one starts inherits, would not.
+  -- The listener holds the only copy of the channel, closed on exec. That way, its `close` or this process exiting
+  -- ends the starter's serving. A copy left at `fd` or inherited by a child process would not.
   local _, _ = sys.close(fd)
   local made: Listener = {
     address = { kind = "unix", path = "passage:" .. tostring(fd) },

@@ -10,25 +10,20 @@
 ---       ...
 ---     }
 ---
---- CORS is not authorization. It tells a browser which sites' scripts may
---- read a response; it does not stop a request from being made or run, and
---- a client that is no browser ignores it. Authenticate and authorize every
---- request, and keep a state-changing one behind [`cosmic.web.csrf`]. CORS
---- is not CSRF protection either: a cross-site form is a "simple" request
---- that needs no preflight.
+--- CORS is not authorization. It tells a browser which sites' scripts may read a response. It does not stop a request
+--- from being made or run, and non-browser clients ignore it. Authenticate and authorize every request, and protect
+--- state-changing requests with [`cosmic.web.csrf`]. CORS is not CSRF protection either: a cross-site form is a
+--- "simple" request that needs no preflight.
 ---
---- Put it first in the app's middleware. A 401, 403, 404 or 413 made below
---- it, and the 500 the exception layer makes for a raise, carry the CORS
---- headers, so the browser shows the problem and not an opaque "CORS error".
+--- Put this middleware first in the app's middleware. That way, 401, 403, 404, and 413 responses from later layers,
+--- and 500 responses from the exception layer, still carry CORS headers, so the browser shows the real error instead
+--- of an opaque "CORS error".
 ---
---- An origin is matched exactly on scheme, lowercased host and port (a
---- default port equals none). `Origin: null` (a sandboxed iframe, a `file:`
---- page) is never allowed by `"*"` or by a predicate, only by listing
---- `"null"`. A credentialed `"*"` raises: the browser refuses it, and the
---- usual repair, reflecting any origin, would give every site the user's
---- cookies. Every response to a request with an `Origin`, or without one
---- (the response to either is not the other's), a refusal and an error
---- included, carries `Vary: Origin`, so a cache keeps them apart.
+--- Origins are matched exactly on scheme, lowercased host, and port (an origin with the default port equals the same
+--- origin with no port). `Origin: null` (from a sandboxed iframe or a `file:` page) is never allowed by `"*"` or a
+--- predicate. List `"null"` to allow it. Combining `"*"` with credentials raises because browsers refuse it, and
+--- reflecting any origin would expose the user's cookies to every site. Every response carries `Vary: Origin`,
+--- including refusals, errors, and responses to requests without an `Origin` header, so caches keep them apart.
 --- @public
 
 local Fields = require("cosmic.http.fields")
@@ -44,9 +39,8 @@ local record Cors
     --- host and an optional port, no path), "null", or `{"*"}` alone for
     --- any. An entry that is none of these raises.
     allow_origins?: {string}
-    --- A predicate in addition to the list, given an origin in lowercase
-    --- ("https://a.example.com"); never called for "null". With credentials
-    --- it is the app's job not to say yes to a stranger.
+    --- A predicate in addition to the list, given a lowercased origin ("https://a.example.com"); never called for
+    --- "null". With credentials, the app must not allow untrusted origins.
     allow_origin?: function(origin: string): boolean
     --- The methods a preflight may ask for; {"GET", "HEAD", "POST"} by
     --- default. Each is an uppercase method name: "*" raises.
@@ -86,12 +80,9 @@ local function names_of(names: {string}?, what: string): {string:boolean}, boole
   return set, any
 end
 
---- The named origins of `opts.allow_origins` that are safe to trust with
---- state changes, in a spelling [`Csrf.Options.trusted_origins`] takes: for
---- a partner that sends credentialed unsafe requests, which must be
---- listed in both. "*" and "null" are left out, and so is any origin that
---- only the [`allow_origin`] predicate admits: list those in `trusted_origins`
---- by hand.
+--- Returns the named origins from `opts.allow_origins` in the format [`Csrf.Options.trusted_origins`] takes. Use this
+--- for partners that send credentialed state-changing requests, which must be listed in both. Omits "*" and "null",
+--- as well as origins admitted only by [`allow_origin`]. List predicate-only origins in `trusted_origins` by hand.
 function Cors.trusted(opts: Cors.Options): {string}
   local out: mut {string} = {}
   for _, each in ipairs(opts.allow_origins or {}) do
@@ -101,9 +92,8 @@ function Cors.trusted(opts: Cors.Options): {string}
   return out
 end
 
---- The middleware that answers preflights and lets the origins `opts` allows
---- read a response: see this module's description. Raises, naming the field,
---- for a config that cannot work.
+--- Returns middleware that responds to preflights and lets the origins in `opts` read responses. See this module's
+--- description for details. Raises with the field name if `opts` is invalid.
 function Cors.middleware(opts: Cors.Options): Types.Middleware
   if type(opts) ~= "table" then error("cors: Cors.middleware takes the options", 2) end
   local origins = Origin.set(opts.allow_origins, "cors: allow_origins", { null = true, any = true })

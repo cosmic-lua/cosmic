@@ -1,13 +1,10 @@
 --- @public
---- How `cosmic agent` shows an agent's events ([`Agent.Event`]): each a
---- function to set as an agent's `on`, so a program of its own shows them
---- as the verb does, or wraps one to show more.
+--- Formats an agent's events ([`Agent.Event`]) as `cosmic agent` does. Each function returns a handler for an agent's
+--- `on` callback, so a program can match `cosmic agent` or wrap it to show more.
 ---
---- [`Show.text`] is the verb's at a terminal: the turn's answer to one
---- writer, and each tool call, the first lines of what run (or an older
---- session's bash) printed, each call that failed, and what the model says on the way,
---- to another.
---- [`Show.json`] is its `--json` and its rpc: a line of JSON an event.
+--- [`Show.text`] formats events for a terminal. It sends the turn's answer to one writer, and sends each tool call,
+--- the first lines of what run (or an older session's bash) printed, each failed call, and what the model says along
+--- the way to another. [`Show.json`] formats `--json` and rpc output as one line of JSON per event.
 ---
 ---     local agent = Agent.new({ sign = sign, cwd = cwd })
 ---     local text = Show.text(function(line: string) print(line) end,
@@ -28,35 +25,34 @@ local Sessions = require("cosmic.agent.sessions")
 local Tools = require("cosmic.agent.tools")
 
 local record Show
-  --- Lays out a run call's code for showing, or returns nil to show it as the model wrote it. `cosmic agent` gives
-  --- the layout `cosmic fix` writes.
+  --- Formats a run call's code for display, or returns nil to show it as the model wrote it. `cosmic agent` uses the
+  --- layout `cosmic fix` writes.
   type Arrange = function(code: string): string?
 
   --- The options of [`Show.transcript`].
   record TranscriptOptions
-    --- The most lines shown of one tool result or call input; nil for all of them.
+    --- Maximum lines shown for one tool result or call input, or nil for all lines.
     most_lines?: integer
-    --- The zone of the times in a transcript; nil for UTC.
+    --- Time zone for timestamps in a transcript, or nil for UTC.
     zone?: Time.Zone
-    --- Whether the user's words stand as they were typed, with a mark before each sign that Markdown reads. A reader keeps their spaces
-    --- and lines only where it shows white space as it is.
+    --- Whether to keep the user's words as typed by escaping Markdown characters. A reader preserves their spaces and
+    --- line breaks only if it renders white space as written.
     typed?: boolean
   end
 
-  --- What a record of a session is: the user's words, the agent's, what it thought, a call of a tool with its result, the mark that
-  --- the agent began anew, with nothing of what came before ([`Agent.Session.clear`]), or the note that something else was sent, such as
-  --- an image.
+  --- Kind of session record: user text, agent text, agent thinking, a tool call with its result, a clear mark showing
+  --- the agent started fresh ([`Agent.Session.clear`]), or a note that something else (such as an image) was sent.
   enum RecordKind "user" "agent" "thought" "call" "clear" "other" end
 
   --- One thing that happened in a session ([`Show.records`]).
   record Record
     --- What it is.
     kind: Show.RecordKind
-    --- The words, whole. A call's are what it returned, and another's the API's name for it.
+    --- The full text. For a call, this is what it returned; for an "other" record, it is the API's name for it.
     text: string
-    --- When its message came, as [`Clock.now_ns`] gives it, where that is known.
+    --- Timestamp of the message (as returned by [`Clock.now_ns`]), if known.
     at?: integer
-    --- The model, where the agent made it and the model is known.
+    --- The model that produced the record, when it is from the agent and the model is known.
     model?: string
     --- A call's tool.
     tool?: string
@@ -64,7 +60,7 @@ local record Show
     title?: string
     --- A call's program.
     code?: string
-    --- A call's input as JSON, where it is no program.
+    --- A call's input as JSON, when it is not a program.
     input?: string
     --- Whether a call failed.
     failed?: boolean
@@ -74,17 +70,18 @@ local record Show
 
   --- A session read as records ([`Show.records`]).
   record Records
-    --- What a message, as the API takes it, tells of, in order; with when it came and the model that wrote it, where they are known.
-    --- A call is given once its result is there.
+    --- Returns the records in an API `message` in order, attaching `at` and `model` when known. Emits a tool call
+    --- only once its result arrives.
     read: function(message: Json.Value, at?: integer, model?: string): {Show.Record}
-    --- The same of an object that [`Show.message`] makes, as each line of `cosmic agent show --json` is one. Any other tells nothing.
+    --- Returns the records in an event object from [`Show.message`] (such as each line of
+    --- `cosmic agent show --json`). Returns an empty list for any other object.
     event: function(event: {string: Json.Value}): {Show.Record}
-    --- The calls that still wait for a result.
+    --- Returns the calls that are still waiting for a result.
     waiting: function(): {Show.Record}
   end
 end
 
---- `text` cut to one line of at most 80 bytes.
+--- Trims `text` to one line of at most 80 bytes.
 ---
 ---     print(Show.brief("one\ntwo")) -- one ...
 function Show.brief(text: string): string
@@ -93,8 +90,8 @@ function Show.brief(text: string): string
   return line
 end
 
---- What a tool call shows of its input, cut by [`Show.brief`]: its shell
---- line or else its path, where it has one, else its JSON.
+--- Returns a short summary of a tool call's `input` trimmed with [`Show.brief`]: its shell command, its path, or its
+--- JSON.
 ---
 ---     print(Show.input({ path = "a.tl", offset = 3 })) -- a.tl
 function Show.input(input: Tools.Object): string
@@ -106,10 +103,10 @@ function Show.input(input: Tools.Object): string
   return Show.brief(text or "")
 end
 
--- At most this many lines show of one call's code, diff or failure.
+-- Maximum lines shown for one call's code, diff, or failure.
 local MOST_LINES <const> = 12
 
---- The lines of `text`, a final newline making no empty line.
+--- Splits `text` into lines, without a trailing empty line for a final newline.
 local function lines_of(text: string): {string}
   local out: mut {string} = {}
   if text == "" then return out end
@@ -120,28 +117,27 @@ local function lines_of(text: string): {string}
   return out
 end
 
---- `text` with its control bytes taken out, but tab and newline, and the C1 controls (U+0080 to U+009F, one of which
---- starts an escape sequence in some terminals) and the characters that turn text around (bidi marks and overrides):
---- what a file, a program or the model says must not move the terminal's cursor, send it escape sequences or show in
---- another order than it is. Bytes that are not UTF-8 are replaced first, so taking a character out leaves none that was
---- hidden around it.
+--- Strips control bytes (except tab and newline), C1 controls (U+0080 to U+009F, which can start escape sequences in
+--- some terminals), and bidi marks and overrides from `text`. Output from a file, program, or model must not move the
+--- terminal cursor, send escape sequences, or reorder displayed text. Invalid UTF-8 bytes are replaced first so
+--- stripping a character cannot reveal a hidden one around it.
 local function safe(text: string): string
   local clean = String.as_utf8(text):gsub("[%z\1-\8\11-\31\127]", ""):gsub("\xC2[\x80-\x9F]", ""):gsub("\xD8\x9C", ""):gsub("\xE2\x80[\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
   return clean
 end
 
---- `line` cut to 120 bytes.
+--- Trims `line` to at most 120 bytes.
 local function cut(line: string): string
   if #line > 120 then return String.cut(line, 117) .. "..." end
   return line
 end
 
--- At most this many lines show of a call's result.
+-- Maximum lines shown for a call's result.
 local MOST_ANSWER_LINES <const> = 6
 
---- `lines` in a Markdown code fence of `info`, the first behind `lead`, cut to `most` lines and each line to 120 bytes,
---- to `err`. The fence is a backtick longer than the longest run of backticks in the lines it shows, so no line
---- closes it.
+--- Writes `lines` to `err` inside a Markdown code fence with info string `info`, prefixing the first line with
+--- `lead`. Trims to `most` lines and 120 bytes per line. The fence uses one more backtick than the longest run of
+--- backticks in the shown lines so no line closes it.
 local function fenced(err: function(line: string), info: string, lines: {string}, lead: string, most: integer)
   local shown: mut {string} = {}
   local ticks = 3
@@ -162,10 +158,8 @@ local function fenced(err: function(line: string), info: string, lines: {string}
   err(fence)
 end
 
---- What an edit changes, as diff lines: the lines of `old` and `new`
---- that differ (as [`Diff.lines`] finds them), `-` for those it takes out
---- and `+` for those it puts in, with one line of context on each side. Two
---- changes apart by more than the context are told apart by an `@@` line.
+--- Returns diff lines between `old` and `new` (using [`Diff.lines`]), with `-` for removed lines, `+` for added
+--- lines, and one line of context on each side. Separates changes further apart than the context with an `@@` line.
 ---
 ---     for _, l in ipairs(Show.diff("a\nb\nc", "a\nB\nc")) do print(l) end -- " a", "-b", "+B", " c"
 function Show.diff(old: string, new: string): {string}
@@ -180,9 +174,9 @@ function Show.diff(old: string, new: string): {string}
   return out
 end
 
---- The replacements of an edit call's `input`, as a session kept before the edit tool went (Host.edit took its place)
---- holds it, in each shape models sent: `edits` a list, one object or a JSON string of either, or `oldText` and
---- `newText` at the top; or nil and why.
+--- Parses the replacements from an edit call's `input` (from older sessions that used the edit tool instead of
+--- Host.edit). Accepts `edits` as a list, a single object, or a JSON string of either, or top-level `oldText` and
+--- `newText`. Returns nil and an error message on failure.
 local function replacements(input: Tools.Object): {AgentEdit.Replacement}?, string
   local out: mut {AgentEdit.Replacement} = {}
   local list = input["edits"]
@@ -209,8 +203,8 @@ local function replacements(input: Tools.Object): {AgentEdit.Replacement}?, stri
   return out, ""
 end
 
---- Puts the line "edit <path>", then the replacements `made` in one named diff, as [`Show.diff`] lines, each after a
---- line "@@".
+--- Writes "edit <path>" followed by the replacements `made` in one diff fence as [`Show.diff`] lines, each preceded
+--- by an "@@" line.
 local function edited(put: function(line: string), path: string, made: {AgentEdit.Replacement})
   put("edit " .. path)
   local diff: mut {string} = {}
@@ -223,12 +217,13 @@ local function edited(put: function(line: string), path: string, made: {AgentEdi
   fenced(put, "diff", diff, "", MOST_LINES)
 end
 
---- The line a write of `n` lines to `path` shows.
+--- Returns the line shown for writing `n` lines to `path`.
 local function written(path: string, n: integer): string
   return "write " .. path .. " (" .. String.counted(n, "line") .. ")"
 end
 
---- The title that the model gave a call of run whose input is `input`, on one line, cut by [`Show.brief`]; nil where it gave none.
+--- Returns the title the model gave a run call in `input`, on one line and cut by [`Show.brief`], or nil if none was
+--- given.
 ---
 ---     print(Show.title({ code = "print(1)", title = "Print one" })) -- Print one
 function Show.title(input: Tools.Object): string?
@@ -239,13 +234,15 @@ function Show.title(input: Tools.Object): string?
   return if line == "" then nil else Show.brief(line) end
 end
 
---- The lines a tool call shows at a terminal, as Markdown: run's title and code, the code in a
---- code fence of the language teal, so a Markdown viewer colors it, laid
---- out by `layout` where one is given and lays it out; bash's command in
---- one of console, behind "$ ";
---- edit's path, then its changes in one named diff, as [`Show.diff`] lines
---- (each replacement after a line "@@"); a path for read and write, else
---- the name and [`Show.input`].
+--- Returns the Markdown lines for a tool call at a terminal:
+---
+--- - run: the title and code in a teal code fence (so a Markdown viewer colors it), laid out by `layout` if given and
+---   it lays the code out.
+--- - bash: the command in a console code fence, after "$ ".
+--- - edit: the path, then its changes in a diff code fence as [`Show.diff`] lines (each replacement after a "@@"
+---   line).
+--- - read and write: the path.
+--- - other tools: the name and [`Show.input`].
 ---
 ---     for _, l in ipairs(Show.call("read", { path = "a.tl", offset = 3 })) do print(l) end -- read a.tl, from line 3
 function Show.call(name: string, input: Tools.Object, layout?: Show.Arrange): {string}
@@ -278,15 +275,18 @@ function Show.call(name: string, input: Tools.Object, layout?: Show.Arrange): {s
   return out
 end
 
---- What shows the events as `cosmic agent` shows them at a terminal: the
---- turn's answer to `out`, and to `err` the words the model says on the
---- way (in a message that also calls a tool), each tool call as
---- [`Show.call`] shows it (run's code laid out by `layout`), and below
---- it the call's result: the first lines of what run (or an older session's bash) said,
---- in a code fence named output, and of what any call that failed said,
---- in one named error, then each file a snippet changed: an edit as an edit call shows, a write as
---- "write <path> (n lines)". An output of no lines shows no fence. No control
---- character but tab and newline is shown, nor one that turns text around. The other events, deltas too, show nothing.
+--- Returns an event handler that formats events as `cosmic agent` shows them at a terminal.
+---
+--- It writes the turn's answer to `out`, and writes everything else to `err`:
+---
+--- - Words the model says in a message that also calls a tool.
+--- - Each tool call formatted by [`Show.call`] (with run's code laid out by `layout`).
+--- - Below each call, the first lines of output from run (or bash in an older session) in an output code fence, or
+---   from a failed call in an error code fence. Empty output shows no fence.
+--- - Each file a snippet changed: an edit as an edit call shows, and a write as "write <path> (n lines)".
+---
+--- No control character other than tab and newline is shown, nor any character that reverses text direction. All
+--- other events, including deltas, show nothing.
 function Show.text(out: function(line: string), err: function(line: string), layout?: Show.Arrange):
     function(event: Agent.Event)
   local raw_out, raw_err = out, err
@@ -305,7 +305,8 @@ function Show.text(out: function(line: string), err: function(line: string), lay
       elseif (e.name == "run" or e.name == "bash") and e.result.text ~= "" then
         fenced(err, "output", lines_of(e.result.text), "", MOST_ANSWER_LINES)
       end
-      -- What a snippet changed shows after what it printed, as the edit and write tools of older sessions showed.
+      -- File changes from a snippet appear after its output, in the same format as the edit and write tools of older
+      -- sessions.
       for _, c in ipairs(e.result.changes or {}) do
         local made, more = c.edits, c.more
         if more ~= nil then
@@ -320,11 +321,11 @@ function Show.text(out: function(line: string), err: function(line: string), lay
   end
 end
 
---- A message of a session as the object that `cosmic agent show --json` and `ask --json` print of it: `type`, the message as the API
---- takes it, and, where they are known, `at`, when it came, as RFC 3339 writes it in UTC, and the `model` that wrote it. [`Show.records`]
---- reads such objects.
+--- Returns a session message as the JSON object printed by `cosmic agent show --json` and `ask --json`. It holds
+--- `type`, `message` as the API takes it, and (when known) `at` in RFC 3339 UTC and `model`. [`Show.records`] reads
+--- these objects.
 ---
---- The mark that the agent began anew ([`Agent.Session.clear`]) is `{type = "clear", at}`.
+--- A clear marker ([`Agent.Session.clear`]) returns `{type = "clear", at}`.
 function Show.message(message: Json.Value, at?: integer, model?: string): mut {string: Json.Value}
   local object = Json.object_of(message)
   local first = Json.object_of((Json.array_of(object and object["content"]) or {})[1])
@@ -335,12 +336,18 @@ function Show.message(message: Json.Value, at?: integer, model?: string): mut {s
   return out
 end
 
---- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
---- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
---- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
---- `{type = "message", message, at, model}` ([`Show.message`]), or `{type = "request", request = {model, status, ms, the token counts, cost, warm, summary}}`,
---- warm true for a request that asked for no reply ([`Agent.Session.warm`]), summary true for one that asked the model
---- to sum up the conversation ([`Provider.summary`]): neither is a turn.
+--- Returns the JSON object that `cosmic agent ask --json` writes for `e`, or nil for events it skips (such as text,
+--- which is carried by its message):
+---
+--- - `{type = "delta", text, index}` for a piece of streamed text.
+--- - `{type = "tool", name, input}`
+--- - `{type = "result", name, is_error}`
+--- - `{type = "blocked", name, caller, reason}`
+--- - `{type = "message", message, at, model}` ([`Show.message`])
+--- - `{type = "request", request = {model, status, ms, the token counts, cost, warm, summary}}`
+---
+--- In a request, warm is true for a request that asks for no reply ([`Agent.Session.warm`]) and summary is true for
+--- one that asks the model to summarize the conversation ([`Provider.summary`]). Neither is a turn.
 local function object_of(e: Agent.Event): Json.Value?
   if e.kind == "delta" then return { type = "delta", text = e.text, index = e.index } end
   if e.kind == "tool" then return { type = "tool", name = e.name, input = e.input } end
@@ -372,7 +379,8 @@ local function object_of(e: Agent.Event): Json.Value?
   return nil
 end
 
---- What writes each event to `out` as a line of JSON, of the shape `cosmic agent ask --json` writes.
+--- Returns an event handler that writes each event to `out` as a JSON line in the format of
+--- `cosmic agent ask --json`.
 function Show.json(out: function(line: string)): function(event: Agent.Event)
   return function(e: Agent.Event)
     local object = object_of(e)
@@ -382,8 +390,8 @@ function Show.json(out: function(line: string)): function(event: Agent.Event)
   end
 end
 
---- `text` in a Markdown fence of `info`, the fence one backtick longer than the longest run in the text, cut to `most`
---- lines.
+--- Returns `text` in a Markdown code fence with info string `info`, using one more backtick than the longest backtick
+--- run in `text`, cut to `most` lines.
 local function fence(text: string, info: string, most?: integer): string
   local all = lines_of(safe(text))
   local lines: mut {string} = {}
@@ -407,14 +415,14 @@ local function fence(text: string, info: string, most?: integer): string
   return mark .. info .. "\n" .. body .. tail .. "\n" .. mark
 end
 
---- A call of a tool that waits for its result, when it was made, and the model that made it.
+--- A pending tool call waiting for its result, with its timestamp and model.
 local record Asked
   part: Sessions.Part
   at?: integer
   model?: string
 end
 
---- The column after `text`, in which a tab goes on to the next fourth one.
+--- Returns the column after `text`, where a tab advances to the next fourth column.
 local function column(text: string): integer
   local at = 0
   for c in text:gmatch(".") do
@@ -423,16 +431,18 @@ local function column(text: string): integer
   return at
 end
 
---- The agent's `text`, for a transcript. A code block that it leaves open is closed, or all that comes after it would be code; a
---- fence in a list ends with its item. A block quote gets one more level, as one level is the user's words. One in a list stays.
+--- Formats the agent's `text` for a transcript. Unclosed code blocks are closed so later content stays outside them.
+--- A fence inside a list ends with its item. Top-level block quotes gain one level because one level marks the user's
+--- words. Block quotes inside a list stay unchanged.
 local function said(text: string): string
   local lines: mut {string} = {}
   local open: string? = nil
-  -- The column at which the text of the list item starts that the lines are in, or 0.
+  -- The starting column of the current list item's text, or 0 if not in a list.
   local item = 0
-  -- Whether the line before is of a paragraph, which no empty item ends, and no number but 1.
+  -- Whether the previous line is part of a paragraph. An empty list item, or an ordered item with a number other than
+  -- 1, does not end the paragraph.
   local para = false
-  -- Whether the line before starts an item and holds nothing else.
+  -- Whether the previous line starts an empty list item.
   local empty = false
   for line in (text .. "\n"):gmatch("(.-)\n") do
     local indent = column(line:match("^%s*") or "")
@@ -459,7 +469,7 @@ local function said(text: string): string
         made = "> " .. line:sub(indent + 1)
       else
         open = line:match("^ ? ? ?(```+)[^`]*$") or line:match("^ ? ? ?(~~~+)")
-        -- No heading, rule, code or underline of a heading goes on.
+        -- A heading, rule, code block, or heading underline does not continue a paragraph.
         goes_on = open == nil and not rule and line:find("^ ? ? ?#") == nil and (para or indent < 4) and
           not (para and bare:find("^[-=]+$") ~= nil)
       end
@@ -472,12 +482,13 @@ local function said(text: string): string
   return table.concat(lines, "\n")
 end
 
---- `text` as a block quote, whose marks also hold in it a fence or an element that it leaves open.
+--- Returns `text` as a block quote. The quote markers also contain any unclosed fence or element in `text`.
 local function quoted(text: string): string
   return "> " .. text:gsub("\n", "\n> "):gsub("> \n", ">\n")
 end
 
---- `text` as Markdown that shows it as it was typed. A line that begins with a space has one there that Markdown does not take for its own.
+--- Returns `text` escaped as Markdown so it renders as typed. Leading spaces are preserved so Markdown does not
+--- interpret them.
 local function typed(text: string): string
   local lines: mut {string} = {}
   for line in String.lines(text) do
@@ -489,7 +500,7 @@ local function typed(text: string): string
   return table.concat(lines, "\n")
 end
 
---- A call as a record. Its `result` is nil where there is none yet.
+--- Returns a tool call as a record. `result` is nil if the call has no result yet.
 local function called(asked: Asked?, result: Sessions.Part?, at: integer?): Show.Record
   local call = asked and asked.part
   local given = (call and call.input) or "{}"
@@ -502,7 +513,7 @@ local function called(asked: Asked?, result: Sessions.Part?, at: integer?): Show
     failed = result ~= nil and result.is_error == true, waits = result == nil }
 end
 
---- Reads a session as what happened in it, for a program that shows it in its own way.
+--- Returns a reader that turns session messages into records, for a program that displays a session in its own way.
 ---
 ---     local session = Show.records()
 ---     print(session.read({ role = "user", content = "hi" })[1]!.text) -- hi
@@ -536,7 +547,7 @@ function Show.records(): Show.Records
         elseif p.kind == "tool_result" then
           table.insert(out, called(answered(p.call), p, at))
         elseif p.kind == "clear" then
-          -- A call from before it gets no result any more.
+          -- Calls made before a clear receive no result.
           while true do
             local one = table.remove(calls, 1)
             if one == nil then break end
@@ -570,12 +581,14 @@ function Show.records(): Show.Records
   return { read = read, event = event, waiting = waiting }
 end
 
---- What writes each record of a session to `out` as Markdown, for a transcript that grows: the user's words are a block quote, the
---- agent's are plain, with its own quotes two levels deep or more, and each call is a `<details>` whose summary is its title. Its input
---- and its output are cut to `most_lines`. [`cosmic.markdown`] shows such a text.
+--- Returns a writer that formats each session record as Markdown and passes it to `out`, for a growing transcript.
+--- User messages are block quotes. Agent messages are plain text, with their own block quotes shifted to at least two
+--- levels. Each tool call is a `<details>` element with its title as summary, and its input and output cut to
+--- `most_lines`. [`cosmic.markdown`] can display the result.
 ---
---- A divider, a rule and the time in `zone` as RFC 3339 writes it, stands before the first record that has a time, the first of a new
---- day, and one that comes an hour or more after the one before. Where another model answers than before, a line says so.
+--- A divider (a rule and the RFC 3339 time in `zone`) appears before the first timed record, the first record of a
+--- new day, and any record an hour or more after the previous one. When the model changes, a line notes the new
+--- model.
 ---
 ---     local write = Show.transcript(function(text: string) io.write(text) end)
 ---     write({ kind = "user", text = "hi" }) -- writes > hi

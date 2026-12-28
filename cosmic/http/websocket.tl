@@ -1,12 +1,9 @@
---- WebSocket (RFC 6455): a two-way stream of messages over one HTTP/1.1
---- connection. [`WebSocket.accept`] answers a request that asks for one
---- with the 101 that [`cosmic.http.server`] (and so [`cosmic.web`]) hands
---- the connection over with; [`WebSocket.connect`] dials a `ws://` or
---- `wss://` URL, and [`WebSocket.client`] does the client's handshake
---- over a connection already open (a tailnet node's). [`WebSocket.over`]
---- takes a stream whose handshake is done. Either end then
---- holds a [`Socket`] that sends and receives whole messages, text or
---- binary, and answers pings and the close handshake itself.
+--- WebSocket (RFC 6455): a two-way stream of messages over one HTTP/1.1 connection. [`WebSocket.accept`] returns the
+--- 101 reply that [`cosmic.http.server`] (and [`cosmic.web`]) uses to hand over the connection. [`WebSocket.connect`]
+--- dials a `ws://` or `wss://` URL, and [`WebSocket.client`] runs the client handshake over an already-open
+--- connection (such as a tailnet node's). [`WebSocket.over`] wraps a stream whose handshake is already complete.
+--- Either end then holds a [`Socket`] that sends and receives whole text or binary messages, and handles pings and
+--- the close handshake automatically.
 ---
 ---     -- A server: echo every message back.
 ---     handle = function(req: Server.Request): Server.Reply
@@ -25,11 +22,9 @@
 ---     local reply = assert(ws:receive())
 ---     assert(ws:close())
 ---
---- A browser's request from a page of another site is refused (403)
---- unless [`AcceptOptions.origins`] names that site, so a page cannot
---- open a socket with the cookies of a user of this one. Messages are
---- compressed (permessage-deflate, RFC 7692) where both ends ask for it:
---- see [`SocketOptions.compress`].
+--- A browser request from another site is refused (403) unless [`AcceptOptions.origins`] includes that site. This
+--- prevents another site from opening a socket with a user's cookies. Both ends compress messages with
+--- permessage-deflate (RFC 7692) when both request it. See [`SocketOptions.compress`].
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -52,42 +47,39 @@ local Url = require("cosmic.url")
 local Waits = require("internal.cosmic.waits")
 local raw = require("internal.cosmic.text")
 
---- What kind a [`Message`] is.
+--- The kind of a [`Message`].
 local enum Kind
   "text"
   "binary"
   "close"
 end
 
---- One message received, whole: its fragments joined.
+--- A complete received message, with its fragments joined.
 local record Received
-  --- "text" (`data` is UTF-8), "binary", or "close": the peer closed,
-  --- `code` and `data` saying why, and every receive after fails.
+  --- "text" (`data` is UTF-8), "binary", or "close". On "close", the peer closed the connection, `code` and `data`
+  --- give the reason, and every later receive fails.
   kind: Kind
-  --- The message's bytes; a close's reason, "" for none.
+  --- The message bytes, or the close reason ("" if none).
   data: string
-  --- A close's status code (1000 for a normal close, 1001 for a peer
-  --- that goes away); nil for a close that named none, and for any
-  --- other message.
+  --- The close status code (1000 for a normal close, 1001 when a peer goes away). Nil if the close frame has no code,
+  --- or for any other message.
   code?: integer
 end
 
---- The most bytes of a message a socket takes by default.
+--- The default maximum message size in bytes.
 local DEFAULT_MESSAGE_BYTES <const> = 1024 * 1024
 
---- The most bytes a receive out of time still reads of what has come.
+--- The maximum bytes a timed-out receive still reads from data that has already arrived.
 local MAX_LATE_BYTES <const> = 16 * 1024 * 1024
 
---- The most bytes of a payload that are joined to the frame's head, to go
---- in one write. A larger one goes in a write of its own, uncopied: an echo
---- of 64 KiB took 23% longer with the two joined (December 2026).
+--- Maximum payload size in bytes joined to the frame header in one write. A larger payload goes in its own uncopied
+--- write. A 64 KiB echo took 23% longer with the two joined (December 2026).
 local JOINED_BYTES <const> = 8 * 1024
 
---- How long a close waits, for one of another task's that goes first,
---- before it looks whether that task still lives.
+--- How long a close waits for another task's close before checking whether that task is still alive.
 local CLOSER_SLICE_NS <const> = 100 * 1000 * 1000
 
---- The most frames a message received may come in.
+--- The maximum number of fragments in a received message.
 local MAX_FRAGMENTS <const> = 4096
 
 --- The GUID RFC 6455 joins to a key to make the accept value.
@@ -103,31 +95,28 @@ local CLOSE <const> = 0x8
 local PING <const> = 0x9
 local PONG <const> = 0xA
 
---- What a length written in more bytes than it needs is refused with (RFC 6455 5.2).
+--- The error message for a non-minimal frame length (RFC 6455 5.2).
 local LONG_FORM <const> = "a frame's length is not in its shortest form"
 
---- A [`Socket`]'s failure with close code `code`.
+--- Returns a [`Socket`] failure with close code `code`.
 local function failed(words: string, code: integer): Failure
   return Failure.coded("websocket: " .. words, code)
 end
 
---- What a receive that ran out of its own time fails with.
+--- Returns the timeout failure for a receive.
 local function out_of_time(): Failure
   return Failure.timeout("websocket: no whole message came in time")
 end
 
---- Whether `code` is one a close frame may carry (RFC 6455 7.4): the
---- defined codes but those never sent, and 3000 to 4999.
+--- Returns true if a close frame may carry `code` (RFC 6455 7.4): the defined sendable codes and 3000 to 4999.
 local function sendable_code(code: integer): boolean
   if code >= 3000 and code <= 4999 then return true end
   return code >= 1000 and code <= 1014 and code ~= 1004 and code ~= 1005 and code ~= 1006
 end
 
---- One end of a WebSocket connection, made by [`WebSocket.accept`]'s
---- handler, [`WebSocket.connect`], [`WebSocket.client`] or
---- [`WebSocket.over`]. One task may
---- receive while others send: sends wait their turn, and each message
---- goes out whole.
+--- One end of a WebSocket connection, created by [`WebSocket.accept`]'s handler, [`WebSocket.connect`],
+--- [`WebSocket.client`] or [`WebSocket.over`]. One task may receive while others send. Sends wait their turn, and
+--- each message goes out whole.
 local class Socket
   --- The subprotocol the ends agreed on (`Sec-WebSocket-Protocol`), ""
   --- for none.
@@ -136,17 +125,16 @@ local class Socket
   conn: Stream.Duplex
   --- Internal: whether this end is the client, which masks what it sends.
   client: boolean
-  --- Internal: bytes read and not yet taken, from `at`, `more` after them.
+  --- Internal: buffered bytes not yet consumed, starting at `at`, followed by `more`.
   mut buf: string
-  --- Internal: where in `buf` the bytes not yet taken start.
+  --- Internal: start offset in `buf` of unconsumed bytes.
   mut at: integer
-  --- Internal: what was read since `buf` was joined, in order.
+  --- Internal: chunks read since `buf` was concatenated, in order.
   mut more: mut {string}
-  --- Internal: how many bytes are read and not yet taken.
+  --- Internal: count of buffered bytes not yet consumed.
   mut have: integer
-  --- Internal: the message being received: its kind once it has begun,
-  --- its fragments and how many bytes they hold. It outlives a receive
-  --- that ran out of time.
+  --- Internal: the message being received, including its kind (once started), fragments, and byte count. Survives a
+  --- receive timeout.
   mut kind?: Kind
   --- Internal: see `kind`.
   mut fragments: mut {string}
@@ -154,66 +142,62 @@ local class Socket
   mut total: integer
   --- Internal: whether the message being received is compressed.
   mut packed: boolean
-  --- Internal: what compresses messages, where the ends agreed on it.
+  --- Internal: message compression codec, if both ends agreed to compress.
   codec?: MessageDeflate.Codec
   --- Internal: a ping read and not yet answered.
   mut unanswered?: string
-  --- Internal: when the peer last sent anything, or was sent a ping for
-  --- its silence.
+  --- Internal: timestamp when the peer last sent data or received an idle ping.
   mut heard_at: integer
-  --- Internal: whether that ping has gone, and nothing has come since.
+  --- Internal: whether an idle ping was sent with no response yet.
   mut asked: boolean
-  --- Internal: when the receive under way gives up; nil for never.
+  --- Internal: deadline for the active receive, or nil for no timeout.
   mut until_ns?: integer
-  --- Internal: how many bytes it still reads past `until_ns`.
+  --- Internal: remaining byte budget to read past `until_ns`.
   mut late: integer
-  --- Internal: a close reads what is left itself; a receive waits for it.
+  --- Internal: true while a close drains remaining data itself, causing a receive to wait.
   mut draining: boolean
-  --- Internal: the most bytes of a message.
+  --- Internal: maximum message size in bytes.
   max_bytes: integer
-  --- Internal: how long a write, and the close handshake, take at most.
+  --- Internal: maximum duration for a write or the close handshake.
   timeout_ns: integer
-  --- Internal: where reads stop waiting, during the close handshake: set
-  --- once the close frame is written, or the task writing it has ended.
+  --- Internal: read deadline during the close handshake, set once the close frame is written or its writer task ends.
   mut deadline?: integer
   --- Internal: a send is writing; others wait on `turn`.
   mut writing: boolean
-  --- Internal: where sends wait for the one writing.
+  --- Internal: notifier where waiting sends wait for the active writer.
   mut turn?: Poll.Notifier
   --- Internal: a receive is reading; a close waits on `heard` for it.
   mut reading: boolean
-  --- Internal: where a close waits for the task receiving.
+  --- Internal: notifier where a close waits for the receiving task.
   mut heard?: Poll.Notifier
-  --- Internal: this end has decided to close: sends and pings fail.
+  --- Internal: true once this end starts closing, so sends and pings fail.
   mut sent_close: boolean
   --- Internal: how many tasks are in [`write_close`].
   mut closers: integer
-  --- Internal: the peer closes or broke the protocol, or the server
-  --- stops: sends that wait their turn fail, so the close frame goes next.
+  --- Internal: true when the peer closes, breaks the protocol, or the server stops. Waiting sends fail so the close
+  --- frame goes next.
   mut hung_up: boolean
   --- Internal: the close frame is written, or being written: no frame follows it.
   mut close_written: boolean
-  --- Internal: that frame went, whole.
+  --- Internal: true once the close frame has been written in full.
   mut close_sent: boolean
-  --- Internal: the connection is closed, or a task is in its close, which may wait.
+  --- Internal: true once the connection is closed or a task is closing it.
   mut closed: boolean
-  --- Internal: that close is over.
+  --- Internal: true once the connection close has finished.
   mut close_over: boolean
-  --- Why each receive and send fails from now on; nil while the socket
-  --- is open. After a receive that failed, nil says that a later one may
-  --- still get a message.
+  --- The failure that ends the socket, or nil while the socket is open. After a failed receive, nil means a later
+  --- receive may still get a message.
   mut ended?: Failure
 
-  --- Internal: closes the connection, once: at once where `how` is
-  --- "cut", with nothing waited for, as a killed task must. Those that wait for the
-  --- socket are woken once the connection is closed.
+  --- Internal: closes the connection once. If `how` is "cut", closes it immediately without waiting, as required for
+  --- a killed task. Wakes tasks waiting on the socket once closed.
   function shut(self, how?: "cut")
     if self.closed then return end
     self.closed = true
     self.ended = self.ended or failed("the connection is closed", 1006)
     local over = false
     local _over <close> = Defer.new(function()
-      -- A close may wait, and this task be killed there.
+      -- A close may block, and this task may be killed while waiting.
       if not over then local _, _ = self.conn:abort() end
       self.close_over = true
       local codec = self.codec
@@ -229,9 +213,9 @@ local class Socket
     over = true
   end
 
-  --- Internal: closes the connection as `shut` does, and waits until the task whose close went first is over with it. Nil
-  --- and why where this task is cancelled first. It waits for no other where no wait can be, as in a `<close>` handler of a
-  --- task being killed: that other task ends the connection.
+  --- Internal: closes the connection like `shut` and waits until the task that started closing finishes. Returns nil
+  --- and a failure if this task is cancelled first. Skips waiting when waiting is not possible, such as in a
+  --- `<close>` handler of a killed task, because the other task ends the connection.
   function shut_whole(self): (true) | (nil, Failure)
     self:shut()
     local parks = Waits.parks
@@ -242,10 +226,9 @@ local class Socket
     return true
   end
 
-  --- Internal: has `n` bytes to take in `buf` from `at`, read as they
-  --- come. Nil and why otherwise: the connection has failed then, but
-  --- where the receive ran out of its own time or was cancelled, when
-  --- what came is kept, and the next call goes on from it.
+  --- Internal: ensures at least `n` bytes are available in `buf` starting at `at`, reading as needed. Returns nil and
+  --- a failure otherwise. On a receive timeout or cancellation, buffered bytes are kept for the next call; any other
+  --- error fails the connection.
   function fill(self, n: integer): (true) | (nil, Failure)
     while self.have < n do
       local now = Clock.monotonic_ns()
@@ -258,8 +241,8 @@ local class Socket
         wait = math.min(wait, deadline - now)
       end
       local until_ns = self.until_ns
-      -- Past its time a receive still reads what has come, a message's
-      -- worth at most, so a peer that never stops sending does not hold it.
+      -- Past its deadline, a receive still reads already-arrived data up to one message's worth, so a continuously
+      -- sending peer cannot stall it.
       local past = until_ns ~= nil and until_ns <= now
       if until_ns ~= nil then
         if past and self.late <= 0 then return nil, out_of_time() end
@@ -284,13 +267,11 @@ local class Socket
       elseif why.kind == "cancelled" then
         return nil, why
       elseif not self.client and Clock.monotonic_ns() - self.heard_at >= self.timeout_ns then
-        -- A quiet peer is no failure, for a socket may idle for hours. One
-        -- that does not answer a ping either is gone, and would hold one
-        -- of a server's connections for ever.
+        -- An idle peer is not a failure, because a socket may stay quiet for hours. A peer that also ignores a ping
+        -- is gone and would hold a server connection open forever.
         if self.sent_close or self.writing then
-          -- No ping goes after a close, and one that waited its turn would
-          -- hold up the reading: `deadline`, or the write's own time,
-          -- bounds this peer's silence.
+          -- Do not send a ping after a close or while a write is active, because waiting for a turn would block
+          -- reading. Either `deadline` or the write timeout bounds the peer's silence.
           self.heard_at = Clock.monotonic_ns()
           continue
         end
@@ -303,8 +284,8 @@ local class Socket
         elseif self.closed or not self.sent_close then
           return self:fail(ping_why)
         else
-          -- Refused for a close that goes first: there is the peer's own
-          -- to read yet, until `deadline`.
+          -- The ping was refused because a close started first. Keep reading for the peer's close frame until
+          -- `deadline`.
           self.heard_at = Clock.monotonic_ns()
         end
       elseif until_ns ~= nil and until_ns <= Clock.monotonic_ns() then
@@ -318,18 +299,17 @@ local class Socket
     return true
   end
 
-  --- Internal: drops the `n` bytes at `at`, which `fill` had.
+  --- Internal: consumes `n` bytes at `at` previously buffered by `fill`.
   function drop(self, n: integer)
     self.at = self.at + n
     self.have = self.have - n
-    -- Only what follows is kept, once it is the lesser part: a large
-    -- payload is held once, by the caller.
+    -- Compact the buffer once more than half is consumed, so a large payload is held at most once, by the caller.
     if self.at * 2 > #self.buf then
       self.buf, self.at = self.buf:sub(self.at), 1
     end
   end
 
-  --- Internal: where a task waits for the one receiving.
+  --- Internal: returns the notifier where tasks wait for the receiving task.
   function hearing(self): Poll.Notifier
     local heard = self.heard
     if heard == nil then
@@ -339,9 +319,8 @@ local class Socket
     return heard
   end
 
-  --- Internal: fails the connection: sends a close frame of `code`
-  --- where one may still go and none has (not for 1006, a connection
-  --- already broken), closes it, and returns `why` as every later call's.
+  --- Internal: fails the connection, closes it, and records `why` for all later calls. Sends a close frame with
+  --- `code` if none has been sent and `code` is not 1006 (broken connection).
   function fail(self, why: Failure): (nil, Failure)
     local code = why.code
     if code ~= nil and code ~= 1006 then
@@ -354,8 +333,7 @@ local class Socket
     return nil, ended
   end
 
-  --- Internal: writes the bytes of one frame, for the task whose turn it
-  --- is. A write that fails closes the connection.
+  --- Internal: writes one frame for the task that holds the write turn. Closes the connection if the write fails.
   function put_frame(self, opcode: integer, data: string): (true) | (nil, Failure)
     local size = #data
     local mask_bit = if self.client then 0x80 else 0 end
@@ -377,7 +355,7 @@ local class Socket
     self.conn:set_timeout(self.timeout_ns)
     local ok, why = self.conn:write(if joined then head .. data else head end)
     if ok and not joined then
-      -- Set again: a receive may have set its own as the first one waited.
+      -- Reset the timeout because a concurrent receive may have changed it while the first write waited.
       self.conn:set_timeout(self.timeout_ns)
       ok, why = self.conn:write(data)
     end
@@ -390,10 +368,8 @@ local class Socket
     return true
   end
 
-  --- Internal: writes one frame, waiting for its turn, and then the
-  --- answer to a ping that came meanwhile. A task killed within either
-  --- closes the connection: half a frame has gone, and any frame after it
-  --- would be read as the rest.
+  --- Internal: waits for the write turn, writes one frame, and answers any pending ping. If the task is killed during
+  --- either write, closes the connection because a partial frame leaves the stream framing broken.
   function write_frame(self, opcode: integer, data: string): (true) | (nil, Failure)
     while self.writing do
       local turn = self.turn
@@ -429,12 +405,12 @@ local class Socket
       local turn = self.turn
       if turn ~= nil then turn:notify_one() end
     end)
-    -- Compressed only now: messages go in the order they are packed in.
+    -- Compress only now, when this task has its turn to write, so messages go out in the order they are compressed.
     local codec = self.codec
     if codec ~= nil and (opcode == TEXT or opcode == BINARY) then
       local packed, why = codec:pack(data)
       if packed == nil then return nil, why end
-      -- One that is no shorter goes as it is, where no later one needs it.
+      -- Send incompressible data uncompressed unless later messages depend on the compression state.
       if codec.agreed.send_kept or #packed < #data then
         opcode, data = opcode | PACKED, packed
       end
@@ -444,9 +420,8 @@ local class Socket
     if ok and opcode == CLOSE then self.close_sent = true end
     local trouble: Failure? = if ok then nil else why end
     if codec ~= nil and trouble == nil and (opcode & PACKED) ~= 0 then codec:sent() end
-    -- The last ping read is answered, and those read as that goes: a peer
-    -- that pings as fast as it slowly reads the answers holds this no
-    -- longer than about `timeout_ns` more.
+    -- Answer the latest pending ping and any that arrive while writing. Bound the loop to `timeout_ns` so a peer that
+    -- floods pings and reads pongs slowly cannot stall the writer.
     local until_ns = Clock.monotonic_ns() + self.timeout_ns
     while trouble == nil and not self.sent_close and not self.hung_up and Clock.monotonic_ns() < until_ns do
       local ping = self.unanswered
@@ -460,15 +435,13 @@ local class Socket
     return true
   end
 
-  --- Internal: writes a close frame of `payload`, or, where another
-  --- goes first, waits until that one's write is over. The connection is
-  --- not shut before, which would cut the frame off, and the peer's time to
-  --- answer starts no sooner.
+  --- Internal: writes a close frame with `payload`, or waits for an earlier close write to finish. Keeping the
+  --- connection open until the frame is written avoids cutting it off and starts the peer's reply timeout only
+  --- afterward.
   function write_close(self, payload: string): (true) | (nil, Failure)
     self.sent_close = true
     self.closers = self.closers + 1
-    -- Run where the task is killed too: before the frame began, another
-    -- close may still go.
+    -- Runs even if the task is killed: if the frame has not started yet, another close can still proceed.
     local _over <close> = Defer.new(function()
       self.closers = self.closers - 1
       if self.close_written then
@@ -482,11 +455,9 @@ local class Socket
     return nil, why
   end
 
-  --- Sends `data` as one message: "text" (the default), which must be
-  --- UTF-8, or "binary". Nil and a [`Failure`] once the connection is
-  --- closing or closed, or the write fails, which closes it, as a kill of
-  --- the task does within the write. Text that is not UTF-8, and another
-  --- kind, raise.
+  --- Sends `data` as one "text" (default, must be UTF-8) or "binary" message. Returns nil and a [`Failure`] if the
+  --- connection is closing or closed, or if the write fails. A failed write or a task kill during the write closes
+  --- the connection. Raises on an invalid kind or if "text" data is not valid UTF-8.
   function send(self, data: string, kind?: string): (true) | (nil, Failure)
     kind = kind or "text"
     if kind ~= "text" and kind ~= "binary" then
@@ -501,9 +472,8 @@ local class Socket
     return self:write_frame(if kind == "text" then TEXT else BINARY end, data)
   end
 
-  --- Sends a ping with `data` (at most 125 bytes, "" when nil); the peer
-  --- answers with a pong, which a receive takes and drops. Fails as
-  --- `send` does.
+  --- Sends a ping with `data` (at most 125 bytes; defaults to ""). The peer answers with a pong, which receive
+  --- consumes and drops. Fails like `send`.
   function ping(self, data?: string): (true) | (nil, Failure)
     data = data or ""
     if #data > 125 then error("websocket: a ping's data is at most 125 bytes", 2) end
@@ -513,10 +483,9 @@ local class Socket
     return self:write_frame(PING, data)
   end
 
-  --- Internal: the next frame's FIN bit, opcode (with [`PACKED`] where it
-  --- begins a compressed message) and payload, unmasked.
-  --- A data frame's payload is held to `room` bytes. Nil and why as
-  --- `fill` has them: no byte of a frame is taken before all of it came.
+  --- Internal: reads the next frame and returns its FIN bit, opcode (with [`PACKED`] if it starts a compressed
+  --- message), and unmasked payload. Limits a data frame payload to `room` bytes. Returns nil and a failure on the
+  --- same terms as `fill`, consuming no bytes until the full frame arrives.
   function read_frame(self, room: integer): (boolean, integer, string) | (nil, Failure)
     local ok, why = self:fill(2)
     if not ok then return nil, why end
@@ -558,8 +527,8 @@ local class Socket
       end
     end
     if packed ~= 0 or (opcode == CONTINUATION and self.packed) then
-      -- Bytes that do not compress grow: by a few for each stored block,
-      -- which some peers keep short, or by one in eight with fixed codes.
+      -- Incompressible data can expand by a few bytes per stored block (which some peers keep short) or by one-eighth
+      -- with fixed codes.
       room = room + (self.max_bytes >> 3) + 64
     end
     if opcode < CLOSE and size > room then
@@ -571,13 +540,13 @@ local class Socket
     local at = self.at + head
     local payload = self.buf:sub(at, at + size - 1)
     local key = if masked then self.buf:sub(at - 4, at - 1) else "" end
-    -- Dropped first, so a large payload is held twice at most.
+    -- Drop the buffered bytes first so a large payload is held at most twice.
     self:drop(head + size)
     return fin, opcode | packed, if masked then raw.mask(payload, key) else payload end
   end
 
-  --- Internal: the peer's close frame `payload`, read: answers it where
-  --- this end sent none, and closes the connection.
+  --- Internal: handles the peer's close frame `payload`, replies with a close frame if this end has not sent one, and
+  --- closes the connection.
   function closing(self, payload: string): (Received) | (nil, Failure)
     local code: integer? = nil
     local reason = ""
@@ -599,35 +568,27 @@ local class Socket
     return { kind = "close", data = reason, code = code }
   end
 
-  --- The next message, whole, waiting for it as long as it takes, or
-  --- `timeout_ns` at most: a "text" or "binary" one, or "close" once the
-  --- peer closes (answered here), after which every receive fails. A
-  --- ping is answered and a pong dropped here, unseen. Nil and a
-  --- [`Failure`] otherwise.
+  --- Returns the next complete message, waiting indefinitely or at most `timeout_ns`. The message is "text",
+  --- "binary", or "close" when the peer closes (which receive answers, and after which every receive fails). Receive
+  --- answers pings and drops pongs internally. Returns nil and a [`Failure`] on error.
   ---
-  --- Where no whole message came within `timeout_ns` (kind "timeout"; 0
-  --- takes only what has come), or the task was cancelled (kind
-  --- "cancelled"), the socket stays open: `ended` is nil, and a later
-  --- receive goes on from the part of a message that came. In a
-  --- cancelled task every receive fails so once no whole message is left,
-  --- and a loop of them must end there. What is written here, an answer
-  --- to a ping or a close, is not cut short: a peer slow to read may hold
-  --- a receive past its time, about as long as the socket's `timeout_ns`,
-  --- and a cancel within it ends the connection.
+  --- If no complete message arrives within `timeout_ns` (kind "timeout"; 0 reads only already-arrived data) or the
+  --- task is cancelled (kind "cancelled"), the socket stays open: `ended` remains nil, and a later receive resumes
+  --- from the partial message. In a cancelled task, every receive fails this way once no complete message remains, so
+  --- receive loops must stop there. Writes made by receive (pong or close replies) are not cut short: a slow-reading
+  --- peer can delay receive past `timeout_ns` by about the socket's `timeout_ns`, and a cancellation during such a
+  --- write closes the connection.
   ---
   ---     local message, why = ws:receive(Clock.seconds(5))
   ---     if message == nil and ws.ended == nil then print("nothing yet: " .. tostring(why)) end
   ---
-  --- Any other failure closes the connection, and `ended` holds it: a
-  --- frame RFC 6455 refuses (`code` 1002), text that is not UTF-8
-  --- (1007), a message past `max_message_bytes` (1009) -- each of which
-  --- this end closes with that code -- the connection broken (1006) or
-  --- closed here, or, on a server's socket, a client gone quiet: one that
-  --- sends nothing for the socket's `timeout_ns` is sent a ping, and one
-  --- that sends nothing for as long again fails the connection (kind
-  --- "timeout"). Only a receive finds that out, and short ones count the
-  --- quiet between them too. A client's socket waits on however quiet
-  --- its server is. Only one task receives at a time: a second raises.
+  --- Any other failure closes the connection, and `ended` holds it. This end closes with the corresponding code on a
+  --- frame RFC 6455 refuses (`code` 1002), text that is not UTF-8 (1007), or a message past `max_message_bytes`
+  --- (1009). It also fails if the connection breaks (1006), if this end closes it, or if a server socket's client
+  --- goes quiet. If a client sends nothing for the socket's `timeout_ns`, the server sends a ping. If the client
+  --- sends nothing for as long again, the connection fails (kind "timeout"). Only a receive detects this, and short
+  --- receives count the quiet time between them too. A client socket waits no matter how quiet its server is. Only
+  --- one task receives at a time. A second task raises.
   function receive(self, timeout_ns?: integer): (Received) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "websocket", "receive's timeout_ns", 2)
     local ended = self.ended
@@ -652,18 +613,16 @@ local class Socket
     end)
     while true do
       local ping = self.unanswered
-      -- The task writing a frame answers after it: to wait here for the
-      -- turn would stop the reading, and with it a peer that writes
-      -- before it reads.
+      -- The task writing a frame replies after its write. Waiting here for the turn would stop reading and block a
+      -- peer that writes before it reads.
       if ping ~= nil and not self.writing then
         self.unanswered = nil
         if not self.sent_close then
           local ok, why = self:write_frame(PONG, ping)
-          -- Refused for a close that goes first, there is the peer's
-          -- own to read yet.
+          -- If the write failed because a close went first, the peer's close still remains to be read.
           if not ok and (self.closed or not self.sent_close) then return self:fail(why) end
         end
-        -- A peer that slowly reads the answers to many pings.
+        -- Stop if a peer reads the replies to many pings too slowly.
         if until_ns ~= nil and Clock.monotonic_ns() - self.timeout_ns >= until_ns then
           return nil, out_of_time()
         end
@@ -718,19 +677,18 @@ local class Socket
     end
   end
 
-  --- Closes the connection with `code` (1000, a normal close, when nil)
-  --- and `reason` (UTF-8, at most 123 bytes). Sends that wait their turn
-  --- go first, then the close frame. Then it waits as long as the socket's
-  --- `timeout_ns` for the peer's close, dropping what comes before it (or
-  --- for the task receiving to read it), and closes the connection. True
-  --- where it was already closed. Where another task is closing the
-  --- connection, it returns once that is over; cancelled first, it gives
-  --- nil and a [`Failure`] of kind "cancelled", and the other task goes on.
-  --- In a `<close>` handler of a task being killed it returns true at once
-  --- there, for nothing can wait.
-  --- Nil and a [`Failure`] where the close frame could not be sent or the
-  --- peer did not answer in time; the connection is closed all the same. A
-  --- code no close frame may carry, and a bad reason, raise.
+  --- Closes the connection with `code` (1000, a normal close, when nil) and `reason` (UTF-8, at most 123 bytes).
+  --- Sends waiting their turn go first, then the close frame. It then waits up to the socket's `timeout_ns` for the
+  --- peer's close, dropping frames that arrive before it (or letting the receiving task read it), and closes the
+  --- connection.
+  ---
+  --- Returns true if the connection is already closed. If another task is closing the connection, this call waits
+  --- until that finishes. If cancelled first, it returns nil and a [`Failure`] of kind "cancelled", and the other
+  --- task continues. If another task is closing and this call is in a `<close>` handler of a task being killed, it
+  --- returns true at once, because nothing can wait there.
+  ---
+  --- Returns nil and a [`Failure`] if the close frame could not be sent or the peer did not reply in time. The
+  --- connection closes anyway. Raises on a code no close frame may carry or a bad reason.
   function close(self, code?: integer, reason?: string): (true) | (nil, Failure)
     code = code or 1000
     reason = reason or ""
@@ -743,7 +701,7 @@ local class Socket
     end
     if self.closed then return self:shut_whole() end
     while not self.closed do
-      -- Asked each time: the task whose close went first may be killed.
+      -- Check each time because the task whose close went first may be killed.
       if not self.sent_close then
         local ok, why = self:write_close(string.pack(">I2", code) .. reason)
         if not ok then
@@ -751,9 +709,9 @@ local class Socket
           return nil, why
         end
       end
-      -- Nil while another's close waits its turn. Reading goes on then: a
-      -- peer that writes before it reads would hold up that turn. It goes
-      -- on in slices, for that task may be killed, and this close goes then.
+      -- `deadline` is nil while another close waits its turn. Keep reading in that case, because a peer that writes
+      -- before it reads would block that turn. Read in slices because that task may be killed, letting this close
+      -- proceed.
       local deadline = self.deadline
       local left = if deadline ~= nil then deadline - Clock.monotonic_ns() else CLOSER_SLICE_NS end
       if left <= 0 then break end
@@ -801,31 +759,23 @@ end
 
 --- What both ends of a socket take.
 local record SocketOptions
-  --- The most bytes of a message received, its fragments joined (1 MiB):
-  --- past it the socket closes with 1009.
+  --- Maximum size in bytes of a received message after joining its fragments (default 1 MiB). Larger messages close
+  --- the socket with 1009.
   max_message_bytes?: integer
-  --- How long a write, the handshake's answer, and the close handshake
-  --- take at most (30 seconds), and how long a server's receive waits on a
-  --- quiet client before it pings it, and then for the answer. A browser
-  --- answers by itself, and this module's client only while it receives:
-  --- one that goes twice the server's `timeout_ns` without a receive or a
-  --- send is taken for gone.
+  --- Maximum duration for a write, the handshake reply, or the close handshake (default 30 seconds). On a server,
+  --- receive also waits this long on a quiet client before sending a ping, and waits this long again for the reply. A
+  --- browser replies on its own, while this module's client replies only while receiving. A client that goes twice
+  --- the server's `timeout_ns` without receiving or sending is treated as gone.
   timeout_ns?: integer
-  --- Compresses messages (permessage-deflate) where the peer agrees to it;
-  --- nil never does. "alone" compresses each by itself, and holds no
-  --- memory between them. "shared" lets each refer to the last 32 KiB of
-  --- those before it, which makes small messages that are alike far
-  --- shorter, and holds about 360 KB for each socket; a peer may still
-  --- have either direction compressed "alone". `max_message_bytes` holds
-  --- for a message as it is received, inflated.
-  --- A server refers no further back than the window a client asks for; one
-  --- that asks for 256 bytes, the least, and offers nothing else, gets
-  --- messages that are not compressed.
+  --- Compresses messages (permessage-deflate) when the peer agrees. Nil disables compression. "alone" compresses each
+  --- message by itself and holds no memory between messages. "shared" lets each message refer to the last 32 KiB of
+  --- earlier ones, making similar small messages much shorter and using about 360 KB per socket. A peer may still
+  --- require either direction to use "alone". `max_message_bytes` applies to the inflated received message. A server
+  --- looks back no further than the window the client requests. A client that asks for the 256-byte minimum and
+  --- offers nothing else gets uncompressed messages.
   ---
-  --- How short a message gets tells who watches the network what repeats
-  --- in it. Leave this nil where a message holds a secret beside text
-  --- that another party chooses; "shared" extends that to every message
-  --- of the socket.
+  --- Compressed message length reveals repeated content to a network observer. Leave this nil if a message holds a
+  --- secret beside text that another party chooses. "shared" extends that risk across every message on the socket.
   compress?: Compression
 end
 
@@ -837,22 +787,19 @@ local record AcceptOptions
   timeout_ns?: integer
   --- As [`SocketOptions.compress`].
   compress?: Compression
-  --- The subprotocols this server speaks, preferred first: the first
-  --- one the client offers is agreed on, and none where it offers none
-  --- of them (the socket's `protocol` is then "").
+  --- Subprotocols this server speaks, in preference order. The first one that the client also offers is chosen. If
+  --- none match, the socket's `protocol` is "".
   protocols?: {string}
-  --- Origins, as a browser sends them (`https://app.example.com`), whose
-  --- pages may open a socket here besides this server's own; `"*"` for
-  --- any. A request with no Origin (no browser's) is taken; one whose
-  --- Origin's host and port are not `host`, nor listed, gets 403.
+  --- Extra browser origins (such as `https://app.example.com`) allowed to open a socket besides this server's own, or
+  --- `"*"` for any. A request with no Origin header (not from a browser) is accepted. A request whose Origin host and
+  --- port match neither `host` nor this list gets 403.
   origins?: {string}
-  --- The host and port the browser asked for, where a proxy did not keep
-  --- them in the Host header, which nil reads. [`Web.websocket`] sets it.
+  --- The host and port the browser requested, for when a proxy does not keep them in the Host header. When nil, the
+  --- Host header is used. [`Web.websocket`] sets this.
   host?: string
-  --- Whether the browser asked over TLS, so that a page of the same host
-  --- over http://, which a network attacker writes, is refused. Nil is
-  --- whether this connection is TLS, which is false behind a proxy that
-  --- ends it. [`Web.websocket`] sets it.
+  --- Whether the browser connected over TLS. When true, an http:// page on the same host (which a network attacker
+  --- can write) is refused. When nil, this defaults to whether the connection itself uses TLS, which is false behind
+  --- a TLS-terminating proxy. [`Web.websocket`] sets this.
   secure?: boolean
   --- More headers for the 101: a `Set-Cookie`.
   headers?: {string: string | {string}}
@@ -863,8 +810,7 @@ end
 local record DialOptions
   --- As [`SocketOptions.max_message_bytes`].
   max_message_bytes?: integer
-  --- As [`SocketOptions.timeout_ns`]; for [`WebSocket.connect`], the
-  --- lookup and the connecting together too.
+  --- As [`SocketOptions.timeout_ns`]. For [`WebSocket.connect`], this also covers the lookup and connect together.
   timeout_ns?: integer
   --- As [`SocketOptions.compress`].
   compress?: Compression
@@ -872,15 +818,14 @@ local record DialOptions
   protocols?: {string}
   --- The Origin header to send, as a page of that origin would.
   origin?: string
-  --- More request headers: an `Authorization`, a `Cookie`. Those the
-  --- handshake writes itself raise.
+  --- More request headers, such as `Authorization` or `Cookie`. Passing a header that the handshake writes itself
+  --- raises.
   headers?: {string: string}
   --- The TLS client for a `wss://` URL ([`Tls.client`]'s defaults when
   --- nil).
   tls?: Tls.Client
-  --- Whether [`WebSocket.connect`] is to reach a public address alone,
-  --- for a URL that is not trusted, as [`Net.DialOptions.public_only`] says. A redirect is
-  --- never followed, so the one connection is all there is to check.
+  --- Whether [`WebSocket.connect`] connects only to public addresses, for untrusted URLs (see
+  --- [`Net.DialOptions.public_only`]). Redirects are never followed, so only this one connection is checked.
   public_only?: boolean
 end
 
@@ -948,12 +893,10 @@ local function socket_over(conn: Stream.Duplex, buffered: string, client: boolea
   return ws
 end
 
---- A [`Socket`] over `conn`, a stream whose handshake is done: one another
---- program did, or none, between two programs that agree to speak
---- WebSocket's frames. `side` is the end this one is. The socket holds
---- `conn` from here, sets its timeout and closes it. `conn` keeps to the
---- timeout, and can be read again after a read that failed with kind
---- "timeout", as a [`Net.Conn`] can: the socket tries again after one.
+--- Returns a [`Socket`] over `conn`, a stream whose handshake is already done (by another program, or skipped between
+--- peers that agree to speak WebSocket frames). `side` is this end of the connection. The socket takes ownership of
+--- `conn`, sets its timeout, and closes it. `conn` must honor its timeout and allow another read after a "timeout"
+--- failure, as [`Net.Conn`] does, because the socket retries after one.
 ---
 ---     local ws = WebSocket.over(stream, "client")
 ---     assert(ws:send("hello"))
@@ -999,20 +942,17 @@ local function refusal(status: integer, why: string, headers?: {string:string}):
   return { status = status, headers = out, body = "websocket: " .. why .. "\n" }
 end
 
---- Answers `req`, a request that asks for a WebSocket: a 101 whose
---- connection `serve` then holds, as a [`Socket`], in the connection's
---- task, until it returns, when the socket is closed (1000; 1011 where
---- `serve` raised, which goes to the server's `on_error`). As the server
---- stops, each socket is sent a close 1001, so `serve`'s receive returns
---- the peer's answering "close". A request that is no WebSocket
---- handshake gets 400 (426 for a version other than 13, 405 for a
---- method but GET), and one from a page of another origin 403 (see
---- [`AcceptOptions.origins`]): return the reply from the handler as it
---- is. The server holds at most `limits.upgrades` sockets, half its
---- connections by default, and a [`cosmic.web`] app counts them with its
---- event streams, for each client too ([`Web.AppSpec.max_streams`]): one
---- more gets 503. A [`cosmic.web`] handler calls [`Web.websocket`]
---- instead, which knows the scheme and host a trusted proxy was asked for.
+--- Accepts a WebSocket upgrade request `req` and returns a 101 reply. The connection's task then calls `serve` with
+--- the [`Socket`]. When `serve` returns, the socket closes with 1000. If `serve` raises, the socket closes with 1011
+--- and the error goes to the server's `on_error`.
+---
+--- When the server stops, it sends a close 1001 to each socket, so `serve`'s receive returns the peer's "close"
+--- reply. A non-WebSocket request gets 400 (426 for a version other than 13, 405 for a method other than GET), and a
+--- disallowed origin gets 403 (see [`AcceptOptions.origins`]). Return the reply from the handler as it is. The server
+--- holds at most `limits.upgrades` sockets (half its connections by default). A [`cosmic.web`] app counts them
+--- together with its event streams, per client as well ([`Web.AppSpec.max_streams`]). Extra requests get 503. In a
+--- [`cosmic.web`] handler, call [`Web.websocket`] instead, which knows the scheme and host that a trusted proxy
+--- received.
 function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: AcceptOptions): Server.Reply
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
@@ -1114,10 +1054,8 @@ local OWN_HEADERS <const>: {string:boolean} = {
   ["content-length"] = true, ["transfer-encoding"] = true,
 }
 
---- The bytes of a client's handshake for `target` of `host`, and its key.
---- Nil and why where the system gives no random bytes. Raises, at the
---- caller of the function that calls this, for a `host`, `target` or `opts` no
---- handshake sends.
+--- Returns the client handshake bytes for `target` on `host` and its key, or nil and a failure if the system gives no
+--- random bytes. Raises at the caller's caller if `host`, `target`, or `opts` cannot be sent in a handshake.
 local function asking(host: string, target: string, opts: DialOptions): (string, string) | (nil, Failure)
   local headers: mut {string: string | {string}} = {}
   for name, value in pairs(opts.headers or {}) do
@@ -1230,13 +1168,11 @@ local function agreed_over(conn: Stream.Duplex, request: string, key: string, op
     { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns }, agreed)
 end
 
---- Does a client's handshake over `conn`, an open connection to the
---- server (TLS done, where it is `wss`): asks for `target` (`/chat?room=1`)
---- of `host` (the Host header: a name, with `:port` where it is not the
---- scheme's default), and reads the 101. A [`Socket`], or nil and a
---- [`Failure`] saying why the server did not agree (the status it
---- answered with, or the header it got wrong); `conn` is closed then.
---- A header of `opts.headers` the handshake writes itself raises.
+--- Runs a client handshake over `conn`, an open connection to the server (with TLS already done for `wss`). It
+--- requests `target` (`/chat?room=1`) from `host` (the Host header: a name, plus `:port` if not the scheme's default)
+--- and reads the 101 reply. Returns a [`Socket`], or nil and a [`Failure`] explaining why the server did not agree
+--- (the status it returned or the header it got wrong). On failure, `conn` is closed. Raises if `opts.headers`
+--- contains a header that the handshake writes itself.
 --- @entry a program that has a connection of its own, as through a proxy
 function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
   opts = opts or {}
@@ -1249,17 +1185,15 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
   return agreed_over(conn, request, key, opts)
 end
 
---- Opens a socket to `url`, `ws://` (or `wss://`, over TLS), as
---- [`WebSocket.client`] does over a connection to its host: looks the
---- host up and races its addresses, as [`Net.dial`] does. A byte past
---- ASCII, one of `"<>\^{|}` and the backtick, and a `%` that begins no
---- escape are sent escaped in the path and query; a space or a control byte
---- fails. Nil and a
---- [`Failure`] where no connection is made or the handshake fails. A
---- URL with a fragment, or of another scheme, fails. It goes through no
---- proxy: where the proxy variable of the URL's scheme is set, `http_proxy`
---- for `ws://` and `https_proxy` for `wss://` (`no_proxy` is not read), a
---- socket to a host off this machine fails.
+--- Opens a `ws://` or `wss://` (over TLS) socket to `url`. It resolves the host and races its addresses like
+--- [`Net.dial`], then runs [`WebSocket.client`] over the connection. Returns nil and a [`Failure`] if the connection
+--- or handshake fails.
+---
+--- In the path and query, bytes past ASCII, `"<>\^{|}`, the backtick, and any `%` that does not start an escape are
+--- sent escaped. A space, a control byte, a URL fragment, or another scheme fails.
+---
+--- It uses no proxy. If `http_proxy` (for `ws://`) or `https_proxy` (for `wss://`) is set, connecting to a host off
+--- this machine fails. `no_proxy` is not read.
 ---
 ---     local ws = assert(WebSocket.connect("ws://127.0.0.1:8080/echo", { protocols = { "chat" } }))
 function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Failure)
@@ -1279,8 +1213,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   if parts.userinfo ~= nil then
     return nil, Failure.new("websocket: a WebSocket URL has no user info")
   end
-  -- As HTTP/2's path: where a proxy is set, whatever `no_proxy` says,
-  -- only this machine is reached direct.
+  -- Like HTTP/2: if a proxy is set, only this machine is reached directly, regardless of `no_proxy`.
   local local_only = Url.loopback(parts.host, { browser = true })
   if not local_only then
     local variable = require("cosmic.http.proxy").variable(if parts.scheme == "wss" then "https" else "http" end)

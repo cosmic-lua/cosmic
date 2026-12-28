@@ -1,22 +1,16 @@
---- The Model Context Protocol, revision 2026-07-28: the types its
---- messages carry, its error codes, and the rules both ends share.
---- [`cosmic.mcp.server`] speaks it as a server and [`cosmic.mcp.client`]
---- as a client, each over stdio (one JSON-RPC message a line) or
---- Streamable HTTP (one POST a message).
+--- The Model Context Protocol, revision 2026-07-28: the types its messages carry, its error codes, and the rules both
+--- ends share. [`cosmic.mcp.server`] speaks it as a server and [`cosmic.mcp.client`] as a client, each over stdio
+--- (one JSON-RPC message a line) or Streamable HTTP (one POST a message).
 ---
---- This revision is stateless: there is no `initialize` and no
---- session. Every request names its protocol version and the client's
---- capabilities in its `_meta`, and a server handles each one on its
---- own. A peer that speaks only an earlier revision (2025-11-25 or
---- before) cannot talk to these: the server refuses its `initialize`,
---- over stdio naming the version it speaks and over HTTP as a method
---- it does not implement (404), and the client fails on such a server
---- with the reply it got.
+--- This revision is stateless: there is no `initialize` and no session. Every request includes its protocol version
+--- and the client's capabilities in its `_meta`, and a server handles each request on its own. A peer that speaks
+--- only an earlier revision (2025-11-25 or earlier) cannot talk to these modules. The server refuses its
+--- `initialize`: over stdio it names the version it speaks, and over HTTP it returns 404 as an unimplemented method.
+--- The client fails on such a server with the reply it got.
 ---
---- The records here use the protocol's own field names (`inputSchema`,
---- `mimeType`, `isError`), so a field reads as the specification
---- writes it. A JSON value of no fixed shape -- a tool's schemas, its
---- structured result -- is a [`Json.Value`].
+--- The records here use the protocol's own field names (`inputSchema`, `mimeType`, `isError`), so each field matches
+--- the specification. A JSON value of no fixed shape, such as a tool's schemas or its structured result, is a
+--- [`Json.Value`].
 ---
 ---     local tool: Mcp.Tool = {
 ---       name = "add",
@@ -104,11 +98,14 @@ local record Mcp
     "resource"
   end
 
-  --- One block of content in a tool's result or a prompt's message. Its
-  --- `type` says which fields it has: "text" `text`; "image" and
-  --- "audio" `data` (base64) and `mimeType`; "resource_link" `uri` and
-  --- `name`, and the rest of a [`Mcp.Resource`]; "resource" a
-  --- `resource`, embedded. [`Mcp.text`] and the others build one.
+  --- One block of content in a tool's result or a prompt's message. Its `type` says which fields it has:
+  ---
+  --- - "text": `text`.
+  --- - "image" and "audio": `data` (base64) and `mimeType`.
+  --- - "resource_link": `uri`, `name`, and the rest of a [`Mcp.Resource`].
+  --- - "resource": an embedded `resource`.
+  ---
+  --- [`Mcp.text`] and the others build one.
   record Content
     --- Which kind of block it is, which says the fields it has.
     type: ContentType
@@ -141,7 +138,7 @@ local record Mcp
     title?: string
     --- That the tool changes nothing.
     readOnlyHint?: boolean
-    --- That what it changes it may destroy (where not read-only).
+    --- That the tool may destroy what it changes (when not read-only).
     destructiveHint?: boolean
     --- That calling it again with the same arguments changes nothing more.
     idempotentHint?: boolean
@@ -178,9 +175,8 @@ local record Mcp
     failed?: boolean
   end
 
-  --- The result of a call of a tool. A tool that ran and failed says so
-  --- here, `isError` true, for the model to read; a call the server
-  --- could not make at all fails as the request.
+  --- The result of calling a tool. A tool that ran and failed sets `isError` to true so the model can read the error.
+  --- A call the server could not make fails the request itself.
   record ToolResult
     --- What the tool gave, block by block.
     content: {Content}
@@ -201,11 +197,9 @@ local record Mcp
     message?: string
   end
 
-  --- How a server asks the person at the client for input
-  --- (`elicitation/create`): a `form` the client shows, its fields as
-  --- `requestedSchema` says, or a `url` the person opens and finishes
-  --- there, for what must not pass through the client (a sign-in, a
-  --- payment).
+  --- How a server asks the person at the client for input (`elicitation/create`). In `form` mode, the client shows a
+  --- form whose fields match `requestedSchema`. In `url` mode, the person opens a URL and finishes there; use it for
+  --- input that must not pass through the client (a sign-in, a payment).
   enum ElicitMode
     "form"
     "url"
@@ -361,12 +355,12 @@ local record Mcp
   record ResourcesCapability
     --- True where the server tells a subscriber the list changed.
     listChanged?: boolean
-    --- True where it tells a subscriber that a resource it names changed.
+    --- True where the server tells a subscriber that a resource the subscriber names changed.
     subscribe?: boolean
   end
 
-  --- What a server can do, as `server/discover` reports it: a feature it
-  --- has is present, and one it lacks is nil.
+  --- What a server can do, as `server/discover` reports. A feature the server has is present, and one it lacks is
+  --- nil.
   record ServerCapabilities
     --- Present where the server offers tools.
     tools?: ListChanged
@@ -385,7 +379,7 @@ local record Mcp
     supportedVersions: {string}
     --- What it can do.
     capabilities: ServerCapabilities
-    --- Words for the model on how to use it.
+    --- Instructions for the model on how to use the server.
     instructions?: string
     --- How the server names itself, nil where it does not.
     serverInfo?: Implementation
@@ -447,13 +441,13 @@ function Mcp.text(text: string): Mcp.Content
   return { type = "text", text = text }
 end
 
---- A picture, its bytes as they are (they are sent in base64), of the
---- type `mime_type`: "image/png".
+--- Returns an image content block of type `mime_type` (for example, "image/png"). `bytes` are raw bytes and are
+--- encoded as base64.
 function Mcp.image(bytes: string, mime_type: string): Mcp.Content
   return { type = "image", data = Codec.base64(bytes), mimeType = mime_type }
 end
 
---- A sound, its bytes as they are, of the type `mime_type`: "audio/wav".
+--- Returns audio content from raw bytes with type `mime_type`, such as "audio/wav".
 --- @entry an MCP server's tool, which returns this kind of content
 function Mcp.audio(bytes: string, mime_type: string): Mcp.Content
   return { type = "audio", data = Codec.base64(bytes), mimeType = mime_type }
@@ -473,8 +467,8 @@ function Mcp.embedded(contents: Mcp.ResourceContents): Mcp.Content
   return { type = "resource", resource = contents }
 end
 
---- A tool's result of `content`: text blocks for strings, the rest as
---- given; with `opts.failed`, a tool that ran and failed.
+--- Returns a tool result from `content`, turning strings into text blocks and keeping [`Mcp.Content`] blocks as given.
+--- Set `opts.failed` to mark a tool that ran and failed.
 function Mcp.result(content: {string | Mcp.Content}, opts?: Mcp.ResultOptions): Mcp.ToolResult
   local blocks: mut {Mcp.Content} = {}
   for _, item in ipairs(content) do
@@ -484,10 +478,8 @@ function Mcp.result(content: {string | Mcp.Content}, opts?: Mcp.ResultOptions): 
   return { content = blocks, isError = if opts ~= nil and opts.failed == true then true else nil end }
 end
 
---- A tool's result of `value`, as its `structuredContent` and as one
---- text block of its JSON, which a client that reads only the content
---- reads too; `text`, where given, is that block instead. Raises for a
---- value JSON cannot say.
+--- Returns a tool result with `value` as `structuredContent` and a text block of its JSON, for clients that read only
+--- `content`. If `text` is given, that text block uses `text` instead. Raises if `value` cannot be encoded as JSON.
 function Mcp.structured(value: {string: Json.Value}, text?: string): Mcp.ToolResult
   local shown = text
   if shown == nil then
@@ -498,21 +490,20 @@ function Mcp.structured(value: {string: Json.Value}, text?: string): Mcp.ToolRes
   return { content = { Mcp.text(shown) }, structuredContent = value }
 end
 
---- A request that the person fill in a form: `message` says why, and
---- `schema` (an [`Mcp.object_schema`] of plain fields) what it holds.
+--- Returns an elicitation request for a person to fill in a form. `message` explains why, and `schema` (an
+--- [`Mcp.object_schema`] of plain fields) defines the form fields.
 function Mcp.elicit_form(message: string, schema: {string: Json.Value}): Mcp.Elicitation
   return { mode = "form", message = message, requestedSchema = schema }
 end
 
---- A request that the person open `url` and finish there: `message`
---- says why. The client does not see what is done there, so it is for
---- what must not pass through it.
+--- Returns an elicitation request for a person to open `url` and finish there, with `message` explaining why. The
+--- client does not see what happens at `url`, so use this for data that must not pass through the client.
 function Mcp.elicit_url(message: string, url: string): Mcp.Elicitation
   return { mode = "url", message = message, url = url }
 end
 
---- The JSON Schema of an object whose properties are `properties` and
---- of which `required` must be present; no other property is taken.
+--- Returns a JSON Schema for an object with the given `properties` and no other properties. Any property named in
+--- `required` must be present.
 function Mcp.object_schema(properties: {string: Json.Value}, required?: {string}): {string: Json.Value}
   local schema: mut {string: Json.Value} = {
     type = "object",
@@ -547,17 +538,16 @@ local function plain(text: string): boolean
   return true
 end
 
---- `text` as an HTTP header's value: as it is where it is safe, else its
---- bytes in base64 between `=?base64?` and `?=`, as Streamable HTTP
---- carries a name or a tool argument a header cannot hold.
+--- Returns `text` formatted as an HTTP header value. Safe values are returned unchanged. Other values are
+--- base64-encoded between `=?base64?` and `?=`, as Streamable HTTP uses for names and tool arguments that a header
+--- cannot hold.
 function Mcp.header_text(text: string): string
   if plain(text) then return text end
   return SENTINEL_OPEN .. Codec.base64(text) .. SENTINEL_CLOSE
 end
 
---- What the header value `value` carries, [`Mcp.header_text`] undone, or
---- nil where it holds a byte no header may, or a sentinel that is not
---- base64.
+--- Decodes an HTTP header `value` encoded by [`Mcp.header_text`]. Returns nil if `value` contains a disallowed byte
+--- or an invalid base64 sentinel.
 function Mcp.header_read(value: string): string?
   if value:find("[^\t\32-\126]") ~= nil then return nil end
   if value:sub(1, #SENTINEL_OPEN) == SENTINEL_OPEN and #value >= #SENTINEL_OPEN + #SENTINEL_CLOSE and
@@ -615,7 +605,7 @@ function Schema.items(list: {Json.Value}, path: {string}, depth: integer, w: Wal
   return nil
 end
 
---- Walks `object`'s `properties`, each reachable where `object` is.
+--- Walks the `properties` of `object`. Each property is reachable if `object` is.
 function Schema.properties(props: {string: Json.Value}, reachable: boolean, path: {string}, depth: integer,
                            w: Walk): Failure?
   local names: mut {string} = {}
@@ -693,12 +683,15 @@ function Schema.walk(node: Json.Value, reachable: boolean, path: {string}, depth
   return nil
 end
 
---- The arguments of a tool whose input schema is `schema` that go into
---- HTTP headers, in the order of their paths, or nil and why the schema
---- names one as the transport refuses: on a property that is not a
---- string, an integer or a boolean, under anything but `properties`,
---- twice, or as a name no header can have. A client drops a tool so
---- refused; a server refuses to offer it.
+--- Returns the tool arguments from input schema `schema` that go into HTTP headers, ordered by path. Returns nil and
+--- a failure if `schema` names a header in a way the transport refuses:
+---
+--- - on a property that is not a string, an integer or a boolean
+--- - under anything other than `properties`
+--- - twice
+--- - with a name no header can have
+---
+--- A client drops a refused tool. A server refuses to offer it.
 function Mcp.mirrors(schema: {string: Json.Value}): ({Mcp.Mirror}) | (nil, Failure)
   local w: Walk = { mirrors = {}, seen = {} }
   local why = Schema.walk(schema, true, {}, 1, w)
@@ -706,11 +699,10 @@ function Mcp.mirrors(schema: {string: Json.Value}): ({Mcp.Mirror}) | (nil, Failu
   return w.mirrors
 end
 
---- The value at `path` of `arguments`, as a mirrored header carries it
---- before [`Mcp.header_text`]: a string as it is, an integer in
---- decimal, a boolean as "true" or "false". False where nothing (or
---- null) is there, and the header is left out; nil and why where what is there is not
---- one of the three, or an integer past 2^53 - 1 either way.
+--- Returns the value at `path` in `arguments`, formatted for a mirrored header before [`Mcp.header_text`]: strings
+--- unchanged, integers in decimal, and booleans as "true" or "false". Returns false if the value is missing or null,
+--- so the header is omitted. Returns nil and a failure if the value is not a string, integer, or boolean, or is an
+--- integer past 2^53 - 1 in either direction.
 function Mcp.mirror_value(arguments: {string: Json.Value}, path: {string}): (string | false) | (nil, Failure)
   local node: Json.Value = arguments
   for _, step in ipairs(path) do

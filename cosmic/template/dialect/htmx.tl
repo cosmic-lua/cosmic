@@ -1,34 +1,27 @@
---- The `htmx` dialect (`{{use htmx}}`): what a slot in an attribute of htmx,
---- or of its SSE, WebSocket and response-targets extensions, may be. The
---- table was read against htmx 2.0.11 (dist/htmx.js), htmx-ext-sse 2.2.4,
---- htmx-ext-ws 2.0.2 and htmx-ext-response-targets 2.0.2; every
---- `hx-*` attribute that source reads is either here or in `plain`, which
+--- The `htmx` dialect (`{{use htmx}}`): rules for slots in attributes of htmx and its SSE, WebSocket and
+--- response-targets extensions. The table matches htmx 2.0.11 (dist/htmx.js), htmx-ext-sse 2.2.4, htmx-ext-ws 2.0.2
+--- and htmx-ext-response-targets 2.0.2. Every `hx-*` attribute those sources read is either here or in `plain`, which
 --- `template_dialect_test` pins. Private to [`cosmic.template`].
 ---
---- htmx reads each attribute as `hx-x` or `data-hx-x` (getAttributeValue),
---- so the families below also match with a `data-` prefix.
+--- htmx reads each attribute as `hx-x` or `data-hx-x` (getAttributeValue), so the families below also match with a
+--- `data-` prefix.
 --- @public
 
 local types = require("cosmic.template.types")
 
---- A request or history URL. htmx fetches it and swaps the response into the
---- page, so a cross-origin URL is a stored-XSS channel of its own (the
---- client's `selfRequestsOnly` is configuration an app may turn off): a
---- plain string must be a same-origin reference, and a deliberate other URL
---- is a `SafeUrl`.
+--- A request or history URL. htmx fetches it and swaps the response into the page, so a cross-origin URL is a
+--- stored-XSS channel (an app may turn off `selfRequestsOnly`). A plain string must be a same-origin reference. Any
+--- other URL must be a `SafeUrl`.
 local URL <const>: types.Rule = { class = "url_local", why = "" }
 
---- The value is JSON that htmx parses; with a `js:` or `javascript:` prefix
---- (after a trim) it evaluates it (getValuesForElement). A `SafeJson` is JSON
---- text and cannot begin with `j`, so a slot cannot make it code.
+--- JSON that htmx parses. With a `js:` or `javascript:` prefix (after trimming), htmx evaluates the value as script
+--- (getValuesForElement). A `SafeJson` is JSON text and cannot begin with `j`, so a slot cannot turn it into code.
 local JSON <const>: types.Rule = { class = "json", why = "" }
 
---- A CSS selector, or htmx's extension of one (`closest`, `find`, `next`,
---- `previous`, `this`, `global`, a comma list: querySelectorAllExt). No code
---- runs, but a selector chosen by data retargets where a response lands: a
---- slot is an identifier after `#` or `.`, or part of a quoted string
---- (`[data-id='{{.id}}']`), or the whole value as a `SafeSelector`, which
---- the program vouches for.
+--- A CSS selector, or htmx's extension of one (`closest`, `find`, `next`, `previous`, `this`, `global`, or a comma
+--- list: querySelectorAllExt). No code runs, but a selector from data retargets where a response lands. A slot must
+--- be an identifier after `#` or `.`, part of a quoted string (`[data-id='{{.id}}']`), or the whole value as a
+--- `SafeSelector` that the program vouches for.
 local SELECTOR <const>: types.Rule = { class = "selector", why = "" }
 
 --- A trigger's `[filter]` is a JavaScript expression
@@ -69,20 +62,16 @@ local def: types.Def = {
     ["hx-disabled-elt"] = SELECTOR,
     -- `closest form:abort`: a selector, then a strategy after a colon.
     ["hx-sync"] = SELECTOR,
-    -- `hx-swap` is refused a slot: it is a spec the author writes (a style,
-    -- then modifiers such as `scroll:`, `show:`, `swap:` and `settle:`
-    -- split on whitespace, getSwapSpecification). The escaper writes every
-    -- space a hex escape, U+00A0 and U+2028 too, but the spec's grammar is
-    -- htmx's own and a selector in `scroll:` or `show:` seldom comes from
-    -- data; write the variants as literal text.
+    -- `hx-swap` is refused a slot because it is a spec the author writes: a style followed by whitespace-separated
+    -- modifiers such as `scroll:`, `show:`, `swap:` and `settle:` (getSwapSpecification). The escaper writes every
+    -- space (including U+00A0 and U+2028) as a hex escape, but the spec's grammar is htmx's own and a selector in
+    -- `scroll:` or `show:` seldom comes from data. Write the variants as literal text.
     ["hx-swap"] = { class = "refused",
       why = "is the swap spec the author writes, a style and modifiers in htmx's own grammar; " ..
         "write the variants as literal text" },
-    -- Attributes whose value, inherited by a subtree, changes what htmx does
-    -- there. Data in them is no code but it is not data either: it can turn
-    -- extensions on or off (`ignore:csrf-ext`), htmx itself off (`hx-disable`),
-    -- links into requests (`hx-boost`) or the parameters sent away
-    -- (`hx-params="none"`). Their values are the author's text.
+    -- Attributes inherited by a subtree that change htmx behavior. They do not run code, but data in them can enable
+    -- or disable extensions (`ignore:csrf-ext`), turn htmx off (`hx-disable`), turn links into requests (`hx-boost`)
+    -- or change which parameters a request sends (`hx-params="none"`). Their values are the author's text.
     ["hx-ext"] = { class = "refused",
       why = "is the author's text: a value can enable an extension or, with 'ignore:', disable one for the subtree" },
     ["hx-disable"] = { class = "refused",

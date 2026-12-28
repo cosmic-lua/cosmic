@@ -1,9 +1,7 @@
---- Tests of a program built on [`cosmic.flags`]: [`Testing.capture`] runs its
---- `main` with what it writes caught, and [`Testing.check`] holds each of its
---- commands to the rules of help: a line of its own, examples that say what they
---- do and that its options take, and `see` names that exist. Only tests require
---- it, so no program's build carries it. [`Testing.words`] splits a command
---- line a test holds as text.
+--- Test helpers for programs built on [`cosmic.flags`]. [`Testing.capture`] runs `main` and captures its output.
+--- [`Testing.check`] verifies each command's help text: a summary line, valid examples with descriptions, and
+--- existing `see` targets. [`Testing.words`] splits a command line held as text. Only tests require this module, so
+--- program builds omit it.
 ---
 ---     local Testing = require("cosmic.flags.testing")
 ---     local ran = Testing.capture(function(io: Flags.Io): integer
@@ -16,8 +14,7 @@
 local Flags = require("cosmic.flags")
 
 local record Testing
-  --- What a command line answered and wrote: its exit status, and each
-  --- stream's lines joined by "\n" ("" where it wrote none).
+  --- The exit status and output of a command run, with each stream's lines joined by "\n" ("" if empty).
   record Ran
     --- The exit status `main` returned.
     code: integer
@@ -30,15 +27,15 @@ local record Testing
   --- What [`Testing.check`] holds the commands to, beyond the rules every
   --- command meets.
   record Checks
-    --- The program's name, as a line is typed after it, for the messages.
+    --- The program name as invoked on the command line, used in error messages.
     program: string
     --- The sections of the program's index: each command's `group` is one.
     --- Nil where the index has none.
     groups?: {string}
-    --- What the program gives [`Flags.dispatch`] of its documentation: a `see` may name one of its `topics`, or
-    --- "docs", and where it names `pages`, each command has a page there beyond its record's lines, unless
-    --- `plain` lists it. The pages are read from the program's documentation, so the test declares
-    --- `Test.policy { store_text = true }`. Nil for a program that hands `dispatch` none.
+    --- The documentation value the program passes to [`Flags.dispatch`], or nil if it passes none to `dispatch`. A
+    --- `see` entry may name one of its `topics` or "docs". If it sets `pages`, each command has a page there beyond
+    --- its record's lines unless `plain` lists it. Because those pages come from the program's documentation, the
+    --- test must declare `Test.policy { store_text = true }`.
     documented?: Flags.Documented
     --- Whether every command of the program has an example.
     examples?: boolean
@@ -46,18 +43,15 @@ local record Testing
     see?: boolean
     --- The commands whose records say all there is, with no page.
     plain?: {string: boolean}
-    --- The commands that read their whole line themselves, with no spec (a
-    --- file to run, and its words): their examples, and their subcommands', are
-    --- not parsed.
+    --- The commands that read their whole line themselves, without a spec (a file to run and its words). Their
+    --- examples and their subcommands' examples are not parsed.
     own_lines?: {string: boolean}
   end
 end
 
---- The words of the command line `line`, as an example of a command or a
---- unit file's `ExecStart` writes one: split at spaces, but for a word that
---- single or double quotes hold whole. A quote counts only around a whole
---- word (`--name "x y"`, not `--name="x y"`), and a backslash or a `$` is
---- itself, so a test of a line that may hold one of these refuses it first.
+--- Splits `line` into words, as in a command example or a unit file's `ExecStart`. Words are split on spaces, except
+--- words wrapped in single or double quotes. Quotes apply only around a whole word (`--name "x y"`, not
+--- `--name="x y"`). Backslashes and `$` are literal, so a test of a line that may contain them refuses it first.
 ---
 ---     local parsed, why = Flags.parse(Testing.words("add 'two words'"), 2, spec)
 ---
@@ -84,14 +78,12 @@ function Testing.words(line: string): {string}
   end
 end
 
---- Writes nowhere: the Io for a command line whose words a test does not
---- read.
+--- Returns an Io that discards all output, for tests that do not read command output.
 function Testing.quiet(): Flags.Io
   return { out = function(_: string) end, err = function(_: string) end }
 end
 
---- Runs `main` with an Io that keeps each line it writes, and returns what it
---- answered and wrote.
+--- Runs `main` with an Io that records each line it writes, and returns its exit code and output.
 function Testing.capture(main: function(io: Flags.Io): integer): Testing.Ran
   local out: mut {string} = {}
   local err: mut {string} = {}
@@ -102,15 +94,15 @@ function Testing.capture(main: function(io: Flags.Io): integer): Testing.Ran
   return { code = code, out = table.concat(out, "\n"), err = table.concat(err, "\n") }
 end
 
---- What the line tried last ran.
+--- The command that the last tried line ran.
 local record Last
   --- The path of the command, "" for none.
   mut path: string
 end
 
---- `commands` as a line is tried on them: each with a `run` that puts its path, its name after those it is under,
---- in `last` and does nothing else, and with no `see`, which [`check_lines`] reads. One that `own_lines` lists keeps
---- every word after it, and none of its subcommands is tried.
+--- Returns a copy of `commands` for trial runs. Each command gets a `run` that records its path (its name after its
+--- parent names) in `last` and does nothing else, and drops `see`, which [`check_lines`] reads. Commands listed in
+--- `own_lines` keep every word after them, and none of their subcommands are tried.
 local function tried(commands: {string: Flags.Command}, under: string, own_lines: {string: boolean},
                      last: Last): {string: Flags.Command}
   local out: mut {string: Flags.Command} = {}
@@ -132,18 +124,18 @@ local function tried(commands: {string: Flags.Command}, under: string, own_lines
   return out
 end
 
---- Whether `commands` holds `name`, and it is not gone.
+--- Returns whether `commands` contains `name` and it has not moved.
 local function holds(commands: {string: Flags.Command}, name: string): boolean
   local command = commands[name]
   return command ~= nil and command.moved == nil
 end
 
---- `typed`, then `word` where the line holds one.
+--- Returns `typed` followed by `word`, or `typed` alone if `word` is empty.
 local function joined(typed: string, word: string): string
   return if word ~= "" then typed .. " " .. word else typed end
 end
 
---- `words`, then `more`.
+--- Returns `words` followed by `more`.
 local function followed(words: {string}, more: {string}): {string}
   local out: mut {string} = {}
   for _, word in ipairs(words) do
@@ -155,32 +147,29 @@ local function followed(words: {string}, more: {string}): {string}
   return out
 end
 
---- What [`check_lines`] holds a command to besides the command itself.
+--- The context [`check_lines`] needs for a command besides the command itself.
 local record Level
   --- The command's name among `siblings`.
   name: string
-  --- The commands beside it, itself among them: those of the program, or its
-  --- command's subcommands.
+  --- The sibling commands, including this one: either the program's commands or the parent command's subcommands.
   siblings: {string: Flags.Command}
-  --- How it is typed, after the program's name.
+  --- How the command is typed, starting with the program's name.
   typed: string
   --- The words that run it: `typed`, less the program's name.
   words: {string}
-  --- The path [`tried`] gives it, or its command's where that one reads its whole line itself.
+  --- The path [`tried`] gives it, or its parent command's path when the parent reads its own line.
   path: string
-  --- What `see` may name besides siblings and "help": the program's topics, and
-  --- "docs", among its commands, and nil among a command's subcommands, which
-  --- [`Flags.dispatch`] reads with no documentation.
+  --- What `see` may name besides siblings and "help": the program's topics and "docs" for top-level commands, or nil
+  --- for subcommands, which [`Flags.dispatch`] reads without documentation.
   documented?: Flags.Documented
-  --- What [`Flags.dispatch`] answers a line with, of commands that do nothing: the path of the one it
-  --- runs, "" for help, or nil and why it refuses the line.
+  --- Runs a line through [`Flags.dispatch`] with no-op commands. Returns the matched command's path, "" for help, or
+  --- nil and why it refuses the line.
   try: function(words: {string}): string?, string
 end
 
---- Holds `command` and each of its subcommands to their lines: each has a line
---- of its own, each example says what it does and is a line that runs the command,
---- or one below it, or shows its help, and each `see` names another command beside
---- it, a topic, "docs" or "help".
+--- Checks `command` and each of its subcommands. Each must have an `about` line. Each example must say what it does
+--- and run the command, a subcommand, or its help. Each `see` entry must name a sibling command, a topic, "docs", or
+--- "help".
 local function check_lines(command: Flags.Command, at: Level)
   local typed = at.typed
   if command.moved ~= nil then
@@ -195,8 +184,8 @@ local function check_lines(command: Flags.Command, at: Level)
     local words = Testing.words(example.line)
     local first = words[1] or ""
     if (command.typed or at.name) == "" then
-      -- Typed by no word, it leaves these to help, `docs` to the program's documentation, and a word that
-      -- runs another command to that one.
+      -- A command with no typed word leaves these to help, `docs` to the program's documentation, and another
+      -- command's word to that command.
       local other = first == "--help" or first == "-h" or (first == "help" and not holds(at.siblings, "help")) or
         (first == "docs" and documented ~= nil and not holds(at.siblings, "docs"))
       for name, sibling in pairs(at.siblings) do
@@ -221,7 +210,7 @@ local function check_lines(command: Flags.Command, at: Level)
   end
 end
 
---- [`check_lines`] of each of `commands`, which are all under `at`, and of each one's subcommands.
+--- Runs [`check_lines`] on each command in `commands` under `at`, and recursively on their subcommands.
 local function check_level(commands: {string: Flags.Command}, at: Level, own_lines: {string: boolean}, whole: boolean)
   for name, command in pairs(commands) do
     local word = command.typed or name
@@ -232,7 +221,7 @@ local function check_level(commands: {string: Flags.Command}, at: Level, own_lin
     local subcommands = command.subcommands
     if command.moved == nil and subcommands ~= nil then
       local own = whole or own_lines[name] == true
-      -- Dispatch raises here for subcommands that none of their lines gets past, as two typed alike.
+      -- Dispatch raises here for subcommand errors that no line gets past, such as two subcommands typed alike.
       if not own then
         local _, _ = Flags.dispatch({ "--help" }, 1, tried(subcommands, "", {}, { path = "" }), level.typed)
       end
@@ -244,8 +233,9 @@ end
 --- Asserts that the command `name` of `commands` has a page: that its help says more than its record does.
 local function check_page(commands: {string: Flags.Command}, name: string, typed: string, checks: Testing.Checks,
                           documented: Flags.Documented)
-  -- Each holds its line alone, so none runs, and is asked for by its name, which may be the word another is typed as.
-  -- A program's own `help` command would be run by the line that asks for another's help, so it is there only for its own.
+  -- Each command keeps only its summary line, so none runs. Each is requested by its own name, which may be the word
+  -- another command is typed as. A program's own `help` command would run when requesting another command's help, so
+  -- it is included only for its own.
   local asked: mut {string: Flags.Command} = {}
   for held, command in pairs(commands) do
     if command.moved == nil and (held ~= "help" or name == "help") then
@@ -258,18 +248,20 @@ local function check_page(commands: {string: Flags.Command}, name: string, typed
   assert(shown.help ~= Flags.help(asked[name]!, joined(checks.program, name), documented.width), typed .. " has no page")
 end
 
---- Holds each command of `commands` to the rules of help, and to what `checks`
---- asks, and raises at the first that falls short, naming it as it is typed and
---- what it lacks. Every command and subcommand has a line of its own (`about`);
---- each example says what it does, which [`Flags.Example`] leaves optional, and
---- is a line that [`Flags.dispatch`] takes, to run the command, one of its
---- subcommands or the help of either; and each `see` names another command
---- beside it, a topic, "docs" where the program is `documented`, or "help". What
---- [`Flags.dispatch`] raises for on every line, as two commands typed alike, raises
---- here, but among the subcommands of a command that reads its own line. No command's `run` is called, and one that has none passes. As
---- `checks` asks, every command of `commands` that is not gone (nor each
---- subcommand) also has an example, a section of the index, something to read
---- next, and a page.
+--- Checks each command in `commands` against the help rules and `checks`. Raises on the first failure, naming the
+--- command as typed and what it lacks.
+---
+--- Every command and subcommand must follow these rules:
+---
+--- - It has an `about` line.
+--- - Each example says what it does (which [`Flags.Example`] leaves optional) and is accepted by [`Flags.dispatch`]
+---   to run the command, a subcommand, or the help of either.
+--- - Each `see` entry names a sibling command, a topic, "docs" (when the program is `documented`), or "help".
+---
+--- Errors that [`Flags.dispatch`] raises on every line, such as two commands typed alike, raise here too, except
+--- among the subcommands of a command that reads its own line. No command's `run` is called, and a command without
+--- `run` passes. As `checks` asks, every top-level command in `commands` that has not moved (not subcommands) must
+--- also have an example, an index section, something to read next, and a page.
 function Testing.check(commands: {string: Flags.Command}, checks: Testing.Checks)
   local groups: mut {string: boolean} = {}
   for _, group in ipairs(checks.groups or {}) do
@@ -280,7 +272,7 @@ function Testing.check(commands: {string: Flags.Command}, checks: Testing.Checks
   local own_lines = checks.own_lines or {}
   local last: Last = { path = "" }
   local held = tried(commands, "", own_lines, last)
-  -- A line of an example reads no page, so the pages are not named: a program's topics alone are held.
+  -- Example lines do not read pages, so pass only the program's topics.
   local topics: Flags.Documented? = if documented ~= nil then { topics = documented.topics } else nil end
   local function try(words: {string}): string?, string
     last.path = ""

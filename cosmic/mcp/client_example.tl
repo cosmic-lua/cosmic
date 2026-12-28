@@ -1,8 +1,6 @@
---- Worked examples for [`cosmic.mcp.client`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table. Each reaches a server
---- on the loopback over HTTP; [`McpClient.spawn`] starts one as a program
---- and gives the same session.
+--- Worked examples for [`cosmic.mcp.client`]. `cosmic docs` shows each under the symbol it demonstrates, and
+--- `cosmic test` runs it like any other test. See doc/design.md's `examples` table. Each example reaches a server on
+--- the loopback over HTTP. [`McpClient.spawn`] starts a server as a program and returns the same session.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -19,9 +17,8 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- Runs `body` with the URL of `server` while it serves. It lets in any
---- caller, which suits only a loopback server whose every caller may use every
---- tool; [`McpServer.bearer`] asks for a token.
+--- Runs `body` with the URL of `server` while it serves. The handler lets in any caller, which suits only a loopback
+--- server where every caller may use every tool. [`McpServer.bearer`] asks for a token.
 local function serving(server: McpServer.Instance, body: function(url: string))
   local troubles = assert(HttpServer.serving({
     handle = server:handler{ authorize = McpServer.anyone },
@@ -31,8 +28,8 @@ local function serving(server: McpServer.Instance, body: function(url: string))
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
---- What a server offers, and one of its resources read. What it says is
---- untrusted input. A request it refuses fails with its JSON-RPC code.
+--- Lists what a server offers and reads one of its resources. What the server sends is untrusted input. A request the
+--- server refuses fails with its JSON-RPC code.
 function Example.http()
   local notes = McpServer.new{
     info = { name = "notes", version = "1.0.0" },
@@ -59,10 +56,10 @@ function Example.http()
   end)
 end
 
---- A tool that asks the person a question: `elicit` shows it and returns what
---- they did, and the call is asked again with their reply. Here a list of
---- replies stands in for the person. The server has only the client's word that
---- a person answered, so a question guards against no caller. A client with no `elicit` fails such a call.
+--- A tool that asks the person a question. `elicit` shows the question and returns what the person did. The call is
+--- then asked again with their reply. Here a list of replies stands in for the person. The server has only the
+--- client's word that a person answered, so a question guards against no caller. A client with no `elicit` fails such
+--- a call.
 function Example.elicit()
   local notes = McpServer.new{
     info = { name = "notes", version = "1.0.0" },

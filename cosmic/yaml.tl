@@ -4,21 +4,25 @@
 ---     local config = assert(Yaml.decode_object("name: tidy\npaths:\n  - src\n  - doc\n"))
 ---     assert(Json.get(config, { "paths", 2 }) == "doc")
 ---
---- [`Yaml.decode`] returns a [`Json.Value`], as [`Json.decode`] does, and [`Yaml.decode_object`] the mapping that
---- most files are. To read it as a record of your own, check it with [`cosmic.shape`]. [`Yaml.front_matter`] reads
---- the YAML between two `---` lines that opens a Markdown file.
+--- [`Yaml.decode`] returns a [`Json.Value`], like [`Json.decode`]. [`Yaml.decode_object`] returns a mapping, which
+--- most files are. To read a value as a record of your own, check it with [`cosmic.shape`]. [`Yaml.front_matter`]
+--- reads the YAML between two `---` lines at the start of a Markdown file.
 ---
---- What is read: mappings and lists in block style (by indentation) and in flow style (`{a: 1}`, `[a, b]`), nested
---- as they like; plain, single-quoted and double-quoted text, on one line or several; `|` and `>` blocks with their
---- `+`, `-` and digit; and comments. The end of the text ends a block's last line as a line feed does. A key is
---- always text, spelled as it is written: `on: 1` has the key `on` and `80: x` the key `80`. A key or a list item
---- with nothing after it is null.
+--- Supported YAML features:
 ---
---- A plain word is null (`null`, `~`), a boolean (`true`, `false`), a number, or else text. A date is text. An
---- integer past 64 bits is the float nearest to it, as [`Json.decode`] reads it. A null is [`Json.null`] wherever
---- it stands, which [`cosmic.shape`] takes for a field or an item that is missing.
+--- - mappings and lists in block style (by indentation) and flow style (`{a: 1}`, `[a, b]`), nested as needed
+--- - plain, single-quoted and double-quoted text, on one line or several
+--- - `|` and `>` blocks with their `+`, `-` and indentation digit
+--- - comments
 ---
---- What YAML has and this refuses, each with a message that says what to write:
+--- The end of the text ends a block's last line, just like a line feed. A key is always text, spelled as written:
+--- `on: 1` has the key `on` and `80: x` has the key `80`. A key or a list item with nothing after it is null.
+---
+--- A plain word is null (`null`, `~`), a boolean (`true`, `false`), a number, or text. A date is text. An integer
+--- past 64 bits is the float nearest to it, as [`Json.decode`] reads it. A null is [`Json.null`] wherever it stands,
+--- which [`cosmic.shape`] takes for a missing field or item.
+---
+--- YAML features that this module refuses, each with a message saying what to write:
 ---
 --- - A plain word that readers of YAML 1.1 and of 1.2 take for different values: `yes`, `no`, `on` and `off`, a
 ---   number with a leading zero (`010`), `-.5`, `0o17`, `0b11`, `1_000`, `12:30`, and an exponent with no point or
@@ -31,10 +35,10 @@
 --- - A number past the largest float, and a hexadecimal one past 2^63 - 1.
 --- - A tab that indents, a carriage return that no line feed follows, and any other control character below U+0020.
 ---
---- A key that a mapping holds twice is refused, as is nesting past `max_depth` and text that is not UTF-8. The work
---- and the memory of a read stay in proportion to the text.
+--- Duplicate keys in a mapping, nesting past `max_depth`, and non-UTF-8 text are also refused. The work and memory of
+--- a read stay proportional to the text.
 ---
---- A failure's text opens `yaml: ` and names the line and column, both from 1; a column counts characters.
+--- A failure message starts with `yaml: ` and gives the 1-based line and column (in characters).
 ---
 --- A text in the flow style that GitHub's workflows allow can also be read by [`Json.decode`], with `json5` and
 --- `hash_comments`.
@@ -45,9 +49,9 @@ local Json = require("cosmic.json")
 local String = require("cosmic.string")
 
 local record Yaml
-  --- What the functions that read may be told. Every field is optional.
+  --- Options for the read functions. Every field is optional.
   record Options
-    --- How many mappings and lists may nest, 1 to 1000 (default 64). Outside that range raises.
+    --- Maximum nesting depth of mappings and lists, from 1 to 1000 (default 64). A value outside that range raises.
     max_depth?: integer
   end
 
@@ -361,7 +365,8 @@ local function plain_rest(r: Reader, first: string, over: integer, flow: boolean
   return table.concat(parts)
 end
 
---- Moves over the line ends inside a quoted text to its next line's content; false when that is indented too little.
+--- Moves over the line ends inside quoted text to the next line's content and returns the break count, or nil when
+--- that line is indented too little.
 local function fold_quoted(r: Reader, over: integer): integer?
   local text = r.text
   local at, line_at, breaks = next_line(text, r.at)
@@ -485,7 +490,7 @@ local function quoted(r: Reader, over: integer): string?
   return single_quoted(r, over)
 end
 
---- Whether a colon that makes a key of the quoted text before it comes next; moves to it when it does.
+--- Returns true if a colon follows to make the preceding quoted text a key, and moves to it.
 local function colon_follows(r: Reader): boolean
   local at = after(r.text, "[^ \t]", r.at)
   if r.text:byte(at) ~= COLON or not is_white(r.text:byte(at + 1)) then return false end
