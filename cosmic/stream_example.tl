@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.stream`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.stream`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -35,10 +34,9 @@ function Example.collect()
   assert(count == 3 and c:result() == "abc")
 end
 
---- A descriptor opened elsewhere, read as a stream. Closing the Reader
---- leaves the descriptor open: whoever opened it closes it. A
---- non-blocking one can be waited on, for as long as `timeout_ns`: here a
---- named pipe with a writer that says nothing, which fails the read with a Failure of kind "timeout".
+--- A descriptor opened elsewhere, read as a stream. Closing the Reader leaves the descriptor open. Whoever opened it
+--- closes it. You can wait on a non-blocking descriptor for up to `timeout_ns`. Here a named pipe has a writer that
+--- sends nothing, so the read fails with a Failure of kind "timeout".
 function Example.from_fd()
   local dir = assert(Fs.mkdtemp("cosmic-stream-example-"))
   assert(Fs.write(dir .. "/notes.txt", "one\ntwo\n"))
@@ -78,10 +76,9 @@ function Example.lines()
   assert(Fs.remove_tree(dir))
 end
 
---- A head of lines and then a body of the length it states, as an
---- HTTP request has: the lines read ahead past the blank line, so the
---- body is read from `rest`, which gives those bytes first, and not
---- from the Reader. No "\n" ends the body, and none is waited for.
+--- A head of lines followed by a body of the stated length, like an HTTP request. Reading lines reads ahead past the
+--- blank line, so read the body from `rest` instead of the Reader. `rest` gives those bytes first. No "\n" ends the
+--- body, and none is waited for.
 function Example.rest()
   local request = Stream.from_string("PUT /note HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello")
   local lines = Stream.lines(request)
@@ -97,11 +94,9 @@ function Example.rest()
   assert(body == "hello", body)
 end
 
---- A stream written to an open descriptor: here standard output. A
---- non-blocking one can be waited on for room, for as long as
---- `timeout_ns`: here a named pipe nobody reads, which takes what it
---- holds, and then fails the write with a Failure of kind "timeout"; `written` says
---- how much of the body went before it did.
+--- A stream written to an open descriptor, here standard output. You can wait on a non-blocking descriptor for room
+--- for up to `timeout_ns`. Here a named pipe nobody reads takes what it can hold, then fails the write with a Failure
+--- of kind "timeout". `written` says how much of the body was written before the timeout.
 function Example.to_fd()
   local w = Stream.to_fd(Fs.stdout.fd)
   assert(Stream.copy(Stream.from_string("streamed to standard output\n"), w))

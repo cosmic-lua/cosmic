@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.defer`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.defer`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")

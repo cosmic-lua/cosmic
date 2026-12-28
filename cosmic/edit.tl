@@ -1,6 +1,7 @@
 --- @public
---- Replacements of exact text in a file's body, as [`Edit.file`] and cosmic agent's edit tool make them: each old text must be in
---- the body once, as it was before any replacement, and no two may overlap. The body is matched with LF line ends, as a model writes them, and a body of CRLF line ends keeps them.
+--- Replaces exact text in a file's body, as [`Edit.file`] and cosmic agent's edit tool do. Each old text must appear
+--- once in the original body, and no two matches may overlap. Matching uses LF line ends, as a model writes them, and
+--- a CRLF body keeps its CRLF line ends.
 ---
 ---     local body = assert(Edit.apply("one teh two\n", { { old = "teh", new = "the" } }, "notes.txt", "old"))
 
@@ -17,15 +18,15 @@ local record Edit
   end
 end
 
---- `text` with LF line ends.
+--- Returns `text` with LF line ends.
 local function lf(text: string): string
   local out = text:gsub("\r\n", "\n")
   return out
 end
 
---- `raw` with each of `edits` made, and how many were; or nil and why not, naming `path` and the replacements'
---- field `field` (as `oldText` for the tool), and each replacement by its index from `first` (0 where nil, as a JSON
---- list counts; 1 for a snippet's list).
+--- Applies `edits` to `raw` and returns the updated text and the count of edits made. On failure, returns nil and a
+--- failure that names `path`, the replacement field `field` (such as `oldText` for the tool), and each replacement's
+--- index starting from `first`. `first` defaults to 0 (as in a JSON list) and is 1 for a snippet's list.
 function Edit.apply(raw: string, edits: {Edit.Replacement}, path: string, field: string, first?: integer):
     (string, integer) | (nil, Failure)
   if #edits == 0 then return nil, Failure.new("edits must hold at least one replacement") end
@@ -70,10 +71,11 @@ function Edit.apply(raw: string, edits: {Edit.Replacement}, path: string, field:
   return edited, #order
 end
 
---- Makes each of `edits` in the file `path`, in place of writing it whole: each `old` is exact text that the file
---- holds once, as it was before any edit ([`Edit.apply`] says the rest), no two overlap, and a file of CRLF line ends
---- keeps them. A link's file is changed and the link kept. Returns how many edits it made, or nil and a [`Failure`]
---- that names the edit by its index in `edits` (from 1) and how to fix it; it changes nothing then.
+--- Applies `edits` to the file at `path` instead of rewriting it whole. Each `old` text must appear once in the
+--- original file, no two matches may overlap, and a CRLF file keeps its CRLF line ends ([`Edit.apply`] gives the full
+--- rules). If `path` is a link, the target file changes and the link stays. Returns the number of edits made, or nil
+--- and a [`Failure`] that names the edit by its 1-based index in `edits` and how to fix it. On failure, the file does
+--- not change.
 ---
 ---     local made = Edit.file("notes.md", { { old = "teh", new = "the" } })!
 function Edit.file(path: string, edits: {Edit.Replacement}): (integer) | (nil, Failure)

@@ -65,8 +65,8 @@ function Example.encode_expanded()
   print(text)
 end
 
---- Laid out for a person to read, as FracturedJson lays it out: what fits
---- on a line is on one, and rows that are alike line up in columns.
+--- Laid out for a person to read, as FracturedJson does: what fits on one line stays on one line, and similar rows
+--- align in columns.
 function Example.encode_fractured()
   local points = Json.array({
     { name = "origin", x = 0, y = 0 },
@@ -112,9 +112,8 @@ function Example.array()
   assert(assert(Json.encode(Json.array())) == "[]")
 end
 
---- Explore a document whose shape is not known: [`decode_object`] checks
---- the outermost value, and a [`cosmic.shape`] spec checks what a key
---- holds before a loop reads it, so `pairs` and `ipairs` need no cast.
+--- Explore a document whose shape is unknown. [`decode_object`] checks the outermost value, and a [`cosmic.shape`]
+--- spec checks what a key holds before a loop reads it, so `pairs` and `ipairs` need no cast.
 function Example.explore()
   local doc = assert(Json.decode_object('{"rows": [{"id": "a", "n": 1}, {"id": "b"}], "ok": true}'))
   assert(Json.is_array(doc["rows"]))
@@ -139,10 +138,9 @@ function Example.decode_lines()
   end
 end
 
---- JSON Lines read from a stream a value at a time, in bounded memory
---- however long it runs -- here a string, as well as a file
---- (`Stream.open(path)`), a child's output or an HTTP response --
---- and written back a line at a time to any Writer.
+--- Read JSON Lines from a stream one value at a time in bounded memory, however long the stream runs, and write them
+--- back one line at a time to any Writer. The stream can be a string (as here), a file (`Stream.open(path)`), a
+--- child's output, or an HTTP response.
 function Example.lines()
   local reader = Stream.from_string('{"level":"info"}\n\n{"level":"warn"}\n')
   local lines = Stream.lines(reader)
@@ -192,13 +190,10 @@ function Example.max_depth()
   print(Json.depth_limit)
 end
 
---- Read YAML without a YAML parser: a GitHub workflow written in YAML's
---- flow style, kept to the subset JSON5 with `#` comments shares with
---- it -- double-quoted strings, a space after each `:` and before each
---- `#`, keys such as `on` that YAML reads as booleans quoted -- reads
---- with `json5` and `hash_comments`, and GitHub reads the same text as
---- YAML. internal/build/workflows_test.tl holds the tree's own workflows to that
---- subset.
+--- Read YAML without a YAML parser. A GitHub workflow in YAML's flow style can stay in the subset shared with JSON5
+--- and `#` comments: double-quoted strings, a space after each `:` and before each `#`, and quoted keys such as `on`
+--- that YAML reads as booleans. That subset reads with `json5` and `hash_comments`, and GitHub reads the same text as
+--- YAML. internal/build/workflows_test.tl holds the tree's own workflows to that subset.
 function Example.yaml_flow_style()
   local workflow = [[
 # Runs on every push.
@@ -236,9 +231,8 @@ function Example.layout()
   assert(Json.layout({ 1, name = "cosmic" }) == "mixed")
 end
 
---- Handle text as text: [`Json.check`] says whether it would decode,
---- [`Json.format`] lays it out again keeping its order and its numbers,
---- and [`Json.canonical`] gives the one text RFC 8785 makes of it, to hash.
+--- Handle text as text. [`Json.check`] checks whether it decodes, [`Json.format`] reformats it while keeping its
+--- order and numbers, and [`Json.canonical`] returns the RFC 8785 canonical form for hashing.
 function Example.text_as_text()
   local text = '{"b": 1.50, "a": [1, 2]}'
   assert(Json.check(text))

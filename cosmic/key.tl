@@ -1,60 +1,42 @@
---- Keys: keys that sign and keys that check signatures, keys that
---- agree on a shared secret, and keys that carry one, one model for
---- every module that takes one.
---- [`cosmic.acme`] signs its requests with a [`Key.Secret`], and
---- [`cosmic.jose`] signs tokens with one. These algorithms are here,
---- each named as an argument:
+--- Cryptographic keys for signing, verification, key agreement and key encapsulation, in one model for every module
+--- that uses keys. [`cosmic.acme`] signs its requests with a [`Key.Secret`], and [`cosmic.jose`] signs tokens with
+--- one. Each algorithm is named as an argument:
 ---
---- - "ed25519": Ed25519 (RFC 8032), which JOSE calls EdDSA. It is pure
----   Ed25519, over the message itself; the prehashed and context
----   variants (Ed25519ph, Ed25519ctx) are not here.
---- - "p256": ECDSA over the NIST curve P-256 with SHA-256, which JOSE
----   calls ES256 and X.509 ecdsa-with-SHA256, for a certificate
----   authority or an ACME server that takes no Ed25519.
---- - "rsa": RSA PKCS #1 v1.5 with SHA-256 (RFC 8017), which JOSE calls
----   RS256 and X.509 sha256WithRSAEncryption, for a peer that takes RSA
----   alone. It is much slower than the others: prefer P-256 where the
----   peer takes it. The same key signs and checks RSASSA-PSS, which JOSE
----   calls PS256, through [`Secret.sign_pss`] and [`Public.verify_pss`].
---- - "x25519": X25519 (RFC 7748), which signs nothing: two parties
----   [`Secret.agree`] on a secret from each one's key and the other's
----   public key.
---- - "ml-dsa-44", "ml-dsa-65" and "ml-dsa-87": ML-DSA (FIPS 204), a
----   signature a quantum computer does not break, at three strengths;
----   prefer "ml-dsa-65". It signs the message itself (pure ML-DSA) under
----   an empty context string. Its keys and signatures are large (a
----   public key of 1952 bytes and a signature of 3309 for ML-DSA-65),
----   and few peers take it yet: no public CA issues for it, and its
----   JOSE names are still a draft, so [`cosmic.jose`] does not sign with
----   it.
---- - "ml-kem-768": ML-KEM-768 (FIPS 203), a key encapsulation a quantum
----   computer does not break, which signs nothing: anyone with the
----   public key [`Public.encapsulate`]s a fresh 32-byte secret into a
----   ciphertext that only the secret key [`Secret.decapsulate`]s. Pair
----   it with X25519 (both secrets through one [`Hash.hkdf`]) to keep a
----   recorded exchange private if either holds, as TLS's
----   X25519MLKEM768 does. Its keys are large: a public key of 1184 bytes
----   and a ciphertext of 1088.
+--- - "ed25519": Ed25519 (RFC 8032), which JOSE calls EdDSA. It is pure Ed25519 over the message itself. The prehashed
+---   and context variants (Ed25519ph, Ed25519ctx) are not supported.
+--- - "p256": ECDSA over the NIST curve P-256 with SHA-256, which JOSE calls ES256 and X.509 calls ecdsa-with-SHA256.
+---   Use it for a certificate authority or an ACME server that does not accept Ed25519.
+--- - "rsa": RSA PKCS #1 v1.5 with SHA-256 (RFC 8017), which JOSE calls RS256 and X.509 calls sha256WithRSAEncryption.
+---   Use it for a peer that accepts RSA alone. It is much slower than the others, so prefer P-256 where the peer
+---   accepts it. The same key signs and checks RSASSA-PSS (JOSE PS256) through [`Secret.sign_pss`] and
+---   [`Public.verify_pss`].
+--- - "x25519": X25519 (RFC 7748), which does not sign. Two parties [`Secret.agree`] on a secret from each one's key
+---   and the other's public key.
+--- - "ml-dsa-44", "ml-dsa-65" and "ml-dsa-87": ML-DSA (FIPS 204), a signature a quantum computer does not break, at
+---   three strengths. Prefer "ml-dsa-65". It signs the message itself (pure ML-DSA) under an empty context string.
+---   Its keys and signatures are large (a public key of 1952 bytes and a signature of 3309 for ML-DSA-65). Few peers
+---   accept it yet: no public CA issues for it, and its JOSE names are still a draft, so [`cosmic.jose`] does not
+---   sign with it.
+--- - "ml-kem-768": ML-KEM-768 (FIPS 203), a key encapsulation a quantum computer does not break. It does not sign.
+---   Anyone with the public key calls [`Public.encapsulate`] to produce a fresh 32-byte secret and a ciphertext that
+---   only the secret key can open with [`Secret.decapsulate`]. Pair it with X25519 (pass both secrets through one
+---   [`Hash.hkdf`]) to keep a recorded exchange private if either holds, as TLS's X25519MLKEM768 does. Its keys are
+---   large: a public key of 1184 bytes and a ciphertext of 1088.
 ---
----     local key = Key.generate("ed25519")
----     local signature = key:sign("message")
----     assert(key.public:verify("message", signature))
+---     local key = Key.generate("ed25519") local signature = key:sign("message") assert(key.public:verify("message",
+---     signature))
 ---
 --- - [`Key.generate`] draws a new secret key.
---- - [`Key.decode`] reads one from PEM, as [`Secret.pem`] writes it or
----   as OpenSSL does.
+--- - [`Key.decode`] reads one from PEM, as [`Secret.pem`] writes it or as OpenSSL does.
 --- - [`Key.secret`] makes one of its secret's bytes.
 --- - [`Key.public`] makes a public key of bytes from anyone.
 ---
---- A secret key is the whole secret: draw it here, never from a
---- password or a seeded generator; keep its PEM in a file only its owner
---- reads, and never log or print it whole. `tostring` of a key shows its
---- algorithm alone.
+--- A secret key is the whole secret. Generate it here, never from a password or a seeded generator. Keep its PEM in a
+--- file only its owner can read, and never log or print it whole. `tostring` of a key shows its algorithm alone.
 ---
---- Ed25519 and RSA signing is deterministic: a key and a message always
---- give the same signature. P-256 and ML-DSA signing is not: each
---- signature draws fresh random bytes, mixed with the secret and the
---- message, so two signatures of one message differ and both verify.
+--- Ed25519 and RSA signing is deterministic: a key and a message always give the same signature. P-256 and ML-DSA
+--- signing is not: each signature draws fresh random bytes, mixed with the secret and the message, so two signatures
+--- of one message differ and both verify.
 
 local Codec = require("cosmic.codec")
 local Der = require("internal.cosmic.der")
@@ -62,9 +44,8 @@ local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
--- The raw modules behind every function here live under the reserved
--- `internal.cosmic.` namespace -- see cosmic/store.tl for why they are
--- off the public surface.
+-- The raw modules behind every function here live under the reserved `internal.cosmic.` namespace. See
+-- cosmic/store.tl for why they are off the public surface.
 local raw_cipher = require("internal.cosmic.cipher")
 local raw_sign = require("internal.cosmic.sign")
 
@@ -114,8 +95,7 @@ local record RsaNumbers
   e: string
 end
 
---- The modulus n and the exponent e of the DER RSAPublicKey `public`, or
---- nil.
+--- Returns the modulus n and the exponent e of the DER RSAPublicKey `public`, or nil.
 local function rsa_numbers(public: string): RsaNumbers?
   local numbers = Der.sequence_of(public)
   local n = if numbers == nil then nil else numbers[1] end
@@ -132,39 +112,30 @@ end
 local class Public
   --- Its algorithm.
   alg: Algorithm
-  --- The key's bytes: the 32 bytes of an Ed25519 or X25519 key, the
-  --- 65-byte uncompressed point of a P-256 key as SEC 1 spells it (the
-  --- byte 0x04, then X and Y as 32 big-endian bytes each), the DER
-  --- RSAPublicKey of an RSA key (RFC 8017 appendix A.1.1: the SEQUENCE of
-  --- the modulus n and the exponent e), the raw public key of an ML-DSA
-  --- key (FIPS 204's pkEncode: 1312, 1952 or 2592 bytes), the
-  --- encapsulation key of an ML-KEM-768 key (FIPS 203's ek: 1184 bytes).
+  --- The key's bytes, by algorithm:
+  ---
+  --- - Ed25519 or X25519: 32 bytes.
+  --- - P-256: 65-byte uncompressed point (SEC 1): 0x04, then X and Y as 32 big-endian bytes each.
+  --- - RSA: DER RSAPublicKey (RFC 8017 appendix A.1.1: the SEQUENCE of the modulus n and the exponent e).
+  --- - ML-DSA: raw public key (FIPS 204's pkEncode: 1312, 1952 or 2592 bytes).
+  --- - ML-KEM-768: encapsulation key (FIPS 203's ek: 1184 bytes).
   bytes: Codec.Bytes
 
-  --- Whether `signature` is one of `message` under this key, as
-  --- [`Secret.sign`] makes it. False for bytes that do not verify, and
-  --- nothing raises, a signature of the wrong size included; an X25519
-  --- or ML-KEM key verifies nothing.
+  --- Returns whether `signature` is a valid signature of `message` under this key, as [`Secret.sign`] makes it.
+  --- Returns false for bytes that do not verify, including a signature of the wrong size. Never raises. An X25519 or
+  --- ML-KEM key verifies nothing.
   ---
-  --- - Ed25519 takes the stricter equation of RFC 8032 section 5.1.7:
-  ---   R is the encoding of S·B - h·A, byte for byte. So an R that
-  ---   differs from it by a point of small order, which the equation
-  ---   times 8 takes, is refused: a signer that follows RFC 8032 makes
-  ---   none. An S of the group order L or more is refused, so adding L
-  ---   to a valid S makes no second signature; a key that is no point of
-  ---   the curve, or whose encoding RFC 8032 refuses to decode (a y of
-  ---   2^255 - 19 or more, or an x of 0 with the sign bit set), is
-  ---   refused; and so is a key of small order, since under the neutral
-  ---   point the signature of R neutral and S 0 would verify every
-  ---   message.
-  --- - P-256 refuses a point off the curve and an R or S of 0 or n or
-  ---   more. Both S and n - S verify, as ECDSA has it: a signature is not
-  ---   unique to its message, so do not take one as an identifier of what
-  ---   was signed.
-  --- - RSA refuses a key of fewer than 2048 bits or more than 4096, and a
-  ---   signature not as long as the modulus.
-  --- - ML-DSA checks a signature under the empty context string, as
-  ---   [`Secret.sign`] makes it, and refuses one of the wrong size.
+  --- - Ed25519 uses the stricter equation of RFC 8032 section 5.1.7: R is the encoding of S·B - h·A, byte for byte.
+  ---   An R that differs from it by a point of small order (which the equation times 8 accepts) is refused. A signer
+  ---   that follows RFC 8032 makes none. An S of the group order L or more is refused, so adding L to a valid S makes
+  ---   no second signature. A key that is not a point on the curve, or whose encoding RFC 8032 refuses to decode (a y
+  ---   of 2^255 - 19 or more, or an x of 0 with the sign bit set), is refused. A key of small order is also refused,
+  ---   since under the neutral point the signature of R neutral and S 0 would verify every message.
+  --- - P-256 refuses a point off the curve and an R or S of 0 or n or more. Both S and n - S verify, as ECDSA defines
+  ---   it. A signature is not unique to its message, so do not use one as an identifier of what was signed.
+  --- - RSA refuses a key of fewer than 2048 bits or more than 4096, and a signature not as long as the modulus.
+  --- - ML-DSA checks a signature under the empty context string, as [`Secret.sign`] makes it, and refuses one of the
+  ---   wrong size.
   ---
   ---     local ok = key.public:verify("message", signature)
   function verify(self, message: Codec.Bytes, signature: Codec.Bytes): boolean
@@ -178,12 +149,10 @@ local class Public
     return false
   end
 
-  --- Whether `signature` is the RSASSA-PSS signature of `message` that
-  --- [`Secret.sign_pss`] makes: SHA-256, MGF1 over SHA-256 and a salt of
-  --- 32 bytes (RFC 8017 section 8.1), the form JWS PS256 takes (RFC 7518
-  --- section 3.5). A salt of any other length is refused. False for any
-  --- key but RSA, and as [`Public.verify`] answers for RSA; nothing
-  --- raises.
+  --- Returns whether `signature` is the RSASSA-PSS signature of `message` that [`Secret.sign_pss`] makes: SHA-256,
+  --- MGF1 over SHA-256 and a 32-byte salt (RFC 8017 section 8.1), the form JWS PS256 takes (RFC 7518 section 3.5). A
+  --- salt of any other length is refused. Returns false for any key but RSA, and returns what [`Public.verify`]
+  --- returns for RSA. Never raises.
   ---
   ---     local ok = key.public:verify_pss("message", key:sign_pss("message"))
   function verify_pss(self, message: Codec.Bytes, signature: Codec.Bytes): boolean
@@ -191,19 +160,17 @@ local class Public
     return raw_sign.rsa_pss_verify(self.bytes, message, signature)
   end
 
-  --- A fresh 32-byte secret and the 1088-byte ciphertext that carries it
-  --- to the holder of this ML-KEM-768 key (FIPS 203 ML-KEM.Encaps): send
-  --- the ciphertext; [`Secret.decapsulate`] gives the holder the same
-  --- secret, and nobody who saw only the public key and the ciphertext
-  --- can compute it, a quantum computer included. Returns the ciphertext,
-  --- then the secret. A Failure where the key fails FIPS 203's check of
-  --- its coefficients, which a key from anyone may ([`Key.public`] has
-  --- checked it already). Raises for any other key; AWS-LC ends the
-  --- process when the system's entropy source fails.
+  --- Encapsulates a fresh 32-byte secret into a 1088-byte ciphertext for the holder of this ML-KEM-768 key (FIPS 203
+  --- ML-KEM.Encaps). Returns the ciphertext, then the secret. Send the ciphertext to the holder.
+  --- [`Secret.decapsulate`] gives the holder the same secret, and nobody who sees only the public key and ciphertext
+  --- can compute it, even with a quantum computer.
   ---
-  --- As with [`Secret.agree`], the secret is not a key yet: pass it
-  --- through [`Hash.hkdf`], with the public key and the ciphertext, and
-  --- nothing here says who holds the secret key.
+  --- Returns nil and a Failure if the key fails FIPS 203's coefficient check, which can happen for an unchecked key
+  --- ([`Key.public`] checks it already). Raises for any other key. AWS-LC ends the process when the system's entropy
+  --- source fails.
+  ---
+  --- As with [`Secret.agree`], the secret is not a key yet. Pass it through [`Hash.hkdf`] with the public key and the
+  --- ciphertext. Nothing here proves who holds the secret key.
   ---
   ---     local key = Key.generate("ml-kem-768")
   ---     local ciphertext, shared = assert(key.public:encapsulate())
@@ -219,13 +186,14 @@ local class Public
     return ciphertext, shared
   end
 
-  --- The members of its JSON Web Key (RFC 7517) that RFC 7638 takes a
-  --- thumbprint over, base64url: `crv`, `kty` and `x` for Ed25519 and
-  --- X25519 (RFC 8037); `crv`, `kty`, `x` and `y` for P-256; `e`, `kty`
-  --- and `n` for RSA; `alg` ("ML-DSA-65" and the like), `kty` of "AKP"
-  --- and `pub` for ML-DSA, as the draft for ML-DSA in JOSE and COSE
-  --- (draft-ietf-cose-dilithium) has them. Raises for ML-KEM, which
-  --- has no JSON Web Key yet.
+  --- Returns the base64url members of this key's JSON Web Key (RFC 7517) that RFC 7638 uses for a thumbprint:
+  ---
+  --- - Ed25519 and X25519 (RFC 8037): `crv`, `kty` and `x`.
+  --- - P-256: `crv`, `kty`, `x` and `y`.
+  --- - RSA: `e`, `kty` and `n`.
+  --- - ML-DSA (draft-ietf-cose-dilithium): `alg` ("ML-DSA-65" and the like), `kty` ("AKP") and `pub`.
+  ---
+  --- Raises for ML-KEM, which has no JSON Web Key yet.
   ---
   ---     local jwk = key.public:jwk()
   ---     assert(jwk["kty"] == "EC" and jwk["crv"] == "P-256")
@@ -253,9 +221,8 @@ local class Public
     return { e = Codec.base64url(numbers.e), kty = "RSA", n = Codec.base64url(numbers.n) }
   end
 
-  --- The RFC 7638 thumbprint of its JWK: the base64url SHA-256 of
-  --- [`jwk`]'s members in the order of their names, as JSON with no
-  --- space. 43 characters. Raises for ML-KEM, as [`jwk`] does.
+  --- Returns the 43-character RFC 7638 thumbprint of this key's JWK: the base64url SHA-256 of [`jwk`]'s members
+  --- sorted by name, encoded as JSON with no whitespace. Raises for ML-KEM, as [`jwk`] does.
   ---
   ---     assert(#key.public:thumbprint() == 43)
   function thumbprint(self): string
@@ -267,9 +234,8 @@ local class Public
     return Codec.base64url(Hash.sha256("{" .. table.concat(members, ",") .. "}"))
   end
 
-  --- Its DER SubjectPublicKeyInfo (RFC 5280, RFC 8410 for Ed25519 and
-  --- X25519, RFC 9881 for ML-DSA, RFC 9935 for ML-KEM): the form a certificate and a
-  --- certificate signing request name it in.
+  --- Returns this key's DER SubjectPublicKeyInfo (RFC 5280, RFC 8410 for Ed25519 and X25519, RFC 9881 for ML-DSA, RFC
+  --- 9935 for ML-KEM), the form used in certificates and certificate signing requests.
   function spki(self): Codec.Bytes
     local mldsa = MLDSA[self.alg]
     local algorithm =
@@ -282,7 +248,7 @@ local class Public
     return Der.sequence(algorithm, Der.bits(self.bytes))
   end
 
-  --- Its algorithm and not its bytes: `Key.Public (p256)`.
+  --- Returns its algorithm and not its bytes: `Key.Public (p256)`.
   function __tostring(self): string
     return "Key.Public (" .. self.alg .. ")"
   end
@@ -304,18 +270,20 @@ local class Secret
   --- Ed25519, RSA or ML-DSA key; nil for the others.
   signer: raw_sign.SigningKey?
 
-  --- The signature of `message`, of any length: 64 bytes for Ed25519;
-  --- for P-256, the ECDSA signature of the SHA-256 of `message` as R
-  --- then S, 32 big-endian bytes each, the form JWS ES256 takes (RFC 7518
-  --- section 3.4; a DER signature, as X.509 takes one, is the same two
-  --- integers in an ASN.1 SEQUENCE); for RSA, the RSASSA-PKCS1-v1_5
-  --- signature of its SHA-256 (RFC 8017 section 8.2), as many bytes as
-  --- the modulus; for ML-DSA, the signature of `message` itself under the
-  --- empty context string (FIPS 204 ML-DSA.Sign, hedged), 2420, 3309 or
-  --- 4627 bytes. Raises for an X25519 or ML-KEM key, which signs nothing. AWS-LC
-  --- draws each P-256 nonce and ML-DSA's random bytes, blinds its work on
-  --- an RSA secret with random values, and ends the process when the
-  --- system's entropy source fails.
+  --- Returns the signature of `message` (of any length), by algorithm:
+  ---
+  --- - Ed25519: 64 bytes.
+  --- - P-256: the ECDSA signature of the SHA-256 of `message` as R then S, 32 big-endian bytes each. This is the form
+  ---   JWS ES256 takes (RFC 7518 section 3.4). A DER signature for X.509 encodes the same two integers in an ASN.1
+  ---   SEQUENCE.
+  --- - RSA: the RSASSA-PKCS1-v1_5 signature of the SHA-256 of `message` (RFC 8017 section 8.2), as many bytes as the
+  ---   modulus.
+  --- - ML-DSA: the signature of `message` itself under the empty context string (FIPS 204 ML-DSA.Sign, hedged): 2420,
+  ---   3309 or 4627 bytes.
+  ---
+  --- Raises for an X25519 or ML-KEM key, which signs nothing. AWS-LC draws each P-256 nonce and ML-DSA's random
+  --- bytes, blinds its work on an RSA secret with random values, and ends the process when the system's entropy
+  --- source fails.
   ---
   ---     local signature = key:sign("message")
   function sign(self, message: Codec.Bytes): Codec.Bytes
@@ -331,13 +299,10 @@ local class Secret
     error("key: an X25519 key signs nothing: it agrees on a secret with another", 2)
   end
 
-  --- The 32-byte secret `ciphertext` carries to this ML-KEM-768 key, as
-  --- [`Public.encapsulate`] made it (FIPS 203 ML-KEM.Decaps). A
-  --- ciphertext of 1088 bytes that was not made for this key gives
-  --- another secret, never a failure (FIPS 203's implicit rejection): the
-  --- parties learn of a mismatch when what they seal under it does not
-  --- open. A Failure for a ciphertext of another size. Raises for any
-  --- other key.
+  --- Returns the 32-byte secret `ciphertext` carries to this ML-KEM-768 key, as [`Public.encapsulate`] made it (FIPS
+  --- 203 ML-KEM.Decaps). A 1088-byte ciphertext not made for this key returns another secret, never a failure (FIPS
+  --- 203's implicit rejection). The parties learn of a mismatch when what they seal under it does not open. Fails for
+  --- a ciphertext of another size. Raises for any other key.
   ---
   ---     local shared = assert(key:decapsulate(ciphertext))
   function decapsulate(self, ciphertext: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
@@ -351,10 +316,9 @@ local class Secret
     return shared
   end
 
-  --- The RSASSA-PSS signature of `message` (RFC 8017 section 8.1):
-  --- SHA-256, MGF1 over SHA-256 and a 32-byte salt drawn anew each time,
-  --- as many bytes as the modulus; [`Public.verify_pss`] checks it. JWS
-  --- calls it PS256. Raises for any key but RSA.
+  --- Returns the RSASSA-PSS signature of `message` (RFC 8017 section 8.1), as many bytes as the modulus. It uses
+  --- SHA-256, MGF1 over SHA-256 and a fresh 32-byte salt each time. [`Public.verify_pss`] checks it, and JWS calls it
+  --- PS256. Raises for any key but RSA.
   ---
   ---     local signature = key:sign_pss("message")
   function sign_pss(self, message: Codec.Bytes): Codec.Bytes
@@ -364,22 +328,16 @@ local class Secret
     return raw_sign.rsa_pss(assert(self.signer), message)
   end
 
-  --- The 32-byte secret this X25519 key and `peer`, the other party's
-  --- public key, share: the peer computes the same bytes from its own key
-  --- and this key's public key, and nobody who saw only the public keys
-  --- can. X25519 is not quantum-safe: a quantum computer can compute the
-  --- secret from a recording of the public keys, so a secret that must
-  --- stay private for years needs a post-quantum exchange as well.
-  --- A Failure when `peer` is a point of low order, which makes the
-  --- secret all zero bytes whatever this key is: a peer that sends one
-  --- is choosing the secret, not agreeing on it. Raises unless both keys
-  --- are X25519, and when the system's entropy source fails.
+  --- Returns the 32-byte secret this X25519 key and `peer` (the other party's public key) share. The peer computes
+  --- the same bytes from its own key and this key's public key, and nobody who saw only the public keys can. X25519
+  --- is not quantum-safe. A quantum computer can compute the secret from a recording of the public keys, so a secret
+  --- that must stay private for years needs a post-quantum exchange as well. Fails when `peer` is a point of low
+  --- order, which makes the secret all zero bytes whatever this key is. A peer that sends one is choosing the secret,
+  --- not agreeing on it. Raises unless both keys are X25519, and when the system's entropy source fails.
   ---
-  --- The secret is not a key yet. Pass it through a key derivation
-  --- ([`Hash.hkdf`]), together with both public keys, and use what that
-  --- returns as [`Cipher.seal`]'s key. Public keys are not authenticated
-  --- here: a party that must know who the peer is checks the peer's
-  --- public key against one it already trusts.
+  --- The secret is not a key yet. Pass it through a key derivation ([`Hash.hkdf`]) with both public keys, and use the
+  --- result as [`Cipher.seal`]'s key. Public keys are not authenticated here. A party that must know who the peer is
+  --- checks the peer's public key against one it already trusts.
   ---
   ---     local mine, theirs = Key.generate("x25519"), Key.generate("x25519")
   ---     assert(assert(mine:agree(theirs.public)) == assert(theirs:agree(mine.public)))
@@ -394,12 +352,14 @@ local class Secret
     return shared
   end
 
-  --- The key as PEM, the form [`Key.decode`] reads back and a web server
-  --- reads a certificate's key in: "EC PRIVATE KEY" (SEC 1) for P-256,
-  --- "RSA PRIVATE KEY" (PKCS #1) for RSA, "PRIVATE KEY" (PKCS #8, RFC
-  --- 8410) for Ed25519 and X25519, "PRIVATE KEY" (PKCS #8, RFC 9881) for
-  --- ML-DSA, "PRIVATE KEY" (PKCS #8, RFC 9935) for ML-KEM, each holding
-  --- the seed alone. It holds the secret.
+  --- Returns the key as PEM, the form [`Key.decode`] reads back and a web server reads for a certificate's key. It
+  --- holds the secret.
+  ---
+  --- - P-256: "EC PRIVATE KEY" (SEC 1)
+  --- - RSA: "RSA PRIVATE KEY" (PKCS #1)
+  --- - Ed25519 and X25519: "PRIVATE KEY" (PKCS #8, RFC 8410)
+  --- - ML-DSA: "PRIVATE KEY" (PKCS #8, RFC 9881), seed only
+  --- - ML-KEM: "PRIVATE KEY" (PKCS #8, RFC 9935), seed only
   ---
   ---     assert(Fs.write("key.pem", key:pem(), tonumber("600", 8)))
   function pem(self): string
@@ -427,8 +387,8 @@ local class Secret
     return Der.pem("RSA PRIVATE KEY", self.secret)
   end
 
-  --- Its algorithm and not its secret, so a key printed or logged by
-  --- mistake shows nothing: `Key.Secret (p256)`.
+  --- Returns the algorithm and not the secret, so printing or logging a key by mistake hides the secret:
+  --- `Key.Secret (p256)`.
   function __tostring(self): string
     return "Key.Secret (" .. self.alg .. ")"
   end
@@ -446,15 +406,13 @@ local record Key
   end
 end
 
---- A failure the raw modules raise, as `sign: why` or `cipher: why`, as
---- this module's.
+--- Rewrites a `sign: why` or `cipher: why` error from the raw modules as this module's error.
 local function refusal(raised: any): string
   local message = tostring(raised)
   return "key: " .. (message:match("sign: (.*)$") or message:match("cipher: (.*)$") or message)
 end
 
---- The key of `alg` whose secret is `secret`, or nil and why it is
---- refused.
+--- Returns the key of `alg` with secret `secret`, or nil and a reason if refused.
 local function make(alg: Algorithm, secret: string): Secret?, string
   local function made(public: string, signer?: raw_sign.SigningKey): Secret
     return { alg = alg, secret = secret, signer = signer, public = { alg = alg, bytes = public } }
@@ -489,11 +447,9 @@ local function check_alg(alg: Algorithm)
   end
 end
 
---- A new key of `alg`, drawn from the system's entropy. An RSA key is
---- of `opts.bits`, and drawing one takes a while, up to seconds for 4096
---- bits. Raises on an algorithm or bits not listed, and when the entropy
---- source fails for an Ed25519 or X25519 key; for a P-256 or RSA key,
---- AWS-LC ends the process instead.
+--- Returns a new key of `alg`, drawn from the system's entropy. An RSA key uses `opts.bits`, and generating one takes
+--- a while, up to seconds for 4096 bits. Raises on an algorithm or `bits` value not listed, and when the entropy
+--- source fails for an Ed25519 or X25519 key. For a P-256 or RSA key, AWS-LC ends the process instead.
 ---
 ---     local key = Key.generate("ed25519")
 ---     local big = Key.generate("rsa", { bits = 4096 })
@@ -523,15 +479,12 @@ function Key.generate(alg: Key.Algorithm, opts?: Key.GenerateOptions): Key.Secre
   return (assert(make(alg, secret)))
 end
 
---- The key of `alg` over `bytes`, its secret: a 32-byte Ed25519 seed
---- (RFC 8032's private key), 32 bytes of X25519 (RFC 7748), a 32-byte
---- big-endian P-256 scalar from 1 to n - 1, or a DER RSAPrivateKey (PKCS
+--- Returns the key of `alg` from its secret `bytes`: a 32-byte Ed25519 seed (RFC 8032's private key), 32 bytes of
+--- X25519 (RFC 7748), a 32-byte big-endian P-256 scalar from 1 to n - 1, or a DER RSAPrivateKey (PKCS
 --- #1, the form `openssl genrsa -traditional` writes) of 2048 to 4096
---- bits, or the 32-byte seed of an ML-DSA key (FIPS 204's ξ, which
---- ML-DSA.KeyGen_internal expands), or the 64-byte seed d || z of an
---- ML-KEM-768 key (FIPS 203's ML-KEM.KeyGen_internal). Any 32 bytes are an X25519 key:
---- RFC 7748 clamps the bits it does not use. A Failure where the bytes are none of these. Raises on
---- an algorithm not listed.
+--- bits, or the 32-byte seed of an ML-DSA key (FIPS 204's ξ, which ML-DSA.KeyGen_internal expands), or the 64-byte
+--- seed d || z of an ML-KEM-768 key (FIPS 203's ML-KEM.KeyGen_internal). Any 32 bytes are an X25519 key, because RFC
+--- 7748 clamps the unused bits. Fails if `bytes` is none of these. Raises on an algorithm not listed.
 ---
 ---     local key = assert(Key.secret("ed25519", (assert(Rand.entropy(32)))))
 function Key.secret(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Secret) | (nil, Failure)
@@ -541,14 +494,17 @@ function Key.secret(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Secret) | (nil
   return key
 end
 
---- The public key of `alg` over `bytes`, which may come from anyone, as
---- [`Public.bytes`] says: 32 bytes for Ed25519 and X25519, a 65-byte
---- point that starts with 0x04 for P-256, a DER RSAPublicKey for RSA,
---- 1312, 1952 or 2592 bytes for ML-DSA-44, -65 or -87, 1184 bytes for
---- ML-KEM-768. A Failure on bytes of another size or shape, and on an
---- ML-KEM key that fails FIPS 203's check of its coefficients. A P-256 point off the curve, or an
---- RSA modulus of the wrong size, is read here and refused by
---- [`Public.verify`]. Raises on an algorithm not listed.
+--- Returns the public key of `alg` from `bytes`, which may come from anyone, in the form [`Public.bytes`] describes:
+---
+--- - Ed25519 and X25519: 32 bytes
+--- - P-256: a 65-byte point starting with 0x04
+--- - RSA: a DER RSAPublicKey
+--- - ML-DSA-44, -65 or -87: 1312, 1952 or 2592 bytes
+--- - ML-KEM-768: 1184 bytes
+---
+--- Fails if `bytes` has another size or shape, or if an ML-KEM key fails FIPS 203's coefficient check. A P-256 point
+--- off the curve or an RSA modulus of the wrong size is accepted here and refused by [`Public.verify`]. Raises on an
+--- algorithm not listed.
 ---
 ---     local public = assert(Key.public("ed25519", bytes))
 function Key.public(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Public) | (nil, Failure)
@@ -585,18 +541,17 @@ function Key.public(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Public) | (nil
   return key
 end
 
---- Whether `point` is the P-256 point `own` (uncompressed), itself or
---- compressed (SEC 1 section 2.3.3).
+--- Returns whether `point` matches the uncompressed P-256 point `own`, either uncompressed or compressed (SEC 1
+--- section 2.3.3).
 local function p256_point_is(point: string, own: string): boolean
   if point == own then return true end
   local odd = (own:byte(65) or 0) % 2
   return #point == 33 and point:sub(2) == own:sub(2, 33) and point:byte(1) == 2 + odd
 end
 
---- The P-256 key of the DER ECPrivateKey `der_bytes` (SEC 1 section
---- C.4) whose curve, where it or `curve` names one, is P-256, or nil and
---- why. Where both name one, they name the same. A publicKey it holds,
---- uncompressed or compressed, must be the point its secret derives.
+--- Returns the P-256 key from the DER ECPrivateKey `der_bytes` (SEC 1 section C.4), or nil and a reason. If
+--- `der_bytes` or `curve` names a curve, it must be P-256; if both name one, they must match. Any publicKey it holds,
+--- uncompressed or compressed, must match the point its secret derives.
 local function sec1_key(der_bytes: string, curve?: string): Key.Secret?, string
   local parts = Der.sequence_of(der_bytes)
   local version = if parts == nil then nil else parts[1] end
@@ -641,8 +596,7 @@ local function sec1_key(der_bytes: string, curve?: string): Key.Secret?, string
   return key, ""
 end
 
---- The ML-DSA algorithm whose object identifier, as DER, is `oid_der`,
---- or nil.
+--- Returns the ML-DSA algorithm whose DER object identifier is `oid_der`, or nil.
 local function mldsa_of(oid_der: string): Algorithm?
   for alg, mldsa in pairs(MLDSA) do
     if Der.oid(mldsa.oid) == oid_der then return alg end
@@ -650,11 +604,9 @@ local function mldsa_of(oid_der: string): Algorithm?
   return nil
 end
 
---- The seed of RFC 9881's ML-DSA-PrivateKey `bytes`: the seed form ([0]
---- IMPLICIT OCTET STRING), or the seed of the form that holds both the
---- seed and the expanded key, when the expanded key is the one the seed
---- of `alg` expands to, or nil and why. The expanded form alone holds no
---- seed, and a key here is its seed.
+--- Returns the seed of RFC 9881's ML-DSA-PrivateKey `bytes`, or nil and a reason. Accepts the seed form ([0] IMPLICIT
+--- OCTET STRING) or the combined form when its expanded key matches what the seed of `alg` expands to. The expanded
+--- form alone holds no seed, and a key here is its seed.
 local function seed_of_private_key(alg: Algorithm, bytes: string): string?, string
   local name = if alg == "ml-kem-768" then "ML-KEM" else "ML-DSA" end
   local rfc = if alg == "ml-kem-768" then "RFC 9935's ML-KEM-PrivateKey" else "RFC 9881's ML-DSA-PrivateKey" end
@@ -686,10 +638,9 @@ local function seed_of_private_key(alg: Algorithm, bytes: string): string?, stri
   return nil, "key: an " .. name .. " private key is " .. rfc
 end
 
---- The publicKey of the PrivateKeyInfo `parts` (RFC 5958's
---- OneAsymmetricKey: after its private key, optional attributes [0], then
---- an optional [1] IMPLICIT BIT STRING publicKey, which only version 2
---- holds), "" when it holds none, or nil and why it is refused.
+--- Returns the publicKey of the PrivateKeyInfo `parts`, "" if it holds none, or nil and a reason if refused. In RFC
+--- 5958's OneAsymmetricKey, optional attributes [0] follow the private key, then an optional [1] IMPLICIT BIT STRING
+--- publicKey that only version 2 holds.
 local function pkcs8_public(parts: {Der.Element}): string?, string
   local public = ""
   local at = 4
@@ -713,8 +664,8 @@ local function pkcs8_public(parts: {Der.Element}): string?, string
   return public, ""
 end
 
---- The key of the PrivateKeyInfo `parts`, whose version, algorithm and
---- private key [`pkcs8_key`] has checked the shape of, or nil and why.
+--- Returns the key from the PrivateKeyInfo `parts`, or nil and a reason. [`pkcs8_key`] has already checked the shape
+--- of the version, algorithm and private key.
 local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
   local algorithm = assert(parts[2])
   local inner = assert(parts[3])
@@ -749,10 +700,9 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
   return nil, "key: a private key is Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768, not another algorithm"
 end
 
---- The key of the DER PrivateKeyInfo `der_bytes` (RFC 5208, RFC 5958),
---- Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768, or nil and why.
---- A publicKey it holds must be the one its private key derives (RFC
---- 9935 section 6, RFC 9881 section 6): a mismatched pair is refused.
+--- Returns the Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768 key from the DER PrivateKeyInfo `der_bytes` (RFC
+--- 5208, RFC 5958), or nil and a reason. Any publicKey it holds must match the one its private key derives (RFC 9935
+--- section 6, RFC 9881 section 6), or it is refused.
 local function pkcs8_key(der_bytes: string): Key.Secret?, string
   local parts = Der.sequence_of(der_bytes)
   local version = if parts == nil then nil else parts[1] end
@@ -781,7 +731,7 @@ local KEY_LABELS <const>: {string: boolean} = {
   ["EC PRIVATE KEY"] = true, ["RSA PRIVATE KEY"] = true, ["PRIVATE KEY"] = true,
 }
 
---- The key of the PEM `text`, or nil and why.
+--- Returns the key from the PEM `text`, or nil and a reason.
 local function read_text(text: string): Key.Secret?, string
   for label, body in text:gmatch("%-%-%-%-%-BEGIN ([%u ]+)%-%-%-%-%-(.-)%-%-%-%-%-END %1%-%-%-%-%-") do
     if label == "ENCRYPTED PRIVATE KEY" then
@@ -803,23 +753,23 @@ local function read_text(text: string): Key.Secret?, string
   return nil, "key: no private key in the text: no EC, RSA or PKCS #8 PRIVATE KEY block"
 end
 
---- The key in the PEM `text`, as [`Secret.pem`] writes it or as
---- OpenSSL does: "EC PRIVATE KEY" (SEC 1) on P-256, "RSA PRIVATE KEY"
---- (PKCS #1), or "PRIVATE KEY" (PKCS #8) holding a key of any of them. Text
---- around the block is skipped, an "EC PARAMETERS" block in front
---- included; the first key block decides. A Failure for text with no
---- such block, a block whose base64 or DER is broken, a key on another
---- curve or of another algorithm, a P-256 secret out of range, or an
---- RSA key of fewer than 2048 bits or more than 4096; for a SEC 1 key
---- (alone or inside PKCS #8) whose publicKey [1] is not the one its
---- secret derives, or that holds any field but parameters [0] and then
---- a publicKey [1] after its secret; and for a PKCS #8 key whose
---- publicKey (RFC 5958) is not the one its private key derives, that
---- holds one in version 1, or that holds any field but attributes and a
---- publicKey after its private key. A P-256 publicKey may be compressed. An encrypted key
---- ("ENCRYPTED PRIVATE KEY", or a block with a `Proc-Type` header) is
---- not read: decrypt it first (`openssl pkey -in key.pem -out
---- plain.pem`).
+--- Returns the key in the PEM `text`, as written by [`Secret.pem`] or OpenSSL: "EC PRIVATE KEY" (SEC 1) on P-256,
+--- "RSA PRIVATE KEY" (PKCS #1), or "PRIVATE KEY" (PKCS #8) holding any supported key. Text around the block is
+--- skipped, including a leading "EC PARAMETERS" block, and the first key block decides. A P-256 publicKey may be
+--- compressed.
+---
+--- Fails if:
+---
+--- - `text` has no key block, or the block's base64 or DER is broken
+--- - the key uses another curve or algorithm, has a P-256 secret out of range, or has an RSA size outside 2048 to
+---   4096 bits
+--- - a SEC 1 key (alone or inside PKCS #8) has a publicKey [1] that does not match its secret, or holds any field
+---   other than parameters [0] and then publicKey [1] after its secret
+--- - a PKCS #8 key has a publicKey (RFC 5958) that does not match its private key, holds one in version 1, or holds
+---   any field other than attributes and publicKey after its private key
+---
+--- Encrypted keys ("ENCRYPTED PRIVATE KEY", or a block with a `Proc-Type` header) are not read. Decrypt the key first
+--- (`openssl pkey -in key.pem -out plain.pem`).
 ---
 ---     local key = assert(Key.decode(assert(Fs.read("account.pem"))))
 function Key.decode(text: string): (Key.Secret) | (nil, Failure)

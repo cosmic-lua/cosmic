@@ -31,10 +31,9 @@ function String.split(text: string, separator: string): {string}
   return pieces
 end
 
---- An iterator over the lines of `text`: exactly the pieces
---- `split(text, "\n")` returns, so text ending in "\n" has an empty last
---- line, as "a\n" gives "a" and then "", and "" has one empty line. A "\r"
---- before the "\n" stays on its line.
+--- Returns an iterator over the lines of `text`, yielding the same pieces as `split(text, "\n")`. Text ending in "\n"
+--- has an empty last line ("a\n" gives "a" and ""), and "" has one empty line. A "\r" before the "\n" stays on its
+--- line.
 function String.lines(text: string): function(): string?
   return (text .. "\n"):gmatch("([^\n]*)\n")
 end
@@ -71,13 +70,10 @@ function String.contains(text: string, part: string): boolean
   return text:find(part, 1, true) ~= nil
 end
 
---- The byte of `text` at `index`, counted from 1, for code that has
---- already checked the index against `#text` (a wire parser that read a
---- length first, a loop over `1, #text`). `text:byte(index)` returns nil
---- past either end, which a caller then adds or shifts; this raises,
---- blaming its caller, so a length check that was missed fails where the
---- read is. A negative index is refused rather than counted from the end,
---- and so is 0.
+--- Returns the byte of `text` at `index` (1-based), for code that has already checked `index` against `#text` (such
+--- as a wire parser or a loop over `1, #text`). Unlike `text:byte(index)`, which returns nil past either end, this
+--- raises at the caller so a missed length check fails at the read. Negative indices and 0 raise instead of counting
+--- from the end.
 function String.byte_at(text: string, index: integer): integer
   local byte = if index >= 1 then text:byte(index) else nil end
   if byte == nil then
@@ -90,13 +86,10 @@ function String.byte_at(text: string, index: integer): integer
   return byte
 end
 
---- At most `most` bytes of `text`, UTF-8, cut where no character is
---- split: a label, a subject or a preview kept to a store's limit stays
---- valid UTF-8. The cut backs up past the continuation bytes (0x80 to
---- 0xBF) after it, so it may keep fewer than `most`, and in text that
---- is not UTF-8 it may drop the byte before a stray one. A negative
---- `most` raises. `most` is the most bytes to keep, 0 or more. Returns
---- the text, or its start up to a character's end.
+--- Returns at most `most` bytes of UTF-8 `text`, cut without splitting a character, so a label, subject or preview
+--- kept to a limit stays valid UTF-8. The cut backs up past any continuation bytes (0x80 to 0xBF) after it, so it may
+--- keep fewer than `most` bytes. In text that is not UTF-8, it may drop the byte before a stray continuation byte. A
+--- negative `most` raises.
 function String.cut(text: string, most: integer): string
   if most < 0 then error(("string: cut(%d) keeps a negative count of bytes"):format(most), 2) end
   if #text <= most then return text end
@@ -105,11 +98,10 @@ function String.cut(text: string, most: integer): string
   return text:sub(1, at)
 end
 
---- `text` as UTF-8: `text` itself where it is UTF-8, else each byte
---- that begins no whole character (a stray continuation byte, a cut
---- sequence, an overlong form, a surrogate or past U+10FFFF) is one
---- U+FFFD. What a program ran and wrote, or a database
---- cell, so goes where only UTF-8 may: JSON, a terminal, an API.
+--- Returns `text` as valid UTF-8. If `text` is already UTF-8, returns it unchanged. Otherwise, replaces each byte
+--- that does not begin a whole character (a stray continuation byte, a cut sequence, an overlong form, a surrogate,
+--- or a value past U+10FFFF) with U+FFFD. Use this before sending program output or database values to places that
+--- require UTF-8, such as JSON, a terminal or an API.
 function String.as_utf8(text: string): string
   -- `utf8.len` names the first byte that begins no whole character, so each valid run is one `sub`.
   local whole, first = utf8.len(text)
@@ -133,10 +125,9 @@ function String.as_utf8(text: string): string
   return table.concat(out)
 end
 
---- `n` and `singular` as a count of things, "1 entry" or "2 entries": the
---- noun is `several` unless `n` is 1, and `several` is `singular` with an
---- `s` when not given. Only 1 takes the singular, so "0 entries" and
---- "-1 entries" are plural.
+--- Formats `n` and `singular` as a count, such as "1 entry" or "2 entries". Uses `several` unless `n` is 1. When
+--- `several` is omitted, uses `singular` with an `s`. Only 1 takes the singular, so "0 entries" and "-1 entries" are
+--- plural.
 function String.counted(n: integer, singular: string, several?: string): string
   return tostring(n) .. " " .. (if n == 1 then singular else several or (singular .. "s") end)
 end

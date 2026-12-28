@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.project`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.project`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Fs = require("cosmic.fs")
 local Project = require("cosmic.project")
@@ -9,11 +8,9 @@ local sys = require("cosmic.sys")
 local record Example
 end
 
---- Where a project's build lands, under a base of builds named for the
---- run: each project has a directory of its own there, which only a
---- build makes, and a path to the root through a link names the same.
---- A base inside the root leaves none to be had, which the location
---- says; a base that is no absolute path is refused.
+--- Shows where a project's build lands under a build base set for the run. Each project gets its own directory, which
+--- only a build creates, and a path to the root through a link resolves to the same directory. A base inside the root
+--- yields no directory, which the location reports. A non-absolute base is refused.
 function Example.directory()
   local dir = assert(Fs.mkdtemp("cosmic-project-example-"))
   assert(Fs.mkdirs(dir .. "/notes"))

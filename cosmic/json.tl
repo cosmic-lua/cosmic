@@ -1,28 +1,21 @@
---- JSON text to Lua values and back. `decode` returns a [`Json.Value`], the
---- closed union of what JSON can hold. Narrow it with `is`. To read it as a
---- record of your own, check it with [`cosmic.shape`]:
---- `Shape.record_of("Job"):into(value)` returns a `Job`, or the path of the
---- first field that does not fit. Do not cast fields with `as`, which
---- checks nothing (`cosmic docs cosmic.shape`).
+--- JSON text to Lua values and back. `decode` returns a [`Json.Value`], the closed union of what JSON can hold.
+--- Narrow it with `is`. To read it as a record of your own, check it with [`cosmic.shape`]:
+--- `Shape.record_of("Job"):into(value)` returns a `Job`, or the path of the first field that does not fit. Do not
+--- cast fields with `as`, which checks nothing (`cosmic docs cosmic.shape`).
 ---
---- Reading is RFC 8259 and nothing else: no comments, no trailing
---- commas, no NaN, and a string must be UTF-8 with no lone surrogate.
---- A failure names the line and column where the text stopped being
---- JSON. What it refuses is what comes first in the text.
+--- Reading is RFC 8259 and nothing else: no comments, no trailing commas, no NaN, and a string must be UTF-8 with no
+--- lone surrogate. A failure names the line and column where the text stopped being JSON. What it refuses is what
+--- comes first in the text.
 ---
---- `decode(text, { json5 = true })` reads JSON5 instead, for text people
---- write, like configuration: comments, trailing commas, single-quoted
---- strings, unquoted keys, hexadecimal and `+`/`.5`/`5.` numbers, NaN and
---- Infinity. This JSON5 is a little wider than
---- the specification: it also takes escapes such as `\a` and `\e`,
---- unquoted keys with any character past U+007F, and `nan`, `inf` and
---- `infinity` in any case. Output is always RFC 8259, which every JSON5
---- reader reads.
+--- `decode(text, { json5 = true })` reads JSON5 instead, for text people write, like configuration: comments,
+--- trailing commas, single-quoted strings, unquoted keys, hexadecimal and `+`/`.5`/`5.` numbers, NaN and Infinity.
+--- This JSON5 is a little wider than the specification: it also takes escapes such as `\a` and `\e`, unquoted keys
+--- with any character past U+007F, and `nan`, `inf` and `infinity` in any case. Output is always RFC 8259, which
+--- every JSON5 reader reads.
 ---
---- `decode(text, { hash_comments = true })` also reads `#` line
---- comments, which neither JSON nor JSON5 has, in either. With `json5`,
---- it reads a text that YAML reads too, written in YAML's flow style, such
---- as a GitHub workflow. That text has:
+--- `decode(text, { hash_comments = true })` also reads `#` line comments in both JSON and JSON5 (neither format
+--- includes them). With `json5`, it reads a text that YAML reads too, written in YAML's flow style, such as a GitHub
+--- workflow. That text has:
 ---
 --- - double-quoted strings
 --- - keys quoted unless they are identifiers that YAML reads as their text
@@ -38,93 +31,75 @@
 ---     local value, why = Json.decode('{"name": "cosmic", "tags": ["lua"]}')
 ---     if value == nil then error(tostring(why)) end
 ---
---- Every fallible function returns its value alone on success, and `nil`
---- and a [`Failure`] on failure. The failure's text opens `json: `, and
---- names the line and column of a refusal at a place in the text. A
---- value read is never nil: a document that is just `null` decodes to
---- [`Json.null`].
+--- Every fallible function returns its value alone on success, and `nil` and a [`Failure`] on failure. The failure's
+--- text starts with `json: `, and names the line and column when the error has a position in the text. A value read
+--- is never nil: a document containing only `null` decodes to [`Json.null`].
 ---
---- A number decodes to an integer when it is written as one and fits
---- in 64 bits, and to a float otherwise, so `9007199254740993` survives
---- a round trip exactly and `1.0` stays a float. An encoded float is
---- the shortest text that reads back to the same float.
+--- A number decodes to an integer when it is written as one and fits in 64 bits, and to a float otherwise, so
+--- `9007199254740993` survives a round trip exactly and `1.0` stays a float. An encoded float is the shortest text
+--- that reads back to the same float.
 ---
---- Lua tables cannot hold nil, so JSON `null` decodes to nil by
---- default: a null-valued key is absent, and a null in an array leaves
---- a hole. `decode(text, { null_value = Json.null })` puts [`Json.null`]
---- where the text says `null`, and [`Json.null`] encodes as `null`, so
---- the round trip is whole. An array with a hole is an error to encode,
---- never a silent truncation, unless it was marked [`Json.with_holes`],
---- which writes each hole as `null`.
+--- Lua tables cannot hold nil, so JSON `null` decodes to nil by default: a null-valued key is absent, and a null in
+--- an array leaves a hole. `decode(text, { null_value = Json.null })` puts [`Json.null`] where the text says `null`,
+--- and [`Json.null`] encodes as `null`, so the round trip is whole. An array with a hole is an error to encode, never
+--- a silent truncation, unless it was marked [`Json.with_holes`], which writes each hole as `null`.
 ---
---- A decoded array carries a mark ([`Json.is_array`]), so an empty `[]`
---- encodes back as `[]` and not `{}`; [`Json.array`] marks a table you
---- build. An unmarked table is an object when every key is a string, an
---- array when every key is an integer from 1 up, and an error when its
---- keys mix the two or are anything else ([`Json.layout`] says which).
+--- A decoded array carries a mark ([`Json.is_array`]), so an empty `[]` encodes back as `[]` and not `{}`;
+--- [`Json.array`] marks a table you build. An unmarked table is an object when every key is a string, an array when
+--- every key is an integer from 1 up, and an error when its keys mix the two or are anything else ([`Json.layout`]
+--- says which).
 ---
---- Two functions write JSON, and the type of the value says which to call.
---- [`Json.encode`] takes a [`Json.Value`]: a string, a number, a boolean,
---- [`Json.null`], or an array or an object of those, so a literal written
---- in the call (`Json.encode({ name = "x", tags = { "a" } })`) or a map
---- of your own is checked, and a function, a record, a class or a nil is
---- refused where it is written. [`Json.encode_any`] takes `any`, for
---- what the checker cannot see into: a record or a class of your own.
---- It encodes by the same rules, and what is not JSON is the same
---- error, found when it runs and not before.
+--- Two functions write JSON, and the value's type determines which to call. [`Json.encode`] takes a [`Json.Value`]: a
+--- string, a number, a boolean, [`Json.null`], or an array or object of those. The checker verifies a literal
+--- (`Json.encode({ name = "x", tags = { "a" } })`) or a map of your own, and refuses a function, a record, a class or
+--- a nil where it is written. [`Json.encode_any`] takes `any`, for a record or class the checker cannot see into. It
+--- uses the same rules and returns the same error at run time for values that are not JSON.
 ---
---- [`Json.decode`] and [`Json.get`] return a [`Json.Value`]. But a `null`
---- decodes to nothing unless `null_value = Json.null` is given, and nothing
---- in an array is a hole, which [`Json.encode`] refuses. To get a value that
---- it takes back, decode with `null_value = Json.null`.
+--- [`Json.decode`] and [`Json.get`] return a [`Json.Value`]. Unless you pass `null_value = Json.null`, `null` decodes
+--- to nil. In an array, that nil is a hole, which [`Json.encode`] refuses. To get a value that [`Json.encode`]
+--- accepts, decode with `null_value = Json.null`.
 ---
---- To explore a document whose shape is not known, `Json.encode_any(v,
---- { layout = "fractured" })` dumps a value, and [`Json.decode_object`] and
---- [`Json.decode_array`] narrow the outermost value so a caller can `pairs`
---- or `ipairs` it without a cast. [`Json.quote`] spells a key in a message
---- of your own.
+--- To explore a document whose shape is not known, `Json.encode_any(v, { layout = "fractured" })` formats a value.
+--- [`Json.decode_object`] and [`Json.decode_array`] narrow the outermost value so you can `pairs` or `ipairs` it
+--- without a cast. [`Json.quote`] formats a key for a message of your own.
 ---
---- An object that holds a key twice is refused, naming the second
---- one: readers disagree about which of the two stands, so text that
---- means one thing to this reader can mean another to the next. A key
---- is compared as it reads, so `"a"` and `"\u0061"` are the same key.
---- `decode(text, { duplicate_keys = true })` reads such an object, and
---- the last of the key's members stands. Encoded objects list their keys
---- in byte order, so the same value always encodes to the same text.
+--- An object with a duplicate key is refused, naming the second occurrence. Readers disagree on which entry wins, so
+--- duplicate keys make the same text mean different things to different parsers. Keys are compared as decoded, so
+--- `"a"` and `"\u0061"` are the same key. `decode(text, { duplicate_keys = true })` accepts duplicate keys, and the
+--- last member for a key wins. Encoded objects list their keys in byte order, so the same value always encodes to the
+--- same text.
 ---
---- Text can be handled as text, without building a value:
---- [`Json.check`] says whether `decode` would read it, [`Json.format`]
---- writes it again compact or laid out (any [`Json.TextLayout`]), its members in their order and
---- its numbers as they were written, and [`Json.canonical`] writes the
---- one text RFC 8785 makes of it, for a digest or a signature that two
---- programs must agree on.
+--- Three functions work on JSON text directly, without building a value:
+---
+--- - [`Json.check`] checks whether `decode` accepts the text.
+--- - [`Json.format`] rewrites it in any [`Json.TextLayout`], keeping members in their original order and numbers as
+---   written.
+--- - [`Json.canonical`] writes its RFC 8785 canonical form, for digests or signatures that two programs must agree
+---   on.
 ---
 ---     assert(Json.format('{ "b": 1.50, "a": [ ] }') == '{"b":1.50,"a":[]}')
 ---     assert(Json.canonical('{"b": 1.50, "a": []}') == '{"a":[],"b":1.5}')
 ---
---- A failure that is not in the text's syntax -- a key twice, nesting
---- past `max_depth` -- also names where it is in the value, by its JSON
---- Pointer, as every message of this module names a place: `json:
---- duplicate key at line 3, column 5 (pointer "/users/1/role")`, an
---- array's index counted from 0. A pointer too long for a message keeps
---- its innermost segments, named `pointer ending "..."`.
+--- A failure outside syntax, such as a duplicate key or nesting past `max_depth`, also names its location by JSON
+--- Pointer (with 0-based array indexes): `json: duplicate key at line 3, column 5 (pointer "/users/1/role")`. Every
+--- message in this module names a place this way. A pointer too long for a message keeps its innermost segments as
+--- `pointer ending "..."`.
 ---
---- A place in a value has three spellings, each named for what it is.
---- [`Json.Steps`] are Lua's: `{"users", 2, "role"}`, a position counted
---- from 1 or, negative, from the end. A JSON Pointer (RFC 6901),
---- `/users/1/role`, and a JSONPath query (RFC 9535), `$.users[1].role`,
---- count from 0. [`Json.pointer`] and [`Json.path`] write steps as either,
---- [`Json.from_path`] reads a path back, and [`Json.get`] follows steps.
---- [`Json.query`] reads a JSONPath query that can select
---- many values (`*`, `..`). It reads strictly, in a subset that leaves out
---- filters, slices and unions. [`Json.select`] runs the query.
+--- A place in a value has three representations:
+---
+--- - [`Json.Steps`] use Lua indexing: `{"users", 2, "role"}`, counted from 1 or negative from the end.
+--- - A JSON Pointer (RFC 6901), `/users/1/role`, counts from 0.
+--- - A JSONPath query (RFC 9535), `$.users[1].role`, counts from 0.
+---
+--- [`Json.pointer`] and [`Json.path`] convert steps to a pointer or path, [`Json.from_path`] parses a path back to
+--- steps, and [`Json.get`] follows steps. [`Json.query`] parses a JSONPath query that can select many values (`*`,
+--- `..`), using a strict subset without filters, slices or unions. [`Json.select`] runs the query.
 ---
 --- This module only computes. [`cosmic.json.file`] reads a file of JSON.
 --- @computes
 
--- The raw module behind this one lives under the reserved
--- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
--- the public surface.
+-- The raw module behind this one lives under the reserved `internal.cosmic.` namespace. See cosmic/store.tl for why
+-- it is off the public surface.
 local type raw_json = require("internal.cosmic.json")
 
 local raw = require("internal.cosmic.json")
@@ -142,40 +117,29 @@ local record Json
     --- Over lines, one member or element to a line, indented by two
     --- spaces a level.
     "expanded"
-    --- As FracturedJson lays it out (https://github.com/j-brooke/FracturedJson),
-    --- for people to read, by its default rules but for a two-space
-    --- indent:
+    --- Human-readable layout following FracturedJson (https://github.com/j-brooke/FracturedJson) default rules, with
+    --- a two-space indent:
     ---
-    --- - A line holds at most `width` characters, indent included,
-    ---   where the values allow: a longer value is still written whole.
-    ---   A character is a UTF-8 code point, whatever a terminal draws
-    ---   it as.
-    --- - A value's complexity is how deep it nests: 0 for a scalar and
-    ---   an empty array or object, else 1 more than its most complex
-    ---   member.
-    --- - A value of complexity 2 or less is written on one line when it
-    ---   fits. Its brackets are padded inside when it nests:
-    ---   `[1, 2]`, but `[ [1, 2], [3] ]`.
-    --- - An array of complexity 2 or less, with 3 elements or more, is
-    ---   written several elements to a line when 3 fit on one, lined
-    ---   up in columns when that still fits.
-    --- - An array or object whose members (its rows) are all arrays or
-    ---   all objects (`null` among them too), each of complexity 2 or
-    ---   less, is a table when its rows fit: one member to a line,
-    ---   fields in aligned columns. An object row's fields go in the
-    ---   order they first appear in the rows, and a field a row lacks
-    ---   leaves its column blank. A table too wide drops its deepest
-    ---   columns from the alignment first. Rows where one holds an array
-    ---   or object and another a scalar in the same field are not a
-    ---   table, nor are rows that hold a key twice.
-    --- - A number column lines its numbers up by their decimal point.
-    --- - Anything else is written as `expanded` writes it, an object's
-    ---   values in one column when its longest key is at most 16
-    ---   characters longer than its shortest.
+    --- - A line holds at most `width` characters, including indent, when values allow. A longer value is still
+    ---   written whole. A character is a UTF-8 code point, regardless of terminal display width.
+    --- - A value's complexity is its nesting depth: 0 for a scalar or an empty array or object, otherwise 1 more than
+    ---   its most complex member.
+    --- - A value of complexity 2 or less is written on one line when it fits. Its brackets are padded inside when it
+    ---   nests: `[1, 2]`, but `[ [1, 2], [3] ]`.
+    --- - An array of complexity 2 or less with 3 or more elements places several elements per line when 3 fit on one
+    ---   line, aligned in columns when that fits.
+    --- - An array or object whose members (rows) are all arrays or all objects (possibly including `null`), each of
+    ---   complexity 2 or less, formats as a table when its rows fit: one member per line, fields in aligned columns.
+    ---   Object row fields appear in the order they first occur, and a missing field leaves its column blank. A table
+    ---   that is too wide drops its deepest columns from alignment first. Rows do not form a table if one holds an
+    ---   array or object and another holds a scalar in the same field, or if any row has duplicate keys.
+    --- - A number column aligns its numbers by their decimal point.
+    --- - Anything else uses `expanded` layout. An object aligns its values in one column when its longest key is at
+    ---   most 16 characters longer than its shortest.
     "fractured"
   end
 
-  --- What `encode` may be told. Every field is optional.
+  --- Options for `encode`. Every field is optional.
   record EncodeOptions
     --- How to lay the text out (default `"compact"`).
     layout?: Json.TextLayout
@@ -183,20 +147,17 @@ local record Json
     --- included, where its values allow (default 120). A value longer
     --- than that is still written whole. Raises when it is less than 1.
     width?: integer
-    --- How many arrays and objects may nest, 1 to [`Json.depth_limit`]
-    --- (1000; default [`Json.default_depth`], 64); a value outside that
-    --- raises. A table that contains itself fails here.
+    --- Maximum nesting depth of arrays and objects, from 1 to [`Json.depth_limit`] (1000; default
+    --- [`Json.default_depth`], 64). A value outside this range raises. A table that contains itself fails here.
     mut max_depth?: integer
-    --- Write every character past U+007F as a `\uXXXX` escape, a pair
-    --- of them above U+FFFF, so that the text is ASCII throughout and
-    --- can travel in an HTTP header (default false). Decoding it gives
-    --- the same value. A string that is not UTF-8 is refused as it is
-    --- without this.
+    --- Write every character past U+007F as a `\uXXXX` escape (a pair of escapes above U+FFFF) so the output is pure
+    --- ASCII and can travel in an HTTP header (default false). Decoding it produces the same value. A string that is
+    --- not valid UTF-8 is still refused.
     mut ascii?: boolean
   end
 
-  --- What [`Json.format`] may be told. Every field is optional, and those
-  --- that say how to read the text mean what they mean to `decode`.
+  --- Options for [`Json.format`]. Every field is optional. Options for reading the text have the same meaning as in
+  --- `decode`.
   record FormatOptions
     --- How to lay the text out, as `encode` takes it (default
     --- `"compact"`).
@@ -218,9 +179,8 @@ local record Json
     duplicate_keys?: boolean
   end
 
-  --- What [`Json.canonical`] may be told: how to read the text, as
-  --- `decode` reads it. Every field is optional. A key twice is always
-  --- refused: RFC 8785 has no form for it.
+  --- Options for [`Json.canonical`]. Every field is optional and has the same meaning as in `decode`. Duplicate keys
+  --- are always refused because RFC 8785 has no form for them.
   record CanonicalOptions
     --- How many arrays and objects may nest, as `decode` takes it.
     max_depth?: integer
@@ -232,14 +192,13 @@ local record Json
     lone_surrogates?: boolean
   end
 
-  --- What `decode` may be told. Every field is optional.
+  --- Options for `decode`. Every field is optional.
   record DecodeOptions
     --- What to put where the text says `null`, so a Lua table can hold
     --- it. Only [`Json.null`], the stand-in that encodes back as `null`.
     mut null_value?: Json.Null
-    --- How many arrays and objects may nest, 1 to [`Json.depth_limit`]
-    --- (1000; default [`Json.default_depth`], 64); a value outside that
-    --- raises.
+    --- Maximum nesting depth of arrays and objects, from 1 to [`Json.depth_limit`] (1000; default
+    --- [`Json.default_depth`], 64). A value outside this range raises.
     max_depth?: integer
     --- Read JSON5 rather than RFC 8259 JSON (default false). NaN and
     --- Infinity decode to the float they name.
@@ -248,33 +207,25 @@ local record Json
     --- write one, besides whatever else the text is (default false). It
     --- ends where a `//` comment would.
     hash_comments?: boolean
-    --- Decode an integer that does not fit in 64 bits, or a number
-    --- past a double's range, as a [`Json.Number`] holding its text
-    --- rather than the nearest float (default false):
-    --- `18446744073709551615` stays exact, and encodes back as that
-    --- number. For large unsigned IDs.
+    --- Decode an integer that does not fit in 64 bits, or a number past a double's range, as a [`Json.Number`]
+    --- holding its text instead of the nearest float (default false). For example, `18446744073709551615` stays exact
+    --- and encodes back as that number. Use this for large unsigned IDs.
     big_numbers?: boolean
-    --- Read a lone surrogate escape -- `\ud83d` with no low half after
-    --- it, or a low half alone -- as U+FFFD rather than failing
-    --- (default false), for text a writer cut in the middle of a
-    --- character, as Python's json module and Claude Code transcripts
-    --- can hold. A pair still reads as the character it names. Keys
-    --- that differ only in their lone surrogates become the same key,
-    --- refused as any key twice is unless `duplicate_keys` is given.
+    --- Read a lone surrogate escape (`\ud83d` without a low half, or a low half alone) as U+FFFD instead of failing
+    --- (default false). This handles text cut mid-character, as Python's json module and Claude Code transcripts can
+    --- produce. A valid surrogate pair still decodes to the character it names. Keys that differ only in lone
+    --- surrogates become identical and are refused as duplicate keys unless `duplicate_keys` is set.
     lone_surrogates?: boolean
     --- Read an object that holds a key twice, the last of its members
     --- standing, rather than refusing it (default false).
     mut duplicate_keys?: boolean
-    --- Build only the values these paths reach, each a [`Json.Steps`]
-    --- whose positions count from 1 (none from the end), and leave the
-    --- rest of the document out: `{{"user", "name"}, {"id"}}` decodes a
-    --- tweet as `{user = {name = ...}, id = ...}`. The text is still
-    --- checked whole, so a text `decode` refuses is refused, but the
-    --- values nothing selects cost no table and no string: much faster
-    --- for a few fields of a large document. A path that reaches nothing
-    --- is left out, and an array keeps each element it holds at its
-    --- position (marked as one that may have holes). An empty path keeps
-    --- the whole value; a text that is no array or object is the value whole.
+    --- Builds only the values these paths reach and leaves the rest of the document out. Each path is a
+    --- [`Json.Steps`] with 1-based positions (none from the end). For example, `{{"user", "name"}, {"id"}}` decodes a
+    --- tweet as `{user = {name = ...}, id = ...}`. The whole text is still checked, so `decode` still refuses the
+    --- same texts. Unselected values allocate no table or string, which is much faster for a few fields of a large
+    --- document. A path that reaches nothing is left out. An array keeps each selected element at its position,
+    --- marked as one that may have holes. An empty path keeps the whole value. A text that is neither an array nor an
+    --- object is kept whole.
     only?: {Json.Steps}
   end
 
@@ -302,39 +253,32 @@ local record Json
   --- [`Json.line_reader`], so a large text is not held as values all at
   --- once.
   interface LineReader
-    --- The values of the next lines, `most` of them at most, as
-    --- [`Json.decode_lines`] reads them: a marked array, which holds
-    --- fewer than `most` only at the end of the text. false once every
-    --- line has been read. nil and a [`Failure`] naming the line when
-    --- one is not JSON, and the same again on every later read. A
-    --- `null` line leaves a hole unless `null_value` is given, so give
-    --- it to count the values with `#`.
+    --- Returns up to `most` decoded lines as a marked array, read as [`Json.decode_lines`] reads them. The array
+    --- holds fewer than `most` only at the end of the text. Returns false once every line has been read. Returns nil
+    --- and a [`Failure`] naming the line when a line is not JSON, and returns that same failure on every later read.
+    --- A `null` line leaves a hole unless `null_value` is given, so pass `null_value` to count the values with `#`.
     next: function(LineReader, most: integer): ({Json.Value} | false) | (nil, Failure)
   end
 
   --- The type of [`Json.null`], the one value of it.
   type Null = raw_json.Null
 
-  --- A number JSON holds past what a Lua number keeps exactly, as
-  --- [`Json.decode`] reads one under `big_numbers` and [`Json.number`]
-  --- makes one: a userdata holding the number's text, which `encode`
-  --- writes as it is. `tostring` gives the text, two are `==` when their
-  --- texts are, [`Json.compare_numbers`] orders them, and [`Json.diff`]
-  --- compares them exactly.
+  --- A JSON number past what a Lua number keeps exactly, created by [`Json.decode`] under `big_numbers` or by
+  --- [`Json.number`]. It is a userdata holding the number's text, which `encode` writes as it is. `tostring` returns
+  --- the text, and two values are `==` when their texts match. [`Json.compare_numbers`] orders them, and
+  --- [`Json.diff`] compares them exactly.
   type Number = raw_json.Number
 
-  --- What JSON can say, as a Lua value: a string, a number, a boolean, [`Json.null`], a [`Json.Number`], an array of these
-  --- or an object of these, nested as deep as [`Json.depth_limit`] allows. [`Json.encode`] and `Web.json`
-  --- take it, so `Json.encode({ name = "x", n = 1, tags = { "a", "b" } })` is checked as it is written.
-  --- A record, a class or a nil is none of its arms: see [`Json.encode_any`]. What [`Json.decode`] returns is a [`Json.Value`].
+  --- A JSON value represented in Lua: a string, a number, a boolean, [`Json.null`], a [`Json.Number`], or an array or
+  --- object of these, nested up to [`Json.depth_limit`]. [`Json.encode`] and `Web.json` take it, so
+  --- `Json.encode({ name = "x", n = 1, tags = { "a", "b" } })` is checked where it is written. A record, a class or
+  --- nil is not a [`Json.Value`]; see [`Json.encode_any`]. [`Json.decode`] returns a [`Json.Value`].
   type Value = string | number | boolean | Json.Null | Json.Number | {Json.Value} | {string: Json.Value}
 
-  --- A path to one value inside another, as Lua steps: each a member's
-  --- name (a string) or an array's position (an integer), counted from
-  --- 1 as Lua counts, or from the end when negative, -1 the last, as
-  --- `string.sub` counts. `{"users", 3, "name"}` is the third user's
-  --- name: JSON Pointer's `/users/2/name` and JSONPath's
-  --- `$['users'][2]['name']`, which count from 0.
+  --- A path to a value inside another, as Lua steps. Each step is a member name (a string) or an array position (an
+  --- integer). Positions count from 1, or from the end when negative (-1 is the last, as in `string.sub`).
+  --- `{"users", 3, "name"}` is the third user's name: `/users/2/name` in JSON Pointer and `$['users'][2]['name']` in
+  --- JSONPath, which count from 0.
   type Steps = {string | integer}
 
   --- What a JSONPath selector selects: see [`Json.Segment`].
@@ -347,9 +291,8 @@ local record Json
     "wildcard"
   end
 
-  --- One segment of a JSONPath query: one selector, applied to the
-  --- values the query has reached or, for a descendant segment (`..`),
-  --- to them and to every value beneath them.
+  --- One segment of a JSONPath query. Its selector applies to the values the query has reached. For a descendant
+  --- segment (`..`), it also applies to every value beneath them.
   record Segment
     --- Whether it is a descendant segment.
     descendant: boolean
@@ -390,18 +333,16 @@ local record Json
     got?: Json.Value
   end
 
-  --- What [`Json.select`] may be told. Every field is optional.
+  --- Options for [`Json.select`]. Every field is optional.
   record SelectOptions
     --- How deep a descendant segment (`..`) may walk, 1 to
     --- [`Json.depth_limit`] (the default); a value outside that raises. A
     --- table that contains itself fails here.
     max_depth?: integer
-    --- The most values the descendant segments (`..`) after the first may
-    --- walk in all; a value under 1 raises. The first walks each value
-    --- once. One after it walks a value again for each match above it, so
-    --- in a chain of them (`$..*..*`) the work and the matches multiply,
-    --- and `select` fails past this count. Unless given, it is four times
-    --- the values that the first walked, and 100000 at the least.
+    --- The maximum number of values that descendant segments (`..`) after the first may walk in total. A value under
+    --- 1 raises. The first descendant segment walks each value once. Later ones revisit a value for each match above
+    --- it, so a chain like `$..*..*` multiplies work and matches. `select` fails past this limit. Defaults to four
+    --- times the values walked by the first segment, with a minimum of 100000.
     max_walked?: integer
   end
 
@@ -430,20 +371,20 @@ local refuse <const> = Failure.refuser("json")
 --- How every walk here lists a table: one value, so no walk makes its own.
 local GAPS <const>: Json.MembersOptions = { gaps = true }
 
---- `v` as a map of values, or nil when it is none.
+--- Returns `v` as a map of values, or nil if it is not one.
 local function members_of(v: any): {string: Json.Value}?
   if v is {string: Json.Value} then return v end -- checked: is_on_record
   return nil
 end
 
---- `v` as a list of values, or nil when it is none.
+--- Returns `v` as a list of values, or nil if it is not one.
 local function items_of(v: any): {Json.Value}?
   if v is {Json.Value} then return v end -- checked: is_on_record
   return nil
 end
 
---- `v`, which the core decoded or any other value, as a [`Json.Value`] when it is one of its arms (a table by its tag
---- alone, as [`Json.decode`] builds it), else nil: the one place the raw `any` of the core is told.
+--- Returns `v` as a [`Json.Value`] if it matches one of its arms, or nil otherwise. A table is checked by its tag
+--- alone, as [`Json.decode`] builds it. This is the single place that narrows the core's raw `any`.
 local function value_of(v: any): Json.Value?
   if v is string then return v end
   if v is number then return v end
@@ -456,16 +397,16 @@ local function value_of(v: any): Json.Value?
   return object
 end
 
---- What the core decoded as a [`Json.Value`]: a `null` it read as nil is
---- [`Json.null`], so a value read is never nil.
+--- Returns a decoded value from the core as a [`Json.Value`]. A `null` read as nil becomes [`Json.null`], so a
+--- decoded value is never nil.
 local function decoded(v: any): Json.Value
   local value = value_of(v)
   if value == nil then return Json.null end
   return value
 end
 
---- Why step `i` of a path is none, or nil when it is one: a name that
---- is UTF-8, or an integer.
+--- Returns an error reason if step `i` of a path is invalid, or nil if it is valid (a UTF-8 string or a nonzero
+--- integer).
 local function bad_step(i: integer, step: string | integer): string?
   if step is string then
     if utf8.len(step) == nil then return ("step %d is a name that is not UTF-8"):format(i) end
@@ -479,10 +420,9 @@ end
 
 local type Selection = raw.Selection
 
---- `paths` as the selection [`raw.decode`] takes for `only`, or false when
---- a path is empty, which keeps the whole value. A path that ends where a
---- longer one passes keeps the whole value there. nil and a [`Failure`] for a
---- path with a step that is none.
+--- Returns `paths` as the selection [`raw.decode`] takes for `only`, or false if any path is empty (which keeps the
+--- whole value). A path that ends where a longer path continues keeps the whole value at that point. Returns nil and
+--- a [`Failure`] if a path has an invalid step.
 local function selection(paths: {Json.Steps}): (Selection | false) | (nil, Failure)
   local root: Selection = { whole = false, names = {}, positions = {} }
   for i, steps in ipairs(paths) do
@@ -508,12 +448,10 @@ local function selection(paths: {Json.Steps}): (Selection | false) | (nil, Failu
   return root
 end
 
---- [`raw.decode`] of `text` under `opts`; `record`, when given, is the
---- JSON Lines line `text` is, which a failure names.
---- `chosen` is `opts.only` as [`selection`] built it, when the caller
---- built it once for many texts.
---- A text that is `null` alone, decoded without `null_value`, is
---- [`Json.null`], so a value read is never nil.
+--- Decodes `text` with [`raw.decode`] under `opts`. When given, `record` is the JSON Lines line number for `text`,
+--- named in any failure. `chosen` is a prebuilt `opts.only` from [`selection`] when the caller reuses it across many
+--- texts. A text that is `null` alone, decoded without `null_value`, returns [`Json.null`], so a decoded value is
+--- never nil.
 local function decode_with(text: string, opts: Json.DecodeOptions, record?: integer,
                            null_value?: Json.Null, chosen?: Selection): (Json.Value) | (nil, Failure)
   if null_value == nil then null_value = opts.null_value end
@@ -530,17 +468,13 @@ local function decode_with(text: string, opts: Json.DecodeOptions, record?: inte
   return decoded(value)
 end
 
---- Parses JSON text into the value it holds. nil and a [`Failure`],
---- whose text names the line and column, when the text is not one
---- JSON value, holds an object with a key twice, or nests past
---- `max_depth`. The value is a [`Json.Value`]: a `null` inside it is
---- nil unless `null_value` is given, and a text that is `null` alone is
---- [`Json.null`], so a value read is never nil. To read it as a record of your own, check it with
---- [`cosmic.shape`], whose `Shape.record_of("Job"):into(value)` returns
---- a `Job`, or nil and the path of the first field that does not fit,
---- where `value.cmd as {string}` checks nothing and a wrong field fails
---- later, far from the text. To check only the outermost value, narrow
---- it with `is`, or use [`decode_object`] or [`decode_array`].
+--- Parses JSON text into a [`Json.Value`]. Returns nil and a [`Failure`] naming the line and column when the text is
+--- not a single JSON value, has a duplicate object key, or nests past `max_depth`. A `null` inside the value is nil
+--- unless `null_value` is given. A text that is `null` alone returns [`Json.null`], so a decoded value is never nil.
+--- To read the result as your own record, check it with [`cosmic.shape`]: `Shape.record_of("Job"):into(value)`
+--- returns a `Job`, or nil and the path of the first field that does not fit. By contrast, `value.cmd as {string}`
+--- checks nothing, so a wrong field fails later, far from the text. To check only the outermost value, narrow it with
+--- `is`, or use [`decode_object`] or [`decode_array`].
 function Json.decode(text: string, opts?: Json.DecodeOptions): (Json.Value) | (nil, Failure)
   if opts == nil then
     local value, err = raw.decode(text)
@@ -562,8 +496,8 @@ local function kind(v: any): string
   return type(v)
 end
 
---- The object `text` holds, as a map. nil and a [`Failure`] when
---- the text is not JSON, or its outermost value is not an object.
+--- Returns the object `text` holds as a map. Returns nil and a [`Failure`] when `text` is not JSON or its outermost
+--- value is not an object.
 function Json.decode_object(text: string, opts?: Json.DecodeOptions): ({string: Json.Value}) | (nil, Failure)
   local value, why = Json.decode(text, opts)
   if value == nil then return nil, why end
@@ -574,8 +508,8 @@ function Json.decode_object(text: string, opts?: Json.DecodeOptions): ({string: 
   return refuse("expected a JSON object, got " .. kind(value))
 end
 
---- The array `text` holds, as a list. nil and a [`Failure`] when
---- the text is not JSON, or its outermost value is not an array.
+--- Returns the array `text` holds as a list. Returns nil and a [`Failure`] when `text` is not JSON or its outermost
+--- value is not an array.
 function Json.decode_array(text: string, opts?: Json.DecodeOptions): ({Json.Value}) | (nil, Failure)
   local value, why = Json.decode(text, opts)
   if value == nil then return nil, why end
@@ -599,36 +533,35 @@ local function encoded(value: any, opts?: Json.EncodeOptions): (string) | (nil, 
   return text
 end
 
---- Serializes `value` as [`Json.encode`] does, for a value of any type: a
---- record or a class of your own, a value you decoded, a nil (which
---- encodes as `null`). The type checker cannot see inside it, so what JSON
---- cannot say is found when this runs, as the same message, and not where
---- the value is written. Call [`Json.encode`] for a value the checker can
---- see.
+--- Serializes `value` as [`Json.encode`] does, for a value of any type: your own record or class, a decoded value, or
+--- nil (which encodes as `null`). Because the type checker cannot see inside it, invalid values fail at run time with
+--- the same message rather than at the call site. Call [`Json.encode`] for a value the checker can see.
 function Json.encode_any(value: any, opts?: Json.EncodeOptions): (string) | (nil, Failure)
   return encoded(value, opts)
 end
 
---- Serializes `value` as JSON text. nil and a [`Failure`] when it
---- holds a function, userdata other than [`Json.null`], NaN or an infinity,
---- a string that is not UTF-8, a table whose keys are neither all strings
---- nor all integers from 1 up, an array with a hole, or nesting past
---- `max_depth`. The message says where, by its JSON Pointer: `json:
---- cannot encode a function at pointer "/users/2/name"`, an array's
---- index counted from 0.
+--- Serializes `value` as JSON text. Returns nil and a [`Failure`] when `value` holds:
 ---
---- `value` is a [`Json.Value`], so what is written in the call is checked
---- there: a literal like `{ name = "x", tags = { "a", "b" } }`, a string,
---- a number, a boolean, [`Json.null`], an array or a map of those. A
---- record or a class of your own, a value you decoded and a nil are not
---- one: encode those with [`Json.encode_any`].
+--- - a function, or userdata other than [`Json.null`]
+--- - NaN or an infinity
+--- - a string that is not UTF-8
+--- - a table whose keys are neither all strings nor all integers from 1 up
+--- - an array with a hole
+--- - nesting past `max_depth`
+---
+--- The message gives the location as a JSON Pointer (arrays counted from 0), such as
+--- `json: cannot encode a function at pointer "/users/2/name"`.
+---
+--- Because `value` is a [`Json.Value`], the type checker verifies literals like
+--- `{ name = "x", tags = { "a", "b" } }`, strings, numbers, booleans, [`Json.null`], and arrays or maps of those at
+--- the call site. A record or class of your own, a decoded value, or nil is not a [`Json.Value`]; encode those with
+--- [`Json.encode_any`].
 function Json.encode(value: Json.Value, opts?: Json.EncodeOptions): (string) | (nil, Failure)
   return encoded(value, opts)
 end
 
---- true when `decode(text, opts)` would read the text; else nil and
---- the [`Failure`] it would fail with. It builds no value, so it
---- costs a fraction of a decode. `null_value` changes nothing here.
+--- Returns true when `decode(text, opts)` would read `text`, or nil and the [`Failure`] it would fail with. It builds
+--- no value, so it costs a fraction of a decode. `null_value` has no effect.
 function Json.check(text: string, opts?: Json.DecodeOptions): (true) | (nil, Failure)
   local o: Json.DecodeOptions = opts or {}
   if o.only ~= nil then
@@ -641,17 +574,13 @@ function Json.check(text: string, opts?: Json.DecodeOptions): (true) | (nil, Fai
   return true
 end
 
---- The JSON value `text` holds, written again as RFC 8259 text:
---- with no space, or laid out as `layout` says, as `encode` lays a value
---- out.
---- What `decode` would refuse is refused, with its message. Nothing
---- else changes: members keep their order, strings their characters
---- (escaped only where JSON must escape them) and numbers their text,
---- `1.50` and thirty digits too -- but for JSON5's own forms, written as
---- RFC 8259 writes the same number: `+1` as `1`, `.5` as `0.5`, `5.` as
---- `5.0`, `0x1F` as `31`.
---- nil and a [`Failure`], naming where, for NaN or an infinity, which JSON
---- has no text for.
+--- Rewrites the JSON value in `text` as RFC 8259 text, either with no spaces or laid out according to `layout` (as
+--- `encode` does). Returns nil and a [`Failure`] for anything `decode` would refuse, with the same message. Also
+--- returns nil and a [`Failure`] naming the location for NaN or an infinity, which JSON cannot represent.
+---
+--- Otherwise nothing changes: members keep their order, strings keep their characters (escaped only where JSON
+--- requires), and numbers keep their text, including `1.50` and thirty-digit numbers. JSON5 number forms are
+--- rewritten as RFC 8259 numbers: `+1` as `1`, `.5` as `0.5`, `5.` as `5.0`, and `0x1F` as `31`.
 function Json.format(text: string, opts?: Json.FormatOptions): (string) | (nil, Failure)
   local o: Json.FormatOptions = opts or {}
   local out, err = raw.format(text, o.max_depth, o.json5, o.lone_surrogates, o.hash_comments,
@@ -660,16 +589,13 @@ function Json.format(text: string, opts?: Json.FormatOptions): (string) | (nil, 
   return out
 end
 
---- The JSON value `text` holds in the canonical form of RFC 8785 (the
---- JSON Canonicalization Scheme): no space, members sorted by
---- their keys' UTF-16 code units, strings escaped only where JSON must,
---- and every number the double it reads as, written as ECMAScript
---- writes one -- so `1.0`, `1` and `1e0` are all `1`. Two texts of one
---- value give the same bytes, for a digest or a signature. An integer
---- past 2^53 becomes the double nearest it, as the scheme says: keep an
---- identifier that large in a string. nil and a [`Failure`] when `decode`
---- would refuse the text, it holds a key twice, or a number is NaN or
---- an infinity, or past a double's range.
+--- Returns the JSON value in `text` in the canonical form of RFC 8785 (the JSON Canonicalization Scheme): no
+--- whitespace, object members sorted by their keys' UTF-16 code units, strings escaped only where JSON requires, and
+--- every number written as ECMAScript writes the double it parses to (so `1.0`, `1` and `1e0` all become `1`). Two
+--- texts for the same value produce the same bytes, for a digest or a signature. An integer past 2^53 becomes the
+--- nearest double, as the scheme requires; keep an identifier that large in a string. Returns nil and a [`Failure`]
+--- if `decode` would refuse `text`, if an object has a duplicate key, or if a number is NaN, an infinity, or outside
+--- the range of a double.
 ---
 ---     local text = '{"b": [1.0, 2e2], "a": "\\u00e9"}'
 ---     assert(Json.canonical(text) == '{"a":"\u{e9}","b":[1,200]}')
@@ -681,8 +607,8 @@ function Json.canonical(text: string, opts?: Json.CanonicalOptions): (string) | 
   return out
 end
 
--- The selection `opts.only` makes, or false when it is none or keeps
--- the whole value; nil and a [`Failure`] when it is refused.
+-- Returns the selection for `opts.only`, or false if it is nil or keeps the whole value. Returns nil and a
+-- [`Failure`] if it is refused.
 local function lines_selection(opts: Json.DecodeOptions): (Selection | false) | (nil, Failure)
   if opts.only == nil then return false end
   return selection(opts.only)
@@ -696,14 +622,13 @@ local record Batch
   line: integer?
 end
 
--- The values of `text` from byte `at`, which begins line `line`, `most`
--- of them at most; nil and why one line does not decode.
+-- Returns up to `most` values from `text` starting at byte `at` (line `line`), or nil and a failure if a line does
+-- not decode.
 local function lines_from(text: string, opts: Json.DecodeOptions, chosen: Selection?, at: integer,
                           line: integer, most?: integer): (Batch) | (nil, Failure)
-  -- One C call cuts the lines and decodes each, with no Lua call a line.
-  -- The record's own number names a failure's line: the decoder would
-  -- otherwise count a lone \r (or, in JSON5, U+2028 or U+2029) inside
-  -- it as a line end, which no record boundary is.
+  -- One C call splits the lines and decodes each, with no Lua call per line. Failure messages use the record's own
+  -- line number: the decoder would otherwise count a lone \r (or, in JSON5, U+2028 or U+2029) inside a record as a
+  -- line end, which is not a record boundary.
   local values, err, next_at, next_line = raw.decode_lines(text, opts.null_value, opts.max_depth,
     opts.json5, opts.big_numbers, opts.lone_surrogates, opts.hash_comments,
     opts.duplicate_keys, chosen, at, line, most)
@@ -713,11 +638,9 @@ local function lines_from(text: string, opts: Json.DecodeOptions, chosen: Select
   return { values = items, at = next_at, line = next_line }
 end
 
---- The values of JSON Lines text (NDJSON): one JSON value to a line,
---- in a marked array. A blank line is skipped, and a line may
---- end in `\r\n`. nil and a [`Failure`] naming the line when one is not
---- JSON. `opts` applies to every line; a `null` line leaves a hole
---- unless `null_value` is given.
+--- Returns the values from JSON Lines text (NDJSON), one JSON value per line, in a marked array. Skips blank lines;
+--- lines may end in `\r\n`. `opts` applies to every line, and a `null` line leaves a hole unless `null_value` is set.
+--- Returns nil and a [`Failure`] naming the line if a line is not valid JSON.
 function Json.decode_lines(text: string, opts?: Json.DecodeOptions): ({Json.Value}) | (nil, Failure)
   local line_opts: Json.DecodeOptions = opts or {}
   local chosen, why = lines_selection(line_opts)
@@ -755,11 +678,9 @@ local class LinesOfText is Json.LineReader
   end
 end
 
---- A reader of the JSON Lines text `text`, which decodes as
---- [`Json.decode_lines`] does, some lines at each read: a filter over a
---- large text holds only the values of the lines it reads, and stops
---- at the first line it wants without reading the rest. nil and a
---- [`Failure`] when `opts` is refused.
+--- Returns a reader for the JSON Lines text `text` that decodes a batch of lines per read, with the same rules as
+--- [`Json.decode_lines`]. A filter over a large text holds only the lines it reads and can stop early without reading
+--- the rest. Returns nil and a [`Failure`] if `opts` is refused.
 ---
 ---     local lines = assert(Json.line_reader('{"n": 1}\n{"n": 2}\n'))
 ---     local values = lines:next(100)!
@@ -773,10 +694,9 @@ function Json.line_reader(text: string, opts?: Json.DecodeOptions): (Json.LineRe
   return reader
 end
 
---- Marks `t` as a JSON array, so it encodes as `[]` even when empty,
---- and returns it, typed as it was given (an array of records stays one); with no argument, a new empty one of the type
---- the call is expected to answer. One [`Json.with_holes`] marked keeps that mark. Raises when `t` already has a
---- metatable of its own.
+--- Marks `t` as a JSON array so it encodes as `[]` even when empty, and returns it with its original type (an array
+--- of records stays one). With no argument, returns a new empty array of the expected type. A table marked by
+--- [`Json.with_holes`] keeps that mark. Raises if `t` already has a metatable.
 function Json.array<T>(t?: {T}): {T}
   if t == nil then
     return raw.array()
@@ -784,17 +704,14 @@ function Json.array<T>(t?: {T}): {T}
   return raw.array(t)
 end
 
---- Whether `v` is a table marked as a JSON array: one `decode` built,
---- or one [`Json.array`] marked.
+--- Returns whether `v` is a table marked as a JSON array (built by `decode` or marked by [`Json.array`]).
 function Json.is_array(v: any): boolean
   return raw.is_array(v)
 end
 
---- A [`Json.Number`] holding `text`, which `encode` writes as it is: a
---- number past what a Lua number keeps exactly, such as a 128-bit ID or
---- a decimal of a fixed scale. nil and a [`Failure`] when `text` is not
---- an RFC 8259 number (no `+`, no leading zero, digits on both sides
---- of a point).
+--- Returns a [`Json.Number`] holding `text`, which `encode` writes verbatim. Use this for numbers that a Lua number
+--- cannot hold exactly, such as a 128-bit ID or a fixed-scale decimal. Returns nil and a [`Failure`] if `text` is not
+--- an RFC 8259 number (no `+`, no leading zero, digits on both sides of a decimal point).
 ---
 ---     local id = assert(Json.number("340282366920938463463374607431768211455"))
 ---     assert(assert(Json.encode({ id = id })) == '{"id":340282366920938463463374607431768211455}')
@@ -804,16 +721,15 @@ function Json.number(text: string): (Json.Number) | (nil, Failure)
   return n
 end
 
---- `v` when it is a [`Json.Number`], else nil.
+--- Returns `v` if it is a [`Json.Number`], or nil otherwise.
 function Json.as_number(v: any): Json.Number?
   return raw.as_number(v)
 end
 
---- -1, 0 or 1 as `a` is below, equal to or above `b`, for numbers of which one may be a [`Json.Number`], which Lua's `<`
---- does not order and whose `==` compares the text (`1e3` is not `1000` to it); nil where one is NaN. Exact for integers
---- and Json.Numbers (an exponent past 10^18 is read as 10^18). A float is the double nearest the number its text
---- spelled, so it is compared with anything as doubles are, and may equal two integers that differ: sort by this only
---- what holds no float.
+--- Returns -1, 0 or 1 as `a` is less than, equal to or greater than `b`, or nil if either is NaN. Either argument may
+--- be a [`Json.Number`], which Lua's `<` does not order and whose `==` compares text (`1e3` is not equal to `1000`).
+--- Comparisons are exact for integers and Json.Numbers (an exponent past 10^18 is read as 10^18). A float is compared
+--- as a double, so it may equal two different integers; sort with this only when no float is present.
 ---
 ---     local id = assert(Json.number("18446744073709551617"))
 ---     assert(Json.compare_numbers(id, assert(Json.number("18446744073709551616"))) == 1)
@@ -822,24 +738,17 @@ function Json.compare_numbers(a: number | Json.Number, b: number | Json.Number):
   return raw.compare_numbers(a, b)
 end
 
---- Marks `items` itself, not a copy, as an array, and returns it. When
---- `items` has a hole, a position below its highest key that it holds
---- nothing at, the array may have holes: [`Json.encode`] and
---- [`Json.encode_any`] write it as long as its highest key, and each
---- position it holds nothing at as `null`, at any depth, so a later
---- change to `items` changes what it encodes as. `{ [1] = "a", [3] = "c" }`
---- marked encodes as `["a",null,"c"]`, and with its last item removed as
---- `["a"]`. When `items` has no hole it is marked as [`Json.array`]
---- marks it, so a hole made later is still an error to encode, as it is
---- for any other table. [`Json.decode`] never returns an array that may
---- have holes.
+--- Marks `items` itself, not a copy, as an array and returns it. If `items` has a hole (a missing index below its
+--- highest key), the array is marked as allowing holes. [`Json.encode`] and [`Json.encode_any`] write it up to its
+--- highest key and encode each missing index as `null`, at any depth, so later changes to `items` change what it
+--- encodes as. For example, `{ [1] = "a", [3] = "c" }` encodes as `["a",null,"c"]`, and as `["a"]` if its last item
+--- is removed. If `items` has no hole, it is marked like [`Json.array`], so adding a hole later still fails to
+--- encode. [`Json.decode`] never returns an array marked as allowing holes.
 ---
---- Returns nil and a [`Failure`] when `items` has a key below 1, naming
---- it, or has a metatable already. Encoding refuses an array with more than
---- 1048576 holes, since its highest key is no cost to make; use an
---- object for data that sparse. [`Json.to_value`] and [`Json.to_array`]
---- refuse an array that has a hole, naming where; fill each with
---- [`Json.null`] first.
+--- Returns nil and a [`Failure`] if `items` has a key below 1 (naming the key) or already has a metatable. Encoding
+--- refuses an array with more than 1048576 holes, because a high key costs nothing to create; use an object for data
+--- that sparse. [`Json.to_value`] and [`Json.to_array`] refuse an array with a hole, naming its position; fill each
+--- hole with [`Json.null`] first.
 ---
 ---     local row = assert(Json.with_holes({ [1] = "a", [3] = "c" }))
 ---     assert(Json.encode_any(row) == '["a",null,"c"]')
@@ -858,13 +767,15 @@ function Json.with_holes<T>(items: {integer: T}): ({integer: T}) | (nil, Failure
   return raw.with_holes(items, top > count)
 end
 
---- How the table `t` encodes, by the rules `encode` applies: "array"
---- for a marked array ([`Json.is_array`]) and for one whose keys are
---- exactly the integers 1 to its length, "object" for string keys alone
---- (an empty table too), "hole" for integer keys from 1 up with a gap,
---- and "mixed" for anything else. A marked array is classified with no
---- scan of it. Like `encode`, it reads the keys raw: a `__pairs`
---- metamethod is not walked.
+--- Returns how `t` encodes under `encode`'s rules:
+---
+--- - "array" for a marked array ([`Json.is_array`]) or a table whose keys are exactly the integers 1 to its length
+--- - "object" for string keys only, including an empty table
+--- - "hole" for integer keys from 1 up with a gap
+--- - "mixed" for anything else
+---
+--- A marked array is classified without scanning it. Like `encode`, this reads keys raw and ignores any `__pairs`
+--- metamethod.
 ---
 ---     assert(Json.layout({ 1, 2 }) == "array")
 ---     assert(Json.layout({ a = 1 }) == "object")
@@ -874,24 +785,19 @@ function Json.layout(t: {any:any}): Json.TableLayout
   return raw.classify(t)
 end
 
---- `t`'s [`Json.layout`] with what a walk over it visits. The keys are
---- an object's string keys, or a hole's integer keys, sorted, so the
---- elements around a gap keep their indexes; an array has none, unless
---- `opts.gaps` is true and it is a marked one with a gap, which then lists
---- its integer keys, so a walk need not count up to an extent a stray
---- index set. The extent is an array's highest index, where `rawlen` is
---- only a border of a decoded array that dropped a `null`; 0 for any
---- other layout. Unlike [`Json.layout`], it scans a marked array, to
---- find that extent and to report "mixed" for one that holds a key
---- other than a positive integer.
+--- Returns `t`'s [`Json.layout`] together with what a walk over `t` visits. The keys are an object's string keys or a
+--- hole's integer keys, sorted so elements around a gap keep their indexes. An array has no keys unless `opts.gaps`
+--- is true and it is a marked array with a gap; then it lists its integer keys so a walk does not have to count up to
+--- a stray high index. The extent is an array's highest index (where `rawlen` is only a border of a decoded array
+--- that dropped a `null`), or 0 for any other layout. Unlike [`Json.layout`], this scans a marked array to find that
+--- extent and to report "mixed" if it holds a key other than a positive integer.
 function Json.members(t: {any:any}, opts?: Json.MembersOptions): Json.Members
   local layout, keys, extent = raw.classify(t, true, opts ~= nil and opts.gaps == true)
   return { layout = layout, keys = keys, extent = extent }
 end
 
---- The integer `digits` spells in `base`, 10 or 16. Every byte must be a
---- digit of the base, and the callers bound the length so that the
---- value fits: it does not check either.
+--- Returns the integer that `digits` spells in `base` (10 or 16). Callers must pass only valid digits and bound the
+--- length so the value fits; this function checks neither.
 local function integer_of(digits: string, base: integer): integer
   local value = 0
   for i = 1, #digits do
@@ -902,32 +808,27 @@ local function integer_of(digits: string, base: integer): integer
   return value
 end
 
---- `s` as a JSON string literal, for a message: `"` and `\\` escaped and
---- every control character a `\u` escape, U+0080 to U+009F, the line separators
---- and the marks that turn text around too, so a key or a value reads in
---- a message as it did in the text. It is for messages and for the names
---- in a JSON Path, and is not a JSON encoder: it handles any bytes, UTF-8
---- or not, where `encode` refuses what is not UTF-8. Use [`Json.encode`] to write JSON.
+--- Returns `s` as a JSON string literal for display in messages or JSON Path names. Escapes `"` and `\\`, and writes
+--- every control character, U+0080 to U+009F, line separators, and bidirectional marks as `\u` escapes so keys and
+--- values read safely. This is not a JSON encoder: it accepts any bytes, UTF-8 or not, whereas `encode` refuses
+--- invalid UTF-8. Use [`Json.encode`] to write JSON.
 function Json.quote(s: string): string
   return FieldPath.quote(s)
 end
 
 -- ---- paths ---------------------------------------------------------
 
---- The token of a JSON Pointer that names the member `name`: `~` written `~0` and `/` written `~1`. [`Json.pointer`]
---- spells a whole path; this is for a pointer extended one member at a time.
+--- Returns the JSON Pointer token for member `name`, with `~` escaped as `~0` and `/` as `~1`. Use [`Json.pointer`]
+--- for a whole path; use this when extending a pointer one member at a time.
 ---
 ---     assert("/users/" .. Json.pointer_token("a/b") == "/users/a~1b")
 function Json.pointer_token(name: string): string
   return (name:gsub("~", "~0"):gsub("/", "~1"))
 end
 
---- Where `pointer` is, for a message: `pointer "/users/2"`.
---- Where `pointer` is, for a message, as the core's messages name a
---- place: `pointer "/users/2"`; when it runs past 199 bytes, as many of
---- its innermost segments as fit, `pointer ending "..."`, the innermost
---- alone cut to its first 40 bytes or fewer and `...` when even it does
---- not fit.
+--- Formats `pointer` for a message, matching the core's messages: `pointer "/users/2"`. If `pointer` is longer than
+--- 199 bytes, keeps as many innermost segments as fit as `pointer ending "..."`. If even the innermost segment does
+--- not fit, truncates it to at most 40 bytes followed by `...`.
 local function at_pointer(pointer: string): string
   if #pointer < 200 then return "pointer " .. Json.quote(pointer) end
   local segments: mut {string} = {}
@@ -1039,8 +940,8 @@ function Check.members(v: any, m: Json.Members, walk: Checking, depth: integer):
   return members
 end
 
---- Why the table `t`, whose members are `m`, is not an array or an object
---- JSON can say, or "" when it is one; nesting past the limit is refused too.
+--- Returns why JSON cannot encode table `t` (with members `m`) as an array or object, or "" when it can. Also refuses
+--- nesting past the limit.
 local function table_why(m: Json.Members, walk: Checking, depth: integer): string
   if depth > Json.depth_limit then
     return ("nesting at %s is deeper than %d"):format(place(walk, depth), Json.depth_limit)
@@ -1054,8 +955,8 @@ local function table_why(m: Json.Members, walk: Checking, depth: integer): strin
   return ""
 end
 
---- `v` as a [`Json.Value`] with its parts checked. nil and a [`Failure`]
---- naming the first part that is none, by its JSON Pointer.
+--- Returns `v` as a [`Json.Value`] with its parts checked, or nil and a [`Failure`] naming the first invalid part by
+--- its JSON Pointer.
 function Check.value(v: any, walk: Checking, depth: integer): (Json.Value) | (nil, Failure)
   if v is string then
     if utf8.len(v) == nil then
@@ -1112,26 +1013,28 @@ function Check.value(v: any, walk: Checking, depth: integer): (Json.Value) | (ni
   return result
 end
 
---- `value`, a decoded value or any other, as a [`Json.Value`]: the
---- way to read what [`Json.decode`] returned as typed data without a cast.
---- Every part is checked as it is copied -- a string is UTF-8, a number is
---- finite, a table is an array or an object by [`Json.layout`] -- so what comes
---- back is what [`Json.encode`] writes: an array, a Teal array literal among them, is marked as one, so
---- [`Json.is_array`] returns true for it, and a table with no keys is an object unless [`is_array`] marks it. nil and
---- a [`Failure`] naming the first part that is none, by its JSON Pointer, when
---- `value` is a nil (a decoded `null`, unless `null_value` kept it), a
---- function, userdata other than [`Json.null`], a table with mixed keys or
---- a hole, a string that is not UTF-8, or nesting past [`Json.depth_limit`].
---- A table that holds itself, however deep, is refused, naming the place it
---- came back to; a table reached by two ways is copied once and the copy is
---- shared, so a value of 40 levels that holds the one below it twice takes 40
---- steps, not 2^40; each place it is reached is held to the limit by the
---- height of the table there, so one reached again deeper is refused naming that
---- place. It copies the value; a Value read from it never changes `value`. A
---- `null` that `decode` dropped from the end of an array is already gone from
---- `value`, so it is not found here; one inside an array is a hole and is
---- refused. The result may nest as deep as [`Json.depth_limit`], deeper than
---- [`Json.encode`] writes by default: pass `max_depth` to that.
+--- Returns `value` (decoded or otherwise) as a [`Json.Value`], letting you read what [`Json.decode`] returned as
+--- typed data without a cast. It copies `value` and checks every part so the result is valid for [`Json.encode`]:
+--- strings must be UTF-8, numbers must be finite, and tables must be arrays or objects by [`Json.layout`]. Every
+--- array (including a Teal array literal) is marked so [`Json.is_array`] returns true for it; an empty table is an
+--- object unless [`is_array`] marks it. Because the result is a copy, changing it never changes `value`.
+---
+--- Returns nil and a [`Failure`] naming the first invalid part by its JSON Pointer if `value` contains:
+---
+--- - nil (including a decoded `null`, unless `null_value` kept it)
+--- - a function, or userdata other than [`Json.null`]
+--- - a table with mixed keys or a hole
+--- - a string that is not UTF-8
+--- - nesting past [`Json.depth_limit`]
+---
+--- A table that contains itself at any depth is refused, naming where the cycle returns. A table reached by multiple
+--- paths is copied once and shared, so 40 levels each referencing the next twice take 40 steps rather than 2^40. Each
+--- path to a shared table is still checked against [`Json.depth_limit`] using that table's height, so reaching it
+--- deeper past the limit fails at that place.
+---
+--- A `null` that `decode` dropped from the end of an array is already gone from `value` and is not detected here; one
+--- inside an array is a hole and is refused. The result may nest up to [`Json.depth_limit`], which is deeper than
+--- [`Json.encode`] writes by default; pass `max_depth` to encode deeper values.
 ---
 ---     local decoded = Json.decode('{"tools": ["a", "b"]}')!
 ---     local value = Json.to_value(decoded)!
@@ -1139,9 +1042,9 @@ function Json.to_value(value: any): (Json.Value) | (nil, Failure)
   return Check.value(value, new_checking(), 1)
 end
 
---- `v` as an object where it is one, nil where it is not: missing, a scalar, [`Json.null`] or an array. It looks at `v`
---- alone, not at its members, which as a [`Json.Value`]'s are values already, so a walk over a value narrows each
---- level at no cost; [`Json.to_object`] is for a value of any type. A table with no keys is an object unless
+--- Returns `v` as an object if it is one, or nil if it is missing, a scalar, [`Json.null`] or an array. It checks `v`
+--- alone and not its members, because a [`Json.Value`]'s members are already values. Walking a value narrows each
+--- level at no cost. Use [`Json.to_object`] for a value of any type. A table with no keys is an object unless
 --- [`Json.is_array`] marks it.
 function Json.object_of(v?: Json.Value): {string: Json.Value}?
   local t = table_of(v)
@@ -1149,7 +1052,7 @@ function Json.object_of(v?: Json.Value): {string: Json.Value}?
   return members_of(v)
 end
 
---- `v` as an array where it is one, nil where it is not, as [`Json.object_of`] tells an object.
+--- Returns `v` as an array if it is one, or nil otherwise, like [`Json.object_of`] does for an object.
 function Json.array_of(v?: Json.Value): {Json.Value}?
   local t = table_of(v)
   if t == nil then return nil end
@@ -1157,15 +1060,15 @@ function Json.array_of(v?: Json.Value): {Json.Value}?
   return items_of(v)
 end
 
---- `v` as a string where it is one, nil where it is not, as [`Json.object_of`] tells an object:
+--- Returns `v` as a string if it is one, or nil otherwise, like [`Json.object_of`] does for an object:
 --- `local name = Json.string_of(row["name"]) or ""`.
 function Json.string_of(v?: Json.Value): string?
   if v is string then return v end
   return nil
 end
 
---- The number `v` holds, an integer or a float, a [`Json.Number`] as the double nearest it; nil for a value of any
---- other kind, so the string `"1"` is none here.
+--- Returns the number `v` holds (an integer, a float, or a [`Json.Number`] as its nearest double). Returns nil for
+--- any other kind, including the string `"1"`.
 function Json.number_of(v?: Json.Value): number?
   if v is number then return v end
   local big = raw.as_number(v)
@@ -1173,25 +1076,24 @@ function Json.number_of(v?: Json.Value): number?
   return tonumber(tostring(big))
 end
 
---- The whole number `v` holds, an integer even where the text wrote `3.0`; nil for a fraction or for a value
---- that is no number.
+--- Returns the whole number `v` holds as an integer, even if the text wrote `3.0`. Returns nil for a fraction or a
+--- non-number.
 function Json.integer_of(v?: Json.Value): integer?
   local n = Json.number_of(v)
   if n == nil then return nil end
   return math.tointeger(n)
 end
 
---- `true` or `false` where `v` is a JSON boolean, nil for anything else, [`Json.null`] among them: it keeps a `false`
---- that `v or default` would drop.
+--- Returns `true` or `false` if `v` is a JSON boolean, or nil for anything else, including [`Json.null`]. This keeps
+--- a `false` that `v or default` would drop.
 function Json.boolean_of(v?: Json.Value): boolean?
   if v is boolean then return v end
   return nil
 end
 
---- `value` as an object, a map of [`Json.Value`]: [`Json.to_value`]
---- for what must be an object. nil and a [`Failure`] when it is not one -- an
---- array, a scalar, a nil -- or when a part of it is none, as [`to_value`]
---- says.
+--- Returns `value` as an object (a map of [`Json.Value`]), like [`Json.to_value`] for a value that must be an object.
+--- Returns nil and a [`Failure`] if `value` is not an object (an array, a scalar or nil), or if any part of it is not
+--- a JSON value as [`to_value`] requires.
 function Json.to_object(value: any): ({string: Json.Value}) | (nil, Failure)
   local t = table_of(value)
   if t == nil then return refuse("expected a JSON object, got " .. kind(value)) end
@@ -1204,11 +1106,10 @@ function Json.to_object(value: any): ({string: Json.Value}) | (nil, Failure)
   return Check.members(value, m, walk, 1)
 end
 
---- `value` as an array, a list of [`Json.Value`]: [`Json.to_value`]
---- for what must be an array. nil and a [`Failure`] when it is not one -- an
---- object, a scalar, a nil -- or when a part of it is none, as [`to_value`]
---- says. A table with no keys is an array only where [`Json.is_array`]
---- marks it, as `decode` does for `[]`.
+--- Returns `value` as an array (a list of [`Json.Value`]), like [`Json.to_value`] for a value that must be an array.
+--- Returns nil and a [`Failure`] if `value` is not an array (an object, a scalar or nil), or if any part of it is not
+--- a JSON value as [`to_value`] requires. A table with no keys is an array only if [`Json.is_array`] marks it, as
+--- `decode` does for `[]`.
 function Json.to_array(value: any): ({Json.Value}) | (nil, Failure)
   local t = table_of(value)
   if t == nil then return refuse("expected a JSON array, got " .. kind(value)) end
@@ -1221,31 +1122,29 @@ function Json.to_array(value: any): ({Json.Value}) | (nil, Failure)
   return Check.items(value, m, walk, 1)
 end
 
---- The highest position of an array whose members `m` are, holes and all.
+--- Returns the highest position of the array described by `m`, including holes.
 local function last_of(m: Json.Members): integer
   local last = m.keys[#m.keys]
   if m.layout == "hole" and last is integer then return last end
   return m.extent
 end
 
---- The highest position of the array `t`, as [`last_of`] says of its members.
+--- Returns the highest position of the array `t`, as [`last_of`] does for its members.
 local function last_position(t: {any: any}): integer
   return last_of(Json.members(t, GAPS))
 end
 
---- Whether `t` holds an array's elements, as `encode` would write it:
---- one marked, or keyed 1 up with or without gaps; "mixed" when it is
---- neither an array nor an object.
+--- Returns the container kind of `t` as `encode` treats it: "array" if marked or keyed from 1 (with or without gaps),
+--- "object", or "mixed" if it is neither.
 local function container(t: {any: any}): string
   local layout = Json.layout(t)
   if layout == "hole" then return "array" end
   return layout
 end
 
---- `steps` as a JSON Pointer (RFC 6901): `/users/2/name`, each
---- position counted from 0. nil and a [`Failure`] for a step a pointer
---- cannot say, one counted from the end, or for one that is no step: 0,
---- or a name that is not UTF-8.
+--- Returns `steps` as a JSON Pointer (RFC 6901), such as `/users/2/name`, with positions counted from 0. Returns nil
+--- and a [`Failure`] for a step a pointer cannot express (a negative index from the end) or an invalid step (0 or a
+--- name that is not UTF-8).
 ---
 ---     assert(Json.pointer({ "users", 3, "a/b" }) == "/users/2/a~1b")
 function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
@@ -1264,11 +1163,9 @@ function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
   return table.concat(parts)
 end
 
---- Which kind of JSON value `v` is, for [`Json.diff`]: "array" for one
---- [`Json.layout`] calls an array or has holes, "object", "string",
---- "number", "boolean" or "null", and a table's [`Json.members`], so a
---- walk classifies each table once. Raises on a table of mixed keys or a
---- value that is none of them.
+--- Returns the JSON kind of `v` for [`Json.diff`]: "array" (including arrays with holes as [`Json.layout`] classifies
+--- them), "object", "string", "number", "boolean" or "null". For a table, also returns its [`Json.members`] so a walk
+--- classifies each table once. Raises on a table with mixed keys or a non-JSON value.
 local function diff_shape(v: any): string, Json.Members?
   if v is string then return "string", nil end
   if v is number then return "number", nil end
@@ -1284,9 +1181,8 @@ local function diff_shape(v: any): string, Json.Members?
   return if m.layout == "object" then "object" else "array" end, m
 end
 
---- Raises for a table at `level` (the tables from the root down to it,
---- itself included) past [`Json.depth_limit`], as `decode` and [`to_value`]
---- count nesting, or one that contains itself.
+--- Raises if `level` exceeds [`Json.depth_limit`] (counting tables from the root through the current table, as
+--- `decode` and [`to_value`] do), which also catches a table that contains itself.
 local function diff_level(level: integer, steps: {string | integer})
   if level > Json.depth_limit then
     error(("json: diff: nesting at %s is deeper than %d, or a table contains itself"):format(
@@ -1294,10 +1190,8 @@ local function diff_level(level: integer, steps: {string | integer})
   end
 end
 
---- `v`, a part of a value [`Json.diff`] walked, copied as a [`Json.Value`]
---- for a [`Json.Difference`]; nil for nil. A number is kept whatever it is
---- (NaN and the infinities are values here), which [`Json.to_value`] would
---- refuse, so the copy is made here, and strings are not checked.
+--- Copies `v` from a value walked by [`Json.diff`] into a [`Json.Value`] for a [`Json.Difference`], or returns nil
+--- for nil. Unlike [`Json.to_value`], this keeps NaN and infinities and does not check strings.
 local function diff_value(v: any, steps: mut {string | integer}, level: integer): Json.Value?
   if v == nil then return nil end
   if v is string then return v end
@@ -1340,10 +1234,9 @@ local function differ(want: any, got: any, steps: mut {string | integer}, level:
   out[#out + 1] = { path = path, want = wanted, got = found }
 end
 
---- Appends to `out` each place `want` and `got`, either of which may be nil
---- for nothing, differ, in the order [`Json.diff`] documents. `steps` lead
---- to them from the root, each counted from 1; a JSON Pointer is made of
---- them only for a difference or a failure, not at each place walked.
+--- Appends to `out` each place where `want` and `got` differ, in the order [`Json.diff`] documents. Either value may
+--- be nil to mean absent. `steps` tracks the 1-based path from the root. A JSON Pointer is built from `steps` only on
+--- a difference or failure.
 local function diff_walk(want: any, got: any, steps: mut {string | integer}, level: integer, out: mut {Json.Difference})
   if want == nil and got == nil then return end
   local want_kind, mine: string, Json.Members? = "", nil
@@ -1354,8 +1247,7 @@ local function diff_walk(want: any, got: any, steps: mut {string | integer}, lev
     differ(want, got, steps, level, out)
     return
   end
-  -- Most of two values that are mostly alike is alike: the core tells
-  -- that of a whole table at once, and the walk goes into the rest.
+  -- The core checks whole tables at once, so the walk only descends into subtrees that differ.
   if (want_kind == "array" or want_kind == "object") and raw.same(want, got, level) == true then
     return
   end
@@ -1405,24 +1297,21 @@ local function diff_walk(want: any, got: any, steps: mut {string | integer}, lev
   if raw.same(want, got) ~= true then differ(want, got, steps, level, out) end
 end
 
---- Where the JSON value `got` differs from `want`, as a list of
---- [`Json.Difference`], in a walk down both: an array's elements by position,
---- an object's members by name in byte order. The list is empty when they are
---- equal. A member or element one value has and the other lacks is a
---- difference with that side's `want` or `got` nil; values of different kinds
---- (an object and an array, a string and a number) are one difference at their
---- place, without a walk into them. An object is its members whatever their
---- order. Numbers are compared as [`Json.compare_numbers`] orders them: `1`, `1.0`
---- and `1e0` are one number, and two integers or [`Json.Number`]s are one only when they are the same to the last digit,
---- also past 2^53, where [`Json.canonical`] reads both as one double. NaN equals NaN and each infinity equals itself, so
---- a value never differs from itself. A table is an object or an array as
---- [`Json.layout`] says, so an empty table is an object unless
---- [`Json.array`] marks it.
+--- Returns a list of [`Json.Difference`] where `got` differs from `want`. Walks arrays by position and objects by
+--- member name in byte order, returning an empty list when they are equal. If one value has a member or element the
+--- other lacks, that side's `want` or `got` is nil. Values of different kinds (such as an object and an array, or a
+--- string and a number) produce one difference at that path without walking into them. Object member order does not
+--- matter.
 ---
---- A [`Json.Value`] is JSON, so the walk does not fail. Raises on a value that
---- is not one: a table of mixed keys, nesting past [`Json.depth_limit`] (as
---- `decode` counts it) or a table that contains itself. To diff a decoded
---- value, check it with [`Json.to_value`] first.
+--- Numbers compare as [`Json.compare_numbers`] orders them: `1`, `1.0` and `1e0` are equal. Two integers or
+--- [`Json.Number`]s are equal only when they match to the last digit, even past 2^53 where [`Json.canonical`] reads
+--- both as one double. NaN equals NaN and each infinity equals itself, so a value never differs from itself. Tables
+--- are classified as objects or arrays by [`Json.layout`], so an empty table is an object unless [`Json.array`] marks
+--- it.
+---
+--- A [`Json.Value`] is valid JSON, so the walk does not fail on it. Raises on a non-JSON value: a table with mixed
+--- keys, nesting past [`Json.depth_limit`] (as `decode` counts it), or a table that contains itself. To diff a
+--- decoded value, check it with [`Json.to_value`] first.
 ---
 ---     local want: Json.Value = { name = "cosmic", tags = Json.array({ "lua" }), n = 1 }
 ---     local got: Json.Value = { name = "cosmic", tags = Json.array({ "lua", "teal" }), n = 1.0 }
@@ -1434,8 +1323,8 @@ function Json.diff(want: Json.Value, got: Json.Value): {Json.Difference}
   return out
 end
 
---- What the first `count` of `steps` reach in `value`, by its JSON Pointer, for a message: [`Json.get`] walks to it
---- again only once it has failed.
+--- Returns the JSON Pointer reached by the first `count` entries of `steps` in `value`, for a message. [`Json.get`]
+--- walks to it again only after failing.
 local function reached_by(value: any, steps: Json.Steps, count: integer): string
   local at = value
   local places: mut {string | integer} = {}
@@ -1449,13 +1338,11 @@ local function reached_by(value: any, steps: Json.Steps, count: integer): string
   return at_pointer(pointer_of(places))
 end
 
---- The value `steps` reach in `value`. A negative position
---- counts from the end. nil and a [`Failure`] naming, by its JSON Pointer,
---- the first step that reaches nothing: a member or element not there,
---- or a step into a value that is not an array or object, or a name
---- into an array, or a position into an object. A member read as nil
---- (a JSON `null` decoded without `null_value`) is not there. The value is
---- a [`Json.Value`]: a value `steps` reach that is none (a function, or a table with mixed keys) is refused.
+--- Returns the value that `steps` reach in `value`, with negative positions counting from the end. Returns nil and a
+--- [`Failure`] naming the first failing step by its JSON Pointer: a missing member or element, a step into a value
+--- that is not an array or object, a name into an array, or a position into an object. A member whose value is nil (a
+--- JSON `null` decoded without `null_value`) counts as missing. Refuses a reached value that is not a [`Json.Value`],
+--- such as a function or a table with mixed keys.
 function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
   local at = value
   for i, step in ipairs(steps) do
@@ -1499,9 +1386,8 @@ local SHORT_ESCAPES <const>: {string: string} = {
   ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",
 }
 
---- `name` in a normalized path's single quotes (RFC 9535, 2.7): `'` and
---- `\` escaped, and each control character as JSON escapes it, by its
---- short escape where it has one.
+--- Returns `name` in single quotes for a normalized path (RFC 9535, 2.7), escaping `'`, `\` and control characters as
+--- JSON does (using short escapes where available).
 local function normal_name(name: string): string
   return "'" .. name:gsub("[%c'\\]", function(c: string): string
     if c == "'" or c == "\\" then return "\\" .. c end
@@ -1513,12 +1399,10 @@ local function normal_name(name: string): string
   end) .. "'"
 end
 
---- `steps` as a JSONPath query (RFC 9535): the normalized path
---- `$['users'][2]['name']`, each position counted from 0, a member's
---- name always in single quotes. A step counted from the end is written
---- `[-1]`, which a query reads as the same element but no normalized
---- path holds. nil and a [`Failure`] for a step that is no step: 0,
---- or a name that is not UTF-8.
+--- Returns `steps` as a JSONPath query (RFC 9535), formatted as a normalized path like `$['users'][2]['name']`, with
+--- positions counted from 0 and member names in single quotes. A step counted from the end is written as `[-1]`,
+--- which a query reads as the same element but is not a normalized path. Returns nil and a [`Failure`] for an invalid
+--- step: 0 or a name that is not UTF-8.
 ---
 ---     assert(Json.path({ "users", 3, "it's" }) == "$['users'][2]['it\\'s']")
 function Json.path(steps: Json.Steps): (string) | (nil, Failure)
@@ -1537,7 +1421,7 @@ function Json.path(steps: Json.Steps): (string) | (nil, Failure)
   return table.concat(parts)
 end
 
---- A failure to read a JSONPath query at byte `at` of it.
+--- Returns a failure for a JSONPath query error at byte `at`.
 local function query_error(at: integer, why: string): nil, Failure
   return refuse(("JSONPath byte %d: %s"):format(at, why))
 end
@@ -1554,8 +1438,7 @@ local record Bracket
   after: integer
 end
 
---- What each escape a JSONPath string may hold (but `\u` and its
---- quote) stands for.
+--- Single-character escapes allowed in a JSONPath string, other than `\u` and the enclosing quote.
 local STRING_ESCAPES <const>: {string: string} = {
   b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", ["/"] = "/", ["\\"] = "\\",
 }
@@ -1563,13 +1446,13 @@ local STRING_ESCAPES <const>: {string: string} = {
 --- The largest index RFC 9535 reads: I-JSON's integers, 2^53 - 1.
 local MAX_INDEX <const> = (1 << 53) - 1
 
---- Whether byte `b` may start a member name written without quotes.
+--- Returns whether byte `b` may start an unquoted member name.
 local function name_first(b: integer?): boolean
   return b ~= nil and ((b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b >= 128)
 end
 
---- The string literal at byte `at` of `text`, quoted by the byte there,
---- as a piece's name; or nil and a [`Failure`].
+--- Reads the string literal at byte `at` of `text`, delimited by the quote byte there. Returns the parsed piece, or
+--- nil and a [`Failure`].
 local function query_string(text: string, at: integer): (Piece) | (nil, Failure)
   local quote = text:sub(at, at)
   local out: mut {string} = {}
@@ -1620,8 +1503,8 @@ local function query_string(text: string, at: integer): (Piece) | (nil, Failure)
   end
 end
 
---- The last byte of the run that `pattern` (anchored, ending in `+`)
---- matches in `text` from byte `at`; `at - 1` when it matches none.
+--- Returns the last byte of the run that `pattern` (anchored, ending in `+`) matches in `text` from byte `at`, or
+--- `at - 1` if it does not match.
 local function run_end(text: string, pattern: string, at: integer): integer
   local _, last = text:find(pattern, at)
   if last == nil then return at - 1 end
@@ -1674,8 +1557,7 @@ local function bracketed(text: string, at: integer, descendant: boolean): (Brack
   return { segment = seg, after = i + 1 }
 end
 
---- The member name written without quotes at byte `at`, and the byte
---- after it.
+--- Returns the unquoted member name at byte `at` and the byte after it.
 local function shorthand(text: string, at: integer): string, integer
   local i = at
   while true do
@@ -1686,15 +1568,14 @@ local function shorthand(text: string, at: integer): string, integer
   return text:sub(at, i - 1), i
 end
 
---- Reads the JSONPath query `text` (RFC 9535) in the subset cosmic
---- reads: the root `$`, then segments, each a member's name (`.name`,
---- `['name']` or `["name"]`), an element's index (`[2]`, or `[-1]` from
---- the end), or `*` (`.*` or `[*]`) for every member or element, and
---- any of them after `..` for the same at every depth below. Each is
---- read exactly as the RFC's grammar reads it, blank space and string
---- escapes included. Filters (`?`), slices (`1:3`), unions (`[0, 1]`)
---- and functions are refused, naming what was meant, rather than read
---- as anything else. nil and a [`Failure`] naming the byte where it stops being one.
+--- Reads the JSONPath query `text` (RFC 9535) in the subset cosmic supports. A query starts with the root `$`
+--- followed by segments: a member name (`.name`, `['name']` or `["name"]`), an element index (`[2]`, or `[-1]` from
+--- the end), or `*` (`.*` or `[*]`) for every member or element. Any segment may follow `..` to match at every depth
+--- below.
+---
+--- Each segment follows the RFC grammar, including blank space and string escapes. Filters (`?`), slices (`1:3`),
+--- unions (`[0, 1]`) and functions are refused with an error naming the unsupported construct. Returns nil and a
+--- [`Failure`] naming the byte where parsing fails.
 ---
 ---     local q = assert(Json.query("$.users[*]['name']"))
 ---     assert(#q.segments == 3 and q.segments[2].kind == "wildcard")
@@ -1740,11 +1621,9 @@ function Json.query(text: string): (Json.Query) | (nil, Failure)
   return { text = text, segments = segments }
 end
 
---- The steps the JSONPath query `text` names: a singular query,
---- `$` and names and indices alone, as [`Json.query`] reads one, each
---- index counted from 1 (or from the end, when negative). nil and a
---- [`Failure`] when it is no query or can select more than one value
---- (`*`, `..`): [`Json.select`] reads those.
+--- Returns the steps from the singular JSONPath query `text` (`$` with names and indices only, as [`Json.query`]
+--- reads them). Each index is counted from 1, or from the end when negative. Returns nil and a [`Failure`] if `text`
+--- is not a valid query or can select more than one value (`*`, `..`). Use [`Json.select`] for those.
 ---
 ---     local steps = assert(Json.from_path("$.users[0]['a key']"))
 ---     assert(steps[1] == "users" and steps[2] == 1 and steps[3] == "a key")
@@ -1771,9 +1650,8 @@ function Json.from_path(text: string): (Json.Steps) | (nil, Failure)
   return steps
 end
 
---- The steps to the children of the table `t`, in order: an array's
---- elements by position, an object's members by name in byte order; nil
---- for a table with mixed keys.
+--- Returns the steps to the children of `t` in order: array elements by position, or object members by name in byte
+--- order. Returns nil for a table with mixed keys.
 local function steps_under(t: {any: any}): {string | integer}?
   local m = Json.members(t, GAPS)
   if m.layout == "mixed" then return nil end
@@ -1785,14 +1663,14 @@ local function steps_under(t: {any: any}): {string | integer}?
   return out
 end
 
---- `steps` and one step more, a new list.
+--- Returns a new list containing `steps` followed by `step`.
 local function extended(steps: Json.Steps, step: string | integer): Json.Steps
   local out: mut {string | integer} = table.move(steps, 1, #steps, 1, {})
   out[#out + 1] = step
   return out
 end
 
---- The failure of a walk that met a table with mixed keys at `steps`.
+--- Returns a failure reporting a table with mixed keys at `steps`.
 local function mixed_at(steps: Json.Steps): nil, Failure
   return refuse("the value at " .. at_pointer(pointer_of(steps)) .. " is a table with mixed keys")
 end
@@ -1828,7 +1706,7 @@ local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match})
   return true
 end
 
---- The least that `max_walked` is when it is not given.
+--- The minimum default value of `max_walked` when it is not given.
 local LEAST_WALKED <const> = 100000
 
 --- The values descendant segments may walk: how many in all, and how many
@@ -1838,10 +1716,8 @@ local record Walk
   mut left: integer
 end
 
---- Applies `seg` to `node` and to every value beneath it, the node
---- before its children and an array's in order, as RFC 9535 visits
---- them; `depth` counts the levels walked, up to `limit`, and `walk` the
---- values.
+--- Applies `seg` to `node` and every value beneath it, visiting each node before its children and array elements in
+--- order as RFC 9535 specifies. `depth` counts the levels walked up to `limit`, and `walk` counts the values.
 local function descend(seg: Json.Segment, value: any, path: mut {string | integer}, out: mut {Json.Match}, depth: integer,
                        limit: integer, walk: Walk): (true) | (nil, Failure)
   if walk.left <= 0 then
@@ -1868,12 +1744,10 @@ local function descend(seg: Json.Segment, value: any, path: mut {string | intege
   return true
 end
 
---- The values `query` selects in `value`, in the order RFC 9535 gives
---- them, each with its steps: a member or element a name or an
---- index does not find selects nothing, and an object's members are
---- taken in byte order of their names, as `encode` writes them. nil and
---- a [`Failure`] for a table with mixed keys on the way, or a descendant
---- segment walking past `max_depth` or `max_walked`.
+--- Returns the values `query` selects in `value`, each with its steps, in RFC 9535 order. A missing member or element
+--- selects nothing, and object members are visited in byte order of their names, as `encode` writes them. Returns nil
+--- and a [`Failure`] if a table along the way has mixed keys, or if a descendant segment walks past `max_depth` or
+--- `max_walked`.
 ---
 ---     local doc = Json.decode('{"a": {"id": 1}, "b": [{"id": 2}]}')!
 ---     local found = assert(Json.select(doc, assert(Json.query("$..id"))))
