@@ -76,14 +76,14 @@ const work = async (program, patched, key) => {
   await run(none, '-e', volume);
   return {steps, patches};
 };
-const program = name => readFileSync(new URL(`../../internal/ci/testdata/wasm/cmd/${name}/main.tl`, import.meta.url), 'utf8');
-const script = `onmessage = ({data}) => (${work})(${JSON.stringify(program('kept'))}, ${JSON.stringify(program('patched'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
+const text = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+const script = `onmessage = ({data}) => (${work})(${JSON.stringify(text('../../internal/ci/testdata/wasm/cmd/kept/main.tl'))}, ${JSON.stringify(text('patch_check.tl'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
 const types = {'.mjs': 'text/javascript', '.wasm': 'application/wasm'};
 const server = createServer((request, answer) => {
   if (request.url === '/' || request.url === '/?passkey') return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
   if (request.url === '/worker.js') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(script);
-  if (request.url === '/patch_check.mjs') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(readFileSync(new URL('patch_check.mjs', import.meta.url)));
+  if (request.url === '/patch_check.mjs') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(text('patch_check.mjs'));
   const file = path.join(dir, path.normalize(request.url));
   if (!statSync(file, {throwIfNoEntry: false})?.isFile()) return answer.writeHead(404).end();
   answer.writeHead(200, {'content-type': types[path.extname(file)] ?? 'application/octet-stream'}).end(readFileSync(file));

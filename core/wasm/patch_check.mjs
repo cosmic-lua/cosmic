@@ -1,5 +1,5 @@
 // Holds the script of cosmic.html.patch to what a browser itself makes of the same HTML. page_check.mjs runs it in a page: `cases` are of
-// internal/ci/testdata/wasm/cmd/patched/main.tl. All it needs is within it. It returns how many changes it made.
+// patch_check.tl. All it needs is within it. It returns how many changes it made.
 
 async function check({script, cases}) {
   const {apply} = await import(URL.createObjectURL(new Blob([script], {type: 'text/javascript'})));
