@@ -25,7 +25,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a certificate from Let's Encrypt",
+  about = "get a certificate from Let's Encrypt",
   usage = "<issue|key> ...",
   examples = {
     { line = "key account.pem", about = "make a key" },
@@ -33,22 +33,22 @@ local command: Flags.Command = {
   },
   subcommands = {
     key = {
-      about = "a new key, written to a file or - for standard output",
+      about = "write a new key to a file or - for standard output",
       usage = "[--rsa [--bits n]] <file>|-",
       spec = {
-        ["--rsa"] = { about = "an RSA key, not P-256" },
+        ["--rsa"] = { about = "use an RSA key instead of P-256" },
         ["--bits"] = { value = "n", about = "the RSA key's bits (default 2048)", choices = { "2048", "3072", "4096" } },
       },
     },
     issue = {
-      about = "a certificate for the names",
+      about = "issue a certificate for the names",
       usage = "[options] <name>...",
       spec = {
         ["--account"] = { value = "file", about = "the account key, as PEM", dash = "input" },
         ["--key"] = { value = "file", about = "the certificate key, as PEM", dash = "input" },
         ["--webroot"] = { value = "dir", about = "meet http-01 from this web root" },
         ["--dns-hook"] = { value = "program", about = "meet dns-01 by running this program" },
-        ["--staging"] = { about = "Let's Encrypt's staging server" },
+        ["--staging"] = { about = "use Let's Encrypt's staging server" },
         ["--directory"] = { value = "url", about = "another ACME server's directory" },
         ["--contact"] = { value = "url", about = "a contact for the account, such as mailto:ops@example.com" },
         ["--agree-tos"] = { about = "accept the server's terms of service" },

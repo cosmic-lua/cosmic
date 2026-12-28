@@ -224,7 +224,7 @@ local function test_what_is_no_item_is_refused()
     assert(held ~= nil, tostring(held_why))
   end
   local at_zero, wrong = Cbor.decode_first("\1", 0)
-  assert(at_zero == nil and tostring(wrong):find("from 1", 1, true) ~= nil)
+  assert(at_zero == nil and tostring(wrong):find("at least 1", 1, true) ~= nil)
   Test.raises(function() local _, _ = Cbor.decode("\0", { max_depth = 1000000 }) end, "max_depth")
 end
 

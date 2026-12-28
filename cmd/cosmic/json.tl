@@ -497,7 +497,7 @@ verb.spec = {
   tests = { "cmd.cosmic.json_test", "cmd.cosmic.json_tool_test", "cmd.cosmic.json_query_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`json` prints its value and nothing after, for a pipe, and exits 0 when it found the path, 1 when the path is not there, 2 for a command line it refused, 5 for a file or a text it could not read, or a write that failed.",
+  exits = "`json` prints its value and nothing after, for a pipe. It exits 0 when it finds the path, 1 when the path is missing, 2 when it refuses the command line, or 5 when it cannot read a file or text or a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/json_test.tl)",
 }
 

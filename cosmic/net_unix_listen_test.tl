@@ -82,8 +82,8 @@ local function test_refuse_leaves_a_stale_socket_file(tmp: string)
   for _, opts in ipairs(refusing) do
     local server, why = Net.listen(Net.unix(path), opts)
     assert(server == nil and sys.errno_name(why.errno) == "EADDRINUSE", why)
-    assert(tostring(why) == path .. ": Address in use (a file is there: stale = \"replace\" takes the name of " ..
-        "a socket file no server listens at)", why)
+    assert(tostring(why) == path .. ": Address in use (a file is there: stale = \"replace\" replaces a socket file " ..
+        "with no listening server)", why)
   end
   assert(seen(path).ino == ino, "the stale socket file was removed")
 end
@@ -95,8 +95,8 @@ local function test_replace_refuses_a_live_server(tmp: string)
   local ino = seen(path).ino
   local server, why = Net.listen(Net.unix(path), { stale = "replace" })
   assert(server == nil and sys.errno_name(why.errno) == "EADDRINUSE", why)
-  assert(tostring(why) == path .. ": Address in use (a server answers there, or the file changed while it was " ..
-      "asked)", why)
+  assert(tostring(why) == path .. ": Address in use (a server is listening there, or the file changed during " ..
+      "the check)", why)
   assert(seen(path).ino == ino, "the live server's socket file was removed")
   local _conn <close> = assert(Net.connect(live.address))
   local _accepted <close> = assert(live:accept())
@@ -112,8 +112,8 @@ local function test_replace_refuses_a_file_that_is_no_socket_file(tmp: string)
   stale_at(tmp, target)
   local link = tmp .. "/link.sock"
   assert(Fs.symlink(target, link))
-  local hint = ": Not a socket (the file there is no socket file: stale = \"replace\" removes only a socket file " ..
-    "no server listens at)"
+  local hint = ": Not a socket (the file there is not a socket file: stale = \"replace\" removes only a socket file with " ..
+    "no listening server)"
   for _, path in ipairs({ regular, link }) do
     local server, why = Net.listen(Net.unix(path), { stale = "replace" })
     assert(server == nil and sys.errno_name(why.errno) == "ENOTSOCK" and tostring(why) == path .. hint, why)

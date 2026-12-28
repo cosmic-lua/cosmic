@@ -665,7 +665,9 @@ function Message.format_request(parts: Message.RequestParts): (string) | (nil, F
   if not wire.protocol(protocol) then
     return nil, Failure.new("the protocol is not a name and version, as HTTP/1.1 is")
   end
-  if not Fields.token(parts.method) then return nil, Failure.new("the method is no token") end
+  if not Fields.token(parts.method) then
+    return nil, Failure.new("the method is not an HTTP token")
+  end
   if not wire.target(parts.target) then
     return nil, Failure.new("the target holds a byte outside visible ASCII, or a '#'")
   end

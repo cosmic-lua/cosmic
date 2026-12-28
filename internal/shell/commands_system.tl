@@ -56,7 +56,7 @@ local function length(command: Command, text: string): integer
   local n = tonumber(digits or "")
   local by: {string: integer} = { [""] = 1, s = 1, m = 60, h = 3600, d = 86400 }
   if n == nil then
-    command:misused("`" .. text .. "` is no length of time; write 2, 0.5 or 3m")
+    command:misused("`" .. text .. "` is not a valid duration; write 2, 0.5 or 3m")
   end
   local ns = n * (by[unit or ""] or 1) * 1e9
   return if ns >= longest then longest else math.tointeger(math.floor(ns)) or 0 end
@@ -64,7 +64,7 @@ end
 
 local function date(command: Command): integer
   local options = command:options("uRI::r:d:s:D:", { ["iso-8601"] = "I", utc = "u", universal = "u", date = "d", reference = "r", set = "s", ["rfc-email"] = "R", ["rfc-2822"] = "R" })
-  if options:has("s") then command:stop("the clock is the system's to set") end
+  if options:has("s") then command:stop("cannot set the system clock") end
   local zone = if options:has("u") then nil else When.zone(command.host:get("TZ")) end
   local ns = Clock.now_ns()
   local text, file = options.values["d"], options.values["r"]
@@ -86,7 +86,7 @@ local function date(command: Command): integer
   end
   local format = options.words[1]
   if format ~= nil and format:sub(1, 1) ~= "+" then
-    command:misused("a format begins with +, as +%Y-%m-%d")
+    command:misused("a format must start with +, such as +%Y-%m-%d")
   end
   local wanted = if format ~= nil then format:sub(2) elseif options:has("R") then "%a, %d %b %Y %H:%M:%S %z" elseif iso ~= nil then exact[iso] or "%F" else "%a %b %e %H:%M:%S %Z %Y" end
   command.out:write(When.format(ns, wanted, zone) .. "\n")
@@ -101,12 +101,16 @@ local function cal(command: Command): integer
   local whole = options:has("y") or #words == 1
   if #words > 0 then
     local last = math.tointeger(tonumber(Array.at(words, #words)))
-    if last == nil or last < 1 or last > 9999 then command:stop("a year is 1 to 9999") end
+    if last == nil or last < 1 or last > 9999 then
+      command:stop("year must be between 1 and 9999")
+    end
     year = last
   end
   if #words > 1 then
     local first = math.tointeger(tonumber(Array.at(words, 1)))
-    if first == nil or first < 1 or first > 12 then command:stop("a month is 1 to 12") end
+    if first == nil or first < 1 or first > 12 then
+      command:stop("month must be between 1 and 12")
+    end
     month = first
   end
   local first_day = if options:has("m") then 1 else 0 end
@@ -167,7 +171,7 @@ local class Sums
 
   function whole(self, text: string): integer
     local n = if text:find("^%-?%d+$") ~= nil then math.tointeger(tonumber(text)) else nil end
-    if n == nil then self.command:stop("`" .. text .. "` is no number", 2) end
+    if n == nil then self.command:stop("`" .. text .. "` is not a number", 2) end
     return n
   end
 
@@ -280,7 +284,7 @@ local function expr(command: Command): integer
   local sums: Sums = { command = command, words = command.args, at = 1 }
   local value = sums:either()
   local left = command.args[sums.at]
-  if left ~= nil then command:stop("`" .. left .. "` is not wanted here", 2) end
+  if left ~= nil then command:stop("`" .. left .. "` is not expected here", 2) end
   command.out:write(value .. "\n")
   return if value == "" or value == "0" then 1 else 0 end
 end
@@ -302,7 +306,7 @@ local function quoted_words(command: Command, text: string): mut {string}
       if ch == "'" or ch == "\"" then
         local stop = text:find(ch, at + 1, true)
         if stop == nil then
-          command:stop("a " .. ch .. " is not closed; -0 takes names as they are")
+          command:stop("a " .. ch .. " is not closed; use -0 for literal names")
         end
         piece[#piece + 1] = text:sub(at + 1, stop - 1)
         at = stop + 1
@@ -382,7 +386,7 @@ local function xargs(command: Command): integer
     end
   else
     local most = if by_line > 0 then by_line else command:count(options, "n", 5000) end
-    if most < 1 then command:stop("-n is at least 1") end
+    if most < 1 then command:stop("-n must be at least 1") end
     local at = 1
     while at <= #items or (#lines == 0 and #items == 0 and not options:has("r")) do
       local line: mut {string} = Commands.after(words, 0)
@@ -473,7 +477,7 @@ end
 local function uname(command: Command): integer
   local options = command:options("asnrvmpio", { all = "a", ["kernel-name"] = "s", nodename = "n", machine = "m", ["kernel-release"] = "r", ["kernel-version"] = "v", ["operating-system"] = "o" })
   local at, _ = sys.uname()
-  if at == nil then command:stop("the system does not say") end
+  if at == nil then command:stop("cannot read system information") end
   local system, release, version = at.sysname, at.release, at.version
   if Machine.in_wasm() then
     -- WebAssembly has no system to name: `cosmic` is what the programs here run on.
@@ -543,7 +547,9 @@ end
 --- What a file of /proc says, or the command ends: only Linux has them.
 local function proc(command: Command, name: string): string
   local text, _ = Fs.read("/proc/" .. name)
-  if text == nil then command:stop("this system does not say; Linux does, in /proc/" .. name) end
+  if text == nil then
+    command:stop("not available on this system; requires Linux /proc/" .. name)
+  end
   return text
 end
 
@@ -551,7 +557,7 @@ local function ps(command: Command): integer
   local names, _ = Fs.list("/proc")
   local jobs = Machine.in_page()
   if names == nil or jobs then
-    command:stop("this system does not list its processes; `jobs` lists this shell's")
+    command:stop("this system does not list processes; use `jobs` for this shell's jobs")
   end
   command.out:write("  PID USER     COMMAND\n")
   local pids: mut {integer} = {}
@@ -602,7 +608,7 @@ end
 
 local System: Commands.Applets = {
   env = { usage = "[-i] [-u NAME] [NAME=VALUE]... [COMMAND [WORD]...]", about = "print the environment, or run a command in another", run = env },
-  printenv = { usage = "[NAME]...", about = "print variables of the environment", run = function(command: Command): integer
+  printenv = { usage = "[NAME]...", about = "print environment variables", run = function(command: Command): integer
     if #command.args == 0 then return env(command) end
     local vars = command.host:environment()
     for _, name in ipairs(command.args) do
@@ -626,7 +632,7 @@ local System: Commands.Applets = {
   end },
   date = { usage = "[-uR] [-d TIME] [-r FILE] [+FORMAT]", about = "print the time", run = date },
   cal = { usage = "[-my] [[MONTH] YEAR]", about = "print a calendar", run = cal },
-  expr = { usage = "EXPRESSION", about = "work out an expression", run = expr },
+  expr = { usage = "EXPRESSION", about = "evaluate an expression", run = expr },
   xargs = { usage = "[-0rt] [-n COUNT] [-I TEXT] [-L LINES] [-P COUNT] [-d MARK] [COMMAND [WORD]...]", about = "run a command with words from the input", run = xargs },
   timeout = { usage = "TIME COMMAND [WORD]...", about = "run a command, and end it after a time", run = timeout },
   watch = { usage = "[-n SECONDS] [-t] COMMAND [WORD]...", about = "run a command again and again", run = watch },
@@ -637,30 +643,30 @@ local System: Commands.Applets = {
   sh = { usage = "[-eux] [-c COMMANDS | FILE] [WORD]...", about = "run commands in a shell of their own", run = function(command: Command): integer
     return command.host:shell(command.args)
   end },
-  uname = { usage = "[-asnrvmo]", about = "what the machine runs", run = uname },
-  arch = { usage = "", about = "the machine's kind", run = function(command: Command): integer
+  uname = { usage = "[-asnrvmo]", about = "print system information", run = uname },
+  arch = { usage = "", about = "print the machine architecture", run = function(command: Command): integer
     return uname(Commands.with(command, { "-m" }))
   end },
-  hostname = { usage = "[-s]", about = "the machine's name", run = function(command: Command): integer
+  hostname = { usage = "[-s]", about = "print the host name", run = function(command: Command): integer
     local options = command:options("sf")
-    if #options.words > 0 then command:stop("the name is the system's to set") end
+    if #options.words > 0 then command:stop("cannot set the host name") end
     local name = Programs.host()
     command.out:write((if options:has("s") then name:match("^[^.]*") or name else name end) .. "\n")
     return 0
   end },
-  whoami = { usage = "", about = "the user's name", run = function(command: Command): integer
+  whoami = { usage = "", about = "print the user name", run = function(command: Command): integer
     command.out:write(me(command) .. "\n")
     return 0
   end },
-  id = { usage = "[-ugGn] [USER]", about = "the user and their groups", run = id },
-  groups = { usage = "", about = "the user's groups", run = function(command: Command): integer
+  id = { usage = "[-ugGn] [USER]", about = "print the user and groups", run = id },
+  groups = { usage = "", about = "print the user's groups", run = function(command: Command): integer
     return id(Commands.with(command, { "-Gn" }))
   end },
-  nproc = { usage = "", about = "how many processors there are", run = function(command: Command): integer
+  nproc = { usage = "", about = "print the number of processors", run = function(command: Command): integer
     command.out:write(tostring(Proc.cpu_count()) .. "\n")
     return 0
   end },
-  tty = { usage = "[-s]", about = "the terminal's name", run = function(command: Command): integer
+  tty = { usage = "[-s]", about = "print the terminal's name", run = function(command: Command): integer
     local open = command.host:descriptor(0)
     local name: string? = nil
     if open ~= nil and open.fd ~= nil then
@@ -671,9 +677,9 @@ local System: Commands.Applets = {
     return if name == nil then 1 else 0 end
   end },
   ps = { usage = "", about = "list the processes", run = ps },
-  uptime = { usage = "", about = "how long the machine runs", run = uptime },
-  free = { usage = "[-bkmg]", about = "how much memory is free", run = free },
-  sync = { usage = "", about = "put files on the disk", run = function(command: Command): integer
+  uptime = { usage = "", about = "print how long the system has been running", run = uptime },
+  free = { usage = "[-bkmg]", about = "show free and used memory", run = free },
+  sync = { usage = "", about = "flush files to disk", run = function(command: Command): integer
     for _, name in ipairs(command.args) do
       local ok, why = Fs.sync_dir(command:path(name))
       command:did(name, ok, why)
@@ -684,7 +690,7 @@ local System: Commands.Applets = {
     command.out:write("\27[H\27[2J")
     return 0
   end },
-  reset = { usage = "", about = "set the terminal right", run = function(command: Command): integer
+  reset = { usage = "", about = "reset the terminal", run = function(command: Command): integer
     command.out:write("\27c")
     return 0
   end },

@@ -59,7 +59,7 @@ local NAME <const> = "^[%a_][%w_.:-]*$"
 --- Raises for a number that is not finite.
 function Svg.num(x: number): string
   if x ~= x or x == math.huge or x == -math.huge then
-    error("svg: " .. tostring(x) .. " is no number an attribute can hold", 2)
+    error("svg: " .. tostring(x) .. " is not a number an attribute can hold", 2)
   end
   if math.abs(x) < 1e15 and x == math.floor(x) then
     return ("%d"):format(math.floor(x))
@@ -95,7 +95,7 @@ end
 --- for a name that is no XML name.
 function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   if name:find(NAME) == nil then
-    error("svg: " .. string.format("%q", name) .. " is no element name", 2)
+    error("svg: " .. string.format("%q", name) .. " is not an element name", 2)
   end
   local own: mut {string: Svg.Value} = {}
   for k, v in pairs(attrs or {}) do
@@ -235,7 +235,7 @@ local function write(node: Svg.Node, o: mut {string})
     return
   end
   if node.name:find(NAME) == nil then
-    error("svg: " .. string.format("%q", node.name) .. " is no element name", 0)
+    error("svg: " .. string.format("%q", node.name) .. " is not an element name", 0)
   end
   o[#o + 1] = "<" .. node.name
   local names: mut {string} = {}
@@ -245,7 +245,7 @@ local function write(node: Svg.Node, o: mut {string})
   table.sort(names)
   for _, name in ipairs(names) do
     if name:find(NAME) == nil then
-      error("svg: " .. string.format("%q", name) .. " is no attribute name", 0)
+      error("svg: " .. string.format("%q", name) .. " is not an attribute name", 0)
     end
     local v = assert(node.attrs[name])
     -- A number is written with nothing to escape.

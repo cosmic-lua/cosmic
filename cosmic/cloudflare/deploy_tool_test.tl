@@ -19,7 +19,7 @@ local function test_a_program_of_the_project_is_the_deploy(tmp: string)
   local helped = run(', program = "cmd/api"', "--help")
   assert(helped.code == 0 and helped.out:find("^usage: deploy %[%-%-plan%]") ~= nil, helped.out .. helped.err)
   local wrong = run("")
-  assert(wrong.code == 5 and wrong.out == "" and wrong.err:find("the Worker api: it has one of `program` and `files`", 1, true) ~= nil, wrong.err)
+  assert(wrong.code == 5 and wrong.out == "" and wrong.err:find("the Worker api: it must have either `program` or `files`", 1, true) ~= nil, wrong.err)
 end
 
 --- This test runs in `cosmic`, as a deploy does that is run from its source, and so can build.

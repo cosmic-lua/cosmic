@@ -475,7 +475,7 @@ local function test_no_checkout_is_refused_with_the_way_out(tmp: string)
   -- Held to the temporary directory, in case it is under some checkout.
   local stamp, why = commit_stamp.read(tmp .. "/plain")
   if stamp ~= nil then Test.skip("the temporary directory is in a git checkout: " .. stamp) end
-  assert(why:find("is in no git checkout", 1, true) ~= nil, why)
+  assert(why:find("is not in a git checkout", 1, true) ~= nil, why)
   assert(why:find("build without --stamp", 1, true) ~= nil, why)
 end
 

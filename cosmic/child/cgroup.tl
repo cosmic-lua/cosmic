@@ -184,7 +184,7 @@ local made = 0
 function Cgroup.make(limits: Sandbox.Limits): Made?, string
   local function refused(why: string): nil, string
     return nil, "limits." .. (if limits.memory_bytes ~= nil then "memory_bytes" else "cpu_percent" end) ..
-      " is held by a cgroup of the sandbox's own, which this process cannot make: " .. why ..
+      " needs a sandbox cgroup, which this process cannot create: " .. why ..
       ". Run this program in a cgroup beneath one it may write, on Linux 5.14 or later, as " ..
       "`systemd-run --user --pipe -p Delegate=yes -p DelegateSubgroup=main PROGRAM` does"
   end

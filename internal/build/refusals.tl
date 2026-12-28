@@ -229,8 +229,8 @@ end
 
 --- What a boot says after [`refusals.text`] where it writes the tool all the same ([`refusals.uncarried_only`]).
 function refusals.written_without_uncarried(): string
-  return "only files the tool carries none of (tests, test support, files at the root, apps under cmd/ but " ..
-    "cmd/cosmic/) are refused, so the tool is written; a run of them fails until they build"
+  return "only files the tool does not carry (tests, test support, files at the root, apps under cmd/ except " ..
+    "cmd/cosmic/) are refused, so the tool is written; running them fails until they build"
 end
 
 return refusals

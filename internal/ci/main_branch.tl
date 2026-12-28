@@ -39,9 +39,9 @@ end
 function MainBranch.tip(client: GithubApi.Client, repository: string): string
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/branches/main"))
   local branch = assert(BRANCH:decode_into(text))
-  assert(branch.name == "main", "branches/main answered " .. branch.name)
+  assert(branch.name == "main", "branches/main returned " .. branch.name)
   local tip = branch.commit.sha
-  assert(is_commit(tip), "branches/main answered no commit: " .. tip)
+  assert(is_commit(tip), "branches/main returned no commit: " .. tip)
   return tip
 end
 
@@ -55,7 +55,7 @@ function MainBranch.holding(client: GithubApi.Client, repository: string, sha: s
   local tip = MainBranch.tip(client, repository)
   if tip ~= sha then
     local text, why = GithubApi.get(client, "repos/" .. repository .. "/compare/" .. sha .. "..." .. tip .. "?per_page=1")
-    assert(text ~= nil, named .. ": GitHub does not compare the commit with main: " .. why)
+    assert(text ~= nil, named .. ": GitHub could not compare the commit with main: " .. why)
     local compared = assert(COMPARE:decode_into(text))
     assert(compared.status == "ahead",
       named .. ": the commit is not in main's history (main " .. tip .. " is " .. compared.status .. " of it)")

@@ -65,7 +65,7 @@ local function test_a_refused_protected_call_names_the_limits_of_the_overloads()
   assert(#r.errors == 1 and r.errors[1].code == "overload_none", Programs.codes(r))
   local refusal = assert(r.errors[1], "the refusal of the call")
   assert(refusal.fix:find("`pcall` passes on at most 6 values", 1, true) ~= nil, refusal.fix)
-  assert(refusal.fix:find("answers at most 3 values or any number of one type (`T...`)", 1, true) ~= nil, refusal.fix)
+  assert(refusal.fix:find("returns at most 3 values or any number of one type (`T...`)", 1, true) ~= nil, refusal.fix)
 end
 
 --- Each list of a union of value lists has its own tail: the one without may not answer more, and one later in the
@@ -114,7 +114,7 @@ local function test_a_refused_protected_call_names_its_nearest_overloads_and_cou
   assert(fix:find("function<T, U>((function(T, U)), T, U)", 1, true) ~= nil, fix)
   assert(fix:find("too many arguments", 1, true) == nil, fix)
   assert(fix:find("; and %d+ more overloads? of `pcall` refused$") ~= nil, fix)
-  assert(fix:find("takes a function that answers at most 3 values", 1, true) ~= nil, fix)
+  assert(fix:find("takes a function that returns at most 3 values", 1, true) ~= nil, fix)
   assert(#fix < 1500, tostring(#fix))
 end
 

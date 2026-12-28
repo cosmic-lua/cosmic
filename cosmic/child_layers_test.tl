@@ -143,10 +143,10 @@ local function test_grants_past_the_most_with_the_starts_own_are_refused(tmp: st
   end
   local program = assert(Fake.build(base .. "/fake", Fake.REPLY))
   local refused, why = Child.layers({ program }, { policy = { grants = grants }, timeout_ns = Child.FOREVER })
-  assert(refused == nil and why.message:find("past the most a start takes, " .. tostring(confine.unveil_max), 1, true) ~= nil,
+  assert(refused == nil and why.message:find("past the limit of " .. tostring(confine.unveil_max), 1, true) ~= nil,
     tostring(why))
   local started, failure = Child.run({ program }, { policy = { grants = grants }, timeout_ns = Child.FOREVER })
-  assert(started == nil and tostring(failure):find("past the most", 1, true) ~= nil, tostring(failure))
+  assert(started == nil and tostring(failure):find("past the limit", 1, true) ~= nil, tostring(failure))
   -- Under `isolate` file each grant is a bind of the root, beside its
   -- /proc: one short of the most, with a cosmic child's core, is past it.
   local fewer: mut {Sandbox.Grant} = {}
@@ -155,7 +155,7 @@ local function test_grants_past_the_most_with_the_starts_own_are_refused(tmp: st
   end
   local rooted, rooted_why = Child.layers({ assert(Proc.executable()), "-e", "return 0" },
     { policy = { isolate = { "file" }, grants = fewer }, cwd = base, timeout_ns = Child.FOREVER })
-  assert(rooted == nil and rooted_why.message:find("past the most a start takes", 1, true) ~= nil, tostring(rooted_why))
+  assert(rooted == nil and rooted_why.message:find("past the limit", 1, true) ~= nil, tostring(rooted_why))
 end
 
 --- The start gives `rx` of its own to regular files alone: a script whose

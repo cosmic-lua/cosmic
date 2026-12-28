@@ -32,12 +32,12 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "every place that refers to a symbol",
+  about = "list every place that refers to a symbol",
   usage = "[options] <symbol> [path...] | --unused [path...]",
   examples = {
-    { line = "Fs.read", about = "every place that refers to Fs.read" },
-    { line = "cosmic.fs", about = "every file that requires cosmic.fs, and each link to it" },
-    { line = "--unused", about = "each exported function no other file uses, tests and main left out" },
+    { line = "Fs.read", about = "list every place that refers to Fs.read" },
+    { line = "cosmic.fs", about = "list every file that requires cosmic.fs and each link to it" },
+    { line = "--unused", about = "list each exported function no other file uses, excluding tests and main" },
   },
   spec = {
     ["--unused"] = { about = "list each exported function that no code outside its own file uses, tests left " ..

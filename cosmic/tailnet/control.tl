@@ -430,7 +430,7 @@ local class EarlyReader is Stream.Reader
     end
     local length = string.unpack(">I4", head, 6)
     if length > EARLY_MOST then
-      return nil, refuse("an early payload of " .. String.counted(length, "byte") .. " is past the most")
+      return nil, refuse("an early payload of " .. String.counted(length, "byte") .. " is past the limit")
     end
     local payload, why2 = Stream.read_exact(self.source, length)
     if payload == nil then return nil, why2 end
@@ -577,7 +577,7 @@ local function status_refusal(what: string, response: H2.Response): Failure
   local words = String.trim(body or ""):sub(1, 200)
   local note = ""
   if response.status == 404 then
-    note = " (control no longer knows the node)"
+    note = " (control does not know the node)"
   elseif wait > 0 then
     note = (" (rate limited: ask again in %d s)"):format((wait + 999999999) // 1000000000)
   end
@@ -855,7 +855,7 @@ local class Connected is Control.Client
       end
       local size = string.unpack("<I4", size_bytes)
       if size > MESSAGE_MOST then
-        return finish(nil, refuse("a map message of " .. String.counted(size, "byte") .. " is past the most"))
+        return finish(nil, refuse("a map message of " .. String.counted(size, "byte") .. " is past the limit"))
       end
       local message, why3 = Stream.read_exact(response, size)
       if message == nil then return finish(nil, why3) end

@@ -79,7 +79,7 @@ function Cover.check(chunk: Ast.Chunk, scoped: Scopes.Scoped, declared: {string:
     seen_vars = seen_vars + 1
   end
   if seen_vars ~= expected_vars or #scoped.list ~= expected_vars then
-    return false, "the tree has " .. tostring(expected_vars) .. " bindings and the result " .. tostring(seen_vars) .. " variables and " .. tostring(#scoped.list) .. " in its list"
+    return false, "the tree has " .. tostring(expected_vars) .. " bindings and the result has " .. tostring(seen_vars) .. " variables and " .. tostring(#scoped.list) .. " in its list"
   end
   for _, b in ipairs(found.bindings) do
     local v = vars[b.id]

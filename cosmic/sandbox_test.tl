@@ -355,7 +355,7 @@ end
 --- On macOS /bin/sh is a stub that runs the shell /private/var/select/sh
 --- names, so that shell is a file its start needs too.
 local function test_loaders_follows_macos_sh_to_the_shell_it_runs()
-  if not Sandbox.on_macos() then Test.skip("/bin/sh runs another shell on macOS alone") end
+  if not Sandbox.on_macos() then Test.skip("/bin/sh runs another shell only on macOS") end
   local files = assert(Sandbox.loaders("/bin/sh"))
   local variant = assert(sys.realpath("/private/var/select/sh"))
   assert(files[1] == "/bin/sh" and files[2] == variant, table.concat(files, " "))
@@ -1037,13 +1037,13 @@ local function test_permits_asks_each_action_of_the_path_or_its_directory(tmp: s
   for _, path in ipairs({ inside .. "/sub/..", inside .. "/sub/.", inside .. "/sub/../", inside .. "/sub/./" }) do
     for _, action in ipairs({ "remove", "create", "write" }) do
       local real, refusal = Sandbox.permits(dir, path, action)
-      assert(real == nil and tostring(refusal):find("names no file in a directory", 1, true) ~= nil,
+      assert(real == nil and tostring(refusal):find("does not name a file in a directory", 1, true) ~= nil,
         path .. " " .. action .. ": " .. tostring(real) .. " " .. tostring(refusal))
     end
   end
   assert(not permitted(dir, "in/f.txt", "read"))
   local _, unknown = Sandbox.permits(dir, inside, "append")
-  assert(tostring(unknown):find("is no action", 1, true) ~= nil, unknown)
+  assert(tostring(unknown):find("is not an action", 1, true) ~= nil, unknown)
 end
 
 --- Sandbox.dir acts in the directory the check met: once it is open, a
@@ -1071,9 +1071,9 @@ local function test_dir_acts_where_the_check_met(tmp: string)
   -- A write renames a file it makes over the name, so `w` without `c` is no write.
   local unmade, unmade_why = Sandbox.dir({ grants = { { path = base .. "/in", letters = "rw" } } },
     base .. "/in/moved/note.txt", "write")
-  assert(unmade == nil and tostring(unmade_why):find("renames it over the name", 1, true) ~= nil, unmade_why)
+  assert(unmade == nil and tostring(unmade_why):find("renames it over the target", 1, true) ~= nil, unmade_why)
   local removed, removed_why = Sandbox.dir(policy, base .. "/in/moved/note.txt", "remove")
-  assert(removed == nil and tostring(removed_why):find("no act of a directory held", 1, true) ~= nil, removed_why)
+  assert(removed == nil and tostring(removed_why):find("not a directory action", 1, true) ~= nil, removed_why)
   -- A name a grant covers, in a directory that is not there.
   local absent, absent_why = Sandbox.dir(policy, base .. "/in/none/note.txt", "create")
   assert(absent == nil and tostring(absent_why):find("^sandbox: .*/in/none") ~= nil, tostring(absent_why))
@@ -1088,7 +1088,7 @@ end
 --- though the policy grants it.
 local function test_dir_refuses_the_root()
   local dir, why = Sandbox.dir({ grants = { { path = "/", letters = "r" } } }, "/", "read")
-  assert(dir == nil and tostring(why):find("/ is in no directory", 1, true) ~= nil, tostring(why))
+  assert(dir == nil and tostring(why):find("/ has no parent directory", 1, true) ~= nil, tostring(why))
 end
 
 --- A relative grant is read from `cwd`; a grant with `from`, or "/tmp" itself where the policy
@@ -1122,7 +1122,7 @@ local function test_permits_refuses_from_grants_and_proc(tmp: string)
   for _, root in ipairs({ "/", "//" }) do
     for _, action in ipairs({ "remove", "create" }) do
       local real, refusal = Sandbox.permits(everything, root, action)
-      assert(real == nil and tostring(refusal):find("names no file in a directory", 1, true) ~= nil,
+      assert(real == nil and tostring(refusal):find("does not name a file in a directory", 1, true) ~= nil,
         root .. " " .. action .. ": " .. tostring(real) .. " " .. tostring(refusal))
     end
   end

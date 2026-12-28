@@ -345,7 +345,7 @@ local function test_a_define_is_refused_where_it_stands_amiss()
     { source = "{{define a T}}{{else}}{{end}}", line = "2", column = "15", reason = "it has no block to belong to" },
     { source = "{{define a T}}{{end}}{{.y}}", line = "2", column = "22", reason = "an action after a {{define}}" },
     { source = "{{define a T}}{{end}}\n{{if .x}}y{{end}}", line = "3", column = "1", reason = "an action after a {{define}}" },
-    { source = "{{define __index T}}{{end}}", line = "2", column = "10", reason = "starts with no __" },
+    { source = "{{define __index T}}{{end}}", line = "2", column = "10", reason = "not a name for a {{define}}" },
     { source = "{{range $x := .a}}{{end}}{{define a T}}{{$x}}{{end}}", line = "2", column = "42",
       reason = "'$x' is not declared here" },
   }

@@ -3044,8 +3044,8 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   -- be read nothing is told of them, so the caps are not taken as held.
   local mounts = mounts_of()
   if mounts == nil then
-    return "cap \"" .. caps[1]!.at_most .. "\": /proc/self/mountinfo cannot be read, so whether another mount " ..
-      "shows what the cap holds at a name it does not meet cannot be told; mount /proc"
+    return "cap \"" .. caps[1]!.at_most .. "\": cannot read /proc/self/mountinfo to check if another mount " ..
+      "shows what the cap holds at a name it does not meet; mount /proc"
   end
   local shown = shown_by(mounts)
   local made_of: mut {Alias} = {}

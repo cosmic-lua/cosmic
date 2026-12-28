@@ -240,7 +240,7 @@ local function test_a_prefix_passes_over_tags_without_a_release()
   })
   assert(ran.code == 0, ran.err)
   assert(ran.out == "2026-10-18T10:00:00Z  " .. later .. "\n2026-10-17T10:00:00Z  " .. earlier .. "\n", ran.out)
-  failed(run({ "--commit", "abcdef0" }, { refs() }), "no release matches, among the tags of commits starting abcdef0")
+  failed(run({ "--commit", "abcdef0" }, { refs() }), "no release matches, among the tags of commits starting with abcdef0")
   failed(run({ "--commit", "abcdef0", "--until", "2026-01-01" }, { refs(earlier), ok(entry(earlier, "2026-10-17T10:00:00Z")) }),
     "published by --until 2026-01-01")
   undone(run({ "--commit", "abcdef0" }, { reply("404 Not Found", "{}") }), "matching-refs/tags: status 404")
@@ -260,7 +260,7 @@ local function test_a_prefix_naming_too_many_tags_is_refused()
   for i = 1, 11 do
     many[i] = string.format("1234567%033x", i)
   end
-  undone(run({ "--commit", "1234567" }, { refs(table.unpack(many)) }), "11 tags are of commits starting with 1234567")
+  undone(run({ "--commit", "1234567" }, { refs(table.unpack(many)) }), "11 tags match commits starting with 1234567")
   -- Ten are each asked for, none with a release.
   local ten: mut {string} = { refs(table.unpack(many, 1, #many - 1)) }
   for _ = 2, 11 do
@@ -397,7 +397,7 @@ local function test_a_full_commit_is_looked_up_by_its_tags()
   assert(ran.code == 0, ran.err)
   assert(ran.out:sub(1, 41) == oldest .. "\n", ran.out)
   failed(run({ "--commit", oldest }, { refs(oldest), reply("404 Not Found", "{}") }),
-    "no release matches, among the tags of commits starting " .. oldest)
+    "no release matches, among the tags of commits starting with " .. oldest)
 end
 
 local function test_a_release_that_disagrees_with_itself_fails()

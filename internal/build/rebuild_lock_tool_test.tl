@@ -633,7 +633,7 @@ local function test_a_check_that_was_deferred_is_made_once_the_lock_is_free(tmp:
     assert(reboot.recheck({ "lsp" }, root, entered) == 3)
   end)
   assert(said:find("still stale after a reboot", 1, true), said)
-  assert(said:find("running the command again rebuilds the tool", 1, true), said)
+  assert(said:find("run the command again to rebuild the tool", 1, true), said)
   assert(reboot.unchecked(root), "a failed check leaves the tree held")
   -- What a listener asks before it stops says so of the stale tool, by the files as they are, unless the tool boots nothing,
   -- and holds the tree to one that is the tree's.

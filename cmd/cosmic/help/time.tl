@@ -34,25 +34,25 @@ local zone: Flags.Option = { value = "IANA", about = "the zone to show, or to ru
 local format: Flags.Option = { value = "form", about = "how to write the time", choices = { "rfc3339", "date", "http", "epoch" },
   default = "rfc3339" }
 local json: Flags.Option = { about = "print a record: epoch, rfc3339, zone, offset and the civil fields" }
-local disambiguate: Flags.Option = { value = "how", about = "a local time in a gap or overlap",
+local disambiguate: Flags.Option = { value = "how", about = "how to resolve a local time in a gap or overlap",
   choices = { "compatible", "earlier", "later", "reject" }, default = "compatible" }
 
 local command: Flags.Command = {
   about = "show, convert and calculate with times",
   usage = "<add|between|convert|now> ...",
   examples = {
-    { line = "now --zone Asia/Tokyo", about = "the time in a zone" },
+    { line = "now --zone Asia/Tokyo", about = "show the time in a zone" },
     { line = "convert 2026-03-08T12:00Z --zone America/New_York", about = "convert a time" },
     { line = "between 2026-01-01 2026-09-28 --days", about = "count the days between two dates" },
-    { line = "add now 3d", about = "the time three days from now" },
+    { line = "add now 3d", about = "show the time three days from now" },
   },
   subcommands = {
     now = {
-      about = "the time now",
+      about = "show the current time",
       spec = { ["--zone"] = zone, ["--format"] = format, ["--json"] = json },
     },
     convert = {
-      about = "a time in another zone",
+      about = "convert a time to another zone",
       usage = "<time>",
       spec = {
         ["--local-zone"] = { value = "IANA", about = "the zone a local time is read in (default: the host's)" },
@@ -63,7 +63,7 @@ local command: Flags.Command = {
       },
     },
     between = {
-      about = "the span between two times",
+      about = "show the span between two times",
       usage = "<a> <b>",
       spec = {
         ["--zone"] = zone,
@@ -74,13 +74,13 @@ local command: Flags.Command = {
       },
     },
     add = {
-      about = "a time plus a duration; a negative duration follows its time, as `add 2026-01-31 -1d`",
+      about = "add a duration to a time; a negative duration follows its time, as `add 2026-01-31 -1d`",
       usage = "<time> <duration>",
       spec = {
         ["--zone"] = zone, ["--json"] = json,
         ["--format"] = { value = "form", choices = format.choices, about = "how to write the time; when not given, rfc3339, " ..
             "or date for a date plus years, months or days" },
-        ["--clamp"] = { about = "a day the month lacks takes its last day, not an error" },
+        ["--clamp"] = { about = "clamp a missing day to the month's last day instead of failing" },
         ["--disambiguate"] = disambiguate,
       },
     },

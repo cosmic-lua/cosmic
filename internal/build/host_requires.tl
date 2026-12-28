@@ -661,7 +661,7 @@ local table_of: {string:Entry} = {
     probe = function(_: string, host: host_requires.Host): Found
       local only = host.context.host_only
       if only ~= nil and only() then
-        return absent("this tool carries the host's core alone; boot it with bin/zig build boot -Dboot-cores=all")
+        return absent("this tool carries only the host's core; boot it with bin/zig build boot -Dboot-cores=all")
       end
       return present("all")
     end },
@@ -669,7 +669,7 @@ local table_of: {string:Entry} = {
     probe = function(_: string, host: host_requires.Host): Found
       local ask = host.context.pinned_zig
       if ask == nil then
-        error("host_requires: `pinned_zig` needs the runner's probe of the zig in the context", 0)
+        error("host_requires: `pinned_zig` needs the runner's zig probe in the context", 0)
       end
       local key, why = ask()
       if key == nil then return absent(why) end
@@ -679,7 +679,7 @@ local table_of: {string:Entry} = {
     probe = function(_: string, host: host_requires.Host): Found
       local count = (host.context.cpu_count or cpu_count)()
       if count < 2 then
-        return absent("this run has " .. tostring(count) .. " processor, where no copy is forked")
+        return absent("this run has " .. tostring(count) .. " processor, so no copy is forked")
       end
       return present("processors")
     end },
@@ -735,7 +735,7 @@ local table_of: {string:Entry} = {
       local real, trouble = realpath(resolved)
       if real == nil then error("host_requires: " .. tostring(trouble), 0) end
       if not (given(resolved, host) and given(real, host)) then
-        return absent(resolved .. " is outside the system's paths a worker is given")
+        return absent(resolved .. " is outside the system paths given to a worker")
       end
       -- Keyed by the file it finds, as `host` keys a file: a test's output
       -- may turn on the program's version.

@@ -127,7 +127,7 @@ end
 --- Lays `database` out, with the modules `named` beside its main one in what a start waits for, or nil and why not.
 function PageParts.lay(database: string, named: {string}): PageParts.Laid?, string
   if #database % PAGE ~= 0 or #database < PAGE or string.unpack(">I2", database, 17) ~= PAGE then
-    return nil, "its database has no pages of 4096 bytes"
+    return nil, "its database does not use 4096-byte pages"
   end
   local dir, undone = Fs.mkdtemp("cosmic-page-")
   if dir == nil then return nil, tostring(undone) end

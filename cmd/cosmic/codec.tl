@@ -607,7 +607,7 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   end
   local name = known(words[1])
   if name == nil then
-    return nil, ("no such encoding: %s; there are %s"):format(if words[1] == "" then "an empty word names none" else words[1] end, table.concat(names, ", "))
+    return nil, ("no such encoding: %s; use %s"):format(if words[1] == "" then "an empty word names none" else words[1] end, table.concat(names, ", "))
   end
   local request: Request = {
     name = name, decode = parsed.set["--decode"] == true,
@@ -626,7 +626,7 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   local wrap = parsed.integers["--wrap"]
   if wrap ~= nil then
     if request.decode then
-      return nil, "--wrap shapes what is written by an encoding, which -d does not do"
+      return nil, "--wrap applies only to encoding, not -d"
     end
     request.wrap = wrap
   end
@@ -775,7 +775,7 @@ verb.spec = {
   tests = { "cmd.cosmic.codec_test", "cmd.cosmic.codec_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`codec` prints its text or bytes and nothing after, and exits 0 when it wrote them, 2 for a command line it refused, 5 for an input it could not read or decode, or a write that failed.",
+  exits = "`codec` prints its text or bytes and nothing after. It exits 0 on success, 2 for a refused command line, and 5 for a read, decode, or write failure.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/codec_test.tl)",
 }
 

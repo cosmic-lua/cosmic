@@ -244,7 +244,7 @@ local class Reader
   end
 
   function cut(self, what: string, until_line?: string): never
-    self:fail("the end came before " .. what, true, until_line)
+    self:fail("unexpected end of input before " .. what, true, until_line)
   end
 
   function peek(self, n?: integer): string
@@ -463,7 +463,7 @@ local class Reader
       self.text:match("^//", self.at) or self.text:match("^[-=?+#%%/:]", self.at)
     if op == nil then
       if self:ended() then self:cut("the } of ${") end
-      self:fail("${" .. name .. self:peek() .. " is no form of ${name}")
+      self:fail("${" .. name .. self:peek() .. " is not valid in ${name}")
     end
     self.at = self.at + #op
     -- What a pattern is made of is quoted by its own quotes alone.
@@ -569,7 +569,7 @@ local class Reader
     local target = self:word()
     if target == nil then
       if self:peek() == "(" then
-        self:fail("this shell has no " .. op .. "(...): use a pipe or a file")
+        self:fail("this shell does not support " .. op .. "(...): use a pipe or a file")
       end
       self:fail(op .. (if op == "<<<" then " needs a word" else " needs a file" end))
     end
@@ -599,7 +599,7 @@ local class Reader
           self.at = self.at + #name + #(more or "") + 1
           local value = self:word()
           if value == nil and self:peek() == "(" then
-            self:fail("this shell has no arrays; `set -- a b` and `$1` hold a list")
+            self:fail("this shell does not support arrays; use `set -- a b` and `$1` for a list")
           end
           assigns[#assigns + 1] = { name = name, more = more == "+", value = value or {} }
         elseif not (spread and self:alias()) then
@@ -612,7 +612,7 @@ local class Reader
     end
     if #assigns == 0 and #words == 0 and #redirects == 0 then
       if self:ended() then self:cut("a command") end
-      self:fail("a command was wanted, not " .. self:shown())
+      self:fail("expected a command, not " .. self:shown())
     end
     self:blanks()
     if #words == 1 and #assigns == 0 and self:peek() == "(" then
@@ -621,7 +621,7 @@ local class Reader
       self.at = self.at + 1
       self:blanks()
       if part == nil or first == nil or #first ~= 1 or part.kind ~= "text" or part.quoted or self:peek() ~= ")" then
-        self:fail("( is not wanted here")
+        self:fail("( is not expected here")
       end
       self.at = self.at + 1
       return self:body_of(part.text)
@@ -646,7 +646,7 @@ local class Reader
       else
         local last = self:bare() == "]]"
         local word = if matches then self:expression() else self:word() end
-        if word == nil then self:fail(self:shown() .. " is not wanted here") end
+        if word == nil then self:fail(self:shown() .. " is not expected here") end
         words[#words + 1] = word
         if last then break end
       end
@@ -717,7 +717,7 @@ local class Reader
     self:gap()
     if self:bare() ~= name then
       if self:ended() then self:cut("`" .. name .. "`") end
-      self:fail("`" .. name .. "` was wanted, not " .. self:shown())
+      self:fail("`" .. name .. "` is expected, not " .. self:shown())
     end
     self.at = self.at + #name
   end
@@ -787,7 +787,7 @@ local class Reader
       end
       return self:body_of(called)
     elseif name ~= nil and CLOSERS[name] == true then
-      self:fail("`" .. name .. "` is not wanted here")
+      self:fail("`" .. name .. "` is not expected here")
     end
     return nil
   end
@@ -862,7 +862,7 @@ local class Reader
         local pattern = self:word()
         if pattern == nil then
           if self:ended() then self:cut("esac") end
-          self:fail("a pattern was wanted, not " .. self:shown())
+          self:fail("expected a pattern, not " .. self:shown())
         end
         patterns[#patterns + 1] = pattern
         self:blanks()
@@ -871,7 +871,7 @@ local class Reader
       end
       if self:peek() ~= ")" then
         if self:ended() then self:cut("the ) after a pattern") end
-        self:fail(") was wanted, not " .. self:shown())
+        self:fail("expected ), not " .. self:shown())
       end
       self.at = self.at + 1
       local body = self:list(";;")
@@ -936,7 +936,7 @@ local class Reader
       self:gap()
       if self:ended() then break end
       if self:peek() == ")" or self:peek(2) == ";;" or self:peek(2) == ";&" then
-        if close == nil then self:fail(self:shown() .. " is not wanted here") end
+        if close == nil then self:fail(self:shown() .. " is not expected here") end
         break
       end
       local word = self:bare()
@@ -972,7 +972,7 @@ local class Reader
         if ch ~= "\n" and not self:ended() then continue end
       end
       if self:ended() then break end
-      if ch ~= "\n" then self:fail(self:shown() .. " is not wanted here") end
+      if ch ~= "\n" then self:fail(self:shown() .. " is not expected here") end
       self:newline()
       break
     end
@@ -982,7 +982,7 @@ local class Reader
   --- All of the text.
   function whole(self): Syntax.List
     local list = self:list()
-    if not self:ended() then self:fail(self:shown() .. " is not wanted here") end
+    if not self:ended() then self:fail(self:shown() .. " is not expected here") end
     local one = self.pending[1]
     if one ~= nil then self:cut("the line " .. one.ending .. " of a here-document") end
     return list

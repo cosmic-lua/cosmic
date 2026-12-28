@@ -646,7 +646,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
   elseif (n.kind == "IsTest") then
     return Operators.is_test(ctx, n, t), nil
   elseif (n.kind == "Cast") then
-    report(ctx, "cast_refused", n, "`as` is not in the language: " .. subject(ctx, n) .. " changes a type by no check",
+    report(ctx, "cast_refused", n, "`as` is not in the language: " .. subject(ctx, n) .. " changes a type without a check",
       "validate the value with a [`cosmic.shape`] validator, test it with `is` or a guard, or delete the cast")
     return Context.kept(ctx, n, ctx.lowered.types[n.type.id] or ctx.invalid), nil
   end
@@ -739,7 +739,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
         if ctx.judge:subtype(cand, want) then return want, alts end
       end
     end
-    report(ctx, "overload_value", e, subject(ctx, e) .. " has several overloads, which are no value: a call picks one, or the type of the place does",
+    report(ctx, "overload_value", e, subject(ctx, e) .. " has several overloads, which are not a value: a call picks one, or the type of the place does",
       "call it where you use it, or write a function of the one you mean: `function(...) return " .. text_of(ctx, e) ..
         "(...) end`")
     return ctx.invalid, alts
@@ -788,7 +788,7 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
       name = text_of(ctx, only.object) .. ":" .. only.name
     end
     if name ~= nil then
-      return quoted(name) .. " answers nothing: write the call as a statement, " .. subject(ctx, only)
+      return quoted(name) .. " returns nothing: write the call as a statement, " .. subject(ctx, only)
     end
   end
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
@@ -1104,7 +1104,7 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.E
       for _, m in ipairs(body.methods) do
         if m.name == "__close" and not Declarations.close_is_callable(m.type) then
           return what .. tq(ctx, held) .. " declares a `__close` that is not what Lua calls: it must take the value, " ..
-            "and the error object as `any` if it likes, and answer nothing"
+            "and the error object as `any` if needed, and return nothing"
         end
       end
       for _, f in ipairs(body.fields) do
@@ -2099,7 +2099,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
         fits = fits or Returned.fits(ctx, got.items, got.tail, alt)
       end
       if not fits then
-        report(ctx, "not_assignable", last, subject(ctx, last) .. " answers a list of values this function does not",
+        report(ctx, "not_assignable", last, subject(ctx, last) .. " returns a list of values this function does not",
           "return values of one of the lists this function declares")
         break
       end
@@ -2120,13 +2120,13 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       -- A last call that returns more values than are left to return is cut to its first by parentheses.
       local cut = ""
       if last ~= nil and (last.kind == "Call" or last.kind == "MethodCall") and n == #alt.items and count > n then
-        cut = "; " .. subject(ctx, last) .. " is the last value and answers " .. tostring(count - n + 1) ..
+        cut = "; " .. subject(ctx, last) .. " is the last value and returns " .. tostring(count - n + 1) ..
           " values: write `(" .. text_of(ctx, last) .. ")` to return its first value alone"
       end
       local wanted = plural(#alt.items, "value") .. (if alt.tail ~= nil then " or more" else "" end)
       -- Told at the function's end ([`Returned.report`]), with the list that its `return`s would fit.
       if ctx.quiet == 0 then
-        local msg = "this returns " .. plural(count, "value") .. ", where the function answers " .. wanted
+        local msg = "this returns " .. plural(count, "value") .. ", where the function returns " .. wanted
         frame.miscounted[#frame.miscounted + 1] = { at = s, msg = msg, fix = "return " .. wanted, cut = cut }
       end
       return
@@ -2172,7 +2172,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
         local _ = expect(ctx, last, tail, at, " as the values after return value " .. tostring(#alt.items))
       elseif count + 1 > #alt.items then
         report(ctx, "return_arity", last, subject(ctx, last) .. " ends in `" .. show(ctx, tail) ..
-            "...`, so this may return more values than the function answers (" .. tostring(#alt.items) .. ")",
+            "...`, so this may return more values than the function returns (" .. tostring(#alt.items) .. ")",
           "write `(" .. text_of(ctx, last) .. ")` to return its first value alone, or bind the values to locals and return those")
       end
     end
@@ -2207,7 +2207,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       break
     end
   end
-  report(ctx, "return_arity", s, "no list this function answers takes (" .. table.concat(shown, ", ") .. ")",
+  report(ctx, "return_arity", s, "no list this function returns takes (" .. table.concat(shown, ", ") .. ")",
     short .. "return the values of one of the lists the function declares, `" .. Returned.lists_text(ctx, alts) .. "`")
 end
 
@@ -2515,7 +2515,7 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
         (named == nil or below(ctx, named, wanted)) then
       -- The first pass gives it the value that the loop names, or nil.
       local takes = ctx.store:union({ named or ctx.nil_type, first })
-      report(ctx, "not_assignable", at, "the iterator answers " .. tq(ctx, first) .. " first, which a `for` passes back to it as " ..
+      report(ctx, "not_assignable", at, "the iterator returns " .. tq(ctx, first) .. " first, which a `for` passes back to it as " ..
           "its second argument, and it takes " .. tq(ctx, wanted) .. " there",
         (if own then "declare its second parameter " .. tq(ctx, takes) .. ", or loop" else "loop" end) ..
           " over a function of your own that takes nothing and calls it", { show(ctx, first), show(ctx, wanted) })
@@ -2580,14 +2580,14 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     local last_expression = s.iterators[#s.iterators]
     local tail = vals.tail
     if closing ~= nil and closing ~= ctx.nil_type and last_expression ~= nil then
-      report(ctx, "iterator_extra", last_expression, subject(ctx, last_expression) .. " answers a fourth value, which Lua takes " ..
+      report(ctx, "iterator_extra", last_expression, subject(ctx, last_expression) .. " returns a fourth value, which Lua takes " ..
           "as the value to close, and raises when it has no `__close`", "write at most three expressions after `in`")
     elseif closing == nil and tail ~= nil and tail ~= ctx.nil_type and tail.tag ~= "invalid" and last_expression ~= nil then
       -- The values after the third are not counted: any number may follow, and the fourth is the value to close.
-      report(ctx, "iterator_extra", last_expression, subject(ctx, last_expression) .. " answers any number of " ..
+      report(ctx, "iterator_extra", last_expression, subject(ctx, last_expression) .. " returns any number of " ..
           tq(ctx, tail) .. " values after those it lists, and Lua takes a fourth as the value to close, raising when it has " ..
           "no `__close`", "name the three values first (`local iterator, state, control = ...`) and write `for x in " ..
-          "iterator, state, control do`, or answer exactly an iterator, a state and a control value")
+          "iterator, state, control do`, or return exactly an iterator, a state and a control value")
     end
   end
   local several, last = vals.lists, vals.last
@@ -2595,7 +2595,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     local _ = first_value(ctx, last, several)
   elseif iterator == nil then
     local first = s.iterators[1]!
-    report(ctx, "no_value", first, subject(ctx, first) .. " answers nothing, so there is no iterator to loop over",
+    report(ctx, "no_value", first, subject(ctx, first) .. " returns nothing, so there is no iterator to loop over",
       "iterate with `ipairs(...)`, `pairs(...)` or an iterator function")
   end
   local before = #ctx.errors
@@ -2665,9 +2665,9 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     local surplus = s.vars[produces + 1]
     if surplus ~= nil and not open and #alts > 0 then
       report(ctx, "iterator_variables", surplus, quoted(surplus.name) .. " is variable " .. tostring(produces + 1) ..
-          " of a `for`, and the iterator answers " .. tostring(produces) .. (if produces == 1 then " value" else " values" end) ..
+          " of a `for`, and the iterator returns " .. tostring(produces) .. (if produces == 1 then " value" else " values" end) ..
           ", so it is always nil",
-        "name no more variables than the iterator answers values")
+        "name no more variables than the iterator returns values")
     end
     for i = 1, #s.vars do
       local t = column(ctx, alts, i)
@@ -3017,7 +3017,7 @@ local function stat(ctx: Ctx, s: Ast.Stat)
         ValueLists.ignored(ctx, c, alts, "as a statement it")
       elseif Tests.only_answers(ctx, c) then
         local call = Naming.call(ctx, c)
-        report(ctx, "value_unused", c, subject(ctx, c) .. " only answers a value and changes nothing, so as a statement it " ..
+        report(ctx, "value_unused", c, subject(ctx, c) .. " only returns a value and changes nothing, so as a statement it " ..
             "does nothing",
           "use the value (`local v = " .. call .. "`), delete the statement, or drop the value on purpose, where the call is " ..
             "made to raise: `local _ = " .. call .. "`")

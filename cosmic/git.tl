@@ -2375,7 +2375,7 @@ end
 local function more_ignores(above: Ignores, text: string, base: string, file: string): (Ignores) | (nil, Failure)
   local size = above.size + #text
   if size > MAX_RULES then
-    return nil, Failure.new("git: with this ignore file, more than 1 MiB of them hold for one directory, the most " ..
+    return nil, Failure.new("git: with this ignore file, ignore files for one directory exceed 1 MiB, the most " ..
         "this module reads", file)
   end
   local rules: mut {IgnoreRule} = {}
@@ -2420,7 +2420,7 @@ end
 
 --- The failure of a file larger than an object this module reads.
 local function too_large(path: string): Failure
-  return Failure.new("git: a file larger than 256 MiB, the most this module reads of one", path)
+  return Failure.new("git: file is larger than 256 MiB, the most this module reads", path)
 end
 
 --- The attributes files read so far for one `add` or `status`.
@@ -2505,7 +2505,7 @@ local function parse_advertisement(body: string, url: string, service?: string):
     if line == "" then break end
     if i == 3 then
       local nul = line:find("\0", 1, true)
-      if nul == nil then return refuse(url .. "'s first ref names no capabilities") end
+      if nul == nil then return refuse(url .. "'s first ref lists no capabilities") end
       for cap in line:sub(nul + 1):gmatch("%S+") do
         caps[(cap:gsub("=.*", ""))] = true
         local from, to = cap:match("^symref=([^:]+):(.+)$")
@@ -3137,7 +3137,7 @@ local function lost_cut(cuts: {string:boolean}, kept: {string}): Failure?
   for _, oid in ipairs(kept) do
     if cuts[oid] == nil then
       return Failure.new("git: the cut at " .. oid ..
-          " went while the fetch ran (the history was deepened, or pruned); fetch again")
+          " was removed while the fetch ran (the history was deepened or pruned); fetch again")
     end
   end
   return nil
@@ -3313,7 +3313,7 @@ local function identity_of(c: Config, role: string): (Git.Person) | (nil, Failur
   local name = Env.get("GIT_" .. upper .. "_NAME") or config_get(c, "user.name")
   local email = Env.get("GIT_" .. upper .. "_EMAIL") or config_get(c, "user.email")
   if name == nil or email == nil or name == "" then
-    return refuse("no " .. role .. " identity: git config --global user.name \"Your Name\" says who commits, and user.email the same way")
+    return refuse("no " .. role .. " identity: run git config --global user.name \"Your Name\" and set user.email the same way")
   end
   local time = Clock.now_ns() // NS
   local tz = local_offset(time)
@@ -4827,7 +4827,7 @@ local class Repository is Git.Repo
           not holds_repository(self.worktree .. "/" .. path) then
         -- A directory where the index has a file: the file is gone, and the files beneath are paths of their own.
       elseif st ~= nil then
-        return nil, Failure.new("git: not a file or a symbolic link; name the files in a directory", path)
+        return nil, Failure.new("git: not a file or a symbolic link; name each file in a directory", path)
       elseif old == nil and unmerged[path] == nil then
         return nil, Failure.new("git: no such file, and none in the index", path)
       end
@@ -5611,7 +5611,7 @@ local class Repository is Git.Repo
       local sum, strouble = h:digest()
       if sum == nil then return nil, Failure.within(strouble, "git") end
       if sum ~= checksum then
-        return refuse("the pack's checksum is not its bytes'")
+        return refuse("the pack's checksum does not match its bytes")
       end
     end
     -- The smallest entry is 9 bytes: a header byte and an empty zlib stream.
@@ -6404,7 +6404,7 @@ local class Repository is Git.Repo
         end
         if not whole then
           partial = true
-          return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
+          return refuse(url .. " uncut " .. oid .. " but did not send its parents")
         end
       end
       -- Cuts the store will not hold are no cuts of its history; one
@@ -6419,7 +6419,7 @@ local class Repository is Git.Repo
             if c ~= nil then kind = "commit" end
           end
           if kind ~= "commit" then
-            return refuse(url .. " cut the history at " .. oid .. ", which is no commit")
+            return refuse(url .. " cut the history at " .. oid .. ", which is not a commit")
           end
           added[#added + 1] = oid
         end
@@ -7908,7 +7908,7 @@ local class Repository is Git.Repo
       if w.path ~= nil then real = absolute_new(w.path!) end
       if real == top then found = w end
     end
-    if found == nil then return refuse(top .. " is no linked worktree of this repository") end
+    if found == nil then return refuse(top .. " is not a linked worktree of this repository") end
     if found.locked ~= nil then
       local why = (found.locked:gsub("%s+$", ""))
       return refuse("the worktree " .. found.name .. " is locked" .. (if why ~= "" then ": " .. why else "" end) ..
@@ -8297,7 +8297,7 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
     local inside, itrouble = Fs.list(top)
     if inside == nil then return nil, itrouble end
     if #inside > 0 then
-      return refuse(top .. " exists and is not empty; remove it first if a clone stopped half way left it")
+      return refuse(top .. " exists and is not empty; remove it first if an unfinished clone left it")
     end
   end
   local empty, etrouble = Git.init(top, branch)
@@ -8337,7 +8337,7 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   end
   local ref = if branch ~= nil then "refs/heads/" .. branch else got.head end
   if ref == nil then
-    return undo(refuse(url .. " says no branch of its HEAD: name the branch to check out"))
+    return undo(refuse(url .. " has no branch for HEAD: name the branch to check out"))
   end
   local short = ref:gsub("^refs/heads/", "")
   local brought = if opts.depth ~= nil then short else "*" end

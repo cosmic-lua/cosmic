@@ -22,7 +22,7 @@ local command: Flags.Command = {
   about = "show pictures in the terminal",
   usage = "<file|->...",
   examples = {
-    { line = "photo.jpg", about = "a picture, its format and its size" },
+    { line = "photo.jpg", about = "show a picture, its format and its size" },
   },
 }
 

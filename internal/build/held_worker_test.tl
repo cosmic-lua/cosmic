@@ -96,7 +96,7 @@ local function test_a_run_started_in_a_held_worker_refuses_to_sandbox_its_worker
     [confine.held_variable] = "suite.outer_test" }, unset = { "COSMIC_TEST_SANDBOX" },
     timeout_ns = Clock.seconds(60) })
   local text = ran.text
-  assert(not ran.result.ok and text:find("test: this run was started in suite.outer_test's worker, " ..
-      "which a Landlock ruleset holds", 1, true) ~= nil and
-      text:find("declare the grant { calls = \"nest\" } in its Test.policy", 1, true) ~= nil, text)
+  assert(not ran.result.ok and text:find("test: this run started inside suite.outer_test's worker, " ..
+      "which is confined by a Landlock ruleset", 1, true) ~= nil and
+      text:find("Declare the grant { calls = \"nest\" } in its Test.policy", 1, true) ~= nil, text)
 end

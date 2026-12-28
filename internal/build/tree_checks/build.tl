@@ -186,7 +186,7 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
   for name in pairs(allowed_here) do
     if seen[name] ~= true then
       stale[#stale + 1] = name .. " is excused in internal/build/tree_checks/build.tl's `launcher_allowed`, but " ..
-        "no longer names the portable launcher's contract in a sealed test -- remove it"
+        "does not name the portable launcher's contract in a sealed test; remove it"
     end
   end
   table.sort(stale)

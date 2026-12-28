@@ -118,7 +118,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "read-only SQL on a database or data files",
+  about = "run read-only SQL on databases or files",
   usage = "['<statement>'] [--build | [<name>=]<file|-> [--as <format>] [--at <path>] [--raw] ...]",
   examples = {
     { line = "'SELECT region, sum(amount) FROM sales GROUP BY region' sales.csv", about = "query a CSV file" },

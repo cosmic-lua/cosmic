@@ -324,7 +324,7 @@ local function test_a_nested_type_named_outside_its_record_is_told_its_qualified
   local two = one_error("local record A\n  record Node\n    a: integer\n  end\nend\nlocal record B\n  record Node\n" ..
       "    b: integer\n  end\nend\nlocal function f(n: Node): integer\n  return n.b\nend\nreturn { A, B, f }")
   assert(two.msg == "the type `Node` is not in scope here: it is nested in `A` (2:10) and `B` (7:10)", two.msg)
-  assert(two.fix == "write `A.Node` or `B.Node`, or alias the one meant above with `local type Node = A.Node`", two.fix)
+  assert(two.fix == "write `A.Node` or `B.Node`, or alias the one you meant above with `local type Node = A.Node`", two.fix)
   -- A signature and a record's field in the function that declares the record reach it.
   local same = one_error("local function g(): integer\n  local record Tree\n    record Node\n      v: integer\n    end\n" ..
       "  end\n  local function h(n: Node): integer\n    return n.v\n  end\n  return h({ v = 1 })\nend\nreturn g")
@@ -580,7 +580,7 @@ end
 local function test_a_type_is_refused_a_primitive_types_name_with_the_fix_to_rename_it()
   local e = one_error("local record number\n  n: integer\nend")
   assert(e.code == "primitive_type_name" and e.y == 1 and e.x == 14)
-  assert(e.msg == "`number` is a primitive type, so a record of that name could never be named")
+  assert(e.msg == "`number` is a primitive type, so a record of that name could never be referenced")
   assert(e.fix == "rename the record, for example to `Number`: in a type, `number` always means the primitive")
   assert(errors("local function f<integer>(x: integer) end") == "primitive_type_name 1:18")
   assert(errors("local enum number \"a\" end") == "primitive_type_name 1:12")

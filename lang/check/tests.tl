@@ -104,7 +104,7 @@ function Tests.parenthesized(ctx: Ctx, node: Ast.IsTest)
   local inner = peel(written)
   if (inner.kind == "Name") or (inner.kind == "Field") then
     report(ctx, "paren_is", written, "`" .. text_of(ctx, written) .. " is ...` tests a value: the parentheses make " ..
-        subject(ctx, inner) .. " no place, so the test narrows nothing",
+        subject(ctx, inner) .. " not a place, so the test narrows nothing",
       "write `" .. text_of(ctx, inner) .. " is " .. text_of(ctx, node.type) .. "` without the parentheses, so that the test narrows it")
   end
 end

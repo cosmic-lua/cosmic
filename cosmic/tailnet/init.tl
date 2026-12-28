@@ -1048,7 +1048,7 @@ local class Node is WebTailnet.Node
           end
           break
         elseif url == followup then
-          why = Failure.new("tailnet: control answered the login's wait with its login URL")
+          why = Failure.new("tailnet: control returned the same login URL while waiting for login")
         else
           followup = url
           if url ~= told then
@@ -1087,7 +1087,7 @@ local class Node is WebTailnet.Node
         else
           local pause = math.max(wait, limited)
           if person_left ~= nil and person_left <= pause then
-            return ended(Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why) .. ")"))
+            return ended(Failure.timeout("tailnet: timed out waiting for a person to log in (" .. tostring(why) .. ")"))
           end
           -- A 410 is how Tailscale's control ends the wait as the person
           -- approves (above): no news.
@@ -1326,7 +1326,7 @@ local class Node is WebTailnet.Node
           self.log("the map poll ended: " .. why.message)
           limited = Control.retry_after(why)
         else
-          self.log("the map poll ended: control ended it, or takes no more requests on its connection")
+          self.log("the map poll ended: control closed it or accepts no more requests on the connection")
         end
       end
       if limited > 0 then
@@ -2106,7 +2106,7 @@ local class Node is WebTailnet.Node
       if o.domain ~= nil then
         error("tailnet: certs takes opts.domain or opts.domains, not both", 2)
       end
-      if #many == 0 then error("tailnet: opts.domains names no name", 2) end
+      if #many == 0 then error("tailnet: opts.domains is empty", 2) end
       local seen: mut {string: boolean} = {}
       for _, name in ipairs(many) do
         if seen[name] == true then error("tailnet: opts.domains names " .. name .. " twice", 2) end
@@ -2151,7 +2151,7 @@ local class Node is WebTailnet.Node
       end
       if not listed then
         passing = true
-        return nil, Failure.new(("tailnet: %s is none of the node's names to certify: %s"):format(domain,
+        return nil, Failure.new(("tailnet: %s is not one of the node's names to certify: %s"):format(domain,
           table.concat(domains, ", ")))
       end
       local auto = issuers[domain]
@@ -2160,7 +2160,7 @@ local class Node is WebTailnet.Node
         local state = self.options.state
         if dir == nil and state is string then dir = state .. "/certs/" .. domain end
         if dir == nil then
-          return nil, Failure.new("tailnet: certs needs opts.dir to keep the certificate in: the node's state is no directory")
+          return nil, Failure.new("tailnet: certs needs opts.dir to store the certificate: the node's state is not a directory")
         end
         auto = Cert.auto({
           domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
@@ -2385,7 +2385,7 @@ local class Node is WebTailnet.Node
     local bytes = if address ~= nil then Packet.address(address) else nil end
     local public = if bytes ~= nil then device:route(bytes) else nil end
     if bytes == nil or public == nil then
-      return nil, Failure.new("tailnet: ping: no peer is " .. target)
+      return nil, Failure.new("tailnet: ping: unknown peer " .. target)
     end
     if kind == "TSMP" then
       local latency_ns, why = self:tsmp_ping(device, bytes, timeout_ns or TSMP_PING_NS)
@@ -2405,7 +2405,7 @@ local class Node is WebTailnet.Node
   --- takes, waiting as long as `timeout_ns`.
   function tsmp_ping(self, device: Wireguard.Device, address: string, timeout_ns: integer): (integer) | (nil, Failure)
     local own = self:own_address(#address)
-    if own == nil then return nil, Failure.new("the node has no address of its family") end
+    if own == nil then return nil, Failure.new("the node has no address of the same family") end
     local data = assert(Rand.entropy(Tsmp.DATA_BYTES))
     local at = Clock.monotonic_ns()
     local asked: TsmpAsked = { address = address, at = at, notifier = Poll.notifier(), latency_ns = nil }
@@ -2504,8 +2504,8 @@ local class Node is WebTailnet.Node
       error("tailnet: a service's listener listens at the addresses control gives the service", 2)
     end
     if not TsNode.service_name_ok(name) then
-      return nil, Failure.new("tailnet: " .. name .. " is no Tailscale Service name: `svc:` and a DNS label, " ..
-          "as svc:wiki")
+      return nil, Failure.new("tailnet: " .. name .. " is not a Tailscale Service name: use `svc:` and a DNS label, " ..
+          "such as svc:wiki")
     end
     if self.closed then return nil, Failure.new("tailnet: the node is closed") end
     local ports = self.services[name]
@@ -2652,7 +2652,7 @@ local class Node is WebTailnet.Node
         if p.stable_id == self.exit_id then n = p end
       end
       if n == nil then
-        return nil, Failure.new("tailnet: the exit node " .. name .. " is gone from the tailnet: choose one again")
+        return nil, Failure.new("tailnet: the exit node " .. name .. " is gone from the tailnet: choose another")
       end
     else
       local address = self:lookup(name)
@@ -2663,7 +2663,7 @@ local class Node is WebTailnet.Node
       return nil, Failure.new("tailnet: no peer is named " .. name .. ", the exit node")
     end
     if not Exit.offers(n) then
-      return nil, Failure.new("tailnet: " .. name .. " is no exit node: run `tailscale set --advertise-exit-node` " ..
+      return nil, Failure.new("tailnet: " .. name .. " is not an exit node: run `tailscale set --advertise-exit-node` " ..
           "on it, then allow it in the tailnet's admin console")
     end
     self.exit_id = n.stable_id
@@ -2688,7 +2688,7 @@ local class Node is WebTailnet.Node
     self.carrier = ""
     stack:reset_to(function(address: string): boolean
       return self.by_address[address] == nil and not tailscale_address(address)
-    end, "tailnet: the exit node it went through carries it no more")
+    end, "tailnet: the exit node stopped carrying this connection")
   end
 
   --- Reaches the internet through the peer `name`, an exit node of the
@@ -2743,7 +2743,7 @@ local class Node is WebTailnet.Node
         return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
       end
       if NOT_PUBLIC[name:match("[^.]+$") or ""] == true then
-        return nil, Failure.new("tailnet: " .. host .. " is no name of the internet's")
+        return nil, Failure.new("tailnet: " .. host .. " is not a public internet name")
       end
       return self:dial_out(stack, name, port, opts)
     end
@@ -2754,7 +2754,7 @@ local class Node is WebTailnet.Node
         return nil, Failure.new("tailnet: " .. address .. " is " .. kind .. ", which the tailnet does not reach")
       end
       if self.exit_name == "" then
-        return nil, Failure.new("tailnet: " .. address .. " is on the internet, which takes an exit node")
+        return nil, Failure.new("tailnet: " .. address .. " is on the internet and requires an exit node")
       end
       local out, why = self:exit_node()
       if out == nil then return nil, why end
@@ -2800,7 +2800,7 @@ local class Node is WebTailnet.Node
       end
     end
     if host == nil or api_port == nil then
-      return nil, Failure.new("tailnet: the exit node " .. self.exit_name .. " looks up no names (it names no peerapi)")
+      return nil, Failure.new("tailnet: the exit node " .. self.exit_name .. " cannot resolve names (it has no peerapi)")
     end
     local found: {string} = {}
     for _, record_type in ipairs({ Dns.A, Dns.AAAA }) do
@@ -2872,7 +2872,7 @@ local class Node is WebTailnet.Node
     if tagged then
       user = { id = n.user, login_name = "tagged-devices", display_name = "Tagged Devices" }
     elseif user == nil then
-      return nil, Failure.new("tailnet: no user profile of user " .. tostring(n.user) .. ", of node " .. n.name)
+      return nil, Failure.new("tailnet: no user profile for user " .. tostring(n.user) .. ", of node " .. n.name)
     end
     return {
       node = {

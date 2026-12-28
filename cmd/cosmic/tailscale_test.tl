@@ -482,7 +482,7 @@ local function test_cert_says_why_it_wrote_nothing(tmp: string)
   assert(bad.code == 2 and bad.err:find("not years or months", 1, true) ~= nil, bad.err)
   assert(#bad.seen == 0, table.concat(bad.seen, "\n"))
   local same = run(tmp, { "cert", "--cert-file", "x", "--key-file", "x" })
-  assert(same.code == 2 and same.err:find("name one file", 1, true) ~= nil, same.err)
+  assert(same.code == 2 and same.err:find("name the same file", 1, true) ~= nil, same.err)
 end
 
 --- Ping prints the round trip and the path the reply came by.

@@ -212,7 +212,7 @@ local function secure(text: string, what: string, local_ok: boolean): (Url.Parts
   end
   if Ip.partial(parts.host) then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
-        " has a host that is no name, and no address in full, as 127.0.0.1")
+        " has a host that is neither a name nor a full address such as 127.0.0.1")
   end
   if on_this_machine(parts.host) and not local_ok then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
@@ -362,11 +362,11 @@ local function issuer_of(issuer: string, opts: McpOAuth.Options, reach: Reach): 
       end
       local methods = strings_of(doc["code_challenge_methods_supported"]) or {}
       if not holds_text(methods, "S256") then
-        return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it takes PKCE's S256")
+        return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it supports PKCE S256")
       end
       if opts.client_secret == nil and opts.client_id:find("^https://") ~= nil and
           doc["client_id_metadata_document_supported"] ~= true then
-        return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it takes a client ID " ..
+        return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " does not say it supports a client ID " ..
             "metadata document (client_id_metadata_document_supported): register a client there, and give its ID as client_id")
       end
       local form = false
@@ -438,12 +438,12 @@ local function receive(conn: Net.Conn, state: string, server: Issuer, got: SignI
     return false
   end
   if not Hash.equal(Url.query_first(query, "state") or "", state) then
-    reply(conn, 400, "This is not the sign-in this program waits for.\n")
+    reply(conn, 400, "This is not the sign-in this program is waiting for.\n")
     return false
   end
   -- The first redirect settles it, before its response is written, which lets others run.
   if got.code ~= nil or got.trouble ~= nil then
-    reply(conn, 400, "The sign-in has come back already.\n")
+    reply(conn, 400, "The sign-in has already come back.\n")
     return false
   end
   local iss = Url.query_first(query, "iss")
@@ -563,7 +563,7 @@ local function tokens_of(got: Http.Reply, scopes: {string}, server: Issuer, reso
   local made, why = Oauth.tokens(got)
   if made == nil then return nil, Failure.within(why, "mcp") end
   if made.token_type == nil then
-    return nil, Failure.new("mcp: oauth: the token endpoint gave a token_type that is not Bearer")
+    return nil, Failure.new("mcp: oauth: the token endpoint returned a token_type that is not Bearer")
   end
   local life = made.expires_in_seconds
   return { access_token = made.access_token, refresh_token = made.refresh_token or refresh,
@@ -643,7 +643,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   for _, host in ipairs(opts.private_hosts or {}) do
     -- A colon is an IPv6 address's, or is before a port.
     if not host:find("^[^/%s]+$") or (host:find(":", 1, true) ~= nil and Ip.address(host:match("^%[(.*)%]$") or host) == nil) then
-      error("mcp: oauth: opts.private_hosts holds " .. Json.quote(host) .. ", which is no name or address alone, with no port", 2)
+      error("mcp: oauth: opts.private_hosts holds " .. Json.quote(host) .. ", which is not a host name or address without a port", 2)
     end
     private_hosts[#private_hosts + 1] = host
   end

@@ -116,11 +116,11 @@ local function test_a_report_that_names_more_lines_than_it_may_is_refused()
   assert(worker.decode(full) ~= nil, "a report of as many lines as it may name was refused")
   for _, tag in ipairs({ "test-hit", "load-hit" }) do
     local report, why = worker.decode(with_line(full, tag .. " 63 7"))
-    assert(report == nil and why == "its hits name 1048577 lines, more than the 1048576 a report may", why)
+    assert(report == nil and why == "its hits list 1048577 lines, more than the 1048576 a report allows", why)
   end
   -- Lines apart from those written together count as they do.
   local apart, why = worker.decode(with_line(with_line(full, "asserted 1"), "test-hit 63 7"))
-  assert(apart == nil and why:find("its hits name 1048577 lines", 1, true) ~= nil, why)
+  assert(apart == nil and why:find("its hits list 1048577 lines", 1, true) ~= nil, why)
 end
 
 --- The hits of a load reported again, the same lines of the same modules, are the one table the first report had
@@ -427,7 +427,7 @@ local function test_a_profiled_worker_writes_into_the_run_directory(tmp: string)
   local unfinished = worker.keep_relayed(chunk("2-a", "1", first), tmp .. "/none")
   assert(unfinished:find("no last chunk", 1, true) ~= nil, unfinished)
   local garbage = worker.keep_relayed(chunk("4-c", "0", "hello"), tmp .. "/none")
-  assert(garbage:find("is not one", 1, true) ~= nil, garbage)
+  assert(garbage:find("is malformed", 1, true) ~= nil, garbage)
   -- A size that would pass the end is no chunk, however large, and what follows it is still read.
   assert(Fs.mkdirs(tmp .. "/forged"))
   local forged = worker.keep_relayed("cosmic-profile-chunk 5-d 0 9223372036854775807\nxx" .. chunk("3-b", "0", second),

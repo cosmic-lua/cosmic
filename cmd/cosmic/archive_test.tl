@@ -785,8 +785,8 @@ local function test_create_with_only_its_own_output_leaves_that_file_alone(tmp: 
   local before = assert(Fs.read(src .. "/a.tar"))
   local ran = in_dir(src, { "create", "--force", "a.tar", "a.tar" })
   assert(ran.code == 5, tostring(ran.code) .. " " .. ran.err)
-  assert(ran.err:find("a.tar: the archive being written is the only path given, and it is left out of itself; " ..
-      "name a file or directory to put in it", 1, true) ~= nil, ran.err)
+  assert(ran.err:find("a.tar: the output archive is skipped and no other paths were given; " ..
+      "give a file or directory to archive", 1, true) ~= nil, ran.err)
   assert(assert(Fs.read(src .. "/a.tar")) == before, "the existing archive was rewritten")
   local both = in_dir(src, { "create", "--force", "a.tar", "a.tar", "loose.txt" })
   assert(both.code == 0 and both.out == "loose.txt\n", both.out .. both.err)
@@ -841,7 +841,7 @@ local function test_a_fifo_in_a_directory_is_refused_by_name(tmp: string)
   for _, out in ipairs({ "f.zip", "f.tar.gz" }) do
     local ran = in_dir(src, { "create", tmp .. "/" .. out, "tree" })
     assert(ran.code == 5 and ran.out == "", ran.out)
-    assert(ran.err:find("tree/sub/pipe: neither a file, a directory nor a symlink", 1, true), ran.err)
+    assert(ran.err:find("tree/sub/pipe: not a file, directory, or symlink", 1, true), ran.err)
     assert(not assert(Fs.status(tmp .. "/" .. out)).exists, "nothing is written")
   end
   local named = in_dir(src, { "create", tmp .. "/n.zip", "tree/sub/pipe" })
@@ -1267,7 +1267,7 @@ local function test_a_file_that_cannot_be_put_back_is_kept(tmp: string)
   Untyped.put(fs_fields, "rename", real)
   assert(ok, tostring(why))
   local ran = assert(result)
-  local stage = assert(ran.err:match("and ([^ ]*/%.cosmic%-extract%-%w+)/aside the replaced files"), ran.err)
+  local stage = assert(ran.err:match("and ([^ ]*/%.cosmic%-extract%-%w+)/aside holds the replaced files"), ran.err)
   assert(ran.code == 5 and assert(Fs.read(stage .. "/aside/1")) == "precious", ran.err)
 end
 

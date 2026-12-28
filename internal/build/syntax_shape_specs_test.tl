@@ -526,7 +526,7 @@ local function test_record_of_read_any_other_way_is_refused_unless_it_says_it_is
     local found = ShapeSpecs.splices(build_of({ ["main.tl"] = text }), "main", "main.tl", text)
     local why = Fixture.said(found)
     assert(#found.splices == 0 and why:find("main.tl:" .. tostring(line) .. ":", 1, true) == 1 and
-        why:find("record_of: read other than as a call", 1, true) ~= nil and
+        why:find("record_of: used other than as a", 1, true) ~= nil and
         why:find("(call_not_completed): bind cosmic.shape at the module's top level", 1, true) ~= nil, why .. " for " .. text)
   end
   -- on purpose, marked on its line

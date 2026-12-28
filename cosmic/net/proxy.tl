@@ -277,24 +277,24 @@ local function serve_page(run: Run, conn: Net.Conn, seen: string, deadline: inte
   end
   local head = read_head(conn, seen, deadline)
   if head == nil then
-    run.log("refused a request for a page of the proxy whose head did not end in time or in 16 KB")
-    answer(conn, Wire.connect_refusal(431, "the request's head did not end in time or in 16 KB"), Clock.seconds(1))
+    run.log("refused a proxy page request: headers did not finish in time or exceeded 16 KB")
+    answer(conn, Wire.connect_refusal(431, "request headers did not finish in time or exceeded 16 KB"), Clock.seconds(1))
     return true
   end
   -- A page of another site must not read these, by a name rebound to
   -- this address or by a script tag: the PAC file is a script, and
   -- names the network.
   if not local_host(header_of(head, "host")) then
-    run.log("refused a page of the proxy asked for by another host's name")
-    answer(conn, Wire.connect_refusal(421, "ask for this page by an address or localhost"), Clock.seconds(1))
+    run.log("refused a proxy page requested using another host's name")
+    answer(conn, Wire.connect_refusal(421, "request this page by address or localhost"), Clock.seconds(1))
     return true
   end
   -- A link followed to it is read by the person alone.
   local site = header_of(head, "sec-fetch-site")
   local followed = header_of(head, "sec-fetch-mode") == "navigate" and header_of(head, "sec-fetch-dest") == "document"
   if (site == "cross-site" or site == "same-site") and not followed then
-    run.log("refused a page of the proxy to another site's page")
-    answer(conn, Wire.connect_refusal(403, "this page is not for another site's"), Clock.seconds(1))
+    run.log("refused a proxy page request from another site")
+    answer(conn, Wire.connect_refusal(403, "this page cannot be loaded from another site"), Clock.seconds(1))
     return true
   end
   if page == "/proxy.pac" then
@@ -305,7 +305,7 @@ local function serve_page(run: Run, conn: Net.Conn, seen: string, deadline: inte
   if digest ~= nil then
     local given, _ = Front.basic_password(header_of(head, "authorization"))
     if given == nil or not Front.matches(digest, given) then
-      if given ~= nil then run.log("refused the status page a wrong credential") end
+      if given ~= nil then run.log("refused the status page: wrong credential") end
       answer(conn, STATUS_AUTH_REPLY, Clock.seconds(1))
       return true
     end
@@ -337,7 +337,7 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
     end
     local named = target(host, port)
     if named:find("[%c ]") ~= nil then
-      return fail("no host name: it holds a space or a control character")
+      return fail("invalid host name: contains a space or control character")
     end
     if not send(conn, ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n"):format(named, named, credential), timeout_ns) then
       return fail("the proxy closed the connection")
@@ -351,14 +351,14 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
       local byte, why = conn:read(1)
       if byte == nil then return failed_by(why) end
       if byte == false or #head > ANSWER_MOST then
-        return fail("the proxy gave no answer")
+        return fail("the proxy gave no response")
       end
       head = head .. byte
     end
     local status, reason = head:match("^HTTP/1%.%d (%d%d%d) ?([^\r]*)")
-    if status == nil then return fail("the proxy gave no answer") end
+    if status == nil then return fail("the proxy gave no response") end
     if status == "403" then
-      return failed_by(Proxy.outside(if reason ~= "" then reason! else host .. ": the proxy does not reach it" end))
+      return failed_by(Proxy.outside(if reason ~= "" then reason! else host .. ": not reachable through the proxy" end))
     end
     if status == tostring(NOT_CARRIED_STATUS) then
       return failed_by(Proxy.not_carried(reason!))
@@ -403,7 +403,7 @@ end
 local function chosen(opts: Proxy.Options): Run
   local password = opts.password
   if password ~= nil and (#password == 0 or #password > 255) then
-    error("net.proxy: a password is 1 to 255 bytes", 3)
+    error("net.proxy: password must be 1 to 255 bytes", 3)
   end
   local t = opts.timeouts or {}
   local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
@@ -468,7 +468,7 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
     -- `/` alone: a browser asks for an icon too, and each page pings every peer.
     answer(conn, if port == 80 and forward:find("^GET / HTTP/") ~= nil then
       page_reply("text/html; charset=utf-8", home()) else
-      Wire.connect_refusal(404, "the proxy's own name has its home page alone") end, Clock.seconds(5))
+      Wire.connect_refusal(404, "the proxy's own host serves only its home page") end, Clock.seconds(5))
     return
   end
   local far, why = run.dial(host, port, run.connect)

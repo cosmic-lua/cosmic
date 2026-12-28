@@ -62,8 +62,8 @@ local function test_a_lookup_builds_nothing_in_an_unbuilt_directory(tmp: string)
   assert(result.code == 0, result.stdout .. result.stderr)
   local made = assert(Fs.status(build_paths.required(stray))).exists
   assert(not made, "a directory never built gets a build directory")
-  assert(result.stderr:find("note: answering without this directory's modules, which no build has made yet; `cosmic build`, " ..
-      "`cosmic test` or `cosmic fix` builds them", 1, true), result.stderr)
+  assert(result.stderr:find("note: continuing without this directory's modules, which are not built yet; run `cosmic build`, " ..
+      "`cosmic test` or `cosmic fix` to build them", 1, true), result.stderr)
   assert(not result.stdout:find("Notes", 1, true), result.stdout)
 end
 

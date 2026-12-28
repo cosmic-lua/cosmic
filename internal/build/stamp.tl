@@ -80,7 +80,7 @@ function stamp.content(db: Sqlite.Handle): string?, string
   local rows, trouble = db:rows(content_sql)
   if rows == nil then return nil, tostring(trouble) end
   local row = rows[1]
-  if row == nil then return nil, "the digest of a database's rows answered no row" end
+  if row == nil then return nil, "the digest of a database's rows returned no row" end
   return row:text(1), ""
 end
 

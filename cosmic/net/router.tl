@@ -387,7 +387,9 @@ local class Router
       return nil, NetProxy.outside(way.host .. " is no " .. (if numeric then "address" else "name" end) .. " of " .. all ..
           ", and nothing else is reached here")
     end
-    if asked then return nil, NetProxy.not_carried(host .. " is no host, and is not dialed") end
+    if asked then
+      return nil, NetProxy.not_carried(host .. " is not a host and cannot be dialed")
+    end
     return network:dial(way.host, port, timeout_ns)
   end
 

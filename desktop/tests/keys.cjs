@@ -28,15 +28,15 @@ const PLAYED={
   const page=new URL(await t.p.locator('.term a').last().getAttribute('href'));assert(page.origin+page.pathname==='https://openrouter.ai/auth'&&page.searchParams.get('code_challenge_method')==='S256');
   await t.type('OTHER_KEY=abc');await t.idle();assert.equal(traded.length,0);has(await t.text(),'neither a code nor a key');
   has(await keep('cosmic agent key openrouter','bad-code'),'Invalid code');assert.match(await t.run('cosmic agent key'),/openrouter: none/);
-  has(await keep('cosmic agent key openrouter','the-code'),'It goes to openrouter alone');assert.equal(traded.at(-1)[1],undefined);
+  has(await keep('cosmic agent key openrouter','the-code'),'It is sent only to openrouter');assert.equal(traded.at(-1)[1],undefined);
   const made=new URL(await t.p.locator('.term a').last().getAttribute('href')).searchParams.get('code_challenge'),hash=require('crypto').createHash('sha256').update(traded.at(-1)[0].code_verifier).digest('base64url');assert.equal(made,hash);
   assert.match(await t.run('cosmic agent key'),/openrouter: kept in this browser/);assert(!(await t.text()).includes(KEYS.openrouter));await t.run('cosmic agent key openrouter --clear');
   await t.p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').shut());
   has(await keep('cosmic agent key openai',KEYS.anthropic),'a key of openai begins with sk-; nothing is kept');
-  has(await keep('cosmic agent key openai',KEYS.openai),'It goes to openai alone');
+  has(await keep('cosmic agent key openai',KEYS.openai),'It is sent only to openai');
   let said=await t.run('cosmic agent ask hi');has(said,'by openai');has(said,'gpt-6.2-sol answers, by openai');
   assert.deepEqual(last('api.openai.com'),{host:'api.openai.com',path:'/v1/responses',key:'Bearer '+KEYS.openai,direct:undefined,model:'gpt-6.2-sol'});
-  has(await keep('cosmic agent key openrouter',KEYS.openrouter),'It goes to openrouter alone');has(await keep('cosmic agent key anthropic',KEYS.anthropic),'It goes to anthropic alone');
+  has(await keep('cosmic agent key openrouter',KEYS.openrouter),'It is sent only to openrouter');has(await keep('cosmic agent key anthropic',KEYS.anthropic),'It is sent only to anthropic');
   said=await t.run('cosmic agent key');for(const id in KEYS)has(said,id+': kept in this browser');
   said=await t.run('cosmic agent ask hi');has(said,'by anthropic');has(said,'claude-opus-5-6 answers, by anthropic');
   assert.deepEqual(last('api.anthropic.com'),{host:'api.anthropic.com',path:'/v1/messages',key:KEYS.anthropic,direct:'true',model:'claude-opus-5-6'});

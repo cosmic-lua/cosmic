@@ -417,14 +417,14 @@ local function test_a_project_is_held_to_the_error_slot_rules()
   }, "\n")
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", breach, {}),
     Pipeline.over({ { "m.tl", breach } }, { ["m.tl"] = "module" }, project))
-  assert(made == nil and why:find("M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
+  assert(made == nil and why:find("M.of: an exported function returns one result", 1, true) ~= nil, tostring(why))
   assert(why:find("marker", 1, true) == nil, tostring(why))
   -- a name nothing uses leaves every type known, so the breach is told beside it
   local both = breach:gsub("s: string%)", "s: string, spare: integer)")
   local _, both_why = Pipeline.generate(module_of("m", "m.tl", "module", both, {}),
     Pipeline.over({ { "m.tl", both } }, { ["m.tl"] = "module" }, project))
   assert(both_why:find("(unused_argument)", 1, true) ~= nil and
-      both_why:find("M.of: an exported function answers one result", 1, true) ~= nil, both_why)
+      both_why:find("M.of: an exported function returns one result", 1, true) ~= nil, both_why)
   -- the same function returning a value or a reason is held
   local fine = table.concat({
     "local record M",
@@ -465,11 +465,11 @@ local function test_a_private_module_of_a_package_may_answer_two_results()
   local public = "--- @public\n" .. pair
   local made, why = Pipeline.generate(module_of("p.m", "p/m.tl", "module", public, {}),
     Pipeline.over({ { "p/init.tl", entry }, { "p/m.tl", public } }, kinds, project))
-  assert(made == nil and why:find("M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
+  assert(made == nil and why:find("M.of: an exported function returns one result", 1, true) ~= nil, tostring(why))
   -- A top-level directory with no `init.tl` is a namespace: its modules are open to every importer, and held.
   local open, open_why = Pipeline.generate(module_of("q.m", "q/m.tl", "module", pair, {}),
     Pipeline.over({ { "q/m.tl", pair } }, { ["q/m.tl"] = "module" }, project))
-  assert(open == nil and open_why:find("M.of: an exported function answers one result", 1, true) ~= nil,
+  assert(open == nil and open_why:find("M.of: an exported function returns one result", 1, true) ~= nil,
     tostring(open_why))
 end
 
@@ -604,7 +604,7 @@ local REFUSALS <const>: {Refusal} = {
   { program = "use(get(), 1)", says = "m.tl:14:5: " .. DROPPED },
   {
     program = "local function f(): integer?, string\n  local v, err = get()\n  if v == nil then return 0, err end\n  return v, ''\nend\nuse(f)",
-    says = "m.tl:16:20: f: a failure answers nil beside its reason, never a value (failure_with_value): return nil beside the " ..
+    says = "m.tl:16:20: f: a failure returns nil beside its reason, never a value (failure_with_value): return nil beside the " ..
       "reason; a success's reason is \"\"",
   },
   {
@@ -638,7 +638,7 @@ local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_sam
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
   assert(made == nil and why:find("m.tl:7:", 1, true) ~= nil and
-      why:find("m.tl:3:1: M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
+      why:find("m.tl:3:1: M.of: an exported function returns one result", 1, true) ~= nil, tostring(why))
 end
 
 --- A rule that read a place the checker gave no type would refuse code that keeps it: a reason handed to a function the

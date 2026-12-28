@@ -190,7 +190,7 @@ local function run_fixed_point_case(tmp: string, name: string, file: string,
     assert(stale_lines == 1, name .. ": " .. stage .. ": reported " ..
         tostring(stale_lines) .. " stale-rebuild lines, want 1")
     local settled_lines = Fixture.count_occurrences(err,
-      "the tool's database was built by other code than its own; building it again")
+      "the tool's database was built by code other than its own; rebuilding it")
     local want = if settle == "builds" then 1 else 0 end
     assert(settled_lines == want, name .. ": " .. stage .. ": built its " ..
         "database again " .. tostring(settled_lines) .. " times, want " ..

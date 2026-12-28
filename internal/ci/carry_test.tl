@@ -134,12 +134,12 @@ local function test_join_takes_no_part_of_a_suite()
     local joined, why = Carry.join("a", SHA, dir)
     assert(joined == nil and why:find(says, 1, true) ~= nil, why)
   end
-  refused("left none")
+  refused("left no shares")
   leave(dir .. "/1", "shard 1/2", { "x" }, "1")
   refused("1 of 2 shares")
   assert(Fs.mkdirs(dir .. "/2"))
   assert(Fs.write(dir .. "/2/carry-keys", "verdicts\ncompiles\nshard 1/2\n"))
-  refused("beside the others")
+  refused("conflicts with the other shares")
   assert(Fs.write(dir .. "/2/carry-keys", "verdicts\ncompiles\n"))
   refused("names no share")
   assert(Fs.write(dir .. "/2/carry-keys", "verdicts\ncompiles\nshard 2/2\n"))
@@ -149,7 +149,7 @@ local function test_join_takes_no_part_of_a_suite()
   local db = assert(Sqlite.open(dir .. "/3/verdicts/verdicts.db", { writable = true }))
   assert(db:exec("ALTER TABLE kept_v1 ADD COLUMN more TEXT"))
   assert(db:close())
-  refused("another shape")
+  refused("a different shape")
 end
 
 --- A cache only the second half holds is taken with its indexes.

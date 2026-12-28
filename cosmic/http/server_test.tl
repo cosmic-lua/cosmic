@@ -761,10 +761,10 @@ local function test_serving_in_a_task_says_how_to_reach_the_server_from_one_prog
       local _, _ = Server.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, handle = function(_: Server.Request): Server.Reply
         return { status = 200, body = "ok" }
       end }
-    end, "make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
+    end, "send them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
     local of_serving = Test.raises(function()
       local _, _ = Server.serving({ handle = echo }, function(_: Net.Address) end)
-    end, "make them in the function it is given")
+    end, "send them in the function you pass it")
     for _, why in ipairs({ of_serve, of_serving }) do
       assert(why:find("^cosmic%.http%.server_test:") ~= nil, why)
     end

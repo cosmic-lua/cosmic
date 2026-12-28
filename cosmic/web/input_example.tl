@@ -174,7 +174,7 @@ function Example.upload()
       function(req: Web.Request, _p: Web.None, _q: Web.None, form: Profile): Web.Response
         local avatars = assert(assert(Input.multipart(req).value).files["avatar"])
         local avatar = assert(avatars[1])
-        assert(avatar.path:find(avatar.filename, 1, true) == nil, "the client's name is no part of the path")
+        assert(avatar.path:find(avatar.filename, 1, true) == nil, "the client's name is not part of the path")
         local appended = assert(Fs.read(avatar.path))
         kept[#kept + 1] = appended
         return Web.text(form.display_name .. ":" .. avatar.filename .. (":%d"):format(avatar.size))

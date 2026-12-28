@@ -20,18 +20,18 @@ function BenchOld.fetch(env: {string:string}, step: StepEnv.Step, git: ChangedPa
     return 2
   end
   local against = env["AGAINST"] or ""
-  if against == "" then return refused("main has no commit it left main at: give `against`") end
+  if against == "" then return refused("main has no base commit: give `against`") end
   -- A whole commit id as it is, any other word as a branch, so that none is a refspec, a tag or an option.
   local want = if ChangedPaths.is_commit(against) then against else "refs/heads/" .. against end
   if want ~= against and not git({ "check-ref-format", want }, LOCAL_SECONDS).ok then
-    return refused(against .. " is no branch's name nor a whole commit id")
+    return refused(against .. " is not a branch name or a full commit id")
   end
   if not git({ "fetch", "--quiet", "--no-tags", "--depth=1", "origin", want }, FETCH_SECONDS).ok then
-    return refused("origin has no branch or whole commit id " .. against)
+    return refused("origin has no branch or full commit id " .. against)
   end
   local sha = git({ "rev-parse", "--verify", "FETCH_HEAD^{commit}" }, LOCAL_SECONDS).output:match("^%x+") or ""
   if not ChangedPaths.is_commit(sha) then
-    return refused("what origin gave for " .. against .. " is no commit")
+    return refused("what origin gave for " .. against .. " is not a commit")
   end
   step.output("sha=" .. sha)
   for _, side in ipairs({ { "old", sha }, { "new", "HEAD" } }) do

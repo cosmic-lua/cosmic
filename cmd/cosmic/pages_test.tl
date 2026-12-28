@@ -65,7 +65,7 @@ local function test_a_module_a_code_a_guide_and_a_verb_have_a_page()
   assert(source.type:find("text/markdown", 1, true) ~= nil and source.data:find("function Example", 1, true) == nil)
   assert(source.data:match("## `Csv%.decode`(.-)\n## ")!:find('```teal\nlocal Csv = require("cosmic.csv")\n\nlocal records', 1, true) ~= nil)
   holds("errors", { '<a href="/errors/nil_not_allowed"' })
-  holds("errors/nil_not_allowed", { "an error of types", '<h2 id="how-to-mend-it">', "&lt;value&gt;" })
+  holds("errors/nil_not_allowed", { "an error of types", '<h2 id="how-to-fix-it">', "&lt;value&gt;" })
   holds("guides/sql", { "<h1", 'aria-current="true">Guides' })
   holds("help/test", { "usage: cosmic test", "--bail" })
   -- The value of an enum may have a dot in it.

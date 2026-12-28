@@ -627,7 +627,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     end
     local id_token = tokens.id_token
     if id_token == nil then
-      return nil, Response.problem(401, "the provider answered no ID token")
+      return nil, Response.problem(401, "the provider returned no ID token")
     end
     local verdict = checked(p, id_token, assert(Json.string_of(entry["nonce"])))
     local claims = verdict.claims

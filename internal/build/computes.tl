@@ -165,7 +165,7 @@ function Computes.places(chunk: Ast.Chunk, scoped: Scopes.Scoped, text: string,
         end
       elseif name == "math" then
         if reached[node.id] ~= true then
-          say(node, "`math` is used other than as `math.<name>`", "name the function of it that is meant")
+          say(node, "`math` is used other than as `math.<name>`", "name the `math` function directly")
         end
       elseif name ~= nil and Computes.globals[name] ~= true then
         say(node, "`" .. name .. "` does more than compute", "return the value, or take the function that uses it as a " ..

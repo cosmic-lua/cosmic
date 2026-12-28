@@ -211,7 +211,7 @@ function host_names.parse(name: string): host_names.Spec?, string
     end
   elseif base == "env" then
     if not argument:match("^[A-Za-z_][A-Za-z0-9_]*$") then
-      return nil, string.format("%q: `env:` takes a variable's name: letters, digits and \"_\", not first a digit", name)
+      return nil, string.format("%q: `env:` takes a variable's name: letters, digits and \"_\", not starting with a digit", name)
     end
   elseif base == "cpu" then
     if argument:find("[^a-z0-9_+]") ~= nil or ("+" .. argument .. "+"):find("++", 1, true) ~= nil then

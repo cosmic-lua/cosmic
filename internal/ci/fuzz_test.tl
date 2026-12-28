@@ -311,7 +311,7 @@ local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
   local said = read(tmp .. "/log")
   assert(said:sub(1, 24) == "test: running 3/4 tests\n" and said:sub(-13) == "test: FAIL b\n", said)
   local text = table.concat(summary)
-  assert(text:find("Ended at its limit of 180 min. How far it was:\n\n~~~~\ntest: running 3/4 tests\n", 1, true) ~= nil and
+  assert(text:find("Ended at its limit of 180 min. Progress when stopped:\n\n~~~~\ntest: running 3/4 tests\n", 1, true) ~= nil and
       text:find("test: FAIL b\n", 1, true) ~= nil, text)
 end
 

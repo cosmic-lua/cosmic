@@ -70,7 +70,7 @@ local function test_a_cache_miss_reports_the_fetch_scripts_trouble(tmp: string)
   local zig, trouble = Zig.ensure_installed(root, cache, cache .. "/0.16.0-x86_64-linux", pin,
     "x86_64-linux")
   assert(zig == nil, "a pin with no sha256 installed a zig")
-  assert(trouble:find("names no sha256 for x86_64-linux", 1, true) ~= nil, trouble)
+  assert(trouble:find("has no sha256 for x86_64-linux", 1, true) ~= nil, trouble)
   local left = assert(Fs.list(cache))
   assert(#left == 1 and left[1] == ".scratch-gate",
     "unexpected cache entries after failed fetch: " .. table.concat(left, ", "))

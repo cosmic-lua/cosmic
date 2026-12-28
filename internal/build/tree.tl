@@ -78,8 +78,8 @@ function tree.own_tool(root: string, executable?: string): boolean?, string
   if inside and running:sub(-#suffix) == suffix then
     local there, _ = Fs.status(running)
     if there ~= nil and not there.exists then
-      return nil, "this tool's file " .. running:sub(1, -#suffix - 1) .. " was removed while it runs; " ..
-        "run bin/cosmic again, which boots a new one"
+      return nil, "this tool's file " .. running:sub(1, -#suffix - 1) .. " was removed while running; " ..
+        "run bin/cosmic again to boot a new one"
     end
   end
   return inside, ""
