@@ -1,0 +1,120 @@
+//! The wasm core as native code, for an app that may start no process: the
+//! core that build.zig's `wasmCore` puts together, translated to C by
+//! WebAssembly's own wasm2c, with the host that runs it
+//! (core/native). `bin/zig build native-host` builds it for this
+//! machine and macOS, as a program and as the library that an app links, with
+//! host.h, and writes the C beside it, for Xcode to build for a phone, whose
+//! headers zig has not.
+
+const std = @import("std");
+const vendor_libs = @import("vendor_libs.zig");
+
+const translator_sources = [_][]const u8{
+    "apply-names", "binary",         "binary-reader", "binary-reader-ir", "binary-reader-logging", "binding-hash",
+    "c-writer",    "color",          "common",        "error-formatter",  "expr-visitor",          "feature",
+    "filenames",   "generate-names", "ir",            "leb128",           "lexer-source",          "lexer-source-line-finder",
+    "opcode",      "option-parser",  "sha256",        "shared-validator", "stream",                "type-checker",
+    "utf8",        "validator",
+};
+const translator_templates = [_][]const u8{
+    "wasm2c_atomicops_source_declarations", "wasm2c_header_bottom",       "wasm2c_header_top",
+    "wasm2c_simd_source_declarations",      "wasm2c_source_declarations", "wasm2c_source_includes",
+};
+
+/// The host itself, without the program around it (main.c).
+const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "image" };
+
+/// How many files the core's C comes in, which compile beside one another.
+const PARTS = 8;
+
+/// How the C reaches a program's memory: each access checks its bounds, and a
+/// memory is as long as it is, for a phone gives no 8 GB of addresses to each
+/// program, and the host's own memory.c takes the place of the runtime's.
+/// Every access reads the memory's size, which ends a program that is
+/// stopped. Lua holds its own calls to a depth, so none is counted.
+const runtime_flags = [_][]const u8{
+    "-std=c11",
+    "-D_GNU_SOURCE",
+    "-DWASM_RT_USE_MMAP=0",
+    "-DWASM_RT_USE_LOCAL_MEMORY_BASE_SIZE=0",
+    "-DWASM_RT_MEMCHECK_BOUNDS_CHECK=1",
+    "-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1",
+    "-DWASM_RT_TRAP_HANDLER=cosmic_host_trapped",
+};
+
+fn wasm2c(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    const config = b.addConfigHeader(.{
+        .style = .{ .cmake = b.path("vendor/wabt/src/config.h.in") },
+        .include_path = "wabt/config.h",
+    }, .{
+        .WABT_VERSION_STRING = "cosmic",
+        .WABT_DEBUG = null,
+        .HAVE_ALLOCA_H = true,
+        .HAVE_UNISTD_H = true,
+        .HAVE_SNPRINTF = true,
+        .HAVE_SSIZE_T = true,
+        .HAVE_STRCASECMP = true,
+        .HAVE_WIN32_VT100 = false,
+        .WABT_BIG_ENDIAN = false,
+        .HAVE_OPENSSL_SHA_H = false,
+        .COMPILER_IS_CLANG = true,
+        .COMPILER_IS_GNU = false,
+        .COMPILER_IS_MSVC = false,
+        .WITH_EXCEPTIONS = false,
+        .SIZEOF_SIZE_T = 8,
+    });
+    const mod = b.createModule(.{ .target = target, .optimize = .safe, .link_libcpp = true, .sanitize_c = .off });
+    mod.addConfigHeader(config);
+    for ([_][]const u8{ "vendor/wabt/include", "vendor/wabt", "vendor/picosha2" }) |dir| mod.addIncludePath(b.path(dir));
+    const flags = [_][]const u8{ "-std=c++20", "-w" };
+    for (translator_sources) |name| mod.addCSourceFile(.{ .file = b.path(b.fmt("vendor/wabt/src/{s}.cc", .{name})), .flags = &flags });
+    for (translator_templates) |name| mod.addCSourceFile(.{ .file = b.path(b.fmt("vendor/wabt/src/prebuilt/{s}.cc", .{name})), .flags = &flags });
+    mod.addCSourceFile(.{ .file = b.path("vendor/wabt/src/tools/wasm2c.cc"), .flags = &flags });
+    mod.addCSourceFile(.{ .file = b.path("vendor/wabt/src/opcode-code-table.c"), .flags = &.{"-w"} });
+    return b.addExecutable(.{ .name = "wasm2c", .root_module = mod });
+}
+
+/// Adds the step `native-host`. `core` is the wasm core, `tool` what the
+/// translator is built for, and `own_c` the flags of our own C.
+pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarget, comptime own_c: []const []const u8) void {
+    const step = b.step("native-host", "build the wasm core as native code, with the host that runs it in one process");
+    const translate = b.addRunArtifact(wasm2c(b, tool));
+    translate.addFileArg(core);
+    translate.addArgs(&.{ "--num-outputs", b.fmt("{d}", .{PARTS}), "-n", "core", "-o" });
+    const translated = translate.addOutputFileArg("core.c").dirname();
+    step.dependOn(&b.addInstallDirectory(.{ .source_dir = translated, .install_dir = .prefix, .install_subdir = "native/source" }).step);
+
+    const identify = b.addRunArtifact(b.addExecutable(.{ .name = "core-id", .root_module = b.createModule(.{
+        .root_source_file = b.path("internal/build/core_id.zig"),
+        .target = tool,
+        .optimize = .safe,
+    }) }));
+    identify.addFileArg(core);
+    identify.addFileArg(translated.path(b, "core.h"));
+    identify.addFileArg(b.path("core/native/core.h"));
+    const id = identify.addOutputFileArg("core_id.c");
+    step.dependOn(&b.addInstallFile(id, "native/source/core_id.c").step);
+    step.dependOn(&b.addInstallFile(b.path("core/native/host.h"), "native/host.h").step);
+
+    for (vendor_libs.targets) |t| {
+        // Each of macOS, and the Linux that this machine is.
+        const target = b.resolveTargetQuery(t.query);
+        const macos = target.result.os.tag == .macos;
+        if (!macos and target.result.cpu.arch != tool.result.cpu.arch) continue;
+        const mod = b.createModule(.{ .target = target, .optimize = .fast, .link_libc = true, .strip = false, .sanitize_c = .off });
+        mod.addIncludePath(translated);
+        for ([_][]const u8{ "vendor/wabt/wasm2c", "vendor/simde", "core/native" }) |dir| mod.addIncludePath(b.path(dir));
+        for (0..PARTS) |i| mod.addCSourceFile(.{ .file = translated.path(b, b.fmt("core_{d}.c", .{i})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
+        for ([_][]const u8{ "impl", "exceptions-impl" }) |name|
+            mod.addCSourceFile(.{ .file = b.path(b.fmt("vendor/wabt/wasm2c/wasm-rt-{s}.c", .{name})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
+        mod.addCSourceFile(.{ .file = id, .flags = &runtime_flags });
+        for (host_sources) |name| mod.addCSourceFile(.{ .file = b.path(b.fmt("core/native/{s}.c", .{name})), .flags = runtime_flags ++ own_c });
+        const library = b.addLibrary(.{ .name = "cosmic-host", .linkage = .static, .root_module = mod });
+        step.dependOn(&b.addInstallFile(library.getEmittedBin(), b.fmt("native/{s}/libcosmic-host.a", .{t.name})).step);
+        const main = b.createModule(.{ .target = target, .optimize = .fast, .link_libc = true, .strip = false, .sanitize_c = .off });
+        main.addCSourceFile(.{ .file = b.path("core/native/main.c"), .flags = runtime_flags ++ own_c });
+        main.linkLibrary(library);
+        const exe = b.addExecutable(.{ .name = "cosmic-host", .root_module = main });
+        step.dependOn(&b.addInstallFile(exe.getEmittedBin(), b.fmt("native/{s}/cosmic-host", .{t.name})).step);
+    }
+}

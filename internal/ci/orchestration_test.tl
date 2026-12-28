@@ -2070,7 +2070,7 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
   local tool = "#!/bin/sh\ncase \",$COSMIC_TEST_PROMISES,\" in *,checked,*) echo x > \"$0.promised\" ;; esac\n" ..
     "printf '%s|%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
     "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" \"$FUZZ_ITERS\" >> \"$0.ran\"\n" ..
-    "if [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
+    "if [ -e untested ]; then echo 'test: nothing to run: a test is a function'; elif [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
     "if [ -e writes ]; then echo x >> written; fi\n"
   Fixture.write(fake .. "/o/bin/cosmic", tool, 493)
   Fixture.write(fake .. "/o/sanitized/bin/cosmic", tool .. "exit 3\n", 493)
@@ -2091,6 +2091,9 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
           ran = "test --all --check-types a_test.tl|1|120|linux-x86_64||0\n" },
       { phase = "changed-unsandboxed", listed = "a_test.tl\n", ok = "no", mark = "writes",
           ran = "test --all a_test.tl|0||macos-aarch64|other|300\n" },
+      -- A guide without examples has no test, so its run has no check to carry.
+      { phase = "changed-types", listed = "a_test.tl\n", ok = "yes", mark = "untested",
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64||0\n" },
       { phase = "named-suite", ok = "yes", ran = "test --all b_test.tl|1||linux-x86_64||300\n" },
       { phase = "named-suite", ok = "yes", worker = "linux-x86_64-checked-narrowing",
           ran = "test --check-types --all b_test.tl|1|120|linux-x86_64-checked-narrowing||0\n" },

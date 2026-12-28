@@ -156,7 +156,8 @@ local function test_a_reset_connection_fails_with_the_same_words_on_every_os()
       end
       assert(raw.reset_on_close(accepted:fd()))
     end)
-    local response, why = Http.open("http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT })
+    -- Asks by POST, which is not asked again after a reset.
+    local response, why = Http.open("http://127.0.0.1:" .. tostring(port) .. "/", { method = "POST", timeout_ns = WAIT })
     assert(response == nil and tostring(why):find(": Connection reset by peer$") ~= nil, tostring(why))
     assert(serving:join())
   end)

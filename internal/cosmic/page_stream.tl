@@ -14,6 +14,9 @@
 ---   where the program reads no terminal;
 --- - `ws:` and `wss:` URLs, a WebSocket of the browser's, whose subprotocols stand after a `#`.
 ---
+--- The native host (core/native), where a program is WebAssembly too, has the first of these and the loopback, and no `tls:`,
+--- `ws:` or `wss:`; its answer to `native:` is EEXIST. A program there has its own TLS and WebSockets over `tcp:`.
+---
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
 --- the page that holds a host to an address. A stream stays open until it is
 --- closed or the program ends.
@@ -130,9 +133,12 @@ end
 local record Pages
   type PageStream = PageStream
 
+  --- True in a web page, where TLS and WebSockets are the browser's; false in the native host.
+  browser: boolean
+
   --- Opens a WebSocket to a `wss://` or `ws://` URL, offering `protocols`, as a stream of bytes: what each binary message
   --- holds, in order, with no mark of where one ends. It is open once this returns, and has `within_ns` to become so. Nil
-  --- outside a web page, where a program dials itself; a test may set its own.
+  --- where [`Pages.browser`] is false, as a program then dials itself; a test may set its own.
   mut web_socket?: function(url: string, protocols: {string}, within_ns: integer): (Stream.Duplex) | (nil, Failure)
 end
 
@@ -169,7 +175,16 @@ function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): 
   return Connection.over(stream, nil, timeout_ns, nil, stream.fd)
 end
 
-if Wasm.here then
+--- Returns true if this program is in a web page, and false if it is no WebAssembly or in the native host, which says so.
+local function in_browser(): boolean
+  if not Wasm.here then return false end
+  local _, why = Pages.open("native:")
+  return why == nil or why.errno ~= sys.EEXIST
+end
+
+Pages.browser = in_browser()
+
+if Pages.browser then
   Pages.web_socket = function(url: string, protocols: {string}, within_ns: integer): (Stream.Duplex) | (nil, Failure)
     return Pages.connect(url .. "#" .. table.concat(protocols, ","), within_ns)
   end

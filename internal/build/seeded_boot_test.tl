@@ -108,5 +108,5 @@ local function test_a_train_knows_what_the_core_is_built_from()
     -- A directory has no extension here.
     assert(TrainSuites.builds_core(if input:find("[/.]") ~= nil then input else input .. "/x.c" end), input)
   end
-  assert(not TrainSuites.builds_core("core/x.tl") and not TrainSuites.builds_core("build.zig.md"))
+  assert(not TrainSuites.builds_core("core/x.tl") and not TrainSuites.builds_core("core/native/host.c") and not TrainSuites.builds_core("build.zig.md"))
 end

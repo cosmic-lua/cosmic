@@ -89,7 +89,8 @@ local function read(db: Sqlite.Handle): Read
       more[at] = pages
     elseif CHECKER[name] == true then
       checker[#checker + 1] = page
-    elseif name == "modules" or name == "sqlite_schema" or name == "sqlite_autoindex_modules_1" or (name == "meta" and kind ~= "overflow") then
+    elseif name == "modules" or name == "sqlite_schema" or name == "sqlite_autoindex_modules_1" or name == "meta" then
+      -- `meta` includes its overflow pages: a lookup of one key can read the long value of another (`stamp_extras`).
       head[#head + 1] = page
     end
   end

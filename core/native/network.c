@@ -1,0 +1,375 @@
+/* The network of the native host: what a program opens as
+ * `/dev/url/<url>`. A connection by `tcp:` is one of the system's, made in a
+ * thread of its own, as to look a name up holds the thread that asks. The
+ * ports that programs listen at are the host's own and no port of the
+ * system, so no other app reaches them. */
+
+#include "inside.h"
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+/* As [`cosmic.net`] dials: each attempt starts so long after the one before,
+ * or as that fails, and at most so many addresses are tried. */
+#define NEXT_MS 250
+#define TRIED_MOST 8
+
+/* A connection that is made still. */
+struct connecting {
+  /* By `connections`: the stream, NULL once the program closed it. */
+  struct open *open;
+  /* The other end of the stream's `ear`, which tells each of the other's
+   * end. */
+  int bell;
+  char host[256];
+  int port;
+  /* Whether an address of a private network is refused. */
+  bool public_only;
+};
+static pthread_mutex_t connections = PTHREAD_MUTEX_INITIALIZER;
+
+bool host_connecting (struct open *open) {
+  if (open->is != IS_SOCKET) return false;
+  pthread_mutex_lock(&connections);
+  bool still = open->connecting != NULL;
+  pthread_mutex_unlock(&connections);
+  return still;
+}
+
+void host_forget_connection (struct open *open) {
+  pthread_mutex_lock(&connections);
+  if (open->connecting != NULL) open->connecting->open = NULL;
+  open->connecting = NULL;
+  pthread_mutex_unlock(&connections);
+}
+
+/* Returns true if the 4 bytes at `at` are no address of the open internet. */
+static bool private4 (const unsigned char *at) {
+  return at[0] == 0 || at[0] == 10 || at[0] == 127 || at[0] >= 224 || (at[0] == 100 && (at[1] & 0xc0) == 64) || (at[0] == 169 && at[1] == 254) ||
+    (at[0] == 172 && (at[1] & 0xf0) == 16) || (at[0] == 192 && at[1] == 168) || (at[0] == 192 && at[1] == 0 && at[2] == 0) || (at[0] == 198 && (at[1] & 0xfe) == 18);
+}
+
+static bool private_address (const struct sockaddr *address) {
+  if (address->sa_family == AF_INET) return private4((const unsigned char *)&((const struct sockaddr_in *)(const void *)address)->sin_addr);
+  const unsigned char *at = ((const struct sockaddr_in6 *)(const void *)address)->sin6_addr.s6_addr;
+  static const unsigned char zeros[12], nat64[12] = { 0, 0x64, 0xff, 0x9b };
+  if (memcmp(at, zeros, 10) == 0 && at[10] == 0xff && at[11] == 0xff) return private4(at + 12);
+  if (memcmp(at, nat64, 12) == 0) return private4(at + 12);
+  /* 6to4 holds an IPv4 address too. All else that is open is in 2000::/3. */
+  if (at[0] == 0x20 && at[1] == 0x02) return private4(at + 2);
+  return (at[0] & 0xe0) != 0x20;
+}
+
+/* Begins a connection to `to`. Returns its socket, or -1 and an errno. */
+static int begins (const struct addrinfo *to) {
+  int fd = host_owns(socket(to->ai_family, SOCK_STREAM, 0)), on = 1;
+  if (fd < 0) return -1;
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+  if (connect(fd, to->ai_addr, to->ai_addrlen) == 0 || errno == EINPROGRESS) return fd;
+  int number = errno;
+  close(fd);
+  errno = number;
+  return -1;
+}
+
+/* Connects to the first of `list` that answers, each family in turn. Returns
+ * its socket, or -1 and why the last was refused in `*number`. Ends once
+ * nobody waits. */
+static int race (struct addrinfo **list, size_t count, int bell, int *number) {
+  struct pollfd all[TRIED_MOST + 1] = { { .fd = bell, .events = POLLHUP } };
+  size_t started = 0, open = 0;
+  int won = -1;
+  int64_t next = 0;
+  while (won < 0 && (started < count || open > 0)) {
+    int64_t now = host_now(1);
+    if (started < count && (open == 0 || now >= next)) {
+      int fd = begins(list[started++]);
+      if (fd < 0) {
+        *number = errno;
+        continue;
+      }
+      all[++open] = (struct pollfd){ .fd = fd, .events = POLLOUT };
+      next = now + NEXT_MS * 1000000ll;
+    }
+    int limit = started < count ? (int)((next - now) / 1000000) + 1 : -1;
+    if (poll(all, (nfds_t)open + 1, limit) < 0 && errno != EINTR) break;
+    if (all[0].revents != 0) break;
+    for (size_t i = open; i > 0 && won < 0; i--) {
+      if (all[i].revents == 0) continue;
+      int trouble = 0;
+      socklen_t size = sizeof trouble;
+      if (getsockopt(all[i].fd, SOL_SOCKET, SO_ERROR, &trouble, &size) != 0) trouble = errno;
+      if (trouble == 0) won = all[i].fd;
+      else {
+        *number = trouble;
+        close(all[i].fd);
+      }
+      all[i] = all[open--];
+    }
+  }
+  for (size_t i = 1; i <= open; i++) if (all[i].fd != won) close(all[i].fd);
+  return won;
+}
+
+static void *connects (void *given) {
+  struct connecting *one = given;
+  struct addrinfo hints = { .ai_socktype = SOCK_STREAM }, *found = NULL, *list[TRIED_MOST];
+  sigset_t none;
+  sigemptyset(&none);
+  sigaddset(&none, SIGPIPE);
+  pthread_sigmask(SIG_BLOCK, &none, NULL);
+  char port[8], host[256];
+  int number = EHOSTUNREACH, fd = -1;
+  size_t count = 0, length = strlen(one->host);
+  snprintf(port, sizeof port, "%d", one->port);
+  if (one->host[0] == '[') {
+    memcpy(host, one->host + 1, length - 1);
+    host[length - 2] = '\0';
+  } else strcpy(host, one->host);
+  if (getaddrinfo(host, port, &hints, &found) == 0) {
+    /* The system's order, but with the two families in turn. */
+    for (struct addrinfo *first = found; count < TRIED_MOST && first != NULL;) {
+      int family = count == 0 ? found->ai_family : list[count - 1]->ai_family;
+      struct addrinfo *pick = NULL;
+      first = NULL;
+      for (struct addrinfo *at = found; at != NULL; at = at->ai_next) {
+        bool taken = one->public_only && private_address(at->ai_addr);
+        if (taken) number = EACCES;
+        for (size_t i = 0; i < count; i++) taken = taken || list[i] == at;
+        if (taken || (at->ai_family != AF_INET && at->ai_family != AF_INET6)) continue;
+        if (first == NULL) first = at;
+        if (pick == NULL && (count == 0 || at->ai_family != family)) pick = at;
+      }
+      if (first != NULL) list[count++] = pick != NULL ? pick : first;
+    }
+    if (count > 0) fd = race(list, count, one->bell, &number);
+    freeaddrinfo(found);
+  }
+  pthread_mutex_lock(&connections);
+  if (one->open != NULL) {
+    one->open->fd = fd;
+    if (fd < 0) atomic_store(&one->open->failed, (int)host_errno(number));
+    one->open->connecting = NULL;
+  } else if (fd >= 0) close(fd);
+  pthread_mutex_unlock(&connections);
+  /* Who waits looks again. */
+  close(one->bell);
+  free(one);
+  return NULL;
+}
+
+static uint32_t dials (const char *host, int port, bool public_only, struct open **out) {
+  int ends[2];
+  pthread_t thread;
+  if (host_pipe(ends) != 0) return host_errno(errno);
+  struct connecting *one = host_checked(calloc(1, sizeof *one));
+  *out = host_opened(IS_SOCKET, -1, true);
+  (*out)->ear = ends[0];
+  (*out)->connecting = one;
+  one->open = *out;
+  one->bell = ends[1];
+  one->port = port;
+  one->public_only = public_only;
+  strcpy(one->host, host);
+  int number = pthread_create(&thread, NULL, connects, one);
+  if (number == 0) {
+    pthread_detach(thread);
+    return 0;
+  }
+  close(ends[0]);
+  close(ends[1]);
+  free(one);
+  free(*out);
+  *out = NULL;
+  return host_errno(number);
+}
+
+/* Makes the two ends of a connection within the host. Returns -1 and an errno
+ * if the system gives none. */
+int host_pair (int ends[2]) {
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) return -1;
+  host_owns(ends[0]);
+  host_owns(ends[1]);
+  return 0;
+}
+
+/* Has `fd` wait for the listener at `port`. Returns false if none is there, or
+ * if as many wait as it lets. */
+bool host_awaits (cosmic_host *host, int port, int fd, int pair) {
+  pthread_mutex_lock(&host->lock);
+  struct listener *one = host->ports;
+  while (one != NULL && one->port != port) one = one->next;
+  bool taken = one != NULL && one->count < one->most;
+  if (taken) {
+    char byte = 0;
+    one->waiting = host_checked(realloc(one->waiting, (one->count + 1) * sizeof *one->waiting));
+    one->waiting[one->count++] = (struct waiting){ fd, pair };
+    (void)!write(one->bell, &byte, 1);
+  }
+  pthread_mutex_unlock(&host->lock);
+  return taken;
+}
+
+/* Connects to the listener at `port`. `pair` is 0 for a connection of the
+ * app's. */
+static int joins (cosmic_host *host, int port, int pair) {
+  int ends[2];
+  if (host_pair(ends) != 0) return -errno;
+  if (host_awaits(host, port, ends[0], pair)) return ends[1];
+  close(ends[0]);
+  close(ends[1]);
+  return -ECONNREFUSED;
+}
+
+int cosmic_host_connect (cosmic_host *host, int port) { return joins(host, port, 0); }
+
+static bool listens (cosmic_host *host, int port) {
+  pthread_mutex_lock(&host->lock);
+  struct listener *one = host->ports;
+  while (one != NULL && one->port != port) one = one->next;
+  pthread_mutex_unlock(&host->lock);
+  return one != NULL;
+}
+
+void host_close_listener (cosmic_host *host, struct open *open) {
+  pthread_mutex_lock(&host->lock);
+  struct listener **at = &host->ports;
+  while ((*at)->port != open->port) at = &(*at)->next;
+  struct listener *one = *at;
+  *at = one->next;
+  pthread_mutex_unlock(&host->lock);
+  for (size_t i = 0; i < one->count; i++) close(one->waiting[i].fd);
+  close(one->bell);
+  free(one->waiting);
+  free(one);
+}
+
+/* Takes the next connection to the listener at `port`. */
+static uint32_t accepts (cosmic_host *host, int port, struct open **out) {
+  int fd = -1, pair = 0;
+  pthread_mutex_lock(&host->lock);
+  struct listener *one = host->ports;
+  while (one != NULL && one->port != port) one = one->next;
+  if (one != NULL && one->count > 0) {
+    fd = one->waiting[0].fd;
+    pair = one->waiting[0].pair;
+    memmove(one->waiting, one->waiting + 1, --one->count * sizeof *one->waiting);
+    host_take_byte(one->ear);
+  }
+  pthread_mutex_unlock(&host->lock);
+  if (fd < 0) return W_AGAIN;
+  *out = host_opened(IS_SOCKET, fd, true);
+  (*out)->pair = pair;
+  return 0;
+}
+
+static bool loopback (const char *host) {
+  unsigned char bytes[4];
+  return strcasecmp(host, "localhost") == 0 || strcmp(host, "[::1]") == 0 || (inet_pton(AF_INET, host, bytes) == 1 && bytes[0] == 127);
+}
+
+/* Listens at the port that `words`, `<host>:<port>:<most>`, names, 0 for a
+ * free one. */
+static uint32_t listening (cosmic_host *host, const char *words, struct open **out) {
+  char name[64], *end;
+  const char *last = strrchr(words, ':'), *middle = last;
+  while (middle != NULL && middle > words && *--middle != ':');
+  if (middle == NULL || middle == words || *middle != ':' || (size_t)(middle - words) >= sizeof name) return W_INVAL;
+  memcpy(name, words, (size_t)(middle - words));
+  name[middle - words] = '\0';
+  long port = strtol(middle + 1, &end, 10), most = strtol(last + 1, NULL, 10);
+  unsigned char bytes[4];
+  if (end != last || port < 0 || port > 65535 || most < 1 || (name[0] != '[' && inet_pton(AF_INET, name, bytes) != 1)) return W_INVAL;
+  if (!loopback(name) && strcmp(name, "0.0.0.0") != 0 && strcmp(name, "[::]") != 0) return W_ADDRNOTAVAIL;
+  return host_listens(host, (int)port, (size_t)most, out);
+}
+
+uint32_t host_listens (cosmic_host *host, int port, size_t most, struct open **out) {
+  int ends[2];
+  if (host_pipe(ends) != 0) return host_errno(errno);
+  struct listener *one = host_checked(calloc(1, sizeof *one));
+  uint32_t trouble = 0;
+  pthread_mutex_lock(&host->lock);
+  int wanted = port == 0 ? 49152 : port;
+  for (struct listener *other = host->ports; other != NULL;) {
+    if (other->port != wanted) other = other->next;
+    else if (port != 0 || wanted == 65535) { trouble = W_ADDRINUSE; break; }
+    else {
+      wanted++;
+      other = host->ports;
+    }
+  }
+  if (trouble == 0) {
+    *one = (struct listener){ .port = wanted, .most = most, .ear = ends[0], .bell = ends[1], .next = host->ports };
+    host->ports = one;
+  }
+  pthread_mutex_unlock(&host->lock);
+  if (trouble != 0) {
+    free(one);
+    close(ends[0]);
+    close(ends[1]);
+    return trouble;
+  }
+  *out = host_opened(IS_LISTENER, ends[0], true);
+  (*out)->port = wanted;
+  return 0;
+}
+
+uint32_t host_open_url (program *p, const char *url, struct open **out) {
+  cosmic_host *host = p->host;
+  char name[256] = "", sent[PATH_MOST];
+  int port = 0;
+  bool held = p->policy_count > 0, named = true;
+  /* By this answer a program learns which host it has, also one that is held:
+   * a page has no such URL. */
+  if (strcmp(url, "native:") == 0) return W_EXIST;
+  if (held) {
+    if (!host_reached(url, name, &port, sent)) return W_ACCES;
+    bool allowed = true;
+    pthread_mutex_lock(&host->lock);
+    for (size_t i = 0; i < p->policy_count; i++) {
+      allowed = allowed && host_policy_reaches(p->policies[i], name, port, false);
+      named = named && host_policy_reaches(p->policies[i], name, port, true);
+    }
+    pthread_mutex_unlock(&host->lock);
+    if (!allowed) return W_ACCES;
+    url = sent;
+  }
+  if (strncmp(url, "listen:", 7) == 0) return listening(host, url + 7, out);
+  if (strncmp(url, "accept:", 7) == 0) return accepts(host, atoi(url + 7), out);
+  bool tcp = strncmp(url, "tcp:", 4) == 0;
+  if (tcp && !held) {
+    const char *colon = strrchr(url + 4, ':');
+    if (colon == NULL || colon == url + 4 || (size_t)(colon - url - 4) >= sizeof name) return W_INVAL;
+    memcpy(name, url + 4, (size_t)(colon - url - 4));
+    port = atoi(colon + 1);
+    if (port < 1 || port > 65535) return W_INVAL;
+    size_t length = strlen(name);
+    if (name[0] == '[' && (length < 3 || name[length - 1] != ']')) return W_INVAL;
+  }
+  if (tcp && loopback(name) && listens(host, port)) {
+    int number = atomic_fetch_add(&host->next_pair, 1), fd = joins(host, port, number);
+    if (fd < 0) return host_errno(-fd);
+    *out = host_opened(IS_SOCKET, fd, true);
+    (*out)->pair = number;
+    return 0;
+  }
+  int fd = host->open_url == NULL ? -ENOENT : host->open_url(host->data, url, held, named);
+  if (fd >= 0) {
+    *out = host_opened(IS_SOCKET, host_owns(fd), true);
+    return 0;
+  }
+  if (fd != -ENOENT) return host_errno(-fd);
+  return tcp ? dials(name, port, held && !named, out) : W_NOENT;
+}

@@ -938,11 +938,13 @@ local function functions(decls: {Node}): {Function}
   local known = read[first]
   if known ~= nil then return known end
   -- The first header declaration of each function, by name. A `_wuffs.h` file is not a header here because it is the
-  -- C that the Wuffs compiler made for the single file that includes it ([`internal.build.wuffs_parsers`]).
+  -- C that the Wuffs compiler made for the single file that includes it ([`internal.build.wuffs_parsers`]). Nor are
+  -- the native host's header for the apps that hold it, and wasm2c's of the core, whose C is no file of the tree.
   local prototypes: mut {string: Node} = {}
   for _, decl in ipairs(decls) do
     local file = decl.file or ""
-    if decl.kind == "FunctionDecl" and String.ends_with(file, ".h") and not String.ends_with(file, "_wuffs.h") then
+    if decl.kind == "FunctionDecl" and String.ends_with(file, ".h") and not String.ends_with(file, "_wuffs.h") and
+        not String.ends_with(file, "core/native/host.h") and not String.ends_with(file, "core/native/core.h") then
       local name = name_of(decl)
       if name ~= nil and prototypes[name] == nil then prototypes[name] = decl end
     end
