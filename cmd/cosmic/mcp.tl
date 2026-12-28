@@ -2,8 +2,9 @@
 --- read a resource or fill a prompt. It prints the response as one line of JSON.
 ---
 --- The server is either a program started by `cosmic mcp` or a server at `--url`. For a program, `cosmic mcp` runs
---- every word after `--` and speaks to it over stdin and stdout. If the first word is a `.tl` file, `cosmic mcp` runs
---- it as `cosmic <file.tl>` does; a name with no slash is found on the PATH. The program inherits stderr.
+--- every word after `--` and speaks to it over stdin and stdout. If the first word is a `.tl` file, or a path
+--- with a slash to a folder that holds a `main.tl`, `cosmic mcp` runs it as `cosmic <file.tl>` does. Any other name
+--- with no slash is found on the PATH. The program inherits stderr.
 ---
 --- For `--url`, `cosmic mcp` speaks over Streamable HTTP. `--token-env` names an environment variable holding the
 --- bearer token (never passed on the command line, where `ps` shows it). The token is sent over plain `http://` only

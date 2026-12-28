@@ -284,14 +284,16 @@ local function test_a_lua_file_is_refused_and_not_run(tmp: string)
     tostring(other.stderr))
 end
 
---- A folder that holds a main.tl runs that file with the words after it, on every way to run a file, and a verb of
---- the same name comes first.
+--- A folder that holds a main.tl runs that file with the words after it, in a tree run and in a
+--- standalone one, and a verb of the same name comes first.
 local function test_a_folder_runs_its_main(tmp: string)
   local body = 'return function(argv: {string}): integer\n  print(argv[0], table.unpack(argv))\n  return #argv\nend\n'
   local root = tree_of(tmp, "folders", { ["cmd/hi/main.tl"] = 'local word = require("word")\nprint(word)\n' .. body,
     ["word.tl"] = 'local word: string = "own"\nreturn word\n', ["build/main.tl"] = body })
-  local function said(line: {string}, code: integer, out: string)
-    local started = Test.cosmic(line, { cwd = root, stdout = "capture", stderr = "capture",
+  local function said(line: {string}, code: integer, out: string, alone?: string)
+    local env = Test.environment()
+    if alone ~= nil then env["COSMIC_STANDALONE"] = alone end
+    local started = Test.cosmic(line, { cwd = root, env = env, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(60) })
     local result = assert(Child.run(started.argv, started.options))
     assert(result.code == code and result.stdout == out,
@@ -301,6 +303,7 @@ local function test_a_folder_runs_its_main(tmp: string)
   said({ "./cmd/hi/" }, 0, "own\n./cmd/hi/main.tl\n")
   said({ "./build", "a" }, 1, "./build/main.tl\ta\n")
   said({ "--standalone", "build", "a" }, 1, "build/main.tl\ta\n")
+  said({ "./build", "a" }, 1, "./build/main.tl\ta\n", "1")
   local verb = run_in(root, "build")
   assert((verb.stdout or ""):find("/bin/hi", 1, true) ~= nil or
       (verb.stderr or ""):find("build: ", 1, true) ~= nil, tostring(verb.stdout) .. tostring(verb.stderr))
@@ -309,11 +312,13 @@ end
 --- A word that names no program is refused with what to run instead.
 local function test_a_folder_without_a_main_says_what_to_run(tmp: string)
   local root = tree_of(tmp, "none", { ["cmd/hi/main.tl"] = "return 0\n", ["cmd/bye/main.tl"] = "return 0\n",
-    ["lib/a.tl"] = "return 1\n", ["hi/a.tl"] = "return 1\n" })
+    ["lib/a.tl"] = "return 1\n", ["hi/a.tl"] = "return 1\n", ["dir.tl/main.tl"] = "return 0\n", ["empty.tl/a.txt"] = "" })
   local cases: {string:string} = {
-    ["cmd"] = "cmd is a folder with no main.tl, so it is no program; the programs in it: cmd/bye, cmd/hi\n",
-    ["lib"] = "lib is a folder with no main.tl, so it is no program: name a .tl file in it, or write its main.tl\n",
-    ["hi/"] = "hi/ is a folder with no main.tl, so it is no program; did you mean cmd/hi?\n",
+    ["cmd"] = "cmd is a folder with no main.tl, so it is not a program; the programs in it: cmd/bye, cmd/hi\n",
+    ["lib"] = "lib is a folder with no main.tl, so it is not a program: name a .tl file in it, or write its main.tl\n",
+    ["hi/"] = "hi/ is a folder with no main.tl, so it is not a program; did you mean cmd/hi?\n",
+    ["."] = ". is a folder with no main.tl, so it is not a program; the programs in it: ./dir.tl\n",
+    ["empty.tl"] = "empty.tl is a folder with no main.tl, so it is not a program: name a .tl file in it, or",
     ["cmd/no"] = "cmd/no: No such file or directory\n",
   }
   for word, why in pairs(cases) do

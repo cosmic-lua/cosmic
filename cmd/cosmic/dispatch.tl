@@ -70,17 +70,11 @@ local function program_meant(word: string): string
     "; did you mean " .. folder .. "?" else "" end
 end
 
---- Returns the refusal of `word`, which is neither a Teal source nor a folder that holds a main.tl. The refusal says
---- what `word` is and what to run instead.
-local function not_runnable(word: string): string
-  local there, trouble = require("cosmic.fs").status(word)
-  if there == nil then return tostring(trouble) end
-  if not there.is_dir then
-    return word .. " is not a Teal source: cosmic runs a file that ends in .tl, or a folder that holds a main.tl"
-  end
+--- Returns the refusal of the folder `word`, which holds no main.tl. The refusal says what to run instead.
+local function no_program(word: string): string
   local meant = program_meant(word)
   local within = require("internal.build.program_folder").within(word)
-  return word .. " is a folder with no main.tl, so it is no program" .. (if meant ~= "" then meant
+  return word .. " is a folder with no main.tl, so it is not a program" .. (if meant ~= "" then meant
     elseif #within > 0 then "; the programs in it: " .. table.concat(within, ", ")
     else ": name a .tl file in it, or write its main.tl" end)
 end
@@ -108,7 +102,7 @@ local function module_of(root: string, file: string): string?, string
       (relative:gsub("%.lua$", ".tl")) .. " and run `cosmic fix` on it to see what the checker asks of it"
   end
   if not String.ends_with(relative, ".tl") then
-    return nil, not_runnable(file)
+    return nil, file .. " is not a Teal source: cosmic runs a file that ends in .tl, or a folder that holds a main.tl"
   end
   local name = relative:gsub("/init%.tl$", ""):gsub("%.tl$", "")
   return (name:gsub("/", ".")), ""
@@ -260,6 +254,12 @@ local function run(file: string, argv: {string}): integer
   local tree = require("internal.build.tree")
   local build_paths = require("internal.build.paths")
   local work = require("internal.build.work")
+  -- [`Dispatch.main`] has put the main.tl in place of a folder that holds one.
+  local there, _ = require("cosmic.fs").status(file)
+  if there ~= nil and there.is_dir then
+    log:complain(no_program(file))
+    return 5
+  end
   local tree_root, trouble = root_of(file)
   if tree_root == nil then
     log:complain(trouble)
