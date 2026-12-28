@@ -16,17 +16,14 @@ local record Middleware
     format?: function(Types.Request, Types.Response, integer): string
     --- Whether to leave a request out of the log.
     skip?: function(Types.Request): boolean
-    --- Log the query string too (false): a token in a query would be
-    --- written down.
+    --- Log the query string too (default false). Off by default because a token in a query string would be logged.
     log_query?: boolean
   end
 end
 
---- `handler` with `stack` folded around it: the first of `stack` is
---- outermost, as it sees the request first and the response last. A
---- [`Web.abort`] raised by a middleware or by what is below it becomes a
---- response at that layer, so the middleware outside it sees the error
---- page as a response (any other raise passes through).
+--- Wraps `handler` with `stack`, with the first entry outermost so it sees the request first and the response last. A
+--- [`Web.abort`] raised by a middleware or below it becomes a response at that layer, so outer middleware sees the
+--- error page as a response. Any other raised error passes through.
 function Middleware.compose(stack: {Types.Middleware}, handler: Types.Handler): Types.Handler
   local composed = handler
   for i = #stack, 1, -1 do

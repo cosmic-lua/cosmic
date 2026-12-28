@@ -3,6 +3,7 @@
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Measured = require("internal.cosmic.measured")
+local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 
 -- `relaunch` lives in the raw process table under the reserved `internal.cosmic.` namespace. See cosmic/store.tl for
@@ -347,16 +348,95 @@ function Proc.color(fd: integer): boolean
   return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
 end
 
+--- Copies `fd` to a descriptor that stays open after another program replaces this one. The copy gets number 10 or the
+--- next that is free, because a script names only descriptors of one digit. Returns nil and a Failure if the copy fails.
+local function passed_on(fd: integer): (integer) | (nil, Failure)
+  local number = 10
+  while true do
+    local taken, _ = sys.fstat(number)
+    if taken == nil then break end
+    number = number + 1
+  end
+  -- A descriptor closes when another program starts, unless dup2 made it.
+  local made, why, errno = sys.dup2(fd, number)
+  if not made then return nil, Failure.of_errno(errno, why) end
+  return number
+end
+
+--- Returns a pipe that holds `keys`, the keys of the mounted volumes, and stays open for the next program
+--- ([`passed_on`]). Returns nil and a Failure if it cannot be made.
+local function keys_passed_on(keys: string): (integer) | (nil, Failure)
+  local reader, trouble = Mounts.pipe_of(keys)
+  if reader == nil then
+    return nil, Failure.new("the keys of the mounted volumes: " .. trouble)
+  end
+  local kept, why = passed_on(reader)
+  local _, _ = sys.close(reader)
+  if kept == nil then return nil, why end
+  return kept
+end
+
 --- Replaces this process with the program named by `argv[1]`, keeping the same process id. `argv` and `opts.env` work
 --- as in [`Child.start`]: `argv[1]` is both the path and the program's own name, and `opts.env` is the whole
 --- environment (defaulting to this process's own). No shell is involved, and no `PATH` is searched. Returns only when
 --- it fails, with a [`Failure`] about the path.
+---
+--- The program has the mounted volumes ([`cosmic.volume`]) and the current directory, as one started by
+--- [`Child.start`] has, but no file of a volume that is open here. A program stored in a volume runs from a copy. The
+--- next start from a volume after that program ends removes the copy.
 function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
-  local path = argv[1]
-  if path == nil then error("proc: argv is empty", 2) end
-  local environment = if opts ~= nil then opts.env else nil end
-  local _, _, errno = sys.execve(path, argv, environment or sys.environ())
-  return Failure.system(errno, path)
+  local named = argv[1]
+  if named == nil then error("proc: argv is empty", 2) end
+  local path = named
+  local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
+  local mounted = Mounts.now
+  -- What is open to be passed on: the pipe with the keys of the volumes, and the lock of the copy.
+  local passed: mut {integer} = {}
+  local copy: Mounts.Copied? = nil
+  local before: string? = nil
+  if mounted ~= nil then
+    local handed = mounted.handed()
+    local told = ""
+    if handed.keys ~= nil then
+      local kept, why = keys_passed_on(handed.keys)
+      if kept == nil then return why end
+      passed[1] = kept
+      told = Mounts.told(kept) or ""
+    end
+    local given: mut {string: string} = {}
+    for name, value in pairs(environment) do
+      given[name] = value
+    end
+    given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    environment = given
+    local copied, why, code = mounted.program(path)
+    if copied ~= nil then
+      copy, path = copied, copied.path
+      if copied.lock ~= nil then
+        -- Without it the copy still runs, but the next start may remove it.
+        local lock, _ = passed_on(copied.lock)
+        if lock ~= nil then passed[#passed + 1] = lock end
+      end
+    elseif why ~= "" then
+      for _, fd in ipairs(passed) do
+        local _, _ = sys.close(fd)
+      end
+      return Failure.of_errno(code, why, named)
+    end
+    -- The system has another directory for one in a volume.
+    if handed.cwd ~= nil then
+      local current, _ = sys.getcwd()
+      before = current
+      local _, _ = sys.chdir(handed.cwd)
+    end
+  end
+  local _, _, errno = sys.execve(path, argv, environment)
+  if before ~= nil then local _, _ = sys.chdir(before) end
+  if copy ~= nil and copy.remove ~= nil then local _, _ = copy.remove() end
+  for _, fd in ipairs(passed) do
+    local _, _ = sys.close(fd)
+  end
+  return Failure.system(errno, named)
 end
 
 return Proc

@@ -1,5 +1,4 @@
---- What a page shows of each element, for the two that write a page's words: [`cosmic.html.tree`]'s text and
---- [`cosmic.html.markdown`].
+--- What a page shows of each element, shared by [`cosmic.html.tree`] and [`cosmic.html.markdown`].
 --- @computes
 
 local record Shown
@@ -11,7 +10,7 @@ local record Shown
   KEEPS_SPACES: {string: boolean}
 end
 
---- The words of `text` as a set.
+--- Returns the words of `text` as a set.
 function Shown.set(text: string): {string: boolean}
   local out: mut {string: boolean} = {}
   for word in text:gmatch("%S+") do

@@ -1,13 +1,10 @@
---- What the code [`cosmic.template`] writes calls: what an `{{if}}` asks
---- ([`Slots.filled`]), and for the slots of an `html` template one function for each place a slot may stand, which takes the
---- types the place takes and returns the value escaped for it. Private to
---- generated code, which is any module with a template.
+--- Helpers called by code that [`cosmic.template`] generates: [`Slots.filled`] for `{{if}}` conditions, and for
+--- `html` templates one function for each place a slot can appear. Each slot function takes the types allowed in that
+--- place and returns the value escaped for it. Private to generated code (any module with a template).
 ---
---- Each returns a plain string, which goes into the page's pieces with the
---- template's literal text. The page alone is made a [`Html.SafeHtml`],
---- once: a safe value for each slot would be two allocations for a string
---- that is only read back. A program escapes with [`cosmic.html`], whose
---- types say what a string has been escaped for.
+--- Each function returns a plain string that joins the template's literal text in the page's pieces. Only the
+--- finished page becomes a [`Html.SafeHtml`]: a safe value for each slot would be two allocations for a string that
+--- is only read back. A program escapes with [`cosmic.html`], whose types say what a string has been escaped for.
 --- @public
 --- @computes
 
@@ -39,9 +36,9 @@ local record Slots
   selector: function(v: raw_html.SafeSelector): string
   --- The whole of an `hx-trigger`.
   trigger: function(v: raw_html.SafeTrigger): string
-  --- Whether an `{{if}}` or a `{{with}}` holds of `v`, in a `text` template too: it does not of `nil`, `false`, `""`, a
-  --- safe value of [`cosmic.html`] that holds `""` or a table with no key (an empty list or map, or a record with no field
-  --- set), and does of anything else, `0` among them.
+  --- Returns whether `{{if}}` or `{{with}}` holds for `v`, in a `text` template too. Returns false for `nil`,
+  --- `false`, `""`, a safe value of [`cosmic.html`] that holds `""`, or a table with no key (an empty list or map, or
+  --- a record with no field set). Returns true for anything else, including `0`.
   filled: function(v: any): boolean
 end
 

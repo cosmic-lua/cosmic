@@ -4,22 +4,17 @@
 ---
 ---     local store = SessionCookie.store{ keys = assert(Secret.keys_from_env("SESSION_KEYS")) }
 ---
---- **The cookie is signed, not encrypted.** Anyone holding it can read
---- what is in it (it is base64url of JSON), so never keep a secret, another
---- user's data or anything the user must not see. A signed cookie cannot be
---- revoked either: logout clears it in the browser, but a copy stays valid
---- until it expires. For sessions that gate authority, use
---- [`cosmic.web.session.sqlite`], or keep a per-user version in the session
---- and compare it with the database. The token's `v` field is the version
---- hook for an encrypted store, which nothing needs yet.
+--- **The cookie is signed, not encrypted.** Anyone holding the cookie can read its contents (base64url of JSON).
+--- Never store a secret, another user's data or anything the user must not see. A signed cookie cannot be revoked
+--- either: logout clears it in the browser, but a copy stays valid until it expires. For sessions that gate
+--- authority, use [`cosmic.web.session.sqlite`], or keep a per-user version in the session and compare it with the
+--- database. The token's `v` field is the version hook for an encrypted store, which nothing needs yet.
 ---
---- The token is `base64url(payload) "." base64url(mac)`, the payload JSON
---- `{v, c = created, e = expires, d = values}`, the MAC over the store's
---- context, the cookie's name and the encoded payload, so a token minted for
---- one cookie is no good as another. The expiry is in the payload and
---- checked here; the cookie's `Max-Age` is advisory. `keys` rotates:
---- `{ new, old }` signs with `new` and verifies with both, and a session
---- read under `old` is signed again under `new` at once.
+--- The token is `base64url(payload) "." base64url(mac)`. The payload is JSON
+--- `{v, c = created, e = expires, d = values}`. The MAC covers the store's context, the cookie's name and the encoded
+--- payload, so a token minted for one cookie is invalid for another. The expiry is in the payload and checked here.
+--- The cookie's `Max-Age` is advisory. `keys` rotates: `{ new, old }` signs with `new` and verifies with both, and a
+--- session read under `old` is signed again under `new` at once.
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -48,8 +43,8 @@ local VERSION <const> = 1
 --- The payload nests the values one level down.
 local DEPTH <const> = Session.MAX_DEPTH + 1
 
---- The store: see this module's description. Raises for no key, a key
---- [`Secret.check`] refuses, or more than five.
+--- Returns a signed-cookie session store (see the module description). Raises if `opts.keys` is empty, has more than
+--- five keys, or contains a key [`Secret.check`] refuses.
 function SessionCookie.store(opts: SessionCookie.Options): Session.Store
   local supplied = opts.keys
   if #supplied < 1 or #supplied > 5 then

@@ -6,6 +6,7 @@
 --- [`cosmic.sys`]: why, and an errno.
 
 local Failure = require("cosmic.failure")
+local MountedFiles = require("internal.cosmic.mounted_files")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
@@ -129,16 +130,7 @@ local S_IFDIR <const> = 0x4000
 local S_IFLNK <const> = 0xa000
 
 --- A row of the table `file`.
-local record Node
-  id: integer
-  path: string?
-  kind: sys.Kind
-  mode: integer
-  size: integer
-  modified: integer
-  changed: integer
-  target: string
-end
+local type Node = MountedFiles.Node
 
 local function node_of(row: Sqlite.Row): Node
   local kind = row:text(3)
@@ -196,13 +188,9 @@ local RESERVED <const> = 2
 local PENDING <const> = 3
 local EXCLUSIVE <const> = 4
 
---- An open file, as the owner of a lock.
-local record Holder
-  --- The file beside the database whose lock is this one's; -1 where it took none yet.
-  mut lock: integer
-end
+local type Holder = MountedFiles.Holder
 
-local class VolumeFiles
+local class VolumeFiles is MountedFiles.Files
   db: Files
   --- The number every [`sys.Stat`] of a file here has as its device.
   device: integer
@@ -295,6 +283,26 @@ local class VolumeFiles
       names[row:bytes(1):sub(#prefix + 1)] = if kind == "dir" then "dir" elseif kind == "link" then "link" else "file" end
     end
     return names
+  end
+
+  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
+    return self:make(path, "file", mode)
+  end
+
+  function open(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)
+    if how.empties then
+      local cut, why, errno = self:resize(node.id, 0)
+      if not cut then return nil, why, errno end
+    end
+    return node.id
+  end
+
+  function connect(self, _: Node, _: MountedFiles.Opening): (integer) | (nil, string, integer)
+    return nil, refused(sys.EPERM)
+  end
+
+  function settle(self, _: integer): (true) | (false, string, integer)
+    return true
   end
 
   --- Marks the directory that holds `path` changed at `at`. Nothing where it is one; else why there can be nothing at `path`.
@@ -714,7 +722,7 @@ Module.EBUSY = EBUSY
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

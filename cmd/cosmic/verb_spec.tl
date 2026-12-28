@@ -1,81 +1,66 @@
---- The record every verb module's `spec` is, defined once so a verb is
---- registered by one value in its own module (listed in cmd/cosmic/verb_list.tl)
---- rather than by a line in each place that has to know it: the dispatch
---- table, the set of verbs that print no summary, the help prose that says
---- how a verb exits, and the cases in cmd/cosmic/verb_cases.tl.
---- What a person reads about a verb -- its description and options -- stays
---- in its module of [`cmd.cosmic.cli`] (cmd/cosmic/help/<verb>.tl).
+--- The record type for every verb module's `spec`. Defining it once lets a verb register through one value in its own
+--- module (listed in cmd/cosmic/verb_list.tl) instead of adding lines to the dispatch table, the no-summary set, the
+--- exit-status help prose, and cmd/cosmic/verb_cases.tl. A verb's description and options stay in its
+--- [`cmd.cosmic.cli`] module (cmd/cosmic/help/<verb>.tl).
 
 local Flags = require("cosmic.flags")
 
 local record verb_spec
   --- What a verb's module says about itself.
   record Spec
-    --- The word that names it on the command line; the overview of `cmd.cosmic.help.<name>` is its prose.
+    --- The word that names the verb on the command line. Its prose is the overview of `cmd.cosmic.help.<name>`.
     name: string
-    --- Runs the command line, `name` at slot 1, and returns the exit code; nil for a verb that has `parsed` and
-    --- runs no program ([`program_slot`]): it is run by the line read alone.
+    --- Runs the command line with `name` at slot 1 and returns the exit code. Nil for a verb that defines `parsed`
+    --- and runs no program ([`program_slot`]), because the parsed command line runs it directly.
     run?: function(argv: {string}): integer
-    --- Runs the line [`Flags.dispatch`] already read for [`cmd/cosmic/dispatch.tl`] ([`verb_spec.read`]), so the
-    --- line is parsed once; nil for a verb that reads its own line in `run`.
+    --- Runs the command line that [`Flags.dispatch`] already parsed for [`cmd/cosmic/dispatch.tl`]
+    --- ([`verb_spec.read`]), so the line is parsed once. Nil for a verb that parses its own line in `run`.
     parsed?: function(read: verb_spec.Read): integer
-    --- True when the verb prints no summary, its output being data for a
-    --- pipe and its exit status saying how it went, and the tool's
-    --- staleness is not checked after it.
+    --- True when the verb prints no summary and skips the post-run staleness check. Its output is data for a pipe,
+    --- and its exit status reports the result.
     bare: boolean
-    --- True when a tool older than the tree rebuilds itself before the verb's
-    --- line is read, for a verb that does not check as it goes ([`internal.build.reboot`]'s
-    --- `stale_exit`): one whose rows, or whose own code, are the tree's.
+    --- True when a tool older than the tree rebuilds itself before reading the verb's command line. Used for a verb
+    --- whose rows or own code come from the tree and that does not check staleness as it runs
+    --- ([`internal.build.reboot`]'s `stale_exit`).
     fresh?: boolean
-    --- True for a verb that only reads the tree's databases: it waits for
-    --- no other run's lock, the working database's write lock or the
-    --- checkout's rebuild lock ([`internal.build.rebuild_lock`]), and reads
-    --- what is there. It writes only where no other run holds the lock it
-    --- writes under: its staleness check stages the tree, makes a working
-    --- database of another schema again ([`work.try_open_remaking`]) and
-    --- rebuilds a stale tool ([`reboot.stale_exit`]); and, where that check
-    --- held the tool to the tree ([`reboot.unchecked`]), its lookup builds
-    --- ([`rebuild.here`]) and `todos` stages and blames. It marks `sql` too, which opens a database
-    --- read-only and checks no staleness, as the contract it keeps. A verb
-    --- that writes waits, as its build would.
+    --- True for a verb that only reads the tree's databases. It reads what is there without waiting for another run's
+    --- lock, either the working database's write lock or the checkout's rebuild lock
+    --- ([`internal.build.rebuild_lock`]). It writes only when no other run holds the lock it writes under. Its
+    --- staleness check stages the tree, recreates a working database of another schema ([`work.try_open_remaking`])
+    --- and rebuilds a stale tool ([`reboot.stale_exit`]). When that check held the tool to the tree
+    --- ([`reboot.unchecked`]), its lookup builds ([`rebuild.here`]) and `todos` stages and blames. This field also
+    --- marks `sql`, which opens a database read-only and checks no staleness, as the contract it keeps. A verb that
+    --- writes waits, as its build would.
     reads?: boolean
-    --- False when, after the verb refuses its command line (exit 2),
-    --- [`cmd/cosmic/dispatch.tl`] does not ask whether a tool older than the
-    --- tree refused an option the tree added, as it asks of other verbs:
-    --- for one that asks before it reads its line (`help`, `todos`), or
-    --- that must never stage the tree to ask (`sql`). A bare verb, and a
-    --- `fresh` one, which was asked about before it ran, never are.
+    --- False when [`cmd/cosmic/dispatch.tl`] does not recheck the tool after the verb refuses its command line (exit
+    --- 2). Other verbs check whether a tool older than the tree refused an option the tree added. False is for verbs
+    --- that check before reading their line (`help`, `todos`) or must never stage the tree to check (`sql`). Bare
+    --- verbs and `fresh` verbs (checked before they run) are never rechecked.
     recheck_on_refusal?: boolean
-    --- True when the verb's line is its own to read, and [`cmd/cosmic/dispatch.tl`] does not have Flags.dispatch
-    --- refuse it first: one whose line may name no subcommand though `list` is typed by its name too (`bom`,
-    --- `todos`), which a [`Flags.Command`] cannot say.
+    --- True when the verb reads its own command line and [`cmd/cosmic/dispatch.tl`] does not let Flags.dispatch
+    --- refuse it first. Used for verbs whose line may name no subcommand even though `list` is typed by its name too
+    --- (`bom`, `todos`), which [`Flags.Command`] cannot express.
     own_line?: boolean
-    --- True when a failure, too, ends in a summary on stderr: what the run
-    --- found nothing of (`docs`, `uses`, `todos`) or what is left to
-    --- fix (`fix`). Another verb summarizes only a run that passed; a
-    --- failure's complaint says why.
+    --- True when a failure also ends with a summary on stderr: what the run found nothing of (`docs`, `uses`,
+    --- `todos`) or what is left to fix (`fix`). Other verbs summarize only passing runs. On failure, their error
+    --- message says why.
     summarizes_failure?: boolean
-    --- The sentence `cosmic help <verb>` gives a bare verb's output and exit codes
-    --- ("`json` prints its value ... and exits 0 when it ..."), starting
-    --- with its name in backticks, on one line: help wraps it. Nil for a
-    --- verb that is not bare, which `cosmic help exit` covers.
+    --- One-line sentence that `cosmic help <verb>` prints for a bare verb's output and exit codes ("`json` prints its
+    --- value ... and exits 0 when it ..."). It starts with the verb's name in backticks, and help wraps it. Nil for
+    --- non-bare verbs, which `cosmic help exit` covers.
     exits?: string
-    --- Why cmd/cosmic/verb_cases.tl holds the verb to no pass, fail and refusal
-    --- cases, when it has none.
+    --- Why cmd/cosmic/verb_cases.tl requires no pass, fail or refusal cases for the verb, when it has none.
     passthrough?: string
-    --- For a verb that runs another program, the slot of that program in
-    --- its command line (nil when it names none): the words from it on
-    --- are the program's own, so `cosmic <verb> prog --help` runs prog with
-    --- `--help` rather than asking for the verb's help, which only the
-    --- words before it can.
+    --- For a verb that runs another program, returns that program's slot in `argv` (nil when `argv` names none).
+    --- Words from that slot on belong to the program, so `cosmic <verb> prog --help` runs prog with `--help`. Only
+    --- words before that slot can ask for the verb's help.
     program_slot?: function(argv: {string}): integer?
-    --- The verb's section of doc/guides/quickstart.md: the text of its `## `
-    --- heading, without the marks, or a string beginning "none: " that says
-    --- why the quickstart has none. cmd/cosmic/verb_list_test.tl holds it to
-    --- a heading the guide has.
+    --- The verb's `## ` heading text in doc/guides/quickstart.md (without the marks), or a string starting with
+    --- "none: " explaining why the guide has no section for it. cmd/cosmic/verb_list_test.tl checks that the heading
+    --- exists in the guide.
     guide: string
-    --- The test modules of the verb ("cmd.cosmic.json_test"), at least one, each a
-    --- test of the tree, so a verb is never listed with nothing to hold it.
+    --- The verb's test modules ("cmd.cosmic.json_test"). Must list at least one test in the tree so every verb is
+    --- tested.
     tests: {string}
   end
 
@@ -83,16 +68,16 @@ local record verb_spec
   record Read
     --- The line's options and words, as the command it chose read them.
     line: Flags.Parsed
-    --- The words that name the subcommand that read it, outermost first (`{ "trim", "compiles" }`); none for the
-    --- verb itself.
+    --- The subcommand words that read the line, outermost first (`{ "trim", "compiles" }`). Empty for the verb
+    --- itself.
     path: {string}
     --- The whole line, the verb's name at slot 1: what a stale tool runs again once it is rebuilt.
     argv: {string}
   end
 end
 
---- `command` as [`verb_spec.read`] hands it to Flags.dispatch: its options, usage and subcommands, each with a `run`
---- that only keeps the line it is given in `read`, and the words that name it.
+--- Returns a copy of `command` for [`verb_spec.read`] to pass to Flags.dispatch. Keeps its options, usage and
+--- subcommands, but replaces each `run` so it only records the parsed line and subcommand path in `read`.
 local function described_only(command: Flags.Command, read: mut {verb_spec.Read}, path: {string}, argv: {string}): Flags.Command
   local given = command.subcommands
   local subcommands: mut {string:Flags.Command} = {}
@@ -112,11 +97,10 @@ local function described_only(command: Flags.Command, read: mut {verb_spec.Read}
     end }
 end
 
---- The line `argv` of the verb `verb` (its name at slot 1), whose options and subcommands `command` names, as
---- Flags.dispatch reads it. Why it refuses the line is the one wording every verb refuses an option or a
---- subcommand with ("time: no such command: tme; usage: cosmic time <add|between|convert|now> ..."). Nothing is
---- run. Returns why the line is refused, or "", then what was read; nil where the line is refused or asks for
---- help, then the help the line asks for, or "".
+--- Reads `argv` (with `verb` at slot 1) through Flags.dispatch using the options and subcommands in `command`,
+--- without running anything. Refusal messages use the standard wording shared by all verbs ("time: no such command:
+--- tme; usage: cosmic time <add|between|convert|now> ..."). Returns three values: the refusal reason (or ""), what
+--- was read (nil when refused or help was requested), and the requested help text (or "").
 function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): string, verb_spec.Read?, string
   local read: mut {verb_spec.Read} = {}
   local ran, why = Flags.dispatch(argv, 1, { [verb] = described_only(command, read, {}, argv) }, "cosmic")
@@ -124,10 +108,10 @@ function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): s
   return "", read[1], ran.help
 end
 
---- Runs the line `argv` of the verb `verb` as cmd/cosmic/dispatch.tl does: read by [`verb_spec.read`], then run
---- by `parsed`; for a verb's `run`, which its tests call with a line of their own. A refused line goes to `err`
---- after "cosmic: " and returns 2; help asked for goes to `out` and returns 0. `command` is the verb's options
---- and subcommands. `argv` is the line, the verb's name at slot 1.
+--- Runs `argv` (with `verb` at slot 1) as cmd/cosmic/dispatch.tl does: reads it with [`verb_spec.read`] and passes
+--- the result to `parsed`. Used by a verb's `run` function so its tests can call it with custom arguments. `command`
+--- defines the verb's options and subcommands. A refused line writes the reason to `err` with a "cosmic: " prefix and
+--- returns 2. A help request writes the help text to `out` and returns 0.
 function verb_spec.run(verb: string, command: Flags.Command, argv: {string}, parsed: function(read: verb_spec.Read): integer,
                        out: function(text: string), err: function(line: string)): integer
   local refusal, read, help = verb_spec.read(verb, command, argv)

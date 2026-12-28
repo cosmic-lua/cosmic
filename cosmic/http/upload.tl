@@ -5,9 +5,8 @@ local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 
---- The next chunk of `reader`, as its `read` gives it, a raise included
---- as its failure: the body is read in a task the caller never made,
---- whose raise would end the whole run.
+--- Returns the next chunk from `reader` via `read`, turning a raise into a failure. The body is read in a task the
+--- caller did not create, so a raise there would end the whole run.
 local function body_read(reader: Stream.Reader): (string | false) | (nil, Failure)
   local chunk: (string | false)? = nil
   local why: Failure? = nil
@@ -20,8 +19,7 @@ local function body_read(reader: Stream.Reader): (string | false) | (nil, Failur
   return chunk!
 end
 
---- A caller's `reader` as the body of one request, which it stays the
---- caller's to close.
+--- Wraps a caller's `reader` as the body of one request. The caller is responsible for closing `reader`.
 local class Body is Stream.Reader
   reader: Stream.Reader
   --- `opts.body_length`, which the body is held to.
@@ -30,12 +28,11 @@ local class Body is Stream.Reader
   --- The chunk that reached `length`.
   mut held: string
   mut ended: boolean
-  --- Why the body could not be read whole, once it could not.
+  --- The failure that stopped reading the body, once one occurs.
   mut trouble?: Failure
 
-  --- The next chunk, never empty. The one that reaches `length` is given
-  --- only once the read after it ends the body: the server takes the body
-  --- as whole at its last byte, and one that fails must not be taken so.
+  --- Returns the next non-empty chunk. The chunk that reaches `length` is returned only after the next read ends the
+  --- body. The server treats the body as complete at its last byte, so a failing read must not look complete.
   function read(self, _?: integer): (string | false) | (nil, Failure)
     local trouble = self.trouble
     if trouble ~= nil then return nil, trouble end
@@ -82,7 +79,7 @@ local record Upload
   type Body = Body
 end
 
---- `reader` as the body of one request, of `length` bytes when given.
+--- Returns a request body that reads from `reader`, constrained to `length` bytes when given.
 function Upload.body(reader: Stream.Reader, length: integer?): Upload.Body
   local body: Body = { reader = reader, length = length, total = 0, held = "", ended = false, trouble = nil, skip = nil }
   return body

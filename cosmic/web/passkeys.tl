@@ -1,7 +1,6 @@
---- Passkeys for a cosmic.web app: a user registers a passkey, and logs
---- in with it later, through JSON endpoints this middleware handles and
---- a script it serves that calls them from the page. The checks are
---- [`cosmic.webauthn`]'s; what is kept is the session's and a store's.
+--- Passkeys for a cosmic.web app. Users register a passkey and log in with it through JSON endpoints handled by this
+--- middleware and a page script it serves. [`cosmic.webauthn`] performs the checks; the session and a store hold the
+--- state.
 ---
 ---     local Session = require("cosmic.web.session")
 ---     local SessionSqlite = require("cosmic.web.session.sqlite")
@@ -24,55 +23,43 @@
 ---       },
 ---     }
 ---
---- A page loads `/auth/passkey/script.js` and calls
---- `cosmicPasskeys.register()` to add a passkey for the user that `user`
---- names, or `cosmicPasskeys.login()` to log in with one; each returns a
---- promise, and `cosmicPasskeys.logout()` ends the session.
---- `login({ conditional: true })` offers the passkeys in the
---- browser's autofill of an input with `autocomplete="username webauthn"`,
---- and `login({ next: "/admin" })` goes there after (the page's path by
---- default; `go: false` stays). The script needs a browser with
+--- A page loads `/auth/passkey/script.js` and calls `cosmicPasskeys.register()` to add a passkey for the user that
+--- `user` names, or `cosmicPasskeys.login()` to log in with one. Each returns a promise. `cosmicPasskeys.logout()`
+--- ends the session. `login({ conditional: true })` offers passkeys in the browser's autofill for an input with
+--- `autocomplete="username webauthn"`. `login({ next: "/admin" })` redirects there after login (the page's path by
+--- default; `go: false` stays on the page). The script requires a browser with
 --- `PublicKeyCredential.parseCreationOptionsFromJSON`.
 ---
 --- Under the prefix (`/auth/passkey`), the middleware handles:
 ---
---- - `POST /register/begin` and `POST /login/begin`: the options for
----   `navigator.credentials.create` or `.get`, around a new challenge kept
----   in the session for five minutes (four of each at once, one a tab);
---- - `POST /register/finish`: checks the new passkey against that
----   challenge, keeps it in the store, and logs in with it;
---- - `POST /login/finish`: finds the passkey in the store, checks the
----   proof, keeps its new counter, and logs in in a regenerated session;
---- - `POST /logout`: ends the session, and sends the browser on to
----   `after_logout`;
---- - `GET /script.js`: the page's script.
+--- - `POST /register/begin` and `POST /login/begin`: returns options for `navigator.credentials.create` or `.get`
+---   with a new challenge kept in the session for five minutes (up to four of each at once, one per tab).
+--- - `POST /register/finish`: checks the new passkey against that challenge, stores it, and logs in with it.
+--- - `POST /login/finish`: looks up the passkey in the store, checks the proof, saves its new counter, and logs in
+---   with a regenerated session.
+--- - `POST /logout`: ends the session and redirects the browser to `after_logout`.
+--- - `GET /script.js`: serves the page script.
 ---
---- Each POST but logout must be JSON (`Content-Type: application/json`),
---- which another site's page cannot send without the browser asking this
---- app first, and one whose `Origin` is not `origin` is refused. A browser
---- sends `Origin` with each such POST; a request with none is taken, as
---- one from a program. Each challenge is used once: the store notes it
---- ([`Store.spend`]), since a session in a signed cookie cannot forget
---- it, and a response to it is refused after. A login is a passkey with no user named first: the
---- browser offers the passkeys it holds for `rp_id`, and the user handle
---- of the one chosen says who logs in. [`Web.who`] returns
---- it, for every request of the session after while the store keeps the
---- passkey: removing one ([`Store.remove`]) logs out every session it
---- logged in, at its next request, though the session and what else it
---- holds stay. A login takes the place of one with [`Web.oidc`]; a
---- registration, whose user the app named, leaves it. While the session
---- holds the login, [`cosmic.web.session.sqlite`] finds it by the user handle
---- in base64url ([`SessionSqlite.destroy_subject`]), and by the provider's
---- `sub` too where that login was left.
+--- Every POST except logout must be JSON (`Content-Type: application/json`), which another site's page cannot send
+--- without the browser asking this app first. Any such POST whose `Origin` is not `origin` is refused. A browser
+--- sends `Origin` with each such POST; a request with no `Origin` is accepted as a request from a program. Each
+--- challenge is used once: the store records it ([`Store.spend`]) because a session in a signed cookie cannot forget
+--- it, and later responses to that challenge are refused.
 ---
---- [`Web.require_login`] takes a login of this one; with no [`Web.oidc`]
---- beside it, a page that needs one gets 401, not a redirect, since the
---- login is a script of the app's own page.
+--- Login does not name a user first. The browser offers the passkeys it holds for `rp_id`, and the chosen passkey's
+--- user handle identifies who logs in. [`Web.who`] returns that identity for every later request in the session while
+--- the store keeps the passkey. Removing a passkey ([`Store.remove`]) logs out every session it logged in on its next
+--- request, though the session and its other data stay. A passkey login replaces a [`Web.oidc`] login; a
+--- registration, whose user the app named, leaves the [`Web.oidc`] login in place. While the session holds the login,
+--- [`cosmic.web.session.sqlite`] finds it by the user handle in base64url ([`SessionSqlite.destroy_subject`]), and by
+--- the provider's `sub` too when that login was left.
 ---
---- [`cosmic.web.session`]'s middleware must run outside this one. Under
---- its signed cookie store ([`cosmic.web.session.cookie`]) a logout ends
---- the session in the browser alone, as that store says: a copy of the
---- cookie stays logged in until it expires.
+--- [`Web.require_login`] accepts a passkey login. Without [`Web.oidc`] beside it, a page that requires login gets 401
+--- instead of a redirect, because login runs from a script on the app's own page.
+---
+--- [`cosmic.web.session`]'s middleware must run outside this one. Under its signed cookie store
+--- ([`cosmic.web.session.cookie`]), logout ends the session only in the browser: a copy of the cookie stays logged in
+--- until it expires.
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -92,13 +79,10 @@ local record Passkeys
   --- Who a passkey is registered for, as [`Passkeys.Options.user`]
   --- names them.
   record User
-    --- The user handle: opaque bytes the app chooses for the account, 1
-    --- to 64, never an email address or a name. A passkey keeps it, and
-    --- a login with the passkey gives it back. Make it at random when the
-    --- account is made (16 bytes of [`Rand.entropy`]), keep it with the
-    --- account, and look it up from there: a handle made from what a user
-    --- types is one anybody can type, and the passkey they then register
-    --- logs in to the account that has it. A handle that is `name` or
+    --- The user handle: 1 to 64 opaque bytes the app chooses for the account, never an email address or a name. A
+    --- passkey stores it, and login returns it. Generate it at random when you create the account (16 bytes of
+    --- [`Rand.entropy`]), store it with the account, and look it up there. If you derive the handle from user input,
+    --- anyone can type the same input and register a passkey that logs in to the account. A handle equal to `name` or
     --- `display_name` raises.
     handle: string
     --- The name the user knows the account by, which the browser shows.
@@ -114,22 +98,20 @@ local record Passkeys
   --- Each of its functions returns nil and a [`Failure`] when the store
   --- itself fails, which is a 500.
   record Store
-    --- The passkey of credential id `id`; false where none is kept.
+    --- Returns the passkey for credential id `id`, or false if none is stored.
     find: function(Store, id: string): (Webauthn.Credential | false) | (nil, Failure)
-    --- The user's passkeys.
+    --- Returns the passkeys for `user_handle`.
     list: function(Store, user_handle: string): ({Webauthn.Credential}) | (nil, Failure)
-    --- Keeps a new passkey: true, or false where one of its id is kept
-    --- already, for any user.
+    --- Stores a new passkey. Returns true, or false if a passkey with the same id is already stored for any user.
     add: function(Store, credential: Webauthn.Credential): (boolean) | (nil, Failure)
-    --- Keeps what a login changed of a passkey: its `sign_count` and
-    --- `backed_up`. False where it is no longer kept.
+    --- Updates a passkey's `sign_count` and `backed_up` after a login. Returns false if the passkey is not in the
+    --- store.
     update: function(Store, credential: Webauthn.Credential): (boolean) | (nil, Failure)
-    --- Removes the passkey of credential id `id`: true where one was kept.
-    --- The sessions it logged in are logged in no more.
+    --- Removes the passkey for credential id `id`, returning true if one was stored. Any session logged in with that
+    --- passkey is logged out.
     remove: function(Store, id: string): (boolean) | (nil, Failure)
-    --- Notes that `challenge` is used, until the time `lapses` (seconds since the
-    --- epoch), and forgets the ones noted until `now` or before: true
-    --- the first time, false for one noted already.
+    --- Marks `challenge` as used until `lapses` (seconds since the epoch) and drops entries expiring at or before
+    --- `now`. Returns true the first time, or false if `challenge` is already marked.
     spend: function(Store, challenge: string, lapses: integer, now: integer): (boolean) | (nil, Failure)
   end
 
@@ -147,33 +129,27 @@ local record Passkeys
     rp_id: string
     --- The name to show for the app.
     rp_name: string
-    --- The origin the app's pages are served from,
-    --- `https://example.com`: https, or http to this machine as a
-    --- browser counts it (a loopback address, `localhost`), where a test
-    --- serves.
+    --- The origin serving the app's pages, such as `https://example.com`. Must be https, or http to this machine as a
+    --- browser counts it (a loopback address or `localhost`), for tests.
     origin: string
     --- Where the passkeys are kept.
     store: Store
-    --- Who may register a passkey now, or nil where nobody may (401):
-    --- the account logged in, or one this browser is making (a sign-up
-    --- the session holds). A registration logs in as the user it returns,
-    --- so a user named by the request alone, a header or a form field,
-    --- gives the account to whoever names it. A sign-up reserves its name
-    --- first, refusing one an account has, or a second browser signing up
-    --- under the name adds its passkey to the first's account.
+    --- Returns the user allowed to register a passkey for `req`, or nil to refuse with 401. Return the logged-in
+    --- account or a sign-up held in the session. Registration logs in as the returned user, so do not take the user
+    --- from a header or form field alone, or anyone can claim any account. During sign-up, reserve the name first and
+    --- reject names already taken; otherwise a second browser signing up under the same name adds its passkey to the
+    --- first account.
     user: function(req: Types.Request): User?
     --- The paths' prefix ("/auth/passkey").
     prefix?: string
     --- Where logout sends the browser after ("/").
     after_logout?: string
-    --- Whether the authenticator must verify the user (a PIN, a
-    --- fingerprint), beside the user being present. False by default:
-    --- a passkey is asked to verify ("preferred") but one that does not
-    --- is taken.
+    --- Whether the authenticator must verify the user (for example, with a PIN or fingerprint) in addition to user
+    --- presence. Defaults to false: verification is requested ("preferred"), but a passkey that does not verify is
+    --- accepted.
     require_verification?: boolean
-    --- How long a login counts, in nanoseconds, at least a second; nil for
-    --- as long as the session. It counts in whole seconds: a fraction is
-    --- dropped.
+    --- How long a login stays valid, in nanoseconds (at least one second), or nil to match the session lifetime.
+    --- Truncated to whole seconds.
     max_age_ns?: integer
     --- The time in seconds since the epoch, for a test.
     now?: function(): integer
@@ -188,9 +164,8 @@ local record Taken
   entry: {string: Json.Value}
   --- When it lapses, in seconds since the epoch.
   lapses: integer
-  --- The time it was taken at, before `lapses`: what [`Store.spend`]
-  --- is given as now, so that a spend never forgets the challenge it
-  --- notes, however long the checks between took.
+  --- The time the challenge was taken, before `lapses`. Passed as `now` to [`Store.spend`] so it never drops the
+  --- challenge it just recorded, even if the checks in between were slow.
   taken_at: integer
 end
 
@@ -202,8 +177,8 @@ local KEPT <const> = Login.PASSKEY
 --- How long a registration or login under way may take, in seconds: the
 --- options' `timeout`, and a little.
 local PENDING_SECONDS <const> = 330
---- The registrations and logins under way, by challenge, apart, so a page
---- that waits in autofill for a login can still register.
+--- Pending registrations and logins, keyed by challenge and kept separate so a page waiting on login autofill can
+--- still register.
 local REGISTERING: Login.Pending = Login.pending("_passkey_register", PENDING_SECONDS)
 local LOGGING_IN: Login.Pending = Login.pending("_passkey_login", PENDING_SECONDS)
 
@@ -267,9 +242,8 @@ local function origin_host(url: string): string?
   return parts.host
 end
 
---- The challenge a response's `clientDataJSON` names, base64url as it
---- holds it; nil for a response that names none. Only to find what is
---- under way: the check of it is [`Webauthn`]'s.
+--- Returns the base64url challenge from `answer`'s `clientDataJSON`, or nil if missing. Used only to look up the
+--- pending flow; [`Webauthn`] verifies it.
 local function answer_challenge(answer: {string: Json.Value}): string?
   local response, _ = Json.to_object(answer["response"])
   if response == nil then return nil end
@@ -291,11 +265,9 @@ local function kept_identity(value: Json.Value?): Passkeys.Identity?
   return { user_handle = handle, credential_id = id, user_verified = verified, logged_in_at = at }
 end
 
---- The middleware of passkey registration and login that this
---- module's doc tells. Raises on options that cannot work: an
---- `origin` that is not https (or http to this machine) or not
---- lowercase, a host of it that is not `rp_id` or under it, a `prefix`
---- or an `after_logout` that is not a path of this app.
+--- Returns the passkey registration and login middleware. Raises if `origin` is not lowercase https (or http to this
+--- machine), if `origin`'s host is not `rp_id` or under it, or if `prefix` or `after_logout` is not a path of this
+--- app.
 function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   local host = origin_host(opts.origin)
   if host == nil or opts.origin ~= opts.origin:lower() then
@@ -327,17 +299,16 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     return Response.problem(500, "the passkeys cannot be read")
   end
 
-  --- Keeps `entry` under way at `pending` for a new challenge, which it returns.
+  --- Starts a new challenge in `pending` with `entry` and returns the challenge.
   local function begin(session: Session.Handle, pending: Login.Pending, entry: mut {string: Json.Value}): string
     local challenge = Webauthn.challenge()
     pending:begin(session, Codec.base64url(challenge), entry, now())
     return challenge
   end
 
-  --- What is under way at `pending` for the challenge `answer` names, taken
-  --- from the session, and the challenge; nil where none is. It lapses when
-  --- its spent row in the store does: taken only before then, it is never
-  --- taken once the store may have forgotten it.
+  --- Takes from the session the entry under way at `pending` for the challenge `answer` names. Returns the entry and
+  --- the challenge, or nil if none exists. The entry lapses when its spent row in the store does. It can be taken
+  --- only before then, never once the store may have forgotten it.
   local function taken(session: Session.Handle, pending: Login.Pending, answer: {string: Json.Value}): Taken?
     local named = answer_challenge(answer)
     if named == nil then return nil end
@@ -351,16 +322,15 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     return { challenge = challenge, entry = entry, lapses = at + pending.seconds, taken_at = t }
   end
 
-  --- Notes `took`'s challenge as used, in the store: nil where it is,
-  --- else the response that refuses the request.
+  --- Marks `took`'s challenge as used in the store. Returns nil on success, or a response refusing the request.
   local function spent(req: Types.Request, took: Taken): Types.Response?
     local fresh, why = store:spend(took.challenge, took.lapses, took.taken_at)
     if fresh == nil then return failed(req, why) end
     if not fresh then
       return Response.problem(400, "this challenge is answered already")
     end
-    -- Lapsed while the store was asked, the challenge may have been
-    -- forgotten by another request's spend, which this one's then took.
+    -- If the challenge lapsed during the store call, another request's spend may have dropped it, letting this spend
+    -- succeed.
     if now() >= took.lapses then return Response.problem(400, "this challenge has lapsed") end
     return nil
   end
@@ -372,8 +342,8 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     }
   end
 
-  --- Logs in with `credential`, in a regenerated session. A login of
-  --- [`Web.oidc`] stays: a caller whose user may be another forgets it.
+  --- Logs in with `credential` in a regenerated session. Any [`Web.oidc`] login stays; a caller whose user may differ
+  --- must clear it.
   local function log_in(session: Session.Handle, credential: Webauthn.Credential, verified: boolean)
     session:regenerate()
     session:set(KEPT, {
@@ -494,8 +464,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     ["/login/finish"] = true, ["/logout"] = true,
   }
 
-  --- Sets the request's identity from its session: nil, or the 500 of a
-  --- store that fails.
+  --- Sets the request's identity from its session. Returns nil, or a 500 response if the store fails.
   local function identify(req: Types.Request): Types.Response?
     local session = req:get(Session.KEY)
     if session == nil then return nil end
@@ -503,8 +472,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     if identity == nil or (max_age ~= nil and now() - identity.logged_in_at >= max_age) then
       return nil
     end
-    -- A passkey removed from the store logs its sessions out, the
-    -- copies of a signed cookie among them.
+    -- Removing a passkey from the store logs out all its sessions, including copies of a signed cookie.
     local credential, why = store:find(identity.credential_id)
     if credential == nil then return failed(req, why) end
     if credential ~= false and credential.user_handle == identity.user_handle then
@@ -521,7 +489,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       local path = req.path
       local step: string? = nil
       if routed and path:sub(1, #prefix + 1) == prefix .. "/" then step = path:sub(#prefix + 1) end
-      -- Neither asks the store, so a logout works while it fails.
+      -- Neither queries the store, so logout still works when the store fails.
       if step == "/logout" then return answer(req, "/logout") end
       if step == "/script.js" and (req.method == "GET" or req.method == "HEAD") then
         return Response.text(script, { headers = {
@@ -558,12 +526,10 @@ local function flag(b: boolean): Sqlite.Value
   return { integer = if b then 1 else 0 end }
 end
 
---- A [`Passkeys.Store`] in the SQLite database `db`: a table of its own,
---- made when it is missing, a row a passkey keyed by its credential id,
---- with an index of the user handle, and beside it a table of the
---- challenges used (`<table>_spent`) until they lapse. Nil and a [`Failure`] where the table cannot
---- be made. Like [`cosmic.web.session.sqlite`], a query blocks the
---- server's thread; each here is one row or one user's.
+--- Returns a [`Passkeys.Store`] backed by the SQLite database `db`, creating its tables if missing. One table stores
+--- passkeys keyed by credential id with an index on user handle; a second table (`<table>_spent`) tracks used
+--- challenges until they lapse. Returns nil and a [`Failure`] if table creation fails. Like
+--- [`cosmic.web.session.sqlite`], queries block the server's thread, but each touches only one row or one user.
 function Passkeys.sqlite_store(db: Sqlite.Handle, opts?: Passkeys.StoreOptions): (Passkeys.Store) | (nil, Failure)
   local name = (opts and opts.table) or "web_passkeys"
   if not name:match("^[%a_][%w_]*$") then

@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.http.sse`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.http.sse`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Failure = require("cosmic.failure")
 local Sse = require("cosmic.http.sse")
@@ -9,10 +8,9 @@ local Stream = require("cosmic.stream")
 local record Example
 end
 
---- Each event handled as it comes. The stream here is a string read 5
---- bytes at a time; a program reads a response of [`Http.open`] the same way.
---- An event is whole wherever the reads cut it, and "[DONE]" stops the read. A
---- stream that ends with no "[DONE]" was cut short, which `read` does not say.
+--- Handles each event as it arrives. The stream here is a string read 5 bytes at a time, as a program reads a
+--- response from [`Http.open`]. Events arrive whole regardless of chunk boundaries, and "[DONE]" stops the read. A
+--- stream that ends without "[DONE]" was cut short, which `read` does not report.
 function Example.read()
   local response = Stream.from_string("data: one\n\n: a comment\n\ndata: two\ndata: lines\n\n" ..
       "data: [DONE]\n\ndata: never read\n\n", 5)

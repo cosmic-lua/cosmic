@@ -1,22 +1,16 @@
---- A zip reader over a whole file or an in-memory string, walked
---- through the central directory with positional reads rather than a
---- sequential scan, plus a streaming writer. Store (method 0), deflate
---- (method 8, [`cosmic.compress`]'s "raw" format) and Zstandard (method
---- 93, its "zstd" format) are the methods understood. Zip64 is read and
---- written wherever an archive needs it: on the end-of-central-
---- directory record (more than 65535 entries, or a central directory
---- at or past the 4 GiB mark) and in each entry's extra field (a size
---- or a local header offset at or past 4 GiB).
+--- Reads zip archives from a file or an in-memory string, walking the central directory with positional reads rather
+--- than a sequential scan. Also provides a streaming zip writer. Supports store (method 0), deflate (method 8,
+--- [`cosmic.compress`]'s "raw" format) and Zstandard (method 93, its "zstd" format). Reads and writes Zip64 wherever
+--- an archive needs it: in the end-of-central-directory record (more than 65535 entries, or a central directory at or
+--- past 4 GiB) and in each entry's extra field (a size or local header offset at or past 4 GiB).
 ---
---- Opening an archive reads its directory and no entry's body. It refuses
---- entries that together claim more bytes than lie before the directory, as
---- many entries over one body do, so reading every entry takes work in
---- proportion to the file and to what comes out of it. It refuses an archive
---- whose offsets do not count from the start of the file, as when bytes were put
---- ahead of it later: some readers follow the offsets and others correct them, so
---- they could be made to list different files. [`WriterOptions`]' `offset` writes
---- one that has bytes ahead of it, and `zip -A` can correct one. A symlink's target is
---- read as a walk reaches the entry, and one that cannot be read fails the walk there.
+--- Opening an archive reads only its directory, not any entry's body. It refuses entries that together claim more
+--- bytes than lie before the directory (such as overlapping entries over one body), so reading every entry does work
+--- in proportion to the file and its output. It also refuses an archive whose offsets do not count from the start of
+--- the file, as when bytes were prepended later. Some readers follow those offsets and others adjust them, so they
+--- could list different files. Use [`WriterOptions`]' `offset` to write an archive with leading bytes, or `zip -A` to
+--- adjust an existing archive. A walk reads each symlink's target when it reaches the entry, and fails there if the
+--- target cannot be read.
 
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -28,21 +22,19 @@ local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local String = require("cosmic.string")
 
---- The raw compress table, [`cosmic.compress`]'s too, for `crc32`: a body's checksum
---- is no compressor's and the C sum keeps the bytes off the Lua loop.
+--- The raw compress table (which [`cosmic.compress`] also uses), for `crc32`: a body's checksum belongs to no
+--- compressor, and the C sum avoids a Lua loop over the bytes.
 
 local sums = require("internal.cosmic.compress")
 
 local record Zip
-  --- A zip's entry: a [`Stream.ArchiveEntry`] that also says how its body
-  --- is stored. Its `kind` is "file", "dir", "symlink" (an entry whose
-  --- external attributes say S_IFLNK, whose body is the target, also
-  --- given as `linkpath`), or "other" for a symlink whose body is
-  --- encrypted or has a method that is not read; its `mode` comes from the
-  --- external attributes of an entry made by a Unix zip tool; and its
-  --- `mtime` is the UTC time that an extra field gives (Info-ZIP's,
-  --- PKWARE's or NTFS's; a 32-bit one only to 2038). Without one it is the DOS date and time read as UTC, to two
-  --- seconds, which most tools write in their local time.
+  --- A zip entry: a [`Stream.ArchiveEntry`] that also records how its body is stored. Its `kind` is "file", "dir",
+  --- "symlink", or "other". A "symlink" has S_IFLNK in its external attributes, and its body is the target (also
+  --- given as `linkpath`). A symlink whose body is encrypted or uses a method this reader cannot open has `kind`
+  --- "other". Its `mode` comes from the external attributes of an entry made by a Unix zip tool. Its `mtime` is the
+  --- UTC time from an extra field (Info-ZIP, PKWARE, or NTFS; a 32-bit field reaches only to 2038). Without one,
+  --- `mtime` is the DOS date and time read as UTC to two-second precision, though most tools write it in their local
+  --- time.
   interface Entry is Stream.ArchiveEntry
     --- As [`Stream.ArchiveEntry.path`].
     path: string
@@ -58,10 +50,9 @@ local record Zip
     linkpath: string
     --- The size of the body as stored, compressed.
     compressed_size: integer
-    --- How the body is stored, as the name [`Writer`]'s [`add_file`]
-    --- takes, so an entry's method can be handed back to a writer: nil
-    --- for a method this reader cannot open. Listing such an entry
-    --- works; only its `open` fails. `method_number` says which it was.
+    --- How the body is stored, using the name [`Writer`]'s [`add_file`] takes so an entry's method can be passed back
+    --- to a writer. Nil for a method this reader cannot open. Listing such an entry works, and only `open` fails.
+    --- `method_number` gives the zip method number.
     method?: Zip.Method
     --- Zip's number for the method: 0 for stored, 8 for deflated, 93
     --- for Zstandard, any other number for a method `method` leaves nil.
@@ -73,10 +64,9 @@ local record Zip
     crc32: integer
     --- Where the entry's local file header starts in the file.
     offset: integer
-    --- This entry's uncompressed body. Verifies the CRC32 as it reads
-    --- the last byte, failing there on a mismatch, and fails as soon
-    --- as the body runs past its recorded size. Fails once the
-    --- Reader it came from is closed.
+    --- Returns a reader for this entry's uncompressed body. Verifies the CRC32 at the last byte and fails on a
+    --- mismatch. Also fails as soon as the body runs past its recorded size. Fails once the Reader it came from is
+    --- closed.
     open: function(Entry): (Stream.Reader) | (nil, Failure)
   end
 
@@ -87,48 +77,41 @@ local record Zip
   end
 
   interface Reader is Stream.ArchiveReader
-    --- Every entry, in central directory order: built on the first
-    --- call, which must come before `close`, and kept for later ones.
-    --- Nil and a Failure, as `next` returns, when the reader is closed first
-    --- or the target of any symlink cannot be read.
+    --- Returns every entry in central directory order. The list is built on the first call, which must come before
+    --- `close`, and kept for later calls. Returns nil and a Failure, as `next` does, if the reader is closed first or
+    --- any symlink's target cannot be read.
     entries: function(Reader): ({Entry}) | (nil, Failure)
-    --- The next entry in central directory order, read straight off
-    --- the directory, so walking an archive of any size holds one
-    --- entry at a time; `false` after the last. A Failure, such as a
-    --- symlink's target that cannot be read, is final: every later call
-    --- returns it. Independent of `entries`.
+    --- Returns the next entry in central directory order, or `false` after the last. Reads straight off the
+    --- directory, so walking an archive of any size holds one entry at a time. A Failure, such as an unreadable
+    --- symlink target, is final: every later call returns it. Independent of `entries`.
     next: function(Reader): (Entry | false) | (nil, Failure)
-    --- The entry whose path is `path`, from the list `entries` builds, so
-    --- the same rules hold: the first call must come before `close`.
-    --- The first in directory order where an archive holds the path twice.
-    --- With `ignore_case`, the path matches whatever the case of its ASCII
-    --- letters, as a package format's part names do (Open Packaging
-    --- Conventions: a spreadsheet's, a document's), and the first of the
-    --- entries that match stands. Nil and a Failure when the archive holds no
-    --- such entry, or as `entries` returns.
+    --- Returns the entry whose path is `path`, using the list `entries` builds (so the first call must come before
+    --- `close`). If the archive holds the path more than once, returns the first in directory order. With
+    --- `ignore_case`, matches regardless of the case of ASCII letters, as Open Packaging Conventions part names do
+    --- (spreadsheets, documents), and returns the first match. Returns nil and a Failure if no entry matches, or on
+    --- any failure `entries` would return.
     entry: function(Reader, path: string, opts?: LookupOptions): (Entry) | (nil, Failure)
     --- Releases the file the archive is read from, if it has one; no
     --- entry can be opened afterward.
     close: function(Reader): (true) | (nil, Failure)
   end
 
-  --- How [`add_file`] stores an entry's bytes: "deflate" compresses them
-  --- (zip's method 8), "zstd" compresses them as Zstandard (method 93,
-  --- which needs a reader of APPNOTE 6.3.7 or later), "store" keeps them
-  --- as they are (method 0).
+  --- How [`add_file`] stores an entry's bytes:
+  ---
+  --- - "deflate" compresses them (zip's method 8).
+  --- - "zstd" compresses them as Zstandard (method 93, which needs a reader of APPNOTE 6.3.7 or later).
+  --- - "store" keeps them as they are (method 0).
   type Method = Stream.EntryMethod
 
-  --- What [`Writer`] may be told about an entry: [`Stream.EntryOptions`],
-  --- whose `method` a zip is the one to read.
+  --- Options for a [`Writer`] entry: [`Stream.EntryOptions`]. Zip is the writer that reads `method`.
   type EntryOptions = Stream.EntryOptions
 
   record WriterOptions
     --- Every entry's timestamp becomes 1980-01-01 00:00:00, with no
     --- extra field, so the same tree zips to the same bytes.
     deterministic?: boolean
-    --- How many bytes precede this zip in the file it is written into
-    --- (an executable it is appended to, say): every offset the zip
-    --- records counts from the start of that file. 0 by default.
+    --- The number of bytes before this zip in the output file (for example, an executable it is appended to). Every
+    --- offset the zip records counts from the start of that file. Defaults to 0.
     offset?: integer
   end
 
@@ -136,43 +119,33 @@ local record Zip
   --- later call, `close` included, returns that failure. A call after
   --- `close` fails too.
   interface Writer is Stream.ArchiveWriter
-    --- Adds a file at `path` with `data` as its body; returns `true`,
-    --- or nil and a Failure. Refuses a path ending in `/`, which zip reads as a directory.
-    --- A [`Stream.Reader`] body is read in chunks through the deflater
-    --- and a running CRC32, so memory stays bounded however long it
-    --- is: its sizes and CRC32 follow the data in a data descriptor
-    --- (general-purpose bit 3) rather than the local header, so the
-    --- output needs no seeking. Without `opts.size`, a streamed entry
-    --- fails once it, or its compressed form, reaches 4 GiB; with
-    --- `opts.size` of 2 GiB or more, it is written as zip64. The
-    --- reader is read to its end but not closed.
+    --- Adds a file at `path` with `data` as its body. Returns `true`, or nil and a Failure. Refuses a path ending in
+    --- `/`, which zip reads as a directory. A [`Stream.Reader`] body is read in chunks through the deflater and a
+    --- running CRC32, keeping memory bounded regardless of length. Its sizes and CRC32 follow the data in a data
+    --- descriptor (general-purpose bit 3) rather than the local header, so the output needs no seeking. Without
+    --- `opts.size`, a streamed entry fails once it, or its compressed form, reaches 4 GiB. With `opts.size` of 2 GiB
+    --- or more, it is written as zip64. The reader is read to its end but not closed.
     add_file: function(self: Writer, path: string, data: Codec.Bytes | Stream.Reader, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
     --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(self: Writer, path: string, opts?: EntryOptions): (true) | (nil, Failure)
-    --- Adds a symbolic link at `path` pointing at `target`, as Info-ZIP
-    --- does: an entry whose external attributes say S_IFLNK and whose
-    --- stored body is the target, which [`Reader`] returns as a
-    --- "symlink" with `linkpath`. Returns `true`, or nil and a
-    --- Failure. Refuses what a reader would refuse the archive for:
-    --- a target longer than 4096 bytes or holding a NUL byte, and a
-    --- path ending in `/`.
+    --- Adds a symbolic link at `path` pointing to `target`, as Info-ZIP does. The entry has S_IFLNK in its external
+    --- attributes and `target` as its stored body, which [`Reader`] returns as a "symlink" with `linkpath`. Returns
+    --- `true`, or nil and a Failure. Refuses what a reader would refuse the archive for: a target longer than 4096
+    --- bytes or containing a NUL byte, and a path ending in `/`.
     add_symlink: function(self: Writer, path: string, target: string, opts?: EntryOptions): (true) | (nil, Failure)
-    --- A file at `path` whose body is what is written to the
-    --- [`Stream.Writer`] it returns, compressed as it comes, as
-    --- [`add_file`] writes a [`Stream.Reader`] body: for a body made a
-    --- piece at a time, such as a document [`cosmic.xml`] writes, which
-    --- is then never held whole. Closing it ends the entry; until then
-    --- the archive takes no other entry and does not close, and aborting
-    --- it abandons the archive, whose bytes are written already, so the
-    --- archive's `close` then fails. Closing the archive while the entry's
-    --- body is open is refused without failing the archive. A body that fails, by its
-    --- encoder or the underlying Writer, fails the archive. `opts.size`,
-    --- when given, is what the body must come to, as for [`add_file`]: a
-    --- size of 2 GiB or more is written zip64, and a body without one
-    --- fails at 4 GiB. Nil and a Failure where [`add_file`] refuses the path or
-    --- the method, or where the archive has failed or closed or another
-    --- body is still open.
+    --- Opens a [`Stream.Writer`] for a new file at `path`, compressing bytes as they are written (as [`add_file`]
+    --- does for a [`Stream.Reader`]). Use this for a body built in pieces, such as a document from [`cosmic.xml`], so
+    --- it is never held whole in memory.
+    ---
+    --- Closing the returned writer ends the entry. Until then, the archive accepts no other entry and refuses `close`
+    --- without failing the archive. Aborting the returned writer abandons the archive (whose bytes are already
+    --- written), so the archive's `close` then fails. If the body fails in its encoder or the underlying Writer, the
+    --- archive fails too.
+    ---
+    --- If `opts.size` is given, the body must match that size, as for [`add_file`]: 2 GiB or more is written as
+    --- zip64, and a body without `opts.size` fails at 4 GiB. Returns nil and a Failure if [`add_file`] would refuse
+    --- the path or method, if the archive has failed or closed, or if another body is still open.
     file_writer: function(self: Writer, path: string, opts?: EntryOptions): (Stream.Writer) | (nil, Failure)
     --- Writes the central directory and closes the underlying
     --- Stream.Writer, committing it. Returns `true`, or nil and a Failure.
@@ -182,13 +155,10 @@ local record Zip
   end
 end
 
--- A Reader or Writer here is made as cosmic/stream.tl's "How an object of
--- this module is made" says: a record of its own per kind, implementing
--- the public interface it is returned as, with its methods on that record
--- and its state in fields. The one exception is an entry's `open`, which
--- needs the file the reader reads: it is a closure of that reader, shared
--- by all its entries through their metatable, so that an entry stays the
--- one table of the fields its public record declares.
+-- Each Reader or Writer follows cosmic/stream.tl's "How an object of this module is made": its own record
+-- implementing the public interface, with methods on the record and state in fields. The one exception is an entry's
+-- `open`, which needs the reader's file. It is a closure on the reader, shared by all entries through their
+-- metatable, so each entry holds only the fields its public record declares.
 
 local chunk_size <const> = 1 << 16
 local LFH_SIG <const> = "PK\3\4"
@@ -225,13 +195,12 @@ local LINK_LIMIT <const> = 4096
 --- than any method adds to one it cannot shrink.
 local LINK_BODY_LIMIT <const> = LINK_LIMIT + 1024
 
---- What a function of this module returns when it refuses what it
---- read or was asked: nil and a Failure of `why` under the module's
---- name. A failure it met (a read's, a write's) is passed on as it is.
+--- Returns nil and a Failure with reason `why` under this module's name. Failures from underlying reads or writes are
+--- passed on as they are.
 local refuse <const> = Failure.refuser("zip")
 
 ------------------------------------------------------------------
--- DOS date/time, Unix epoch seconds; no timezone -- both sides are UTC
+-- DOS date/time and Unix epoch seconds (both sides are UTC, no timezone)
 ------------------------------------------------------------------
 
 local NS_PER_SECOND <const> = Clock.seconds(1)
@@ -240,9 +209,8 @@ local NS_PER_SECOND <const> = Clock.seconds(1)
 local DOS_FIRST <const> = 315532800
 local DOS_LAST <const> = 4354819199
 
---- The DOS date last asked about, and its midnight in Unix epoch seconds:
---- the entries of one archive mostly share a date, and the calendar need
---- not be asked about it again for each.
+--- The last DOS date converted and its midnight in Unix epoch seconds. Entries in one archive mostly share a date, so
+--- this avoids repeating the calendar lookup.
 local record LastDay
   mut date: integer
   mut midnight: integer
@@ -250,10 +218,9 @@ end
 
 local last_dos: LastDay = { date = -1, midnight = 0 }
 
---- A DOS date and time as Unix epoch seconds. A field its bits can
---- spell but no clock or calendar has is clamped to the nearest it
---- could be: month 13 to December, hour 24 to 23, a second of 60 to 59,
---- and a day past its month's end (February 31) to the month's last.
+--- Converts a DOS date and time to Unix epoch seconds. Out-of-range fields are clamped to the nearest valid value:
+--- month 13 to December, hour 24 to 23, second 60 to 59, and a day past the month's end (such as February 31) to the
+--- last day of that month.
 local function dos_to_unix(date: integer, clock: integer): integer
   if date ~= last_dos.date then
     local c: Time.Wall = {
@@ -274,9 +241,8 @@ local function dos_to_unix(date: integer, clock: integer): integer
     math.min((clock >> 5) & 0x3F, 59) * 60 + math.min((clock & 0x1F) * 2, 59)
 end
 
---- The ids of the extra fields that hold a UTC time: Info-ZIP's "extended
---- timestamp" and the "Unix" field before it, PKWARE's "UNIX", which starts
---- as that one does, and NTFS's.
+--- Extra-field IDs that hold a UTC time: Info-ZIP's "extended timestamp" and "Unix" fields, PKWARE's "UNIX" (which
+--- starts the same way as Info-ZIP's "Unix"), and NTFS.
 local EXTENDED_TIME <const> = 0x5455
 local UNIX_TIMES <const> = 0x5855
 local PKWARE_UNIX <const> = 0x000D
@@ -284,12 +250,10 @@ local NTFS_TIMES <const> = 0x000A
 --- The seconds from 1601-01-01, where an NTFS time starts, to 1970-01-01.
 local NTFS_EPOCH <const> = 11644473600
 
---- The modification time that a field of a central directory entry's extra
---- field gives, in Unix epoch seconds: `size` bytes of `extra` at `at`, of
---- kind `id`. Nil for a field of another kind, one cut short, and a time that
---- is not set or that is past the last a DOS date holds. Nil also for a 32-bit
---- time with its top bit set, which some tools mean as one before 1970 and
---- others as one after 2038: the DOS date stands instead.
+--- Returns the modification time in Unix epoch seconds from a central directory entry's extra field (`size` bytes of
+--- `extra` at `at`, of kind `id`). Returns nil for an unknown `id`, a truncated field, an unset time, or a time past
+--- the last a DOS date holds. Also returns nil for a 32-bit time with its top bit set, which some tools treat as
+--- before 1970 and others as after 2038, so the DOS date stands instead.
 local function utc_time(extra: string, id: integer, at: integer, size: integer): integer?
   if id == EXTENDED_TIME and size >= 5 and (extra:byte(at)! & 1) == 1 then
     local epoch = string.unpack("<i4", extra, at + 1)
@@ -298,8 +262,8 @@ local function utc_time(extra: string, id: integer, at: integer, size: integer):
     local epoch = string.unpack("<i4", extra, at + 4) -- after the time of the last access
     if epoch >= 0 then return epoch end
   elseif id == NTFS_TIMES and size >= 32 then
-    -- Four bytes that are reserved, then attributes, of which tag 1 is the
-    -- times. 7-Zip, WinRAR and WinZip write that one first, and alone.
+    -- Four reserved bytes, then attributes, where tag 1 holds the times. 7-Zip, WinRAR and WinZip write tag 1 first
+    -- and alone.
     local tag, length, ticks = string.unpack("<I2I2i8", extra, at + 4)
     if tag ~= 1 or length < 24 or ticks <= 0 then return nil end
     local epoch = ticks // 10000000 - NTFS_EPOCH
@@ -325,9 +289,8 @@ end
 --- The DOS date [`unix_to_dos`] made last, and its midnight: the entries written to an archive mostly share a date too.
 local last_unix: LastDay = { date = 0, midnight = 0 }
 
---- Unix epoch seconds as a DOS date and time, to two seconds: a moment
---- before 1980 or after 2107, which a DOS date cannot hold, becomes the
---- nearer end of that range.
+--- Unix epoch seconds as a DOS date and time, to two-second resolution. A time before 1980 or after 2107 becomes the
+--- nearer end of that range, because a DOS date cannot hold it.
 local function unix_to_dos(epoch: integer): integer, integer
   local held = math.min(math.max(epoch, DOS_FIRST), DOS_LAST)
   local second = held - last_unix.midnight
@@ -339,11 +302,9 @@ local function unix_to_dos(epoch: integer): integer, integer
   return last_unix.date, ((second // 3600) << 11) | (((second % 3600) // 60) << 5) | ((second % 60) // 2)
 end
 
---- The refusal of `text`, which `what` names, when it holds a NUL byte:
---- every system call would take it as the end of the string and never
---- see the rest. "" when it holds none. With `first` and `last`, only
---- those positions of `text` are searched, so a name need not be cut
---- out of the buffer it lies in to be checked.
+--- Returns an error message naming `what` if `text` holds a NUL byte, or "" if it holds none. System calls treat a
+--- NUL byte as the end of the string and ignore the rest. With `first` and `last`, only that slice of `text` is
+--- searched, so a name does not need to be copied out of its buffer to be checked.
 local function nul_refusal(text: string, what: string, first?: integer, last?: integer): string
   local nul = text:find("\0", first or 1, true)
   if nul == nil or (last ~= nil and nul > last) then return "" end
@@ -354,10 +315,9 @@ end
 -- reading
 ------------------------------------------------------------------
 
---- The end-of-central-directory record's offset: the last signature in the
---- file's last 64 KiB. Readers disagree about which record stands where its
---- comment runs past the end of the file, and where an earlier record's
---- comment covers it and runs exactly to that end, so both are refused.
+--- Returns the offset of the end-of-central-directory record: the last signature in the file's last 64 KiB. Refuses a
+--- record whose comment runs past the end of the file, or one covered by an earlier record's comment that reaches the
+--- exact end of the file. Readers disagree on which record applies in both cases.
 local function find_eocd(bytes: Fs.Positional): (integer) | (nil, Failure)
   local size = bytes.size
   local window = if size < 65557 then size else 65557 end
@@ -385,9 +345,8 @@ local function find_eocd(bytes: Fs.Positional): (integer) | (nil, Failure)
   return start + last - 1
 end
 
---- `usize`, `csize` and `local_offset` from a central directory
---- entry's extra field, replaced by the zip64 (id 1) extra field's
---- 8-byte values wherever the 32-bit field was the 0xFFFFFFFF sentinel.
+--- Returns `usize`, `csize` and `local_offset`, replacing each 32-bit 0xFFFFFFFF sentinel with the 8-byte value from
+--- the zip64 (id 1) field in a central directory entry's extra field.
 local function apply_zip64_extra(extra: string, usize: integer, csize: integer,
                                  local_offset: integer): integer, integer, integer
   local at = 1
@@ -415,17 +374,15 @@ local function apply_zip64_extra(extra: string, usize: integer, csize: integer,
   return usize, csize, local_offset
 end
 
---- A Reader over `left` bytes at `pos` in the file, read through
---- `bytes` in chunks -- so an entry can be opened directly, at any
---- offset, without walking whatever came before it. `held`, when set,
---- is the start of those bytes, already read along with the local
---- header. Its methods live on a shared metatable.
+--- A Reader over `left` bytes at `pos` in the file, read through `bytes` in chunks. This lets an entry open directly
+--- at any offset without walking what came before it. When set, `held` holds the start of those bytes, already read
+--- with the local header. Its methods live on a shared metatable.
 local class SpanReader is Stream.Reader
   bytes: Fs.Positional
   mut pos: integer
   mut left: integer
   mut held?: string
-  --- The failure every read returns after the first, its kind kept.
+  --- The failure returned by every later read, with its kind kept.
   mut failed?: Failure
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
@@ -468,17 +425,15 @@ local class SpanReader is Stream.Reader
   end
 end
 
---- Wraps `inner`, accumulating a CRC32 as it is read and comparing it
---- against `crc` at end of file; fails the moment more than `size`
---- bytes arrive, so a body lying about its size is never expanded
---- much past it.
+--- Wraps `inner`, computing a CRC32 as bytes are read and checking it against `crc` at end of file. Fails as soon as
+--- more than `size` bytes arrive, so a body that lies about its size never expands much past `size`.
 local class CheckedReader is Stream.Reader
   inner: Stream.Reader
   crc: integer
   size: integer
   mut seen: integer
   mut state?: integer
-  --- The failure every read returns after the first, its kind kept.
+  --- The failure returned by every later read, with its kind kept.
   mut failed?: Failure
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
@@ -526,12 +481,10 @@ local EXTRA_SLACK <const> = 64
 --- The largest compressed body read along with its local header.
 local HELD_LIMIT <const> = 1 << 16
 
---- An entry's `open`, through `bytes`: seeks past its local header
---- (whose extra field length can differ from the central
---- directory's) to its compressed body, decompresses it when needed,
---- and checks its CRC32. Every field it needs is on the entry itself,
---- so one of these serves a whole reader. A small body comes in the
---- same read as the header.
+--- Implements an entry's `open` through `bytes`. It seeks past the local header to the compressed body, decompresses
+--- the body when needed, and checks its CRC32. The local header's extra field length can differ from the central
+--- directory's. Every field it needs is on the entry, so one function serves a whole reader. A small body comes in
+--- the same read as the header.
 local function open_entry(bytes: Fs.Positional, e: Zip.Entry): (Stream.Reader) | (nil, Failure)
   if e.encrypted then return refuse("the entry is encrypted") end
   local csize = e.compressed_size
@@ -654,10 +607,9 @@ local CHECKED: CheckedEntry = {
   method = "store", method_number = 0, encrypted = false, crc32 = 0, offset = 0,
 }
 
---- The central directory's next entry, false at its end, or nil and a
---- Failure. A symlink's `linkpath` is left "": its target is its body,
---- which [`with_target`] reads. With `bare`, the entry is only checked,
---- and `CHECKED` returned in its place.
+--- Returns the central directory's next entry, false at its end, or nil and a Failure. A symlink's `linkpath` is left
+--- "", because its target is its body, which [`with_target`] reads. With `bare`, the entry is only checked and
+--- `CHECKED` is returned in its place.
 local function next_record(c: Cursor, bare?: boolean):
     (Zip.Entry | false) | (nil, Failure)
   if c.at > #c.buf and c.fill >= c.limit then return false end
@@ -689,9 +641,8 @@ local function next_record(c: Cursor, bare?: boolean):
   elseif unix_type == S_IFLNK then
     kind = if (flags & 1) == 0 and METHOD_NAMES[method] ~= nil then "symlink" else "other" end
   end
-  -- [`open_reader`]'s first pass checks this too, so an entry with a zip64
-  -- value no Lua integer holds (2^63 or more reads negative) is refused
-  -- there rather than listed with a negative size.
+  -- [`open_reader`]'s first pass runs this check too. A zip64 value of 2^63 or more reads as negative in a Lua
+  -- integer, so it is refused there instead of listed with a negative size.
   if extra_len > 0 and (usize == U32_MAX or csize == U32_MAX or local_offset == U32_MAX) then
     local extra = buf:sub(name_end + 1, name_end + extra_len)
     usize, csize, local_offset = apply_zip64_extra(extra, usize, csize, local_offset)
@@ -699,15 +650,12 @@ local function next_record(c: Cursor, bare?: boolean):
       return refuse("a zip64 extra field's size or offset is past 2^63")
     end
   end
-  -- An entry's local header (30 bytes at least) and compressed body lie
-  -- before the central directory: APPNOTE 4.3.6 puts every local
-  -- header, body and data descriptor ahead of it and the zip64 end
-  -- records after it, and [`open_reader`] has already found it inside the
-  -- file. An entry that does not fit there is refused on
-  -- [`open_reader`]'s first pass, rather than listed and failing only when
-  -- opened (through [`Zip.open`], an offset near 2^63 fails as pread's
-  -- bare "Invalid argument"). Written as subtractions, which cannot
-  -- overflow for values already known not to be negative.
+  -- An entry's local header (at least 30 bytes) and compressed body lie before the central directory. APPNOTE 4.3.6
+  -- puts every local header, body and data descriptor before the central directory and the zip64 end records after
+  -- it. [`open_reader`] has already found the central directory in the file. An entry that does not fit there is
+  -- refused on [`open_reader`]'s first pass rather than listed and failing only when opened. Through [`Zip.open`], an
+  -- offset near 2^63 would fail as pread's bare "Invalid argument". The comparisons use subtraction, which cannot
+  -- overflow for non-negative values.
   local cd_offset = c.start
   if local_offset > cd_offset - 30 or csize > cd_offset - 30 - local_offset then
     return refuse("entry " .. buf:sub(name_start, name_end) .. " (offset " ..
@@ -796,14 +744,13 @@ local class EntryReader is Zip.Reader
   cd_size: integer
   --- Where `next` is in the directory.
   walk: Cursor
-  --- The failure every `next` returns after the first.
+  --- The failure returned by every later `next`.
   mut failed?: Failure
   --- What `entries` has built, once it has.
   mut listed?: {Zip.Entry}
   --- `listed` by path, once `entry` has looked one up.
   mut by_path?: {string: Zip.Entry}
-  --- `listed` by path with its ASCII letters lowercased, once `entry` has
-  --- looked one up so.
+  --- `listed` by path with ASCII letters lowercased, once `entry` has looked one up that way.
   mut by_folded?: {string: Zip.Entry}
   mut closed: boolean
 
@@ -906,10 +853,9 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
         "-byte central directory")
   end
 
-  -- One pass over the whole directory up front, keeping no entry, so
-  -- a malformed one, or a count that disagrees with the end record,
-  -- fails here rather than partway through a walk. No body is read: a
-  -- symlink's target is, when a walk reaches its entry.
+  -- Scans the whole directory up front without keeping entries. A malformed entry or a count that disagrees with the
+  -- end record fails here rather than partway through a walk. No body is read here. A symlink's target is read when a
+  -- walk reaches its entry.
   local count = 0
   local check = cursor(bytes, cd_offset, cd_size)
   while true do
@@ -931,11 +877,9 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
   return zr
 end
 
---- A reader over the zip file at `path`, walked with positional reads
---- rather than loaded whole into memory. Returns nil and a Failure that
---- names `path` for a file that cannot be opened or read, with its errno,
---- and for one that is no zip or whose central directory is damaged: the
---- whole directory is checked here, a body only as it is read.
+--- Returns a reader over the zip file at `path`, using positional reads instead of loading the file into memory.
+--- Returns nil and a Failure naming `path` if the file cannot be opened or read (with its errno), is not a zip, or
+--- has a damaged central directory. The whole directory is checked here, and each body only as it is read.
 function Zip.open(path: string): (Zip.Reader) | (nil, Failure)
   local file, trouble = Fs.open_read(path)
   if file == nil then return nil, trouble end
@@ -961,9 +905,8 @@ function Zip.open(path: string): (Zip.Reader) | (nil, Failure)
   return reader
 end
 
---- A reader over a zip already in memory as `data`. Returns nil and a
---- Failure for bytes that are no zip or whose central directory is damaged,
---- as [`Zip.open`] does.
+--- Returns a reader over a zip already in memory as `data`. Returns nil and a Failure if `data` is not a zip or has a
+--- damaged central directory, as [`Zip.open`] does.
 function Zip.open_string(data: Codec.Bytes): (Zip.Reader) | (nil, Failure)
   local bytes = Fs.positional_string(data)
   local reader, trouble = open_reader(bytes, function(): (true) | (nil, Failure)
@@ -999,9 +942,8 @@ end
 --- 1980-01-01 00:00:00, with no extra field.
 local NO_TIME: Stamp = { dos_time = 0, dos_date = 0x21, utc = "" }
 
---- The [`Stamp`] of `mtime`, in Unix epoch seconds: of no time when it is
---- nil or the writer is deterministic. The extra field holds the times that
---- all tools read alike, from 1970 to 2038.
+--- Returns the [`Stamp`] for `mtime` in Unix epoch seconds, or no time when `mtime` is nil or the writer is
+--- deterministic. The extra field holds times from 1970 to 2038, which all tools read alike.
 local function stamp_of(self: EntryWriter, mtime?: integer): Stamp
   if mtime == nil or self.deterministic then return NO_TIME end
   local dos_date, dos_time = unix_to_dos(mtime)
@@ -1018,19 +960,16 @@ local function local_header(name: string, method: integer, stamp: Stamp,
   local version = if method == ZSTD then VERSION_ZSTD else VERSION_DEFAULT end
   if wide == true or usize >= U32_MAX or csize >= U32_MAX then
     extra = zip64_extra({ usize, csize }) .. extra
-    -- Whenever the field is there, the fields it stands for are the
-    -- sentinel (a streamed entry's, which announces zip64 before it
-    -- knows either size, included).
+    -- When the extra field is present, the fields it stands for hold the sentinel. This includes a streamed entry,
+    -- which announces zip64 before it knows either size.
     usize, csize, version = U32_MAX, U32_MAX, math.max(version, VERSION_ZIP64)
   end
   return LFH_SIG .. string.pack("<I2I2I2I2I2I4I4I4I2I2", version, flags or 0, method, stamp.dos_time,
     stamp.dos_date, crc, csize, usize, #name, #extra) .. name .. extra
 end
 
---- A central directory header. Each of the uncompressed size, the
---- compressed size and the local header offset that does not fit 32
---- bits becomes the sentinel, with its real value in the zip64 extra
---- field, in that order.
+--- Returns a central directory header. Any of the uncompressed size, compressed size or local header offset that does
+--- not fit in 32 bits becomes the sentinel. Its real value goes in the zip64 extra field, in that order.
 local function central_header(name: string, method: integer, stamp: Stamp,
                               crc: integer, csize: integer, usize: integer, ext_attrs: integer, local_offset: integer,
                               flags?: integer): string
@@ -1080,7 +1019,7 @@ local function emit(self: FeedWriter, data: string): (true) | (nil, Failure)
   return self.put(data)
 end
 
---- Counts and sums `chunk`, compresses it if the body is, and emits it.
+--- Counts and sums `chunk`, compresses it if the body is compressed, and emits it.
 local function feed_chunk(self: FeedWriter, chunk: string): (true) | (nil, Failure)
   local done = self.done
   done.usize = done.usize + #chunk
@@ -1093,11 +1032,11 @@ local function feed_chunk(self: FeedWriter, chunk: string): (true) | (nil, Failu
   return emit(self, out)
 end
 
---- What a streamed body is copied to: compressed, if it is, as it goes,
---- into the writer's sink, counting what it comes to in `done`.
+--- Sink for a streamed body. Compresses chunks as they arrive if an encoder is set, writes them to the writer's sink,
+--- and records the totals in `done`.
 local class FeedWriter is Stream.Writer
-  --- Puts bytes through the entry writer's sink, counting them into its offset, and fails that sink with a reason: the
-  --- writer is no type of this record, whose class stands above the writer's.
+  --- Writes bytes to the entry writer's sink and advances its offset, or fails that sink with a reason. This class is
+  --- declared above the entry writer, so it holds these functions instead of the writer itself.
   put: function(string): (true) | (nil, Failure)
   fail: function(string | Failure): (true) | (nil, Failure)
   done: Written
@@ -1128,8 +1067,8 @@ local function put(self: EntryWriter, data: string): (true) | (nil, Failure)
   return true
 end
 
---- A string body, compressed up front so its CRC32 and sizes go in
---- the local header. Fills `done` with what it came to.
+--- Writes a string body, compressing it up front so its CRC32 and sizes go in the local header. Fills `done` with the
+--- resulting CRC32 and sizes.
 local function write_whole(self: EntryWriter, path: string, data: string, method: integer,
                            stamp: Stamp, done: Written): (true) | (nil, Failure)
   local payload = data
@@ -1166,9 +1105,8 @@ local record Streamed
   feed: FeedWriter
 end
 
---- Starts a body whose CRC32 and sizes are known only once it is all
---- written: its local header, and the writer that compresses and counts
---- it. `hint` is the size `opts.size` promised, if any.
+--- Starts a body whose CRC32 and sizes are known only after it is written. Writes its local header and sets up the
+--- writer that compresses and counts it. `hint` is the size `opts.size` promised, if any.
 local function begin_streamed(self: EntryWriter, path: string, method: integer, stamp: Stamp,
                               type_bits: integer, mode: integer, hint: integer?):
     (Streamed) | (nil, Failure)
@@ -1202,8 +1140,8 @@ local function begin_streamed(self: EntryWriter, path: string, method: integer, 
   return made
 end
 
---- Ends a streamed body: what its encoder holds back, its data
---- descriptor, and the central directory record that lists it.
+--- Ends a streamed body. Flushes its encoder, writes its data descriptor, and adds the central directory record that
+--- lists it.
 local function finish_streamed(self: EntryWriter, st: Streamed): (true) | (nil, Failure)
   local sink = self.sink
   local done = st.done
@@ -1275,8 +1213,8 @@ local class BodyWriter is Stream.Writer
     if self.ended then return true end
     self.ended = true
     self.owner.open = nil
-    -- The entry's header is written already: the archive cannot be whole,
-    -- so its own close returns this rather than committing.
+    -- The entry's header is already written, so the archive cannot be whole. The archive's close returns this failure
+    -- rather than committing.
     local abandoned = Failure.new("zip: " .. self.streamed.path .. ": the entry was abandoned")
     self.outcome = abandoned
     local _, _ = self.owner.sink:fail(abandoned)
@@ -1284,9 +1222,9 @@ local class BodyWriter is Stream.Writer
   end
 end
 
---- Why `self` takes no entry at `path` now, or nil: it failed or closed
---- (the failure it keeps, as it is), an entry written a piece at a time
---- is still open, or the path is one no archive holds.
+--- Returns why `self` cannot accept an entry at `path`, or nil if it can. Returns the stored failure if `self`
+--- already failed or closed. Returns a new failure if a streamed entry is still open or `path` is invalid for an
+--- archive.
 local function refusal_of(self: EntryWriter, path: string): Failure?
   local usable, why = self.sink:usable()
   if not usable then return why end
@@ -1300,9 +1238,8 @@ local function refusal_of(self: EntryWriter, path: string): Failure?
   return nil
 end
 
---- One entry of Unix type `type_bits`: its local header, `body`, and
---- the central directory record that lists it. `hint` is a streamed
---- body's promised size.
+--- Writes one entry of Unix type `type_bits`, including its local header, `body`, and central directory record.
+--- `hint` is a streamed body's promised size.
 local function put_entry(self: EntryWriter, path: string, body: string | Stream.Reader,
                          method_name: Zip.Method, type_bits: integer, mode: integer, mtime?: integer,
                          hint?: integer): (true) | (nil, Failure)
@@ -1324,7 +1261,7 @@ local function put_entry(self: EntryWriter, path: string, body: string | Stream.
   if st == nil then return nil, strouble end
   local copied, ctrouble = Stream.copy(body, st.feed)
   if copied == nil then
-    -- A failed write is the sink's already, said as the Writer said it.
+    -- If the write failed, the sink already holds the Writer's failure.
     local usable, failure = self.sink:usable()
     if not usable then return nil, failure end
     return self.sink:fail(Failure.within(ctrouble, "zip: add_file"))
@@ -1336,9 +1273,8 @@ end
 local class EntryWriter is Zip.Writer
   sink: Stream.Sticky
   deterministic: boolean
-  --- How many bytes of the file have been written, which a local
-  --- header's offset counts from; the central directory's offset is
-  --- where it ends.
+  --- Bytes written to the archive so far. Local headers record their offset from this count, and the central
+  --- directory starts where it ends.
   mut offset: integer
   --- The central directory records of the entries so far, and how many
   --- there are.
@@ -1390,7 +1326,7 @@ local class EntryWriter is Zip.Writer
   end
 
   function add_symlink(self, path: string, target: string, opts?: Zip.EntryOptions): (true) | (nil, Failure)
-    -- What a reader refuses an archive for, refused before it is written.
+    -- Refuse up front what a reader would reject.
     if path:sub(-1) == "/" then
       return nil, Failure.new("zip: a symlink's path ends in /: " .. path)
     end
@@ -1438,14 +1374,15 @@ local class EntryWriter is Zip.Writer
   end
 end
 
---- A streaming writer over `w`. A string body is written with its CRC32
---- and sizes in its local header; a [`Stream.Reader`] body, whose CRC32
---- and sizes are known only once it is read, with them in a data
---- descriptor after it (the central directory, which the reader goes by,
---- has them either way). A reader that walks local headers forward
---- without the central directory (Java's ZipInputStream) cannot find
---- the end of a stored entry written so; knowing its sizes up front
---- would mean reading the body twice or seeking.
+--- Returns a streaming writer over `w`.
+---
+--- A string body has its CRC32 and sizes in its local header. A [`Stream.Reader`] body's CRC32 and sizes are known
+--- only after it is read, so they go in a data descriptor after the body. The central directory, which the reader
+--- uses, has them either way.
+---
+--- A reader that walks local headers forward without the central directory (such as Java's ZipInputStream) cannot
+--- find the end of a stored entry written this way. Knowing its sizes up front would require reading the body twice
+--- or seeking.
 function Zip.writer(w: Stream.Writer, opts?: Zip.WriterOptions): Zip.Writer
   opts = opts or {}
   local zw: EntryWriter = {

@@ -1,10 +1,7 @@
---- A node's view of its tailnet, built from the map responses its
---- control server streams: [`ControlMap.session`] takes each response,
---- decoded from its JSON, in turn and returns the
---- [`ControlMap.NetMap`] it leaves, the self node, the peers, the users
---- and the DERP map, as Go's
---- `tailscale.com/control/controlclient` mapSession builds its
---- `netmap.NetworkMap`.
+--- Builds a node's view of its tailnet from the map responses its control server streams, like Go's
+--- `tailscale.com/control/controlclient` mapSession builds `netmap.NetworkMap`. [`ControlMap.session`] takes each
+--- JSON-decoded response in turn and returns the resulting [`ControlMap.NetMap`]: the self node, peers, users and
+--- DERP map.
 ---
 ---     local session = ControlMap.session(node.public.bytes)
 ---     local response = assert(Json.decode_object(json_text, { null_value = Json.null }))
@@ -13,23 +10,17 @@
 ---       for _, peer in ipairs(netmap.peers) do print(peer.name, peer.addresses[1]) end
 ---     end
 ---
---- The first response holds the whole map; each one after holds what
---- changed: peers added or changed whole (`PeersChanged`), removed
---- (`PeersRemoved`), changed in part (`PeersChangedPatch`,
---- `OnlineChange`, `PeerSeenChange`), and the self node, the DERP map,
---- the domain, the user profiles, the packet filter and the DNS
---- configuration, each where it is sent, kept where it is not. A
---- response that lists `Peers` replaces them all, and Go then reads none
---- of the partial changes beside it; neither does this. A keep-alive
---- changes nothing.
+--- The first response holds the whole map. Later responses hold only what changed: peers added or replaced
+--- (`PeersChanged`), removed (`PeersRemoved`), or patched (`PeersChangedPatch`, `OnlineChange`, `PeerSeenChange`).
+--- The self node, DERP map, domain, user profiles, packet filter and DNS configuration are updated when sent and kept
+--- when omitted. A response with `Peers` replaces all peers and ignores any partial changes beside it, matching Go. A
+--- keep-alive changes nothing.
 ---
---- Nothing here does I/O: [`cosmic.tailnet.control`] reads the
---- responses off the wire and hands each to a session. The control
---- server is trusted to describe the tailnet, but a value of the wrong
---- type (in its DERP map too), a key or an address that does not parse,
---- or a node with no ID fails the response rather than raise. A peer with no node key is kept, as Go
---- keeps it, but left out of [`ControlMap.NetMap`]'s `peers` until a
---- change gives it one: WireGuard has no way to reach it.
+--- This module does no I/O; [`cosmic.tailnet.control`] reads responses from the wire and passes them to a session.
+--- The control server is trusted to describe the tailnet, but a wrong type (including in the DERP map), an
+--- unparseable key or address, or a node with no ID fails the response instead of raising. A peer with no node key is
+--- kept (as in Go), but omitted from [`ControlMap.NetMap`]'s `peers` until a change gives it one, because WireGuard
+--- cannot reach it.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -43,16 +34,13 @@ local TailKey = require("cosmic.tailnet.key")
 local Time = require("cosmic.time")
 local type TsNode = require("cosmic.tailscale.node")
 
---- The address a node's legacy `DERP` field names its home region by:
---- `127.3.3.40:<region>`.
+--- The address a node's legacy `DERP` field uses for its home region: `127.3.3.40:<region>`.
 local DERP_MAGIC_IP <const> = "127.3.3.40"
 
 local record ControlMap
-  --- A node of the tailnet: the self node or a peer. Keys are their 32
-  --- raw bytes, as [`cosmic.key`]'s `Key.public("x25519", bytes)` and
-  --- the WireGuard and DERP modules take them; [`TailKey.public_text`]
-  --- writes their text. A node is not changed once a NetMap holds it: a
-  --- later change makes a new one, so a NetMap stays as it was.
+  --- A node of the tailnet: the self node or a peer. Keys are 32 raw bytes, as expected by [`cosmic.key`]'s
+  --- `Key.public("x25519", bytes)` and the WireGuard and DERP modules. [`TailKey.public_text`] formats them as text.
+  --- A node is immutable once a NetMap holds it; later changes create a new node so existing NetMaps do not change.
   record Node
     --- The node's ID, which control numbers its changes by.
     id: integer
@@ -80,9 +68,8 @@ local record ControlMap
     ips: {string}
     --- The bytes of each of `ips`, 4 or 16.
     ip_bytes: {Codec.Bytes}
-    --- The prefixes it may send from and be sent to: its addresses and
-    --- any routes it serves. Where control sends none, its addresses,
-    --- as Go reads it.
+    --- The prefixes it may send from and be sent to: its addresses and any routes it serves. Defaults to its
+    --- addresses when control sends none, matching Go.
     allowed_ips: {string}
     --- Where it may be reached directly, `ip:port`, IPv6 in brackets.
     mut endpoints: {string}
@@ -109,7 +96,7 @@ local record ControlMap
     mut cap_map: {string: Json.Value}
     --- Whether it is authorized to join.
     machine_authorized: boolean
-    --- Whether its key has expired: reach it no more.
+    --- Whether its key has expired. Do not reach an expired node.
     expired: boolean
     --- Whether it speaks WireGuard alone, with no disco.
     is_wireguard_only: boolean
@@ -123,8 +110,7 @@ local record ControlMap
     node_key: Codec.Bytes
     --- This machine's key, 32 bytes, or "".
     machine_key: Codec.Bytes
-    --- The peers, by ID; where two share a node key, the one of the
-    --- highest ID alone, as Go keeps.
+    --- The peers, sorted by ID. If two share a node key, only the highest ID is kept, matching Go.
     peers: {ControlMap.Node}
     --- The profiles of the users the self node and the peers name, by ID.
     user_profiles: {integer: TsNode.User}
@@ -146,11 +132,9 @@ local record ControlMap
 
   --- What a node's state is kept in: [`ControlMap.session`] makes one.
   record Session
-    --- Applies one map response, its JSON decoded with `null_value =
-    --- Json.null`: the NetMap it leaves, `false` for a keep-alive, which
-    --- changes nothing, or nil and a [`Failure`] for an object that is
-    --- not a map response, or a first response with no self node. A
-    --- failed response changes nothing.
+    --- Applies one map response, decoded from JSON with `null_value = Json.null`. Returns the resulting NetMap, or
+    --- `false` for a keep-alive (which changes nothing). Returns nil and a [`Failure`] if the object is not a map
+    --- response or the first response has no self node. A failed response changes nothing.
     apply: function(Session, response: {string: Json.Value}): (ControlMap.NetMap | false) | (nil, Failure)
   end
 end
@@ -209,7 +193,7 @@ local record WireProfile
   ProfilePicURL?: string
 end
 
---- The fields of a tailcfg.MapResponse that have a shape, but for its nodes.
+--- The shaped fields of a tailcfg.MapResponse, except its nodes.
 local record WireResponse
   KeepAlive?: boolean
   PeersRemoved?: {integer}
@@ -278,11 +262,9 @@ local function legacy_derp(text: string): integer
   return math.tointeger(tonumber(port)) or 0
 end
 
---- The Node of a JSON object, with Go's upgradeNode applied: the home
---- DERP region read from the legacy field, and AllowedIPs its addresses
---- where none is sent (or where the node is UnsignedPeerAPIOnly). A
---- node with no Key fails unless `keyless` allows it (a peer), when its
---- key is "".
+--- Parses a JSON object into a Node with Go's upgradeNode applied: reads the home DERP region from the legacy field,
+--- and defaults AllowedIPs to its addresses when none are sent (or when the node is UnsignedPeerAPIOnly). Fails if
+--- Key is missing unless `keyless` is true (a peer), in which case key is "".
 local function node_of(v: Json.Value, where: string, keyless: boolean): (ControlMap.Node) | (nil, Failure)
   local o, why = object_at(v, where)
   if o == nil then return nil, why end
@@ -361,8 +343,7 @@ local function nodes_of(v?: Json.Value, where: string): ({ControlMap.Node}) | (n
   return out
 end
 
---- One peer's partial change `w` (`PeersChangedPatch`), of the JSON
---- object `o`, applied to `n`: a new node.
+--- Applies a peer's partial change `w` (`PeersChangedPatch`) from JSON object `o` to `n`, returning a new node.
 local function patched(n: ControlMap.Node, w: WirePatch, o: {string: Json.Value},
                        where: string): (ControlMap.Node) | (nil, Failure)
   local out = copy(n)
@@ -479,8 +460,7 @@ local function netmap_of(s: State, control_time: string): ControlMap.NetMap
   }
 end
 
---- What one response changes, worked out whole before any of it is
---- kept, so a response that fails part way changes nothing.
+--- Computes all changes from one response before committing them, so a response that fails part way changes nothing.
 local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | false) | (nil, Failure)
   local w, bad = RESPONSE:into(r)
   if w == nil then return nil, refuse(tostring(bad)) end
@@ -617,8 +597,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   return netmap_of(s, w.ControlTime or "")
 end
 
---- The session of the node whose key is `node_key` (32 bytes), on the
---- machine whose key is `machine_key` (32 bytes, or nil), before its first
+--- Returns a new session for the node with 32-byte `node_key` and optional 32-byte `machine_key`, before its first
 --- map response.
 function ControlMap.session(node_key: string, machine_key?: string): ControlMap.Session
   local s: State = {

@@ -1,6 +1,5 @@
---- What the description of the `run` tool (cosmic/agent/tools.tl) gives its
---- template, `run_text.tmpl`: the record it renders, apart so that the
---- template's import of it is no cycle.
+--- Data that the `run` tool description (cosmic/agent/tools.tl) passes to its template, `run_text.tmpl`. Kept in a
+--- separate module so the template can import it without a cycle.
 
 local record RunTextData
   --- What `run_text.tmpl` renders.

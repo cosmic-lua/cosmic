@@ -1,48 +1,34 @@
---- `cosmic codec`: bytes to text and back, for the ten-second question
---- ("what is this token in hex?") that a script costs more than. It
---- reads a file, or standard input, and writes the encoding, or with
---- `-d` the bytes it spells -- and nothing else: like `cosmic json` it
---- prints no summary (its `spec` is `bare`), because its
---- standard output is data for a pipe. Its exit status is the verdict:
---- 0 done, 2 a command line it refused, 5 an input or a write it could not use.
---- Complaints go to standard error as `cosmic: codec: ...`.
+--- `cosmic codec` converts bytes to text and back, for quick checks (such as inspecting a token in hex) where writing
+--- a script costs more. It reads a file or standard input and writes the encoding, or with `-d` the decoded bytes,
+--- and nothing else. Like `cosmic json`, it prints no summary (its `spec` is `bare`), because its standard output is
+--- data for a pipe. Its exit status is 0 when done, 2 for a refused command line, or 5 for an input or write it could
+--- not use. Errors go to standard error as `cosmic: codec: ...`.
 ---
---- The encodings are [`cosmic.codec`]'s: hex, base64 and base64url, and no
---- others. One spelling of decode everywhere, `-d`: `base64 -d` and
---- `base64 -D` differ between platforms.
+--- The encodings are those of [`cosmic.codec`]: hex, base64 and base64url, and no others. Decode is always `-d`,
+--- because `base64 -d` and `base64 -D` differ between platforms.
 ---
---- Encoding writes one line and a newline. Unlike GNU base64, whose
---- default wraps at 76 columns, it does not wrap unless `--wrap N` says
---- so, as the output is usually a token to paste or a value for
---- `$(...)`. Empty input writes just the newline.
+--- Encoding writes one line and a newline. Unlike GNU base64, which wraps at 76 columns by default, it does not wrap
+--- unless `--wrap N` is given, because the output is usually a token to paste or a value for `$(...)`. Empty input
+--- writes only the newline.
 ---
---- Decoding ignores ASCII whitespace anywhere in the text (space, tab,
---- newline, return, form feed, vertical tab), so wrapped output and a
---- trailing newline read back. Everything else is strict, as
---- [`cosmic.codec`] is: an invalid character, misplaced padding, a bad
---- length or nonzero trailing bits exits 5 and names the byte offset
---- (from 0, counted in the input as given, whitespace included) of the
---- first fault, or for a length or trailing-bits fault of the last
---- character. The defaults are what each encoder writes: base64 must be
---- padded with `=`; base64url must not be, the form JSON Web Tokens use.
---- `--lenient` accepts the other spelling: missing padding on base64,
---- and `=` padding on base64url. Hex has no padding, so `--lenient` with
---- it is refused.
+--- Decoding ignores ASCII whitespace anywhere in the text (space, tab, newline, return, form feed, vertical tab), so
+--- wrapped output and a trailing newline read back. Everything else is strict, as in [`cosmic.codec`]. An invalid
+--- character, misplaced padding, a bad length or nonzero trailing bits exits 5 and gives the 0-based byte offset in
+--- the input as given, whitespace included. That offset is the first fault, or the last character for a length or
+--- trailing-bits fault. The defaults match what each encoder writes: base64 must be padded with `=`, and base64url
+--- must not be (the form JSON Web Tokens use). `--lenient` accepts the other form: missing padding on base64, and `=`
+--- padding on base64url. Hex has no padding, so `--lenient` with hex is refused.
 ---
---- The input is streamed, 64 KiB at a time (a read that comes up short,
---- as a pipe's does, is read on until the chunk is full or the input
---- ends), through the incremental coders below, which are
---- [`Stream.Transform`]s that [`Stream.transform_writer`] drives. Encoding
---- writes each chunk's text as soon as it is made. Decoding holds one
---- chunk's bytes back (the writer's `hold`) until the next chunk has
---- decoded, so an input of at most 64 KiB writes nothing when it is
---- refused. A padding, length or
---- misplaced-`=` fault shows only at the end of the input, so a decoder
---- reads all of a stream to find one -- in bounded memory, whatever its
---- size -- and for an input of more than 64 KiB may have written most
---- of its bytes before it refuses. A file `-o` names is renamed into
---- place at the end instead, so a refused input leaves it as it was. An invalid character is refused as
---- soon as its chunk is read.
+--- The input is streamed 64 KiB at a time through the incremental coders below, which are [`Stream.Transform`]s
+--- driven by [`Stream.transform_writer`]. A short read, such as from a pipe, continues reading until the chunk is
+--- full or the input ends. Encoding writes each chunk's text as soon as it is made. Decoding holds one chunk's bytes
+--- back (the writer's `hold`) until the next chunk has decoded, so an input of at most 64 KiB writes nothing when it
+--- is refused.
+---
+--- A padding, length or misplaced-`=` fault shows only at the end of the input. A decoder therefore reads the whole
+--- stream to find one, in bounded memory regardless of size, and for an input over 64 KiB may have written most of
+--- its bytes before it refuses. A file named by `-o` is renamed into place at the end instead, so a refused input
+--- leaves it unchanged. An invalid character is refused as soon as its chunk is read.
 
 local Verb = require("cmd.cosmic.help.codec")
 local Codec = require("cosmic.codec")
@@ -63,19 +49,14 @@ local record verb
     "base64url"
   end
 
-  --- One incremental transform, a chunk at a time: a
-  --- [`Stream.Transform`] that holds nothing back (its `pending` is
-  --- always false). `update(chunk)` feeds bytes (or text) and returns the
-  --- output that is ready, possibly ""; [`finish()`] says no more input
-  --- follows and returns what is left, with nil and a Failure when a
-  --- decoder's text was refused. An encoder never fails. A decoder
-  --- fails only at `finish`: it cannot tell a bad length from a bad
-  --- character until the text ends, and the whole-string decoders
-  --- report the length first, so it keeps the first bad character and
-  --- carries on. A coder holds at most three characters of a group not
-  --- yet whole, plus a little state, however much passes through it,
-  --- and gives all the output it has at each call. After `finish`,
-  --- `update` and `finish` raise.
+  --- One incremental transform, a chunk at a time: a [`Stream.Transform`] that holds nothing back (its `pending` is
+  --- always false). `update(chunk)` takes bytes (or text) and returns the ready output, possibly "". [`finish()`]
+  --- marks the end of input and returns what is left, or nil and a Failure when a decoder refuses the text. An
+  --- encoder never fails. A decoder fails only at `finish`. It cannot tell a bad length from a bad character until
+  --- the text ends, and the whole-string decoders report the length first, so it keeps the first bad character and
+  --- continues. A coder holds at most three characters of an unfinished group, plus a small amount of state,
+  --- regardless of input size, and returns all available output on each call. After `finish`, `update` and `finish`
+  --- raise.
   interface Coder is Stream.Transform
   end
 
@@ -92,11 +73,10 @@ end
 -- object of this module is made" says: a record of its own per kind, its
 -- methods on that record and its state in fields.
 
---- One base64 alphabet: how [`cosmic.codec`] writes and reads it whole,
---- `class` a pattern matching a character outside it, `padded` whether
---- its text ends in `=`, and `name` what its refusals call it. `class`,
---- `padded` and `name` must match the whole-string decoder's, which
---- keeps them private, so a coder's refusals read as its own.
+--- One base64 alphabet. `encode` and `decode` are how [`cosmic.codec`] writes and reads it whole. `class` is a
+--- pattern matching a character outside the alphabet, `padded` is whether its text ends in `=`, and `name` is what
+--- its refusals call it. `class`, `padded` and `name` must match the whole-string decoder's private values, so a
+--- coder's refusals read the same.
 local record Alphabet
   encode: function(string): string
   decode: function(string): (string) | (nil, Failure)
@@ -181,9 +161,8 @@ local class HexDecoder is verb.Coder
     self.total = self.total + #chunk
     if self.bad_at ~= nil then return "" end
     local data = self.carry .. chunk
-    -- Text that is sound decodes in one pass through the library;
-    -- only a refusal, or a character in the held-back byte, looks for
-    -- where the first bad character lies.
+    -- Valid text decodes in one pass through the library. Only a refusal, or a bad character in the held-back byte,
+    -- searches for the first bad character.
     local even = #data - #data % 2
     local tail = data:sub(even + 1)
     if not tail:find("[^0-9a-fA-F]") then
@@ -221,9 +200,8 @@ local class Base64Decoder is verb.Coder
   mut total: integer
   -- Characters of the group in progress, all in the alphabet.
   mut carry: string
-  -- The first character outside the alphabet, where it lies and what
-  -- it is; from there on, only how many characters follow and whether
-  -- all of them are `=`, which decides whether it is padding.
+  -- The position and byte of the first character outside the alphabet. From there on, the decoder tracks only how
+  -- many characters follow and whether all of them are `=`, which decides whether it is padding.
   mut bad_at: integer?
   mut bad_byte: integer
   mut run: integer
@@ -324,12 +302,9 @@ local function base64_decoder(a: Alphabet): verb.Coder
   return c
 end
 
---- An incremental encoder for `name`: feed it chunks of bytes with
---- `update` and it returns the text they spell so far, holding back at
---- most two bytes of an unfinished base64 group; `finish` returns the
---- rest, with the padding [`Codec.base64`] writes. The text of all the
---- chunks together is exactly the whole-string encoder's, whatever the
---- chunking. `name`: hex, base64 or base64url.
+--- Returns an incremental encoder for `name` (hex, base64 or base64url). `update` takes chunks of bytes and returns
+--- the encoded text so far, holding back at most two bytes of an unfinished base64 group. `finish` returns the rest,
+--- with the padding [`Codec.base64`] writes. The concatenated chunks match the whole-string encoder for any chunking.
 function verb.encoder(name: verb.Name): verb.Coder
   if name == "hex" then
     local c: HexEncoder = { done = false }
@@ -341,13 +316,10 @@ function verb.encoder(name: verb.Name): verb.Coder
   end
 end
 
---- An incremental decoder for `name`, as strict as the whole-string
---- one ([`Codec.unhex`], [`Codec.unbase64`], [`Codec.unbase64url`]) and
---- refusing with the same reason, its offsets counted from the first
---- character fed, whatever the chunking. `update` returns the bytes
---- whole groups of text spell, holding back at most three characters;
---- `finish` returns the last bytes, or `nil` and the reason. `name`:
---- hex, base64 or base64url.
+--- Returns an incremental decoder for `name` (hex, base64 or base64url). It is as strict as the whole-string decoders
+--- ([`Codec.unhex`], [`Codec.unbase64`], [`Codec.unbase64url`]) and refuses with the same reason, with offsets
+--- counted from the first character fed for any chunking. `update` returns the bytes decoded from whole groups,
+--- holding back at most three characters. `finish` returns the remaining bytes, or `nil` and the reason.
 function verb.decoder(name: verb.Name): verb.Coder
   if name == "hex" then
     return hex_decoder()
@@ -370,22 +342,20 @@ local function known(word: string): verb.Name?
   return by_word[word]
 end
 
---- Characters a text of each encoding may hold, as a pattern class of
---- what is refused (`=` is judged apart, as padding).
+--- Pattern class of refused characters for each encoding (`=` is checked separately, as padding).
 local refused: {string:string} = {
   hex = "[^0-9a-fA-F]",
   base64 = "[^A-Za-z0-9+/=]",
   base64url = "[^A-Za-z0-9_=%-]",
 }
 
---- `text` without its ASCII whitespace.
+--- Returns `text` without its ASCII whitespace.
 local function squeezed(text: string): string
   return (text:gsub("[ \t\n\r\f\v]", ""))
 end
 
---- The offset, from 0, in `text` of the `at`th character that is not
---- ASCII whitespace (1-based): where a fault in the squeezed text lies
---- in the input as given.
+--- Returns the 0-based offset in `text` of the `at`th character that is not ASCII whitespace (1-based), mapping a
+--- fault in the squeezed text to its position in the input as given.
 local function offset_of(text: string, at: integer): integer
   local seen = 0
   for i = 1, #text do
@@ -403,7 +373,7 @@ local chunk_size <const> = 1 << 16
 --- The whitespace `decoding` skips, as a pattern class.
 local blank <const> = "[ \t\n\r\f\v]"
 
---- `text` with a newline wherever a line is full and more follows.
+--- Returns `text` with a newline inserted wherever a line is full and more follows.
 local function shaped(self: Encoding, text: string): string
   local wrap = self.wrap
   if wrap <= 0 then return text end
@@ -424,9 +394,8 @@ local function shaped(self: Encoding, text: string): string
   return table.concat(parts)
 end
 
---- An encoder that writes its text in lines of `wrap` columns when that
---- is positive, and ends in a newline at `finish` (so empty input
---- writes just the newline).
+--- An encoder that writes its text in lines of `wrap` columns when `wrap` is positive, and ends with a newline at
+--- `finish` (so empty input writes only the newline).
 local class Encoding is verb.Coder
   inner: verb.Coder
   wrap: integer
@@ -446,10 +415,8 @@ local class Encoding is verb.Coder
   end
 end
 
---- An encoder for `name` that writes its text in lines of `wrap`
---- columns when that is positive, and ends in a newline at `finish`
---- (so empty input writes just the newline). `name`: hex, base64 or
---- base64url. `wrap`: columns per line; 0 for one line.
+--- Returns an encoder for `name` that wraps lines to `wrap` columns when `wrap` is positive and ends with a newline
+--- at `finish`. Empty input writes only the newline. `name` is hex, base64 or base64url; `wrap` is 0 for one line.
 local function encoding(name: verb.Name, wrap: integer): verb.Coder
   local c: Encoding = { inner = verb.encoder(name), wrap = wrap, column = 0 }
   return c
@@ -461,7 +428,7 @@ local function fail(self: Decoding, why: string): nil, Failure
   return nil, failure
 end
 
---- `why`, a [`cosmic.codec`] refusal, with the offset of the text's end.
+--- Records and returns `why`, a [`cosmic.codec`] refusal, with the offset of the text's end.
 local function at_end(self: Decoding, why: Failure): nil, Failure
   return fail(self, ("%s (at offset %d)"):format(tostring(why):gsub("^codec: ", ""),
     self.last or math.max(self.fed - 1, 0)))
@@ -556,13 +523,10 @@ local class Decoding is verb.Coder
   end
 end
 
---- A decoder for `name` of text with ASCII whitespace anywhere in it.
---- `update` refuses a character outside the alphabet at once; the other
---- faults wait for `finish`, since only the end of the text tells a
---- length or a padding from a fault: both calls return `nil` and a
---- reason naming a byte offset, from 0, counted in the input as given.
---- `name`: hex, base64 or base64url. `lenient` is whether the other
---- padding spelling is accepted.
+--- Returns a decoder for `name` that ignores ASCII whitespace anywhere in the text. `update` refuses a character
+--- outside the alphabet at once. Length and padding faults wait for `finish`, because only the end of the text shows
+--- whether they are faults. Both calls return `nil` and a failure naming a byte offset from 0, counted in the input
+--- as given. `name` is hex, base64 or base64url. `lenient` accepts the other padding spelling.
 function verb.decoding(name: verb.Name, lenient: boolean): verb.Coder
   local c: Decoding = {
     inner = verb.decoder(name), name = name, wrong = assert(refused[name], "every name has its refused bytes"), lenient = lenient,
@@ -571,17 +535,14 @@ function verb.decoding(name: verb.Name, lenient: boolean): verb.Coder
   return c
 end
 
---- The text `name` writes for `bytes`, wrapped to `wrap` columns when
---- that is positive, and always ending in a newline. `name`: hex,
---- base64 or base64url. `wrap`: columns per line; 0 for one line.
+--- Returns `bytes` encoded with `name`, wrapped to `wrap` columns when `wrap` is positive, and always ending in a
+--- newline. `name` is hex, base64 or base64url; `wrap` is 0 for one line.
 function verb.encode(name: verb.Name, bytes: string, wrap: integer): string
   return (assert(Stream.run(encoding(name, wrap), bytes)))
 end
 
---- The bytes `text` spells in encoding `name`, ignoring ASCII
---- whitespace, or nil and why, the message naming a byte offset.
---- `name`: hex, base64 or base64url. `lenient` is whether the other
---- padding spelling is accepted.
+--- Decodes `text` in encoding `name`, ignoring ASCII whitespace. Returns the bytes, or `nil` and a message naming a
+--- byte offset. `name` is hex, base64 or base64url. `lenient` accepts the other padding spelling.
 function verb.decode(name: verb.Name, text: string, lenient: boolean): string?, string
   local got, failure = Stream.run(verb.decoding(name, lenient), text)
   if got == nil then return nil, tostring(failure) end
@@ -599,7 +560,7 @@ local record Request
   mut target?: string
 end
 
---- What the line `parsed` asks for, or nil and why it is refused.
+--- Returns the request for `parsed`, or nil and why it is refused.
 local function arguments(parsed: Flags.Parsed): Request?, string
   local words = parsed.words
   if #words == 0 then
@@ -645,11 +606,9 @@ local standard: verb.Io = {
   stdin = bare.stdin,
 }
 
---- The Writer a run gives [`Stream.transform_writer`]: what `to.out`
---- takes, or the file `-o` names, and why it refused (`lost`, as the
---- complaint says it), which tells a lost write from a coder's refusal.
---- A file is renamed into place as this closes, and `abort` leaves the
---- one that was there.
+--- The Writer passed to [`Stream.transform_writer`]: writes to `to.out` or the staged `-o` file. `lost` records a
+--- write failure message to distinguish it from a coder refusal. Closing renames the staged file into place; `abort`
+--- leaves any existing file untouched.
 local class OutputWriter is Stream.Writer
   out: function(text: string): boolean, string
   file: Fs.Staged?
@@ -729,7 +688,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local _, _ = reader:close()
     return bare.undone
   end
-  --- The complaint for what `sink` refused: a lost write or a coder's refusal.
+  --- Returns the message for what `sink` refused: a lost write or a coder's refusal.
   local function blame(why: string): string
     local lost = output.lost
     return if lost ~= nil then lost else source .. ": " .. why end
@@ -753,12 +712,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return bare.ok
 end
 
---- `cosmic codec <encoding> [options] [<file>|-]`: writes the encoding
---- of the input, or with `-d` the bytes it spells, to standard output or
---- the file `-o` names, and returns the exit
---- code: 0 done, 2 a command line it refused, 5 an input or a write it could not use.
---- `argv` is the command line, `codec` at slot 1. `io` is where the text is read and
---- written; the process's own when nil.
+--- Runs `cosmic codec <encoding> [options] [<file>|-]`. Writes the encoding of the input (or with `-d`, the decoded
+--- bytes) to standard output or the `-o` file. Returns the exit code: 0 on success, 2 for a refused command line, or
+--- 5 for an input or write failure. `argv` is the command line with `codec` at slot 1. `io` sets where text is read
+--- and written, defaulting to the process streams when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("codec", Verb, argv, function(read: verb_spec.Read): integer

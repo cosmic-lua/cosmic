@@ -50,11 +50,9 @@ local record Router
   end
 end
 
---- The prefix under which cosmic.web serves its own assets: no route of
---- an app may be at or under it, by its full path (a mount's prefix and the
---- pattern): `/x/_web/a` inside a mount at `/x` is the app's. A catch-all
---- at the root (`/*p`, `/:x`, a mount of "/") is allowed: [`Web.app`] tries
---- the prefix before the routes.
+--- The prefix under which cosmic.web serves its own assets. No app route may be at or under `/_web` by its full path
+--- (mount prefix plus pattern). A route like `/x/_web/a` inside a mount at `/x` belongs to the app. A catch-all at
+--- the root (`/*p`, `/:x`, or a mount at "/") is allowed because [`Web.app`] tries this prefix before the routes.
 local RESERVED <const> = "_web"
 
 --- A parameter's name.
@@ -63,8 +61,7 @@ local NAME <const> = "^[A-Za-z_][A-Za-z0-9_]*$"
 --- A method as a route names it.
 local METHOD <const> = "^[A-Z][A-Z0-9_-]*$"
 
---- The text of the canonical path of `segments`, with a trailing slash
---- where `slash` says and a segment precedes it.
+--- Returns the canonical path for `segments`, with a trailing slash when `slash` is true and `segments` is non-empty.
 local function path_of(segments: {string}, slash: boolean): string
   if #segments == 0 then return "/" end
   local escaped: mut {string} = {}
@@ -74,15 +71,13 @@ local function path_of(segments: {string}, slash: boolean): string
   return "/" .. table.concat(escaped, "/") .. (if slash then "/" else "" end)
 end
 
---- `path` in its canonical form, or nil and why when it is refused: not an
---- absolute path, a malformed escape, a segment of `..`, and an escaped
---- "/" or NUL ([`Url.segments`]). Empty and "." segments are dropped, which
---- `changed` says; the escapes of a segment are written again as
---- [`Url.escape`] writes them, which `changed` does not count. `path` is
---- the request's path as sent.
+--- Returns `path` (the request's path as sent) in canonical form, or nil and a Failure if it is refused. A path is
+--- refused if it is not absolute, has a malformed escape, has a `..` segment, or has an escaped "/" or NUL
+--- ([`Url.segments`]). Empty and "." segments are dropped, which sets `changed` to true. Segment escapes are
+--- rewritten with [`Url.escape`], which does not set `changed`.
 function Router.canonical(path: string): (Router.Canon) | (nil, Failure)
-  -- A path that is canonical as it is, as nearly every one is: of bytes [`Url.escape`] leaves alone, with no segment
-  -- empty or starting with ".".
+  -- Fast path for already-canonical paths: only bytes [`Url.escape`] leaves alone, with no empty segment and no
+  -- segment starting with ".".
   if path:sub(1, 1) == "/" and not path:find("[^%w%-._~/]") and not path:find("/[./]") then
     local pieces: mut {string} = {}
     for piece in path:gmatch("[^/]+") do
@@ -101,8 +96,7 @@ function Router.canonical(path: string): (Router.Canon) | (nil, Failure)
     changed = kept ~= #segments }
 end
 
---- A pattern read: its segments, whether it ends in "/", and the names of
---- its parameters in order; or nil and why.
+--- A parsed pattern: its segments, whether it ends in "/", and the names of its parameters in order.
 local record Parsed
   segments: mut {Types.Segment}
   mut slash: boolean
@@ -110,8 +104,8 @@ local record Parsed
   mut wild: boolean
 end
 
---- Reads `pattern`. Literal segments are decoded text; `:name` is one
---- segment, `*name` the rest and last; a segment mixes none of these.
+--- Parses `pattern`, returning a parsed pattern or nil and a reason. Literal segments are decoded text. `:name`
+--- matches one segment, and `*name` matches the rest and must be last. A segment cannot mix these forms.
 local function parse(pattern: string, mount: boolean): Parsed?, string
   if pattern:sub(1, 1) ~= "/" then return nil, "the pattern must start with '/'" end
   if pattern:find("[%z\1-\31\127]") then return nil, "the pattern holds a control byte" end
@@ -188,8 +182,8 @@ local function refuse(what: string, why: string)
   error(("web: route %s: %s"):format(what, why), 4)
 end
 
---- The node `segments` lead to from `root`, made on the way. Raises where
---- a mount stands on the way: its routes would never be reached.
+--- Returns the node that `segments` lead to from `root`, creating missing nodes along the way. Raises if a mount lies
+--- along the path, because routes under it would never be reached.
 local function descend(root: Types.Node, segments: {Types.Segment}, what: string): Types.Node
   local node = root
   for _, segment in ipairs(segments) do
@@ -222,7 +216,7 @@ local function descend(root: Types.Node, segments: {Types.Segment}, what: string
   return node
 end
 
---- Adds `entry` under `full` to `names`, raising where the name is taken.
+--- Adds `entry` under `full` to `names`, raising if the name is already used.
 local function name_it(names: mut {string: Types.ReverseEntry}, full: string, entry: Types.ReverseEntry,
                        what: string)
   if names[full] ~= nil then
@@ -320,7 +314,7 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   end
 end
 
---- The escaped form of one piece of a URL: [`Html.url_part`]'s.
+--- Returns the escaped form of one URL piece, as [`Html.url_part`] produces.
 local function raw_part(text: string): string
   return Html.raw_url_part(Html.url_part(text))
 end
@@ -510,8 +504,8 @@ local function answers(methods: Types.Methods, method: string): boolean
   return methods.by_method[method] ~= nil or (method == "HEAD" and methods.by_method["GET"] ~= nil)
 end
 
---- The hit at `methods` for `walk`, or nil where it lacks the method; the
---- first such node is kept as the walk's `other`, for a 405 to name.
+--- Returns the hit at `methods` for `walk`, or nil if `methods` lacks the method. Keeps the first such node as
+--- `other` on `walk` for a 405.
 local function settle(walk_: Walk, methods: Types.Methods, values: {string}, rest_from: integer): Hit?
   if answers(methods, walk_.method) then
     return { methods = methods, values = values, rest_from = rest_from }
@@ -559,8 +553,8 @@ local function walk(node: Types.Node, segments: {string}, i: integer, values: mu
   return nil
 end
 
---- The `Allow` header for the routes of `methods`: HEAD where there is a
---- GET, OPTIONS always.
+--- Returns the `Allow` header for the routes of `methods`. Includes HEAD if GET is present, and always includes
+--- OPTIONS.
 local function allow_of(verbs: {string:boolean}): string
   local list: mut {string} = {}
   for method in pairs(verbs) do
@@ -581,14 +575,11 @@ local function verbs_of(methods: Types.Methods): {string:boolean}
   return verbs
 end
 
---- Looks `segments`, from the `from`th, up in `router` for `method`. The
---- most specific route that takes the method wins: where the most
---- specific node takes others alone (`POST /files` beside `GET
---- /files/*r`) the lookup goes on to the next node that has the method, and
---- ends in 405 (or the automatic OPTIONS) only where none does, with the
---- `Allow` of the most specific node the path reached. `router` is the
---- router, or a mount's. `trailing` is whether the path ends in "/" after a
---- segment.
+--- Looks up `segments` in `router` for `method`, starting at `from`. The most specific route that takes `method`
+--- wins. If the most specific node takes only other methods (`POST /files` beside `GET /files/*r`), the lookup
+--- continues to the next node with `method`. The lookup ends in 405 (or the automatic OPTIONS) only when no node has
+--- `method`, using the `Allow` of the most specific node the path reached. `router` is the router or a mount's
+--- router. `trailing` is whether the path ends in "/" after a segment.
 function Router.lookup(router: Types.Router, method: string, segments: {string}, trailing: boolean,
                        from?: integer): Types.Outcome
   local state: Walk = { method = method }
@@ -645,14 +636,11 @@ function Router.star(router: Types.Router, method: string): Types.Outcome
     mount_path = "" }
 end
 
---- Compiles `routes` into a router. Raises, naming the pattern, for a route
---- or mount that cannot be registered: a pattern that is not valid, two
---- routes taking the same paths for one method, a name used twice, a
---- route under a mount's prefix, or one whose full path (a mount's prefix
---- and its pattern) starts with the reserved `/_web/` (unless `served` is
---- false: an app without the built-in files leaves the prefix to its routes).
---- `terminal`: handles a request no route takes. `policy`: "redirect" (default)
---- or "strict". `served` is whether cosmic.web serves `/_web/` (default true).
+--- Compiles `routes` into a router. Raises, naming the pattern, if a route or mount cannot be registered: an invalid
+--- pattern, two routes matching the same path for one method, a duplicate name, a route under a mount's prefix, or a
+--- full path (mount prefix plus pattern) starting with the reserved `/_web/`. When `served` is false, `/_web/` is
+--- left to the app's routes. `terminal` handles requests that no route matches. `policy` is "redirect" (default) or
+--- "strict". `served` is whether cosmic.web serves `/_web/` (default true).
 function Router.build(routes: {Types.Route}, terminal: Types.Handler, policy?: Types.TrailingSlash,
                       served?: boolean): Types.Router
   local ctx: Router.Context = {

@@ -1,68 +1,64 @@
---- When what a connection sent was sent, and what of it is lost by that
---- (RACK, RFC 8985): a segment is lost once one sent later has come and
---- the wait for a reordered one has passed. [`cosmic.netstack.tcp`] keeps
---- one [`Times`] per connection, and what the peer holds; this module
---- knows times, stream offsets and counts of bytes alone.
+--- Tracks when segments were sent and detects loss with RACK (RFC 8985). A segment is lost once a later-sent segment
+--- is acknowledged and the reordering window has passed. [`cosmic.netstack.tcp`] keeps one [`Times`] per connection
+--- along with what the peer holds; this module tracks only timestamps, stream offsets, and byte counts.
 
 local MS <const> = 1000000
---- How long the least round trip stands before a longer one takes its
---- place, as where a path moved from direct to a relay.
+--- How long the minimum RTT stands before a longer one replaces it, such as when a path switches from direct to a
+--- relay.
 local MIN_RTT_AGE <const> = 10000 * MS
 --- The wait for a reordered segment before any round trip is measured.
 local FIRST_WAIT <const> = 250 * MS
 
---- A range sent again.
+--- A retransmitted byte range.
 local record Again
   mut from: integer
   --- Just past its last byte.
   to: integer
-  --- Just past its data, before `to` where the FIN went too.
+  --- Offset just past the data, which is before `to` when FIN is included.
   data_to: integer
-  --- When it went.
+  --- Send timestamp.
   time: integer
-  --- Its place in the order all went in.
+  --- Send sequence position across all transmissions.
   order: integer
   --- Whether it is lost again.
   mut lost: boolean
-  --- Whether it went as a tail loss probe, before any sign of loss.
+  --- Whether this range was sent as a tail loss probe before any sign of loss.
   probe: boolean
 end
 
---- The times of one connection.
+--- Transmission timestamps and RACK state for one connection.
 local class Times
-  --- What went once, oldest first, from `first` to `last`: the stream
-  --- offset just past each burst, when it went, its place in the order
-  --- all went in, and how many bytes had come when its end went. One
-  --- burst is all that went at one time, with nothing sent again between.
+  --- Original transmissions, oldest first, indexed from `first` to `last`: the stream offset just past each burst,
+  --- its send time, its send order, and how many bytes had been acknowledged when it ended. One burst covers
+  --- everything sent at the same time with no retransmissions in between.
   ends: mut {integer: integer}
   times: mut {integer: integer}
   orders: mut {integer: integer}
   had: mut {integer: integer}
   mut first: integer
   mut last: integer
-  --- What was sent again and has not come, oldest first.
+  --- Retransmitted ranges not yet acknowledged, oldest first.
   mut again: mut {Again}
-  --- The place of the last sent.
+  --- Send order of the most recent transmission.
   mut order: integer
-  --- Of what has come, the segment sent last: its place, the offset just
-  --- past it, and its round trip. Place 0 before one has.
+  --- Most recently sent acknowledged segment: its send order (0 before any), the offset just past it, and its RTT.
   mut newest: integer
   mut newest_end: integer
   mut rtt: integer
-  --- How many bytes had come when the segment last measured went.
+  --- Total bytes acknowledged when the last measured segment was sent.
   mut had_then: integer
-  --- The offset below which all that went once and has not come is lost.
+  --- Offset below which all unacknowledged original transmissions are considered lost.
   mut lost_to: integer
-  --- When the last went of those sent again and lost again.
+  --- Send time of the latest retransmitted range that was lost again.
   mut lost_time: integer
-  --- The least round trip of late, 0 before one, and when it was seen.
+  --- Recent minimum RTT (0 before any is measured) and when it was observed.
   mut min_rtt: integer
   mut min_rtt_at: integer
   --- Whether the path has been seen to reorder.
   mut reordered: boolean
 
-  --- Notes that the bytes up to `to` went at `now`, for the first time or
-  --- in order again after a timeout, `come` bytes in all having come.
+  --- Records that bytes up to `to` were sent at `now` (for the first time or in order again after a timeout), with
+  --- `come` total bytes acknowledged so far.
   function sent(self, to: integer, come: integer, now: integer)
     local last = self.last
     if last < self.first or self.times[last] ~= now or self.orders[last] ~= self.order then
@@ -74,8 +70,7 @@ local class Times
     self.ends[last], self.had[last] = to, come
   end
 
-  --- The burst that holds the byte before `to`, or the last where that is
-  --- past them all.
+  --- Returns the index of the burst containing the byte before `to`, or the last burst if `to` is past all bursts.
   function burst(self, to: integer): integer
     local lo, hi = self.first, self.last
     while lo < hi do
@@ -85,14 +80,14 @@ local class Times
     return lo
   end
 
-  --- When what ends at `to` went, or the last where that is past them
-  --- all; 0 where nothing did.
+  --- Returns when the burst ending at `to` was sent, or the last burst's send time if `to` is past all bursts.
+  --- Returns 0 if nothing has been sent.
   function when(self, to: integer): integer
     return self.times[self:burst(to)] or 0
   end
 
-  --- Notes that the bytes from `from` to `to`, its data up to `data_to`,
-  --- went again at `now`, as a tail loss probe where `probe`.
+  --- Records that bytes from `from` to `to` (data up to `data_to`) were retransmitted at `now`. Set `probe` to true
+  --- if sent as a tail loss probe.
   function resent(self, from: integer, to: integer, data_to: integer, now: integer, probe: boolean)
     self.order = self.order + 1
     self.again[#self.again + 1] = {
@@ -100,10 +95,9 @@ local class Times
     }
   end
 
-  --- Notes that a segment ending at `to`, sent at `time` in place `order`,
-  --- has come: whether its round trip is a measure of the path. One sent more than once
-  --- (`doubtful`) is none, and says nothing at all where it comes sooner
-  --- than a round trip takes, as an earlier copy came.
+  --- Records that a segment ending at `to`, sent at `time` in send order `order`, was acknowledged at `now`. Returns
+  --- true if its RTT measures the path. A retransmitted segment (`doubtful`) is not a valid measurement, and is
+  --- ignored completely if it arrives sooner than the minimum RTT, which means an earlier copy arrived.
   function came(self, to: integer, time: integer, order: integer, now: integer, doubtful: boolean): boolean
     local r = now - time
     if doubtful and r < self.min_rtt then return false end
@@ -116,11 +110,10 @@ local class Times
     return true
   end
 
-  --- Takes an ACK: all below `una` has come, and new bytes up to `high`
-  --- (`una` or less where none past it), the ranges from each of `starts`
-  --- to its `stops` being all that has come past `una`. What went below
-  --- `doubt` may have gone more than once, in order again after a
-  --- timeout. Whether `rtt` is a new measure of the path.
+  --- Takes an ACK: all bytes below `una` have arrived, along with new bytes up to `high` (`una` or less if none
+  --- arrived past `una`). The ranges from each `starts` entry to its `stops` entry are all bytes that arrived past
+  --- `una`. Bytes sent below `doubt` may have been sent more than once, in order again after a timeout. Returns
+  --- whether `rtt` is a new measure of the path.
   function acked(self, una: integer, high: integer, starts: {integer}, stops: {integer}, doubt: integer,
                  now: integer): boolean
     if #self.again > 0 then
@@ -129,7 +122,7 @@ local class Times
         local come = r.to <= una
         if not come then
           if r.from < una then r.from = una end
-          -- The last range that starts no later than it.
+          -- The last range that starts at or before `r.from`.
           local lo, hi = 1, #starts + 1
           while lo < hi do
             local mid = (lo + hi) // 2
@@ -140,8 +133,8 @@ local class Times
           come = stop > r.from and stop >= r.data_to
         end
         if come then
-          -- Lost, by what came after it, and here before one sent again
-          -- could be: it was late, not lost.
+          -- Marked lost because later segments arrived, yet here before a retransmission could arrive: it was late,
+          -- not lost.
           if not r.probe and now - r.time < self.min_rtt // 2 then self.reordered = true end
           local _ = self:came(r.to, r.time, r.order, now, true)
         else
@@ -170,17 +163,17 @@ local class Times
     self.first = i + 1
   end
 
-  --- How long past a round trip a segment may take to come: a quarter of
-  --- the least one, for a path that reorders; none where `sure`, three
-  --- segments sent later having come, unless the path is known to.
+  --- Returns how long past a round trip a segment may take to arrive: a quarter of the shortest round trip for a path
+  --- that reorders. Returns none when `sure` is true (three segments sent later have arrived), unless the path is
+  --- known to reorder.
   function patience(self, sure: boolean): integer
     if sure and not self.reordered then return 0 end
     if self.min_rtt == 0 then return FIRST_WAIT end
     return self.min_rtt // 4
   end
 
-  --- Moves `lost_to`, and marks what was sent again and is lost, as of
-  --- `now`; when the next segment will be lost unless it comes, or nil.
+  --- Advances `lost_to` and marks retransmitted segments that are lost as of `now`. Returns when the next segment
+  --- will be lost unless it arrives, or nil.
   function detect(self, sure: boolean, now: integer): integer?
     if self.newest == 0 then return nil end
     local wait = self.rtt + self:patience(sure)
@@ -211,7 +204,7 @@ local class Times
     return next_at
   end
 
-  --- The bytes sent again that may yet come.
+  --- Returns the retransmitted bytes that may still arrive.
   function flying(self): integer
     local n = 0
     for _, r in ipairs(self.again) do
@@ -220,8 +213,7 @@ local class Times
     return n
   end
 
-  --- Takes the first range lost again, to send once more: its ends, equal
-  --- for none.
+  --- Takes the first range lost again to send once more. Returns its ends, or equal ends if there is none.
   function take_lost(self): (integer, integer)
     for i, r in ipairs(self.again) do
       if r.lost then
@@ -232,7 +224,7 @@ local class Times
     return 0, 0
   end
 
-  --- Forgets every time, all from `una` being sent again in order.
+  --- Forgets every send time because all bytes from `una` are being sent again in order.
   function start_over(self, una: integer)
     while self.first <= self.last do self:forget() end
     self.again = {}
@@ -246,7 +238,7 @@ local record rack
   type Again = Again
 end
 
---- The times of a connection that has sent nothing.
+--- Returns the times of a connection that has sent nothing.
 function rack.new(): Times
   return {
     ends = {}, times = {}, orders = {}, had = {}, first = 1, last = 0, again = {}, order = 0, newest = 0, newest_end = 0, rtt = 0, had_then = 0, lost_to = 0, lost_time = -1,

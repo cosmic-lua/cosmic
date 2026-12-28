@@ -12,78 +12,57 @@
 ---     local hits = corpus:search(Vector.pack({ 0.9, 0.1, 0 }), 1)
 ---     -- hits.ids[1] == 1
 ---
---- A corpus lives in the Lua heap: the collector counts every byte of its
---- vectors, ids and bit vectors, so a large one makes it collect as any
---- large value does, and a corpus nothing refers to gives them all back.
+--- A corpus lives in the Lua heap. The collector counts every byte of its vectors, ids and bit vectors, so a large
+--- corpus triggers collection like any large value, and an unreferenced corpus frees all of its memory.
 ---
---- Storage: a corpus keeps its vectors as 32-bit floats (`"f32"`, the
---- default), as 16-bit floats (`"f16"`, half the memory) or as 8-bit
---- integers with one scale per vector (`"int8"`, a quarter), as
---- [`Vector.corpus`] is told. `corpus:add` converts the f32
---- vector it is given; a query stays f32, and every search option
---- behaves the same for each storage. A smaller storage scans faster,
---- since a scan is bound by memory, and ranks the vectors as stored, so
---- its scores differ from f32's by the rounding and its ranking can swap
---- close neighbors.
+--- Storage: [`Vector.corpus`] stores vectors as 32-bit floats (`"f32"`, the default), 16-bit floats (`"f16"`, half
+--- the memory), or 8-bit integers with one scale per vector (`"int8"`, a quarter). `corpus:add` converts the f32
+--- vector it is given. A query stays f32, and every search option behaves the same for each storage. Smaller storage
+--- scans faster because a scan is bound by memory. It ranks vectors as stored, so scores differ from f32 by rounding
+--- and close neighbors can swap order.
 ---
---- - `"f16"` rounds each number to the nearest half (11 significant
----   bits, ties to even). It refuses in `add` a number of 65520 or more
----   in magnitude, which a half cannot hold, rather than store infinity
----   (pgvector's `halfvec` refuses it too). A number under 2.9e-8 in
----   magnitude becomes zero. A score is the sum over the stored halves
----   against the f32 query.
---- - `"int8"` stores `round(x / scale)` for `scale = max|x| / 127`
----   (ties to even), so each number of a vector is within half a scale
----   of its stored value. A query is quantized the same way once per
----   search. A row's score is the exact integer dot product of the two
----   code vectors times both scales. `cosine` divides by the lengths of
----   the two dequantized vectors, and `l2` is the distance between them.
----   A vector, or a query, whose largest number is under 1.4e-36 has no
----   direction and is held as zeros.
+--- - `"f16"` rounds each number to the nearest half (11 significant bits, ties to even). `add` refuses any number of
+---   65520 or more in magnitude, which a half cannot hold, rather than storing infinity (pgvector's `halfvec` refuses
+---   it too). A number under 2.9e-8 in magnitude becomes zero. A score is the sum over the stored halves against the
+---   f32 query.
+--- - `"int8"` stores `round(x / scale)` for `scale = max|x| / 127` (ties to even), so each number of a vector is
+---   within half a scale of its stored value. A query is quantized the same way once per search. A row's score is the
+---   exact integer dot product of the two code vectors times both scales. `cosine` divides by the lengths of the two
+---   dequantized vectors, and `l2` is the distance between them. A vector, or a query, whose largest number is under
+---   1.4e-36 has no direction and is held as zeros.
 ---
---- The f32 vector given to `add` is not kept. The binary first pass of
---- `candidates` reads one bit per dimension (its sign) of each vector,
---- so an `"f16"` or `"int8"` corpus makes them in `add` from the f32
---- vector, `dims / 8` bytes a row, where an `"f32"` corpus makes them on
---- the first search that asks.
+--- The f32 vector given to `add` is not kept. The binary first pass of `candidates` reads one sign bit per dimension
+--- (`dims / 8` bytes a row). An `"f16"` or `"int8"` corpus builds these bit vectors in `add` from the f32 vector,
+--- while an `"f32"` corpus builds them on the first search that asks.
 ---
---- Out of memory: a call that cannot get the memory it needs raises
---- "not enough memory", as any Lua allocation does, and leaves the corpus
---- as it was (an `add` that raised added nothing; a later call works
---- once memory is back). Growing a corpus allocates buffers twice the
---- size of the old ones, which are freed only when collected, so it can
---- need up to three times what it holds.
+--- Out of memory: a call that cannot allocate memory raises "not enough memory", like any Lua allocation, and leaves
+--- the corpus unchanged. An `add` that raises adds nothing, and a later call works once memory is available. Growing
+--- a corpus allocates buffers twice the size of the old ones, which are freed only when collected, so it can need up
+--- to three times what it holds.
 ---
---- Interruption: inside a [`Signal.guard`] of [`cosmic.signal`], a pending
---- SIGHUP, SIGINT or SIGTERM ends [`Vector.Corpus.search`] and [`Vector.kmeans`]
---- with `nil` and a [`Failure`] of kind "cancelled" and message
---- "interrupted", within a few hundred rows of work
---- (milliseconds at thousands of dimensions; one centroid pass while
---- k-means seeds), without taking the signal (the guard's holder still
---- sees it) and without changing the corpus. That is the shape every
---- interrupted operation in the tree returns, as [`cosmic.http`] and
---- [`cosmic.net`] do; they have no partial result to give instead.
---- Out of memory and a wrong argument still raise. Without a guard open
+--- Interruption: inside a [`Signal.guard`] of [`cosmic.signal`], a pending SIGHUP, SIGINT or SIGTERM ends
+--- [`Vector.Corpus.search`] and [`Vector.kmeans`] with `nil` and a [`Failure`] of kind "cancelled" and message
+--- "interrupted". Interruption happens within a few hundred rows of work (milliseconds at thousands of dimensions, or
+--- one centroid pass while k-means seeds). It does not consume the signal, so the guard's holder still sees it, and
+--- it does not change the corpus. Every interrupted operation in the tree returns this shape, as [`cosmic.http`] and
+--- [`cosmic.net`] do, with no partial result. Out of memory and a wrong argument still raise. Without an open guard,
 --- nothing interrupts them.
 
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 
--- The raw module behind every function here lives under the reserved
--- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
--- the public surface.
+-- The raw module behind every function here lives under the reserved `internal.cosmic.` namespace. See
+-- cosmic/store.tl for why it is off the public surface.
 local type raw_vector = require("internal.cosmic.vector")
 
 local raw = require("internal.cosmic.vector")
 
 local record Vector
-  --- The k nearest, best first: ids and scores side by side. A score is
-  --- the inner product or cosine similarity (higher is nearer) or, for
-  --- `l2`, the distance (lower is nearer). It is summed in float, and a
-  --- sum that overflows or underflows a float is redone in double, as the
-  --- SQL functions do; a cosine of a vector without a direction is
-  --- `-math.huge`.
+  --- The k nearest, best first: ids and scores side by side. A score is the inner product or cosine similarity
+  --- (higher is nearer) or, for `l2`, the distance (lower is nearer). It is summed in float, and a sum that overflows
+  --- or underflows a float is redone in double, as the SQL functions do. The cosine of a vector without a direction
+  --- is `-math.huge`.
   record Hits
     --- The ids of the rows, best first.
     ids: {integer}
@@ -99,12 +78,10 @@ local record Vector
   end
 
   record SearchOptions
-    --- The score to rank by; `inner_product` by default. On vectors
-    --- normalized to length 1, `inner_product` and `cosine` rank alike
-    --- and the first is cheaper. Under `cosine` a zero vector, in the
-    --- corpus or as the query, has no direction (SQL's `cosine_distance`
-    --- of one is NULL): such rows rank after every other row, with the
-    --- score `-math.huge`, and come back only when `k` outruns the rest.
+    --- The score to rank by (`inner_product` by default). On vectors normalized to length 1, `inner_product` and
+    --- `cosine` rank alike, and `inner_product` is cheaper. Under `cosine`, a zero vector in the corpus or as the
+    --- query has no direction (SQL's `cosine_distance` of one is NULL). Those rows rank after every other row with
+    --- score `-math.huge`, and appear only when `k` exceeds the rest.
     metric?: Vector.Metric
     --- A binary first pass: keep this many rows nearest to the query by
     --- the sign bits of their dimensions, then score only those exactly.
@@ -136,26 +113,21 @@ local record Vector
     storage: Storage
     --- The core's buffer behind the corpus; not for callers.
     handle: raw_vector.Corpus
-    --- `corpus:add(id, v)`: adds the f32 vector `v` under `id`, converted
-    --- to the corpus's storage. Raises on a vector of another length than
-    --- `dims`, a number that is not finite, or, in an `"f16"` corpus, one
-    --- of 65520 or more in magnitude. Ids are not unique: a second add of
-    --- one makes a second row.
+    --- `corpus:add(id, v)`: adds the f32 vector `v` under `id`, converted to the corpus's storage. Raises if `v` does
+    --- not have length `dims`, contains a non-finite number, or, in an `"f16"` corpus, contains a number with
+    --- magnitude 65520 or more. Ids are not unique. Adding the same id again makes a second row.
     add: function(Corpus, id: integer, v: Codec.Bytes)
     --- `corpus:count()`: how many vectors the corpus holds.
     count: function(Corpus): integer
-    --- `corpus:add_block(block)`: adds every vector of a packed block, as
-    --- the SQL aggregate `vector_block` makes it, converted to the corpus's
-    --- storage. Raises on a string that is not a block, one of other
-    --- dimensions, a block holding a number that is not finite, an int8
-    --- block for an int8 corpus whose sums are not its codes', and, in an
-    --- `"f16"` corpus, a number of 65520 or more in magnitude; the corpus
-    --- is then as it was.
+    --- `corpus:add_block(block)`: adds every vector from a packed block made by the SQL aggregate `vector_block`,
+    --- converted to the corpus's storage. Raises if `block` is not a valid block, has different dimensions, or
+    --- contains a non-finite number. In an int8 corpus, it also raises if an int8 block has sums that do not match
+    --- its codes. In an `"f16"` corpus, it also raises on a number with magnitude 65520 or more. When it raises, the
+    --- corpus is unchanged.
     add_block: function(Corpus, block: Codec.Bytes)
-    --- `corpus:search(query, k, opts)`: the `k` nearest, as [`Vector.Hits`].
-    --- Returns `nil` and a cancelled [`Failure`] ("interrupted") on a
-    --- caught signal, and raises "not enough memory" when the heap
-    --- refuses, as the module's description says.
+    --- `corpus:search(query, k, opts)`: returns the `k` nearest vectors as [`Vector.Hits`]. Returns `nil` and a
+    --- cancelled [`Failure`] ("interrupted") on a caught signal. Raises "not enough memory" when the heap refuses, as
+    --- the module's description says.
     search: function(Corpus, query: Codec.Bytes, k: integer, opts?: SearchOptions): (Hits) | (nil, Failure)
   end
 
@@ -163,41 +135,39 @@ local record Vector
     --- Seeds the choice of the first centroids; the same seed on the same
     --- corpus picks the same centroids. 1 by default.
     seed?: integer
-    --- The most Lloyd iterations; it stops sooner when no vector changes
-    --- cluster. 20 by default.
+    --- Maximum number of Lloyd iterations. Stops sooner when no vector changes cluster. Defaults to 20.
     iterations?: integer
   end
 end
 
---- A vector from its numbers, as the SQL functions store one. Raises on
---- an entry that is not a finite number or is too large for a 32-bit
---- float, and on none or more than 16000 of them.
+--- Returns a vector packed from `numbers`, in the format the SQL functions store. Raises if an entry is not a finite
+--- number or is too large for a 32-bit float, or if `numbers` is empty or has more than 16000 entries.
 function Vector.pack(numbers: {number}): Codec.Bytes
   return raw.pack(numbers)
 end
 
---- The numbers of a vector, as floats widened to Lua numbers.
+--- Returns the numbers of `v`, as floats widened to Lua numbers.
 function Vector.unpack(v: Codec.Bytes): {number}
   return raw.unpack(v)
 end
 
---- The vector a JSON array of numbers spells, `[0.1, 0.2]`, or `nil` and
---- a [`Failure`] saying why it is not one.
+--- Parses a JSON array of numbers, such as `[0.1, 0.2]`, into a vector. Returns `nil` and a [`Failure`] explaining
+--- why if `text` is not valid.
 function Vector.from_json(text: string): (Codec.Bytes) | (nil, Failure)
   local v, why = raw.from_json(text)
   if v == nil then return nil, Failure.new(why) end
   return v
 end
 
---- The Failure for `why`, a reason the core gave a search or k-means:
---- kind "cancelled" for "interrupted", a signal a guard caught.
+--- Returns a Failure for a core search or k-means error `why`. Uses kind "cancelled" for "interrupted" (a signal
+--- caught by a guard).
 local function core_failure(why: string): Failure
   if why == "interrupted" then return Failure.cancelled(why) end
   return Failure.new(why)
 end
 
---- The vector scaled to length 1; all zeros stays all zeros. Normalize
---- once, where a vector is stored, and the inner product is the cosine.
+--- Returns `v` scaled to length 1. An all-zero vector stays all zeros. Normalize once when storing a vector so the
+--- inner product equals the cosine.
 function Vector.normalize(v: Codec.Bytes): Codec.Bytes
   return raw.normalize(v)
 end
@@ -211,40 +181,38 @@ local function storage_named(name: string): Vector.Storage
   return "f32"
 end
 
---- Adds a vector under an id, as f32 numbers: it is converted to the
---- corpus's storage. Raises on a vector of another length than the
---- corpus's dimensions, or with a value that is not finite, or, in an
---- `"f16"` corpus, one of 65520 or more in magnitude. A second add of
---- an id makes a second row: ids are not unique to the corpus.
+--- Adds the f32 vector `v` under `id`, converted to the corpus's storage. Raises if `v`'s length does not match the
+--- corpus's dimensions, if a value is not finite, or if an `"f16"` corpus receives a value with magnitude 65520 or
+--- more. Ids are not unique: adding an id again creates a second row.
 local function corpus_add(self: Vector.Corpus, id: integer, v: string)
   self.handle:add(id, v)
 end
 
---- Adds every vector of `block`, a packed block as the SQL aggregate
---- `vector_block` makes it (see the [SQL guide](../doc/guides/sql.md)), in
---- the corpus's storage: a block of another storage is converted as `add`
---- converts an f32 vector. Raises on a string that is not a block, on one
---- of other dimensions than the corpus's, on a block holding a number that
---- is not finite, on an `"int8"` block for an `"int8"` corpus whose sums are
---- not its codes' (a block made by hand) and, for an `"f16"` corpus, one of
---- 65520 or more in magnitude; the corpus is as it was then. An `"f16"` or `"int8"` corpus
---- makes the bit vectors of `candidates` from the numbers it stores, since
---- a block holds no f32 to read them from.
+--- Adds every vector of packed `block` (as made by the SQL aggregate `vector_block`; see the [SQL
+--- guide](../doc/guides/sql.md)), in the corpus's storage. A block of another storage is converted the same way `add`
+--- converts an f32 vector. Raises, leaving the corpus unchanged, on:
+---
+--- - a string that is not a block
+--- - a block whose dimensions do not match the corpus's
+--- - a block holding a number that is not finite
+--- - an `"int8"` block for an `"int8"` corpus whose sums do not match its codes (a block made by hand)
+--- - a number with magnitude 65520 or more in an `"f16"` corpus
+---
+--- An `"f16"` or `"int8"` corpus builds the bit vectors for `candidates` from the numbers it stores, because a block
+--- holds no f32 values to read them from.
 local function corpus_add_block(self: Vector.Corpus, block: string)
   self.handle:add_block(block)
 end
 
---- How many vectors the corpus holds.
+--- Returns the number of vectors the corpus holds.
 local function corpus_count(self: Vector.Corpus): integer
   return self.handle:count()
 end
 
---- The `k` nearest vectors to `query`, best first. Rows of equal score
---- are ordered by the lower id, so a result is stable. Raises on a query
---- of the wrong length, or `k` under 1; for a corpus with fewer than `k`
---- rows it returns them all. Returns `nil` and a cancelled Failure when
---- a signal guard caught a signal meanwhile (the corpus unchanged, the
---- signal untaken).
+--- Returns the `k` nearest vectors to `query`, best first. Rows with equal scores are ordered by the lower id so
+--- results are stable. Raises if `query` has the wrong length or `k` is less than 1. If the corpus has fewer than `k`
+--- rows, returns all of them. Returns `nil` and a cancelled Failure if a signal guard catches a signal during the
+--- search, leaving the corpus unchanged and the signal untaken.
 local function corpus_search(self: Vector.Corpus, query: string, k: integer,
                              opts?: Vector.SearchOptions): (Vector.Hits) | (nil, Failure)
   local o = opts or {}
@@ -256,19 +224,15 @@ local function corpus_search(self: Vector.Corpus, query: string, k: integer,
   return { ids = assert(ids), scores = scores }
 end
 
---- `k` centroids for IVF search: spherical k-means (k-means++ seeding,
---- then Lloyd iterations on vectors scaled to length 1, centroids
---- renormalized each step, so similarity is the inner product). Returns
---- k packed centroids. Raises on `k` under 1 or over the corpus's count,
---- on `iterations` under 1, and on a corpus of zero vectors alone. A
---- zero vector (or one too short to scale to length 1) has no direction:
---- it is never a seed and counts toward no cluster, and [`Vector.nearest`]
---- gives it the first centroid.
---- Cost is count x k x dims per iteration, in C. Returns `nil` and a
---- cancelled [`Failure`] ("interrupted") at the next row or centroid once a [`Signal.guard`] has
---- caught a signal (see the module's description), and raises "not enough
---- memory" when the heap refuses its scratch; the corpus is unchanged
---- either way.
+--- Computes `k` packed centroids for IVF search using spherical k-means. It uses k-means++ seeding, then Lloyd
+--- iterations on vectors scaled to length 1, renormalizing centroids at each step so similarity is the inner product.
+--- Raises if `k` is less than 1 or greater than the corpus's count, if `iterations` is less than 1, or if the corpus
+--- holds only zero vectors. A zero vector (or one too short to scale to length 1) has no direction. It is never a
+--- seed, counts toward no cluster, and [`Vector.nearest`] assigns it the first centroid.
+---
+--- Cost is count x k x dims per iteration, in C. Returns `nil` and a cancelled [`Failure`] ("interrupted") at the
+--- next row or centroid once a [`Signal.guard`] catches a signal (see the module's description). Raises "not enough
+--- memory" when the heap refuses its scratch. The corpus is unchanged either way.
 function Vector.kmeans(corpus: Vector.Corpus, k: integer, opts?: Vector.KmeansOptions): ({Codec.Bytes}) | (nil, Failure)
   local o = opts or {}
   local centroids, why = corpus.handle:kmeans(k, o.seed or 1, o.iterations or 20)
@@ -278,24 +242,22 @@ function Vector.kmeans(corpus: Vector.Corpus, k: integer, opts?: Vector.KmeansOp
   return centroids
 end
 
---- The 1-based index of the centroid nearest `v` by inner product (the
---- cluster to store a row under). Ties go to the lower index. Raises on
---- no centroids, on a centroid that is not a vector of `v`'s length, and
---- on `v` or a centroid holding a number that is not finite. A sum past
---- a float's range is redone in double, as `inner_product` in SQL does.
+--- Returns the 1-based index of the centroid nearest `v` by inner product (the cluster to store a row under). Ties go
+--- to the lower index. Raises if `centroids` is empty, if a centroid is not a vector of `v`'s length, or if `v` or a
+--- centroid holds a number that is not finite. A sum past a float's range is recomputed in double, as `inner_product`
+--- in SQL does.
 function Vector.nearest(centroids: {Codec.Bytes}, v: Codec.Bytes): integer
   return assert(raw.nearest(centroids, v, 1)[1])
 end
 
---- The indexes of the `n` nearest centroids, nearest first: the probes of
---- a query. Fewer when there are fewer centroids.
+--- Returns the indexes of the `n` nearest centroids, nearest first (the probes of a query). Returns fewer when there
+--- are fewer than `n` centroids.
 function Vector.nearest_n(centroids: {Codec.Bytes}, v: Codec.Bytes, n: integer): {integer}
   return raw.nearest(centroids, v, n)
 end
 
---- An empty corpus of vectors with `dims` dimensions, from 1 to 16000,
---- held as `opts.storage` (`"f32"` by default). Raises on another
---- storage.
+--- Returns an empty corpus of vectors with `dims` dimensions (1 to 16000), stored as `opts.storage` (`"f32"` by
+--- default). Raises on an unknown storage.
 function Vector.corpus(dims: integer, opts?: Vector.CorpusOptions): Vector.Corpus
   local storage: Vector.Storage = (opts and opts.storage) or "f32"
   return { dims = dims, storage = storage, handle = raw.corpus(dims, storage), add = corpus_add,
@@ -321,16 +283,16 @@ local function add_row(held: Vector.Corpus?, id: integer, blob: string,
   return target, ""
 end
 
---- A corpus from the rows a query yields, each an integer id and a
---- vector blob, in that order: `Vector.load(db, "SELECT id, embedding
---- FROM chunks")`. `opts` is as [`Vector.corpus`]'s. Returns `nil` and
---- a [`Failure`] (the database's own when the query fails) when the
---- query fails, yields no rows, or a row holds something else than an
---- integer id and a vector of the first row's length (or, for `"f16"`,
---- one it cannot hold).
+--- Loads a corpus from a query whose rows each hold an integer id and a vector blob, in that order:
+--- `Vector.load(db, "SELECT id, embedding FROM chunks")`. `opts` matches [`Vector.corpus`]. Returns `nil` and a
+--- [`Failure`] (the database's own when the query fails) when:
+---
+--- - the query fails or yields no rows
+--- - a row does not hold an integer id and a vector of the first row's length
+--- - for `"f16"`, a vector holds a value `"f16"` cannot represent
 function Vector.load(db: Sqlite.Handle, sql: string, values?: {Sqlite.Param},
                      opts?: Vector.CorpusOptions): (Vector.Corpus) | (nil, Failure)
-  -- A storage the core refuses raises here, before a query is open to leak.
+  -- Raise on an invalid storage before opening a query, so the query cannot leak.
   if opts ~= nil and opts.storage ~= nil then
     local _ = raw.corpus(1, opts.storage)
   end
@@ -366,19 +328,17 @@ function Vector.load(db: Sqlite.Handle, sql: string, values?: {Sqlite.Param},
   return corpus
 end
 
---- A corpus from the rows a query yields, each holding in its first
---- column a packed block, as `vector_block` makes one: `Vector.load_blocks(db,
---- "SELECT vectors FROM blocks")`. It reads a block per row, not a vector,
---- and copies the block's buffers into the corpus, so it is much faster
---- than [`Vector.load`] over the same vectors one to a row. The corpus
---- takes its dimensions, and unless `opts.storage` says otherwise its
---- storage, from the first block; every block must have those
---- dimensions. Returns `nil` and a [`Failure`] (the database's own when
---- the query fails) when the query fails, a row holds
---- something else than a block (a NULL too: a group of rows without a
---- vector packs to NULL, so select `WHERE vectors IS NOT NULL`), or a
---- block cannot be added (see [`Vector.Corpus.add_block`]), and when the
---- query yields no rows.
+--- Loads a corpus from a query whose first column holds a packed block made by `vector_block`:
+--- `Vector.load_blocks(db, "SELECT vectors FROM blocks")`. It reads a block per row and copies its buffers into the
+--- corpus, which is much faster than loading one vector per row with [`Vector.load`]. The corpus takes its dimensions
+--- from the first block, and its storage too unless `opts.storage` sets it. Every block must have those dimensions.
+---
+--- Returns `nil` and a [`Failure`] (the database's own when the query fails) when:
+---
+--- - the query fails or yields no rows
+--- - a row does not hold a block (including NULL: a group with no vectors packs to NULL, so select
+---   `WHERE vectors IS NOT NULL`)
+--- - a block cannot be added (see [`Vector.Corpus.add_block`])
 function Vector.load_blocks(db: Sqlite.Handle, sql: string, values?: {Sqlite.Param},
                             opts?: Vector.CorpusOptions): (Vector.Corpus) | (nil, Failure)
   if opts ~= nil and opts.storage ~= nil then

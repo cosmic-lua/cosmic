@@ -1,29 +1,24 @@
---- `cosmic compile [--errors] [--root dir] [-o dir] file.tl...`: the Lua
---- source of each `.tl` file, one text per file, written by this binary's
---- own checker for the tree's Lua, as it writes the tree's own modules. It reads the files named and the
---- `cosmic.*` modules the binary carries, never the tree around them, so
---- any release runs it in any directory. One file's Lua goes to standard
---- output; several need `-o dir`, which gets `<name>.lua` for each (two
---- files of one name are refused: compile them in two runs). A file is
---- checked as the module its path below `--root` (the working directory)
---- names, [`lang/flow.tl`] as [`lang.flow`], and a `require` of
---- another named file gets its text; a path outside the
---- root is refused. `-` compiles standard input, as the module `stdin`
---- at the root (`stdin.tl` in messages, `stdin.lua` under `-o`). A `.d.tl` file is skipped with a note, and types a
---- `require` of it. The Lua is raw: no wrapper, nothing joining files.
---- A type error is reported and the Lua is written anyway: standard
---- error gets a count per file, and with `--errors` each error as
---- `file:line:column: message`. Only a syntax error refuses: each is
---- named as `file:line:column: message`, no file is written, and the
---- exit is 4.
---- A `cosmic.*` module no file named is the module of is the binary's
---- own. With a `.d.tl` file named, the globals are those the `.d.tl`
---- files declare. With none named, each file is checked as `cosmic
---- --standalone` checks it: the binary's own globals, and the project
---- refusals a standalone run holds it to (`package`, `_G`); all are listed and
---- counted as type errors, and none stops the Lua. After a
---- non-zero exit do not use the `-o` directory: it may hold files of an
---- earlier run.
+--- `cosmic compile [--errors] [--root dir] [-o dir] file.tl...` compiles each `.tl` file to Lua source, one output
+--- per file. It uses this binary's own checker for the tree's Lua, in the same way it writes the tree's own modules.
+--- It reads only the named files and the `cosmic.*` modules the binary carries, never the surrounding tree, so any
+--- release runs it in any directory. The output is raw Lua, with no wrapper and nothing joining files.
+---
+--- A single file writes its Lua to standard output. Multiple files require `-o dir`, which writes `<name>.lua` for
+--- each. Two files with the same name are refused. Compile them in separate runs. Each file is checked as the module
+--- named by its path under `--root` (by default, the working directory), such as [`lang/flow.tl`] as [`lang.flow`]. A
+--- path outside the root is refused. A `require` of another named file uses its source. `-` compiles standard input
+--- as the module `stdin` at the root (`stdin.tl` in messages, `stdin.lua` under `-o`). A `.d.tl` file is skipped with
+--- a note, and still types a `require` of it.
+---
+--- Type errors are reported, and the Lua is still written. Standard error shows an error count per file, and
+--- `--errors` prints each error as `file:line:column: message`. Only a syntax error stops output. Each syntax error
+--- is printed as `file:line:column: message`, no file is written, and the command exits 4.
+---
+--- Any `cosmic.*` module not supplied by a named file comes from the binary itself. If you name a `.d.tl` file, the
+--- globals are those declared by the `.d.tl` files. If you name none, each file is checked as `cosmic --standalone`
+--- checks it, using the binary's own globals and the standalone project refusals (`package`, `_G`). All of these are
+--- listed and counted as type errors, and none stops Lua output. After a non-zero exit, do not use the `-o`
+--- directory. It may still hold files from an earlier run.
 --- @public
 
 local Flags = require("cosmic.flags")

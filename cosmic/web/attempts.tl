@@ -1,8 +1,6 @@
---- Limits failed attempts, such as wrong passwords or one-time codes, for
---- a [`cosmic.web`] app: after `limit` failures for one key within
---- `window_ns`, that key is refused until the oldest of them is
---- `window_ns` old. It lives in memory, so a restart forgets it, and each
---- process of an app keeps its own.
+--- Limits failed attempts, such as wrong passwords or one-time codes, for a [`cosmic.web`] app. After `limit`
+--- failures for a key within `window_ns`, that key is refused until the oldest failure is `window_ns` old. State
+--- lives in memory, so a restart clears it and each process keeps its own.
 ---
 ---     local login = Attempts.limiter{ limit = 5, window_ns = Clock.minutes(5) }
 ---
@@ -18,46 +16,31 @@
 ---
 --- The key is what is limited, and choosing it is the trade-off:
 ---
---- - **One key for everything** (`"login"`) stops a guesser however many
----   addresses it has, but anyone can lock everyone out by failing
----   `limit` times a window. It fits an app with a few known users and a
----   second way in.
---- - **The client's address** ([`Attempts.client_key`]) locks out the
----   guesser alone, but one with many addresses gets `limit` tries from
----   each. An IPv6 client counts by its /64, which one host commonly
----   holds whole, so `req.client.host` is no key: it gives such a host
----   `limit` tries from each of its addresses. All clients of one /64 (a
----   home or office network) then share one count. Behind a proxy every request
----   comes from the proxy's address, one key for everyone, unless the app's
----   `trusted_proxy` names the proxy, whose `X-Forwarded-For` then gives
----   the client.
---- - **The account name** limits guesses at one account from anywhere,
----   and lets anyone lock that account out.
+--- - **One key for everything** (`"login"`) stops a guesser however many addresses it has, but anyone can lock
+---   everyone out by failing `limit` times a window. It fits an app with a few known users and a second way in.
+--- - **The client's address** ([`Attempts.client_key`]) locks out the guesser alone, but one with many addresses gets
+---   `limit` tries from each. An IPv6 client counts by its /64, because one host commonly holds a whole /64. Do not
+---   use `req.client.host` as a key, because it gives that host `limit` tries from each address. All clients of one
+---   /64 (a home or office network) then share one count. Behind a proxy, every request comes from the proxy's
+---   address and shares one key unless the app's `trusted_proxy` names the proxy. When it does, `X-Forwarded-For`
+---   gives the client.
+--- - **The account name** limits guesses at one account from anywhere, and lets anyone lock that account out.
 ---
---- Keys can be combined: check an address key and an account key, and
---- record a failure under both.
+--- You can combine keys: check an address key and an account key, and record a failure under both.
 ---
---- Asking ([`Attempts.Limiter.wait_ns`], `allowed`) is a check, not a
---- reservation: requests that wait on the run between asking and
---- `failed` (reading a body, a network call) each see the count from
---- before the others failed. Read the input first, then ask, check the
---- secret and record, with no wait in between. [`Password.verify`] waits:
---- before it, record the failure, and reset the key once the password is
---- right.
+--- Asking ([`Attempts.Limiter.wait_ns`], `allowed`) is a check, not a reservation. Requests that wait between asking
+--- and `failed` (reading a body, a network call) each see the count from before the others failed. Read the input
+--- first, then ask, check the secret and record, with no wait in between. [`Password.verify`] waits, so record the
+--- failure before calling it and reset the key if the password is right.
 ---
---- Memory is bounded: a key holds at most `limit` times, and at most
---- `max_keys` keys are kept. A new key that would pass `max_keys` first
---- drops every key whose failures have all aged out, then, if none has,
---- the eighth of them whose newest failures are oldest, of those not
---- refused. A refused key is never dropped, so new keys (made-up account
---- names, many addresses) cannot free it. Where fewer than an eighth are
---- not refused, the limiter is full: every key it does not hold is
---- refused too, a client that never failed among them, and its failures
---- are not kept, until the first refusal ends. Filling it takes about
---- `limit` times `max_keys` failures within a window, and locks out every
---- new client for up to a window, which a second limiter on another key
---- does not undo: raise `max_keys` past what a guesser can send in a
---- window.
+--- Memory is bounded: each key holds at most `limit` failure times, and the limiter keeps at most `max_keys` keys.
+--- When a new key would pass `max_keys`, the limiter first drops every key whose failures have all aged out. If none
+--- has aged out, it drops the eighth of unrefused keys whose newest failures are oldest. A refused key is never
+--- dropped, so new keys (made-up account names, many addresses) cannot free it. If fewer than an eighth of keys are
+--- unrefused, the limiter is full. Until the first refusal ends, it refuses every key it does not hold (even a client
+--- that never failed) and does not keep their failures. Filling the limiter takes about `limit` times `max_keys`
+--- failures within a window and locks out every new client for up to a window. A second limiter on another key does
+--- not undo that lockout, so set `max_keys` above what a guesser can send in a window.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -133,7 +116,7 @@ local class Tracked is Attempts.Limiter
   window_ns: integer
   max_keys: integer
   clock: function(): integer
-  --- The latest reading of `clock`, which a reading below it is raised to.
+  --- The latest reading of `clock`. Any lower reading is raised to this value.
   mut last: integer
   --- Each key's failure times, oldest first; never empty.
   times: mut {string: {integer}}
@@ -177,14 +160,11 @@ local class Tracked is Attempts.Limiter
     return kept
   end
 
-  --- Brings the count of keys below `max_keys`: by dropping those that
-  --- have aged out, else the eighth of them whose newest failures are
-  --- oldest, of those not refused, so a flood of new keys pays for a sweep
-  --- once in `max_keys / 8` of them. A refused key is never dropped, and
-  --- where fewer than that eighth are not refused, none is: a guesser that
-  --- filled the rest with refused keys would otherwise push its own key
-  --- out with each new one, before it is refused. Then sets `full_until`
-  --- to when the first refusal ends and leaves the count at `max_keys`.
+  --- Brings the key count below `max_keys`. First drops keys that have aged out. If none has, drops the eighth of
+  --- unrefused keys whose newest failures are oldest, so a flood of new keys pays for a sweep once every
+  --- `max_keys / 8` keys. Never drops a refused key. If fewer than an eighth are unrefused, drops none, sets
+  --- `full_until` to when the first refusal ends, and leaves the count at `max_keys`. Without this rule, a guesser
+  --- that filled the rest with refused keys could push its own key out with each new key before it is refused.
   function make_room(self, now: integer)
     local keys: mut {string} = {}
     for key in pairs(self.times) do
@@ -277,7 +257,7 @@ local class Counted is Attempts.Tally
   window_ns: integer
   max_keys: integer
   clock: function(): integer
-  --- The latest reading of `clock`, which a reading below it is raised to.
+  --- The latest reading of `clock`. Any lower reading is raised to this value.
   mut last: integer
   mut windows: mut {string: Window}
   --- How many keys `windows` holds.
@@ -351,13 +331,10 @@ local function positive(value: integer, name: string): integer
   return value
 end
 
---- A limiter that refuses a key after `opts.limit` failures within
---- `opts.window_ns`, until the oldest of them ages out: see this module's
---- description for choosing the key. Make one per thing limited (login,
---- one-time codes), when the app is built, and share it between requests.
---- Raises, naming the option, for a limit, window or `max_keys` that is
---- not an integer of at least 1. `opts` is how many failures, and for how
---- long.
+--- Returns a limiter that refuses a key after `opts.limit` failures within `opts.window_ns`, until the oldest failure
+--- ages out. See this module's description for choosing the key. Make one per thing limited (login, one-time codes)
+--- when the app is built, and share it between requests. `opts` sets how many failures are allowed and for how long.
+--- Raises, naming the option, if `limit`, `window_ns` or `max_keys` is not an integer of at least 1.
 function Attempts.limiter(opts: Attempts.Options): Attempts.Limiter
   local made: Tracked = {
     limit = positive(opts.limit, "limit"),
@@ -369,16 +346,14 @@ function Attempts.limiter(opts: Attempts.Options): Attempts.Limiter
   return made
 end
 
---- A count for each key in fixed windows of `opts.window_ns`, each begun
---- by the key's first count after its last window ended: a rate limit
---- that weighs what it counts (bytes, messages), or "say this once a
---- minute" with one key. A count is O(1) but for a new key past
---- `opts.max_keys` keys, which sweeps them: it drops those whose windows
---- have ended, and, where none has, every key, so a flood of new keys starts every count
---- over; key what is limited by something a client cannot make up, or
---- raise `max_keys` past what one can send in a window. Raises, naming
---- the option, for a window or `max_keys` that is not an integer of at
---- least 1.
+--- Returns a tally that counts each key in fixed windows of `opts.window_ns`. Each window begins on the key's first
+--- count after its last window ends. Use it for a rate limit that weighs what it counts (bytes, messages), or for
+--- "say this once a minute" with one key.
+---
+--- Counting is O(1), except when a new key would pass `opts.max_keys`. Then the tally drops keys whose windows have
+--- ended; if none has, it drops every key. A flood of new keys therefore resets every count, so key on something a
+--- client cannot make up, or set `max_keys` above what a client can send in a window. Raises, naming the option, if
+--- `window_ns` or `max_keys` is not an integer of at least 1.
 function Attempts.tally(opts: Attempts.TallyOptions): Attempts.Tally
   local made: Counted = {
     window_ns = positive(opts.window_ns, "window_ns"),
@@ -389,11 +364,13 @@ function Attempts.tally(opts: Attempts.TallyOptions): Attempts.Tally
   return made
 end
 
---- The key of `req`'s client, for a limit by client address: an IPv6
---- address by its /64 ("2001:db8:1:2::/64"), an IPv4-mapped one as its
---- IPv4 address, a loopback or other address as it is written, and "-"
---- for a request with no client. The address is `req.client`'s, which
---- honors the app's `trusted_proxy`.
+--- Returns the key for `req`'s client, for a limit by client address. Uses `req.client`, which honors the app's
+--- `trusted_proxy`:
+---
+--- - an IPv6 address as its /64 ("2001:db8:1:2::/64")
+--- - an IPv4-mapped address as its IPv4 address
+--- - a loopback or other address as written
+--- - "-" for a request with no client
 ---
 ---     local wait_ns = login:wait_ns(Attempts.client_key(req))
 function Attempts.client_key(req: Types.Request): string
@@ -410,18 +387,15 @@ function Attempts.client_key(req: Types.Request): string
   return Ip.ipv6_text(prefix) .. "/64"
 end
 
---- A `Retry-After` value for a wait of `wait_ns`: whole seconds, rounded
---- up, at least 1. Returns the header's value.
+--- Returns a `Retry-After` header value for a wait of `wait_ns`: whole seconds, rounded up, at least 1.
 function Attempts.retry_after(wait_ns: integer): string
   return tostring(math.max(1, Clock.ceil(wait_ns, Clock.seconds(1))))
 end
 
---- A 429 problem reply ([`Web.problem`]) with `Retry-After` for a wait of
---- `wait_ns`, as [`Attempts.Limiter.wait_ns`] returns it. A page that
---- shows a form again instead sets the status and header on its own reply:
---- `Web.html(page, { status = 429, headers = { ["Retry-After"] =
---- Attempts.retry_after(wait_ns) } })`. `wait_ns` is how long until
---- another attempt is allowed. `detail` is what to tell the client.
+--- Returns a 429 problem reply ([`Web.problem`]) with a `Retry-After` header for a wait of `wait_ns`, as returned by
+--- [`Attempts.Limiter.wait_ns`]. `wait_ns` is how long until another attempt is allowed, and `detail` is the message
+--- for the client. A page that shows a form again can set the status and header on its own reply:
+--- `Web.html(page, { status = 429, headers = { ["Retry-After"] = Attempts.retry_after(wait_ns) } })`.
 function Attempts.too_many(wait_ns: integer, detail?: string): Types.Response
   local res = Response.problem(429, detail or "Too many failed attempts; try again later.")
   Response.set_header(res, "Retry-After", Attempts.retry_after(wait_ns))

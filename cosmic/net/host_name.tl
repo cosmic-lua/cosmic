@@ -1,9 +1,7 @@
 --- @public
---- What a host's name or numeric address says of where it belongs, before
---- anyone is asked for it. The proxy into a tailnet
---- ([`cosmic.tailnet.proxy`]) and the desktop's connections decide by it
---- which hosts the public is never asked for. A host's text is the
---- caller's or a client's, so nothing here raises.
+--- Classifies a host name or numeric address before any lookup. The tailnet proxy ([`cosmic.tailnet.proxy`]) and
+--- desktop connections use this module to decide which hosts are never queried on the public network. Host strings
+--- come from callers or clients, so no function here raises.
 
 local Address = require("cosmic.relay.address")
 local Ip = require("cosmic.net.ip")
@@ -11,23 +9,21 @@ local Ip = require("cosmic.net.ip")
 local record HostName
 end
 
---- `host` as names are compared: lower case, with no final dot.
+--- Returns `host` in lower case with no final dot, for comparing names.
 function HostName.bare(host: string): string
   return (host:lower():gsub("%.+$", ""))
 end
 
---- Whether `host` is `domain` or a name under it, in any case, with a final
---- dot or not. False for a `domain` of "".
+--- Returns true if `host` is `domain` or a name under it, ignoring case and a final dot. Returns false when `domain`
+--- is "".
 function HostName.under(host: string, domain: string): boolean
   local suffix = "." .. HostName.bare(domain)
   return suffix ~= "." and ("." .. HostName.bare(host)):sub(-#suffix) == suffix
 end
 
---- Whether `host` is this machine's or its own network's to name: an
---- address of the loopback, a private or a link-local network, or the
---- unspecified one (`0.0.0.0`, `::`), or a name of one label or
---- under `localhost` or `local`. A number of one label (`134744072`) is
---- not, as a resolver may read a public address in it.
+--- Returns true if `host` belongs to this machine or its local network: a loopback, private, link-local, or
+--- unspecified (`0.0.0.0`, `::`) address, a single-label name, or a name under `localhost` or `local`. A single-label
+--- number (`134744072`) returns false because a resolver may treat it as a public address.
 function HostName.is_local(host: string): boolean
   local name = HostName.bare(host)
   if Address.is_local(name) then return true end

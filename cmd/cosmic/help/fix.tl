@@ -1,77 +1,59 @@
---- `cosmic fix [options] [path...]`: lays out every Teal source in the
---- working directory as canonical text, in place. Run it after editing,
---- instead of formatting by hand. The tree is found as `test` finds it.
+--- `cosmic fix [options] [path...]`: lays out every Teal source in the working directory as canonical text, in place.
+--- Run it after editing, instead of formatting by hand. It finds the tree as `test` does.
 ---
 --- What it does:
 ---
---- - It rewrites each Teal file from its parsed tree, then checks that a
----   second rendering would change nothing further. It refuses a file
----   that fails this check.
---- - It builds the tree, and fails where the build refuses it, with the
----   compiler's reasons.
---- - Where the build refuses a file it is named, it writes the checker's
----   rewrites of the errors that have one fix, tells each one, and builds
----   again. By the code of the error, among others:
+--- - It rewrites each Teal file from its parsed tree, then checks that a second rendering changes nothing further. It
+---   refuses any file that fails this check.
+--- - It builds the tree and fails with the compiler's reasons if the build fails.
+--- - If the build refuses a file that you name, `cosmic fix` applies the checker's rewrites for errors that have one
+---   fix, reports each one, and builds again. Examples by error code:
 ---     - `concat_type`: a number or boolean `x` in `..` becomes `tostring(x)`.
 ---     - `condition_type`: a `boolean?` condition `x` becomes `x == true`.
 ---     - `view_written`: the table written to is declared `mut`.
----     - `list_loop`: `for x in list do` becomes
----       `for _, x in ipairs(list) do`.
+---     - `list_loop`: `for x in list do` becomes `for _, x in ipairs(list) do`.
 ---     - `and_ternary`: `c and x or y` becomes `if c then x else y end`.
 ---     - `mixed_operators`: parentheses show what binds first.
 ---     - `or_mix`: `a or x` in a condition becomes `a or x ~= nil`.
 ---     - `map_field`: `m.name` of a map becomes `m["name"]`.
----     - `nil_not_allowed`: `x` becomes `x!`, which raises where `x` is
----       nil. Read these: write a test for nil where nil can come.
---- - Where a file does not parse, and each of its syntax errors has one
----   fix that only respells the text, it writes them:
----   `!=` becomes `~=`, and `T | nil` becomes `T?`. It tells each one.
---- - It puts parentheses around each `assert(...)` that the type checker
----   says passes on more values than its place can take.
----   `(assert(...))` keeps only the first value.
---- - It fails a link in a comment or a Markdown file (`` [`x`] ``,
----   `[text](target)` or `[text][label]`) that names nothing, or more
----   than one thing.
---- - It makes a link of a plain `` `x` `` that names one top-level
----   declaration of its own file, one file, or, written in full
----   (`module.member`), one symbol. In Markdown it also writes, at the
----   file's end, the definitions GitHub needs to show the link.
---- - Of a tree, it prints about 8,000 bytes of what it found, the first of
----   each kind. It counts the rest by code and by file, and names the file that
----   holds all of it.
+---     - `nil_not_allowed`: `x` becomes `x!`, which raises when `x` is nil. Review these and check for nil where nil
+---       can occur.
+--- - If a file does not parse and every syntax error has a single spelling fix, it applies them (`!=` becomes `~=`,
+---   and `T | nil` becomes `T?`) and reports each one.
+--- - It puts parentheses around each `assert(...)` that the type checker says passes on more values than its place
+---   can take. `(assert(...))` keeps only the first value.
+--- - It fails on a link in a comment or Markdown file (`` [`x`] ``, `[text](target)` or `[text][label]`) that
+---   resolves to nothing or to more than one target.
+--- - It turns a plain `` `x` `` into a link if it names one top-level declaration in the same file, one file, or one
+---   full symbol (`module.member`). In Markdown, it also appends the reference definitions GitHub needs to show the
+---   link.
+--- - For a tree, it prints about 8,000 bytes of findings, starting with the first of each kind. It counts the rest by
+---   code and by file, and names the file that holds all of them.
 ---
---- `--rename Old=new` first renames a module's member, a field of a
---- record a module declares, or a method of a class (`Pot:open=lift`),
---- where it is declared and at each place that names it: code through
---- the module, an alias or a typed value, a write to a field, a key of
---- a table literal, and links. A field of an interface is renamed in
---- each type that lists the interface too, but not in links to those
---- types' own members. It refuses a new name that such a type has, and
---- an old one that it has from another interface too. The run then lays
---- out and builds the tree as ever, so a place it missed in code fails
---- the build at its line. In cosmic's own tree it changes no file that
---- runs on the pinned release (`internal/ci/` and what internal/ci/bootstrap-files.txt
---- lists) unless one declares the member, since that release has only
---- the old name: it names each place there and exits 1. It changes no
---- code block of a Markdown file: it names each line of a Teal one that
---- has `.Old` or `:Old`, in the files that name the module or a type
---- that has the member. Search those for its other forms, such as a key
---- of a table literal.
+--- `--rename Old=new` first renames a module's member, a field of a record a module declares, or a method of a class
+--- (`Pot:open=lift`). It updates the declaration and every place that uses it: code through the module, an alias or a
+--- typed value, a write to a field, a key of a table literal, and links. For an interface field, `--rename` also
+--- renames the field in each type that lists the interface, but not in links to those types' own members. It refuses
+--- a new name that such a type already has, and an old name that the type also has from another interface. The run
+--- then lays out and builds the tree as usual, so any missed place in code fails the build at its line.
 ---
---- Links and their definitions are all that it writes to a Markdown or
---- Zig file: it never reflows or re-indents one. `cosmic check` is the
---- dry run: it writes nothing and fails on what a run would change.
+--- In cosmic's own tree, `--rename` changes no file that runs on the pinned release (`internal/ci/` and what
+--- internal/ci/bootstrap-files.txt lists) unless that file declares the member, because that release has only the old
+--- name. Instead, it lists each place there and exits 1. It changes no code block of a Markdown file. Instead, in
+--- Markdown files that name the module or a type with the member, it lists each line of a Teal block that has `.Old`
+--- or `:Old`. Search those files for other forms, such as a key of a table literal.
+---
+--- It writes only links and their definitions to a Markdown or Zig file. It never reflows or re-indents the file.
+--- `cosmic check` is the dry run. It writes nothing and fails on what a run would change.
 ---
 --- What it reads:
 ---
---- - A path that the tree's own .gitignore files ignore, and anything
----   under a `node_modules/`, is not checked, rewritten or linked to. The
----   user's global excludes do not count. Where git cannot say (no git,
----   no repository), only `node_modules/` is left alone.
---- - A Teal file that the build does not read (under `bin/` or a hidden
----   directory, or outside the tree), named or under a named directory,
----   is type-checked alone, as `cosmic --standalone` checks a file.
----   cosmic's own tree is an exception.
+--- - It does not check, rewrite or link to a path that the tree's own .gitignore files ignore, or anything under a
+---   `node_modules/`. The user's global excludes do not count. Where git cannot say (no git, no repository), it skips
+---   only `node_modules/`.
+--- - When you name a Teal file that the build does not read, or a directory containing it, the command type-checks
+---   that file alone, as `cosmic --standalone` does. This covers files under `bin/`, in a hidden directory, or
+---   outside the tree. cosmic's own tree is an exception.
 --- @public
 
 local Flags = require("cosmic.flags")

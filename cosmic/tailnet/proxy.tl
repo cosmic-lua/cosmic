@@ -1,9 +1,7 @@
---- What a proxy ([`cosmic.net.proxy`]) into a tailnet serves beside its
---- tunnels: the PAC file that sends a browser to it, and its pages. It
---- dials through a [`cosmic.tailnet`] node of this process
---- ([`cosmic.net.router`]), so a machine with no Tailscale of its own (no
---- root, no TUN device, no change to its routes or DNS) reaches the tailnet
---- through it. `cosmic tailscale proxy` runs one.
+--- Serves the PAC file and status pages for a proxy ([`cosmic.net.proxy`]) into a tailnet. The proxy dials through a
+--- [`cosmic.tailnet`] node in this process ([`cosmic.net.router`]), so a machine without Tailscale (no root, no TUN
+--- device, and no changes to routes or DNS) can reach the tailnet through the proxy. `cosmic tailscale proxy` runs
+--- one.
 ---
 ---     Poll.run(function()
 ---       local node = assert(Tailnet.start{ hostname = "laptop-proxy", state = dir })
@@ -18,12 +16,10 @@
 ---       })
 ---     end)
 ---
---- The router dials the names and the addresses of the tailnet alone, and
---- with an exit node public hosts too ([`Router.tailnet`]).
---- [`Proxy.report`] is a status page, how the tailnet is reached, and
---- [`Proxy.home`] the tailnet's home page. Whoever reaches a proxy with no
---- password acts as the node's user on the tailnet: listen on the loopback
---- alone.
+--- The router dials only tailnet names and addresses, plus public hosts when an exit node is set
+--- ([`Router.tailnet`]). [`Proxy.report`] renders a status page showing how the tailnet is reached, and
+--- [`Proxy.home`] renders the tailnet's home page. Anyone who reaches a proxy without a password acts as the node's
+--- user on the tailnet, so listen only on loopback.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -40,17 +36,16 @@ local type Wireguard = require("cosmic.wireguard")
 local record Proxy
 end
 
---- The node's own name of one label, as control named it (`laptop`, or
---- `laptop-1` where the name was taken); `fallback` before its first map.
+--- Returns the node's single-label name as control named it (`laptop`, or `laptop-1` if the name was taken), or
+--- `fallback` before its first map.
 function Proxy.own_name(node: Tailnet.Node, fallback: string): string
   local map = node:netmap()
   if map == nil then return fallback:lower() end
   return HostName.bare(map.self.name):match("^[^.]+") or fallback:lower()
 end
 
---- Whether `host`, as a client asks it of the proxy (any case, a final
---- dot or not), is the node's own name, of one label or full; false
---- before its first map.
+--- Returns true if `host` (any case, with or without a trailing dot) matches the node's own single-label or full
+--- name. Returns false before the node's first map.
 function Proxy.own(node: Tailnet.Node, host: string): boolean
   local map = node:netmap()
   if map == nil then return false end
@@ -59,10 +54,8 @@ function Proxy.own(node: Tailnet.Node, host: string): boolean
   return name ~= "" and (name == full or name == full:match("^[^.]+"))
 end
 
---- The names of one label the tailnet answers under the node's own
---- suffix, sorted: each node's of the map (`hub`
---- for `hub.example.ts.net`) and each Tailscale Service's. None
---- before the node's first map.
+--- Returns the sorted single-label names the tailnet resolves under the node's suffix: each node in the map (`hub`
+--- for `hub.example.ts.net`) and each Tailscale Service. Returns an empty list before the node's first map.
 function Proxy.names(node: Tailnet.Node): {string}
   local map = node:netmap()
   if map == nil then return {} end
@@ -93,14 +86,14 @@ function Proxy.names(node: Tailnet.Node): {string}
   return out
 end
 
---- The line of a PAC file that sends to `proxy` the names of `domain`.
+--- Returns the PAC file line that sends names under `domain` to `proxy`.
 local function names_line(domain: string, proxy: string): string
   local quoted = HostName.bare(domain):gsub("[^%w._-]", "")
   return ("  if (host === %q || dnsDomainIs(host, %q)) return %q;"):format(quoted, "." .. quoted, "PROXY " .. proxy)
 end
 
---- Adds to `lines`, a PAC file's, those that send to `proxy` what `tunnel`
---- claims: the names under its domains, and the IPv4 addresses of its peers.
+--- Appends PAC file lines to `lines` that send `tunnel`'s traffic to `proxy`: names under its domains and the IPv4
+--- addresses of its peers.
 local function add_tunnel(lines: mut {string}, proxy: string, tunnel: Wireguard.Config)
   for _, domain in ipairs(tunnel.search) do
     local line = names_line(domain, proxy)
@@ -110,7 +103,7 @@ local function add_tunnel(lines: mut {string}, proxy: string, tunnel: Wireguard.
     for _, text in ipairs(peer.allowed_ips) do
       local prefix = Ip.prefix(text)
       if prefix ~= nil and #prefix.bytes == 4 then
-        -- Asked of a number alone, `isInNet` looks nothing up.
+        -- When given only a numeric address, `isInNet` does no lookup.
         local line = ('  if (/^([0-9]+\\.){3}[0-9]+$/.test(host) && isInNet(host, %q, %q)) return %q;'):format(
           Ip.text({ prefix.bytes:byte(1, 4) }), Ip.text({ Ip.mask(("\255"):rep(4), prefix.bits):byte(1, 4) }), "PROXY " .. proxy)
         lines[#lines + 1] = line
@@ -119,28 +112,24 @@ local function add_tunnel(lines: mut {string}, proxy: string, tunnel: Wireguard.
   end
 end
 
---- A PAC file that sends to the proxy at `proxy` (`127.0.0.1:1080`) a
---- request to a name under `suffix` (`example.ts.net`; none where ""),
---- to a name of one label (`hub`, which the proxy looks up under the
---- tailnet's suffix as it dials), or to an address of the tailnet,
---- written as a number, and every other request direct. A name of one
---- label the tailnet lacks, an intranet's, so reaches the proxy, which
---- refuses it; `localhost` goes direct. It never resolves a name: a browser's
---- `isInNet` would look up every host it is asked of. With `tunnel`, the
---- config of a WireGuard tunnel that the proxy goes through too, so does a
---- name under the domains of its `DNS`, or an IPv4 address of its
---- `AllowedIPs`; an IPv6 one does not.
+--- Returns a PAC file that routes tailnet traffic to `proxy` (`127.0.0.1:1080`) and all other requests direct. It
+--- routes names under `suffix` (`example.ts.net`; skipped if ""), single-label names (`hub`, which the proxy resolves
+--- under the tailnet suffix when dialing), and numeric tailnet addresses. Single-label names not on the tailnet (such
+--- as intranet names) also reach the proxy, which refuses them. `localhost` goes direct. The PAC file never resolves
+--- names because a browser's `isInNet` would look up every host. If `tunnel` is given (a WireGuard config the proxy
+--- also routes through), names under its `DNS` domains and IPv4 addresses in its `AllowedIPs` also go to `proxy`.
+--- IPv6 addresses in `AllowedIPs` do not.
 function Proxy.pac(proxy: string, suffix: string, tunnel?: Wireguard.Config): string
   local lines: mut {string} = {
     "function FindProxyForURL(url, host) {",
     "  host = host.toLowerCase().replace(/\\.$/, \"\");",
   }
-  -- One of a single label would be a whole part of the public's names, such as com.
+  -- A single-label suffix would match an entire public TLD, such as com.
   if suffix:find(".", 1, true) ~= nil then
     lines[#lines + 1] = names_line(suffix, proxy)
   end
   if tunnel ~= nil then add_tunnel(lines, proxy, tunnel) end
-  -- Neither `localhost` nor an IPv6 address, which has no dot either.
+  -- Exclude `localhost` and IPv6 addresses, which also have no dot.
   lines[#lines + 1] = ("  if (isPlainHostName(host) && host !== \"localhost\" && host.indexOf(\":\") < 0) return %q;")
     :format("PROXY " .. proxy)
   lines[#lines + 1] = ("  if (/^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]+\\.[0-9]+$/.test(host)) return %q;")
@@ -151,11 +140,9 @@ function Proxy.pac(proxy: string, suffix: string, tunnel?: Wireguard.Config): st
   return table.concat(lines, "\n") .. "\n"
 end
 
---- A PAC file for the proxy at `proxy` that reaches public hosts, by an
---- exit node or by `tunnel`, whose own hosts are as in [`Proxy.pac`]:
---- every request goes to the proxy but those to `localhost`, to names
---- under it or `local`, and to a loopback, link-local or private address
---- written as a number.
+--- Returns a PAC file for a `proxy` that reaches public hosts through an exit node or `tunnel` (whose own hosts are
+--- routed as in [`Proxy.pac`]). Every request goes to `proxy` except `localhost`, names under `localhost` or `local`,
+--- and numeric loopback, link-local, or private addresses.
 function Proxy.pac_all(proxy: string, tunnel?: Wireguard.Config): string
   local lines: mut {string} = {
     "function FindProxyForURL(url, host) {",
@@ -191,16 +178,12 @@ end
 --- How long a status page waits for each peer's pong.
 local PING_NS <const> = Clock.seconds(2)
 
---- The proxy's status page, as text: `node` itself (its name, addresses,
---- home DERP region, state and health), what `stats` counted, and each
---- peer, the peers WireGuard holds a session with first: the path its
---- datagrams take (`direct ip:port`, or `derp <region>` through its
---- home region; `idle, home derp <region>` with no session), a round
---- trip measured now by a disco ping and the path its pong came by (of
---- the peers with a session alone, all at once, each waiting at most
---- 2 s: `-` where none came; a direct pong may move the peer's path
---- there), the bytes received from it and sent to it, and its last
---- handshake. Runs in a task of [`Poll.run`].
+--- Returns the proxy's status page as text. Lists `node` (its name, addresses, home DERP region, state, and health),
+--- `stats` counts, and each peer, with peers holding an active WireGuard session first. For each peer, shows its
+--- datagram path (`direct ip:port`, `derp <region>` through its home region, or `idle, home derp <region>` with no
+--- session), bytes received and sent, and last handshake. Active peers are disco-pinged in parallel with a 2 s
+--- timeout to show round-trip time and the pong's path (`-` if none arrives; a direct pong may switch the peer's path
+--- to direct). Must run in a [`Poll.run`] task.
 function Proxy.report(node: Tailnet.Node, stats?: NetProxy.Stats): string
   local status = node:status()
   if status == nil then return "no status\n" end
@@ -223,8 +206,7 @@ function Proxy.report(node: Tailnet.Node, stats?: NetProxy.Stats): string
     if a.active ~= b.active then return a.active end
     return a.dns_name < b.dns_name
   end)
-  -- Each peer with a session is pinged in a task of its own, so the page
-  -- waits for the slowest alone.
+  -- Ping each active peer in its own task so the page waits only for the slowest one.
   local rtt: mut {string: string} = {}
   local pings: mut {Poll.Task} = {}
   for _, p in ipairs(peers) do
@@ -259,10 +241,9 @@ function Proxy.report(node: Tailnet.Node, stats?: NetProxy.Stats): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- The proxy's home page, as HTML: a link to each name of one label the
---- tailnet answers ([`Proxy.names`]), `http://<name>/`, which a browser
---- given the proxy's PAC file reaches through it, then the status page
---- ([`Proxy.report`]). Runs in a task of [`Poll.run`].
+--- Returns the proxy's home page as HTML. Lists a `http://<name>/` link for each single-label name from
+--- [`Proxy.names`] (which a browser using the proxy's PAC file reaches through the proxy), followed by the status
+--- page from [`Proxy.report`]. Must run in a [`Poll.run`] task.
 function Proxy.home(node: Tailnet.Node, stats?: NetProxy.Stats): string
   local links: mut {string} = {}
   for _, name in ipairs(Proxy.names(node)) do
