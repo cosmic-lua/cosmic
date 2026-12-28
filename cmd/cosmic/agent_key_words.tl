@@ -1,14 +1,14 @@
---- What `cosmic agent key` asks and says ([`cmd.cosmic.agent`]).
+--- Prompts and messages for `cosmic agent key` ([`cmd.cosmic.agent`]).
 
 local Keys = require("cosmic.agent.keys")
 
 local record AgentKeyWords
-  --- What a key that is forgotten ends with.
+  --- Message printed when a key is forgotten.
   FORGOTTEN: string
-  --- Why a line with no provider that there is one of is refused.
+  --- Error message when the command names no known provider.
   WANTS: string
   NONE_GIVEN: string
-  --- What follows the address where the code of a sign-in is entered.
+  --- Message shown after the URL where you enter the sign-in code.
   WAITS: string
 end
 
@@ -17,12 +17,12 @@ AgentKeyWords.WANTS = "key: expected one of " .. table.concat(Keys.PROVIDERS, ",
 AgentKeyWords.NONE_GIVEN = "key: no key was given"
 AgentKeyWords.WAITS = "\nWaiting until you finish. Press Ctrl-C to cancel."
 
---- A line of the list: `state` says where the key of `name` is, "" for none.
+--- Returns one list line for `name`. `state` says where the key is, or "" for none.
 function AgentKeyWords.row(name: string, state: string): string
   return name .. ": " .. (if state == "" then "none" else state end) .. "\n"
 end
 
---- What is said before the key of `provider` is typed; `url` is the page to sign in at, where there is one.
+--- Returns the prompt for `provider`'s key. If given, `url` is the sign-in page.
 function AgentKeyWords.question(provider: string, url?: string): string
   if url ~= nil then
     return "To sign in, open this page and paste the code it gives. Or paste an API key.\n\n  " .. url ..
@@ -31,17 +31,17 @@ function AgentKeyWords.question(provider: string, url?: string): string
   return "Paste the API key for " .. provider .. ", which is not shown, then Enter:"
 end
 
---- What is said of the `code` of a sign-in, before the address where it is entered.
+--- Returns the prompt for sign-in `code`, before the address where you enter it.
 function AgentKeyWords.code(code: string): string
   return "Enter the code " .. code .. " at "
 end
 
---- What is said once the key of `provider` is kept in `place`.
+--- Returns the confirmation message after storing the key for `provider` in `place`.
 function AgentKeyWords.kept(provider: string, place: string): string
   return "Kept in " .. place .. ". It is sent only to " .. provider .. ". The agent's sandboxed tools cannot read it.\n"
 end
 
---- Why a key is refused, for `fault`.
+--- Returns the refusal message for `fault`.
 function AgentKeyWords.refused(fault: string): string
   return "key: " .. fault .. "; nothing is kept"
 end

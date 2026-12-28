@@ -8,29 +8,30 @@
 ---     cosmic git commit -a -m "Fix a typo"
 ---     cosmic git pr
 ---
---- - `clone <url> [dir]` copies a repository, and checks out its default branch or `--branch`. `--depth N` brings the
----   newest N commits only. It runs nothing the repository holds: no hook, no filter.
---- - `init [dir]` makes an empty one.
---- - `status` lists what changed. `diff [path...]` prints the changes since the last commit, staged or not, as `git diff
----   HEAD` does. `log` prints the commits, newest first.
---- - `add <path>...` stages files, and `.` all that changed here. `commit -m <message>` commits what is staged, and `-a`
----   first stages each tracked file that changed. It runs no hook and signs nothing, whatever the config says.
---- - `switch <branch>` goes to another branch, and `switch -c <branch>` makes one. It is refused while a tracked file has
----   changes.
---- - `fetch [origin [branch...]]` brings the remote's new commits, `pull` also merges them (`--rebase`: puts yours on
----   top), and `push [origin [branch]]` sends yours. A push never drops a commit of the remote: there is no `--force`.
---- - `pr` pushes the branch and opens a pull request for it, and prints its address. Its title and text are the last
----   commit's, or `--title` and `--body`.
+--- - `clone <url> [dir]` copies a repository and checks out its default branch or `--branch`. `--depth N` brings only
+---   the newest N commits. It runs nothing the repository holds: no hook, no filter.
+--- - `init [dir]` makes an empty repository.
+--- - `status` lists what changed. `diff [path...]` prints the changes since the last commit, staged or not, as
+---   `git diff HEAD` does. `log` prints the commits, newest first.
+--- - `add <path>...` stages files, and `.` stages all that changed here. `commit -m <message>` commits what is
+---   staged, and `-a` first stages each tracked file that changed. It runs no hook and signs nothing, whatever the
+---   config says.
+--- - `switch <branch>` goes to another branch, and `switch -c <branch>` makes one. `switch` refuses to run while a
+---   tracked file has changes.
+--- - `fetch [origin [branch...]]` brings the remote's new commits, and `pull` also merges them (`--rebase` puts yours
+---   on top). `push [origin [branch]]` sends yours. A push never drops a commit on the remote: there is no `--force`.
+--- - `pr` pushes the branch, opens a pull request for it, and prints its address. Its title and text come from the
+---   last commit, or from `--title` and `--body`.
 --- - `config [--global] user.name <name>` and `user.email` say who commits.
 ---
 --- GitHub takes a push, and shows a private repository, only with a token: `GITHUB_TOKEN` or `GH_TOKEN` in the
---- environment. It goes to github.com and api.github.com alone. A fine-grained token
---- (https://github.com/settings/personal-access-tokens/new) needs "Contents" and "Pull requests", read and write, on the
---- repositories you choose.
+--- environment. The token goes only to github.com and api.github.com. A fine-grained token
+--- (https://github.com/settings/personal-access-tokens/new) needs "Contents" and "Pull requests", read and write, on
+--- the repositories you choose.
 ---
---- In a browser no page can speak git's protocol with github.com, so there the same commands use GitHub's API, and a
---- clone brings the newest commit alone unless `--depth` asks for more ([`cosmic.github_carrier`]). A program does all
---- this with [`cosmic.git`] and [`cosmic.github`].
+--- In a browser, no page can speak git's protocol with github.com, so these commands use GitHub's API instead
+--- ([`cosmic.github_carrier`]). There, a clone brings only the newest commit unless `--depth` asks for more. A
+--- program does all this with [`cosmic.git`] and [`cosmic.github`].
 ---
 --- Not here: tags, stash, a merge with conflicts to solve, submodules, and files a filter changes (Git LFS).
 --- @public

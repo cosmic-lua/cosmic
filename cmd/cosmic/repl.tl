@@ -1,8 +1,8 @@
---- `cosmic repl`: a prompt for Teal, over the sessions of [`internal.build.repl`]. This module reads the lines and prints
---- the answers; what an entry means is the session's.
+--- `cosmic repl`: a prompt for Teal over [`internal.build.repl`] sessions. This module reads input lines and prints
+--- results; the session interprets each entry.
 ---
---- The input is read a line at a time through the event loop and an entry is called from Lua alone, so a program in a
---- page, whose thread the page needs back, may wait here as anywhere in its main function.
+--- Input is read one line at a time through the event loop, and each entry is called from Lua alone. Because of that,
+--- a program in a page, whose thread the page needs back, can wait here as anywhere in its main function.
 
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -19,24 +19,24 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
-  --- Where a run reads and writes: what a test stands in for.
+  --- Input and output for a run, which tests can replace.
   record Io is bare.Io
     --- The lines typed.
     lines: Stream.Lines
-    --- Reads a line after the prompt it is given, in place of `lines`: a terminal that shows it as it is typed.
+    --- Reads a line after the given prompt in place of `lines`, for a terminal that shows the line as it is typed.
     read?: function(prompt: string): (LineEditor.Answer) | (nil, Failure)
     --- Colors Teal that is printed; nil leaves it plain.
     paint?: LineEditor.Paint
   end
-  --- Reads entries from `io` until its end and returns the exit code. `prompt` says whether to print one, and `file`
-  --- names a file whose text is the first entry.
+  --- Reads entries from `io` until end of input and returns the exit code. `prompt` controls whether to print a
+  --- prompt, and `file` names a file whose contents are run as the first entry.
   talk: function(io: Io, prompt: boolean, file?: string): integer
 end
 
 local HELP <const> = "Type Teal: an expression prints its value, a `local` stays for what follows. " ..
   "`:names` lists what you declared, `exit()` ends. Try `Json.encode({ 1, 2 })`.\n"
 
---- Whether `name` is among `names`, which the entries declared.
+--- Returns true if `name` is in `names`, the names declared by earlier entries.
 local function declared(names: {string}, name: string): boolean
   for _, one in ipairs(names) do
     if one == name then return true end
@@ -57,7 +57,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
       complain(tostring(why))
       return 5
     end
-    -- A script's first line is for the kernel; its number stays.
+    -- Comment out a leading shebang so line numbers stay unchanged.
     local answer = session:enter((text:gsub("^#!", "--")))
     if answer.outcome ~= "ran" then
       local words = if answer.outcome == "more" then "input is incomplete" else answer.text end
@@ -68,7 +68,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
   local entry = ""
   local said = ""
   while true do
-    -- What there is to print goes out in one place, before each read, so a reader that is gone ends the run.
+    -- Write all pending output in one place before each read, so a closed reader ends the run.
     local ask = if not prompt then "" elseif entry == "" then "> " else "| " end
     local read = io.read
     if read == nil then said = said .. ask end
@@ -82,7 +82,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
     end
     local line: (string | false)?
     local why: Failure?
-    -- A line of a file or of a paste may be empty: only one that is typed gives an entry up.
+    -- A line from a file or a paste may be blank; only a typed blank line abandons the current entry.
     local pasted = not prompt
     if read ~= nil then
       local typed, lost = read(ask)
@@ -107,7 +107,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
       return 0
     end
     local command = if entry == "" then line:match("^%s*:(%a*)%s*$") else nil end
-    -- The words that end other prompts end this one, where no entry gave them another meaning.
+    -- `exit` and `quit` end the prompt unless an earlier entry declared them.
     local word = if entry == "" then line:match("^%s*(%a+)%s*$") or line:match("^%s*(%a+)%s*%(%s*%)%s*$") else nil end
     if command == "quit" or command == "q" or ((word == "exit" or word == "quit") and not declared(session:names(), word)) then
       return 0
@@ -144,11 +144,11 @@ verb.spec = {
       return if color then Highlight.terminal(text, "teal") else text end
     end
     local read_line: (function(ask: string): (LineEditor.Answer) | (nil, Failure))?
-    -- In a page the line is typed in a field of the page's own, and there is no state of a terminal to change.
+    -- In a page, input comes from the page's own field, so there is no terminal state to change.
     if LineEditor.fits(Fs.stdin.fd, Fs.stdout.fd) then
       local history: LineEditor.History = { lines = {}, ahead = "" }
       read_line = function(ask: string): (LineEditor.Answer) | (nil, Failure)
-        -- SIGHUP, SIGINT and SIGTERM wait until the terminal is as it was.
+        -- Hold SIGHUP, SIGINT and SIGTERM until the terminal is restored.
         local guard, unheld = Signal.guard()
         if guard == nil then return nil, unheld end
         local _ <close> = guard

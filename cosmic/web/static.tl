@@ -1,9 +1,7 @@
---- Serves the files of an [`Assets.Source`] (the project's `static/`,
---- embedded in the executable, or a directory in development) over GET
---- and HEAD: strong ETags from the content hash, `If-None-Match`,
---- `If-Modified-Since` where the source has times, `Range` with
---- `If-Range`, stored zstd and gzip variants, and fingerprinted names
---- (`/static/css/app.3f9a1c8e2b.css`) that are cached for a year.
+--- Serves files from an [`Assets.Source`] (the project's `static/`, embedded in the executable, or a directory in
+--- development) over GET and HEAD. Supports strong ETags from the content hash, `If-None-Match`, `If-Modified-Since`
+--- where the source has times, and `Range` with `If-Range`. Serves stored zstd and gzip variants, and caches
+--- fingerprinted names (`/static/css/app.3f9a1c8e2b.css`) for a year.
 ---
 ---     local StaticFiles = require("cosmic.web.static")
 ---
@@ -14,11 +12,9 @@
 ---     -- app:url_for("static", { path = "css/app.css" }) is
 ---     -- "/static/css/app.3f9a1c8e2b.css", the name for a template's `href`
 ---
---- A request gets the file it names and no other: a segment
---- that is empty, `.` or `..`, begins with `.`, or holds a backslash or a
---- NUL is a 404, so a dotfile and a path out of the root are never read; a
---- directory has no listing. Everything below `static/` is public: put
---- nothing private there.
+--- A request gets the file it names and no other. A segment that is empty, `.`, `..`, starts with `.`, or holds a
+--- backslash or NUL gets a 404. Dotfiles and paths outside the root are never read, and directories have no listing.
+--- Everything below `static/` is public. Put nothing private there.
 --- @public
 
 local Assets = require("cosmic.web.assets")
@@ -67,9 +63,8 @@ local record StaticFiles
     --- Cache-Control of the reply (default "no-cache": kept, but
     --- revalidated by ETag every time).
     cache_control?: string
-    --- Added to every 200, 206, 304 and 416, replacing a header of the
-    --- same name: a `Content-Disposition`, or a `Content-Type` in place
-    --- of the one [`Mime.of`] gives the file's name.
+    --- Added to every 200, 206, 304 and 416, replacing any existing header of the same name. Use it to set
+    --- `Content-Disposition`, or to override the `Content-Type` from [`Mime.of`].
     headers?: {string:string}
   end
 end
@@ -89,9 +84,8 @@ local record Parts
   digits: string
 end
 
---- The asset path a fingerprinted `rel` stands for, with its digits:
---- "css/app.3f9a1c8e2b.css" is "css/app.css" and "3f9a1c8e2b"; nil for a
---- name that is not one.
+--- Returns the plain asset path and digits from a fingerprinted `rel`, or nil if `rel` is not fingerprinted. For
+--- example, "css/app.3f9a1c8e2b.css" gives "css/app.css" and "3f9a1c8e2b".
 local function unfingerprint(rel: string): Parts?
   local dir, name = rel:match("^(.-)([^/]+)$")
   if dir == nil or name == nil then return nil end
@@ -104,9 +98,8 @@ local function unfingerprint(rel: string): Parts?
   return { plain = dir .. stem .. ext, digits = digits }
 end
 
---- The fingerprinted spelling of `path`, an asset with this `sha256`:
---- "css/app.css" is "css/app.3f9a1c8e2b.css", and a name with no
---- extension takes the digits as one.
+--- Returns the fingerprinted spelling of `path` using `sha256`. For example, "css/app.css" becomes
+--- "css/app.3f9a1c8e2b.css". A name with no extension appends the digits as an extension.
 local function fingerprinted(path: string, sha256: string): string
   local digits = sha256:sub(1, 10)
   local dir, name = path:match("^(.-)([^/]+)$")
@@ -147,11 +140,9 @@ local function relative(req: Types.Request): string?
   return rel
 end
 
---- The coding `asset` is sent in for Accept-Encoding `header`: "zstd" or
---- "gzip" when the asset holds that variant, `zstd` or `gzip` allow it and
---- [`Server.encoding`] picks it by the client's q-values (zstd first on a
---- tie); nil for the plain bytes, which is also the result where the client
---- takes none of them.
+--- Returns the encoding for `asset` given Accept-Encoding `header`: "zstd", "gzip", or nil for plain bytes. Picks a
+--- variant when `asset` holds it, `zstd` or `gzip` allows it, and [`Server.encoding`] chooses it by the client's
+--- q-values (zstd first on a tie). Returns nil if the client accepts none of them.
 local function coding_of(asset: Assets.Asset, header: string?, zstd: boolean, gzip: boolean): string?
   local offered: mut {string} = {}
   if zstd and asset.zstd ~= nil then offered[#offered + 1] = "zstd" end
@@ -169,13 +160,13 @@ local function if_range_holds(header: string?, etag: string): boolean
   return header == etag
 end
 
---- The plain 404 of a stale fingerprint: not the app's page, and told to
---- be kept by no cache, so a CDN does not keep it across a deploy.
+--- Returns a plain 404 for a stale fingerprint instead of the app's error page. Marks it `no-store` so a CDN does not
+--- keep it across a deploy.
 local function stale(): Types.Response
   return Response.text("Not Found\n", { status = 404, headers = { ["Cache-Control"] = "no-store" } })
 end
 
---- Sets `opts.headers` on `res`, over what it holds.
+--- Sets `opts.headers` on `res`, replacing existing headers.
 local function with_headers(res: Types.Response, extra: {string:string}?): Types.Response
   for name, value in pairs(extra or {}) do
     Response.set_header(res, name, value)
@@ -183,7 +174,7 @@ local function with_headers(res: Types.Response, extra: {string:string}?): Types
   return res
 end
 
---- When `asset`'s file last changed, in nanoseconds: a file may be dated past the last moment an integer holds (2262).
+--- Returns `asset`'s modification time in nanoseconds, clamped to fit in an integer (files can be dated past 2262).
 local function modified_ns(asset: Assets.Asset): integer
   return math.min(asset.mtime, math.maxinteger // NS) * NS
 end
@@ -203,18 +194,16 @@ local function validators(asset: Assets.Asset, etag: string, control: string,
   return headers
 end
 
---- The reply to `req` (a GET or HEAD) for `asset`, under Cache-Control
---- `control`: 304 for a validator that matches, 206 or 416 for a `Range`
---- (with `If-Range`), and a stored zstd or gzip variant where `use_zstd`
---- or `use_gzip` lets the client's Accept-Encoding choose one. `extra`'s
---- headers replace those of the same name on every reply.
+--- Returns the GET or HEAD response to `req` for `asset` with Cache-Control `control`. Sends 304 when a validator
+--- matches, and 206 or 416 for a `Range` (with `If-Range`). Serves a stored zstd or gzip variant when `use_zstd` or
+--- `use_gzip` allows Accept-Encoding to choose one. Headers in `extra` replace any of the same name on every
+--- response.
 local function answer(req: Types.Request, asset: Assets.Asset, control: string, use_zstd: boolean, use_gzip: boolean,
                       extra: {string:string}?): Types.Response
   local method = req.method
   local has_range = req:header("range") ~= nil
-  -- A byte range is of the identity representation, so a Range request is
-  -- served plain whatever the client accepts: a range of the coded bytes
-  -- would name offsets the client's own copy of the file does not have.
+  -- A byte range applies to the identity representation, so a Range request is served plain whatever the client
+  -- accepts. A range of the coded bytes would name offsets the client's own copy of the file does not have.
   local coding: string? = nil
   if not has_range then
     coding = coding_of(asset, req:header("accept-encoding"), use_zstd, use_gzip)
@@ -275,9 +264,8 @@ local function answer(req: Types.Request, asset: Assets.Asset, control: string, 
   return with_headers(res, extra)
 end
 
---- A handler serving `opts.source`. Mount it, which strips its prefix
---- from the path it sees: [`StaticFiles.mount`] does. `opts` is where the
---- files come from and how they are cached.
+--- Returns a handler that serves `opts.source`. Mount the handler so its prefix is stripped from the path it sees, as
+--- [`StaticFiles.mount`] does. `opts` sets where the files come from and how they are cached.
 function StaticFiles.handler(opts?: StaticFiles.Options): Types.Handler
   local o: StaticFiles.Options = opts or {}
   local source = o.source or Assets.default()
@@ -292,9 +280,8 @@ function StaticFiles.handler(opts?: StaticFiles.Options): Types.Handler
     return Response.abort(404)
   end
 
-  --- The asset `rel` names, whether by its fingerprint, and what is
-  --- wrong when there is none: "stale" for a fingerprint of other content,
-  --- "none" for a path no file has.
+  --- Returns the asset named by `rel`, whether it matched by fingerprint, and a reason when none is found. The reason
+  --- is "stale" for a fingerprint of other content, or "none" for a path with no file.
   local function find(rel: string): Assets.Asset?, boolean, string
     local asset, _ = source:get(rel)
     if asset ~= nil then return asset, false, "" end
@@ -345,19 +332,14 @@ function StaticFiles.handler(opts?: StaticFiles.Options): Types.Handler
   end
 end
 
---- The reply to `req` for the one file at `path` (a path the program
---- chose, never one a client sent): what [`StaticFiles.handler`] gives a
---- file, from the same logic, for a handler that serves one. Its ETag is
---- strong, from the content's SHA-256, and its `Last-Modified` the
---- file's; a matching `If-None-Match` or `If-Modified-Since` gets 304, a
---- `Range` 206 or 416 (with `If-Range`). Its type is [`Mime.of`] its
---- name. A method but GET or HEAD gets 405; a missing file, a
---- directory, a dotfile, a link out of its own directory or to a
---- hidden file, or one past
---- 16 MiB, a 404 through the app's error page ([`Web.abort`]). The
---- file is read whole, and read and hashed again only once its size or
---- time changes, or once files served since took its place in memory
---- ([`Assets.directory`]). `opts` is its Cache-Control and more headers.
+--- Returns the response to `req` for the single file at `path`, using the same logic as [`StaticFiles.handler`]. Pass
+--- a path the program chose, never one from a client. Sets a strong ETag from the content's SHA-256 and
+--- `Last-Modified` from the file. A matching `If-None-Match` or `If-Modified-Since` gets 304, and a `Range` gets 206
+--- or 416 (with `If-Range`). Its type is [`Mime.of`] its name. Any method other than GET or HEAD gets 405. A missing
+--- file, a directory, a dotfile, a link outside its own directory or to a hidden file, or a file larger than 16 MiB
+--- gets a 404 through the app's error page ([`Web.abort`]). Reads the file whole and caches it in memory
+--- ([`Assets.directory`]). Re-reads and re-hashes it only when its size or modification time changes, or when later
+--- files evict it. `opts` sets Cache-Control and additional headers.
 function StaticFiles.file(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
   local o: StaticFiles.FileOptions = opts or {}
   if req.method ~= "GET" and req.method ~= "HEAD" then
@@ -374,12 +356,10 @@ function StaticFiles.file(req: Types.Request, path: string, opts?: StaticFiles.F
   return answer(req, asset, o.cache_control or "no-cache", false, false, o.headers)
 end
 
---- The URL of the asset at `path` under `prefix`, in its fingerprinted
---- spelling: "/static/css/app.3f9a1c8e2b.css" for "css/app.css". A file
---- read from disk is hashed again when it changes, so a page rendered after
---- an edit names the new content. Nil and a Failure for a path the source
---- does not hold: a `href` to a typo is found when the page is made.
---- `prefix` is the mount's full prefix, "/static".
+--- Returns the fingerprinted URL of the asset at `path` under `prefix` (for example, "/static/css/app.3f9a1c8e2b.css"
+--- for "css/app.css"). `prefix` is the mount's full prefix, such as "/static". A file read from disk is hashed again
+--- when it changes, so a page rendered after an edit names the new content. Returns nil and a Failure if `source`
+--- does not hold `path`, so a typo in a `href` is caught when the page is made.
 function StaticFiles.url(source: Assets.Source, prefix: string, path: string): (string) | (nil, Failure)
   local asset, why = source:get(path)
   if asset == nil then return nil, why end
@@ -390,7 +370,7 @@ function StaticFiles.url(source: Assets.Source, prefix: string, path: string): (
   return (if prefix == "/" then "" else prefix end) .. "/" .. table.concat(parts, "/")
 end
 
---- What `url_for` on the mount answers: [`StaticFiles.url`] of `params`'s `path`.
+--- Returns the URL for `url_for` on the mount: [`StaticFiles.url`] of `path` in `params`.
 local function resolve(source: Assets.Source, prefix: string,
                        params: {string:string}): (string) | (nil, Failure)
   local path = params["path"]
@@ -398,11 +378,9 @@ local function resolve(source: Assets.Source, prefix: string,
   return StaticFiles.url(source, prefix, path)
 end
 
---- The route for `prefix` serving `opts.source`: [`Web.mount_handler`]
---- over [`StaticFiles.handler`], named "static", whose `url_for` takes a
---- `path` parameter and resolves to the fingerprinted URL
---- ([`StaticFiles.url`]). `opts` is where the files come from and how they are
---- cached.
+--- Returns a route at `prefix` serving `opts.source`, wrapping [`StaticFiles.handler`] with [`Web.mount_handler`]
+--- under the name "static". Its `url_for` takes a `path` parameter and resolves to the fingerprinted URL
+--- ([`StaticFiles.url`]). `opts` sets where the files come from and how they are cached.
 function StaticFiles.mount(prefix: string, opts?: StaticFiles.Options): Types.Route
   local source: Assets.Source = (opts and opts.source) or Assets.default()
   local o: StaticFiles.Options = {

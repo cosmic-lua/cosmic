@@ -1,16 +1,13 @@
---- The tables every verb [`cmd.cosmic.cli`] names is held to by
---- cmd/cosmic/verbs_test.tl and cmd/cosmic/verbs_tool_test.tl: the verbs held to no
---- pass, fail and refusal cases, one argument too many for each, and a command
---- line that passes and one that fails. Test support, kept in one place
---- so the test that classifies every verb and the tests that run each
---- one read the same tables.
+--- Test tables that cmd/cosmic/verbs_test.tl and cmd/cosmic/verbs_tool_test.tl hold every verb in [`cmd.cosmic.cli`]
+--- to. They cover the verbs exempt from pass, fail and refusal cases, a command line with one argument too many for
+--- each verb, and a passing and a failing command line for each. Keeping these tables in one place lets the test that
+--- classifies every verb and the tests that run each verb share them.
 
 local verb_list = require("cmd.cosmic.verb_list")
 
 local record verb_cases
-  --- One command line that passes and one that fails, each run in `tree`
-  --- unless it names another directory; a string for a failure no command
-  --- line can bring about.
+  --- One command line that passes and one that fails, each run in `tree` unless it names another directory. A string
+  --- in `fail` explains a failure that no command line can cause.
   record Case
     pass: {string}
     fail: {string} | string
@@ -23,16 +20,12 @@ local record verb_cases
   mut surplus: {string:{string} | string}
 end
 
---- The verbs held to no pass, fail and refusal cases, each with its reason:
---- - `run`, `standalone` and `eval`, whose words after the file are the
----   program's own, so no option or argument is theirs to refuse, and
----   whose output is the program's;
---- - `version`, whose one line is all it prints
----   (cmd/cosmic/version_tool_test.tl holds it);
---- - every listed verb that is `bare` (cmd/cosmic/verb_spec.tl). It does
----   refuse options and arguments, held to that in its own test, but its
----   standard output is the value asked for. Its reason is its spec's
----   `passthrough`.
+--- The verbs exempt from pass, fail and refusal cases, each with its reason:
+--- - `run`, `standalone` and `eval`: words after the file belong to the program, so these verbs refuse no options or
+---   arguments and their output is the program's.
+--- - `version`: prints only one line (tested by cmd/cosmic/version_tool_test.tl).
+--- - Every listed verb that is `bare` (cmd/cosmic/verb_spec.tl). A bare verb refuses options and arguments (tested in
+---   its own test), but its standard output is the requested value. Its reason is its spec's `passthrough`.
 verb_cases.passthrough = {
   run = "the words after the file are its program's argv",
   standalone = "the words after the file are its program's argv",
@@ -62,8 +55,8 @@ verb_cases.surplus = {
   pack = { "pack", "a", "b" },
 }
 
---- Each verb's passing and failing command lines, `pack`'s reading
---- the vendored CA bundle at `bundle` with no network.
+--- Returns each verb's passing and failing command lines. The `pack` case reads the vendored CA bundle at `bundle`
+--- with no network.
 function verb_cases.cases(bundle: string): {string:verb_cases.Case}
   return {
     test = { pass = { "test", "good" }, fail = { "test", "bad" } },

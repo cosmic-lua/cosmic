@@ -1,16 +1,12 @@
---- A relay that carries WireGuard's datagrams between a WebSocket and UDP,
---- for a client that has no UDP, such as a web page. doc/decisions/0007-wireguard-relay.md
---- has the rules it keeps, and why.
+--- Carries WireGuard datagrams between a WebSocket and UDP for a client without UDP, such as a web page.
+--- doc/decisions/0007-wireguard-relay.md states the rules and why they hold.
 ---
---- A client opens `ws://relay/?endpoint=host:port`, an endpoint that the
---- relay's owner named, and offers two subprotocols: [`Relay.PROTOCOL`] and
---- `token.` followed by the owner's token. The relay answers with the first. A token in
---- a subprotocol is what a browser can send besides the URL, and servers in
---- front log URLs.
+--- A client opens `ws://relay/?endpoint=host:port` for an endpoint that the relay's owner named. It offers two
+--- subprotocols: [`Relay.PROTOCOL`] and `token.` followed by the owner's token. The relay selects the first. The
+--- token goes in a subprotocol because a browser can send that outside the URL, and servers in front log URLs.
 ---
---- Both ways, the binary messages are one run of bytes: each datagram after
---- its length in two bytes, the higher first. Where a message ends says
---- nothing, so an end that reads a WebSocket as a stream of bytes works too.
+--- In both directions, binary messages form one byte stream: each datagram follows its two-byte length, high byte
+--- first. Message boundaries have no meaning, so a side that reads a WebSocket as a byte stream works too.
 --- @tree
 
 local Clock = require("cosmic.clock")
@@ -24,17 +20,17 @@ local Url = require("cosmic.url")
 local WebSocket = require("cosmic.http.websocket")
 local WireguardConfig = require("cosmic.wireguard.config")
 
---- The most bytes of a datagram, more than a network's largest packet (9,000 bytes) holds. What is not whole yet is
---- copied with each message that comes, so this bounds that too.
+--- Maximum datagram size in bytes, larger than a network's largest packet (9,000 bytes). Incomplete datagrams are
+--- copied as each message arrives, so this also bounds that copy.
 local DATAGRAM_MOST <const> = 16 * 1024
 
---- What reads the datagrams back from the bytes that [`Relay.framed`] made, however they are cut.
+--- Reads datagrams back from bytes produced by [`Relay.framed`], regardless of how messages are split.
 local class Frames
-  --- Internal: the bytes of a datagram whose rest has not come.
+  --- Internal: buffered bytes of an incomplete datagram.
   mut rest: string
 
-  --- Takes the next bytes, and gives `each` every datagram that is whole. False, and nothing more to be fed, where a
-  --- length is past [`Relay.DATAGRAM_MOST`].
+  --- Feeds `bytes` into the reader and calls `each` for every complete datagram. Returns false if a length exceeds
+  --- [`Relay.DATAGRAM_MOST`]. Do not call `feed` again after it returns false.
   function feed(self, bytes: string, each: function(datagram: string)): boolean
     local held = self.rest .. bytes
     local at = 1
@@ -54,23 +50,23 @@ local record Relay
   type Frames = Frames
   --- The subprotocol of the relay's WebSocket.
   PROTOCOL: string
-  --- The most bytes of a datagram.
+  --- Maximum datagram size in bytes.
   DATAGRAM_MOST: integer
-  --- The fewest characters of a token.
+  --- Minimum length of a token in characters.
   TOKEN_LEAST: integer
 
-  --- What [`Relay.new`] takes.
+  --- Options for [`Relay.new`].
   record Options
-    --- The endpoints served, `host:port` each, as [`Relay.endpoint`] gives them.
+    --- Allowed endpoints as `host:port` strings, in the form [`Relay.endpoint`] returns.
     endpoints: {string}
-    --- What a client gives to be served ([`Relay.is_token`]).
+    --- Token that clients must present ([`Relay.is_token`]).
     token: string
-    --- The most clients served at once.
+    --- Maximum number of concurrent clients.
     clients: integer
     --- The origins whose pages may connect, as a browser sends them (`https://app.example.com`).
     origins?: {string}
-    --- Takes a line on a client that was refused or cut off, and one as a client comes and goes. No
-    --- line holds a token; one may quote what a client who gave the token sent.
+    --- Receives log lines when a client connects, disconnects, is refused, or is cut off. No line contains a token.
+    --- Lines may quote data sent by an authenticated client.
     log: function(line: string)
   end
 end
@@ -79,22 +75,22 @@ Relay.PROTOCOL = "wireguard-relay.cosmic"
 Relay.DATAGRAM_MOST = DATAGRAM_MOST
 Relay.TOKEN_LEAST = 32
 
---- What stands before the token in the subprotocol that carries it.
+--- Prefix before the token in the token subprotocol.
 local TOKEN_MARK <const> = "token."
---- How long a client may take no byte before it is cut off, and may be silent before it is asked for a sign of life.
+--- Timeout before a client that stops reading is cut off, and before an idle client is pinged.
 local SOCKET_NS <const> = Clock.seconds(30)
---- How long the lookup of an endpoint's name may take.
+--- Timeout for resolving an endpoint hostname.
 local LOOKUP_NS <const> = Clock.seconds(10)
---- The most bytes of one WebSocket message.
+--- Maximum size of one WebSocket message in bytes.
 local MESSAGE_MOST <const> = 128 * 1024
---- How long the relay is quiet after a line about a client without the token, so that strangers cannot fill the log.
+--- Minimum interval between log lines for unauthenticated clients, to prevent log flooding.
 local STRANGER_NS <const> = Clock.seconds(10)
---- The size of each message of WireGuard's handshake, by its type.
+--- Size in bytes of each WireGuard handshake message, keyed by message type.
 local SIZES <const>: {integer: integer} = { [1] = 148, [2] = 92, [3] = 64 }
---- The type of a message that carries a packet, and the least it holds: a header and an authentication tag.
+--- Message type for transport packets, and its minimum size in bytes (header plus authentication tag).
 local TRANSPORT <const>, TRANSPORT_LEAST <const> = 4, 32
 
---- Whether `data` has the form of a WireGuard message.
+--- Returns true if `data` has the form of a WireGuard message.
 function Relay.is_message(data: string): boolean
   -- The type is one byte, and three zero bytes follow it.
   if #data < 4 then return false end
@@ -103,34 +99,34 @@ function Relay.is_message(data: string): boolean
   return SIZES[kind] == #data
 end
 
---- Whether `text` may be a token: at least [`Relay.TOKEN_LEAST`] letters, digits, `-` and `_`,
---- as base64url writes, all of which a subprotocol's name may hold.
+--- Returns true if `text` is a valid token: at least [`Relay.TOKEN_LEAST`] characters from base64url (letters,
+--- digits, `-`, and `_`), all valid in a subprotocol name.
 function Relay.is_token(text: string): boolean
   return #text >= Relay.TOKEN_LEAST and #text <= 255 and text:find("^[%w_-]+$") ~= nil
 end
 
---- `text`, `host:port`, in the one form that an endpoint is compared in; nil where it is none.
+--- Normalizes a `host:port` endpoint string for comparison. Returns nil if `text` is not a valid endpoint.
 function Relay.endpoint(text: string): string?
   local read = WireguardConfig.endpoint(text)
   return if read ~= nil then read:lower() else nil end
 end
 
---- The subprotocols that a client who has `token` offers.
+--- Returns the WebSocket subprotocols a client offers for `token`.
 function Relay.protocols(token: string): {string}
   return { Relay.PROTOCOL, TOKEN_MARK .. token }
 end
 
---- `datagram` as it goes over the WebSocket.
+--- Frames `datagram` for sending over the WebSocket.
 function Relay.framed(datagram: string): string
   return string.pack(">s2", datagram)
 end
 
---- A reader of datagrams, one for each direction of a WebSocket.
+--- Returns a new datagram reader. Use one for each direction of a WebSocket.
 function Relay.frames(): Frames
   return { rest = "" }
 end
 
---- The token among the subprotocols that `req` offers; nil where there is none.
+--- Returns the token from the subprotocols offered in `req`, or nil if none is present.
 local function token_of(req: Server.Request): string?
   for offered in (req.headers["sec-websocket-protocol"] or ""):gmatch("[^,%s]+") do
     if offered:sub(1, #TOKEN_MARK) == TOKEN_MARK then return offered:sub(#TOKEN_MARK + 1) end
@@ -138,12 +134,13 @@ local function token_of(req: Server.Request): string?
   return nil
 end
 
---- A reply that refuses a client.
+--- Returns a reply that refuses a client.
 local function refusal(status: integer, why: string): Server.Reply
   return { status = status, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = why .. "\n" }
 end
 
---- The numeric `ip:port` of `endpoint`, looked up now where it is a name; nil and why where it has none.
+--- Returns the numeric `ip:port` for `endpoint`, resolving hostnames if needed. Returns nil and an error message if
+--- resolution fails.
 local function located(endpoint: string): string?, string
   local host = UdpPair.split(endpoint)
   if host ~= nil then return endpoint, "" end
@@ -153,7 +150,8 @@ local function located(endpoint: string): string?, string
   return UdpPair.key(found[1]!.address, math.tointeger(tonumber(port!))!), ""
 end
 
---- Carries datagrams between `ws` and `at`, a numeric `ip:port`, until the client goes: why it was cut off, or nil where it left.
+--- Forwards datagrams between `ws` and the numeric `ip:port` `at` until the client disconnects. Returns the reason if
+--- the client was cut off, or nil if it left normally.
 local function carry(ws: WebSocket.Socket, at: string): string?
   local host = UdpPair.split(at)
   local udp, unbound = UdpPair.bind(0, if host!:find(":", 1, true) ~= nil then "::" else "0.0.0.0" end)
@@ -163,8 +161,7 @@ local function carry(ws: WebSocket.Socket, at: string): string?
   end
   local open = true
   local socket = udp[1]!
-  -- While a client is slow to take one datagram, those that follow wait in the UDP socket's own buffer, which drops
-  -- what is past its size.
+  -- If a client reads slowly, incoming datagrams queue in the UDP socket's buffer, which drops any that overflow it.
   local back = Poll.spawn(function()
     UdpPair.read(socket, function(): boolean return open end, function(datagram: string, key: string)
       if key == at and #datagram <= DATAGRAM_MOST and Relay.is_message(datagram) then
@@ -200,10 +197,15 @@ local function carry(ws: WebSocket.Socket, at: string): string?
   end
 end
 
---- What answers each request of the relay's server: a WebSocket for a client that gives the token and asks for an
---- endpoint of the list, 401 without the token, 403 for another endpoint or a page of an origin not listed, 502 for
---- an endpoint whose name has no address, and 503 past `clients`.
---- Raises for a token that [`Relay.is_token`] refuses, or an endpoint that is none.
+--- Returns a request handler for the relay server:
+---
+--- - Upgrades to a WebSocket when the client presents the token and asks for a listed endpoint.
+--- - Returns 401 without the token.
+--- - Returns 403 for an unlisted endpoint or a page from an unlisted origin.
+--- - Returns 502 if the endpoint's hostname does not resolve.
+--- - Returns 503 when `clients` are already connected.
+---
+--- Raises if [`Relay.is_token`] rejects the token or any endpoint is invalid.
 function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.Reply
   if not Relay.is_token(opts.token) then
     error("wireguard: the relay's token has fewer than " .. tostring(Relay.TOKEN_LEAST) ..
@@ -243,7 +245,7 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
       log("refused a client that asked for " .. asked:sub(1, 100) .. ", which is not on the command line")
       return refusal(403, "this relay does not serve that endpoint")
     end
-    -- [`WebSocket.accept`] would let a page of the relay's own host in unlisted.
+    -- [`WebSocket.accept`] allows same-host pages even when unlisted.
     local origin = req.headers["origin"]
     if origin ~= nil and origins[origin:lower()] ~= true then
       log("refused a client of " .. endpoint .. ": give --origin " .. origin:sub(1, 200) .. " to let that site's pages connect")
@@ -254,7 +256,7 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
       log("refused a client of " .. endpoint .. ": " .. lost)
       return refusal(502, "the endpoint has no address")
     end
-    -- Last: the lookup may wait while others come.
+    -- Check the client limit last: the lookup may wait while other clients connect.
     if clients >= opts.clients then
       log("refused a client of " .. endpoint .. ": " .. tostring(clients) .. " are served, the most at once")
       return refusal(503, "this relay is at its client limit")

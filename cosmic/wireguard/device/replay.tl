@@ -1,10 +1,8 @@
---- The sliding window that refuses a transport message's counter seen
---- before, or too far behind the newest, as wireguard-go's `replay`
---- package does it (RFC 6479): a ring of 128 blocks of 64 bits, a window
---- of 8128 counters.
+--- A sliding window that rejects transport message counters that were seen before or are too far behind the newest,
+--- matching wireguard-go's `replay` package (RFC 6479). It uses a ring of 128 64-bit blocks, giving a window of 8128
+--- counters.
 ---
---- Counters are unsigned 64-bit, held in Lua's signed integers and
---- compared as unsigned.
+--- Counters are unsigned 64-bit values, held in Lua's signed integers and compared as unsigned.
 
 local Number = require("cosmic.number")
 
@@ -22,9 +20,8 @@ local class Filter
   --- Internal: the ring of blocks, by index from 0.
   ring: mut {integer: integer}
 
-  --- Whether to take `counter`, marking it taken: false for one at or
-  --- past `limit` (unsigned), one taken before, and one more than the
-  --- window behind the newest.
+  --- Checks `counter` and marks it as seen if accepted. Returns false if `counter` is at or past `limit` (unsigned),
+  --- was seen before, or is more than the window behind the newest.
   function check(self, counter: integer, limit: integer): boolean
     if not math.ult(counter, limit) then return false end
     local block = counter >> BLOCK_BITS_LOG
@@ -57,7 +54,7 @@ end
 
 Replay.WINDOW = WINDOW
 
---- An empty window, which takes counter 0 first.
+--- Returns an empty window, which accepts counter 0 first.
 function Replay.new(): Filter
   return { last = 0, ring = {} }
 end

@@ -8,11 +8,9 @@ local log = logger.log
 local record version
 end
 
---- The file the program was started from, as the descriptor startup
---- retained shows it, with its SHA-256 (`sha256`) where `sha256` is true,
---- hashed from that descriptor in pieces, or nil and why where none is
---- retained. Standalone (`COSMIC_STANDALONE=1`) finds no
---- internal.build.* module: it has none to ask, and the caller keeps the path.
+--- Returns the file the program was started from, using the descriptor retained at startup, or nil and a reason if
+--- none is retained. When `sha256` is true, the result includes its SHA-256 (`sha256`), hashed from that descriptor
+--- in pieces. Standalone (`COSMIC_STANDALONE=1`) has no internal.build.* module to ask, so the caller keeps the path.
 local function retained_file(sha256: boolean): raw_store.ArtifactFile?, string
   if require("cosmic.env").get("COSMIC_STANDALONE") == "1" then
     return nil, "standalone"
@@ -20,27 +18,20 @@ local function retained_file(sha256: boolean): raw_store.ArtifactFile?, string
   return require("internal.build.artifact").trusted_file(false, sha256)
 end
 
---- How many files' digests the cache keeps: a tree's tool, the pinned
---- release that bootstraps it and a few CI fixtures may each ask in turn,
---- and each would hash its file again were there one slot.
+--- Number of file digests kept in the cache. A tree's tool, the pinned release that bootstraps it and a few CI
+--- fixtures may each query in turn. With one slot, each would rehash its file.
 local kept_digests <const> = 8
 
---- The SHA-256 of the file at `path`, hashed once per file: the digests of
---- the last `kept_digests` files hashed are kept in
---- `Fs.cache_dir("version")`, each named by the file's device, inode,
---- size, mtime and ctime, so a later run of one of them reads it there
---- in place of hashing 36 MB again. A file written over, renamed onto or
---- touched moves its ctime and is hashed again. The cache only saves
---- time: a cache that cannot be read or written is passed over, with no
---- word, and the file is hashed; a line that is no key and digest is dropped.
+--- Returns the SHA-256 of the file at `path`, caching the last `kept_digests` digests in `Fs.cache_dir("version")`.
+--- Each entry is keyed by device, inode, size, mtime and ctime so later runs avoid rehashing 36 MB. Overwriting,
+--- renaming over or touching a file changes its ctime and triggers a rehash. The cache only saves time. If it cannot
+--- be read or written, the file is hashed without error, and malformed cache lines are dropped.
 local function file_digest(path: string): (string) | (nil, Failure)
   local Fs = require("cosmic.fs")
   local Hash = require("cosmic.hash")
-  -- The file the program was started from, from the descriptor startup
-  -- retained: a file renamed over `path` since, or unlinked, is not what
-  -- is described or hashed. Where none is retained, `path` is.
-  -- Standalone (`COSMIC_STANDALONE=1`) finds no internal.build.* module: it has
-  -- none to ask, and keeps the path.
+  -- Use the descriptor retained at startup so a file later renamed over `path` or unlinked is not described or
+  -- hashed. Falls back to `path` when no descriptor is retained, including in standalone mode
+  -- (`COSMIC_STANDALONE=1`), which has no internal.build.* module.
   local retained, _ = retained_file(false)
   local key, entry = "", ""
   local settled = false
@@ -93,10 +84,9 @@ local function file_digest(path: string): (string) | (nil, Failure)
     if hashed == nil then return nil, trouble end
     digest = hashed
   end
-  -- A file changed within the last two seconds may change again with
-  -- the same size inside one coarse timestamp tick, and keep this key:
-  -- such a file is hashed each time until it settles. The newest digest
-  -- goes first, and the oldest beyond `kept_digests` is dropped.
+  -- A file changed within the last two seconds may change again with the same size inside one coarse timestamp tick
+  -- and keep this key. Hash such a file each time until it settles. The newest digest goes first, and the oldest
+  -- beyond `kept_digests` is dropped.
   if entry ~= "" and settled then
     local _, _ = Fs.write(entry, key .. "\t" .. digest .. "\n" .. table.concat(others, "\n") ..
         (if #others > 0 then "\n" else "" end), 0x180)
@@ -104,8 +94,8 @@ local function file_digest(path: string): (string) | (nil, Failure)
   return digest
 end
 
---- The release this binary was published as, `YYYYMMDD-<commit>`, which [`internal/ci/prerelease.tl`] wrote in its database, or
---- the commit of the checkout whose tool it is ([`fresh_tool.commit`]); nil for any other build.
+--- Returns the release name (`YYYYMMDD-<commit>`) written to the database by [`internal/ci/prerelease.tl`], or the
+--- checkout commit ([`fresh_tool.commit`]). Returns nil for any other build.
 function version.build_name(): string?
   local Store = require("cosmic.store")
   local release = Store.meta("released_as")
@@ -114,10 +104,9 @@ function version.build_name(): string?
   return require("internal.build.fresh_tool").commit()
 end
 
---- `cosmic --version`: the SHA-256 of the file this binary runs from,
---- read in pieces, as a release's SHA256SUMS names it, then the build's
---- name where it has one ([`version.build_name`]): `cosmic <hex> [<name>]`.
---- The digest is hashed once per file and kept ([`file_digest`]). In a page it is `cosmic wasm [<name>]`.
+--- Runs `cosmic --version`, printing `cosmic <hex> [<name>]`. The digest is the SHA-256 of the binary file, read in
+--- pieces to match a release's SHA256SUMS and cached per file ([`file_digest`]). The build name is appended when
+--- present ([`version.build_name`]). In a page, it prints `cosmic wasm [<name>]`.
 function version.run(argv: {string}): integer
   local Proc = require("cosmic.proc")
   local extra = argv[2]

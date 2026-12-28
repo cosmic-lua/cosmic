@@ -1,9 +1,7 @@
---- `cosmic help [verb | exit]`: with no word, the guides to start
---- from, an index of every verb, one line each, and where to read
---- more. `cosmic help <verb>`
---- prints that verb's usage, summary, options, examples and full text. `cosmic help
---- exit` prints the exit codes and summary every verb shares.
---- `cosmic <verb> --help` is `cosmic help <verb>`. `cosmic help
+--- `cosmic help [verb | exit]`: with no argument, prints the guides to start from, a one-line index of every verb,
+--- and where to read more. `cosmic help <verb>` prints that verb's usage, summary, options, examples and full text.
+--- `cosmic help exit` prints the exit codes and summary every verb shares. `cosmic <verb> --help` is
+--- `cosmic help <verb>`. `cosmic help
 --- <verb> <subcommand>...` prints a subcommand's own help, at any
 --- depth (`cosmic help tailscale file get`), as do `cosmic <verb>
 --- <subcommand>... --help` and `cosmic <verb> help <subcommand>...`.

@@ -1,7 +1,7 @@
---- The `help` verb, and the text of every verb's help: the index `cosmic help` prints, each verb's page from its
+--- The `help` verb and the text of every verb's help: the index `cosmic help` prints, each verb's page from its
 --- module's overview ([`cmd.cosmic.help.test`], ...) and its spec, and the exit codes. [`cmd.cosmic.dispatch`]
---- requires it only where a line asks for help, or a mistyped verb is told what was meant, so `-e` and `--version`
---- load none of it.
+--- requires this module only when a command asks for help or needs a suggestion for a mistyped verb, so `-e` and
+--- `--version` do not load it.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -20,8 +20,8 @@ local log = logger.log
 local record help
   --- The verbs spelled as options, by that spelling.
   as_option: {string:string}
-  --- The verb's registration: see cmd/cosmic/verb_spec.tl. cmd/cosmic/verb_list.tl does not load it, as
-  --- this module reads that table: [`cmd.cosmic.dispatch`]'s `spec_of` and [`spec_for`] here answer it.
+  --- The verb's registration; see cmd/cosmic/verb_spec.tl. cmd/cosmic/verb_list.tl does not load it because this
+  --- module reads that table. [`cmd.cosmic.dispatch`]'s `spec_of` and [`spec_for`] return it.
   mut spec: verb_spec.Spec
   --- `cosmic help [verb | exit]`, or `cosmic <verb> --help` where `asked` is the verb.
   page: function(argv: {string}, asked: string?, asked_subs?: {string}): integer
@@ -57,9 +57,8 @@ local page_width <const> = 80
 --- each verb's own text, laid out again ([`cmd.cosmic.reflow`]).
 local help_width <const> = 70
 
---- The columns that the reader has, at most [`page_width`], for help to keep within: what `COLUMNS` says, which goes
---- before the terminal's own word as POSIX has it, else the terminal's width, else [`page_width`]. One below 1 says
---- nothing, and one too small to set text in counts as 20.
+--- Returns the reader's width in columns, capped at [`page_width`]. Uses `COLUMNS` first (as POSIX specifies), then
+--- the terminal's width, then [`page_width`]. A value below 1 is ignored, and a value below 20 becomes 20.
 local function reader_width(): integer
   local width = math.tointeger(tonumber(Env.get("COLUMNS") or ""))
   if (width == nil or width < 1) and Proc.tty(Fs.stdout.fd) then
@@ -70,9 +69,9 @@ local function reader_width(): integer
   return math.max(20, math.min(width, page_width))
 end
 
---- `text`, written by hand for [`page_width`], for a reader with `width` columns: as it is where they are as many.
---- Else its prose is wrapped again, and so is each entry of a list ("  word  what it does", then lines indented deeper):
---- what it does stands beside a short word, and below a longer one.
+--- Fits `text` (written by hand for [`page_width`]) to `width` columns. Returns `text` unchanged when `width` is at
+--- least [`page_width`]. Otherwise rewraps its prose and each list entry (" word what it does", with deeper-indented
+--- continuation lines). The description sits beside a short word and below a longer one.
 local function fitted(text: string, width: integer): string
   if width >= page_width then return text end
   local lines: mut {string} = {}
@@ -108,16 +107,16 @@ local function fitted(text: string, width: integer): string
   return table.concat(lines, "\n")
 end
 
---- The verb `verb`'s command, loaded from its own module of cmd/cosmic/help/ alone ([`cmd.cosmic.cli`] loads every
---- verb's), or nil for a word that names none.
+--- Returns the command for `verb`, loaded only from its module under cmd/cosmic/help/ ([`cmd.cosmic.cli`] loads every
+--- verb), or nil if `verb` matches no command.
 local function command_of(verb: string): flags.Command?
   local load_command = require("cmd.cosmic.verb_help").commands[verb]
   return if load_command ~= nil then load_command() else nil end
 end
 
---- The overview of `module` in the program's own databases, or nil where none documents it. The program's own is
---- the tree's, as [`help.page`] holds the tool to the tree first; it is read by the one row it is, as resolving every
---- module's owner ([`cosmic.doc`]'s view) costs more than the rest of the page.
+--- Returns the overview of `module` from the program's own databases, or nil if none documents it. Those databases
+--- match the tree because [`help.page`] checks the tool against the tree first. Reads only the one row needed,
+--- because resolving every module's owner ([`cosmic.doc`]'s view) costs more than the rest of the page.
 local function overview_of(module: string): (string | false) | (nil, string)
   for _, db in ipairs(require("cosmic.store").databases()) do
     local holds, why = db:rows("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'docs'")
@@ -132,20 +131,16 @@ local function overview_of(module: string): (string | false) | (nil, string)
   return false
 end
 
---- Whether this is a lean tool ([`internal.build.writer.lean_key`]), which holds no docs: one is asked for help only
---- where it could not be built again ([`cmd.cosmic.dispatch`]).
+--- Returns whether this is a lean tool ([`internal.build.writer.lean_key`]), which holds no docs. A lean tool is
+--- asked for help only when it could not be rebuilt ([`cmd.cosmic.dispatch`]).
 local function lean(): boolean
   return require("cosmic.store").meta("lean") ~= nil
 end
 
---- The full text of each verb's `cosmic help <verb>`, generated from
---- the overview of the verb's own module ([`cmd.cosmic.help.run`],
---- [`cmd.cosmic.help.test`], ...) so this wording is never a second,
---- hand-kept copy of what `cosmic docs build` (or any verb
---- [`cmd.cosmic.cli.order`] names) already says.
---- Falls back to naming the lookup that failed, rather than silently
---- dropping a verb from its own help, if a verb module's database row
---- is ever missing. `width` is the columns a line may reach.
+--- Returns the full `cosmic help <verb>` text for each verb in `verbs`, wrapped to `width` columns. Generates each
+--- text from the overview of the verb's module ([`cmd.cosmic.help.run`], [`cmd.cosmic.help.test`], ...) so it never
+--- duplicates what `cosmic docs build` (or any verb [`cmd.cosmic.cli.order`] lists) already says. If a verb module's
+--- database row is missing, falls back to naming the failed lookup rather than silently dropping the verb.
 local function verb_help(verbs: {string}, width: integer): {string: string}
   local link_text = require("internal.cosmic.link_text")
   local out: mut {string: string} = {}
@@ -226,11 +221,9 @@ entries spread over several lines, a comment on a line of its own,
 and the body of a record or enum, which is copied as read. Lining
 those up is the author's judgement, not the tool's.]]
 
---- What each verb's own text says of its command line, after its
---- options: how it ends, from the verb's spec
---- (cmd/cosmic/verb_spec.tl) and wrapped here. `spec` is the verb's
---- spec, or nil for a verb that has none (a file run, `--standalone`,
---- `-e`, `--version`).
+--- Returns the command-line notes shown after a verb's options: how it ends, taken from `spec`
+--- (cmd/cosmic/verb_spec.tl) and wrapped here. `spec` is nil for a verb with none (a file run, `--standalone`, `-e`,
+--- `--version`).
 local function spec_notes(verb: string, spec: verb_spec.Spec?, width: integer): string
   local wide = math.min(width, help_width)
   if spec == nil then
@@ -258,11 +251,9 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?, width: integer): 
   return table.concat(paragraphs, "\n\n")
 end
 
---- The spec `help` reads for `verb`: its own for `help`, else the verb's
---- from its module alone ([`verb_list.find`]), or nil for a verb with
---- none (`run`, `standalone`, `eval`, `version`). Loading no other verb's
---- module keeps `cosmic help <verb>` and `cosmic <verb> --help` from
---- paying for every verb's requires.
+--- Returns the spec for `verb`: its own for `help`, the spec from `verb`'s own module ([`verb_list.find`]), or nil
+--- for a verb with none (`run`, `standalone`, `eval`, `version`). Loading only that verb's module keeps
+--- `cosmic help <verb>` and `cosmic <verb> --help` from loading every verb's requires.
 local function spec_for(verb: string): verb_spec.Spec?
   if verb == "help" then return help.spec end
   return require("cmd.cosmic.verb_list").find(verb)
@@ -278,11 +269,9 @@ local function verb_text(verb: string, spec: verb_spec.Spec?, width: integer, do
   return text .. "\n" .. spec_notes(verb, spec, width)
 end
 
---- The index `cosmic help` prints: what `cosmic` is, the guides to
---- start from, each verb's usage and purpose in the sections
---- [`cmd.cosmic.cli.groups`] names, and where to read more. It is the help
---- [`Flags.dispatch`] writes of a program whose commands are the verbs,
---- each listed as it is typed: a file run by the file, and
+--- Returns the index `cosmic help` prints: what `cosmic` is, the starting guides, each verb's usage and purpose in
+--- the sections [`cmd.cosmic.cli.groups`] lists, and where to read more. It is the help [`Flags.dispatch`] writes for
+--- a program whose commands are the verbs. Each verb is listed as it is typed: a file run by the file, and
 --- `--standalone`, `-e` and `--version` by their spelling.
 local function index_help(width: integer): string
   local Cli = require("cmd.cosmic.cli")
@@ -507,9 +496,10 @@ function help.texts(): {string: string}
   return out
 end
 
---- The verbs as internal/build/ reads them ([`internal.build.help_source`]): in the order help prints them, and each as a command of
---- a docs view, documented by its module's overview ([`cmd.cosmic.help.test`]), with its options as data (a `spec` of
---- [`cmd.cosmic.cli.verbs`]), shown and searched as the binary doing the lookup has them.
+--- Returns the verbs as internal/build/ reads them ([`internal.build.help_source`]), in the order help prints them.
+--- Each verb is a command in a docs view, documented by its module's overview ([`cmd.cosmic.help.test`]), with its
+--- options as data (a `spec` of [`cmd.cosmic.cli.verbs`]). They are shown and searched as the binary doing the lookup
+--- has them.
 function help.verbs(): help_source.Verbs
   local Cli = require("cmd.cosmic.cli")
   local Flags = require("cosmic.flags")

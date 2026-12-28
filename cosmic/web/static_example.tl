@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.web.static`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.web.static`]. `cosmic docs` shows each one under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Assets = require("cosmic.web.assets")
 local StaticFiles = require("cosmic.web.static")
@@ -9,10 +8,8 @@ local Web = require("cosmic.web")
 local record Example
 end
 
---- A mount serves the files of a source under its prefix, named
---- "static", and `url_for` names a file by its fingerprint: the page that
---- links `/static/app.<digits>.css` may cache it for a year, since other
---- content has another name.
+--- A mount serves a source's files under its prefix, named "static", and `url_for` returns a file's fingerprinted
+--- URL. A page that links `/static/app.<digits>.css` can cache it for a year, since other content has another name.
 function Example.mount()
   local source = Assets.memory({ ["app.css"] = "body { margin: 0 }" })
   local app = Web.app{ routes = { StaticFiles.mount("/static", { source = source }) } }

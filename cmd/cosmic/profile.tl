@@ -1,16 +1,19 @@
---- `cosmic profile`: reads the profiles that `cosmic --profile <dir>` wrote (core/profile.h: one file a
---- process, `<dir>/<pid>.prof`) and prints where their time went: the spans, the functions by their own time and by
---- time in their stack, the lines, the processes, or folded stacks for a flame graph tool. It only reads.
+--- `cosmic profile` reads profiles written by `cosmic --profile <dir>` (core/profile.h: one file per process,
+--- `<dir>/<pid>.prof`) and prints where time went. It can report spans, functions (by self time or stack time),
+--- lines, processes, or folded stacks for a flame graph tool. It only reads.
 ---
---- [`verb.read`] reads one file's text into a [`verb.Process`]; [`verb.report`] adds processes up and prints them.
---- An empty file is a process a signal killed, which wrote nothing: it is counted and left out. A file of a
---- directory that is no profile -- one cut short, or torn by another writer -- is left out too, with a complaint
---- that names it, and counted: the rest of the run still has its report. A file named itself must be one.
+--- [`verb.read`] parses one file into a [`verb.Process`], and [`verb.report`] combines processes and prints the
+--- report. An empty file means a signal killed the process before it wrote anything. It is counted and skipped. A
+--- non-profile file in a directory (cut short or torn by another writer) is also counted and skipped with an error
+--- naming it, so the rest of the run still reports. A file passed directly on the command line must be a valid
+--- profile.
 ---
---- Like `cosmic json` it prints no summary: its standard output is the report. Exit 0 is ok, 2 a command line it
---- refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile left, or a write that
---- failed. Complaints go to standard
---- error as `cosmic: profile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Like `cosmic json`, it prints no summary. Standard output is the report. Exit codes:
+--- - 0: ok.
+--- - 2: invalid command line.
+--- - 5: unreadable file, direct file argument that is not a profile, no profiles left, or a failed write.
+---
+--- Errors go to standard error as `cosmic: profile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
@@ -24,17 +27,17 @@ local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
 
-  --- One `sample` line: the frames from the outermost (the spans open first, each `[name]`), the innermost Lua
-  --- line, and the microseconds it stood for.
+  --- One `sample` line: the frames from outermost (open spans first, each `[name]`), the innermost Lua line, and the
+  --- microseconds it represents.
   record Sample
     mut frames: {string}
     mut line: string
     us: integer
   end
 
-  --- One `span` line: the path of names (`[outer];[inner]`), how many spans of that path closed, their wall
-  --- and CPU nanoseconds, and the most the Lua heap held, in KB, as one closed: its objects and the buffers and
-  --- external strings `collectgarbage("count")` leaves out ([`sys.memory_census`]'s `allocated`).
+  --- One `span` line: the path of names (`[outer];[inner]`), the number of closed spans on that path, their wall and
+  --- CPU nanoseconds, and the peak Lua heap in KB when a span closed. The heap count includes Lua objects plus the
+  --- buffers and external strings that `collectgarbage("count")` leaves out ([`sys.memory_census`]'s `allocated`).
   record Span
     path: string
     count: integer
@@ -45,8 +48,8 @@ local record verb
 
   --- What one process's profile holds.
   record Process
-    --- The file it was read from, by its last name (`-` for standard input): what tells two sandboxed workers,
-    --- each pid 2, apart.
+    --- The base name of the file it was read from (`-` for standard input). Distinguishes sandboxed workers that
+    --- share pid 2.
     name: string
     pid: integer
     parent: integer
@@ -80,11 +83,11 @@ local record verb
     folded: boolean
     --- Whether the spans list a row for each process under each span.
     per_process?: boolean
-    --- The processes of an older run: the spans list then compares each span's time with theirs.
+    --- The processes of an older run. The spans list compares each span's time with theirs.
     against?: {Process}
     --- What places a chunk numbered by instruction: [`Io.chunk`].
     chunk?: function(name: string): string?
-    --- How many files of the directories read were no profile and were left out.
+    --- How many non-profile files in the read directories were skipped.
     skipped?: integer
   end
 
@@ -92,11 +95,11 @@ local record verb
   record Io is bare.Io
     --- Reads a file whole, "-" being standard input: [`Flags.read`].
     read: function(path: string): string?, string
-    --- The names in a directory, sorted, or nil when the path is no directory.
+    --- Returns the sorted names in a directory, or nil when the path is not a directory.
     list: function(path: string): {string}?
-    --- The bytecode, with its line information, of the module `name` as the working directory's build holds it
-    --- (its projection's `modules`), which places the frames and lines of a chunk numbered by instruction; nil
-    --- where there is none.
+    --- Returns the bytecode (with line information) for module `name` from the working directory's build (its
+    --- projection's `modules`), used to map frames and lines of a chunk numbered by instruction. Returns nil if
+    --- unavailable.
     chunk?: function(name: string): string?
   end
 end
@@ -112,7 +115,7 @@ local function whole(text: string?): integer?
   return math.tointeger(tonumber(text))
 end
 
---- The process the profile `text` holds, or nil and why it is not one. `name` names it in the why.
+--- Parses profile `text` into a process, or returns nil and an error message using `name`.
 function verb.read(text: string, name: string): verb.Process?, string
   if text:sub(1, 17) ~= "cosmic-profile 1\n" then
     return nil, name .. ": not a profile (no `cosmic-profile 1` line first)"
@@ -182,7 +185,7 @@ local function is_span(frame: string): boolean
   return frame:sub(1, 1) == "["
 end
 
---- Where the frames and lines of the module a chunk numbered by instruction ran stand in its source.
+--- Source locations for the frames and lines of a module whose chunk is numbered by instruction.
 local record Places
   --- The source line of each instruction, by its ordinal ([`LuaTail.instruction_lines`]).
   lines: {integer}
@@ -190,13 +193,13 @@ local record Places
   defines: {integer:integer}
 end
 
---- A frame or line past this is an instruction's ordinal in a chunk numbered by instruction, which holds no line
---- information (a store's pure import): internal/build/lua_tail.tl's `ordinal_base`, and core/profile.c's.
+--- A frame or line number past this is an instruction ordinal in a chunk numbered by instruction, which holds no line
+--- information (a store's pure import). Matches `ordinal_base` in internal/build/lua_tail.tl and core/profile.c.
 local ORDINAL_BASE <const> = 1 << 24
 
---- `samples` with each frame (`name@module:defined`) and line (`module:line`) of a chunk numbered by instruction
---- placed at its source line, read through `chunk`; one it cannot place names the instruction ordinal as
---- `module:#k`, never the number past [`ORDINAL_BASE`]. The samples are changed in place.
+--- Replaces each instruction-numbered frame (`name@module:defined`) and line (`module:line`) in `samples` with its
+--- source line, read through `chunk`. A frame or line it cannot place uses the instruction ordinal `module:#k`, never
+--- the number past [`ORDINAL_BASE`]. Changes `samples` in place.
 local function place(samples: {verb.Sample}, chunk?: function(name: string): string?)
   local known: mut {string: Places | boolean} = {}
   local function places_of(module: string): Places?
@@ -215,7 +218,8 @@ local function place(samples: {verb.Sample}, chunk?: function(name: string): str
     known[module] = made
     return made
   end
-  --- `text` (`head:number`) with its number placed, or as it is where it is a source line.
+  --- Returns `text` (`head:number`) with its instruction number placed, or `text` unchanged if the number is already
+  --- a source line.
   local function placed(text: string, defining: boolean): string
     local head, module, number = text:match("^(.-)([^@]*):(%d+)$")
     if head == nil or module == nil or number == nil then return text end
@@ -237,8 +241,8 @@ local function place(samples: {verb.Sample}, chunk?: function(name: string): str
   end
 end
 
---- The `top` names of `weights` with the most weight, then by name, as lines of a list headed `label`, each with
---- its share of `total` microseconds.
+--- Returns the `top` names from `weights`, sorted by weight descending then by name. Formats them as lines under
+--- `label`, each with its share of `total` microseconds.
 local function ranked(weights: {string: integer}, label: string, total: integer, top: integer): {string}
   local names: mut {string} = {}
   for name in pairs(weights) do
@@ -258,14 +262,13 @@ local function ranked(weights: {string: integer}, label: string, total: integer,
   return out
 end
 
---- The spans of `processes`, added up by path, each under the span it stood in, in the order they first appear.
---- The module a span path's own span loaded (`...;[require:cosmic.json]` is cosmic.json), or nil for a span of
---- another kind.
+--- Returns the module that a span path's own span loaded (`...;[require:cosmic.json]` is cosmic.json), or nil for any
+--- other span.
 local function module_of(path: string): string?
   return path:match("%[require:([^%]]+)%]$")
 end
 
---- The modules `processes` loaded from the store, as a set: each one's `[require:<module>]` span.
+--- Returns the set of modules `processes` loaded from the store, from each `[require:<module>]` span.
 function verb.loaded(processes: {verb.Process}): {string: boolean}
   local out: mut {string: boolean} = {}
   for _, p in ipairs(processes) do
@@ -277,8 +280,8 @@ function verb.loaded(processes: {verb.Process}): {string: boolean}
   return out
 end
 
---- The lines of the modules list: each module `processes` loaded, by the most wall time its loads took, what it
---- required in them included.
+--- Returns the lines of the modules list: each module `processes` loaded, ordered by most wall time, including what
+--- it required.
 local function require_lines(processes: {verb.Process}, top: integer): {string}
   local wall: mut {string: integer} = {}
   local cpu: mut {string: integer} = {}
@@ -306,8 +309,8 @@ local function require_lines(processes: {verb.Process}, top: integer): {string}
   return out
 end
 
---- The spans of `processes` added up by path, with the paths in the order they first appear; a module's load
---- (`[require:<module>]`) is left out unless `requires`.
+--- Returns the spans of `processes` summed by path, with paths in order of first appearance. Omits module loads
+--- (`[require:<module>]`) unless `requires` is true.
 local function span_totals(processes: {verb.Process}, requires: boolean): {string}, {string: verb.Span}
   local order: mut {string} = {}
   local totals: mut {string: verb.Span} = {}
@@ -329,9 +332,9 @@ local function span_totals(processes: {verb.Process}, requires: boolean): {strin
   return order, totals
 end
 
---- `order`, span paths, sorted so each stands under its parent: a parent's path is a prefix of its children's, and
---- sorting by the order each prefix is first seen keeps a child under it. A parent written by no line (a fork's
---- child's file) is numbered where it is first seen too.
+--- Returns span paths from `order` sorted so each stands under its parent. A parent's path is a prefix of its
+--- children's, so sorting by when each prefix is first seen keeps children under their parent. A parent with no line
+--- of its own (a fork's child's file) is numbered where it first appears.
 local function tree_order(order: {string}): {string}
   local first: mut {string: integer} = {}
   local seen = 0
@@ -370,21 +373,21 @@ local function tree_order(order: {string}): {string}
   return sorted
 end
 
---- How a span's path is indented and named on its row.
+--- Returns the indented name for a span's path on its row.
 local function span_label(path: string): string
   local _, depth = path:gsub(";", "")
   return ("  "):rep(depth + 1) .. (path:match("([^;]+)$") or path)
 end
 
---- How a process is named on a row of its own: its file and its command less the program's path (a sandboxed
---- worker's is a sealed file's), cut to 70 bytes.
+--- Returns the row label for a process: its file and its command without the program path, cut to 70 bytes. A
+--- sandboxed worker's program path is a sealed file's.
 local function process_label(p: verb.Process): string
   local words = p.command:match("^%S+%s+(.*)$") or p.command
   local command = if #words > 70 then words:sub(1, 67) .. "..." else words end
   return p.name .. "  " .. command
 end
 
---- `new` against `old` nanoseconds, as a change: `+12.5%`, or `new` where the old run had none.
+--- Returns the change from `old` to `new` nanoseconds, such as `+12.5%`, or `new` when the old run had none.
 local function change(old: integer, new: integer): string
   if old == 0 then return if new == 0 then "same" else "new" end end
   return ("%+.1f%%"):format((100 * (new - old)) / old)
@@ -396,8 +399,9 @@ local record Row
   text: string
 end
 
---- The rows of the spans list: each span under the one it stood in. With `per_process`, a row under each span for
---- each process that closed one of it; with `against`, each span's wall and CPU time beside the older run's.
+--- Returns the rows of the spans list, with each span under its enclosing span. With `per_process`, adds a row under
+--- each span for every process that closed one. With `against`, shows each span's wall and CPU time beside the older
+--- run's.
 local function span_lines(processes: {verb.Process}, requires: boolean, per_process?: boolean,
                           against?: {verb.Process}): {string}
   local listed, totals = span_totals(processes, requires)
@@ -409,7 +413,7 @@ local function span_lines(processes: {verb.Process}, requires: boolean, per_proc
   if against ~= nil then
     local old_order: {string}
     old_order, old_totals = span_totals(against, requires)
-    -- A span the older run had and this one has not is listed too, at no time.
+    -- Also lists spans present only in the older run, with zero time.
     for _, path in ipairs(old_order) do
       if totals[path] == nil then order[#order + 1] = path end
     end
@@ -456,7 +460,7 @@ local function span_lines(processes: {verb.Process}, requires: boolean, per_proc
   return out
 end
 
---- The lines of the processes list: each process, by most CPU time first.
+--- Returns the lines of the processes list, sorted by highest CPU time first.
 local function process_lines(processes: {verb.Process}, top: integer): {string}
   local sorted: mut {verb.Process} = {}
   for _, p in ipairs(processes) do
@@ -475,7 +479,7 @@ local function process_lines(processes: {verb.Process}, top: integer): {string}
   return out
 end
 
---- The report of `processes` that `options` asks for, as text; `empty` is how many files were empty.
+--- Returns the text report for `processes` according to `options`. `empty` is the number of empty files.
 function verb.report(processes: {verb.Process}, options: verb.Options, empty?: integer): string
   for _, p in ipairs(processes) do
     place(p.samples, options.chunk)
@@ -604,20 +608,21 @@ local standard: verb.Io = {
   end,
 }
 
---- What the profiles a command line names hold: their processes, how many files were empty, and why each file of
---- a directory that is no profile was left out.
+--- Profiles loaded from the command line: their processes, how many files were empty, and why each non-profile file
+--- in a directory was skipped.
 local record Gathered
   processes: {verb.Process}
   empty: integer
   skipped: {string}
 end
 
---- How a refusal of files that are no profile ends: what writes one.
+--- Suffix for errors refusing non-profile files, showing the command that writes profiles.
 local RECORDED_BY <const> = "; `cosmic --profile <dir> <file.tl|verb> ...` records profiles in <dir>"
 
---- The processes the profiles `words` name hold (a directory stands for its `.prof` files, `-` for standard input),
---- the process `only` alone where it is set; nil and why where one could not be read, a file named itself is no
---- profile, or none is left. A file of a directory that is no profile is left out, and why is kept.
+--- Returns the processes from the profiles named in `words`, keeping only process `only` when set. A directory stands
+--- for its `.prof` files, and `-` stands for standard input. Returns nil and a reason if a file cannot be read, a
+--- directly named file is not a profile, or no profiles remain. Non-profile files in a directory are skipped, with
+--- each reason recorded.
 local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, string
   local files: mut {string} = {}
   local listed: mut {boolean} = {}
@@ -667,7 +672,7 @@ local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, 
   return { processes = processes, empty = empty, skipped = skipped }, ""
 end
 
---- Runs the line Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+--- Runs the command line `read` from Flags.dispatch, reading and writing through `to` as [`verb.run`] describes.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local parsed = read.line
   local complain = bare.complainer("profile", to.err)
@@ -719,10 +724,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return bare.written(complain, to.out(report))
 end
 
---- `cosmic profile [options] <dir|file|->...`: prints the report of the profiles named, and returns the exit code:
---- 0 ok, 2 a command line it refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile
---- left, or a write that failed. `argv` is the command line, `profile` at slot 1. `io` is where it reads and writes;
---- the process's own when nil.
+--- Runs `cosmic profile [options] <dir|file|->...`, prints the report for the named profiles, and returns an exit
+--- code. Returns 0 on success and 2 when it refuses the command line. Returns 5 if a file cannot be read, a directly
+--- named file is not a profile, no profiles remain, or a write fails. `argv` is the command line with `profile` at
+--- slot 1. `io` provides input and output, using the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("profile", Verb, argv, function(read: verb_spec.Read): integer

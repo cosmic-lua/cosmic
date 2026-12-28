@@ -1,12 +1,10 @@
---- `cosmic image`: pictures in the terminal, and what each is.
---- [`cosmic.image`] reads and draws them; this reads the command line and the
---- files, and writes. A file may come from anyone: what the terminal gets is
---- a PNG made here of the pixels, not the file.
+--- `cosmic image`: displays pictures in the terminal and prints what each is. [`cosmic.image`] reads and draws them.
+--- This module reads the command line and files, and writes the output. A file may come from anyone, so the terminal
+--- receives a PNG made here from the pixels, not the original file.
 ---
---- Exit 0 is ok, 2 a command line it refuses, 5 a file it cannot read, that is
---- no image or is damaged, or a write that failed. Damage past the header shows
---- only where the picture is drawn. It goes on past a file that
---- fails. Complaints go to standard error as `cosmic: image: ...`. Its `spec`
+--- Exit 0 means success, and exit 2 means a refused command line. Exit 5 means an unreadable file, a file that is not
+--- an image or is damaged, or a failed write. Damage past the header shows only when the picture is drawn. Processing
+--- continues past a file that fails. Errors go to standard error as `cosmic: image: ...`. Its `spec`
 --- (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.image")
@@ -30,7 +28,7 @@ local record verb
     stdin: bare.Stdin
     --- Reads a file whole: [`Fs.read`].
     read: function(path: string): string?, string
-    --- The cells of the terminal that standard output is, or nil where it draws no pictures.
+    --- The terminal cell size for standard output, or nil when it draws no pictures.
     cells: function(): Image.TextOptions?
   end
 end
@@ -38,7 +36,7 @@ end
 --- What the formats are called.
 local NAMES <const>: {Image.Format: string} = { png = "PNG", jpeg = "JPEG", gif = "GIF", webp = "WebP" }
 
---- `why` as a complaint, which names the verb: without the module's own name.
+--- Formats `why` under `name`, without the module's `image: ` prefix that the verb's error already includes.
 local function said(name: string, why: Failure): string
   return name .. ": " .. (tostring(why):gsub("^image: ", ""))
 end
@@ -60,19 +58,21 @@ local standard: verb.Io = {
   end,
   cells = function(): Image.TextOptions?
     if not Proc.draws(Fs.stdout.fd) then return nil end
-    -- As POSIX has it, these go before the terminal's own word. A program in a browser has no other.
+    -- As in POSIX, `COLUMNS` and `LINES` take precedence over the terminal's reported size. A program in a browser
+    -- has no other.
     local columns, rows = counted("COLUMNS"), counted("LINES")
     if columns == nil or rows == nil then
       local size, _ = sys.winsize(Fs.stdout.fd)
       if size == nil or size.columns < 1 or size.rows < 1 then return {} end
       columns, rows = size.columns, size.rows
     end
-    -- The picture's line and the prompt stay in sight with it.
+    -- Leave room for the picture's line and the prompt.
     return { columns = columns, rows = math.max(1, rows - 2) }
   end,
 }
 
---- Shows the picture in `file` ("-": standard input) in `cells`, or its line alone where that is nil: the exit code.
+--- Shows the picture in `file` (`-` for standard input) in `cells`, or its line alone when `cells` is nil. Returns
+--- the exit code.
 local function show(file: string, to: verb.Io, complain: function(line: string), cells?: Image.TextOptions): integer
   local name = if file == "-" then "standard input" else file end
   local bytes, why = bare.input(file, to.stdin, to.read)
@@ -121,10 +121,9 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
   return code
 end
 
---- `cosmic image <file|->...`: prints what each picture is, and draws it where
---- the terminal can, and returns the exit code: 0 ok, 2 a command line it
---- refuses, 5 a file or a write that failed. `argv` is the command line, `image` at slot 1. `io` is where it reads
---- and writes; the process's own when nil.
+--- Runs `cosmic image <file|->...`, printing what each picture is and drawing it when the terminal can. Returns the
+--- exit code: 0 for success, 2 for a refused command line, or 5 for a failed file or write. `argv` is the command
+--- line with `image` at slot 1. `io` is where it reads and writes, or the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("image", Verb, argv, function(read: verb_spec.Read): integer
