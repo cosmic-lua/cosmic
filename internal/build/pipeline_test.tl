@@ -483,8 +483,8 @@ local function test_the_code_that_compiles_is_named_from_the_staged_tree(tmp: st
     assert(Fs.write(root .. "/" .. path, text))
   end
   write("internal/build/pipeline.tl", "local Reader = require(\"internal.build.reader\")\nreturn Reader\n")
-  write("internal/build/reader.tl", "local Check = require(\"lang.check\")\nreturn Check\n")
-  write("lang/check.tl", "return 1\n")
+  write("internal/build/reader.tl", "local Check = require(\"lang.read_by\")\nreturn Check\n")
+  write("lang/read_by.tl", "return 1\n")
   write("internal/build/other.tl", "return 2\n")
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
@@ -500,11 +500,11 @@ local function test_the_code_that_compiles_is_named_from_the_staged_tree(tmp: st
   end
   -- a module the pipeline does not reach moves nothing; one it reaches, directly or not, moves it
   assert(again("internal/build/other.tl", "return 3\n") == first, "a module the pipeline does not reach moved the identity")
-  assert(again("internal/build/reader.tl", "-- a comment\nlocal Check = require(\"lang.check\")\nreturn Check\n") == first,
+  assert(again("internal/build/reader.tl", "-- a comment\nlocal Check = require(\"lang.read_by\")\nreturn Check\n") == first,
     "a comment in a module the pipeline requires moved the identity")
-  local reader = again("internal/build/reader.tl", "local Check = require(\"lang.check\")\nreturn Check, 1\n")
+  local reader = again("internal/build/reader.tl", "local Check = require(\"lang.read_by\")\nreturn Check, 1\n")
   assert(reader ~= first, "an edit to a module the pipeline requires did not move the identity")
-  assert(again("lang/check.tl", "return 4\n") ~= reader, "an edit to a module it reaches through another did not move the identity")
+  assert(again("lang/read_by.tl", "return 4\n") ~= reader, "an edit to a module it reaches through another did not move the identity")
   assert(work.close(handle))
   local bare = tmp .. "/bare"
   assert(Fs.mkdirs(bare))
