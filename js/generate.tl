@@ -13,6 +13,7 @@ local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Glue = require("js.glue")
 local Hash = require("cosmic.hash")
+local HtmlPatch = require("cosmic.html.patch")
 local Page = require("js.page")
 local Proc = require("cosmic.proc")
 local Row = require("internal.ci.artifact_row")
@@ -92,6 +93,7 @@ local function main(args: {string}): integer
   assert(count == 1, "js/core.js has no place for the hash of cosmic.wasm")
   write(dir .. "/core.js", core)
   write(dir .. "/core.d.ts", read("js/core.d.ts"))
+  write(dir .. "/patch.js", HtmlPatch.SCRIPT)
   tool(dir .. "/cosmic")
   local asked = 0
   for file, one in pairs(Page.write(library)) do

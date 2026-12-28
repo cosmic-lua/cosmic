@@ -82,6 +82,17 @@ const status = await host.run(module);
 seventh of the program, and loads the others after them. A command that
 needs a part sooner loads it itself.
 
+## show what a program sends
+
+`patch.js` at a version is the script of [`cosmic.html.patch`]. It makes
+the changes that a program of that version finds between two pages, and
+keeps what a person has open, selected or typed:
+
+```js
+import {apply} from 'https://run.cosmic.as/20261227-0123abcde/patch.js';
+worker.onmessage = ({data}) => apply(document.querySelector('main'), JSON.parse(data));
+```
+
 ## a node of a tailnet
 
 ```js
@@ -146,6 +157,7 @@ site read it.
 
 [`Codec.Bytes`]: ../cosmic/codec.tl
 [`cosmic.agent`]: ../cosmic/agent/init.tl
+[`cosmic.html.patch`]: ../cosmic/html/patch.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
