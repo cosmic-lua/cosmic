@@ -54,7 +54,8 @@ cannot enforce a grant or a limit, the start fails.
 - **Credentials**: A `credential` grant names one caller variable and
   one host. The program receives a placeholder. The relay sends the
   program's request over TLS to that host alone and puts the secret in
-  the placeholder's place in an `Authorization` or `X-Api-Key` header
+  the placeholder's place in an `Authorization`, `X-Api-Key` or
+  `X-Goog-Api-Key` header
   ([`internal/cosmic/relay_credential.tl`]). The relay terminates the
   program's own TLS to that host with a certificate made for this start
   and its credential hosts. Only this program trusts the signing

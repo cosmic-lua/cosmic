@@ -84,7 +84,12 @@ local record relay
     --- The port both are at.
     port: integer
   end
+
+  --- The file, in the directory of [`relay.trusting`], of the certificates that a program is to trust.
+  TRUSTED: string
 end
+
+relay.TRUSTED = "certificates.pem"
 
 --- The upstream's lookup's whole time.
 local RESOLVE_NS <const> = Clock.seconds(5)
@@ -178,6 +183,15 @@ end
 --- The bounds of a secret's length: a shorter one could be found in a reply by chance.
 local SECRET_LEAST <const>, SECRET_MOST <const> = 16, 8192
 
+--- What `value` is not, for a secret that a header carries, or "".
+function relay.secret_problem(value: string): string
+  if #value >= SECRET_LEAST and #value <= SECRET_MOST and value:find("[^!-~]") == nil then
+    return ""
+  end
+  return "not " .. tostring(SECRET_LEAST) .. " to " .. tostring(SECRET_MOST) ..
+    " bytes of visible ASCII with no space or newline, as a header carries it"
+end
+
 --- The secrets of `merged`'s `credential` grants, read from this process's
 --- environment, each variable's with one new placeholder of the same
 --- length: one for each grant, in its order. Nil and why where a variable is not set, holds what no header
@@ -200,10 +214,8 @@ function relay.credentials(merged: rules.Policy): {Config.Credential}?, string
     if value == nil or value == "" then
       return nil, about .. ": " .. name .. " is not set in this process's environment"
     end
-    if #value < SECRET_LEAST or #value > SECRET_MOST or value:find("[^!-~]") ~= nil then
-      return nil, about .. ": the value of " .. name .. " is not " .. tostring(SECRET_LEAST) .. " to " ..
-        tostring(SECRET_MOST) .. " bytes of visible ASCII with no space or newline, as a header carries it"
-    end
+    local unfit = relay.secret_problem(value)
+    if unfit ~= "" then return nil, about .. ": the value of " .. name .. " is " .. unfit end
     local placeholder = placeholders[name]
     if placeholder == nil then
       local bytes, why = sys.entropy((#value + 1) // 2)
@@ -280,11 +292,22 @@ function relay.secured(policy: rules.Policy): relay.Secured?, string
     end
   end
   if #hosts == 0 then return nil, "" end
+  local made, unmade = Certificate.make(hosts)
+  if made == nil then return nil, unmade.message end
+  local dir, untrusted = relay.trusting(made.authority, rules_of.env(policy))
+  if dir == nil then return nil, untrusted end
+  local secured: Secured = { dir = dir, file = dir .. "/" .. relay.TRUSTED, pair = made.pair, kept = false }
+  return secured, ""
+end
+
+--- Makes a directory whose file [`relay.TRUSTED`] has a program trust `authority`, a PEM, beside what [`relay.secured`] says
+--- of the variables `names`. Nil and why where it cannot be made.
+function relay.trusting(authority: string, names: {string}): string?, string
   local roots, why = Trust.pem(Trust.everything(), "credential")
   if roots == nil then return nil, why end
   local parts: mut {string} = { roots }
   local held: mut {string: boolean} = {}
-  for _, name in ipairs(rules_of.env(policy)) do
+  for _, name in ipairs(names) do
     for _, variable in ipairs(Certificate.VARIABLES) do
       local named = if name == variable and name ~= "SSL_CERT_FILE" then sys.getenv(name) else nil end
       if named ~= nil then
@@ -297,23 +320,20 @@ function relay.secured(policy: rules.Policy): relay.Secured?, string
       end
     end
   end
-  local made, unmade = Certificate.make(hosts)
-  if made == nil then return nil, unmade.message end
   local dir, no_dir = StartFiles.mkdtemp("cosmic-trust-")
   if dir == nil then return nil, "credential: " .. tostring(no_dir) end
   local function refused(trouble: string): nil, string
     local _, _ = Fs.remove_tree(dir)
     return nil, "credential: " .. trouble
   end
-  local file = dir .. "/certificates.pem"
-  local written, unwritten = Fs.write(file, table.concat(parts) .. made.authority)
+  local file = dir .. "/" .. relay.TRUSTED
+  local written, unwritten = Fs.write(file, table.concat(parts) .. authority)
   if written == nil then return refused(tostring(unwritten)) end
   for path, mode in pairs({ [file] = 0x1a4, [dir] = 0x1ed }) do
     local shared, unshared = sys.chmod(path, mode)
     if not shared then return refused(path .. ": " .. unshared) end
   end
-  local secured: Secured = { dir = dir, file = file, pair = made.pair, kept = false }
-  return secured, ""
+  return dir, ""
 end
 
 --- The addresses of `up`'s host, resolved now and once, as the system's
