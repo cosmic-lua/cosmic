@@ -409,9 +409,9 @@ async function tampering() {
   pool.close();
 }
 
-/** What a child is refused, and links and modes that outlive the page. */
+/** What a child is refused, and links and modes that outlive the page. Each commit tells how long it took. */
 async function kept() {
-  const host = new Host(), files = await PrivateFiles.open('kept', sealed);
+  const took = [], host = new Host(), files = await PrivateFiles.open('kept', {...sealed, measure: what => { took.push(what); }});
   host.mount('/data', files);
   host.making = 0o600;
   host.make('/data/file', 'file');
@@ -421,6 +421,11 @@ async function kept() {
   assert.equal(host.resolve('/data', 'link', false), '/data/link');
   host.make('/data/loop', 'link').bytes.write(Buffer.from('/data/loop'), 0);
   assert.throws(() => host.resolve('/', 'data/loop'));
+  const before = took.length;
+  files.commit();
+  files.commit();
+  assert.equal(took.length, before + 1);
+  assert(took.every(({kind, at, ms, bytes}) => kind === 'commit' && at <= Date.now() && ms >= 0 && bytes > 0));
   files.close();
   const again = new Host(), opened = await PrivateFiles.open('kept', sealed);
   again.mount('/data', opened);
@@ -850,12 +855,22 @@ async function offered() {
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 
-/** A program that computes ends by a signal, where it has a worker. */
+/** A program that computes ends by a signal, where it has a worker, and the host tells how long it took. */
 async function computes() {
-  const said = [], host = new Host({workers: inWorker, args: ['page', 'computes'], out: (_, bytes) => { said.push(bytes); setTimeout(() => host.stop(2), 20); }});
+  const said = [], took = [], host = new Host({workers: inWorker, args: ['page', 'computes'], measure: what => { took.push(what); }, out: (_, bytes) => { said.push(bytes); setTimeout(() => host.stop(2), 20); }});
   await host.run(await WebAssembly.compile(readFileSync(program)));
   assert.equal(host.stopped.signal, 2);
   assert.equal(Buffer.concat(said).toString(), 'computes\n');
+  const [load, whole] = took;
+  assert.deepEqual([took.length, load.kind, whole.kind, whole.code, whole.signal, whole.args], [2, 'load', 'program', -1, 2, ['page', 'computes']]);
+  assert(load.at === whole.at && load.ms > 0 && whole.ms >= load.ms + 20 && whole.calls > 1 && whole.idle < whole.ms, JSON.stringify(took));
+}
+
+/** One that crashes is told of too. */
+async function crashes() {
+  const took = [], host = new Host({workers: () => { const one = {terminate() {}, postMessage: () => setTimeout(() => one.onmessage({data: {error: 'trap'}}))}; return one; }, args: ['page'], measure: what => { took.push(what); }});
+  await assert.rejects(host.run(module), /trap/);
+  assert.deepEqual(took.map(({kind, code, signal}) => [kind, code, signal]), [['program', -1, 6]]);
 }
 
 /** While a program asks without rest, the page has its turns, and one that a call of it wakes goes on at once. */
@@ -1154,6 +1169,7 @@ if (program) {
     if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
+  await crashes();
   assert(again > 0, 'no worker ran a second program');
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
