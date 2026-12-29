@@ -18,7 +18,7 @@ import {tmpdir} from 'node:os';
 import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
-import {Keys} from './keys.mjs';
+import {Keys, Signer} from './keys.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -1144,33 +1144,14 @@ async function asks() {
   } finally { server.close(); }
 }
 
-/** The keys that the page puts into requests: where one goes, and the file that has them. */
+/** The file of the keys. */
 async function keysOfHosts() {
-  const HOST = 'api.example.com', KEY = 'sk-secret', reached = [];
+  const HOST = 'api.example.com', KEY = 'sk-secret';
   const keys = await Keys.open('keys');
   await assert.rejects(keys.keep(HOST, 'a key\n'), error => /visible ASCII/.test(error.message) && !error.message.includes('a key\n'));
   for (const wrong of [`https://${HOST}`, `${HOST}/v1`, '']) await assert.rejects(keys.keep(wrong, KEY));
   await assert.rejects(keys.keep(HOST, undefined), /visible ASCII/);
   await keys.keep(`${HOST.toUpperCase()}:443`, KEY);
-  const signed = keys.signed(async (url, how) => { reached.push([url, Object.fromEntries(how.headers)]); return new Response('fine'); });
-  const sent = async (headers, url = `https://${HOST}:443/v1`) => { reached.length = 0; await signed(url, {method: 'GET', headers: new Headers(headers)}); return reached[0][1]; };
-  const name = `key:${HOST}`, basic = password => `Basic ${btoa(`me:${password}`)}`;
-  for (const [header, given, wanted] of [['authorization', `Bearer ${name}`, `Bearer ${KEY}`], ['authorization', name, KEY], ['x-api-key', name, KEY], ['x-goog-api-key', name, KEY],
-    ['authorization', basic(name), basic(KEY)], ['authorization', `Basic ${btoa(name + ':')}`, `Basic ${btoa(KEY + ':')}`], ['authorization', `Bearer ${name.toUpperCase()}`, `Bearer ${KEY}`], ['authorization', `Bearer ${name}x`, null], ['authorization', `Bearer a ${name}`, null], ['authorization', 'Bearer key:other.example', null],
-    ['authorization', 'Basic !', null], ['user-agent', name, null], ['x-other', name, null]]) assert.equal((await sent({[header]: given}))[header], wanted ?? given, `${header}: ${given}`);
-  assert.deepEqual(await sent({authorization: `Bearer ${name}`}, 'https://other.example/'), {authorization: `Bearer ${name}`}, 'a key goes to its own host alone');
-  await assert.rejects(sent({authorization: 'Bearer key:none.example'}, 'https://none.example/'), /there is no key for none\.example/);
-  // A program's own request, through the host, which is told why there is no answer.
-  const tls = fetching(signed), ask = async words => {
-    const said = [], stream = new Host({schemes: {tls}, out: (_, bytes) => said.push(bytes)}).openUrl(`tls:${words}:443`);
-    reached.length = 0;
-    stream.write(Buffer.from(`GET /v1 HTTP/1.1\r\nAuthorization: Bearer key:${words}\r\n\r\n`));
-    for (let i = 0; !stream.ended; i++) { assert(i < 10000, 'no answer'); await new Promise(done => setTimeout(done, 1)); }
-    return stream.failed ? Buffer.concat(said).toString() : reached[0];
-  };
-  assert.deepEqual(await ask(HOST), [`https://${HOST}:443/v1`, {authorization: `Bearer ${KEY}`}]);
-  assert.match(await ask('none.example'), /there is no key for none\.example/);
-
   const text = async () => single.get('keys').text(), lock = new Uint8Array(32).fill(5);
   assert.equal(await text(), JSON.stringify({[HOST]: KEY}));
   const locked = await Keys.open('keys', {key: lock});
@@ -1184,6 +1165,63 @@ async function keysOfHosts() {
   await assert.rejects(Keys.open('keys', {key: new Uint8Array(32)}), /encrypted with another key/);
   single.set('other', new Blob([KEY]));
   await assert.rejects(Keys.open('other'), error => error.message === 'other is no file of keys');
+}
+
+/** The machine that puts the keys into requests, and signs a person in: which request gets a key, what is stored of a sign-in, and what the page does itself. */
+async function signs() {
+  const HOST = 'api.example.com', KEY = 'sk-secret', reached = [], posted = [], compiled = await WebAssembly.compile(readFileSync(program));
+  single.delete('signs');
+  const keys = await Keys.open('signs');
+  await keys.keep(HOST, KEY);
+  const service = {name: 'Service', host: 'api.service.example', code: 'https://id.service.example/code', token: 'https://id.service.example/token', how: 'Open the app Service.', drops: ['x-dropped']};
+  let answer = {error: 'authorization_pending'};
+  const faults = [], options = {module: compiled, cosmic: Buffer.from('SQLite format 3\0'), args: ['page', 'machine'], services: [service], fault: why => faults.push(why),
+    reach: async (given, how) => { const url = new URL(given).href; posted.push(`${url} ${Buffer.from(how.body)}`); return Response.json(url === service.code ? {device_code: 'dc-secret', user_code: 'AB-1', verification_uri: 'u'} : answer); }};
+  const signer = new Signer({...options, keys}), reach = async (url, how) => { reached.push([url, Object.fromEntries(how.headers), how.redirect]); return new Response('fine'); }, signed = signer.signed(reach);
+  const sent = async (headers, url = `https://${HOST}:443/v1`, more) => { reached.length = 0; const got = await signed(url, {method: 'GET', headers: new Headers(headers), redirect: 'manual', ...more}); return reached[0] ?? [got.status, await got.json()]; };
+  const name = `key:${HOST}`, basic = password => `Basic ${btoa(`a.person@mail.example:${password}`)}`;
+  assert.deepEqual([(await sent({'x-other': name}))[1], signer.host], [{'x-other': name}, null], 'a request with no such header needs no machine');
+  for (const [header, given, wanted] of [['authorization', `Bearer ${name}`, `Bearer ${KEY}`], ['authorization', name, KEY], ['x-api-key', name, KEY], ['x-goog-api-key', name, KEY],
+    ['authorization', basic(name), basic(KEY)], ['authorization', `Basic ${btoa(name + ':')}`, `Basic ${btoa(KEY + ':')}`], ['authorization', `Bearer ${name.toUpperCase()}`, `Bearer ${KEY}`], ['authorization', `Bearer ${name}x`, null], ['authorization', `Bearer a ${name}`, null], ['authorization', 'Bearer key:other.example', null],
+    ['authorization', 'Basic !', null], ['user-agent', name, null]]) assert.equal((await sent({[header]: given}))[1][header], wanted ?? given, `${header}: ${given}`);
+  assert.deepEqual((await sent({authorization: `Bearer ${name}`}, 'https://other.example/'))[1], {authorization: `Bearer ${name}`}, 'a key goes to its own host alone');
+  await keys.keep(HOST, 'sk-other');
+  assert.deepEqual(await sent({authorization: name}), [`https://${HOST}:443/v1`, {authorization: 'sk-other'}, 'manual'], 'the machine hears of a new key');
+  await keys.keep(HOST, null);
+  await assert.rejects(sent({authorization: name}), /there is no key for api\.example\.com/);
+  // A program's own request, through its host, which is told why there is no answer.
+  const said = [], stream = new Host({schemes: {tls: fetching(signed)}, out: (_, bytes) => said.push(bytes)}).openUrl('tls:none.example:443');
+  stream.write(Buffer.from('GET /v1 HTTP/1.1\r\nAuthorization: Bearer key:none.example\r\n\r\n'));
+  for (let i = 0; !stream.ended; i++) { assert(i < 10000, 'no answer'); await new Promise(done => setTimeout(done, 1)); }
+  assert.match(Buffer.concat(said).toString(), /there is no key for none\.example/);
+
+  // A sign-in: the program gets names, and the file gets the token.
+  const its = {authorization: `Bearer key:${service.host}`, 'x-dropped': '1'}, at = `https://${service.host}/me`, form = (url, body) => sent({}, url, {method: 'POST', body: Buffer.from(body)});
+  assert.deepEqual(await sent(its, at), [at, {}, 'follow'], 'a read goes with no name');
+  assert.deepEqual(await sent(its, at, {method: 'POST'}), [401, {message: 'You are not signed in to Service. Open the app Service.'}]);
+  assert.equal((await form(service.code, 'client_id=me'))[1].device_code, 'code:AB-1');
+  const asks = () => form(service.token, 'grant_type=x&device_code=code%3AAB-1&client_id=me');
+  assert.deepEqual(await asks(), [400, {error: 'authorization_pending'}]);
+  answer = {access_token: 'token-1', refresh_token: 'refresh-1', expires_in: 200};
+  const [status, got] = await asks();
+  assert.deepEqual([status, got.access_token, posted.at(-1)], [200, `key:${service.host}`, `${service.token} grant_type=x&device_code=dc-secret&client_id=me`]);
+  assert.equal((await Keys.open('signs')).all.get(service.host), 'token-1', 'the token is stored before the program goes on');
+  // Another page goes on with what is stored, and renews a token that ends soon, once.
+  const next = new Signer({...options, keys: await Keys.open('signs')}), again = next.signed(reach);
+  answer = {access_token: 'token-2', refresh_token: 'refresh-2', expires_in: 3600};
+  reached.length = posted.length = 0;
+  await Promise.all([1, 2].map(() => again(at, {headers: new Headers(its)})));
+  assert.deepEqual([reached.map(([, headers]) => headers.authorization), posted], [['Bearer token-2', 'Bearer token-2'], [`${service.token} grant_type=refresh_token&refresh_token=refresh-1&client_id=me`]]);
+  assert.equal((await Keys.open('signs')).all.get(service.host), 'token-2');
+  // The machine of the keys ends, and the next request starts another one.
+  next.host.stdin.end();
+  while (next.host) await new Promise(done => setTimeout(done, 1));
+  reached.length = 0;
+  await again(at, {headers: new Headers(its)});
+  assert.equal(reached[0][1].authorization, 'Bearer token-2');
+  await next.rests();
+  assert.deepEqual(faults, []);
+  for (const one of [signer, next]) one.host.stdin.end();
 }
 
 /** A lock that a program keeps between two reads goes back to the host once another wants to write, or writes with no lock. */
@@ -1257,6 +1295,7 @@ blobs();
 await calls();
 await kept();
 if (program) {
+  await signs();
   for (workers of [false, inWorker]) {
     pools.delete('program');
     await programs();

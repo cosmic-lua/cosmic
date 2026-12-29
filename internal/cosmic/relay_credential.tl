@@ -86,6 +86,14 @@ local record Credential
     body: function(most: integer): string?
   end
 
+  --- What [`Credential.put_in`] put into headers.
+  record Put
+    --- The names of the secrets.
+    names: {string}
+    --- The encoded forms they were put in.
+    encoded: {Config.Credential}
+  end
+
   --- An answer in the host's place, a JSON text.
   record Answer
     status: integer
@@ -296,8 +304,9 @@ local SCHEMES <const>: {string: boolean} = {
 local USER_MOST <const> = 16
 
 --- `value`, a header's, with the secrets of `held` whose placeholders it
---- carries as its whole credential; nil where it carries none.
-local function filled(value: string, held: {Config.Credential}): Filled?
+--- carries as its whole credential; nil where it carries none. The user beside
+--- a password that is a secret has at most `user_most` bytes.
+local function filled(value: string, held: {Config.Credential}, user_most: integer): Filled?
   local scheme, given = value:match("^(%a[%w-]* )([^ ]+)$")
   if scheme ~= nil and SCHEMES[scheme:lower():sub(1, -2)] ~= true then return nil end
   if scheme == nil or given == nil then scheme, given = "", value end
@@ -331,10 +340,29 @@ local function filled(value: string, held: {Config.Credential}): Filled?
     if password == one.placeholder then real_password = one.value end
     if user == one.placeholder or password == one.placeholder then names[#names + 1] = one.name end
   end
-  if #names == 0 or (real_user == user and #user > USER_MOST) then return nil end
+  if #names == 0 or (real_user == user and #user > user_most) then return nil end
   local after = Codec.base64(real_user .. ":" .. real_password)
   return { value = scheme .. after, names = table.concat(names, ", "),
     encoded = { name = "", host = "", placeholder = Codec.base64(user .. ":" .. password), value = after } }
+end
+
+--- Puts the secrets of `held` into `headers`, by lowercased name, where they carry a placeholder. `user_most` is as for [`filled`].
+function Credential.put_in(headers: mut {string: string}, held: {Config.Credential}, user_most: integer): Credential.Put
+  local names: mut {string} = {}
+  local encoded: mut {Config.Credential} = {}
+  for _, carrier in ipairs(CARRIERS) do
+    local value = headers[carrier]
+    if value ~= nil then
+      local real = filled(value, held, user_most)
+      if real ~= nil then
+        headers[carrier] = real.value
+        names[#names + 1] = real.names
+        local form = real.encoded
+        if form ~= nil then encoded[#encoded + 1] = form end
+      end
+    end
+  end
+  return { names = names, encoded = encoded }
 end
 
 --- The headers to send of a request's `given`, the names of the secrets
@@ -360,21 +388,8 @@ local function headers_to_send(given: {string: string},
   for _, name in ipairs({ "user-agent", "content-type" }) do
     if out[name] == nil then out[name] = "" end
   end
-  local names: mut {string} = {}
-  local encoded: mut {Config.Credential} = {}
-  for _, carrier in ipairs(CARRIERS) do
-    local value = out[carrier]
-    if value ~= nil then
-      local real = filled(value, held)
-      if real ~= nil then
-        out[carrier] = real.value
-        names[#names + 1] = real.names
-        local form = real.encoded
-        if form ~= nil then encoded[#encoded + 1] = form end
-      end
-    end
-  end
-  return out, names, encoded
+  local put = Credential.put_in(out, held, USER_MOST)
+  return out, put.names, put.encoded
 end
 
 --- `value`, a Location's or a Link's, with each `https://` URL of `host` as the

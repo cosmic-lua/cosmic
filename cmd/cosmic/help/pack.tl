@@ -67,7 +67,8 @@
 --- - `host.mjs`: the script that runs the program in a web worker. Its `loadProgram(url)` loads the core and the
 ---   initial parts from the folder's URL, and loads the remaining parts in the background, for its `Host`.
 --- - `keys.mjs`: `Keys` stores a person's API keys in the browser. The program sends `key:HOST` in an authorization
----   header, and the page replaces it with the key for HOST. The program cannot read the key.
+---   header, and `Signer` replaces it with the key for HOST. The program cannot read the key. `Signer` also signs the
+---   person in to services, by [`cosmic.machine`]. It needs a page of cosmic itself, which has `cosmic machine`.
 --- - `passkey.mjs`: `makePasskey(title)` and `askPasskey()` return `{id, key}` to a page: 32 bytes that only that
 ---   passkey produces, as the key of an encrypted [`cosmic.volume`].
 --- - `worker_http.mjs`: `fetched` sends the program's HTTPS requests through the browser's `fetch`
