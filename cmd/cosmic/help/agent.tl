@@ -1,4 +1,4 @@
---- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|sessions|show> ...`: a small coding
+--- `cosmic agent ask [prompt...] | <bridge|chat|model|policy|prompt|resume|rpc|sessions|show> ...`: a small coding
 --- agent, after pi. It pairs Claude or another model with one tool, run. The run tool checks and runs snippets in the
 --- cosmic environment in a worker kept for the session. Those snippets read, edit and write files, run programs
 --- allowed by `--commands`, and query what the agent has kept. Every snippet runs in a sandbox.
@@ -29,6 +29,10 @@
 --- - `resume` finishes the turn that a run left unfinished.
 --- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
 ---   on standard output. A failed turn does not end the session.
+--- - `bridge` lets the Claude Code (`claude`) or the Antigravity (`agy`) of this computer be the agent in a window of the
+---   page at https://use.cosmic.as. It serves the page at `http://localhost:8100` (`--port`) and prints where to sign in.
+---   Then type `Claude` or `Antigravity` in the tag of a window. The agent has the tools of the page and no others. It
+---   runs until Ctrl-C. `cosmic docs bridge` describes it.
 --- - While `chat` or `rpc` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
 ---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
@@ -234,7 +238,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "run Claude, a coding agent, in a sandbox",
-  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|sessions|show> ...",
+  usage = "ask [prompt...] | <bridge|chat|model|policy|prompt|resume|rpc|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "start a conversation, one prompt per line" },
@@ -248,6 +252,9 @@ local command: Flags.Command = {
     chat = { about = "start a conversation, one prompt per line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
+    bridge = { about = "let the Claude Code or the Antigravity of this computer be the agent in a window of use.cosmic.as",
+      spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 }, default = "8100", about = "serve the page at this port of localhost" },
+        ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "serve the page of this address, such as one you develop" } } },
     serve = { moved = "`cosmic agent chat` holds a conversation, and `cosmic agent rpc` runs a session for another program" },
     sessions = { about = "list the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
