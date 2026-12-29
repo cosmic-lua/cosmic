@@ -390,7 +390,7 @@ local function explain(status: integer, text: string): string
   elseif status == 429 then
     return "Google's limit for this key is reached (" .. at .. "): a key with no billing has a low one, and none for some models. " .. told
   elseif status == 404 then
-    return "Google has no such model, or not for this key (" .. at .. "): check --model against " ..
+    return "Google has no such model, or not for this key (" .. at .. "): check its name against " ..
       "https://ai.google.dev/gemini-api/docs/models. " .. told
   end
   return at .. ": " .. told

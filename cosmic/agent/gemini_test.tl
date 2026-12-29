@@ -217,7 +217,7 @@ local function test_a_refusal_says_what_to_do()
   local explain = Gemini.provider.explain
   assert(has(explain(400, '{"error":{"code":400,"message":"API key not valid.","details":[{"reason":"API_KEY_INVALID"}]}}'),
     "check GEMINI_API_KEY. API key not valid."))
-  assert(has(explain(429, '{"error":{"message":"quota"}}'), "limit for this key") and has(explain(404, "{}"), "check --model"))
+  assert(has(explain(429, '{"error":{"message":"quota"}}'), "limit for this key") and has(explain(404, "{}"), "check its name"))
   assert(explain(400, '{"error":{"message":"bad"}}') == "HTTP 400: bad" and explain(500, "x") == "HTTP 500: x")
   local said = "Corrupted thought signature."
   assert(has(said, assert(Gemini.provider.refuses_thinking)))
