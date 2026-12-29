@@ -460,16 +460,7 @@ int cosmic_sys_dup2 (lua_State *L) {
   snprintf(what, sizeof what, "dup:%d", fd);
   int copy = ask(what, O_RDWR);
   if (copy < 0) return cosmic_fail_effect(L, errno);
-  /* The host keeps a descriptor for the next program (`execve`) only if it was renumbered. If `to` was the lowest free number,
-   * the copy has it already, so another copy takes its place. */
-  if (copy == to) {
-    copy = ask(what, O_RDWR);
-    if (copy < 0) {
-      int failed = errno;
-      close(to);
-      return cosmic_fail_effect(L, failed);
-    }
-  }
+  /* Also where the copy has the number already: the host keeps for the next program (`execve`) only what was renumbered. */
   __wasi_errno_t number = __wasi_fd_renumber(copy, to);
   if (number == 0) return cosmic_ok(L);
   close(copy);
