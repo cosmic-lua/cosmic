@@ -95,3 +95,15 @@ local function test_a_backend_that_cannot_be_had_says_why()
   refused({ kept = "gpt-9", provider = "anthropic" }, "belongs to the provider openai")
   refused({ kept = "mine" }, "no known provider")
 end
+
+--- A name that starts with `claude/` is a model of Claude Code, which needs no key.
+local function test_claude_code()
+  assert(Choice.provider("claude/opus") == "claude")
+  local held = function(name: string): string?
+    return if name == "COSMIC_AGENT_HELD" then "1" else nil end
+  end
+  local on, why, unsigned = Choice.backend(held, { model = "claude/opus" })
+  assert(on == nil and unsigned == false and tostring(why):find("sandbox", 1, true) ~= nil, tostring(why))
+  on, why = Choice.backend(held, { provider = "claude", model = "opus" })
+  assert(on == nil and tostring(why):find("claude/opus", 1, true) ~= nil, tostring(why))
+end

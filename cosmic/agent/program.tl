@@ -1,0 +1,138 @@
+--- @public
+--- A program that an agent talks to over its standard streams, such as the Claude Code of [`cosmic.agent.claude_code`].
+--- It runs on this computer ([`Program.here`]), or on the machine at the other end of a Unix socket
+--- ([`Program.at`]), as `cosmic machine --listen` serves one.
+---
+---     local start = Program.at(assert(Machine.sockets()["computer"]))
+---     local program = assert(start({ "cat" }))
+---     assert(program:write("hello\n"))
+---     print(program:read()) -- hello
+---     assert(program:close())
+
+local Child = require("cosmic.child")
+local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
+local Json = require("cosmic.json")
+local Machine = require("cosmic.machine")
+local Net = require("cosmic.net")
+local Proc = require("cosmic.proc")
+local Shape = require("cosmic.shape")
+local Stream = require("cosmic.stream")
+
+local record Program
+  --- One that runs. It reads the standard output, and `close` ends the program.
+  interface Running is Stream.Reader
+    --- Writes `bytes` to its standard input.
+    write: function(Running, bytes: string): (true) | (nil, Failure)
+    --- Returns the last words that it wrote to its standard error, once its output has ended.
+    last_words: function(Running): string
+  end
+
+  --- Starts the program `words[1]`, found in the PATH of the computer that it runs on, with the arguments after it.
+  type Start = function(words: {string}): (Running) | (nil, Failure)
+end
+
+--- How much of a program's standard error is kept, in bytes.
+local TAIL <const> = 4096
+local EVENT <const> = Shape.record_of("cosmic.machine.Event")
+--- The name of the program for the machine, which runs no other one on the same connection.
+local ID <const> = "1"
+
+--- A child of this process.
+local class Here is Program.Running
+  child: Child.Handle
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    return assert(self.child.stdout_stream):read(max_bytes)
+  end
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    return assert(self.child.stdin_stream):write(bytes)
+  end
+
+  function last_words(self): string
+    local tail = ""
+    while true do
+      local more = assert(self.child.stderr_stream):read()
+      if more == nil or more == false then return tail end
+      tail = (tail .. more):sub(-TAIL)
+    end
+  end
+
+  function close(self): (true) | (nil, Failure)
+    local _, _ = self.child:close()
+    return true
+  end
+end
+
+--- Starts a program on this computer.
+function Program.here(words: {string}): (Program.Running) | (nil, Failure)
+  local path, missing = Proc.find(words[1]!)
+  if path == nil then return nil, missing end
+  local child, why = Child.start({ path, table.unpack(words, 2) }, { stdin = "stream", stdout = "stream", stderr = "stream",
+    timeout_ns = Child.FOREVER, ends_with_parent = true })
+  if child == nil then return nil, why end
+  local running: Here = { child = child, skip = nil }
+  return running
+end
+
+--- The one program of a connection to a machine.
+local class There is Program.Running
+  conn: Net.Conn
+  events: Stream.Lines
+  mut tail: string
+
+  function ask(self, request: Machine.Request): (true) | (nil, Failure)
+    return self.conn:write(assert(Json.encode_any(request)) .. "\n")
+  end
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    while true do
+      local line, lost = self.events:next()
+      if line == nil then return nil, lost end
+      if line == false then return nil, Failure.new("the machine ended before the program did") end
+      local event, unread = Shape.decode_into(line, EVENT.spec)
+      if event == nil then return nil, Failure.within(unread, "no machine answers there") end
+      local output, refused = event.output, event.error
+      if refused ~= nil then self.tail = (self.tail .. refused .. "\n"):sub(-TAIL) end
+      if output ~= nil then
+        local bytes, garbled = Codec.unbase64(output)
+        if bytes == nil then return nil, garbled end
+        if event.fd ~= 2 then return bytes end
+        self.tail = (self.tail .. bytes):sub(-TAIL)
+      elseif event.exit ~= nil or event.id ~= ID then
+        return false
+      end
+    end
+  end
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    return self:ask({ id = ID, input = Codec.base64(bytes) })
+  end
+
+  function last_words(self): string
+    return self.tail
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+end
+
+--- Returns what starts programs on the machine that listens at the Unix socket `path`, each on a connection of its own.
+function Program.at(path: string): Program.Start
+  return function(words: {string}): (Program.Running) | (nil, Failure)
+    local conn, unreached = Net.connect(Net.unix(path))
+    if conn == nil then return nil, unreached end
+    local running: There = { conn = conn, events = Stream.lines(conn, math.maxinteger), tail = "", skip = nil }
+    -- A machine starts programs of cosmic: its shell finds the others in the PATH.
+    local asked, why = running:ask({ id = ID, start = { words = { "sh", "-c", 'exec "$@"', "sh", table.unpack(words) } } })
+    if asked == nil then
+      local _, _ = running:close()
+      return nil, why
+    end
+    return running
+  end
+end
+
+return Program

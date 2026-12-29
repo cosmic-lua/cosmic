@@ -325,6 +325,7 @@ local Failure = require("cosmic.failure")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Program = require("cosmic.agent.program")
 local Stream = require("cosmic.stream")
 local names: mut {string} = {}
 for name in pairs(Machine.sockets()) do names[#names + 1] = name end
@@ -339,6 +340,10 @@ Poll.run(function()
       print(tostring(status))
     end)
   end
+  local program = assert(Program.at(assert(Machine.sockets()["computer"]))({ "sh", "-c", "cat; echo last >&2" }))
+  assert(program:write("back\n"))
+  assert(program:read() == "back\n")
+  assert(program:close())
 end)
 ]]))
   do

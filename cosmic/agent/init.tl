@@ -95,18 +95,10 @@ local Provider = require("cosmic.agent.provider")
 local Tools = require("cosmic.agent.tools")
 
 local record Agent
-  --- An open reply: its status and headers, and its body, which the agent reads to its end and closes.
-  record Reply
-    --- The HTTP status.
-    status: integer
-    --- The reply's headers, by lowercase name.
-    headers: {string: string}
-    --- The body: an [`Http.Response`] itself, or [`Stream.from_string`] in a test.
-    body: Stream.Reader
-  end
-
-  --- Opens one HTTP request, matching Http.open so a test can substitute its own.
-  type Send = function(url: string, opts: Http.OpenOptions): (Reply) | (nil, Failure)
+  --- What a request got.
+  type Reply = Provider.Reply
+  --- Sends one request, as [`Http.open`] does.
+  type Send = Provider.Send
 
   --- The spending limits for one turn ([`Agent.Session.prompt`] or `resume`). Leave a field nil for no limit.
   ---
@@ -528,7 +520,7 @@ local EFFORTS <const>: {string: string} = { ["claude-haiku-5-5"] = "low" }
 --- Returns the default effort for `model`: low for Haiku and [`Agent.EFFORT`] for all other models.
 function Agent.effort(model: string): string
   -- A haiku named through OpenRouter (anthropic/claude-haiku-4.5) is as quick as the direct one.
-  if model:find("claude-haiku", 1, true) ~= nil then return "low" end
+  if model:find("claude-haiku", 1, true) ~= nil or model == "claude/haiku" then return "low" end
   return EFFORTS[model] or Agent.EFFORT
 end
 Agent.BUDGET_SPENT = "the turn's budget is spent"
@@ -1187,7 +1179,7 @@ end
 local function get(s: Agent.Session, path: string): string?, boolean
   local signed, _ = headers(s)
   if signed == nil then return nil, false end
-  local send: Agent.Send = s.send or open
+  local send: Agent.Send = s.send or s.provider.send or open
   local got, _ = send((s.base_url or s.provider.base_url) .. path, { method = "GET", headers = signed,
     timeout_ns = Clock.seconds(10), connect_timeout_ns = Clock.seconds(5) })
   if got == nil then return nil, false end
@@ -1310,7 +1302,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   end
   local shape, _ = Json.encode(rest)
   r.shape = shape or "{}"
-  local send: Agent.Send = s.send or open
+  local send: Agent.Send = s.send or s.provider.send or open
   local url = (s.base_url or provider.base_url) .. provider.path(s.model)
   local signed, sign_why = headers(s)
   if signed == nil then return failed(sign_why) end
@@ -2238,6 +2230,8 @@ local function close(s: Agent.Session)
   if worker ~= nil then Worker.close(worker) end
   local mcp = s.mcp
   if mcp ~= nil then AgentMcp.close(mcp) end
+  local ends = s.provider.close
+  if ends ~= nil then ends() end
 end
 
 --- The agent created by [`Agent.new`]: holds [`Agent.Session`]'s fields and delegates each method to the function of
