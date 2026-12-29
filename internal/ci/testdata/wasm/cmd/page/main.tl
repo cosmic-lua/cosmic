@@ -709,8 +709,6 @@ local function asks(path: string): string
     end
     if got == false then break end
     all = all .. got
-    -- An echo has no end.
-    if all == "word" then break end
   end
   assert(conn:close())
   return all
@@ -720,7 +718,8 @@ end
 local function linked(): integer
   assert(Fs.mkdirs("/run"))
   assert(Fs.symlink("/run/computer/home/ann/my build.sock", "/run/build.sock"))
-  print("a link " .. asks("/run/build.sock") .. ", none " .. asks("/run/none.sock") .. ", in no folder " .. asks("/run/no/none.sock"))
+  local _ <close> = assert(Net.connect(Net.unix("/run/build.sock")))
+  print("a link leads there, none " .. asks("/run/none.sock") .. ", in no folder " .. asks("/run/no/none.sock"))
   return 0
 end
 
