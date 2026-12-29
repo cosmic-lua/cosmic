@@ -51,11 +51,11 @@ local MODELS <const>: {string: Model} = {
   opus = { name = "claude-opus-5-5", most = "high" }, sonnet = { name = "claude-sonnet-5-5", most = "high" },
 }
 
---- Starts Antigravity as the agent `$1` that the text `$2` describes. It first prints the folder that it works in, and
+--- Starts Antigravity as the agent `$1` that the text in the other arguments describes. It first prints the folder that it works in, and
 --- a new folder with the two pipes.
-local START <const> = [[f=.cache/cosmic/antigravity/.agents/agents; cd && mkdir -p "$f" && cd .cache/cosmic/antigravity || exit
-f=.agents/agents/$1.md; [ -e "$f" ] || { printf %s "$2" > "$f.$$" && mv "$f.$$" "$f"; } || exit
-d=$(mktemp -d) && mkfifo "$d/in" "$d/out" && pwd && printf '%s\n' "$d" && exec agy acp --agent "$1"]]
+local START <const> = [[unset CDPATH; n=$1; shift; f=.cache/cosmic/antigravity/.agents/agents; cd && mkdir -p "$f" && cd .cache/cosmic/antigravity || exit
+f=.agents/agents/$n.md; [ -e "$f" ] || { printf %s "$@" > "$f.$$" && mv "$f.$$" "$f"; } || exit
+d=$(mktemp -d) && mkfifo "$d/in" "$d/out" && pwd && printf '%s\n' "$d" && exec agy acp --agent "$n"]]
 --- The MCP server that Antigravity starts, and the program at the other end of the pipes. Each opens them in the same order.
 local SERVER <const> = [[cat < "$1/out" & exec cat > "$1/in"]]
 local RELAY <const> = [[exec 3> "$1/out" 4< "$1/in"; rm -r "$1"; cat <&4 3>&- & exec cat >&3 4<&-]]
@@ -71,9 +71,13 @@ local record Mark
   session: string
   --- The agent that it is with: Antigravity keeps the system prompt that a conversation began with.
   agent: string
-  --- The number of prompts and of calls in it.
+  --- The number of prompts, and of calls with those that were refused.
   prompts: integer
   calls: integer
+  --- The number of texts of the model in it.
+  texts: integer
+  --- Whether the message ends with a call.
+  open: boolean
 end
 
 --- A request, as the provider's `body` made it.
@@ -112,6 +116,11 @@ local record Live
   agent: string
   mut prompts: integer
   mut calls: integer
+  mut texts: integer
+  --- The number of prompts when each text began, by the id of the text.
+  began: mut {string: integer}
+  --- Whether the last call that it told of had failed. One that a process left behind has.
+  mut failed: boolean
   --- Where the last message is that it gave. Nil before its first one.
   mut mark?: Mark
   --- The number of requests to it, and the id of the prompt that it answers now.
@@ -152,8 +161,9 @@ local function asked_of(input: Provider.Input): Asked
   local kept, after = Retold.since(messages, "antigravity")
   local at = object(kept)
   local session, agent, prompts, calls = at["session"], at["agent"], Json.integer_of(at["prompts"]), Json.integer_of(at["calls"])
-  local mark: Mark? = if session is string and agent is string and prompts ~= nil and calls ~= nil then
-    { session = session, agent = agent, prompts = prompts, calls = calls } else nil end
+  local texts, open = Json.integer_of(at["texts"]), at["open"] == true
+  local mark: Mark? = if session is string and agent is string and prompts ~= nil and calls ~= nil and texts ~= nil then
+    { session = session, agent = agent, prompts = prompts, calls = calls, texts = texts, open = open } else nil end
   local system = String.trim(input.system .. "\n\n" .. input.where)
   return { model = model_of(input.model, input.effort), agent = "cosmic-" .. Hash.hex_sha256(system):sub(1, 16), system = system, tools = input.tools,
     mark = mark, after = Retold.content_of(if mark ~= nil then after else messages end),
@@ -161,7 +171,8 @@ local function asked_of(input: Provider.Input): Asked
 end
 
 local function same(a?: Mark, b?: Mark): boolean
-  return a ~= nil and b ~= nil and a.session == b.session and a.agent == b.agent and a.prompts == b.prompts and a.calls == b.calls
+  return a ~= nil and b ~= nil and a.session == b.session and a.agent == b.agent and a.prompts == b.prompts and a.calls == b.calls and
+    a.texts == b.texts and a.open == b.open
 end
 
 local function source(program: Program.Running): Source
@@ -234,7 +245,6 @@ local function take_mcp(live: Live, message: Object): (News | true) | (nil, Fail
   local params = object(message["params"])
   if method == "tools/call" then
     live.call = id
-    live.calls = live.calls + 1
     return { call = params }
   end
   local result: Object? = nil
@@ -269,11 +279,20 @@ local function take_acp(live: Live, line: Object): (News | true) | (nil, Failure
     local update = object(params["update"])
     local kind = update["sessionUpdate"]
     if kind == "agent_message_chunk" then
-      return { text = Json.string_of(object(update["content"])["text"]) or "", of = Json.string_of(update["messageId"]) or "" }
+      local text, of = Json.string_of(object(update["content"])["text"]) or "", Json.string_of(update["messageId"]) or ""
+      if text == "" then return true end
+      if live.began[of] == nil then
+        live.began[of] = live.prompts
+        live.texts = live.texts + 1
+      end
+      -- The end of an earlier answer can come very late. That answer is complete already.
+      if live.began[of] ~= live.prompts then return true end
+      return { text = text, of = of }
+    elseif kind == "tool_call" then
+      live.calls = live.calls + 1
+      live.failed = update["status"] == "failed"
     elseif live.prompt == nil and kind == "user_message_chunk" and object(update["content"])["type"] == "text" then
       live.prompts = live.prompts + 1
-    elseif live.prompt == nil and kind == "tool_call" then
-      live.calls = live.calls + 1
     end
     return true
   elseif method == "session/request_permission" then
@@ -291,8 +310,12 @@ local function take_acp(live: Live, line: Object): (News | true) | (nil, Failure
     return send(live.program, { id = id, error = { code = -32601, message = "not supported" } })
   end
   local wrong = Json.object_of(line["error"])
-  return { id = Json.integer_of(id) or 0, result = Json.object_of(line["result"]),
-    why = if wrong ~= nil then Json.string_of(wrong["message"]) or "Antigravity reported an error" else nil end }
+  local why: string? = nil
+  if wrong ~= nil then
+    local details = object(wrong["data"])["details"]
+    why = (Json.string_of(wrong["message"]) or "Antigravity reported an error") .. (if details is string then ": " .. details else "" end)
+  end
+  return { id = Json.integer_of(id) or 0, result = Json.object_of(line["result"]), why = why }
 end
 
 --- Returns the next news, or false if Antigravity ended.
@@ -344,20 +367,28 @@ local function ask(live: Live, method: string, params: Object): (Object) | (nil,
   end
 end
 
+--- Returns the parts of `block`, which are texts and images, as both ACP and MCP have them.
+local function parts_of(block: Object): {Json.Value}
+  if block["type"] == "tool_result" or object(block["source"])["type"] == "base64" then
+    local results = if block["type"] == "tool_result" then block else { content = Json.array({ block }) } end
+    return Json.array_of(Retold.result_of(results)["content"]) or {}
+  end
+  return { { type = "text", text = Retold.words_of(block) } }
+end
+
 --- Says `content` as the user.
 local function say(live: Live, content: {Json.Value}): (true) | (nil, Failure)
   local texts: mut {string} = {}
   local out: mut {Json.Value} = {}
   for _, item in ipairs(content) do
     local block = object(item)
-    local from = object(block["source"])
-    if block["type"] == "image" and from["type"] == "base64" then
-      out[#out + 1] = { type = "image", data = Json.string_of(from["data"]) or "", mimeType = Json.string_of(from["media_type"]) or "" }
-    elseif block["type"] == "tool_result" then
-      -- Antigravity told the model that the call was stopped, as its process ended.
-      texts[#texts + 1] = "The last call was not stopped. " .. Retold.words_of(block)
-    else
-      texts[#texts + 1] = Retold.words_of(block)
+    -- Antigravity told the model that the call was stopped, as its process ended.
+    if block["type"] == "tool_result" then
+      texts[#texts + 1] = "The last call was not stopped. This is its result:"
+    end
+    for _, part in ipairs(parts_of(block)) do
+      local text = object(part)["text"]
+      if text is string then texts[#texts + 1] = text else out[#out + 1] = part end
     end
   end
   local text = table.concat(texts, "\n\n")
@@ -407,7 +438,8 @@ local class Message is Stream.Reader
   --- Gives the end of the message, with `call` if it ends with one.
   function finish(self, call?: Object)
     local live = self.live
-    live.mark = { session = live.session, agent = live.agent, prompts = live.prompts, calls = live.calls }
+    local open = call ~= nil
+    live.mark = { session = live.session, agent = live.agent, prompts = live.prompts, calls = live.calls, texts = live.texts, open = open }
     if self.text ~= nil then self:put({ type = "content_block_stop", index = 0 }) end
     local result = object(self.result)
     local reason = Json.string_of(result["stopReason"]) or "end_turn"
@@ -422,7 +454,8 @@ local class Message is Stream.Reader
     local used = object(result["usage"])
     local cached = Json.integer_of(used["cachedReadTokens"]) or 0
     self:put({ type = "message_delta", delta = { stop_reason = reason,
-      reasoning_details = { antigravity = { session = live.session, agent = live.agent, prompts = live.prompts, calls = live.calls } } },
+      reasoning_details = { antigravity = { session = live.session, agent = live.agent, prompts = live.prompts, calls = live.calls,
+        texts = live.texts, open = open } } },
       usage = { input_tokens = Json.integer_of(used["inputTokens"]) or 0, cache_read_input_tokens = cached,
         cache_creation_input_tokens = Json.integer_of(used["cachedWriteTokens"]) or 0, output_tokens = Json.integer_of(used["outputTokens"]) or 0 } })
     self:put({ type = "message_stop" })
@@ -482,8 +515,14 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
   if mark ~= nil and mark.agent ~= name then
     return nil, Failure.new("the conversation has another system prompt"), true
   end
-  local program, why = start({ "sh", "-c", START, "sh", name, "---\nname: " .. name ..
-      "\ndescription: Has only the tools of cosmic.\nexcludeDefaultComponents: true\n---\n" .. asked.system })
+  local command: mut {string} = { "sh", "-c", START, "sh", name }
+  local described = "---\nname: " .. name ..
+    "\ndescription: Has only the tools of cosmic.\nexcludeDefaultComponents: true\n---\n" .. asked.system
+  -- One argument has a limit of 128 KiB on Linux.
+  for at = 1, #described, 100000 do
+    command[#command + 1] = described:sub(at, at + 99999)
+  end
+  local program, why = start(command)
   if program == nil then return nil, Failure.within(why, "Antigravity did not start"), false end
   local acp = source(program)
   local folder = acp.lines:next()
@@ -499,7 +538,7 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
     return nil, unmade, false
   end
   local live: Live = { program = program, relay = relay, acp = acp, mcp = source(relay), terms = terms, tools = asked.tools,
-    session = "", agent = name, prompts = 0, calls = 0, mark = nil, requests = 0, prompt = nil, call = nil, listed = false }
+    session = "", agent = name, prompts = 0, calls = 0, texts = 0, began = {}, failed = false, mark = nil, requests = 0, prompt = nil, call = nil, listed = false }
 
   local moved = false
   local function opened(): (true) | (nil, Failure)
@@ -516,7 +555,8 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
         moved = tostring(lost):find("Failed to read session", 1, true) ~= nil
         return nil, lost
       end
-      if live.prompts ~= mark.prompts or live.calls ~= mark.calls then
+      -- A call that was answered goes on from there, and not from the message before.
+      if live.prompts ~= mark.prompts or live.calls ~= mark.calls or live.texts ~= mark.texts or (mark.open and not live.failed) then
         moved = true
         return nil, Failure.new("the conversation went on elsewhere")
       end
@@ -543,6 +583,16 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
   if ok ~= nil then return live end
   local _, _ = relay:close()
   local _, _ = program:close()
+  -- The relay does this itself once the two pipes are open.
+  Poll.within(function()
+    Poll.shielded(function()
+      local cleaning = start({ "sh", "-c", 'rm -rf "$1"', "sh", pipes })
+      if cleaning ~= nil then
+        local _, _ = cleaning:read()
+        local _, _ = cleaning:close()
+      end
+    end)
+  end)
   return nil, trouble, moved
 end
 
@@ -558,13 +608,13 @@ local function go_on(live: Live, content: {Json.Value}): (true) | (nil, Failure)
   for _, item in ipairs(content) do
     local block = object(item)
     if block["type"] == "tool_result" then
-      result = Retold.copy(Retold.result_of(block))
-      for _, one in ipairs(Json.array_of(result["content"]) or {}) do
-        out[#out + 1] = one
-      end
+      result["isError"] = block["is_error"] == true
     else
       -- Antigravity takes no words before the end of its answer.
-      out[#out + 1] = { type = "text", text = "This is not from the tool. It arrived for you while the tool ran:\n\n" .. Retold.words_of(block) }
+      out[#out + 1] = { type = "text", text = "This is not from the tool. It arrived for you while the tool ran:" }
+    end
+    for _, part in ipairs(parts_of(block)) do
+      out[#out + 1] = part
     end
   end
   result["content"] = Json.array(out)

@@ -29,9 +29,14 @@ local record Seen
   said: mut {string}
   results: mut {string}
   mut closed: integer
+  --- How often a folder with pipes was removed.
+  mut cleaned: integer
   --- The prompts and the calls in the conversation "s1".
   mut prompts: integer
   mut calls: integer
+  mut texts: integer
+  --- How its last call ended.
+  mut status: string
 end
 
 --- The state of one process.
@@ -43,6 +48,8 @@ local record Its
   --- The id of the prompt that it answers, and the numbers that calls to come add.
   mut prompt: Json.Value
   mut left: {integer}
+  --- The text that it says now.
+  mut said: string
 end
 
 local function put(to: Channel.Queue<string>, line: Object)
@@ -56,12 +63,16 @@ local function update(its: Its, what: Object)
 end
 
 local function speak(its: Its, id: string, text: string)
-  update(its, { sessionUpdate = "agent_message_chunk", messageId = id, content = { type = "text", text = text } })
+  local seen = its.seen
+  if id ~= its.said then seen.texts = seen.texts + 1 end
+  its.said = id
+  update(its, { sessionUpdate = "agent_message_chunk", messageId = id .. "-" .. tostring(its.seen.prompts), content = { type = "text", text = text } })
 end
 
 --- Asks whether the next call can run.
 local function ask(its: Its)
   local call: Object = { toolCallId = "c" .. tostring(its.left[1]!), name = "mcp_machine_add", status = "pending" }
+  its.seen.calls = its.seen.calls + 1
   local shown = Retold.copy(call)
   shown["sessionUpdate"] = "tool_call"
   update(its, shown)
@@ -86,17 +97,19 @@ local function heard(its: Its, line: Object)
     put(its.mcp, { id = 0, method = "server/discover" })
     put(its.mcp, { id = 1, method = "tools/list" })
     if method == "session/new" then
-      seen.prompts, seen.calls = 0, 0
+      seen.prompts, seen.calls, seen.texts = 0, 0, 0
       put(its.acp, { id = id, result = { sessionId = "s1" } })
     elseif params["sessionId"] ~= "s1" then
       put(its.acp, { id = id, error = { code = -32603, message = "Failed to read session" } })
     else
       for _ = 1, seen.prompts do
         update(its, { sessionUpdate = "user_message_chunk", content = { type = "text", text = "x" } })
-        speak(its, "m0", "y")
       end
       for _ = 1, seen.calls do
-        update(its, { sessionUpdate = "tool_call" })
+        update(its, { sessionUpdate = "tool_call", status = seen.status })
+      end
+      for at = 1, seen.texts do
+        update(its, { sessionUpdate = "agent_message_chunk", messageId = "old" .. tostring(at), content = { type = "text", text = "y" } })
       end
       put(its.acp, { id = id, result = NONE })
     end
@@ -108,24 +121,27 @@ local function heard(its: Its, line: Object)
     local said = assert(Json.encode(params["prompt"]!))
     seen.said[#seen.said + 1] = said
     seen.prompts = seen.prompts + 1
-    its.prompt = id
+    its.prompt, its.said = id, ""
     if said:find("please add", 1, true) ~= nil then
       its.left = { 1, 2 }
       speak(its, "m1", "I ")
       speak(its, "m1", "add.")
       ask(its)
     elseif said:find("fail\"", 1, true) ~= nil then
-      put(its.acp, { id = id, error = { code = 1, message = "Overloaded" } })
+      put(its.acp, { id = id, error = { code = 1, message = "Internal error", data = { details = "Overloaded" } } })
     elseif said:find("die", 1, true) ~= nil then
       its.acp:close()
     else
+      -- The end of an earlier answer that is very late.
+      if #seen.said > 1 and seen.opened[#seen.opened] == "new" and seen.prompts > 1 then
+        update(its, { sessionUpdate = "agent_message_chunk", messageId = "m2-" .. tostring(seen.prompts - 1), content = { type = "text", text = "late" } })
+      end
       speak(its, "m1", "One.")
       finish(its, "done")
     end
   elseif method == nil then
     -- The call can run.
     assert(object(object(line["result"])["outcome"])["optionId"] == "yes")
-    seen.calls = seen.calls + 1
     put(its.mcp, { id = "t" .. tostring(its.left[1]!), method = "tools/call", params = { name = "add", arguments = { n = its.left[1]! } } })
   end
 end
@@ -170,20 +186,24 @@ local class Fake is Program.Running
 end
 
 local function seen(): Seen
-  return { starts = 0, told = "", models = {}, opened = {}, said = {}, results = {}, closed = 0, prompts = 0, calls = 0 }
+  return { starts = 0, told = "", models = {}, opened = {}, said = {}, results = {}, closed = 0, cleaned = 0, prompts = 0, calls = 0, texts = 0, status = "completed" }
 end
 
 local function agent(of: Seen, messages?: {Json.Value}): Agent.Session
   local its: Its? = nil
   local function start(words: {string}): (Program.Running) | (nil, Failure)
     assert(words[1] == "sh" and words[2] == "-c")
+    if words[3]!:find("^rm ") ~= nil then
+      of.cleaned = of.cleaned + 1
+      return nil, Failure.new("nothing is here")
+    end
     if words[5] == "/pipes" then
       local relay: Fake = { its = assert(its), relay = true, skip = nil }
       return relay
     end
     of.starts = of.starts + 1
-    of.told = words[6]!
-    local now: Its = { seen = of, acp = Channel.new({ capacity = 100 }), mcp = Channel.new({ capacity = 100 }), prompt = 0, left = {} }
+    of.told = table.concat(words, "", 6)
+    local now: Its = { seen = of, acp = Channel.new({ capacity = 100 }), mcp = Channel.new({ capacity = 100 }), prompt = 0, left = {}, said = "" }
     its = now
     assert(now.acp:send("/folder\n/pipes\n"))
     local fake: Fake = { its = now, relay = false, skip = nil }
@@ -242,7 +262,7 @@ local function test_a_conversation_that_went_on_elsewhere_goes_as_text()
         '\\n\\nnext","type":"text"}]', it.said[2])
 
     local lost: {Json.Value} = { { role = "user", content = "hello" },
-      { role = "assistant", content = Json.array({ { type = "text", text = "mine" } }), reasoning_details = { antigravity = { session = "gone", agent = AGENT, prompts = 1, calls = 0 } } } }
+      { role = "assistant", content = Json.array({ { type = "text", text = "mine" } }), reasoning_details = { antigravity = { session = "gone", agent = AGENT, prompts = 1, calls = 0, texts = 1, open = false } } } }
     local other = seen()
     assert(agent(other, lost):prompt("next"))
     assert(other.starts == 2 and other.said[1]!:find("mine", 1, true) ~= nil, other.said[1])
@@ -260,5 +280,32 @@ local function test_a_failure()
     assert(it.closed == 1, tostring(it.closed))
     local dead, lost = s:prompt("die")
     assert(dead == nil and tostring(lost):find("Antigravity ended: gone", 1, true) ~= nil, tostring(lost))
+  end)
+end
+
+--- Returns a conversation that stopped while a call ran, and then the result of the call, which has an image.
+local function cut_off(): {Json.Value}
+  local image: Json.Value = { type = "image", source = { type = "base64", media_type = "image/png", data = "AAAA" } }
+  return { { role = "user", content = "please add" },
+    { role = "assistant", content = Json.array({ { type = "text", text = "I add." }, { type = "tool_use", id = "t", name = "add", input = { n = 1 } } }),
+      reasoning_details = { antigravity = { session = "s1", agent = AGENT, prompts = 1, calls = 1, texts = 1, open = true } } },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "t", content = Json.array({ { type = "text", text = "got 1" }, image }) } }) } }
+end
+
+--- A call whose process is gone gets its result in the next words. If Antigravity has the result already, its conversation
+--- is another one now.
+local function test_a_call_whose_process_is_gone()
+  Poll.run(function()
+    local it = seen()
+    it.prompts, it.calls, it.texts, it.status = 1, 1, 1, "failed"
+    assert(agent(it, cut_off()):prompt("next"))
+    assert(it.said[1] == '[{"data":"AAAA","mimeType":"image/png","type":"image"},' ..
+        '{"text":"The last call was not stopped. This is its result:\\n\\ngot 1\\n\\nnext","type":"text"}]', it.said[1])
+    assert(it.starts == 1 and it.cleaned == 0)
+
+    local answered = seen()
+    answered.prompts, answered.calls, answered.texts = 1, 1, 1
+    assert(agent(answered, cut_off()):prompt("next"))
+    assert(answered.starts == 2 and answered.cleaned == 1 and answered.opened[2] == "new")
   end)
 end
