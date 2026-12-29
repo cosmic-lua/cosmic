@@ -32,6 +32,8 @@
 --- processes left in the background by a shell on this computer.
 ---
 --- The streams may cross a network: `cosmic tailscale machine` serves one to a tailnet, a machine for each connection.
+--- `cosmic machine --listen` serves one at a Unix socket. A machine can also give its programs sockets of its computer
+--- ([`Machine.sockets`]), so that a program of one machine can start programs of another.
 --- [`Machine.call`] is a client that runs one program, at the other end of a [`cosmic.net.Conn`] say:
 ---
 ---     local conn <close> = assert(node:dial("hub", Machine.PORT))
@@ -209,10 +211,38 @@ local record Machine
   PORT: integer
   --- The capability that the tailnet's policy must grant whoever runs programs there.
   CAPABILITY: string
+  --- The variable with the paths of the sockets that the programs can connect to ([`Machine.sockets`]).
+  SOCKETS: string
 end
 
 Machine.PORT = 2676
 Machine.CAPABILITY = "cosmic.as/cap/machine"
+Machine.SOCKETS = "COSMIC_SOCKETS"
+
+--- Returns the name of the socket at `path`: the name of the file without `.sock`.
+function Machine.socket_name(path: string): string
+  local file = path:match("[^/]*$") or ""
+  return file:match("^(.+)%.sock$") or file
+end
+
+--- Returns the paths of the Unix sockets that this machine gives its programs, by name ([`Machine.socket_name`]). What
+--- listens at a socket is the choice of whoever started the machine. For a socket with the name `computer`, at which
+--- `cosmic machine --listen` serves:
+---
+---     local path = assert(Machine.sockets()["computer"], "this machine has no socket named computer")
+---     local conn <close> = assert(Net.connect(Net.unix(path)))
+---     local status = assert(Machine.call(conn, conn, {
+---       start = { words = { "sh", "-c", "uname" } },
+---       output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.to_fd(1):write(bytes) end,
+---     }))
+--- @entry the programs of a machine
+function Machine.sockets(): mut {string: string}
+  local out: mut {string: string} = {}
+  for path in (Env.get(Machine.SOCKETS) or ""):gmatch("[^:]+") do
+    out[Machine.socket_name(path)] = path
+  end
+  return out
+end
 
 local EVENT <const> = Shape.record_of("Machine.Event")
 
