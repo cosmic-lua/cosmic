@@ -234,10 +234,11 @@ local class SignIn
   --- Renews a token that ends soon. If the service refuses, the person is no longer signed in when the token ends. If the service
   --- does not answer, the old token stays, and a later request tries again.
   function renew(self)
+    local later = self.later
     if not self:due() or self.turn:acquire() == nil then return end
     local _ <close> = Defer.new(function() self.turn:release() end)
-    -- Another request can have done it meanwhile.
-    if self.ending or not self:due() then return end
+    -- Another request can have done it meanwhile, or got no answer.
+    if self.ending or self.later ~= later or not self:due() then return end
     local token, refresh, client = self.kept.token, self.kept.refresh, self.kept.client
     local said: {string: Json.Value} = {}
     if refresh ~= nil then

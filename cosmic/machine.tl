@@ -123,6 +123,8 @@ local record Machine
   --- through the machine. A web page is such a client: only its browser has connections. The machine that signs must not be
   --- the one that runs the programs if anything of that one, such as a saved copy of its memory, is within their reach.
   ---
+  --- Programs of a machine in a page get no key: the machine only answers what the client asks about.
+  ---
   --- The machine answers with a [`Machine.Signed`], or with an `error` if there is no key for the name that a header has.
   record Asked
     --- The whole address.

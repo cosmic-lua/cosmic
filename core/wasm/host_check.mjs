@@ -1199,7 +1199,7 @@ async function signs() {
   const its = {authorization: `Bearer key:${service.host}`, 'x-dropped': '1'}, at = `https://${service.host}/me`, form = (url, body) => sent({}, url, {method: 'POST', body: Buffer.from(body)});
   assert.deepEqual(await sent(its, at), [at, {}, 'follow'], 'a read goes with no name');
   assert.deepEqual(await sent(its, at, {method: 'POST'}), [401, {message: 'You are not signed in to Service. Open the app Service.'}]);
-  assert.equal((await form(service.code, 'client_id=me'))[1].device_code, 'code:AB-1');
+  for (const url of [service.code, 'https://id.service.example/x/%2e%2e/code']) assert.equal((await form(url, 'client_id=me'))[1].device_code, 'code:AB-1');
   const asks = () => form(service.token, 'grant_type=x&device_code=code%3AAB-1&client_id=me');
   assert.deepEqual(await asks(), [400, {error: 'authorization_pending'}]);
   answer = {access_token: 'token-1', refresh_token: 'refresh-1', expires_in: 200};
@@ -1213,6 +1213,13 @@ async function signs() {
   await Promise.all([1, 2].map(() => again(at, {headers: new Headers(its)})));
   assert.deepEqual([reached.map(([, headers]) => headers.authorization), posted], [['Bearer token-2', 'Bearer token-2'], [`${service.token} grant_type=refresh_token&refresh_token=refresh-1&client_id=me`]]);
   assert.equal((await Keys.open('signs')).all.get(service.host), 'token-2');
+  // A token that cannot be stored is not one that the program has.
+  const {write} = Keys.prototype;
+  Keys.prototype.write = async () => { throw new Error('full'); };
+  answer = {access_token: 'token-3'};
+  const ask = (url, body) => again(url, {method: 'POST', headers: new Headers(), body});
+  await assert.rejects(ask(service.code, 'client_id=me'), /the sign-in to api\.service\.example is not stored: full/);
+  Keys.prototype.write = write;
   // The machine of the keys ends, and the next request starts another one.
   next.host.stdin.end();
   while (next.host) await new Promise(done => setTimeout(done, 1));

@@ -270,7 +270,6 @@ local function test_a_client_asks_for_the_key_of_its_own_request(tmp: string)
         { "https://b.test/x", "Bearer other", sends("Bearer other") },
         { "https://c.test/x", "Bearer key:b.test", sends("Bearer key:b.test") },
         { "https://c.test/x", "Bearer key:c.test", "refused: there is no key for c.test" },
-        { "http://b.test/x", "Bearer key:b.test", "refused: a key goes only to an https address" },
     }) do
       local said = ask(key, sign(case[1]!, case[2]!))
       assert(said == case[3], case[1]! .. " " .. case[2]! .. ": " .. said)

@@ -225,7 +225,6 @@ local class Keys
   function sign(self, asked: Asked): (Signed) | (nil, Failure)
     local url, why = Url.parse(asked.url)
     if url == nil then return nil, why end
-    if url.scheme ~= "https" then return nil, Failure.new("a key goes only to an https address") end
     local name = url.host:lower() .. (if url.port ~= nil and url.port ~= 443 then ":" .. tostring(url.port) else "" end)
     local headers: mut {string: string} = {}
     for header, value in pairs(asked.headers) do
@@ -245,7 +244,7 @@ local class Keys
     end
     local value = self.values[name]
     local put = Credential.put_in(headers, { { name = name, host = name, given = "key:" .. name, value = value or "",
-      placeholder = string.rep("*", #(value or "*")) } }, math.maxinteger)
+      placeholder = string.rep("\0", #(value or " ")) } }, math.maxinteger)
     if value == nil and #put.names > 0 then
       return nil, Failure.new("there is no key for " .. name)
     end

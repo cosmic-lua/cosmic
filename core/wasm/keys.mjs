@@ -77,7 +77,7 @@ export class Keys {
  */
 export class Signer {
   constructor({keys, module, cosmic, services = [], reach = (url, how) => fetch(url, how), fault = console.error, args = ['cosmic', '--database', '/cosmic.db', 'machine']}) {
-    Object.assign(this, {keys, module, cosmic, services, reach, fault, args, host: null, last: 0, sent: new Map(), waits: new Map(), going: new Set(), stored: Promise.resolve()});
+    Object.assign(this, {keys, module, cosmic, services, reach, fault, args, host: null, last: 0, sent: new Map(), waits: new Map(), going: new Set(), stored: Promise.resolve(), lost: null});
   }
   /** The name in the file of the keys for what the machine knows of a sign-in. It has a space, so it is not the name of a host with a key. */
   static name(host) { return `sign-in ${host}`; }
@@ -105,23 +105,29 @@ export class Signer {
       const {host, state, key} = sign_in, before = this.sent.get(host);
       if (key === undefined) this.sent.delete(host); else this.sent.set(host, key);
       this.stored = this.stored.then(() => this.keys.changed(all => {
+        // The person can have typed a key of their own meanwhile, or another tab has a newer token.
+        if (key !== before && all.get(host) !== before) return false;
         all.set(Signer.name(host), state);
-        // The person can have typed a key of their own meanwhile.
-        if (key !== before && all.get(host) === before) { if (key === undefined) all.delete(host); else all.set(host, key); }
+        if (key === undefined) all.delete(host); else if (key !== before) all.set(host, key);
         return true;
-      })).catch(why => this.fault(`the sign-in to ${host} is not stored: ${why.message}`));
+      })).catch(why => { this.lost = new Error(`the sign-in to ${host} is not stored: ${why.message}`); });
       return;
     }
     const wait = this.waits.get(id);
     this.waits.delete(id);
     if (!wait) return this.fault(error);
     // A token for renewal works only once, so the new one is stored before a program goes on.
-    this.stored.then(() => { if (signed) wait.resolve(signed); else wait.reject(new Error(error)); });
+    this.stored.then(() => {
+      const {lost} = this;
+      this.lost = null;
+      if (signed && !lost) wait.resolve(signed); else wait.reject(lost ?? new Error(error));
+    });
   }
   /** Asks the machine about a request. */
   async asks(sign) {
+    // Another sign-in can end during the wait, and the keys are the file's only after all of them.
+    for (let stored; stored !== this.stored;) await (stored = this.stored);
     if (!this.host) this.starts();
-    await this.stored;
     // Another tab can have changed the keys too.
     for (const host of new Set([...this.sent.keys(), ...this.keys.all.keys()])) {
       const value = this.keys.all.get(host);
@@ -139,18 +145,19 @@ export class Signer {
   /**
    * Returns `reach`, which makes a request as `fetch` does, with the key of the request's host in place of its name. It fails if there is no key. `fetching`
    * of worker_http.mjs follows no redirect of a request with a key. The browser follows that of a service, such as to a repository with a new name, and
-   * takes the token away if the host changes.
+   * takes `authorization` away if the host changes.
    */
   signed(reach) {
     return async (url, how) => {
-      const {host, origin, pathname} = new URL(url), service = this.services.find(it => it.host === host), headers = new Headers(how.headers);
+      const {host, origin, pathname, href} = new URL(url), service = this.services.find(it => it.host === host), headers = new Headers(how.headers);
       for (const drop of service?.drops ?? []) headers.delete(drop);
-      const signs = how.method === 'POST' && this.services.some(it => [it.code, it.token].includes(origin + pathname)), has = CARRIERS.filter(name => headers.has(name));
+      const signs = how.method === 'POST' && this.services.some(it => [it.code, it.token].includes(origin + pathname)), has = CARRIERS.filter(name => /key:|^basic /i.test(headers.get(name)));
       if (signs || has.length) {
-        const asked = this.asks({url, method: how.method ?? 'GET', headers: Object.fromEntries(has.map(name => [name, headers.get(name)])), body: signs ? await new Response(how.body).text() : undefined});
+        const asked = this.asks({url: href, method: how.method ?? 'GET', headers: Object.fromEntries(has.map(name => [name, headers.get(name)])), body: signs ? await new Response(how.body).text() : undefined});
         this.going.add(asked);
         const {headers: given, answer} = await asked.finally(() => this.going.delete(asked));
         if (answer) return new Response(answer.body, {status: answer.status, headers: {'content-type': 'application/json'}});
+        if (signs) throw new Error(`the machine of the keys does not know the service at ${origin}${pathname}`);
         for (const name of has) if (given[name] === undefined) headers.delete(name); else headers.set(name, given[name]);
       }
       return reach(url, {...how, headers, ...service && {redirect: 'follow'}});
