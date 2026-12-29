@@ -730,7 +730,7 @@ b4t1z  2026-12-23 05:47:49  claude-haiku-5-5      8     8.5k   $0.001  document 
 k3x9a  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what does this repository do? keep it short
 ```
 
-- `ask`, `chat`, `rpc` and `serve` start a fresh session. `--continue`
+- `ask`, `chat` and `rpc` start a fresh session. `--continue`
   continues the newest session in the directory, `--session <id>`
   continues any session, and `--fork` continues in a copy.
 - `cosmic agent show` prints the newest session as Markdown, and
@@ -763,80 +763,27 @@ k3x9a  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what does
   commands on standard input and events on standard output. A prompt's
   `attachments` are images and sounds, each a file's bytes in base64.
   `{"type":"history"}` returns what was said so far.
-- `cosmic agent serve` runs one session, as `rpc` does, and shows it as
-  a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
-  with a secret token, which the page keeps for its own tab. The page
-  sends prompts, with images and sounds, and steers or stops a turn.
-  Closing the page leaves the session running. Open the URL again and
-  the page shows what happened.
 - [`cosmic.agent`] runs the loop in your own program, with its own tools
   and `before` and `after` hooks. [`cosmic.agent.show`] formats its
   events as the verb does, given a layout for run's code.
 - `cosmic help agent` lists every option.
 
-## serve in a container
-
-A Linux container keeps `serve` and its session apart from your own
-files. This is how it runs in Apple's `container` on a Mac. Docker is
-much the same.
-
-1. Make a volume that holds all the container keeps: a Linux cosmic at
-   `/work/bin/cosmic`, the checkout the agent works in at
-   `/work/cosmic`, and a home for the session at `/work/home`. The home
-   holds the data directory (sessions and sign-in) and the key, in
-   `/work/home/.config/anthropic/key` (mode 0600).
-2. Put this script in the volume as `/work/entrypoint.sh`. It makes an
-   unprivileged user, and runs `serve` as that user with no
-   capabilities:
-
-```text
-#!/bin/sh
-set -eu
-id agent >/dev/null 2>&1 || useradd --uid 1001 --home-dir /work/home --no-create-home agent
-chown -R agent:agent /work/home /work/cosmic
-cd /work/cosmic
-exec setpriv --reuid agent --regid agent --init-groups --inh-caps=-all \
-  env HOME=/work/home sh -c 'umask 077
-    key=$(cat "$HOME/.config/anthropic/key") || exit 1
-    export ANTHROPIC_API_KEY="$key"
-    exec /work/bin/cosmic agent serve --bind 0.0.0.0 --port 8765'
-```
-
-3. Start the container. Publish the port to the Mac's loopback only,
-   never to all addresses, and with the same number on both sides: the
-   page takes commands only from the origin `http://127.0.0.1:8765`.
-
-```text
-container run -d --name cosmic-agent -c 2 -m 3G \
-  -p 127.0.0.1:8765:8765 -v cosmic-work:/work \
-  ubuntu:24.04 /work/entrypoint.sh
-```
-
-4. Read the sign-in URL from the container's log, and open it on the
-   Mac: `container logs cosmic-agent`. Requests for the session's events
-   without the token return 401:
-   `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/events`.
-
-`--bind 0.0.0.0` is needed because a published port reaches the
-container's own address, not its loopback. `serve` says so when it
-starts: any machine that reaches the port may try the token. That is why
-the `-p` line names `127.0.0.1`. The Mac, other containers and VMs can
-still reach the container's own address on its network; there, the token
-is the only guard.
+## in a container
 
 The sandbox mounts its own `/proc`. Apple's `container` (1.7) masks
 parts of `/proc` (`/proc/keys`, `/proc/timer_list`), so the kernel
-refuses that mount. The session does not start, and `serve` says why.
-You have two options. Start the container with `--cap-add CAP_SYS_ADMIN`
-and unmount the masks as root in the entrypoint before `setpriv`. Or run
-the session with `--sandbox off`, which makes the container the only
-boundary: the agent's commands can then read and change all of `/work`,
-including the key.
+refuses that mount. The session does not start, and `cosmic agent` says
+why. You have two options. Start the container with
+`--cap-add CAP_SYS_ADMIN`, and unmount the masks as root before you
+start the agent as an ordinary user. Or run the session with
+`--sandbox off`, which makes the container the only boundary: the
+agent's commands can then read and change all that the agent's user can,
+including an API key kept in the container.
 
-In Docker, `serve`, `ask` and `chat` need the two options below. The
-first unmasks `/proc`, which also lets the container's root write
-`/proc/sys`. The second allows creating a user namespace with a root
-user, which Docker's own profile refuses:
+In Docker, a session needs the two options below. The first unmasks
+`/proc`, which also lets the container's root write `/proc/sys`. The
+second allows creating a user namespace with a root user, which Docker's
+own profile refuses:
 
 ```text
 docker run --security-opt systempaths=unconfined \

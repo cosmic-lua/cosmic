@@ -25,6 +25,8 @@
 ---
 ---     {"id": "", "key": {"host": "api.example.com", "value": "sk-..."}}
 ---
+--- A client that makes the requests of its programs itself, such as a web page, asks for the key of each one ([`Machine.Asked`]).
+---
 --- Bytes are base64-encoded, because a program may write any byte. Programs run in the machine's directory and with
 --- its environment. The machine ends when its request stream ends. All running programs end with the machine, except
 --- processes left in the background by a shell on this computer.
@@ -87,7 +89,7 @@ local record Machine
   --- token, the machine keeps the token as the key for `host` ([`Machine.Key`]) and gives the program `key:HOST` in its place.
   --- The machine also keeps the device code (RFC 8628), and gives `code:USER_CODE` in its place. It renews the token before the
   --- token ends. If the person is not signed in, a GET or HEAD request to `host` that has the name of the token goes there
-  --- without it, and another one gets the status 401.
+  --- without it, and another one gets the status 401 with a message that ends with `how`.
   ---
   --- The requests to the hosts of `code` and `token` go through the machine as those to a host with a key do, so a program must
   --- trust the machine's certificates.
@@ -100,6 +102,8 @@ local record Machine
     code: string
     --- The address that gives a token, in the same form.
     token: string
+    --- A sentence for the person that says how to sign in, such as "To sign in, open the app GitHub.". Nil for none.
+    how?: string
     --- What the machine last told the client to keep ([`Machine.SignIn`]).
     state?: string
   end
@@ -113,6 +117,40 @@ local record Machine
     state: string
     --- The key for the host now; nil for none.
     key?: string
+  end
+
+  --- A request over https that the client makes itself, because its programs reach the network through the client and not
+  --- through the machine. A web page is such a client: only its browser has connections. The machine that signs must not be
+  --- the one that runs the programs if anything of that one, such as a saved copy of its memory, is within their reach.
+  ---
+  --- Programs of a machine in a page get no key: the machine only answers what the client asks about.
+  ---
+  --- The machine answers with a [`Machine.Signed`], or with an `error` if there is no key for the name that a header has.
+  record Asked
+    --- The whole address.
+    url: string
+    --- Its method, such as `GET`.
+    method: string
+    --- Its headers. The machine needs only those that can carry a key ([`Machine.Key`]).
+    headers: {string: string}
+    --- The body, which the machine needs only for a POST to an address of a [`Machine.Service`].
+    body?: string
+  end
+
+  --- What the client does with a request that it asked about.
+  record Signed
+    --- The headers to send, by lowercased name, with the key in place of its name.
+    headers: {string: string}
+    --- The answer for the program, if the request must not be sent.
+    answer?: Machine.Answer
+  end
+
+  --- An answer in place of the host's.
+  record Answer
+    --- The HTTP status.
+    status: integer
+    --- A JSON text.
+    body: string
   end
 
   --- What a client asks of the program `id`; one of the other fields is set. Requests for a program that has ended
@@ -132,9 +170,11 @@ local record Machine
     key?: Machine.Key
     --- A service that the person can sign in to, with `id` as for `key`.
     service?: Machine.Service
+    --- A request to put a key into. It is of no program: `id` is only the name of the event that answers it.
+    sign?: Machine.Asked
   end
 
-  --- What happened to the program `id`: one of `output`, `exit`, `error` and `sign_in` is there.
+  --- What happened to the program `id`: one of `output`, `exit`, `error`, `sign_in` and `signed` is there.
   record Event
     --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
@@ -149,6 +189,8 @@ local record Machine
     error?: string
     --- What to store of a sign-in. `id` is "".
     sign_in?: Machine.SignIn
+    --- What to do with the request of `sign`.
+    signed?: Machine.Signed
   end
 
   --- What [`Machine.call`] runs, and where its bytes go.
@@ -314,14 +356,14 @@ local class Kernel
 
   function take(self, request: Machine.Request): (true) | (nil, Failure)
     local start, input, signal, eof = request.start, request.input, request.signal, request.eof
-    local key, service = request.key, request.service
+    local key, service, sign = request.key, request.service, request.sign
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil, sign ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal, eof, key and service")
+      return nil, Failure.new("a request has one of start, input, signal, eof, key, service and sign")
     end
     if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
@@ -347,7 +389,22 @@ local class Kernel
         if keys == nil then return nil, why end
         if key ~= nil then return keys:keep(key.host, key.value) end
         local its = service!
-        return keys:serve({ name = its.name, host = its.host, code = its.code, token = its.token, state = its.state })
+        return keys:serve({ name = its.name, host = its.host, code = its.code, token = its.token, how = its.how, state = its.state })
+      end)
+    elseif sign ~= nil then
+      local keys, why = self:opened()
+      if keys == nil then return nil, why end
+      -- It may wait for the service, and other requests go on meanwhile.
+      keys:runs(function()
+        local ok, unsigned = tried(function(): (true) | (nil, Failure)
+          local signed, bad = keys:sign({ url = sign.url, method = sign.method, headers = sign.headers, body = sign.body })
+          if signed == nil then return nil, bad end
+          local answer = signed.answer
+          self:tell({ id = request.id, signed = { headers = signed.headers,
+            answer = if answer ~= nil then { status = answer.status, body = answer.body } else nil end } })
+          return true
+        end)
+        if ok == nil then self:tell({ id = request.id, error = unsigned.message }) end
       end)
     elseif one ~= nil then
       one.input:close()

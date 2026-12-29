@@ -1,28 +1,21 @@
 --- GitHub's device flow for a program that acts as the person running it. The program shows a code, the person enters
---- it at github.com/login/device, and the program gets a user access token for a GitHub App or OAuth App. No client
+--- it at github.com/login/device, and the program gets a user access token for a GitHub App or OAuth App.
+--- [`Oauth.device_code`] has the flow for any other service. No client
 --- secret is needed, so a client id can ship in the program. An expiring App token lasts 8 hours and its refresh
 --- token lasts 6 months. Refreshing a device-flow token also takes no secret.
 ---
 ---     local opts = { timeout_ns = Clock.seconds(30) }
 ---     local code = assert(GithubDevice.start(client_id, opts))
 ---     print("enter " .. code.user_code .. " at " .. code.verification_uri)
----     local token: GithubDevice.Token? = nil
----     while token == nil do
----       assert(Clock.sleep(Clock.seconds(code.interval_seconds)))
----       local got = assert(GithubDevice.poll(client_id, code.device_code, opts))
----       if got.token ~= nil then token = got.token end
----       if got.interval_seconds ~= nil then code.interval_seconds = got.interval_seconds end
----     end
+---     local token = assert(GithubDevice.wait(client_id, code, opts))
 ---
 --- No error includes a token or code. Errors show what GitHub returns, never what was sent.
 --- @public
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local Http = require("cosmic.http")
 local Github = require("cosmic.github")
 local Json = require("cosmic.json")
-local JsonApi = require("internal.cosmic.json_api")
 local Oauth = require("cosmic.oauth")
 
 local record GithubDevice
@@ -43,20 +36,6 @@ local record GithubDevice
     --- [`GithubDevice.reach`]: add the repository to the App's installation on its owner where it is missing,
     --- which changes the person's installation. False by default: reach only reports.
     add?: boolean
-  end
-
-  --- What [`GithubDevice.start`] gives: the codes, and how often to poll.
-  record Code
-    --- The code the program polls with: never shown to the person.
-    device_code: string
-    --- The code the person enters: `WDJB-MJHT`.
-    user_code: string
-    --- Where the person enters it: `https://github.com/login/device`.
-    verification_uri: string
-    --- Seconds until both codes stop working (900).
-    expires_in_seconds: integer
-    --- The fewest seconds between two polls (5): longer once GitHub asks to slow down.
-    mut interval_seconds: integer
   end
 
   --- A user access token.
@@ -83,59 +62,28 @@ local record GithubDevice
     --- chosen. Nil where state is "yes" or "added".
     fix?: string
   end
-
-  --- Result of a poll: a token once the person enters the code, or nil while waiting (with a longer interval if
-  --- GitHub asks to slow down).
-  record Poll
-    --- The token, once the person entered the code.
-    token?: Token
-    --- The new interval in seconds, where GitHub asked for one.
-    interval_seconds?: integer
-  end
 end
 
 --- Where the device flow's endpoints are.
 local WEB <const> = "https://github.com"
+local TOKEN <const> = "/login/oauth/access_token"
 
 local refuse <const> = Failure.refuser("github")
 
 -- TODO: take strict post-quantum TLS here by default once github.com and api.github.com offer a hybrid ML-KEM key
 -- exchange.
---- POSTs `body` as JSON to `path` on github.com (or `opts.web` in tests) and returns the reply regardless of status.
-local function send_json(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): (Http.Reply) | (nil, Failure)
-  local send: Github.Request = opts.request or Http.request
-  local text, etrouble = Json.encode(body)
-  if text == nil then return nil, etrouble end
-  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, classical = opts.classical ~= false,
-    max_bytes = 64 * 1024, headers = {
-      Accept = "application/json", ["Content-Type"] = "application/json", ["User-Agent"] = "cosmic" } }
-  local root = ((opts.web or WEB):gsub("/+$", ""))
-  local response, trouble = send("POST", root .. path, how)
-  if response == nil then
-    -- The transport's error may quote the URL, never the body: the body holds the codes.
-    return refuse("POST " .. path .. ": " .. tostring(trouble))
-  end
-  return response
+--- Returns the address of `path` on github.com (or `opts.web` in tests), and how to post there for `client_id`.
+local function to_web(path: string, client_id: string, opts: GithubDevice.Options): string, Oauth.PostOptions
+  return ((opts.web or WEB):gsub("/+$", "")) .. path, { client_id = client_id, timeout_ns = opts.timeout_ns,
+    request = opts.request, classical = opts.classical ~= false }
 end
 
---- POSTs `body` as JSON to `path`, as [`send_json`] does, and reads a JSON object back from a 200.
-local function post(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): ({string: Json.Value}) | (nil, Failure)
-  local response, why = send_json(path, body, opts)
-  if response == nil then return nil, why end
-  if response.status ~= 200 then
-    local object = Json.decode_object(response.body)
-    local said = if object ~= nil then Json.string_of(object["error"]) or Json.string_of(object["message"]) else nil end
-    return refuse("POST " .. path .. ": status " .. tostring(response.status) .. (if said ~= nil then ", " .. said else "" end))
-  end
-  local value, bad = JsonApi.value("github", "POST " .. path, response)
-  if value == nil then return nil, bad end
-  return JsonApi.object("github", "POST " .. path, value)
+local function now_s(): integer
+  return Clock.now_ns() // Clock.seconds(1)
 end
 
---- Returns the token from a `/login/oauth/access_token` reply `got`, stamped at `now` (Unix seconds).
-local function token_of(got: Http.Reply, now: integer): (GithubDevice.Token) | (nil, Failure)
-  local made, why = Oauth.tokens(got)
-  if made == nil then return nil, Failure.within(why, "github") end
+--- Returns `made` as a [`GithubDevice.Token`], granted at `now` (Unix seconds).
+local function token_of(made: Oauth.Tokens, now: integer): GithubDevice.Token
   local expires, refresh_expires = made.expires_in_seconds, made.refresh_expires_in_seconds
   return {
     token = made.access_token,
@@ -145,61 +93,34 @@ local function token_of(got: Http.Reply, now: integer): (GithubDevice.Token) | (
   }
 end
 
-local function now_s(): integer
-  return Clock.now_ns() // Clock.seconds(1)
+--- Starts the device flow for `client_id` and returns the codes to show and wait with.
+function GithubDevice.start(client_id: string, opts: GithubDevice.Options): (Oauth.DeviceCode) | (nil, Failure)
+  local url, how = to_web("/login/device/code", client_id, opts)
+  return Oauth.device_code(url, {}, how)
 end
 
---- Starts the device flow for `client_id` and returns the codes to show and poll with.
-function GithubDevice.start(client_id: string, opts: GithubDevice.Options): (GithubDevice.Code) | (nil, Failure)
-  local got, why = post("/login/device/code", { client_id = client_id }, opts)
-  if got == nil then return nil, why end
-  local device, user = Json.string_of(got["device_code"]), Json.string_of(got["user_code"])
-  local uri = Json.string_of(got["verification_uri"])
-  if device == nil or user == nil or uri == nil then
-    local err = Json.string_of(got["error"])
-    return refuse("the device code reply has no codes" .. (if err ~= nil then ": " .. err else "" end))
-  end
-  return { device_code = device, user_code = user, verification_uri = uri,
-    expires_in_seconds = Json.integer_of(got["expires_in"]) or 900, interval_seconds = Json.integer_of(got["interval"]) or 5 }
-end
-
---- Polls once to check whether the person entered the code for `device_code`. Returns a token if they did, or an
---- empty result while waiting (with a new interval if GitHub asks to slow down). Fails if the code expired, the
---- person denied it, or the App has no device flow.
-function GithubDevice.poll(client_id: string, device_code: string, opts: GithubDevice.Options, now?: integer):
-    (GithubDevice.Poll) | (nil, Failure)
-  local got, why = send_json("/login/oauth/access_token", { client_id = client_id, device_code = device_code,
-    grant_type = "urn:ietf:params:oauth:grant-type:device_code" }, opts)
-  if got == nil then return nil, why end
-  local err = Oauth.error_of(got)
-  if err == nil then
-    local token, twhy = token_of(got, now or now_s())
-    if token == nil then return nil, twhy end
-    return { token = token }
-  end
-  if err == "authorization_pending" then return {} end
-  if err == "slow_down" then
-    local object = Json.decode_object(got.body)
-    return { interval_seconds = if object ~= nil then Json.integer_of(object["interval"]) else nil end }
-  end
-  if err == "expired_token" then return refuse("the code expired: start again") end
-  if err == "access_denied" then return refuse("the sign-in was cancelled") end
-  if err == "device_flow_disabled" then
-    return refuse("the App has no device flow: enable it in its settings")
-  end
-  return refuse("the token reply: " .. Oauth.refusal(err))
+--- Waits until the person has entered `code`, and returns the token. Fails, and calls `goes_on`, as
+--- [`Oauth.device_tokens`] does.
+function GithubDevice.wait(client_id: string, code: Oauth.DeviceCode, opts: GithubDevice.Options,
+                           goes_on?: function(): (true) | (nil, Failure)): (GithubDevice.Token) | (nil, Failure)
+  local url, how = to_web(TOKEN, client_id, opts)
+  local made, why = Oauth.device_tokens(url, code, how, goes_on)
+  if made == nil then return nil, why end
+  return token_of(made, now_s())
 end
 
 --- Exchanges `refresh` for a new token. A refresh token is single-use, so keep the new one.
 function GithubDevice.refresh(client_id: string, refresh: string, opts: GithubDevice.Options, now?: integer):
     (GithubDevice.Token) | (nil, Failure)
-  local got, why = send_json("/login/oauth/access_token", { client_id = client_id, refresh_token = refresh,
-    grant_type = "refresh_token" }, opts)
+  local url, how = to_web(TOKEN, client_id, opts)
+  local got, why = Oauth.post(url, { { name = "grant_type", value = "refresh_token" }, { name = "refresh_token", value = refresh } }, how)
   if got == nil then return nil, why end
   -- The code alone: GitHub's description may quote the refresh token.
   local err = Oauth.error_of(got)
   if err ~= nil then return refuse("the refresh: " .. Oauth.refusal(err)) end
-  return token_of(got, now or now_s())
+  local made, bad = Oauth.tokens(got)
+  if made == nil then return nil, bad end
+  return token_of(made, now or now_s())
 end
 
 --- Converts `opts` for [`Github.api`].
