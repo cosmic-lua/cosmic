@@ -14,6 +14,7 @@ local identity = require("internal.build.identity")
 local work = require("internal.build.work")
 local work_schema = require("internal.build.work_schema")
 local build_paths = require("internal.build.paths")
+local real_name = require("internal.build.real_name")
 local support = require("internal.build.test_support_fixture")
 
 local function count(db: Sqlite.Handle, table_name: string): integer
@@ -619,6 +620,7 @@ local function test_stage_reads_a_file_once_however_many_links_lead_to_it(tmp: s
   assert(Fs.write(tmp .. "/lib/util.tl", "return {}\n"))
   assert(Fs.write(tmp .. "/bin/tool.tl", "return {}\n"))
   assert(Fs.write(tmp .. "/sub/notes/a.md", "A note.\n"))
+  assert(Fs.write(tmp .. "/sub/notes/b.tl", "return {}\n"))
   assert(Fs.write(tmp .. "/apps/a/main.tl", "return {}\n"))
   for link, target in pairs({
       ["apps/a/lib"] = "../../lib", ["apps/b/lib"] = "../a/lib", ["cmd/c/lib"] = "../../lib",
@@ -634,10 +636,25 @@ local function test_stage_reads_a_file_once_however_many_links_lead_to_it(tmp: s
     staged[#staged + 1] = row:text(1)
   end
   local said = table.concat(staged, " ")
-  assert(said == "apps/a/main.tl apps/b/tools/tool.tl cmd/c/main.tl lib/util.tl static/lib/util.tl testdata/lib/util.tl", said)
+  assert(said == "apps/a/main.tl apps/b/tools/tool.tl cmd/c/main.tl lib/util.tl static/lib/util.tl sub/notes/b.tl testdata/lib/util.tl", said)
   local linked = assert(handle.db:rows("SELECT path FROM linked"))
   assert(#linked == 1 and support.nth(linked, 1):text(1) == "notes/a.md", "a checkout inside the tree is read only through the link")
   assert(work.close(handle))
+end
+
+--- An open file gets the name by which the stage reads it, also before it is saved.
+local function test_a_name_through_links_is_the_one_the_stage_reads(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/lib"))
+  assert(Fs.mkdirs(tmp .. "/app"))
+  assert(Fs.mkdirs(tmp .. "/cmd/one/parts"))
+  assert(Fs.symlink("../lib", tmp .. "/app/lib"))
+  assert(Fs.symlink("one", tmp .. "/cmd/two"))
+  local function read_as(entry: string): string
+    return real_name.read_as(tmp, entry, identity.skip_input)
+  end
+  assert(read_as("app/lib/new.tl") == "lib/new.tl", read_as("app/lib/new.tl"))
+  assert(read_as("cmd/two/parts/init.tl") == "cmd/two/parts/init.tl", read_as("cmd/two/parts/init.tl"))
+  assert(read_as("app/new/main.tl") == "app/new/main.tl")
 end
 
 --- Stages `project`, then refuses once `link` leads to `target`: the

@@ -45,4 +45,16 @@ function real_name.of(root: string, entry: string, skip: function(string, string
   return name
 end
 
+--- Returns the name by which a walk with `skip` reads the file `entry` of the tree at `root`: each link to a directory on
+--- the way that [`real_name.of`] finds to be a second name is replaced by the real one. The file does not have to exist.
+function real_name.read_as(root: string, entry: string, skip: function(string, string): boolean): string
+  local name = ""
+  for part in entry:gmatch("[^/]+") do
+    name = if name == "" then part else name .. "/" .. part end
+    local target, _ = Fs.readlink(root .. "/" .. name)
+    if target ~= nil then name = real_name.of(root, name, skip) or name end
+  end
+  return name
+end
+
 return real_name

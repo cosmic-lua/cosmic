@@ -1398,7 +1398,11 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       end
       return true
     end
-    return real_name.of(root, entry, not_read) ~= nil
+    if real_name.of(root, entry, skip_path) == nil then return false end
+    if real_name.of(root, entry, not_read) ~= nil then return true end
+    -- The build reads the files by their real names, and only the link checks need this one.
+    links_only[entry] = true
+    return false
   end
   local walked, walk_trouble = Fs.walk(root, { follow = true, skip = skip })
   if walked == nil then

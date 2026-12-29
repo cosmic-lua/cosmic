@@ -2481,6 +2481,7 @@ local function test_the_writer_modules_are_closed_under_require()
   --- and why no projection's bytes turn on it.
   local neither: {string:string} = {
     ["internal.build.work"] = "stages rows and owns transactions and history",
+    ["internal.build.real_name"] = "chooses the paths to stage, whose rows the projection holds",
     ["internal.build.link_files"] = "stages prose links, whose rows the projection holds",
     ["internal.build.c_tokens"] = "reads C comments for those staged links",
     ["internal.build.todo_record"] = "finds the TODOs of the patch records, whose rows no projection holds",
