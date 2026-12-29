@@ -228,6 +228,9 @@ local class Keys
     local _, _ = self.listener:close()
     -- A token for renewal works only once, so the client must hear of the new one.
     for _, one in ipairs(self.sign_ins) do
+      one.ending = true
+    end
+    for _, one in ipairs(self.sign_ins) do
       one:rests()
     end
     for task in pairs(self.tasks) do
