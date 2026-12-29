@@ -774,7 +774,7 @@ bin/cosmic eval/guide.tl <cosmic-binary> /tmp/guide-run   # a directory that doe
 ```
 
 Copy each step's output (`rN.out`) and stderr (`rN.err`, which holds the
-session numbers the guide quotes) into the guide by hand. Also copy
+session ids the guide quotes) into the guide by hand. Also copy
 `policy.out`, `nokey.err` (the missing-key error), and `sessions.out`
 (the session list). The test verifies that the steps match the guide's
 commands and that the fixture contains no `TODO`, since the public guide

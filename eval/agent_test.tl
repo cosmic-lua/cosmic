@@ -699,10 +699,10 @@ end
 local function test_a_runs_refusals_name_their_causes_and_guesses()
   local db = assert(Sqlite.memory())
   assert(db:exec([[
-CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);
-CREATE TABLE requests (session TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
+CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT);
+CREATE TABLE requests (session INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
   cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
-CREATE TABLE outputs (session TEXT, tool TEXT, input TEXT, text TEXT, shown TEXT);
+CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT, shown TEXT);
 INSERT INTO sessions VALUES (1, '/tmp/bench-a-json-1');
 INSERT INTO requests VALUES (1, 1, 1, 1, 1, 1, 0.1, 100, 200);
 INSERT INTO outputs (session, tool, input, text) VALUES

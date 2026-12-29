@@ -1806,7 +1806,8 @@ end
 
 --- What the session of a run spent, from `db`: the newest session whose directory's name holds `marker`.
 function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
-  local found, _ = db:rows("SELECT id FROM sessions WHERE instr(cwd, ?1) > 0 ORDER BY rowid DESC LIMIT 1",
+  -- An older cosmic, which a run can compare with, has numbers as ids.
+  local found, _ = db:rows("SELECT CAST(id AS TEXT) FROM sessions WHERE instr(cwd, ?1) > 0 ORDER BY rowid DESC LIMIT 1",
     { { text = marker } })
   local row = found and found[1]
   if row == nil then return nil end
