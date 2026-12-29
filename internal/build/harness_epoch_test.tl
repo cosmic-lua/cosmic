@@ -268,6 +268,8 @@ local unheld_split: {string:string} = {
     "only on macOS, where no worker is sandboxed",
   ["cosmic.child.cgroup"] = "it makes the cgroup of a policy's `limits.memory_bytes` or `limits.cpu_percent`, " ..
     "which no worker's policy has",
+  ["cosmic.child.sink"] = "it writes an output to a file of a mounted cosmic.volume, and the harness " ..
+    "mounts none for a worker",
 }
 
 --- A standard-library module of the harness held alone, whose requires are
