@@ -1,6 +1,6 @@
 --- `cosmic machine --page`: gives the page of use.cosmic.as at http://localhost:PORT, and carries the Unix sockets of
 --- this computer to it as WebSockets. One more socket, `computer`, is a machine of this process itself.
---- doc/guides/page.md describes the protocol.
+--- doc/guides/host.md describes the protocol.
 
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
