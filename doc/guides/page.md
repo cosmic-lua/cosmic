@@ -53,8 +53,8 @@ passkey to `localhost`, not to `127.0.0.1`.
 - `GET /sockets` returns the names, as `{"sockets": ["computer"]}`.
 - `GET /sockets/NAME` opens a WebSocket that carries the bytes of the
   socket in binary messages. An empty message ends the bytes of one
-  direction. When the socket has ended, or nothing listens there, the
-  WebSocket closes.
+  direction, and the WebSocket closes when both have ended. It closes at
+  once if nothing listens at the socket.
 - Every other GET is for a file of the page, which comes from the site.
 
 The requests for sockets need the cookie. Without it, the answer is 401,

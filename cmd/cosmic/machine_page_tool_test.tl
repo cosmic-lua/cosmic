@@ -151,6 +151,60 @@ local function test_carries_a_socket(tmp: string)
   assert(listener:close())
 end
 
+--- A page that goes away ends the connection of its socket, also if the other end is silent or takes no bytes. A reply
+--- arrives whole from one that takes no more bytes.
+local function test_either_end_goes_away(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/my end.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with(tmp, { "--socket", path }, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local half = assert(open(page, "my%20end", headers))
+      local silent = assert(listener:accept())
+      assert(half:send("", "binary"))
+      assert(silent:read() == false)
+      assert(half:close())
+      -- The other end has nothing more to write to.
+      assert(silent:read() == false)
+      local gone = false
+      for _ = 1, 100 do
+        gone = gone or silent:write("x") == nil
+        if not gone then assert(Clock.sleep(Clock.ms(20))) end
+      end
+      assert(gone, "the connection is open yet")
+      assert(silent:close())
+
+      local full = assert(open(page, "my%20end", headers))
+      local busy = assert(listener:accept())
+      assert(full:send(("x"):rep(3000000), "binary"))
+      assert(full:close())
+      assert(Clock.sleep(Clock.ms(200)))
+      local all = 0
+      while true do
+        local got = busy:read()
+        if got == nil or got == false then break end
+        all = all + #got
+      end
+      assert(all < 3000000, "it was held for all bytes")
+      assert(busy:close())
+
+      local last = assert(open(page, "my%20end", headers))
+      local short = assert(listener:accept())
+      Poll.spawn(function()
+        assert(short:write(("y"):rep(3000000)))
+        assert(short:close())
+      end)
+      assert(Clock.sleep(Clock.ms(200)))
+      assert(last:send("late", "binary"))
+      assert(Clock.sleep(Clock.ms(200)))
+      assert(#heard(last) == 3000000)
+      assert(assert(last:receive(Clock.seconds(30))).kind == "close")
+    end)
+  end)
+  assert(listener:close())
+end
+
 --- Any other path is a file of the site.
 local function test_gives_the_site(tmp: string)
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))

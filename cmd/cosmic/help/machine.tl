@@ -33,7 +33,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--page <port>] [--socket <path>]... [<file>]",
+  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },

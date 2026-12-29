@@ -16,12 +16,15 @@ local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
+local Url = require("cosmic.url")
 local WebSocket = require("cosmic.http.websocket")
 
 --- The name of the socket that is a machine of this process.
 local COMPUTER <const> = "computer"
---- The most bytes in one message of the page.
+--- The most bytes in one message of the page, and the most that wait for a socket.
 local MOST <const> = 1 << 26
+--- How long a page may stop to read, as one does that a debugger holds.
+local PATIENCE <const> = Clock.hours(1)
 
 local function reply(status: integer, body?: string): Server.Reply
   return { status = status, body = body, headers = { ["Content-Type"] = "text/plain; charset=utf-8" } }
@@ -61,33 +64,64 @@ local class Bytes is Both
   end
 end
 
---- Carries the bytes between `page` and the Unix socket `path` until both directions end, or one fails.
+--- Carries the bytes between `page` and the Unix socket `path` until both directions have ended, or the page is gone.
 local function carry(page: Bytes, path: string)
   local there, _ = Net.connect(Net.unix(path))
   -- The page learns it by the end of the WebSocket.
   if there == nil then return end
   local _ <close> = Defer.new(function() local _, _ = there:close() end)
+  local socket = page.socket
+  -- What the page said and the other end has not taken. The page is heard meanwhile, as only that shows that it is gone.
+  local waiting: mut {string} = {}
+  local size = 0
+  -- Whether the page has ended its bytes, whether the other end has them all or takes no more, and whether it has ended
+  -- its own.
+  local said, taken, given = false, false, false
   Poll.within(function()
-    local function one(from: Stream.Reader, to: Stream.Writer, ends: function(): (true) | (nil, Failure))
-      if Stream.copy(from, to) ~= nil and ends() ~= nil then return end
-      -- The other direction waits for bytes that nobody needs now.
-      local _, _ = there:close()
-      local _, _ = page:close()
+    local news = Poll.notifier()
+    local writing = Poll.spawn(function()
+      while true do
+        local bytes = table.concat(waiting)
+        waiting, size = {}, 0
+        news:notify_all()
+        if bytes ~= "" then
+          if there:write(bytes) == nil then break end
+        elseif said then
+          local _, _ = there:shutdown("write")
+          break
+        elseif news:wait() == nil then
+          return
+        end
+      end
+      taken = true
+      news:notify_all()
+      if given then local _, _ = socket:close() end
+    end)
+    local reading = Poll.spawn(function()
+      local all = Stream.copy(there, page) ~= nil and socket:send("", "binary") ~= nil
+      given = true
+      if taken or not all then local _, _ = socket:close() end
+    end)
+    while true do
+      local got, _ = socket:receive()
+      if got == nil or got.kind == "close" then break end
+      said = said or got.data == ""
+      if not said and not taken then
+        waiting[#waiting + 1] = got.data
+        size = size + #got.data
+      end
+      news:notify_all()
+      while size > MOST and not taken do
+        if news:wait() == nil then break end
+      end
     end
-    local on = Poll.spawn(function()
-      one(page, there, function(): (true) | (nil, Failure) return there:shutdown("write") end)
-    end)
-    local back = Poll.spawn(function()
-      one(there, page, function(): (true) | (nil, Failure) return page.socket:send("", "binary") end)
-    end)
-    local _, _ = on:join()
-    local _, _ = back:join()
+    writing:cancel()
+    reading:cancel()
   end)
 end
 
 --- The page at one port.
 local class Page
-  port: integer
   --- The address that has the files of the page.
   site: string
   --- The address of this page.
@@ -151,13 +185,13 @@ local class Page
       if path ~= nil then return carry(bytes, path) end
       -- If the connection fails, its programs have ended, and there is no client to tell.
       if Machine.serve(bytes, bytes) ~= nil then local _, _ = socket:send("", "binary") end
-    end, { max_message_bytes = MOST })
+    end, { max_message_bytes = MOST, timeout_ns = PATIENCE })
   end
 
   --- Answers one request.
   function handle(self, request: Server.Request): Server.Reply
     local method, path = request.method, request.path
-    if request.headers["host"] ~= "localhost:" .. tostring(self.port) then
+    if "http://" .. (request.headers["host"] or "") ~= self.origin then
       return { status = 302, headers = { ["Location"] = self.origin .. "/" } }
     end
     if method == "POST" and path == "/sign-in" then
@@ -173,7 +207,11 @@ local class Page
     if not self:known(request) then
       return reply(401, "Sign in at " .. self.origin .. "/sign-in")
     end
-    if name ~= nil then return self:open(name, request) end
+    if name ~= nil then
+      local plain, why = Url.unescape(name)
+      if plain == nil then return reply(400, tostring(why)) end
+      return self:open(plain, request)
+    end
     local names: mut {string} = { COMPUTER }
     for one in pairs(self.sockets) do
       if one ~= COMPUTER then names[#names + 1] = one end
@@ -197,9 +235,10 @@ end
 --- Serves the page of `site` and the sockets of this process at `port` until a signal arrives. `keys` is the file with
 --- the keys that can sign in. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
 function machine_page.serve(port: integer, site: string, keys: string): (true) | (nil, Failure)
-  local origin <const> = "http://localhost:" .. tostring(port)
+  -- A browser leaves out port 80.
+  local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
-    port = port, site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
+    site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
     code = assert(Oauth.random(16)), sockets = Machine.sockets(), sessions = {},
   }
   local served, why = Server.serve({
