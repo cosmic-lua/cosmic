@@ -47,6 +47,19 @@ text length. Because of that, a pattern cannot refer back to a group,
 and `\(a\)\1` is refused. In an alternation such as `a|ab`, the first
 alternative that matches is taken, not the longest.
 
+## marks and comments of a file
+
+The marks and comments on `plan.md` are in the file `plan.md.marks.svg`
+beside it. `cp` and `mv` take that file along to the new name, in place
+of any marks there. If `-n`, `-u` or `-i` leaves a file as it was, its
+marks stay too, so `cp -u` does not copy a new comment on an old text.
+`cp -l` and `cp -s` take no marks along, and `rm` leaves them where they
+are.
+
+In a mounted [`cosmic.volume`], such as the disk of `cosmic machine`,
+`mv` gives both files their new names in one change, or moves neither.
+On other disks it moves one after the other.
+
 ## jobs, signals and limits
 
 `cmd &` runs a command in the background with no input. `$!` is a number
@@ -129,4 +142,5 @@ page's environment lacks a feature, the command reports it: files have
 no links or owners, there is no `umask`, and `ps` and `free` have
 nothing to read.
 
+[`cosmic.volume`]: ../../cosmic/volume.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl
