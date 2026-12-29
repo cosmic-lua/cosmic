@@ -1727,7 +1727,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.text(liner(r.io), r.io.err, laid_out)
   return with_session(r, "chat", got, function(s: Agent.Session): integer
-    local inbox: Inbox.Box<string> = Inbox.new()
+    local inbox: Inbox.Queue<string> = Inbox.new()
     -- Reads what the user types while the model works.
     local function poll()
       if not r.io.tty() then return end
@@ -1868,7 +1868,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.json(liner(r.io))
   return with_session(r, "rpc", got, function(s: Agent.Session): integer
-    local inbox: Inbox.Box<{string: Json.Value}> = Inbox.new()
+    local inbox: Inbox.Queue<{string: Json.Value}> = Inbox.new()
     local function command(line: string): {string: Json.Value}?
       if line:match("^%s*$") then return nil end
       local c, bad = Json.decode_object(line)

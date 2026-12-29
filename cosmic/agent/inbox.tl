@@ -14,13 +14,13 @@
 ---
 --- An item has any type: a line, or an event of a window. A session reads the inbox through two functions:
 ---
----     local inbox: Inbox.Box<string> = Inbox.new()
+---     local inbox: Inbox.Queue<string> = Inbox.new()
 ---     agent.steering = function(): {string} return inbox:steering() end
 ---     agent.stopping = function(): boolean return inbox:stopping() end
 ---     inbox:add("use the other file", "steer")
 ---     inbox:add("then run the tests", "later")
 ---
---- Take the items after a turn with [`Inbox.Box.next`], and call [`Inbox.Box.begin`] before each turn.
+--- Take the items after a turn with [`Inbox.Queue.next`], and call [`Inbox.Queue.begin`] before each turn.
 
 local record Inbox
   --- What becomes of an item.
@@ -38,28 +38,28 @@ local record Inbox
   end
 
   --- The items that wait for one agent.
-  interface Box<T is Some>
+  interface Queue<T is Some>
     --- Adds `item`.
-    add: function(self: Box<T>, item: T, kind: Kind)
+    add: function(self: Queue<T>, item: T, kind: Kind)
     --- Stops the turn that runs.
-    stop: function(self: Box<T>)
+    stop: function(self: Queue<T>)
     --- Begins a turn: a stop or a `now` before it does not end it.
-    begin: function(self: Box<T>)
+    begin: function(self: Queue<T>)
     --- Returns whether the turn must stop, because of [`stop`] or a `now` that the model has not received.
-    stopping: function(self: Box<T>): boolean
+    stopping: function(self: Queue<T>): boolean
     --- Removes and returns the items that go to the model in the turn that runs. There are none after [`stop`].
-    steering: function(self: Box<T>): {T}
+    steering: function(self: Queue<T>): {T}
     --- Removes and returns the next item after a turn, or returns nil if none waits.
-    next: function(self: Box<T>): T?
+    next: function(self: Queue<T>): T?
     --- Returns how many items wait.
-    count: function(self: Box<T>): integer
+    count: function(self: Queue<T>): integer
   end
 
-  new: function<T is Some>(): Box<T>
+  new: function<T is Some>(): Queue<T>
 end
 
 local record State<T is Some>
-  is Inbox.Box<T>
+  is Inbox.Queue<T>
   items: mut {T}
   --- The kind of each item.
   mut kinds: mut {Inbox.Kind}
@@ -126,8 +126,8 @@ function State.next<T is Some>(self: State<T>): T?
 end
 
 --- Returns an empty inbox. `T` comes from the declaration that it is bound to
---- (`local inbox: Inbox.Box<string> = Inbox.new()`).
-function Inbox.new<T is Some>(): Inbox.Box<T>
+--- (`local inbox: Inbox.Queue<string> = Inbox.new()`).
+function Inbox.new<T is Some>(): Inbox.Queue<T>
   local box: State<T> = { items = {}, kinds = {}, stopped = false, add = State.add, stop = State.stop, begin = State.begin,
     stopping = State.stopping, steering = State.steering, next = State.next, count = State.count }
   return box

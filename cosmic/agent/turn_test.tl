@@ -135,7 +135,7 @@ end
 local function test_a_stopped_tool_leaves_what_waits_to_the_next_turn()
   for _, kind in ipairs({ "steer", "now" }) do
     local s, a = kept({ { content = { say_call("t1", "", true) }, stop_reason = "tool_use" }, text_reply("done") })
-    local inbox: Inbox.Box<string> = Inbox.new()
+    local inbox: Inbox.Queue<string> = Inbox.new()
     s.steering = function(): {string} return inbox:steering() end
     s.stopping = function(): boolean return inbox:stopping() end
     s.on = function(e: Agent.Event)
