@@ -46,8 +46,6 @@ end
 --- What a test gives a host.
 local record Options
   site?: string
-  --- Whether to give no site.
-  bare?: boolean
   socket?: string
 end
 
@@ -59,11 +57,7 @@ local function with(host: Cases.Start, tmp: string, options: Options, does: func
   local port = assert(taken.address.port)
   assert(taken:close())
   local how: Child.Options = { env = env, cwd = tmp, stdout = "stream", ends_with_parent = true, timeout_ns = Clock.seconds(60) }
-  local words: mut {string} = { "--page", tostring(port) }
-  if options.bare ~= true then
-    words[#words + 1] = "--site"
-    words[#words + 1] = options.site or "http://localhost:1"
-  end
+  local words: mut {string} = { "--page", tostring(port), "--site", options.site or "http://localhost:1" }
   local socket = options.socket
   if socket ~= nil then
     words[#words + 1] = "--socket"
@@ -399,18 +393,6 @@ function Cases.ends_with_an_open_socket(host: Cases.Start, tmp: string)
     end)
   end)
   assert(listener:close())
-end
-
---- The host in Python has a page of its own. The browser keeps it apart from others, so that its programs get threads.
-function Cases.has_a_page(host: Cases.Start, tmp: string)
-  with(host, tmp, { bare = true }, function(page)
-    for path, has in pairs({ ["/"] = "/worker.js", ["/sign-in"] = "/worker.js", ["/worker.js"] = "https://run.cosmic.as/latest" }) do
-      local got = ask(page, "GET", path, {})
-      assert(got.status == 200 and got.body:find(has, 1, true) ~= nil, path)
-      assert(got.headers["cross-origin-embedder-policy"] == "require-corp" and got.headers["cross-origin-opener-policy"] == "same-origin")
-    end
-    assert(ask(page, "GET", "/none", {}).status == 404)
-  end)
 end
 
 --- Any other path is a file of the site.

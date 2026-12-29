@@ -24,37 +24,37 @@ at 127.0.0.1, and sends a request with another `Host` to that origin.
 - `GET /sockets/NAME` opens a WebSocket that carries the bytes of the
   socket. The answer is 404 if there is no such socket, and 403 for a
   page of another origin. An app can leave out `Origin`.
-- Every other GET is for a file of the page. The host has its own, or
-  gets it from a site such as `https://use.cosmic.as` and returns it with
-  its status and headers, also where that is a redirect.
+- Every other GET is for a file of the page. The host gets it from
+  `https://use.cosmic.as` and returns it with its status and headers,
+  also where that is a redirect.
 
 The requests for sockets need the cookie. Without it, the answer is 401,
 and its text says where to sign in: `Sign in at URL`.
 
 ## the page
 
-A page needs little of its own, because the browser loads cosmic from
-https://run.cosmic.as. The page in [host.py](host.py) is an HTML file
-with a shell, and a worker of about 50 lines that does this:
+A host needs no page of its own. A GET that it passes on to
+`https://use.cosmic.as` gives the whole environment: the windows, the
+programs, the sign-in and the start without a network. Pass on these
+headers too: `Content-Type`, `Content-Security-Policy`,
+`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`. Without
+the last two, all programs of the machine share one thread.
 
-- It reads the newest version from `https://run.cosmic.as/latest`, and
-  loads `host.mjs` and the program from `/VERSION/cosmic` there.
-- It starts `cosmic machine` with the variable `COSMIC_SOCKETS`, which
-  has the path `/run/NAME.sock` for each name in `/sockets`.
-- If a program connects to such a path, cosmic opens the address
-  `unix:/run/NAME.sock`. The worker opens the WebSocket
-  `/sockets/NAME` for it.
+The host keeps nothing of the page. The disk of the machine is in the
+storage of the browser, so its files stay after a reload, and after the
+page or the host ends. That storage belongs to the origin of the page.
+Give the page the same port each time: at another port, the machine has
+an empty disk. For the same reason, its files are not those of
+https://use.cosmic.as.
 
-The host sends `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp` with these files. Without
-them, all programs of the machine share one thread.
+The passkey of the page also belongs to `localhost`. It signs in to the
+host, and `Lock` can encrypt the disk with it.
 
 ## the sign-in
 
 The host makes a code at each start, and prints the address
 `http://localhost:PORT/sign-in#CODE`. The page there sends the code and
-a key: that of use.cosmic.as derives the key from a passkey, and that of
-host.py keeps a random one in the storage of the browser. The host stores the SHA-256 of a
+a key that it derives from a passkey. The host stores the SHA-256 of a
 key that comes with the code, so that this key needs no code after that.
 An empty key is refused, because it would sign in everyone who sends none.
 The cookie has the name `page-PORT`, a random value, and
@@ -147,24 +147,23 @@ also end when the host does, by Ctrl-C or because its terminal closes.
 
 ## the host in Python
 
-[host.py](host.py) is one file with all that a host needs, also the
-page. It needs Python 3.9 or later, no package, and no cosmic on your
-computer. It takes the options of `cosmic machine --page`:
+[host.py](host.py) is one file with all that a host needs. It needs
+Python 3.9 or later, no package, and no cosmic on your computer. It
+takes the options of `cosmic machine --page`:
 
 ```text
 python3 host.py --page 8100 --socket cert.sock
 ```
 
-Open the address that it prints. The page has a shell of its machine,
-whose files are gone when the page closes. To have the windows of
-use.cosmic.as in place of that page, add `--site https://use.cosmic.as`.
+Open the address that it prints, and create a passkey. The environment
+of use.cosmic.as opens.
 
 Both hosts keep the keys in the same file, so a passkey of one signs in
 at the other. The classes `Program`, `Connection` and `Machine` are the
 socket `computer`, and `WebSocket` is the part of RFC 6455. A `start`
 whose first word is not `sh` runs `cosmic`, if the computer has it.
 
-If the page of `--site` does not load because of `CERTIFICATE_VERIFY_FAILED`, your
+If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
 Python has no root certificates. On a Mac with the Python of python.org,
 run `Install Certificates.command` from its folder in Applications.
 

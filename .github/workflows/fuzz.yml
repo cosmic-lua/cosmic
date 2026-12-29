@@ -116,7 +116,7 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"},
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44"},
         },
 
         {

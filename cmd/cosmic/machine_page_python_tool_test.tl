@@ -52,8 +52,5 @@ local function test_ends_with_an_open_socket(tmp: string)
   Cases.ends_with_an_open_socket(start, tmp)
 end
 
---- The host in Python has a page of its own. The browser keeps it apart from others, so that its programs get threads.
-local function test_has_a_page(tmp: string) Cases.has_a_page(start, tmp) end
-
 --- Any other path is a file of the site.
 local function test_gives_the_site(tmp: string) Cases.gives_the_site(start, tmp) end
