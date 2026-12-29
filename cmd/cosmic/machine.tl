@@ -7,7 +7,6 @@ local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
-local MachinePage = require("cmd.cosmic.machine_page")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
@@ -184,7 +183,9 @@ local function run(read: verb_spec.Read): integer
   if port ~= nil and at ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page and --listen each serve until a signal: start one machine for each")
   end
-  local keys = MachinePage.keys(Env.get)
+  -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
+  local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
+  local keys = if page ~= nil then page.keys(Env.get) else nil end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
@@ -203,11 +204,11 @@ local function run(read: verb_spec.Read): integer
     local served, unserved = listen(at)
     return if served ~= nil then bare.ok else undone(unserved) end
   end
-  if port ~= nil then
+  if port ~= nil and page ~= nil then
     if keys == nil then
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
-    local served, unserved = MachinePage.serve(port, assert(read.line.values["--site"]), keys)
+    local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys)
     return if served ~= nil then bare.ok else undone(unserved) end
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
