@@ -102,7 +102,7 @@ end
 --- used, or "" if it names none.
 local record Packed
   pack: CompiledPack.Pack?
-  trouble: string
+  mut trouble: string
 end
 
 --- Returns where a clean compile of `source` by this binary is kept, or nil if the binary records no boot hash. The path is nil
@@ -245,8 +245,11 @@ end
 local function kept_at(place: Place?, packed: Packed): string?
   if place == nil then return nil end
   local pack = packed.pack
-  local lua = if pack ~= nil then CompiledPack.take(pack, place.key) else nil end
-  if lua ~= nil then return lua end
+  if pack ~= nil then
+    local lua, trouble = CompiledPack.take(pack, place.key)
+    if lua ~= nil then return lua end
+    if trouble ~= "" then packed.trouble = trouble end
+  end
   local path = place.path
   if path == nil then return nil end
   -- A cache that cannot be read is a miss.

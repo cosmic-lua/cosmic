@@ -17,8 +17,9 @@ end
 
 --- Writes a program with a module, and one without.
 local function programs(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/app/lib"))
-  assert(Fs.write(tmp .. "/app/lib/word.tl", "local record Word\n  text: string\nend\nWord.text = \"packed\"\nreturn Word\n"))
+  assert(Fs.mkdirs(tmp .. "/app"))
+  assert(Fs.mkdirs(tmp .. "/lib"))
+  assert(Fs.write(tmp .. "/lib/word.tl", "local record Word\n  text: string\nend\nWord.text = \"packed\"\nreturn Word\n"))
   assert(Fs.write(tmp .. "/app/main.tl", "local Word = require(\"lib.word\")\nprint(Word.text)\n"))
   assert(Fs.write(tmp .. "/alone.tl", "print(\"alone\")\n"))
 end
@@ -28,24 +29,25 @@ local function test_a_run_takes_its_program_from_the_pack(tmp: string)
   local made = run(tmp, { "compile", "--pack", "programs", "app/main.tl", "alone.tl" })
   assert(made.ok and made.stdout == "" and made.stderr == "", made.stderr)
   -- Returns whether a run of `file` in `cwd`, which prints `out`, loaded the checker.
-  local function checks(what: string, cwd: string, file: string, out: string, pack?: string): boolean, string
+  local function checks(what: string, file: string, out: string, pack?: string): boolean, string
     local profile = tmp .. "/prof-" .. what
-    local ran = run(cwd, { file }, { COSMIC_PROFILE = profile, COSMIC_COMPILED = pack or (tmp .. "/programs") })
+    local ran = run(tmp, { file }, { COSMIC_PROFILE = profile, COSMIC_COMPILED = pack or (tmp .. "/programs") })
     assert(ran.ok and ran.stdout == out, tostring(ran.stdout) .. tostring(ran.stderr))
     return tool_fixture.loaded(profile)["lang.alone"] == true, ran.stderr or ""
   end
-  assert(not checks("module", tmp .. "/app", "main.tl", "packed\n"))
-  assert(not checks("alone", tmp, "alone.tl", "alone\n"))
+  assert(not checks("module", "app/main.tl", "packed\n"))
+  assert(not checks("alone", "alone.tl", "alone\n"))
   -- A program that changed is compiled, and so is one whose module changed. Neither is a fault of the pack.
-  assert(Fs.write(tmp .. "/app/lib/word.tl", "local record Word\n  text: string\nend\nWord.text = \"new\"\nreturn Word\n"))
-  local checked, says = checks("changed", tmp .. "/app", "main.tl", "new\n")
+  assert(Fs.write(tmp .. "/lib/word.tl", "local record Word\n  text: string\nend\nWord.text = \"new\"\nreturn Word\n"))
+  local checked, says = checks("changed", "app/main.tl", "new\n")
   assert(checked and says == "", says)
   -- A run says why it cannot use a pack, and goes on.
   local text = assert(Fs.read(tmp .. "/programs"))
   assert(Fs.write(tmp .. "/other", (text:gsub("programs %x", "programs x", 1))))
   assert(Fs.write(tmp .. "/none", "a\n\nb"))
-  for name, why in pairs({ other = "another cosmic", none = "is not a file that", missing = "missing" }) do
-    checked, says = checks(name, tmp, "alone.tl", "alone\n", tmp .. "/" .. name)
+  assert(Fs.write(tmp .. "/cut", text:sub(1, assert(text:find("\n\n", 1, true)) + 2)))
+  for name, why in pairs({ other = "another cosmic", none = "is not a file that", missing = "missing", cut = "ends early" }) do
+    checked, says = checks(name, "alone.tl", "alone\n", tmp .. "/" .. name)
     assert(checked and says:find("COSMIC_COMPILED: ", 1, true) ~= nil and says:find(why, 1, true) ~= nil, says)
   end
 end

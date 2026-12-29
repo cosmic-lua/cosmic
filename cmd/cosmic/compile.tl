@@ -101,7 +101,7 @@ local function arguments(parsed: Flags.Parsed): Request?, string
       return nil, "--pack needs a file to write the programs in"
     end
     if request.directory ~= nil or request.errors or request.root ~= nil then
-      return nil, "--pack takes no -o, --errors or --root: it writes one file, refuses each error, and takes the folder of each file as its project"
+      return nil, "--pack takes no -o, --errors or --root: it writes one file, refuses each error, and finds the project of each file as a run does"
     end
   end
   if request.directory == "" then
@@ -166,6 +166,7 @@ end
 --- Compiles the programs `files` as `cosmic <file>` does, and writes them to `pack` ([`internal.build.compiled_pack`]).
 local function packed(files: {string}, pack: string, complain: function(string)): integer
   local standalone = require("internal.build.standalone")
+  local RunRoot = require("cmd.cosmic.run_root")
   local all: mut {standalone.Compiles} = {}
   for i, file in ipairs(files) do
     local source, why = Fs.read(file)
@@ -173,9 +174,19 @@ local function packed(files: {string}, pack: string, complain: function(string))
       complain(said(file, tostring(why)))
       return bare.undone
     end
-    local reached = standalone.reached(file, (base_of(file):gsub("%.tl$", "")), source, Fs.dirname(file))
+    local root, no_root = RunRoot.of(file)
+    if root == nil then
+      complain(no_root)
+      return bare.undone
+    end
+    local name, unnamed = RunRoot.module_of(root.dir, file)
+    if name == nil then
+      complain(unnamed)
+      return bare.refused
+    end
+    local reached = standalone.reached(file, name, source, root.dir)
     if reached == nil then
-      complain(file .. ": only a build of its project can run it, because it is a test or a module of it has another source than Teal")
+      complain(file .. ": a run of it builds its project (`cosmic help run`), so it cannot be packed")
       return bare.refused
     end
     local outcome: importer.Outcome = { refused = false }

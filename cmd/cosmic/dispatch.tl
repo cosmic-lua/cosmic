@@ -11,6 +11,7 @@
 local exit_status = require("internal.build.exit_status")
 local help_source = require("internal.build.help_source")
 local logger = require("internal.build.logger")
+local type RunRoot = require("cmd.cosmic.run_root")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local type tree_type = require("internal.build.tree")
 
@@ -21,42 +22,9 @@ local log = logger.log
 -- verbs or their help read. internal/build/dispatch_tool_test.tl holds `-e` to that. Only `cosmic help` of a verb
 -- loads its spec.
 
---- The tree of a file run, which its modules are named from, and why it is that one.
-local record Root
-  --- The tree's directory, absolute.
-  dir: string
-  --- Which rule chose it, as a hint names it: the working directory, or the file's own directory.
-  chosen: string
-  --- The file run, absolute.
-  file: string
-end
-
---- Returns the tree of a file run. When the file sits under the working directory, it chooses the working
---- directory. That way, `cosmic cmd/notes` from a project's root builds the project as `test` and `build` do,
---- and the file reaches the rest of the project. Otherwise it chooses the file's own directory, so a file anywhere
---- else runs on its own. `/` holds every file and is no project's root, so a run from `/` (cron, a service) also uses
---- the file's own directory.
-local function root_of(file: string): Root?, string
-  local Fs = require("cosmic.fs")
-  local resolved, trouble = Fs.absolute(file)
-  if resolved == nil then
-    return nil, tostring(trouble)
-  end
-  local here, _ = Fs.absolute(".")
-  if here ~= nil and here ~= "/" and Fs.within(resolved, here) then
-    return { dir = here, chosen = "the working directory, which holds the file", file = resolved }, ""
-  end
-  return {
-    dir = Fs.dirname(resolved),
-    chosen = "the file's own directory, since the working directory " ..
-      (if here == "/" then "is `/`" else "does not hold the file" end),
-    file = resolved,
-  }, ""
-end
-
 --- Returns the refusal message when `tree_root` is `/`, or nil for any other tree. A tree of `/` would stage the
 --- whole file system, so the run refuses it before anything is staged. Only a file in `/` itself has a tree of `/`.
-local function refused_root(file: string, tree_root: Root): string?
+local function refused_root(file: string, tree_root: RunRoot.Root): string?
   if tree_root.dir ~= "/" then return nil end
   return file .. ": this run would build the tree of `/`, " .. tree_root.chosen .. ", and cosmic does not build `/`; " ..
     "move the file into a directory of its own"
@@ -80,35 +48,6 @@ local function no_program(word: string): string
   return word .. " is a folder with no main.tl, so it is not a program" .. (if meant ~= "" then meant
     elseif #within > 0 then "; the programs in it: " .. table.concat(within, ", ")
     else ": name a .tl file in it, or write its main.tl" end)
-end
-
---- Returns the module name for `file` from its path relative to `root`. A directory's `init.tl` is the directory's
---- module, as the build's `inputs` view (internal/build/work.tl) names it.
-local function module_of(root: string, file: string): string?, string
-  local Fs = require("cosmic.fs")
-  local String = require("cosmic.string")
-  local resolved, trouble = Fs.absolute(file)
-  if resolved == nil then
-    return nil, tostring(trouble)
-  end
-  -- A tree of `/` would stage the whole file system, and `root .. "/"` would check for `//`. A file run refuses `/`
-  -- first, by the rule that chose it ([`refused_root`]).
-  if root == "/" then
-    return nil, file .. ": cosmic does not build the tree of `/`"
-  end
-  if not String.starts_with(resolved, root .. "/") then
-    return nil, file .. " is not inside " .. root
-  end
-  local relative = resolved:sub(#root + 2)
-  if String.ends_with(relative, ".lua") then
-    return nil, file .. " is Lua, and cosmic runs Teal, checked: rename it to " ..
-      (relative:gsub("%.lua$", ".tl")) .. " and run `cosmic fix` on it to see what the checker asks of it"
-  end
-  if not String.ends_with(relative, ".tl") then
-    return nil, file .. " is not a Teal source: cosmic runs a file that ends in .tl, or a folder that holds a main.tl"
-  end
-  local name = relative:gsub("/init%.tl$", ""):gsub("%.tl$", "")
-  return (name:gsub("/", ".")), ""
 end
 
 --- Returns `trouble` (the reason a file run's build failed), appending a `--standalone` hint when the failing file is
@@ -147,7 +86,7 @@ end
 --- tree does not hold (`require_unknown`), it appends the run's tree and the rule that chose it. A file run
 --- from below or outside its project's root has a smaller tree that lacks modules named from the project's root.
 --- The line states only what the run knows. It cannot tell which project the file belongs to.
-local function with_tree_hint(trouble: string, root: Root): string
+local function with_tree_hint(trouble: string, root: RunRoot.Root): string
   if trouble:find("(require_unknown)", 1, true) == nil then
     return trouble
   end
@@ -160,7 +99,7 @@ end
 
 --- Runs module `name` (file `file` in `tree_root`), which `require` finds by now, as do those it requires. `argv` is the
 --- run's command line, with the file at slot 1.
-local function start(file: string, argv: {string}, tree_root: Root, name: string): integer
+local function start(file: string, argv: {string}, tree_root: RunRoot.Root, name: string): integer
   local standalone = require("internal.build.standalone")
   -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
   local arguments: mut {integer: string} = {}
@@ -189,7 +128,7 @@ local function start(file: string, argv: {string}, tree_root: Root, name: string
 end
 
 --- [`start`]s module `name` from the projection `database` written by a build of the tree.
-local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
+local function run_projected(file: string, argv: {string}, tree_root: RunRoot.Root, name: string, database: string): integer
   local Store = require("cosmic.store")
   -- Another build of the tree may have replaced `database` since this run wrote it. In that case, this run uses that
   -- build. The projection is the tool's own output of this run, not a file it was handed.
@@ -212,7 +151,7 @@ end
 --- Returns nil if any condition does not hold or cannot be read. The caller then waits for the lock. It attaches the
 --- projection as [`run_projected`] does, so a build publishing another projection meanwhile is one a locked run meets
 --- too. `standing` is what the tree is to the running tool ([`tree.standing`]).
-local function run_unlocked(file: string, argv: {string}, tree_root: Root, name: string,
+local function run_unlocked(file: string, argv: {string}, tree_root: RunRoot.Root, name: string,
                             standing: tree_type.Standing): integer?
   local build_paths = require("internal.build.paths")
   local root = tree_root.dir
@@ -264,7 +203,7 @@ local function run(file: string, argv: {string}): integer
     log:complain(no_program(file))
     return 5
   end
-  local tree_root, trouble = root_of(file)
+  local tree_root, trouble = require("cmd.cosmic.run_root").of(file)
   if tree_root == nil then
     log:complain(trouble)
     return 5
@@ -275,7 +214,7 @@ local function run(file: string, argv: {string}): integer
     return 5
   end
   local root = tree_root.dir
-  local name, why = module_of(root, file)
+  local name, why = require("cmd.cosmic.run_root").module_of(root, file)
   if name == nil then
     log:complain(why)
     return 5
@@ -409,11 +348,11 @@ local function run_alone(file: string, argv: {string}): integer?
   if source == nil then
     return nil
   end
-  local tree_root, _ = root_of(file)
+  local tree_root, _ = require("cmd.cosmic.run_root").of(file)
   if tree_root == nil or tree_root.dir == "/" then
     return nil
   end
-  local name, _ = module_of(tree_root.dir, file)
+  local name, _ = require("cmd.cosmic.run_root").module_of(tree_root.dir, file)
   if name == nil then
     return nil
   end

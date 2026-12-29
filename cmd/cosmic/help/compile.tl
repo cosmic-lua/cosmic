@@ -21,7 +21,7 @@
 --- directory. It may still hold files from an earlier run.
 ---
 --- `--pack` compiles whole programs in advance, so that their first run is fast. Each file is a program: it is compiled with
---- the modules that it requires as `cosmic <file.tl>` in its folder does, and an error exits 4. All go to one file. A run of
+--- the modules that it requires as `cosmic <file.tl>` does, and an error exits 4. All go to one file. A run of
 --- `cosmic <file.tl>` with `COSMIC_COMPILED` set to the path of that file takes the compiled programs from it, without another
 --- check, so name only a file that you trust. Only the same cosmic can use the file. Another one compiles the programs itself,
 --- with a warning. If a program or a module of it changed, cosmic compiles that too.

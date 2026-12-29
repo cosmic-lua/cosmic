@@ -79,12 +79,13 @@ function compiled_pack.open(boot: string, variables?: {string: string}): compile
   return { file = file, path = path, places = places }, ""
 end
 
---- Returns the Lua that `pack` has for `key`, or nil if it has none.
-function compiled_pack.take(pack: compiled_pack.Pack, key: string): string?
+--- Returns the Lua that `pack` has for `key`. Returns nil and "" if it has none, and nil and an error message if it cannot be read.
+function compiled_pack.take(pack: compiled_pack.Pack, key: string): string?, string
   local place = pack.places[key]
-  if place == nil then return nil end
-  local lua, _ = Fs.take_at(pack.file.fd, place[2]!, place[1]!, pack.path)
-  return lua
+  if place == nil then return nil, "" end
+  local lua, why = Fs.take_at(pack.file.fd, place[2]!, place[1]!, pack.path)
+  if lua == nil then return nil, tostring(why) end
+  return lua, ""
 end
 
 return compiled_pack
