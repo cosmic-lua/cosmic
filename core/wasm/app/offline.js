@@ -26,11 +26,11 @@ const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 const known = async what => (await caches.match(`${HERE}${OWN}/${what}`, {cacheName: STORE}))?.json();
 const note = async (what, set) => (await caches.open(STORE)).put(`${HERE}${OWN}/${what}`, new Response(JSON.stringify(set)));
 
-/** The path of the file that `url` names, or undefined where it is not of this page. */
+/** The path of the file that `url` names, or undefined where it is not of this page. `~NAME` is the page itself, which can read the name there. */
 function named(url) {
   const {origin, pathname} = new URL(url), here = new URL(HERE);
   if (origin !== here.origin || !pathname.startsWith(here.pathname)) return undefined;
-  try { return decodeURIComponent(pathname.slice(here.pathname.length)).replace(/(^|\/)$/, '$1index.html'); } catch { return undefined; }
+  try { return decodeURIComponent(pathname.slice(here.pathname.length)).replace(/^~[^/]*$|(^|\/)$/, '$1index.html'); } catch { return undefined; }
 }
 /** Where the server has the file `name`: it may lead from `index.html` to its folder. */
 const address = name => HERE + name.replace(/(^|\/)index\.html$/, '$1').split('/').map(encodeURIComponent).join('/');

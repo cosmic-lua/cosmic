@@ -149,9 +149,9 @@ try {
   };
   const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); }), start = () => new Promise(done => server.listen(at, done));
   // The program of the page runs, and a worker reads a part of it by a request that waits, as a program that needs one does.
-  const works = async what => {
+  const works = async (what, name = '') => {
     const began = Date.now();
-    await ask('POST', `/session/${session}/url`, {url: `${address}app/?${sum(what)}`});
+    await ask('POST', `/session/${session}/url`, {url: `${address}app/${name}?${sum(what)}`});
     await until(`document.querySelector('#said')?.textContent.includes('the program ended with 0')`, what);
     const ran = Date.now() - began;
     await read(`const script = "const request = new XMLHttpRequest(); try { request.open('GET', '${address}app/program/9.wasm', false); request.send(); postMessage(request.status); } catch (error) { postMessage(String(error)); }";
@@ -166,6 +166,7 @@ try {
   await kept('to keep the app');
   await stop();
   assert.deepEqual(await works('the app without the server'), {title, isolated: false});
+  assert.deepEqual(await works('the page at an address of its own, without the server', '~notes'), {title, isolated: false});
   await start();
   asked = [];
   await works('the app with the server again');

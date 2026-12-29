@@ -96,6 +96,8 @@
 ---   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all files
 ---   are cached. On later loads, it requests `files.json` and the page from the network, and downloads only files
 ---   that changed. From then on, a part of the program that does not match its index never reaches the program.
+---   An address `~NAME` beside `index.html` shows `index.html` too, so a page can use the name, such as for one of
+---   several documents. For the first visit, the server must also answer it with `index.html`.
 ---
 --- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor caches
 --- all files in `files.json`. `--online <files>` takes a comma-separated list of the site's own files and folders to
