@@ -611,19 +611,19 @@ local function test_stage_takes_a_link_for_what_it_leads_to(tmp: string)
 end
 
 --- Two programs that each link the project's `lib` stage its files once, under their real names. A link stays its own
---- name where it leads to what the walk skips, or where its place or its own name gives the file another role.
+--- name where it leads to a file or to what a walk skips, or where its place gives the files another role.
 local function test_stage_reads_a_file_once_however_many_links_lead_to_it(tmp: string)
-  for _, dir in ipairs({ "lib", "apps/a", "apps/b", "cmd/c", "bin", "static", "testdata" }) do
+  for _, dir in ipairs({ "lib", "apps/a", "apps/b", "cmd/c", "bin", "static", "testdata", "sub/.git", "sub/notes" }) do
     assert(Fs.mkdirs(tmp .. "/" .. dir))
   end
   assert(Fs.write(tmp .. "/lib/util.tl", "return {}\n"))
   assert(Fs.write(tmp .. "/bin/tool.tl", "return {}\n"))
+  assert(Fs.write(tmp .. "/sub/notes/a.md", "A note.\n"))
   assert(Fs.write(tmp .. "/apps/a/main.tl", "return {}\n"))
   for link, target in pairs({
       ["apps/a/lib"] = "../../lib", ["apps/b/lib"] = "../a/lib", ["cmd/c/lib"] = "../../lib",
-      ["apps/a/util.tl"] = "../../lib/util.tl", ["apps/a/up"] = "..",
-      ["apps/a/other_test.tl"] = "../../lib/util.tl", ["apps/b/tool.tl"] = "../../bin/tool.tl",
-      ["static/util.tl"] = "../lib/util.tl", ["testdata/lib"] = "../lib",
+      ["apps/a/up"] = "..", ["cmd/c/main.tl"] = "../../apps/a/main.tl", ["apps/b/tools"] = "../../bin",
+      ["static/lib"] = "../lib", ["testdata/lib"] = "../lib", ["notes"] = "sub/notes",
   }) do
     assert(Fs.symlink(target, tmp .. "/" .. link))
   end
@@ -634,7 +634,9 @@ local function test_stage_reads_a_file_once_however_many_links_lead_to_it(tmp: s
     staged[#staged + 1] = row:text(1)
   end
   local said = table.concat(staged, " ")
-  assert(said == "apps/a/main.tl apps/a/other_test.tl apps/b/tool.tl lib/util.tl static/util.tl testdata/lib/util.tl", said)
+  assert(said == "apps/a/main.tl apps/b/tools/tool.tl cmd/c/main.tl lib/util.tl static/lib/util.tl testdata/lib/util.tl", said)
+  local linked = assert(handle.db:rows("SELECT path FROM linked"))
+  assert(#linked == 1 and support.nth(linked, 1):text(1) == "notes/a.md", "a checkout inside the tree is read only through the link")
   assert(work.close(handle))
 end
 

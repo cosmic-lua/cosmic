@@ -168,8 +168,13 @@ local function document_of(s: Session, params: protocol.DocumentParams, text?: s
     local path = protocol.path_of(uri)
     local name: string? = nil
     if path ~= nil then name = protocol.below(path, s.root) end
-    -- A file opened through a link is the module that the build knows by the file's real name.
-    if name ~= nil then name = real_name.of(s.root, name, identity.skip_input) or name end
+    -- A file opened through a link to its directory is the module that the build knows by the real name. The directory is
+    -- resolved, not the file, because a new file is not saved yet.
+    local directory, base = (name or ""):match("^(.+)/([^/]+)$")
+    if directory ~= nil and base ~= nil then
+      local real = real_name.of(s.root, directory, identity.skip_input)
+      if real ~= nil then name = real .. "/" .. base end
+    end
     document = check.document(uri, name or path or uri, text, name == nil)
     s.documents[uri] = document
     check.opened(s.checker, document)
