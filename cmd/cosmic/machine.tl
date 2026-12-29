@@ -7,6 +7,7 @@ local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
+local MachinePage = require("cmd.cosmic.machine_page")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
@@ -175,6 +176,11 @@ local function run(read: verb_spec.Read): integer
     if path == nil then return undone(why) end
     at = path
   end
+  local port = read.line.integers["--page"]
+  if port ~= nil and at ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page and --listen each serve until a signal: start one machine for each")
+  end
+  local keys = MachinePage.keys(Env.get)
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
@@ -191,6 +197,13 @@ local function run(read: verb_spec.Read): integer
   end
   if at ~= nil then
     local served, unserved = listen(at)
+    return if served ~= nil then bare.ok else undone(unserved) end
+  end
+  if port ~= nil then
+    if keys == nil then
+      return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
+    end
+    local served, unserved = MachinePage.serve(port, assert(read.line.values["--site"]), keys)
     return if served ~= nil then bare.ok else undone(unserved) end
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
@@ -221,10 +234,10 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--listen` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--listen` or `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
-  tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test" },
+  tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
 }
 
 return verb

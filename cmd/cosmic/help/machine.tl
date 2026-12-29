@@ -21,6 +21,10 @@
 --- and output, until a signal arrives. A client can start any program with the rights of this user. To limit a client, run
 --- this command in `cosmic sandbox` or in a container. The socket file has mode 0600.
 ---
+--- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. The page can then
+--- connect to each `--socket`, and to one more, `computer`, where this command serves a machine. It prints the address
+--- where you sign in with a passkey. `cosmic docs page` describes it.
+---
 ---     cosmic machine --listen computer.sock
 ---     cosmic machine home.db --socket computer.sock
 --- @public
@@ -29,16 +33,19 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--socket <path>]... [<file>]",
+  usage = "[--encrypted] [--listen <path>] [--page <port>] [--socket <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
+    { line = "--page 8100", about = "give the page of use.cosmic.as a machine of this computer" },
     { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
   },
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
+    ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },
+    ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--socket"] = { value = "path", about = "a Unix socket for the programs (repeatable)" },
   },
 }
