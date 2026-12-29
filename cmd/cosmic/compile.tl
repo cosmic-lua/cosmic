@@ -202,7 +202,7 @@ local function packed(files: {string}, pack: string, complain: function(string))
     complain("this cosmic has no boot hash, by which a run finds a compiled program: use a complete one")
     return bare.undone
   end
-  local ok, why = Fs.write_output(pack, text)
+  local ok, why = Flags.write(pack, text)
   if not ok then
     complain(said(pack, tostring(why)))
     return bare.undone

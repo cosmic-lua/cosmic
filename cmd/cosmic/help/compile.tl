@@ -39,7 +39,7 @@ local command: Flags.Command = {
   },
   spec = {
     ["-o"] = { value = "dir", about = "write <name>.lua for each file in this directory" },
-    ["--pack"] = { value = "file", about = "write whole programs to this file, which COSMIC_COMPILED names for a run" },
+    ["--pack"] = { value = "file", about = "write whole programs to this file, which COSMIC_COMPILED names for a run", dash = "output" },
     ["--errors"] = { about = "list each type error and refusal, not only the count" },
     ["--root"] = { value = "dir", about = "resolve module names relative to this directory (default: here)" },
   },
