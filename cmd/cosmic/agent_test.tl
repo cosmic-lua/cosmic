@@ -180,13 +180,13 @@ local function test_budget_ends_a_turn()
     { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" }, text_reply("never") })
   assert(r.code ~= 0 and #a.sent == 1 and r.err:find("the turn's budget is spent: 1 request, of 1", 1, true) ~= nil,
     r.err)
-  assert(r.err:find("continue with `cosmic agent ask %-%-session %d+ 'go on'` and a larger %-%-budget") ~= nil, r.err)
+  assert(r.err:find("continue with `cosmic agent ask %-%-session %w+ 'go on'` and a larger %-%-budget") ~= nil, r.err)
   -- A prompt with a budget is kept as blocks, and the sessions list still shows its words.
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("%$0%.000%s+go\n?$") ~= nil, listed.out)
   local rows = cli({ "sessions", "--json" }, KEYED, {})
   local _, sessions = listed.out:gsub("\n", "")
-  local _, objects = rows.out:gsub('{"context":%d+,"cost":[%d.]+,"first":"[^\n]*","id":%d+,[^\n]+}\n', "")
+  local _, objects = rows.out:gsub('{"context":%d+,"cost":[%d.]+,"first":"[^\n]*","id":"%w+",[^\n]+}\n', "")
   assert(rows.code == 0 and objects == sessions - 1, rows.out)
   lost = true
   for _, words in ipairs({ { "sessions" }, { "sessions", "--json" } }) do
@@ -264,7 +264,7 @@ local function test_json_rpc_and_resume_on_the_command_line()
   for line in (r.out .. "\n"):gmatch("([^\n]*)\n") do
     lines[#lines + 1] = line
   end
-  assert(r.code == 0 and assert(lines[1]):find('^{"id":%d+,"type":"session"}$') ~= nil, r.out)
+  assert(r.code == 0 and assert(lines[1]):find('^{"id":"%w+","type":"session"}$') ~= nil, r.out)
   assert(r.out:find('{"input":{"code":"print(1)"},"name":"run","type":"tool"}', 1, true) ~= nil, r.out)
   assert(r.out:find('{"is_error":false,"name":"run","type":"result"}', 1, true) ~= nil, r.out)
   assert(lines[#lines] == '{"ok":true,"type":"end"}', r.out)
@@ -353,13 +353,13 @@ local function test_sessions_are_kept_and_go_on()
   local list = cli({ "sessions" }, KEYED, {})
   assert(list.code == 0 and list.out:find("claude%-sonnet%-5%-6%s+4%s+0%s+%$0%.000%s+first") ~= nil, list.out)
   assert(list.out:find("^%s*id%s+started%s+model%s+msgs%s+context%s+cost%s+first prompt\n") ~= nil, list.out)
-  local id = list.out:match("\n%s*(%d+)")
+  local id = list.out:match("\n(%w+)")
   assert(id ~= nil)
   r, a = cli({ "ask", "--session", id, "third" }, KEYED, { text_reply("three") })
   local third, _ = Json.to_array(sent(a, 1)["messages"])
   assert(r.code == 0 and third ~= nil and #third == 5)
   assert(cli({ "ask", "--session", "999", "x" }, KEYED, {}).err:find("no session 999") ~= nil)
-  assert(cli({ "ask", "--session", "x", "x" }, KEYED, {}).code == Flags.REFUSED)
+  assert(cli({ "ask", "--session", "../x", "x" }, KEYED, {}).code == Flags.REFUSED)
   assert(cli({ "ask", "--model", "mythos", "x" }, KEYED, {}).err:find("opus, sonnet or haiku") ~= nil)
   assert(cli({ "sessions", "x" }, KEYED, {}).code == Flags.REFUSED)
   -- show prints a kept session as Markdown: by --session, or the newest here.
@@ -372,7 +372,7 @@ local function test_sessions_are_kept_and_go_on()
   assert(second["type"] == "message" and second["model"] == "claude-sonnet-5-6" and tostring(second["at"]):find("^20%d%d%-.*Z$") == 1, lines.out)
   assert(cli({ "show" }, KEYED, {}).code == 0)
   assert(cli({ "show", "--session", "999" }, KEYED, {}).err:find("no session 999", 1, true) ~= nil)
-  assert(cli({ "show", "--session", "x" }, KEYED, {}).code == Flags.REFUSED)
+  assert(cli({ "show", "--session", "../x" }, KEYED, {}).code == Flags.REFUSED)
   assert(cli({ "show", "x" }, KEYED, {}).code == Flags.REFUSED)
   -- --continue goes on with the newest session and says so; ask alone starts one; --fork copies one.
   r, a = cli({ "ask", "--continue", "fourth" }, KEYED, { text_reply("four") })
@@ -413,7 +413,7 @@ local function test_sessions_are_kept_and_go_on()
     assert(r.code == 0 and went ~= nil and #went == 3 and r.err:find("continuing session", 1, true) ~= nil, r.err)
   end
   -- A session another run holds is left alone by a fresh run, and refused when asked for.
-  local newest = assert(cli({ "sessions" }, KEYED, {}).out:match("\n%s*(%d+)"))
+  local newest = assert(cli({ "sessions" }, KEYED, {}).out:match("\n(%w+)"))
   local lock = assert(sys.open(home .. "/.local/share/cosmic/agent/held-" .. newest .. ".lock",
     sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.flock(lock, "exclusive", 0))
@@ -616,7 +616,8 @@ local function test_a_model_of_any_name_stays_at_its_root()
     return { status = 500, headers = {}, body = Stream.from_string("") }
   end
   cli({ "chat", "--provider", "openai", "--model", "meta/llama" }, env, {}, { "one", "/model meta/other", "two" })
-  env["COSMIC_AGENT_HELD"], env["COSMIC_AGENT_GOES_ON"] = "1", "1 off"
+  local id = cli({ "sessions", "--json" }, KEYED, {}).out:match('"id":"(%w+)"')
+  env["COSMIC_AGENT_HELD"], env["COSMIC_AGENT_GOES_ON"] = "1", assert(id) .. " off"
   cli({ "chat", "--provider", "openai", "--model", "meta/llama" }, env, {}, { "three" })
   answering = nil
   assert(#asked >= 3, table.concat(asked, "\n"))
@@ -710,7 +711,12 @@ local function test_a_chat_begins_anew()
   assert(#a.sent == 2 and said(a, 2):find("old", 1, true) == nil and said(a, 2):find("new", 1, true) ~= nil, r.err)
   r = cli({ "rpc" }, KEYED, {}, { '{"type":"prompt","text":"go"}' }, { '{"type":"clear"}', '{"type":"abort"}' })
   assert(r.out:find('"type":"clear"', 1, true) ~= nil, r.out)
-  r = cli({ "show", "--session", "1" }, KEYED, {})
+  local ids: mut {string} = {}
+  for id in cli({ "sessions", "--json" }, KEYED, {}).out:gmatch('"id":"(%w+)"') do
+    ids[#ids + 1] = id
+  end
+  -- The newest is first.
+  r = cli({ "show", "--session", ids[#ids]! }, KEYED, {})
   assert(r.out:find("> first\n\none\n\n---\n\n*The agent begins anew here.*\n\n> second\n", 1, true) ~= nil, r.out)
 end
 

@@ -286,7 +286,7 @@ local function test_a_continued_session_moves_its_branch_forward(tmp: string)
   local db = assert(Sessions.open(":memory:"))
   local id = assert(Sessions.start(db, "/", "m", 0))
   local other = assert(Sessions.start(db, "/", "m", 0))
-  local function run_of(session: integer, script: {string}, sent?: mut {string}): AgentGithub.Forge
+  local function run_of(session: string, script: {string}, sent?: mut {string}): AgentGithub.Forge
     return { ...forge_of(script, sent), pushed = assert(Sessions.pushed(db, session)),
       keep = function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
         return Sessions.keep_push(db, session, repo, branch, oid)

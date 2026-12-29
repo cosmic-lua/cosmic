@@ -78,7 +78,7 @@ local class Prompt
   end
 
   --- The session that this shell began, or false.
-  function session(self): integer | false
+  function session(self): string | false
     local dir, _ = Fs.data_dir("cosmic", { environment = self:env() })
     local path = if dir ~= nil then dir .. "/agent/sessions.db" else "" end
     if path == "" or Fs.stat(path) == nil then return false end
@@ -96,9 +96,9 @@ local class Prompt
     local shell = self.shell
     local session = self:session()
     local argv: mut {string} = { "cosmic", "agent", "ask" }
-    if session is integer then
+    if session is string then
       argv[#argv + 1] = "--session"
-      argv[#argv + 1] = tostring(session)
+      argv[#argv + 1] = session
       -- What was chosen since goes for the shell's own session too.
       local env = self:env()
       local function get(name: string): string? return env[name] end
@@ -110,7 +110,7 @@ local class Prompt
       end
     end
     argv[#argv + 1] = "-"
-    local about = if session is integer then "" else " " .. self.mark end
+    local about = if session is string then "" else " " .. self.mark end
     local text = String.as_utf8(line) .. "\n\n(From the prompt of `cosmic sh`" .. about .. ", in " .. String.as_utf8(shell.cwd) .. "."
     if #self.ran > 0 then
       text = text .. " What ran there since you were last asked, with the status of each that failed, and without what it printed. " ..

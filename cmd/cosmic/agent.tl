@@ -35,7 +35,7 @@
 --- `ask --json` and `rpc` print events instead, one JSON object per line, each emitted after its state is saved
 --- (except deltas):
 ---
----     {"type":"session","id":7}            the session (rpc adds
+---     {"type":"session","id":"k3x9a"}      the session (rpc adds
 ---                                          "unfinished", true or false,
 ---                                          and "model", which answers)
 ---     {"type":"message","message":{...},"at":"...","model":"..."}
@@ -137,7 +137,6 @@ local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
-local Number = require("cosmic.number")
 local String = require("cosmic.string")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -378,7 +377,7 @@ local record Again
   --- New grants for when the session does not start with them, or empty when it continues without them.
   granted: {string}
   --- The session.
-  id: integer
+  id: string
   --- Whether auto mode is on.
   auto: boolean
   openings: Openings
@@ -406,7 +405,7 @@ local record Run
   --- Restart state to use after the session is granted a path.
   mut again?: Again
   --- Session ID to resume in a restarted session.
-  mut again_id?: integer
+  mut again_id?: string
   --- On macOS, a marker placed in each policy ([`Sandbox.mark`]) to identify processes started by the run's commands
   --- and sandboxed MCP servers so they can be terminated when the run ends.
   mut mark?: string
@@ -552,7 +551,7 @@ local GOES_ON <const> = "COSMIC_AGENT_GOES_ON"
 --- Returns the value for GOES_ON, or "" for a session's first start.
 local function goes_on(r: Run): string
   local from = r.from
-  return if from == nil then "" else tostring(from.id) .. (if from.auto then " on" else " off" end) end
+  return if from == nil then "" else from.id .. (if from.auto then " on" else " off" end) end
 end
 
 --- Resolves `path` even when only a prefix exists: resolves its nearest existing ancestor to its real path and
@@ -753,10 +752,10 @@ end
 --- Locks session `id` for this run so no other run appends to it at the same time. Returns the lock descriptor, nil
 --- and "" if another run holds the lock, or nil and an error. The lock ends when the descriptor closes or the run
 --- ends.
-local function hold_session(r: Run, id: integer): integer?, string
+local function hold_session(r: Run, id: string): integer?, string
   local dir, why = Fs.data_dir("cosmic", { environment = r.environment })
   if dir == nil then return nil, "no data directory: " .. tostring(why) end
-  local path = dir .. "/agent/held-" .. tostring(id) .. ".lock"
+  local path = dir .. "/agent/held-" .. id .. ".lock"
   local fd, open_why = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180)
   if fd == nil then return nil, path .. ": " .. tostring(open_why) end
   local locked, lock_why, errno = sys.flock(fd, "exclusive", 0)
@@ -1134,9 +1133,10 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if id ~= nil then
     -- On restart, keep the previous session regardless of the command line.
   elseif given ~= nil then
-    local n, _ = Number.integer(given)
-    if n == nil then return nil, { why = "--session takes a session's id", code = bare.refused } end
-    id = n
+    if not Sessions.is_id(given) then
+      return nil, { why = "--session takes a session's id", code = bare.refused }
+    end
+    id = given
   elseif got.set["--continue"] == true or newest or fork then
     local latest, why = Sessions.latest(db, here)
     if latest == nil then return nil, { why = tostring(why), code = bare.undone } end
@@ -1151,7 +1151,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local fd, hold_why = hold_session(r, id)
     if fd == nil then
       return nil, {
-        why = if hold_why ~= "" then hold_why else "session " .. tostring(id) .. " is in use by another run" end,
+        why = if hold_why ~= "" then hold_why else "session " .. id .. " is in use by another run" end,
         code = bare.undone,
       }
     end
@@ -1165,7 +1165,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local held: {Json.Value} = {}
   local kept_model: string? = nil
   local restarts, ended = 0, true
-  local forked: integer? = nil
+  local forked: string? = nil
   if id ~= nil then
     local loaded, why = Sessions.load(db, id)
     if loaded == nil then return refused(tostring(why), bare.undone) end
@@ -1183,7 +1183,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if github ~= nil and pushed_by ~= nil then
     local read, read_why = Sessions.pushed(db, pushed_by)
     if read == nil then
-      return refused("session " .. tostring(pushed_by) .. ": pushed branches: " .. tostring(read_why), bare.undone)
+      return refused("session " .. pushed_by .. ": pushed branches: " .. tostring(read_why), bare.undone)
     end
     pushed = read
   end
@@ -1217,7 +1217,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies the source session; this run continues in the copy and leaves the original unchanged.
-    local started: integer? = nil
+    local started: string? = nil
     local why: Failure? = nil
     if forked ~= nil then
       started, why = Sessions.fork(db, forked, here, model, now)
@@ -1233,16 +1233,16 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     end
     local fd, hold_why = hold_session(r, started)
     if fd == nil then
-      return refused(if hold_why ~= "" then hold_why else "session " .. tostring(started) ..
+      return refused(if hold_why ~= "" then hold_why else "session " .. started ..
           " is in use by another run" end, bare.undone)
     end
     lock = fd
     if forked ~= nil then
-      r.io.err("cosmic: agent: session " .. tostring(started) .. ", forked from session " .. tostring(forked))
+      r.io.err("cosmic: agent: session " .. started .. ", forked from session " .. forked)
     end
   elseif #held > 0 and r.again_id == nil then
     local unfinished = if not ended then ", finishing the unfinished turn first" else "" end
-    r.io.err("cosmic: agent: continuing session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
+    r.io.err("cosmic: agent: continuing session " .. id .. " (" .. String.counted(#held, "message") ..
         ", " .. model .. unfinished .. ")")
   end
   if #held == 0 and r.again_id == nil and got.values["--model"] == nil and (chosen.provider.name ~= "anthropic" or #signed_in(r) > 1) then
@@ -1530,7 +1530,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     if not ok then
       -- A spent turn is over: resuming finds nothing to finish, so continue with a new prompt.
       local next_step = if s.spent then
-        "; continue with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
+        "; continue with `cosmic agent ask --session " .. (s.id or "") .. " 'go on'` and a larger --budget" else
         "" end
       r.complain("ask: " .. tostring(trouble) .. next_step)
       return if s.spent or s.stopped then bare.failed else bare.undone end
@@ -1601,7 +1601,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     end
   end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
-    if json then emit(r, { type = "session", id = s.id or 0 }) end
+    if json then emit(r, { type = "session", id = s.id or "" }) end
     -- Finish any turn left unfinished by the last run first, rather than leaving it for a later start that would not
     -- know the prompt.
     if s:unfinished() then
@@ -1906,7 +1906,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         end
       end
     end
-    emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished(), model = String.as_utf8(s.model) })
+    emit(r, { type = "session", id = s.id or "", unfinished = s:unfinished(), model = String.as_utf8(s.model) })
     while true do
       local c = table.remove(queue, 1)
       if c == nil then
@@ -2009,10 +2009,10 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     r.io.err("sessions: none in " .. cwd(r))
     return bare.ok
   end
-  local lines: mut {string} = { string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s\n", "id", "started", "model", "msgs",
+  local lines: mut {string} = { string.format("%-5s  %-19s  %-17s  %4s  %7s  %7s  %s\n", "id", "started", "model", "msgs",
     "context", "cost", "first prompt") }
   for _, e in ipairs(list) do
-    lines[#lines + 1] = string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s\n", e.id, e.started, e.model, e.messages,
+    lines[#lines + 1] = string.format("%-5s  %-19s  %-17s  %4d  %7s  %7s  %s\n", e.id, e.started, e.model, e.messages,
       tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first))
   end
   return bare.written(r.complain, r.io.out(table.concat(lines)))
@@ -2033,15 +2033,14 @@ local function show(r: Run, got: Flags.Parsed): integer
     r.complain("show: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "show" }))
     return bare.refused
   end
-  local id: integer? = nil
+  local id: string? = nil
   local given = got.values["--session"]
   if given ~= nil then
-    local n, _ = Number.integer(given)
-    if n == nil then
+    if not Sessions.is_id(given) then
       r.complain("show: --session takes a session's id")
       return bare.refused
     end
-    id = n
+    id = given
   end
   local db, why = store(r)
   if db == nil then
@@ -2060,7 +2059,7 @@ local function show(r: Run, got: Flags.Parsed): integer
   -- Reports when the session is missing or gone.
   local function lost(began: (integer | false)?, began_why: Failure?): integer
     local _, _ = db:close()
-    r.complain("show: " .. (if began == nil then tostring(began_why) else "no session " .. tostring(id) end))
+    r.complain("show: " .. (if began == nil then tostring(began_why) else "no session " .. id end))
     return bare.undone
   end
   local began, began_why = Sessions.began(db, id)
@@ -2389,7 +2388,7 @@ end
 
 --- Returns the conversation of session `id` (held by this process) and what its judge uses. Returns `last` unchanged
 --- while the session has no new messages.
-local function talk_of(r: Run, got: Flags.Parsed, id?: integer, last?: Auto.Talk): (Auto.Talk) | (nil, Failure)
+local function talk_of(r: Run, got: Flags.Parsed, id?: string, last?: Auto.Talk): (Auto.Talk) | (nil, Failure)
   if id == nil then return nil, Failure.new("the session has not reported its id") end
   local db, why = store(r)
   if db == nil then return nil, why end
@@ -3268,7 +3267,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
     opens = sub == "ask" or sub == "resume" or (sub == "chat" and to.tty()) }
   local going = if to.env("COSMIC_AGENT_HELD") == "1" then to.env(GOES_ON) else nil end
   if going ~= nil and going ~= "" then
-    r.again_id = math.tointeger(tonumber(going:match("^%d+") or ""))
+    r.again_id = going:match("^%S+")
     r.auto = going:find(" on", 1, true) ~= nil
   end
   if sub == "serve" then return serve(r, parsed, argv) end

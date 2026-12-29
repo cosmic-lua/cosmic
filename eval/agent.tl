@@ -1806,19 +1806,20 @@ end
 
 --- What the session of a run spent, from `db`: the newest session whose directory's name holds `marker`.
 function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
-  local found, _ = db:rows("SELECT id FROM sessions WHERE instr(cwd, ?1) > 0 ORDER BY id DESC LIMIT 1",
+  -- An older cosmic, which a run can compare with, has numbers as ids.
+  local found, _ = db:rows("SELECT CAST(id AS TEXT) FROM sessions WHERE instr(cwd, ?1) > 0 ORDER BY rowid DESC LIMIT 1",
     { { text = marker } })
   local row = found and found[1]
   if row == nil then return nil end
-  local id = row:integer(1)
+  local id = row:text(1)
   local r, _ = db:rows("SELECT count(*), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), " ..
       "coalesce(sum(cache_read), 0), coalesce(sum(coalesce(cache_write_5m, 0) + coalesce(cache_write_1h, 0)), 0), " ..
-      "coalesce(sum(cost), 0.0), coalesce(sum(ms), 0) FROM requests WHERE session = ?1", { { integer = id } })
+      "coalesce(sum(cost), 0.0), coalesce(sum(ms), 0) FROM requests WHERE session = ?1", { { text = id } })
   local o, _ = db:rows("SELECT count(*), coalesce(sum(tool = 'run'), 0) FROM outputs WHERE session = ?1",
-    { { integer = id } })
+    { { text = id } })
   -- What the model read of each call, where that is less than the whole.
   local calls, _ = db:rows("SELECT tool, input, coalesce(shown, text) FROM outputs WHERE session = ?1 ORDER BY rowid",
-    { { integer = id } })
+    { { text = id } })
   -- A helper's name starts with a small letter, after no other word (MyHost.x).
   local helpers: mut {string: integer} = {}
   local resends, sorts = 0, 0
@@ -1849,9 +1850,9 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
   -- A request whose stream failed at once is kept with status 200, mostly with no usage, and sent again.
   local first, _ = db:rows("SELECT cache_read, coalesce(input_tokens, 0) + cache_read + " ..
       "coalesce(cache_write_5m, 0) + coalesce(cache_write_1h, 0) FROM requests WHERE session = ?1 AND status = 200 AND cache_read IS NOT NULL " ..
-      "ORDER BY rowid LIMIT 1", { { integer = id } })
+      "ORDER BY rowid LIMIT 1", { { text = id } })
   local refusals, _ = db:rows("SELECT text FROM outputs WHERE session = ?1 AND tool = 'run' AND " ..
-      "instr(text, 'The checker refused the snippet') = 1", { { integer = id } })
+      "instr(text, 'The checker refused the snippet') = 1", { { text = id } })
   local codes: mut {string: integer} = {}
   local causes: mut {string: integer} = {}
   local guesses: mut {string: integer} = {}
@@ -1882,7 +1883,7 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
   -- agent by a request of its own. An older tool's database may have no such table.
   local summed, _ = db:rows("SELECT count(*) FROM messages WHERE session = ?1 AND json_type(message, '$.content') = 'array' " ..
       "AND EXISTS (SELECT 1 FROM json_each(message, '$.content') WHERE type = 'object' AND value ->> '$.type' = 'compaction')",
-    { { integer = id } })
+    { { text = id } })
   local compacted = summed and summed[1]
   local req, out = r and r[1], o and o[1]
   if req == nil or out == nil then return nil end
