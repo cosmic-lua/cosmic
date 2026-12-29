@@ -38,8 +38,10 @@ Models.ALL = {
   { name = "helium", model = "gemini-helium", provider = "gemini" },
   { name = "lite", model = "gemini-3.5-flash-lite", provider = "gemini" },
 }
-Models.FIRST = { anthropic = "opus", openai = "sol", gemini = "helium", openrouter = "anthropic/claude-sonnet-5.6" }
-Models.SMALL = { anthropic = "haiku", openai = "luna", gemini = "lite", openrouter = "anthropic/claude-haiku-5.5" }
+Models.FIRST = { anthropic = "opus", openai = "sol", gemini = "helium", openrouter = "anthropic/claude-sonnet-5.6",
+  claude = "claude/opus" }
+Models.SMALL = { anthropic = "haiku", openai = "luna", gemini = "lite", openrouter = "anthropic/claude-haiku-5.5",
+  claude = "claude/haiku" }
 
 --- Returns the models of `provider` that have a short name, the most able first.
 function Models.of(provider: string): {Models.Model}

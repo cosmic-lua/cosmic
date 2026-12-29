@@ -849,13 +849,16 @@ local function told(r: Run, note: Auto.Note): string
 end
 
 --- Returns the judge options for a session on `on`.
-local function judge_on(on: Choice.Backend): Judge.Options
-  return { provider = on.provider, model = Models.id(Models.SMALL[on.provider.name]!), sign = on.sign, base_url = on.base_url }
+local function judge_on(r: Run, on: Choice.Backend): Judge.Options
+  local small = Models.SMALL[on.provider.name]!
+  -- A provider with a process of its own waits there for the call that is judged, so the judge gets another one.
+  local own = if on.provider.close ~= nil then Choice.backend(r.io.env, { provider = on.provider.name, model = small }) else nil end
+  return { provider = (own or on).provider, model = Models.id(small), sign = on.sign, base_url = on.base_url }
 end
 
 --- Returns the conversation of `s` (a session of this process on `on`) for its judge.
 local function talk_in(r: Run, s: Agent.Session, on: Choice.Backend): Auto.Talk
-  return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send }, keep = function(request: Sessions.Request)
+  return { messages = s.messages, judge = { ...judge_on(r, on), send = r.io.send }, keep = function(request: Sessions.Request)
     local db, id = s.db, s.id
     if db == nil or id == nil then return end
     -- Recording a request's cost is best-effort and does not fail the action.
@@ -1622,6 +1625,8 @@ local function changes_model(r: Run, got: Flags.Parsed, s: Agent.Session, name: 
   if budget ~= nil and budget.cost ~= nil and not on.provider.reports_cost and Agent.cost(on.model, {}) == nil then
     return "pricing is unknown for " .. on.model .. ", so --budget cost cannot be tracked"
   end
+  local ends = s.provider.close
+  if ends ~= nil then ends() end
   s.model, s.provider, s.sign, s.base_url = on.model, on.provider, on.sign, on.base_url
   s.effort = got.values["--effort"] or Agent.effort(on.model)
   -- The cache that is kept warm is the other model's.
@@ -2214,12 +2219,31 @@ end
 
 --- Builds the session's own policy ([`Policy.session`]) for `got` in `here`, with `tools` (made from `config`), MCP
 --- `servers`, and real paths of images and clips in `media`. The session runs unheld if a server runs unsandboxed or
---- names a socket. It is refused if any part of the policy cannot be built.
+--- names a socket. It is refused if any part of the policy cannot be built. `resumes` says that it goes on with the newest
+--- session.
 local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy, config: Policy.Config,
-                              servers: {AgentMcp.Server}, media: {string}): Holding
+                              servers: {AgentMcp.Server}, media: {string}, resumes: boolean): Holding
   local connect: mut {string} = {}
+  -- Returns the model of the session that continues here, or nil for a fresh one. The session meets an error here again.
+  local function kept_model(): string?
+    local id: (string | false)? = got.values["--session"]
+    if id == nil and not (resumes or got.set["--continue"] == true or got.set["--fork"] == true) then
+      return nil
+    end
+    local db, _ = store(r)
+    if db == nil then return nil end
+    local _ <close> = Defer.new(function() local _, _ = db:close() end)
+    if id == nil then id = Sessions.latest(db, here) end
+    if not (id is string) then return nil end
+    local model, _ = Sessions.model(db, id)
+    return if model is string then model else nil end
+  end
   -- Anthropic's is always open. Another provider's is open when it is asked for or its key is set.
-  local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or Choice.provider(got.values["--model"] or "")
+  local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or
+    Choice.provider(got.values["--model"] or kept_model() or r.io.env(CHOSEN) or "")
+  if wanted == "claude" then
+    return { why = "Claude Code answers, which needs its own files and sign-in", unheld = true }
+  end
   local signed = " " .. table.concat(signed_in(r), " ") .. " "
   for _, name in ipairs(Keys.PROVIDERS) do
     if name ~= "anthropic" and name ~= wanted and signed:find(" " .. name .. " ", 1, true) == nil then
@@ -2325,7 +2349,7 @@ local function talk_of(r: Run, got: Flags.Parsed, id?: string, last?: Auto.Talk)
   if loaded == nil then return nil, load_why end
   local on, stop = backend(r, with_model(r, got, loaded.model), loaded.model)
   if on == nil then return nil, Failure.new(stop.why) end
-  return { messages = loaded.messages, judge = judge_on(on), keep = function(request: Sessions.Request)
+  return { messages = loaded.messages, judge = judge_on(r, on), keep = function(request: Sessions.Request)
     local own, _ = store(r)
     if own == nil then return end
     local _, _ = Sessions.request(own, id, { ...request, build = build() })
@@ -2493,7 +2517,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     return bare.undone
   end
   local words, media = with_real_names(r, argv, here, tools)
-  local holding = session_policy(r, got, here, tools, config, servers, media)
+  local holding = session_policy(r, got, here, tools, config, servers, media, name == "resume")
   local held_to = holding.policy
   if held_to == nil then
     if holding.unheld then
@@ -2930,7 +2954,7 @@ local function model(r: Run, got: Flags.Parsed): integer
     return bare.written(r.complain, r.io.out("Cleared: a new session uses the first provider whose key is set.\n"))
   end
   local signed = signed_in(r)
-  if #signed == 0 then
+  if #signed == 0 and (name == nil or Choice.provider(name) ~= "claude") then
     r.complain("model: no provider key is set; run cosmic agent key to add one")
     return bare.undone
   end
