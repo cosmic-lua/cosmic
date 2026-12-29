@@ -106,7 +106,8 @@ async function answer(event, name) {
   else if (!set) { set = await known('now'); now ??= set; }
   if (set && digest) try { return await file({...set, files: {[name]: digest}}, name); } catch (error) { console.warn(error.message); return Response.error(); }
   if (set && Object.hasOwn(set.files, name)) try { return await file(set, name); } catch (error) { console.warn(error.message); }
-  return fetch(request);
+  // A worker that fails here writes an error for a fetch that the page itself catches.
+  return fetch(request).catch(() => Response.error());
 }
 
 addEventListener('install', event => {
