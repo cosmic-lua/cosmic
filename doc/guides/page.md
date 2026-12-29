@@ -55,7 +55,7 @@ you sign in again after each start.
 ## another host
 
 `cosmic machine --page` is one host of the page. The protocol is small,
-so you can write another one: [host.md](host.md) describes it, with a
-complete host in Python.
+so you can write another one: [host.md](host.md) describes it, and
+[host.py](host.py) is a complete host in Python.
 
 [`cosmic.machine`]: ../../cosmic/machine.tl

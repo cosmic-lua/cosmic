@@ -1,8 +1,9 @@
---- `cosmic machine --page` and the host in Python of doc/guides/host.md run as programs, with a page and a Unix socket
+--- `cosmic machine --page` and the host in Python, doc/guides/host.py, run as programs, with a page and a Unix socket
 --- that this test plays.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -15,9 +16,10 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local WebSocket = require("cosmic.http.websocket")
+local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
 
-Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" }, { path = "doc/guides/host.md", letters = "r" } }, loopback = { "127.0.0.1" } }
+Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" }, { path = "doc/guides/host.py", letters = "r" } }, loopback = { "127.0.0.1" } }
 
 --- A page with a home folder of its own.
 local record Page
@@ -46,19 +48,6 @@ local record Options
   socket?: string
 end
 
---- Returns the words that start the host in Python, with its program in `tmp`, or nil if there is no Python here.
-local function python(tmp: string, port: integer, options: Options): {string}?
-  local program, _ = Proc.find("python3")
-  if program == nil then return nil end
-  local guide = assert(Fs.read("doc/guides/host.md"))
-  local text = assert(guide:match('```text\n(""".-\n)```\n'), "the guide has no program")
-  assert(Fs.write(tmp .. "/host.py", text))
-  local words: mut {string} = { program, tmp .. "/host.py", tostring(port), options.site or "http://localhost:1" }
-  local socket = options.socket
-  if socket ~= nil then words[#words + 1] = socket end
-  return words
-end
-
 --- Starts a host in `tmp` and runs `does` with it: the reference, or the one in Python.
 local function with_one(tmp: string, options: Options, in_python: boolean, does: function(page: Page))
   local env = Test.environment()
@@ -67,17 +56,19 @@ local function with_one(tmp: string, options: Options, in_python: boolean, does:
   local port = assert(taken.address.port)
   assert(taken:close())
   local how: Child.Options = { env = env, cwd = tmp, stdout = "stream", ends_with_parent = true, timeout_ns = Clock.seconds(60) }
+  local words: mut {string} = { "--page", tostring(port), "--site", options.site or "http://localhost:1" }
+  local socket = options.socket
+  if socket ~= nil then
+    words[#words + 1] = "--socket"
+    words[#words + 1] = socket
+  end
   local process: Child.Handle
   if in_python then
-    local words = python(tmp, port, options)
-    if words == nil then return end
-    process = assert(Child.start(words, how))
+    local program, _ = Proc.find("python3")
+    if program == nil then return end
+    process = assert(Child.start({ program, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, how))
   else
-    local words: mut {string} = { "machine", "--page", tostring(port) }
-    local site, socket = options.site, options.socket
-    if site ~= nil then words[#words + 1] = "--site=" .. site end
-    if socket ~= nil then words[#words + 1] = "--socket=" .. socket end
-    local started = Test.cosmic(words, how)
+    local started = Test.cosmic({ "machine", table.unpack(words) }, how)
     process = assert(Child.start(started.argv, started.options))
   end
   local lines = Stream.lines(assert(process.stdout_stream))
@@ -104,6 +95,16 @@ local function sign_in(page: Page): {string: string}
   local signed = ask(page, "POST", "/sign-in", {}, assert(Json.encode({ key = "mine", code = page.code })))
   assert(signed.status == 204)
   return { cookie = assert(assert(signed.headers["set-cookie"]):match("^[^;]+")) }
+end
+
+--- Returns the names of the sockets.
+local function names(page: Page, headers: {string: string}): string
+  local got = assert(Json.decode_object(ask(page, "GET", "/sockets", headers).body))
+  local all: mut {string} = {}
+  for _, name in ipairs(assert(Json.array_of(got["sockets"]))) do
+    all[#all + 1] = tostring(name)
+  end
+  return table.concat(all, " ")
 end
 
 --- Opens the socket `name` as the page does.
@@ -135,7 +136,7 @@ local function test_signs_in(tmp: string)
     local headers = sign_in(page)
     assert(ask(page, "POST", "/sign-in", {}, '{"key":"mine"}').status == 204, "a known key needs no code")
     assert(assert(Fs.read(page.home .. "/.config/cosmic/page-keys")):find("^%x+$") ~= nil, "it keeps a hash")
-    assert(ask(page, "GET", "/sockets", headers).body == '{"sockets":["computer"]}')
+    assert(names(page, headers) == "computer")
     Poll.run(function()
       assert(open(page, "computer", {}) == nil, "no cookie")
       assert(open(page, "computer", headers, "http://localhost:1") == nil, "a page at another port")
@@ -145,12 +146,12 @@ local function test_signs_in(tmp: string)
   end)
 end
 
---- Sends `lines` to the socket `computer`, and returns what it says until a program has ended: `eof`, `error`, `exit` and
+--- Sends `lines` to the socket `computer`, and returns what it says until `last` is there, or a program has ended: `eof`, `error`, `exit` and
 --- the status, or the number of an output and its bytes in base64.
-local function told(socket: WebSocket.Socket, lines: string): string
+local function told(socket: WebSocket.Socket, lines: string, last?: string): string
   assert(socket:send(lines, "binary"))
   local bytes = ""
-  while bytes:find('"exit".*\n') == nil do
+  while bytes:find(last or '"exit".*\n') == nil do
     bytes = bytes .. assert(socket:receive(Clock.seconds(30))).data
   end
   local all: mut {string} = {}
@@ -177,8 +178,39 @@ local function test_serves_a_machine(tmp: string)
       assert(all == "error, exit 126", all)
       assert(socket:send('{"id":"1","input":"aGVs"}\n{"id":"2","start":{"words":["sh","-c","sleep 30"]}}\n', "binary"))
       assert(socket:send("", "binary"))
-      heard(socket)
+      assert(heard(socket):find('"exit"', 1, true) ~= nil, "the program ends before the socket does")
       assert(socket:close())
+    end)
+  end)
+end
+
+--- The programs of a page end when it goes away without a word, and when the host ends.
+local function test_no_program_outlives_its_page(tmp: string)
+  with(tmp, {}, function(page)
+    local headers = sign_in(page)
+    -- Starts a program, and returns its number.
+    local function started(socket: WebSocket.Socket): integer
+      local one = told(socket, '{"id":"1","start":{"words":["sh","-c","echo $$; exec sleep 1000"]}}\n', '"output".*\n')
+      return assert(math.tointeger(tonumber((assert(Codec.unbase64(assert(one:match("^1 (.+)$")))):gsub("%s", "")))))
+    end
+    local function ends(pid: integer)
+      for _ = 1, 500 do
+        local alive, _ = sys.kill(pid, 0)
+        if not alive then return end
+        assert(Clock.sleep(Clock.ms(20)))
+      end
+      error("the program runs yet")
+    end
+    Poll.run(function()
+      local conn: Net.Conn = assert(Net.connect(Net.tcp("127.0.0.1", page.port)))
+      local own = "localhost:" .. tostring(page.port)
+      local gone = assert(WebSocket.client(conn, own, "/sockets/computer", { headers = headers, origin = "http://" .. own }))
+      local first = started(gone)
+      assert(conn:close())
+      ends(first)
+      local last = started(assert(open(page, "computer", headers)))
+      local _, _ = page.process:stop()
+      ends(last)
     end)
   end)
 end
@@ -224,7 +256,7 @@ local function test_carries_a_socket(tmp: string)
   local listener = assert(Net.listen(Net.unix(path)))
   with(tmp, { socket = path }, function(page)
     local headers = sign_in(page)
-    assert(ask(page, "GET", "/sockets", headers).body == '{"sockets":["computer","echo"]}')
+    assert(names(page, headers) == "computer echo")
     Poll.run(function()
       Poll.spawn(function()
         local conn = assert(listener:accept())
@@ -244,13 +276,13 @@ local function test_carries_a_socket(tmp: string)
   assert(listener:close())
 end
 
---- A page that goes away ends the connection of its socket, also if the other end is silent or takes no bytes. A reply
+--- A page that goes away ends the connection of its socket, also if the other end is silent. A reply
 --- arrives whole from one that takes no more bytes.
 local function test_either_end_goes_away(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/my end.sock"
   local listener = assert(Net.listen(Net.unix(path)))
-  with_one(tmp, { socket = path }, false, function(page)
+  with(tmp, { socket = path }, function(page)
     local headers = sign_in(page)
     Poll.run(function()
       local half = assert(open(page, "my%20end", headers))
@@ -267,21 +299,6 @@ local function test_either_end_goes_away(tmp: string)
       end
       assert(gone, "the connection is open yet")
       assert(silent:close())
-
-      local full = assert(open(page, "my%20end", headers))
-      local busy = assert(listener:accept())
-      assert(full:send(("x"):rep(3000000), "binary"))
-      assert(full:close())
-      -- Longer than the page waits for an end that takes nothing.
-      assert(Clock.sleep(Clock.seconds(6)))
-      local all = 0
-      while true do
-        local got = busy:read()
-        if got == nil or got == false then break end
-        all = all + #got
-      end
-      assert(all < 3000000, "it was held for all bytes")
-      assert(busy:close())
 
       local quick = assert(open(page, "my%20end", headers))
       local slow = assert(listener:accept())
@@ -307,11 +324,41 @@ local function test_either_end_goes_away(tmp: string)
   assert(listener:close())
 end
 
+--- A page that goes away also ends the connection to a program that takes no bytes. The host in Python does not see it.
+local function test_nobody_takes_the_bytes(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/my end.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with_one(tmp, { socket = path }, false, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local full = assert(open(page, "my%20end", headers))
+      local busy = assert(listener:accept())
+      assert(full:send(("x"):rep(3000000), "binary"))
+      assert(full:close())
+      -- Longer than the page waits for an end that takes nothing.
+      assert(Clock.sleep(Clock.seconds(6)))
+      local all = 0
+      while true do
+        local got = busy:read()
+        if got == nil or got == false then break end
+        all = all + #got
+      end
+      assert(all < 3000000, "it was held for all bytes")
+      assert(busy:close())
+    end)
+  end)
+  assert(listener:close())
+end
+
 --- Any other path is a file of the site.
 local function test_gives_the_site(tmp: string)
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local site = "http://127.0.0.1:" .. tostring(listener.address.port)
   local _, _ = Server.serve({ listening = { listener }, handle = function(request: Server.Request): Server.Reply
+    if request.target == "/old" then
+      return { status = 302, headers = { ["Location"] = "/new" } }
+    end
     return { status = 200, body = "file " .. request.target, headers = { ["Content-Type"] = "text/css" } }
   end, on_ready = function(_: {Net.Address}, server: Net.Server)
     Poll.spawn(function()
@@ -319,6 +366,8 @@ local function test_gives_the_site(tmp: string)
       with(tmp, { site = site .. "/" }, function(page)
         local got = ask(page, "GET", "/a/b.css?x=1", {})
         assert(got.status == 200 and got.body == "file /a/b.css?x=1" and got.headers["content-type"] == "text/css", got.body)
+        local moved = ask(page, "GET", "/old", {})
+        assert(moved.status == 302 and moved.headers["location"] == "/new", "a redirect is for the page")
       end)
     end)
   end })
