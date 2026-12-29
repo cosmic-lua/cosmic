@@ -1,26 +1,29 @@
 # claude code in the page
 
 The page at https://use.cosmic.as has a machine that runs cosmic
-programs, and windows for agents. This guide gives a small Python server,
-a bridge, that lets the Claude Code of your computer be the agent in such
-a window. The agent then uses the sign-in and the plan of Claude Code,
-and has tools for the machine in the page only. Your computer needs
-Python 3.9 or later and Claude Code, but no cosmic.
-
-Copy the program at the end of this guide to `bridge.py` and run it:
+programs, and windows for agents. A bridge is a small server on your
+computer that lets the Claude Code or the Antigravity of that computer
+be the agent in such a window. The agent then uses its own sign-in and
+plan, and has tools for the machine in the page only. The programs
+`claude` and `agy` must be in your PATH.
 
 ```text
-$ python3 bridge.py
+$ cosmic agent bridge
 http://localhost:8100/sign-in#EXAMPLE-CODE
+For a new app: EXAMPLE-CODE
+For a new passkey: http://localhost:8100/sign-in#EXAMPLE-CODE
 ```
 
-Open that address, create a passkey, and the page opens. Type `Claude`
-in the tag of a window and press Enter. Each window of this kind has its
-own conversation, and you can open several.
+Open the first address, create a passkey, and the page opens. Type
+`Claude` or `Antigravity` in the tag of a window and press Enter. Each
+window of this kind has its own conversation, and you can open several.
+The bridge runs until you press Ctrl-C.
 
-If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
-Python has no root certificates. On a Mac with the Python of python.org,
-run `Install Certificates.command` from its folder in Applications.
+`--port` changes the port. `--site` gives another copy of the page, such
+as one that you develop.
+
+For a computer without cosmic, [a Python program](#the-program-in-python)
+at the end of this guide does the same for Claude Code.
 
 ## what the bridge does
 
@@ -29,9 +32,9 @@ The bridge has three jobs.
 - **It gives the page.** It fetches each file from use.cosmic.as and
   passes it on, so that the page and the bridge have one address. The
   parts of cosmic that the page needs are among these files.
-- **It starts a process of Claude Code for each turn of an agent.** The
-  process reads and writes one JSON object on each line. The bridge
-  passes these lines on, and checks only the kind of those that the page
+- **It starts a process of Claude Code or Antigravity for each turn of
+  an agent.** The process reads and writes one JSON object on each line.
+  The bridge passes these lines on, and checks only those that the page
   sends.
 - **It checks who asks.** Any page in your browser can send a request to
   a port of your computer, so the bridge answers only its own page,
@@ -44,24 +47,44 @@ lines. So the bridge needs no second connection.
 
 ## the requests
 
+The page and the bridge have one origin, `http://localhost:PORT`. A
+browser gives a passkey to `localhost`, not to `127.0.0.1`.
+
 - `POST /sign-in` with `{"key": ..., "code": ...}` signs in. The answer
   is 204 with a cookie, or 403.
-- `POST /agents` starts a process and answers with `{"id": "1"}`. The
-  body can name `model`, `effort`, `resume` (the conversation to
-  continue) and `system` (the system prompt).
+- `POST /agents` starts Claude Code and answers with
+  `{"id": "1", "program": "claude"}`. The body can name `model`,
+  `effort`, `resume` (the conversation to continue) and `system` (the
+  system prompt). With `"program": "antigravity"`, it starts Antigravity
+  and uses only `system`.
 - `POST /agents/1` writes its body, one line, to the process. The answer
-  is 400 for a line that the bridge does not pass on.
+  is 400 for a line that the bridge does not pass on, and 404 if the
+  process has ended.
 - `GET /agents?1=12&2=0` returns the lines of agent 1 after line 12, and
   all lines of agent 2, as
-  `{"1": {"lines": [...], "ended": false}, ...}`. If there are none, the
-  answer waits for up to 20 seconds. The bridge can then forget the first
-  12 lines of agent 1. One request asks for all agents, because a browser
-  opens only six connections to a server.
+  `{"1": {"lines": [...], "ended": false, "why": ""}, ...}`. If there
+  are none, the answer waits for up to 20 seconds. The bridge can then
+  forget the first 12 lines of agent 1. When an agent has ended, `why`
+  can hold the last words of its standard error. One request asks for
+  all agents, because a browser opens only six connections to a server.
+- `GET /agents` with no query says which programs the computer has:
+  `{"programs": {"claude": true, "antigravity": false}}`. A bridge that
+  answers `{}` has Claude Code only.
 - `DELETE /agents/1` ends the process.
 
 All requests for `/agents` need the cookie and the header
 `Sec-Fetch-Site: same-origin`, which the browser sends for the page. The
-answer without them is 401. Every other GET is for a file of the page.
+answer without them is 401, and its text says where to sign in. Every
+other GET is for a file of the page.
+
+Antigravity asks for the tools by MCP over HTTP, so the bridge passes
+these requests on:
+
+- `POST /tools/SECRET` comes from Antigravity, with no cookie. The bridge
+  adds the line `{"mcp": NUMBER, "message": BODY}` to those of the agent,
+  and waits.
+- `POST /agents/1/NUMBER` comes from the page. Its body is the answer. If
+  it is empty, Antigravity gets the status 202.
 
 ## what the agent can do
 
@@ -83,16 +106,44 @@ tools (`control_response`) and the interrupt.
 how Claude Code signs in. The hooks in them run too, and Claude Code
 reads your `~/.claude/CLAUDE.md`.
 
+Antigravity runs as `agy acp --agent NAME`, and its lines are those of the
+[Agent Client Protocol](https://agentclientprotocol.com). The bridge
+writes the file of the agent NAME with `excludeDefaultComponents: true`,
+so that it has no tools for files, commands and the web. The bridge
+passes on only the requests that start, continue, set the model of,
+prompt and cancel a conversation. It chooses the folder and the MCP
+servers of the conversation itself, and passes on only the text of a
+prompt, because other parts can name a file.
+
+Anthropic does not document the lines of MCP in Claude Code, so a new
+version can change them. The bridge was tested with Claude Code 2.1.358
+and Antigravity 1.6.4.
+
 ## the sign-in
 
-The first start prints a code. The first page that sends this code
-chooses the passkey. The page gets a key from the passkey, derives
-another one for the bridge, and sends that. The bridge stores its hash in
-`~/.use-bridge/key` and accepts no other key. To choose a new passkey,
-delete that file and start the bridge again. The sessions are in memory,
-so you sign in again after each start.
+Each start prints a new code. The page gets a key from the passkey,
+derives another one for the bridge, and sends that. The bridge stores the
+hash of each key that comes with the code, one on each line of
+`~/.use-bridge/key`. After that, the key needs no code. To remove all
+passkeys, delete that file. The sessions are in memory, so you sign in
+again after each start.
 
-## the program
+## an app in place of the page
+
+An app, such as the Mac app, signs in as the page does. It asks the
+person once for the code that the bridge printed, and sends the cookie
+and `Sec-Fetch-Site: same-origin` itself.
+
+## the program in Python
+
+This bridge has only Claude Code, and keeps one key: to choose a new
+passkey, delete `~/.use-bridge/key` and start it again. Do the same if
+`cosmic agent bridge` has stored more than one key there. It needs Python
+3.9 or later. Copy it to `bridge.py` and run `python3 bridge.py`.
+
+If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
+Python has no root certificates. On a Mac with the Python of python.org,
+run `Install Certificates.command` from its folder in Applications.
 
 ```text
 """Joins the page of https://use.cosmic.as to the Claude Code of this computer: python3 bridge.py [PORT] [SITE]"""
