@@ -2585,10 +2585,10 @@ with the status `proposed`.
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
+[`core/wasm/sockets.mjs`]: ../core/wasm/sockets.mjs
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
-[`core/wasm/sockets.mjs`]: ../core/wasm/sockets.mjs
 [`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
 [`core/watch.c`]: ../core/watch.c
