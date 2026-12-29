@@ -1,11 +1,11 @@
-"""Gives the page of https://use.cosmic.as at http://localhost:PORT, and connects it to the Unix sockets of this computer.
+"""Gives a page at http://localhost:PORT with a cosmic machine in it, and connects that to the Unix sockets of this computer.
 
-This does the work of `cosmic machine --page`, with only the standard library of Python 3.9 or later:
+It needs only the standard library of Python 3.9 or later, and no cosmic here: the browser loads cosmic from run.cosmic.as.
 
     python3 host.py [--page PORT] [--site URL] [--socket PATH]...
 
-host.md describes the protocol. There is one more socket, `computer`, where the class Machine starts programs and connects to
-other sockets.
+PAGE is the page, which has a shell of the machine. With --site, the files of that site take its place. host.md describes the
+protocol. There is one more socket, `computer`, where the class Machine starts programs and connects to other sockets.
 """
 import argparse, base64, contextlib, hashlib, hmac, json, os, queue, secrets, signal, socket, subprocess, sys, threading
 import urllib.error, urllib.parse, urllib.request
@@ -14,6 +14,85 @@ from pathlib import Path
 
 PIECE = 1 << 16  # the most bytes that are read at once
 GRACE = 2  # how many seconds a program has to end once its client is gone
+
+PAGE = r"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>cosmic</title>
+<style>
+body { margin: 1rem; font: 14px/1.5 ui-monospace, monospace; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+input { width: 100%; padding: 0; border: 0; outline: 0; background: none; font: inherit; }
+</style>
+<pre id="output"></pre>
+<input id="line" aria-label="command" autofocus autocomplete="off" autocapitalize="off" spellcheck="false">
+<script type="module">
+const show = text => { output.textContent += text; line.scrollIntoView(); };
+// The key signs this browser in. A new key needs the code once, which is in the address that the host prints.
+const key = localStorage.key ??= crypto.randomUUID() + crypto.randomUUID();
+const signed = await fetch('/sign-in', {method: 'POST', body: JSON.stringify({key, code: location.hash.slice(1)})});
+if (signed.ok) {
+  history.replaceState(null, '', '/');
+  const machine = new Worker('/worker.js', {type: 'module'}), decoder = new TextDecoder();
+  machine.onmessage = ({data}) => show(typeof data === 'string' ? data : decoder.decode(data, {stream: true}));
+  line.onkeydown = event => {
+    if (event.key === 'Enter') { show(line.value + '\n'); machine.postMessage({input: line.value + '\n'}); line.value = ''; }
+    if (event.key === 'c' && event.ctrlKey && line.selectionStart === line.selectionEnd) machine.postMessage({signal: 2});
+  };
+} else show('To sign in, open the last address that the host printed.\n');
+</script>
+"""
+
+WORKER = r"""// Runs `cosmic machine`. Its programs have each socket of the host as the Unix socket /run/NAME.sock.
+const encoder = new TextEncoder(), decoder = new TextDecoder(), early = [];
+onmessage = ({data}) => early.push(data);
+
+/** Connects a program to the socket at `url`, such as unix:/run/computer.sock. */
+function unix(url, stream) {
+  const socket = new WebSocket(`/sockets/${encodeURIComponent(/^unix:\/run\/(.+)\.sock$/.exec(url)[1])}`);
+  socket.binaryType = 'arraybuffer';
+  socket.onopen = () => stream.opened();
+  // An empty message is the end of the bytes.
+  socket.onmessage = ({data}) => data.byteLength ? stream.push(new Uint8Array(data)) : stream.end();
+  socket.onclose = ({wasClean}) => wasClean && stream.open ? stream.end() : stream.fail('the connection failed');
+  return {write: bytes => socket.send(bytes), close: () => socket.close(), unsent: () => socket.bufferedAmount};
+}
+
+/** Shows what an event of the machine says. */
+function heard({output, error, exit}) {
+  if (output) postMessage(Uint8Array.from(atob(output), one => one.charCodeAt()));
+  else postMessage(error ? `${error}\n` : `the shell ended with status ${exit}\n`);
+}
+
+try {
+  postMessage('Loading cosmic\n');
+  const text = async url => (await fetch(url)).text();
+  const cosmic = `https://run.cosmic.as/${(await text('https://run.cosmic.as/latest')).trim()}/cosmic`;
+  const {Host, loadProgram} = await import(`${cosmic}/host.mjs`);
+  const {module, bytes} = await loadProgram(cosmic);
+  const {sockets} = JSON.parse(await text('/sockets'));
+  let rest = '';
+  const host = new Host({
+    args: ['cosmic', '--database', '/cosmic.db', 'machine'], workers: crossOriginIsolated, schemes: {unix},
+    files: {'/cosmic.db': bytes, '/home/notes.md': encoder.encode('The files here are gone when the page closes.\n')},
+    env: {HOME: '/home', PWD: '/home', PATH: '/bin', TERM: 'dumb', COSMIC_SOCKETS: sockets.map(name => `/run/${name}.sock`).join(':')},
+    out(fd, some) {
+      if (fd !== 1) return postMessage(some);
+      const lines = (rest + decoder.decode(some, {stream: true})).split('\n');
+      rest = lines.pop();
+      lines.forEach(line => heard(JSON.parse(line)));
+    },
+  });
+  const ask = what => host.stdin.push(encoder.encode(JSON.stringify({id: 'shell', ...what}) + '\n'));
+  host.stdin.opened();
+  ask({start: {words: ['sh', '-i'], terminal: true}});
+  onmessage = ({data: {input, signal}}) => ask(signal ? {signal} : {input: btoa(String.fromCharCode(...encoder.encode(input)))});
+  early.forEach(data => onmessage({data}));
+  postMessage(`the machine ended with status ${await host.run(module)}\n`);
+} catch (error) { postMessage(`the machine did not start: ${error.message}\n`); }
+"""
 
 
 class Program:
@@ -306,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.elsewhere():
             return
         if path != "/sockets" and not path.startswith("/sockets/"):
-            self.site()
+            self.site() if page.site else self.own(path)
         elif not any(one in page.sessions for one in self.headers.get("Cookie", "").split("; ")):
             self.answer(401, f"Sign in at {page.origin}/sign-in".encode())
         elif path == "/sockets":
@@ -315,8 +394,17 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.open(urllib.parse.unquote(path[len("/sockets/"):]))
 
+    def own(self, path):
+        """Answers with a file of the page that is in this program."""
+        text, kind = {"/": (PAGE, "html"), "/sign-in": (PAGE, "html"), "/worker.js": (WORKER, "javascript")}.get(path, (None, None))
+        if not text:
+            return self.answer(404)
+        # Without the last two, a browser gives a page no threads for its programs.
+        self.answer(200, text.encode(), [("Content-Type", f"text/{kind}; charset=utf-8"), ("Cache-Control", "no-store"),
+                                         ("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Embedder-Policy", "require-corp")])
+
     def site(self):
-        """Answers with a file of the page."""
+        """Answers with a file of another site."""
         request = urllib.request.Request(self.server.site + self.path, headers={"User-Agent": "host"})
         try:
             got = urllib.request.build_opener(SameAddress).open(request, timeout=60)
@@ -378,7 +466,7 @@ class Page(ThreadingHTTPServer):
 
     def __init__(self, port, site, paths):
         super().__init__(("127.0.0.1", port), Handler)
-        self.port, self.site, self.paths = port, site.rstrip("/"), paths
+        self.port, self.site, self.paths = port, site and site.rstrip("/"), paths
         self.origin = "http://localhost" + ("" if port == 80 else f":{port}")  # a browser leaves out port 80
         config = os.environ.get("XDG_CONFIG_HOME", "")
         self.keys = (Path(config) if config.startswith("/") else Path.home() / ".config") / "cosmic" / "page-keys"
@@ -412,9 +500,9 @@ class Page(ThreadingHTTPServer):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Gives the page of use.cosmic.as, connected to Unix sockets of this computer.")
+    parser = argparse.ArgumentParser(description="Gives a page with a cosmic machine, connected to Unix sockets of this computer.")
     parser.add_argument("--page", type=int, default=8100, metavar="PORT")
-    parser.add_argument("--site", default="https://use.cosmic.as", metavar="URL")
+    parser.add_argument("--site", metavar="URL", help="gives the files of this site in place of its own page")
     parser.add_argument("--socket", action="append", default=[], metavar="PATH")
     given = parser.parse_args()
     page = Page(given.page, given.site, given.socket)

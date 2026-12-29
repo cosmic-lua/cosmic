@@ -1,8 +1,8 @@
 # write a host for the page
 
-A host is a small program on your computer. It gives the page of
-https://use.cosmic.as at an address of `localhost`, and joins the page
-to Unix sockets and programs of the computer. `cosmic machine --page` is
+A host is a small program on your computer. It gives a page at an
+address of `localhost`. A cosmic machine runs in that page, and the host
+joins it to Unix sockets and programs of the computer. `cosmic machine --page` is
 the reference host ([page.md](page.md)). This guide is the protocol,
 and [host.py](host.py) is a complete second host, in Python with only
 its standard library. The same tests run against both.
@@ -24,18 +24,37 @@ at 127.0.0.1, and sends a request with another `Host` to that origin.
 - `GET /sockets/NAME` opens a WebSocket that carries the bytes of the
   socket. The answer is 404 if there is no such socket, and 403 for a
   page of another origin. An app can leave out `Origin`.
-- Every other GET is for a file of the page. The host gets it from
-  `https://use.cosmic.as` and returns it with its status and headers,
-  also where that is a redirect.
+- Every other GET is for a file of the page. The host has its own, or
+  gets it from a site such as `https://use.cosmic.as` and returns it with
+  its status and headers, also where that is a redirect.
 
 The requests for sockets need the cookie. Without it, the answer is 401,
 and its text says where to sign in: `Sign in at URL`.
 
+## the page
+
+A page needs little of its own, because the browser loads cosmic from
+https://run.cosmic.as. The page in [host.py](host.py) is an HTML file
+with a shell, and a worker of about 50 lines that does this:
+
+- It reads the newest version from `https://run.cosmic.as/latest`, and
+  loads `host.mjs` and the program from `/VERSION/cosmic` there.
+- It starts `cosmic machine` with the variable `COSMIC_SOCKETS`, which
+  has the path `/run/NAME.sock` for each name in `/sockets`.
+- If a program connects to such a path, cosmic opens the address
+  `unix:/run/NAME.sock`. The worker opens the WebSocket
+  `/sockets/NAME` for it.
+
+The host sends `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` with these files. Without
+them, all programs of the machine share one thread.
+
 ## the sign-in
 
 The host makes a code at each start, and prints the address
-`http://localhost:PORT/sign-in#CODE`. The page there makes a passkey,
-derives a key from it, and sends both. The host stores the SHA-256 of a
+`http://localhost:PORT/sign-in#CODE`. The page there sends the code and
+a key: that of use.cosmic.as derives the key from a passkey, and that of
+host.py keeps a random one in the storage of the browser. The host stores the SHA-256 of a
 key that comes with the code, so that this key needs no code after that.
 The cookie has the name `page-PORT`, a random value, and
 `Path=/; HttpOnly; SameSite=Strict`.
@@ -126,19 +145,24 @@ also end when the host does.
 
 ## the host in Python
 
-[host.py](host.py) needs Python 3.9 or later and no package, and takes
-the options of `cosmic machine --page`:
+[host.py](host.py) is one file with all that a host needs, also the
+page. It needs Python 3.9 or later, no package, and no cosmic on your
+computer. It takes the options of `cosmic machine --page`:
 
 ```text
 python3 host.py --page 8100 --socket cert.sock
 ```
+
+Open the address that it prints. The page has a shell of its machine,
+whose files are gone when the page closes. To have the windows of
+use.cosmic.as in place of that page, add `--site https://use.cosmic.as`.
 
 Both hosts keep the keys in the same file, so a passkey of one signs in
 at the other. The classes `Program`, `Connection` and `Machine` are the
 socket `computer`, and `WebSocket` is the part of RFC 6455. A `start`
 whose first word is not `sh` runs `cosmic`, if the computer has it.
 
-If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
+If the page of `--site` does not load because of `CERTIFICATE_VERIFY_FAILED`, your
 Python has no root certificates. On a Mac with the Python of python.org,
 run `Install Certificates.command` from its folder in Applications.
 
