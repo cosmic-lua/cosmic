@@ -12,19 +12,34 @@
 --- With `--encrypted`, only the key opens the disk, and a new disk is created with that key. The key is 32 random
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
+---
+--- `--socket <path>` gives the programs a Unix socket of this computer, and may be repeated. Any program can listen there,
+--- such as a proxy to an API or another machine. A program finds the paths with [`Machine.sockets`], by the name of the
+--- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons.
+---
+--- `--listen <path>` creates a Unix socket and serves a machine to each client that connects, in place of standard input
+--- and output, until a signal arrives. A client can start any program with the rights of this user. To limit a client, run
+--- this command in `cosmic sandbox` or in a container. The socket file has mode 0600.
+---
+---     cosmic machine --listen computer.sock
+---     cosmic machine home.db --socket computer.sock
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [<file>]",
+  usage = "[--encrypted] [--listen <path>] [--socket <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
+    { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
+    { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
   },
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
+    ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
+    ["--socket"] = { value = "path", about = "a Unix socket for the programs (repeatable)" },
   },
 }
 

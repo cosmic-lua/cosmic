@@ -31,6 +31,8 @@ local record Env
     "COSMIC_CORE_SALT"
     --- "true" on GitHub Actions, where a check memo's salts name the core by its bytes.
     "GITHUB_ACTIONS"
+    --- The paths of the Unix sockets that a machine gives its programs, separated by colons.
+    "COSMIC_SOCKETS"
     --- Names the zig to run, over the pinned one.
     "COSMIC_ZIG"
     --- Where zig keeps its project cache.

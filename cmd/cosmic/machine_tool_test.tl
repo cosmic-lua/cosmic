@@ -10,13 +10,15 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local unix_socket = require("internal.build.unix_socket")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
 local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 
@@ -303,4 +305,70 @@ local function test_a_call_that_fails(tmp: string)
     local none, unread = Machine.call(Stream.from_string("SSH-2.0-x\n"), Stream.collect(), { start = { words = { "sh" } }, output = output })
     assert(none == nil and unread.message:find("no machine answers there", 1, true) ~= nil, tostring(unread))
   end)
+end
+
+--- A program of one machine starts programs on another by its socket, two at the same time on one connection each. The
+--- machine that listens goes on after its clients. A signal ends it and removes the socket, also while a client is there
+--- that gave a key and does not read what its program writes.
+local function test_a_program_reaches_another_machine_by_a_socket(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  assert(Fs.mkdirs(tmp .. "/far"))
+  assert(Fs.mkdirs(tmp .. "/near"))
+  local started = Test.cosmic({ "machine", "--listen", "computer.sock" }, { cwd = tmp .. "/far", stderr = "stream", timeout_ns = Clock.seconds(60) })
+  local far <close> = assert(Child.start(started.argv, started.options))
+  local told, untold = Stream.lines(assert(far.stderr_stream), 1 << 16):next()
+  if told == nil then error(untold) end
+  assert(told ~= false, "the machine ended before it listened")
+  assert(told:sub(-18) == "/far/computer.sock", told)
+  assert(Fs.write(tmp .. "/near/ask.tl", [[
+local Failure = require("cosmic.failure")
+local Machine = require("cosmic.machine")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
+local names: mut {string} = {}
+for name in pairs(Machine.sockets()) do names[#names + 1] = name end
+table.sort(names)
+print(table.concat(names, " "))
+Poll.run(function()
+  for _ = 1, 2 do
+    Poll.spawn(function()
+      local conn <close> = assert(Net.connect(Net.unix(assert(Machine.sockets()["computer"]))))
+      local status = assert(Machine.call(conn, conn, { start = { words = { "sh", "-c", "basename $PWD; exit 7" } },
+        output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.to_fd(1):write(bytes) end }))
+      print(tostring(status))
+    end)
+  end
+end)
+]]))
+  do
+    local near <close> = machine(tmp .. "/near", "--socket", "../far/computer.sock", "--socket", tmp .. "/other")
+    near:ask({ id = "ask", start = { words = { "ask.tl" } } })
+    assert(near:status("ask") == 0, near.said["ask:2"])
+    local said = near.said["ask:1"]!
+    assert(said:sub(1, 15) == "computer other\n", said)
+    local lines: mut {string} = {}
+    for line in said:sub(16):gmatch("[^\n]+") do
+      lines[#lines + 1] = line
+    end
+    table.sort(lines)
+    assert(table.concat(lines, " ") == "7 7 far far", said)
+  end
+  local late <close> = assert(Net.connect(Net.unix(tmp .. "/far/computer.sock")))
+  assert(late:write('{"id":"k","key":{"host":"h.example","value":"0123456789abcdef0123456789abcdef"}}\n' ..
+      '{"id":"p","start":{"words":["sh","-c","echo up; yes"]}}\n'))
+  local up, down = Stream.lines(late, 1 << 16):next()
+  assert(up ~= nil and up ~= false, tostring(down))
+  assert(far:stop(sys.SIGTERM))
+  local ended = assert(far:wait())
+  assert(ended.code == 0, tostring(ended.code))
+  assert(Fs.stat(tmp .. "/far/computer.sock") == nil)
+end
+
+--- Two sockets with one name are refused before the machine starts, because a program could reach only one of them.
+local function test_sockets_have_names_of_their_own(tmp: string)
+  local started = Test.cosmic({ "machine", "--socket", "a/x.sock", "--socket", "b/x.sock" }, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local ran = assert(Child.run(started.argv, started.options))
+  assert(ran.code == 5, tostring(ran.code))
+  assert(ran.stderr!:find("two sockets with the name", 1, true) ~= nil, ran.stderr)
 end

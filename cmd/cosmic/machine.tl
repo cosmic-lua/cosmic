@@ -1,10 +1,13 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
+local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -88,6 +91,67 @@ local function live_in(file: string, key?: string): (true) | (nil, Failure)
   return true
 end
 
+--- Returns `path` from the root. No file needs to be there yet, unlike for [`Fs.absolute`].
+local function from_root(path: string): (string) | (nil, Failure)
+  if path:sub(1, 1) == "/" then return path end
+  local here, why, errno = sys.getcwd()
+  if here == nil then return nil, Failure.of_errno(errno, why, ".") end
+  return here .. "/" .. path
+end
+
+--- Tells the programs of this process where the sockets `given` are ([`Machine.sockets`]). Returns nil and a Failure if a
+--- socket cannot be named to them.
+local function offer(given: {string}): (true) | (nil, Failure)
+  local paths: mut {string} = {}
+  local taken: mut {string: string} = {}
+  for _, one in ipairs(given) do
+    local path, why = from_root(one)
+    if path == nil then return nil, why end
+    if path:find(":", 1, true) ~= nil then
+      return nil, Failure.new("--socket cannot take " .. bare.shown(one) .. ": its path has a colon")
+    end
+    local name = Machine.socket_name(path)
+    if name == "" then
+      return nil, Failure.new("--socket needs the path of a socket, not " .. bare.shown(one))
+    end
+    if taken[name] ~= nil then
+      return nil, Failure.new(("--socket has two sockets with the name %s: %s and %s"):format(bare.shown(name), taken[name]!, one))
+    end
+    taken[name] = one
+    paths[#paths + 1] = path
+  end
+  -- Also if there are none, because this process can be a program of a machine with sockets of its own.
+  assert(sys.setenv(Machine.SOCKETS, table.concat(paths, ":")))
+  return true
+end
+
+--- Serves a machine to each client that connects to the socket file `path`, until a signal arrives. All of them have the
+--- files of this process. Only this user can connect. Returns nil and a Failure if it cannot listen there.
+local function listen(path: string): (true) | (nil, Failure)
+  local open: mut {Net.Conn: true} = {}
+  return Net.serve{
+    listeners = { Net.unix(path) },
+    listen = { mode = 0x180, stale = "replace" },
+    serve = function(conn: Net.Conn)
+      open[conn] = true
+      local _ <close> = Defer.new(function() open[conn] = nil end)
+      -- If the connection fails, its programs have ended, and there is no client to tell.
+      local _, _ = Machine.serve(conn, conn)
+    end,
+    on_ready = function(_: {Net.Address}, _: Net.Server)
+      bare.err("cosmic: machine: listening at " .. bare.escape(path, { strict_utf8 = true }))
+    end,
+    -- A client that asks nothing more is through: its programs end, and what the machine keeps for it.
+    on_stop = function(_: Net.Server)
+      for conn in pairs(open) do
+        local _, _ = conn:shutdown("read")
+      end
+    end,
+    -- For a client that does not read what its programs write.
+    grace_ns = Clock.seconds(5),
+  }
+end
+
 local function run(read: verb_spec.Read): integer
   local file, given = read.line.words[1], read.line.words[2]
   if given ~= nil then
@@ -100,6 +164,16 @@ local function run(read: verb_spec.Read): integer
   local function undone(why: Failure): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
+  end
+  local offered, unoffered = offer(read.line.all["--socket"] or {})
+  if offered == nil then return undone(unoffered) end
+  -- Before the start directory changes to that of the disk.
+  local at: string? = nil
+  local wanted = read.line.values["--listen"]
+  if wanted ~= nil then
+    local path, why = from_root(wanted)
+    if path == nil then return undone(why) end
+    at = path
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   if file ~= nil then
@@ -114,6 +188,10 @@ local function run(read: verb_spec.Read): integer
     end
     local home, homeless = live_in(file, key)
     if home == nil then return undone(homeless) end
+  end
+  if at ~= nil then
+    local served, unserved = listen(at)
+    return if served ~= nil then bare.ok else undone(unserved) end
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
@@ -143,7 +221,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--listen` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test" },
