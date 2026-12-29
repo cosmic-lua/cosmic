@@ -46,7 +46,7 @@ function RunRoot.module_of(root: string, file: string): string?, string
     return nil, tostring(trouble)
   end
   -- A tree of `/` would stage the whole file system, and `root .. "/"` would check for `//`. A file run refuses `/`
-  -- first, by the rule that chose it .
+  -- first, by the rule that chose it ([`cmd.cosmic.dispatch`]'s `refused_root`).
   if root == "/" then
     return nil, file .. ": cosmic does not build the tree of `/`"
   end
