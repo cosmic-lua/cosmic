@@ -70,7 +70,8 @@ cut into messages has no meaning. An empty message says that this side
 sends no more. When both have said it, the host closes the WebSocket. If
 the page closes it first, the host passes on what the page sent before,
 and ends the connection to the socket. If nothing listens at the socket,
-the host closes the WebSocket at once.
+or the connection breaks, the host closes the WebSocket without an empty
+message.
 
 If the program at the socket takes no more bytes, the host drops those
 of the page, but still reads them: the program can have more to say.

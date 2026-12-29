@@ -241,10 +241,12 @@ def carry(page, there):
                     page.close()
 
     def give():
-        with contextlib.suppress(OSError):  # one that fails has ended
-            for piece in iter(lambda: there.recv(PIECE), b""):
-                page.send(piece)
         with contextlib.suppress(OSError):  # the page may be gone
+            try:
+                for piece in iter(lambda: there.recv(PIECE), b""):
+                    page.send(piece)
+            except OSError:  # a close without an empty message says that the connection broke
+                return page.close()
             page.send(b"")
             end("given")
 
