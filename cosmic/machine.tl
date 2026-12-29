@@ -21,8 +21,9 @@
 ---     {"id": "1", "error": "start names no program"}
 ---
 --- `connect` names a Unix socket where the machine is, and the machine connects to it. The connection is then like a program
---- with that `id`: `input` and `eof` go to it, a `signal` closes it, what it sends is `output` with `fd` 1, and its `exit`
---- is 0. It ends when what listens there closes it. So a client reaches what listens there without a program that passes the bytes on.
+--- with that `id`: `input` and `eof` go to it, a `signal` closes it, and what it sends is `output` with `fd` 1. When the
+--- other end sends no more, the client gets `eof`, and can still send input. The `exit` comes when the client has sent its own `eof`
+--- too, or the connection is closed. So a client reaches what listens there without a program that passes the bytes on.
 ---
 --- A client can also name the services that the person signs in to, so that no program gets their tokens ([`Machine.Service`]).
 ---
@@ -186,7 +187,7 @@ local record Machine
     sign?: Machine.Asked
   end
 
-  --- What happened to the program `id`: one of `output`, `exit`, `error`, `sign_in` and `signed` is there.
+  --- What happened to the program `id`: one of `output`, `eof`, `exit`, `error`, `sign_in` and `signed` is there.
   record Event
     --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
@@ -194,6 +195,8 @@ local record Machine
     output?: string
     --- Where it wrote them: 1 for the standard output, 2 for the standard error.
     fd?: integer
+    --- The other end of a connection sends no more.
+    eof?: boolean
     --- The exit status when the program ends, or 128 plus the number of the signal that ended it.
     exit?: integer
     --- Why a request was refused. When a start request is refused, the program's `exit` follows, except when a
@@ -370,12 +373,17 @@ local class Kernel
   function connect(self, id: string, path: string): (true) | (nil, Failure)
     local conn, why = Net.connect(Net.unix(path))
     if conn == nil then return nil, why end
-    local function close() local _, _ = conn:close() end
-    local one: Running = { stop = function(_: integer) close() end, close = close,
-      input = Channel.new({ capacity = math.maxinteger }), telling = nil }
+    local input: Channel.Queue<string> = Channel.new({ capacity = math.maxinteger })
+    local closed = false
+    local function close()
+      closed = true
+      input:close()
+      local _, _ = conn:close()
+    end
+    local one: Running = { stop = function(_: integer) close() end, close = close, input = input, telling = nil }
     self.running[id] = one
     one.telling = Poll.spawn(function()
-      local _ <close> = Defer.new(function() local _, _ = conn:close() end)
+      local _ <close> = Defer.new(close)
       local feeding = Poll.spawn(function()
         while true do
           local bytes = one.input:receive()
@@ -384,11 +392,22 @@ local class Kernel
         end
         local _, _ = conn:shutdown("write")
       end)
-      self:follow(id, 1, conn)
+      local lost: Failure? = nil
+      while true do
+        local bytes, broken = conn:read()
+        if bytes == nil and not closed then lost = broken end
+        if bytes == nil or bytes == false then break end
+        self:tell({ id = id, output = Codec.base64(bytes), fd = 1 })
+      end
+      if lost == nil and not closed then
+        self:tell({ id = id, eof = true })
+        local _, _ = feeding:join()
+      end
       feeding:cancel()
-      one.input:close()
+      input:close()
       self.running[id] = nil
-      self:tell({ id = id, exit = 0 })
+      if lost ~= nil then self:tell({ id = id, error = lost.message }) end
+      self:tell({ id = id, exit = if lost ~= nil then 1 else 0 end })
     end)
     return true
   end

@@ -107,9 +107,13 @@ local function offer(given: {string}): (true) | (nil, Failure)
   for _, one in ipairs(given) do
     local path, why = from_root(one)
     if path == nil then return nil, why end
+    path = path:match("^(/.-)/*$") or path
     if path:find(":", 1, true) ~= nil then
       return nil, Failure.new("--socket cannot take " .. bare.shown(one) .. ": its path has a colon")
     end
+    paths[#paths + 1] = path
+    local stat, _ = Fs.stat(path)
+    if stat ~= nil and stat.kind == "dir" then continue end
     local name = Machine.socket_name(path)
     if name == "" then
       return nil, Failure.new("--socket needs the path of a socket, not " .. bare.shown(one))
@@ -118,7 +122,6 @@ local function offer(given: {string}): (true) | (nil, Failure)
       return nil, Failure.new(("--socket has two sockets with the name %s: %s and %s"):format(bare.shown(name), taken[name]!, one))
     end
     taken[name] = one
-    paths[#paths + 1] = path
   end
   -- Also if there are none, because this process can be a program of a machine with sockets of its own.
   assert(sys.setenv(Machine.SOCKETS, table.concat(paths, ":")))
