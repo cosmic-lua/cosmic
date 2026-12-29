@@ -2236,8 +2236,9 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   -- Anthropic's is always open. Another provider's is open when it is asked for or its key is set.
   local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or
     Choice.provider(got.values["--model"] or kept_model() or r.io.env(CHOSEN) or "")
-  if wanted == "claude" then
-    return { why = "Claude Code answers, which needs its own files and sign-in", unheld = true }
+  local program = Models.PROGRAMS[wanted or ""]
+  if program ~= nil then
+    return { why = program .. " answers, which needs its own files and sign-in", unheld = true }
   end
   for _, name in ipairs(Keys.PROVIDERS) do
     if Machine.sockets()[name] ~= nil then
@@ -2954,7 +2955,7 @@ local function model(r: Run, got: Flags.Parsed): integer
     return bare.written(r.complain, r.io.out("Cleared: a new session uses the first provider whose key is set.\n"))
   end
   local signed = signed_in(r)
-  if #signed == 0 and (name == nil or Choice.provider(name) ~= "claude") then
+  if #signed == 0 and (name == nil or Models.PROGRAMS[Choice.provider(name) or ""] == nil) then
     r.complain("model: no provider key is set; run cosmic agent key to add one")
     return bare.undone
   end
