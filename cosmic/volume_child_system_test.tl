@@ -4,6 +4,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -28,6 +29,63 @@ local function test_a_program_without_volumes_is_in_no_other_directory(tmp: stri
   assert(ran.stdout == "said\n" and not assert(Fs.status(tmp .. "/v/made")).exists)
   local held, why = Child.run({ "/bin/sh", "-c", "echo x" }, { cwd = tmp .. "/v", policy = {}, stdin = "null", stdout = "null", timeout_ns = LONG })
   assert(held == nil and tostring(why):find("cwd is in a mounted volume", 1, true) ~= nil, tostring(why))
+end
+
+--- What a program writes to a file of a volume is there while the program runs: a short output at once, in its place among
+--- what others write there, and the end of a long one, which is held for larger writes, soon after.
+local function test_an_output_is_in_the_volume_while_the_program_runs(tmp: string)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  local path = tmp .. "/v/out"
+  local output, input = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT)), assert(sys.pipe())
+  local running <close> = assert(Child.start({ "/bin/sh", "-c", "echo one; read line; echo \"$line$line$line$line$line$line$line$line\"; read line; echo two" },
+    { stdin = input.reader, stdout = output, timeout_ns = LONG }))
+  assert(sys.close(input.reader))
+  local function holds(size: integer)
+    while assert(Fs.stat(path)).size < size do
+      assert(not assert(running:try_wait()).finished)
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+  end
+  holds(4)
+  assert(sys.write(output, "between\n"))
+  assert(sys.close(output))
+  local line = ("x"):rep(50000)
+  assert(sys.write(input.writer, line .. "\n"))
+  holds(400013)
+  assert(sys.write(input.writer, "go\n"))
+  assert(assert(running:wait()).ok)
+  assert(sys.close(input.writer))
+  assert(Fs.read(path) == "one\nbetween\n" .. line:rep(8) .. "\ntwo\n")
+end
+
+--- One task that waits for the child writes in time what another took of its output.
+local function test_a_task_writes_what_another_task_took(tmp: string)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  local path = tmp .. "/v/out"
+  local output, input = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT)), assert(sys.pipe())
+  local running <close> = assert(Child.start({ "/bin/sh", "-c", "read line; echo \"$line$line$line\"; read line" },
+    { stdin = input.reader, stdout = output, timeout_ns = LONG }))
+  assert(sys.close(input.reader))
+  assert(sys.close(output))
+  local size = 0
+  Poll.run(function()
+    local waiting = Poll.spawn(function() assert(assert(running:wait()).ok) end)
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(sys.write(input.writer, ("x"):rep(100000) .. "\n"))
+    -- Takes the output itself, as the other task cannot run meanwhile.
+    local until_ns = Clock.monotonic_ns() + Clock.ms(60)
+    while Clock.monotonic_ns() < until_ns do
+      assert(not assert(running:try_wait()).finished)
+    end
+    assert(Clock.sleep(Clock.ms(400)))
+    size = assert(Fs.stat(path)).size
+    assert(sys.write(input.writer, "\n"))
+    assert(waiting:join())
+  end)
+  assert(sys.close(input.writer))
+  assert(size == 300001, "the file had " .. tostring(size) .. " bytes")
 end
 
 --- A parent that is killed leaves the copy. It stays while the program runs, and the next start from a volume then
