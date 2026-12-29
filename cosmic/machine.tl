@@ -12,12 +12,17 @@
 ---     {"id": "1", "input": "bHMK"}
 ---     {"id": "1", "signal": 2}
 ---     {"id": "1", "eof": true}
+---     {"id": "2", "connect": "/home/ann/build.sock"}
 ---
 --- and an event ([`Machine.Event`]) has the `id` and one thing that happened, ending with the program's `exit`:
 ---
 ---     {"id": "1", "output": "YS50bAo=", "fd": 1}
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
+---
+--- `connect` names a Unix socket where the machine is, and the machine connects to it. The connection is then like a program
+--- with that `id`: `input` and `eof` go to it, a `signal` closes it, what it sends is `output` with `fd` 1, and its `exit`
+--- is 0. It ends when what listens there closes it. So a client reaches what listens there without a program that passes the bytes on.
 ---
 --- A client can also name the services that the person signs in to, so that no program gets their tokens ([`Machine.Service`]).
 ---
@@ -48,8 +53,10 @@ local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local type MachineKeys = require("internal.cosmic.machine_keys")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
@@ -162,6 +169,9 @@ local record Machine
     id: string
     --- Starts the program.
     start?: Machine.Start
+    --- Connects to the Unix socket at this path, as the program `id`. A path with no `/` at its start is from the
+    --- machine's directory.
+    connect?: string
     --- Bytes for its standard input, in base64.
     input?: string
     --- Ends its standard input.
@@ -211,7 +221,7 @@ local record Machine
   PORT: integer
   --- The capability that the tailnet's policy must grant whoever runs programs there.
   CAPABILITY: string
-  --- The variable with the paths of the sockets that the programs can connect to ([`Machine.sockets`]).
+  --- The variable with the paths of the sockets that the programs can connect to, or of folders with them ([`Machine.sockets`]).
   SOCKETS: string
 end
 
@@ -225,7 +235,8 @@ function Machine.socket_name(path: string): string
   return file:match("^(.+)%.sock$") or file
 end
 
---- Returns the paths of the Unix sockets that this machine gives its programs, by name ([`Machine.socket_name`]). What
+--- Returns the paths of the Unix sockets that this machine gives its programs, by name ([`Machine.socket_name`]). In a
+--- folder that was given, these are the files whose names end with `.sock`, also those that came there later. What
 --- listens at a socket is the choice of whoever started the machine. For a socket with the name `computer`, at which
 --- `cosmic machine --listen` serves:
 ---
@@ -239,7 +250,17 @@ end
 function Machine.sockets(): mut {string: string}
   local out: mut {string: string} = {}
   for path in (Env.read("COSMIC_SOCKETS") or ""):gmatch("[^:]+") do
-    out[Machine.socket_name(path)] = path
+    local stat, _ = Fs.stat(path)
+    if stat ~= nil and stat.kind == "dir" then
+      local files, _ = Fs.list(path)
+      for _, name in ipairs(files or {}) do
+        if name:sub(-5) == ".sock" and #name > 5 then
+          out[Machine.socket_name(name)] = path .. "/" .. name
+        end
+      end
+    else
+      out[Machine.socket_name(path)] = path
+    end
   end
   return out
 end
@@ -255,9 +276,12 @@ local AHEAD <const> = 1 << 16
 --- The exit status of a program that cannot start, as in a shell.
 local CANNOT_START <const> = 126
 
---- A running program.
+--- A running program, or a connection.
 local record Running
-  child: Child.Handle
+  --- Sends it a signal.
+  stop: function(signal: integer)
+  --- Ends it at once.
+  close: function()
   --- Input waiting for the program to read. It buffers all incoming data so a signal still reaches a program that
   --- does not read.
   input: Channel.Queue<string>
@@ -334,15 +358,44 @@ local class Kernel
       stdin = "stream", stdout = "stream", stderr = if terminal then "stdout" else "stream" end,
     })
     if child == nil then return nil, why end
-    local one: Running = { child = child, input = Channel.new({ capacity = math.maxinteger }), telling = nil }
+    local one: Running = { stop = function(signal: integer) local _, _ = child:stop(signal) end,
+      close = function() local _, _ = child:close() end,
+      input = Channel.new({ capacity = math.maxinteger }), telling = nil }
     self.running[id] = one
-    one.telling = Poll.spawn(function() self:attend(id, one) end)
+    one.telling = Poll.spawn(function() self:attend(id, one, child) end)
+    return true
+  end
+
+  --- Connects to the Unix socket `path` as the program `id`.
+  function connect(self, id: string, path: string): (true) | (nil, Failure)
+    local conn, why = Net.connect(Net.unix(path))
+    if conn == nil then return nil, why end
+    local function close() local _, _ = conn:close() end
+    local one: Running = { stop = function(_: integer) close() end, close = close,
+      input = Channel.new({ capacity = math.maxinteger }), telling = nil }
+    self.running[id] = one
+    one.telling = Poll.spawn(function()
+      local _ <close> = Defer.new(function() local _, _ = conn:close() end)
+      local feeding = Poll.spawn(function()
+        while true do
+          local bytes = one.input:receive()
+          if bytes == nil or bytes == false then break end
+          if conn:write(bytes) == nil then return end
+        end
+        local _, _ = conn:shutdown("write")
+      end)
+      self:follow(id, 1, conn)
+      feeding:cancel()
+      one.input:close()
+      self.running[id] = nil
+      self:tell({ id = id, exit = 0 })
+    end)
     return true
   end
 
   --- Feeds input to the program, reports its output, and reports how it exits.
-  function attend(self, id: string, one: Running)
-    local child <close> = one.child
+  function attend(self, id: string, one: Running, handle: Child.Handle)
+    local child <close> = handle
     local feeding = Poll.spawn(function()
       local stdin = assert(child.stdin_stream)
       while true do
@@ -385,20 +438,21 @@ local class Kernel
   end
 
   function take(self, request: Machine.Request): (true) | (nil, Failure)
-    local start, input, signal, eof = request.start, request.input, request.signal, request.eof
+    local start, connect, input, signal, eof = request.start, request.connect, request.input, request.signal, request.eof
     local key, service, sign = request.key, request.service, request.sign
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil, sign ~= nil }) do
+    for _, there in ipairs({ start ~= nil, connect ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil, sign ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal, eof, key, service and sign")
+      return nil, Failure.new("a request has one of start, connect, input, signal, eof, key, service and sign")
     end
-    if start ~= nil then
+    if start ~= nil or connect ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
       local started, why = tried(function(): (true) | (nil, Failure)
-        return self:start(request.id, start)
+        if start ~= nil then return self:start(request.id, start) end
+        return self:connect(request.id, connect!)
       end)
       if started == nil then self:refuse(request.id, why, CANNOT_START) end
     elseif input ~= nil then
@@ -409,7 +463,7 @@ local class Kernel
       -- A program that has just ended receives no signal.
       if one ~= nil then
         return tried(function(): (true) | (nil, Failure)
-          local _, _ = one.child:stop(signal)
+          one.stop(signal)
           return true
         end)
       end
@@ -480,7 +534,7 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
     end
     Poll.shielded(function()
       for _, one in pairs(kernel.running) do
-        local _, _ = one.child:close()
+        one.close()
         ended(one.telling)
       end
       ended(kernel.refusing)
