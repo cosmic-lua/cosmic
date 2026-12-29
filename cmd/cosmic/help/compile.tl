@@ -19,6 +19,12 @@
 --- checks it, using the binary's own globals and the standalone project refusals (`package`, `_G`). All of these are
 --- listed and counted as type errors, and none stops Lua output. After a non-zero exit, do not use the `-o`
 --- directory. It may still hold files from an earlier run.
+---
+--- `--pack` compiles whole programs in advance, so that their first run is fast. Each file is a program: it is compiled with
+--- the modules that it requires as `cosmic <file.tl>` does, and an error exits 4. All go to one file. A run of
+--- `cosmic <file.tl>` with `COSMIC_COMPILED` set to the path of that file takes the compiled programs from it, without another
+--- check, so name only a file that you trust. Only the same cosmic can use the file. Another one compiles the programs itself,
+--- with a warning. If a program or a module of it changed, cosmic compiles that too.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -29,9 +35,11 @@ local command: Flags.Command = {
   examples = {
     { line = "file.tl", about = "print the Lua a Teal file compiles to" },
     { line = "-o out a.tl b.tl", about = "write out/a.lua and out/b.lua" },
+    { line = "--pack programs app/main.tl", about = "write the program, compiled, to the file programs" },
   },
   spec = {
     ["-o"] = { value = "dir", about = "write <name>.lua for each file in this directory" },
+    ["--pack"] = { value = "file", about = "write whole programs to this file, which COSMIC_COMPILED names for a run", dash = "output" },
     ["--errors"] = { about = "list each type error and refusal, not only the count" },
     ["--root"] = { value = "dir", about = "resolve module names relative to this directory (default: here)" },
   },

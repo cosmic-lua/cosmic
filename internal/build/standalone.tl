@@ -23,6 +23,9 @@
 --- cache file updates its modification time when that time is over a day old, so a file read in the last 29 days
 --- stays. A run that compiles afresh sweeps the directory at most once a day.
 ---
+--- `COSMIC_COMPILED` can name a file with programs that `cosmic compile --pack` compiled before ([`internal.build.compiled_pack`]). A run looks
+--- there first, by the same keys, and runs that Lua without another check too. Nothing is written there.
+---
 --- The file may require only `cosmic.*` modules (the binary's own, typed from its own sources). The checker refuses
 --- any other `require`. The checker is as strict as a tree build, except for unused names. A run lets an unused name
 --- pass. `cosmic check --standalone <file.tl>` ([`standalone.refusal`]) refuses it and never calls the file: a gate
@@ -39,6 +42,7 @@ local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local OwnRequire = require("internal.cosmic.own_require")
 local Compiled = require("internal.cosmic.compiled")
+local CompiledPack = require("internal.build.compiled_pack")
 local CodeText = require("internal.build.code_text")
 local type Driver = require("lang.driver")
 local type Checker = require("lang.alone")
@@ -83,25 +87,52 @@ local record standalone
     code: {string: string}
     --- Whether this call checked any of them, and has kept all that it checked.
     kept_anew: boolean
+    --- The key in the compile cache of each module in `code`, or none if this binary records no boot hash.
+    keys: {string: string}
   end
 end
 
---- Returns the cache path for a clean compile of `source` by this binary, or nil if [`Fs.cache_dir`] returns no cache
---- directory or the binary records no boot hash. `kind` says how `source` was checked, and with what. A database with
+--- Where compiled Lua is kept: its key, and its path in the compile cache if there is one.
+local record Place
+  key: string
+  path: string?
+end
+
+--- What this call takes compiled Lua from, beside the compile cache: the pack that `COSMIC_COMPILED` names, or why it cannot be
+--- used, or "" if it names none.
+local record Packed
+  pack: CompiledPack.Pack?
+  mut trouble: string
+end
+
+--- Returns where a clean compile of `source` by this binary is kept, or nil if the binary records no boot hash. The path is nil
+--- if [`Fs.cache_dir`] returns no cache directory. `kind` says how `source` was checked, and with what. A database with
 --- no boot hash (such as a test's closure store) does not tie its sources to a build, so a cache key without a boot
 --- hash would outlive edits to the modules `source` was checked against.
-local function cached_path(source: string, kind: string, variables?: {string:string}): string?
+local function place_of(source: string, kind: string, variables?: {string:string}): Place?
   local boot = Store.meta("boot_hash") or ""
   if boot == "" then
     return nil
   end
-  local dir, _ = Fs.cache_dir("standalone", { environment = variables })
-  if dir == nil then
-    return nil
-  end
   -- The kind stands ahead of a separator, so no source spells another kind's key.
   local key = Hash.hex_sha256(boot .. "\0grammar-new\0" .. kind .. "\0" .. source)
-  return dir .. "/" .. key .. ".lua"
+  local dir, _ = Fs.cache_dir("standalone", { environment = variables })
+  return { key = key, path = if dir ~= nil then dir .. "/" .. key .. ".lua" else nil end }
+end
+
+--- Opens the pack of compiled programs that `variables`, or this process's environment, names.
+local function packed_in(variables?: {string:string}): Packed
+  local pack, trouble = CompiledPack.open(Store.meta("boot_hash") or "", variables)
+  return { pack = pack, trouble = trouble }
+end
+
+--- Closes the pack. If this call `compiled` and the pack that the environment names cannot be used, says why.
+local function done_with(packed: Packed, compiled: boolean)
+  local pack = packed.pack
+  if pack ~= nil then local _, _ = pack.file:close() end
+  if compiled and packed.trouble ~= "" then
+    log:complain("warning: COSMIC_COMPILED: " .. packed.trouble)
+  end
 end
 
 --- One day in seconds: how old a cached compile's mtime gets before a run that reads it updates the mtime.
@@ -209,8 +240,17 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   return answer, ""
 end
 
---- Returns the cached Lua at `path` and dates its use, or nil if there is none.
-local function kept_at(path: string?): string?
+--- Returns the Lua that is kept at `place`, in `packed` or in the compile cache, or nil if there is none. Dates the use of what
+--- the cache has.
+local function kept_at(place: Place?, packed: Packed): string?
+  if place == nil then return nil end
+  local pack = packed.pack
+  if pack ~= nil then
+    local lua, trouble = CompiledPack.take(pack, place.key)
+    if lua ~= nil then return lua end
+    if trouble ~= "" then packed.trouble = trouble end
+  end
+  local path = place.path
   if path == nil then return nil end
   -- A cache that cannot be read is a miss.
   local read, _ = Fs.read(path)
@@ -246,7 +286,7 @@ end
 --- The new checker ([`internal.build.pipeline`]) imposes no ceiling on the file and takes `cosmic.*` from this
 --- binary. If `own` is true (as `cosmic -e` requests), the file may also require the tool's own modules, typed from
 --- their sources ([`lang.standard_text`]'s `own`). The binary's database holds those sources alongside the standard
---- library, so the compiled Lua is cached under its own key kind ([`cached_path`]). A run allows unused names and
+--- library, so the compiled Lua is cached under its own key kind ([`place_of`]). A run allows unused names and
 --- unexpected failure returns ([`lang.syntax_contracts`]); `strict` (as `cosmic check` requests) refuses both, as a
 --- tree build does.
 function standalone.code(file: string, source: string, variables?: {string:string}, own?: boolean,
@@ -254,8 +294,11 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   -- A chunk that takes the tool's own modules is checked against more than a file is, so its Lua is kept apart. A strict
   -- check is kept apart from a run, which lets an unused name pass.
   local kind = (if own == true then "own" else "file" end) .. (if strict == true then "-strict" else "" end)
-  local cached = cached_path(source, kind, variables)
-  local code = kept_at(cached)
+  local place = place_of(source, kind, variables)
+  local cached = if place ~= nil then place.path else nil end
+  local packed = packed_in(variables)
+  local code = kept_at(place, packed)
+  done_with(packed, code == nil)
   if code == nil then
     -- Only a cache miss loads the checker and the embedded declarations for the standard library (and the tool's
     -- modules when `own` is true). A cached run loads none of the checker's hundred modules
@@ -375,19 +418,27 @@ function standalone.compiled(reached: standalone.Reached, outcome?: importer.Out
   if next(modules) == nil then
     local code, trouble = standalone.code(file, reached.text, nil, nil, outcome)
     if code == nil then return nil, trouble end
-    return { reached = reached, code = { [name] = code }, kept_anew = false }, ""
+    local place = place_of(reached.text, "file")
+    return { reached = reached, code = { [name] = code }, kept_anew = false,
+      keys = if place ~= nil then { [name] = place.key } else {} end }, ""
   end
   local digests: mut {string: string} = {}
   for each, module in pairs(modules) do
     if module.absent ~= true then digests[each] = Hash.hex_sha256(module.text) end
   end
   local paths: mut {string: string} = {}
+  local keys: mut {string: string} = {}
+  local packed = packed_in()
   local code: mut {string: string} = {}
   local near: mut {string: Checker.Nearby} = {}
   local function look(each: string, text: string, kind: string): string?
-    local path = cached_path(text, kind .. "\n" .. reached_key(reached, each, digests))
-    if path ~= nil then paths[each] = path end
-    return kept_at(path)
+    local place = place_of(text, kind .. "\n" .. reached_key(reached, each, digests))
+    if place ~= nil then
+      keys[each] = place.key
+      local path = place.path
+      if path ~= nil then paths[each] = path end
+    end
+    return kept_at(place, packed)
   end
   local own = look(name, reached.text, "file")
   local whole = own ~= nil
@@ -398,9 +449,10 @@ function standalone.compiled(reached: standalone.Reached, outcome?: importer.Out
     near[each] = { file = module.file, text = module.text, written = kept ~= nil }
     if kept ~= nil then code[each] = kept else whole = false end
   end
+  done_with(packed, not whole)
   if own ~= nil and whole then
     code[name] = own
-    return { reached = reached, code = code, kept_anew = false }, ""
+    return { reached = reached, code = code, kept_anew = false, keys = keys }, ""
   end
   local Alone = require("lang.alone")
   local options, trouble = Alone.options()
@@ -438,7 +490,20 @@ function standalone.compiled(reached: standalone.Reached, outcome?: importer.Out
     swept = path:match("^(.*)/[^/]+$")
   end
   if swept ~= nil then sweep(swept) end
-  return { reached = reached, code = code, kept_anew = kept_anew and swept ~= nil }, ""
+  return { reached = reached, code = code, kept_anew = kept_anew and swept ~= nil, keys = keys }, ""
+end
+
+--- Returns a pack ([`internal.build.compiled_pack`]) of the programs `all`, or nil if this binary records no boot hash.
+function standalone.packed(all: {standalone.Compiles}): string?
+  local boot = Store.meta("boot_hash") or ""
+  if boot == "" then return nil end
+  local lua: mut {string: string} = {}
+  for _, compiles in ipairs(all) do
+    for name, key in pairs(compiles.keys) do
+      lua[key] = assert(compiles.code[name])
+    end
+  end
+  return CompiledPack.text(boot, lua)
 end
 
 --- Gives `require` the modules of `compiles`, the file among them, as the modules of a build are given. Returns nil on success, or an error message if one does not load.
