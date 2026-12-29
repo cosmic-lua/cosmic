@@ -2955,7 +2955,7 @@ local function model(r: Run, got: Flags.Parsed): integer
     return bare.written(r.complain, r.io.out("Cleared: a new session uses the first provider whose key is set.\n"))
   end
   local signed = signed_in(r)
-  if #signed == 0 and (name == nil or Models.PROGRAMS[Choice.provider(name) or ""] == nil) then
+  if #signed == 0 and Models.PROGRAMS[Choice.provider(name or r.io.env(CHOSEN) or "") or ""] == nil then
     r.complain("model: no provider key is set; run cosmic agent key to add one")
     return bare.undone
   end

@@ -121,6 +121,9 @@ local record Live
   began: mut {string: integer}
   --- Whether the last call that it told of had failed. One that a process left behind has.
   mut failed: boolean
+  --- The tokens since the prompt, and those that a message of the agent has already.
+  mut used: Object
+  mut counted: Object
   --- Where the last message is that it gave. Nil before its first one.
   mut mark?: Mark
   --- The number of requests to it, and the id of the prompt that it answers now.
@@ -288,6 +291,8 @@ local function take_acp(live: Live, line: Object): (News | true) | (nil, Failure
       -- The end of an earlier answer can come very late. That answer is complete already.
       if live.began[of] ~= live.prompts then return true end
       return { text = text, of = of }
+    elseif kind == "usage_update" then
+      live.used = object(if update["turnUsage"] ~= nil then update["turnUsage"] else object(update["_meta"])["turnUsage"] end)
     elseif kind == "tool_call" then
       live.calls = live.calls + 1
       live.failed = update["status"] == "failed"
@@ -384,7 +389,7 @@ local function say(live: Live, content: {Json.Value}): (true) | (nil, Failure)
     local block = object(item)
     -- Antigravity told the model that the call was stopped, as its process ended.
     if block["type"] == "tool_result" then
-      texts[#texts + 1] = "The last call was not stopped. This is its result:"
+      texts[#texts + 1] = "This is what the last call gave:"
     end
     for _, part in ipairs(parts_of(block)) do
       local text = object(part)["text"]
@@ -398,6 +403,7 @@ local function say(live: Live, content: {Json.Value}): (true) | (nil, Failure)
   local id, why = request(live, "session/prompt", { sessionId = live.session, prompt = Json.array(out) })
   if id == nil then return nil, why end
   live.prompt = id
+  live.used, live.counted = NONE, NONE
   live.prompts = live.prompts + 1
   return true
 end
@@ -451,13 +457,17 @@ local class Message is Stream.Reader
       self:put({ type = "content_block_stop", index = index })
       reason = "tool_use"
     end
-    local used = object(result["usage"])
-    local cached = Json.integer_of(used["cachedReadTokens"]) or 0
+    -- The counts are those of all messages since the prompt.
+    local all = object(if result["usage"] ~= nil then result["usage"] else live.used end)
+    local function since(name: string): integer
+      return math.max((Json.integer_of(all[name]) or 0) - (Json.integer_of(live.counted[name]) or 0), 0)
+    end
     self:put({ type = "message_delta", delta = { stop_reason = reason,
       reasoning_details = { antigravity = { session = live.session, agent = live.agent, prompts = live.prompts, calls = live.calls,
         texts = live.texts, open = open } } },
-      usage = { input_tokens = Json.integer_of(used["inputTokens"]) or 0, cache_read_input_tokens = cached,
-        cache_creation_input_tokens = Json.integer_of(used["cachedWriteTokens"]) or 0, output_tokens = Json.integer_of(used["outputTokens"]) or 0 } })
+      usage = { input_tokens = since("inputTokens"), cache_read_input_tokens = since("cachedReadTokens"),
+        cache_creation_input_tokens = since("cachedWriteTokens"), output_tokens = since("outputTokens") } })
+    live.counted = all
     self:put({ type = "message_stop" })
     self.done = true
   end
@@ -538,7 +548,7 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
     return nil, unmade, false
   end
   local live: Live = { program = program, relay = relay, acp = acp, mcp = source(relay), terms = terms, tools = asked.tools,
-    session = "", agent = name, prompts = 0, calls = 0, texts = 0, began = {}, failed = false, mark = nil, requests = 0, prompt = nil, call = nil, listed = false }
+    session = "", agent = name, prompts = 0, calls = 0, texts = 0, began = {}, failed = false, used = NONE, counted = NONE, mark = nil, requests = 0, prompt = nil, call = nil, listed = false }
 
   local moved = false
   local function opened(): (true) | (nil, Failure)
@@ -566,7 +576,10 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
       live.session = Json.string_of(made["sessionId"]) or ""
     end
     local set, unset = ask(live, "session/set_model", { sessionId = live.session, modelId = asked.model })
-    if set == nil then return nil, unset end
+    if set == nil then
+      local unknown = tostring(unset):find("Unknown model", 1, true) ~= nil
+      return nil, if unknown then Failure.new(tostring(unset) .. ": use antigravity/ with helium, neon, carbon, hydrogen, opus or sonnet") else unset end
+    end
     -- The model must see the tools in its first turn.
     while not live.listed do
       local news, late = next_news(live, TOOLS_NS)

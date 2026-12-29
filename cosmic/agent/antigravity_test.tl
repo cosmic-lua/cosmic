@@ -71,6 +71,7 @@ end
 
 --- Asks whether the next call can run.
 local function ask(its: Its)
+  update(its, { sessionUpdate = "usage_update", turnUsage = { inputTokens = 3 * (3 - #its.left), outputTokens = 1, cachedReadTokens = 0 } })
   local call: Object = { toolCallId = "c" .. tostring(its.left[1]!), name = "mcp_machine_add", status = "pending" }
   its.seen.calls = its.seen.calls + 1
   local shown = Retold.copy(call)
@@ -228,6 +229,8 @@ local function test_a_conversation_and_its_continuation()
     local first = seen()
     local s = agent(first)
     assert(s:prompt("please add"))
+    -- The last message has what the earlier ones do not: 1 token of input, 5 of the cache and 1 of output.
+    assert(s.read == 7, tostring(s.read))
     assert(s:prompt("/thanks"))
     assert(first.starts == 1 and first.opened[1] == "new" and first.models[1] == "gemini-4-neon-xhigh", first.models[1])
     assert(first.told:find("\nexcludeDefaultComponents: true\n---\nS", 1, true) ~= nil, first.told)
@@ -300,7 +303,7 @@ local function test_a_call_whose_process_is_gone()
     it.prompts, it.calls, it.texts, it.status = 1, 1, 1, "failed"
     assert(agent(it, cut_off()):prompt("next"))
     assert(it.said[1] == '[{"data":"AAAA","mimeType":"image/png","type":"image"},' ..
-        '{"text":"The last call was not stopped. This is its result:\\n\\ngot 1\\n\\nnext","type":"text"}]', it.said[1])
+        '{"text":"This is what the last call gave:\\n\\ngot 1\\n\\nnext","type":"text"}]', it.said[1])
     assert(it.starts == 1 and it.cleaned == 0)
 
     local answered = seen()

@@ -139,7 +139,7 @@ local function unknown(name: string): string
     takes[#takes + 1] = provider .. " has " .. table.concat(names, ", ") .. " and " ..
       (if provider == "anthropic" then "claude" elseif provider == "openai" then "gpt" else "gemini" end) .. "-..."
   end
-  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name"
+  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name; claude and antigravity have claude/opus and antigravity/helium"
 end
 
 --- Returns the provider, the model and the credential for what `wanted` names, or nil and a failure. `env`
