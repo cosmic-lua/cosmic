@@ -32,6 +32,7 @@ local file_time = require("internal.build.file_time")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local bind = require("internal.build.bind")
 local link_files = require("internal.build.link_files")
+local real_name = require("internal.build.real_name")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local log = require("internal.build.logger").log
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): links.
@@ -1323,8 +1324,9 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
   -- `skip` (asked only about paths under the root) stops nothing. The root's ancestors are tracked by device and
   -- inode, just as the walk tracks loops, so an alternate spelling of an ancestor (different case or a bind mount) is
   -- still recognized. A link to the root itself is a loop and ends there. A link to a sibling tree or an unrelated
-  -- tree (`sys -> /usr`) is staged whole by design. Only links are stat'd, so a tree without links pays no extra
-  -- cost.
+  -- tree (`sys -> /usr`) is staged whole by design. A link to a directory that the walk also reaches by its real name
+  -- is not followed ([`real_name.of`]), so its files are staged once however many links lead to it. Only links are
+  -- stat'd, so a tree without links pays no extra cost.
   --
   -- Capture the root stat before listing: a concurrent addition after the list must not be hidden by a newer
   -- directory stat recorded after the walk.
@@ -1340,6 +1342,10 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
   local link_skip = link_files.skipper(root)
   local function for_links(entry: string): boolean
     return not link_skip(entry)
+  end
+  -- Returns true if the build or the link checks do not read `path` by that name.
+  local function not_read(path: string, name: string): boolean
+    return skip_path(path, name) or link_skip(path)
   end
   local walking: Walking = { ancestors = nil, above = "" }
   local function skip(entry: string, name: string, kind: string): boolean
@@ -1392,6 +1398,10 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       end
       return true
     end
+    if real_name.of(root, entry, skip_path) == nil then return false end
+    if real_name.of(root, entry, not_read) ~= nil then return true end
+    -- The build reads the files by their real names, and only the link checks need this one.
+    links_only[entry] = true
     return false
   end
   local walked, walk_trouble = Fs.walk(root, { follow = true, skip = skip })
