@@ -21,7 +21,9 @@ page, such as one that you develop.
 The page always has the socket `computer`. There the command serves a
 machine ([`cosmic.machine`]), which starts programs with your rights, in
 the folder where you started the command. The agent of the page uses it
-to start Claude Code (`cosmic agent --model claude/opus`).
+to start Claude Code (`cosmic agent --model claude/opus`) or Antigravity
+(`--model antigravity/helium`). Their programs, `claude` and `agy`, must
+be in the `PATH` of the command.
 
 Give more sockets with `--socket`. The name of a socket is the name of
 its file without `.sock`:
