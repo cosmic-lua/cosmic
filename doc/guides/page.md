@@ -21,7 +21,9 @@ page, such as one that you develop.
 The page always has the socket `computer`. There the command serves a
 machine ([`cosmic.machine`]), which starts programs with your rights, in
 the folder where you started the command. The agent of the page uses it
-to start Claude Code (`cosmic agent --model claude/opus`).
+to start Claude Code (`cosmic agent --model claude/opus`) or Antigravity
+(`--model antigravity/helium`). Their programs, `claude` and `agy`, must
+be in the `PATH` of the command.
 
 Give more sockets with `--socket`. The name of a socket is the name of
 its file without `.sock`:
@@ -43,6 +45,22 @@ cosmic machine --page 8100 --socket computer.sock
 
 The other end can be in a sandbox as here, in a container, or on another
 computer.
+
+The programs of the page find the sockets as files in `/run`, such as
+`/run/computer.sock` and `/run/anthropic.sock`. Each connection to such a
+file, and each opening of it, is a new connection on your computer.
+
+A program there can also reach any other Unix socket of the computer,
+with no change to this command. `/run/computer/PATH` is the socket at
+`/PATH`, and a link gives it a name of its own:
+
+```text
+ln -s /run/computer/Users/ann/cert.sock /run/cert.sock
+```
+
+The page cannot see the files of the computer. So each path in
+`/run/computer` looks like a socket, and where nothing listens, the
+connection opens and then breaks off.
 
 ## the sign-in
 

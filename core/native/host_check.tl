@@ -235,6 +235,7 @@ local function main(words: {string}): integer
       { name = "works", input = "late" }, { name = "keeps", after = { name = "keeps again", words = { "keeps" } } }, { name = "family", input = "late" },
       { name = "files" }, { name = "pipes" }, { name = "directories" }, { name = "readers" }, { name = "halves" }, { name = "turns" },
       { name = "held", options = { "--url", "tcp:echo.example:7" .. echoes, "--url", "tcp:ECHO.example:7" .. echoes } },
+      { name = "linked", prints = "a link leads there, none ENOENT, in no folder ENOENT\n", options = { "--url", "unix:/run/computer/home/ann/my build.sock" .. echoes } },
       { name = "watches", beside = function(run: Running)
         assert(Fs.mkdirs(run.root .. "/shared"))
         assert(Fs.write(run.root .. "/shared/shared.db", ""))

@@ -71,6 +71,8 @@
 ---   person in to services, by [`cosmic.machine`]. It needs a page of cosmic itself, which has `cosmic machine`.
 --- - `passkey.mjs`: `makePasskey(title)` and `askPasskey()` return `{id, key}` to a page: 32 bytes that only that
 ---   passkey produces, as the key of an encrypted [`cosmic.volume`].
+--- - `sockets.mjs`: `offerSockets(host, names)` gives the program the sockets of `cosmic machine --page`: the socket NAME
+---   is the Unix socket `/run/NAME.sock`, and `/run/computer/PATH` is the one at `/PATH` of the computer.
 --- - `worker_http.mjs`: `fetched` sends the program's HTTPS requests through the browser's `fetch`
 ---   (`new Host({schemes: {tls: fetched}})`). A site responds according to its CORS rules. `Incoming` and `lines`
 ---   read and write HTTP/1.1 on a connection.
