@@ -72,6 +72,8 @@
 ---   standard error says which model answers.
 --- - `--provider anthropic|openai|gemini|openrouter|claude`, or `COSMIC_AGENT_PROVIDER`, sets the provider outright. A key
 ---   goes to its own provider alone.
+--- - A Unix socket in `COSMIC_SOCKETS` with the name of a provider, such as `anthropic.sock`, stands in for its API. What
+---   listens there can add the key, so none is needed here.
 --- - `--effort low|medium|high|xhigh|max` sets how hard the model thinks (default low for haiku, medium for the
 ---   rest).
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each turn may spend, using any of the four limits.
