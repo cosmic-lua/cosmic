@@ -5,7 +5,7 @@
 //
 // `/run/NAME.sock` is the socket NAME. With the socket `computer`, where a `cosmic machine` serves, `/run/computer/PATH` is the Unix socket at /PATH of
 // that computer, so a link gives it a name of its own: `ln -s /run/computer/home/ann/build.sock /run/build.sock`. Each connection, and each opening as a
-// file, is a new one at the other end.
+// file, is a new one at the other end. The programs of a `cosmic machine` in the page find them with its option `--socket /run`.
 
 const encoder = new TextEncoder();
 
@@ -79,6 +79,7 @@ export function offerSockets(host, names, base = '/sockets/') {
     };
   };
   for (const [path, {url, paths}] of [...host.nodes]) if (/^(socket|computer):/.test(url ?? paths)) host.nodes.delete(path);
+  host.parents('/run/');
   for (const name of names) host.offer_socket(`/run/${name}.sock`, `socket:${encodeURIComponent(name)}`);
   if (names.includes('computer')) host.offer_sockets('/run/computer', 'computer:');
   host.env = {...host.env, COSMIC_SOCKETS: '/run'};
