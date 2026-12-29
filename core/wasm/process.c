@@ -460,7 +460,8 @@ int cosmic_sys_dup2 (lua_State *L) {
   snprintf(what, sizeof what, "dup:%d", fd);
   int copy = ask(what, O_RDWR);
   if (copy < 0) return cosmic_fail_effect(L, errno);
-  __wasi_errno_t number = copy == to ? 0 : __wasi_fd_renumber(copy, to);
+  /* Also where the copy has the number already: the host keeps for the next program (`execve`) only what was renumbered. */
+  __wasi_errno_t number = __wasi_fd_renumber(copy, to);
   if (number == 0) return cosmic_ok(L);
   close(copy);
   return cosmic_fail_effect(L, number);

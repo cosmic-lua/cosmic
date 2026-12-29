@@ -116,7 +116,10 @@ CALL(fd_close) (program *p, uint32_t fd) {
 
 CALL(fd_renumber) (program *p, uint32_t from, uint32_t to) {
   NAMED(p, open, from);
-  if (from == to) return 0;
+  if (from == to) {
+    p->passed[to] = true;
+    return 0;
+  }
   if (to > DESCRIPTOR_MOST) return W_BADF;
   if (to == (uint32_t)p->root) return W_BUSY;
   if (host_named(p, to) != NULL) host_release(p, to, false);

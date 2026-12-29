@@ -46,6 +46,14 @@ local function in_child(word: string): integer
     error(tostring(Proc.exec(argv, { env = env! })))
   elseif word == "becomes given" or word == "becomes given twice" then
     error(tostring(Proc.exec({ assert(Proc.executable()), if word == "becomes given" then "given" else "becomes given" end })))
+  elseif word == "becomes given lowest" then
+    -- The number that `dup2` is told is the one that the next descriptor gets.
+    local lowest = assert(sys.dup(9))
+    assert(sys.close(lowest))
+    assert(sys.dup2(9, lowest))
+    error(tostring(Proc.exec({ assert(Proc.executable()), "given " .. tostring(lowest) })))
+  elseif word:match("^given %d+$") ~= nil then
+    print("child given at the lowest " .. assert(sys.read(math.tointeger(tonumber(word:sub(7))!)!, 100)))
   elseif word == "given" then
     print("child given " .. assert(sys.read(9, 100)))
   elseif word == "safe" then
@@ -144,6 +152,8 @@ local function family(): integer
   assert(Fs.write("/tmp/word", "of its parent"))
   local word = assert(sys.open("/tmp/word", sys.O_RDONLY, 0))
   local _ = Child.run({ assert(Proc.executable()), "becomes given twice" }, { fds = { [9] = word }, timeout_ns = Clock.seconds(20) })!
+  assert(sys.lseek(word, 0, sys.SEEK_SET))
+  local _ = Child.run({ assert(Proc.executable()), "becomes given lowest" }, { fds = { [9] = word }, timeout_ns = Clock.seconds(20) })!
   assert(sys.close(word))
   return 0
 end

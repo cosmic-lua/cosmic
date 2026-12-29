@@ -2577,7 +2577,7 @@ export class Host {
       },
       fd_renumber: (from, to) => {
         const open = this.descriptors.get(from) ?? refuse(E.BADF);
-        if (from === to) return;
+        if (from === to) return void this.passed.add(to);
         if (to < 0 || to > DESCRIPTOR_MOST) refuse(E.BADF);
         if (to === this.root) refuse(E.BUSY);
         if (this.descriptors.has(to)) table.fd_close(to);
