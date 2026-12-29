@@ -394,7 +394,7 @@ local function test_sessions_are_kept_and_go_on()
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
   -- The refusal of --new says what a run does without it.
-  for _, sub in ipairs({ "ask", "chat", "rpc", "serve" }) do
+  for _, sub in ipairs({ "ask", "chat", "rpc" }) do
     local gone = cli({ sub, "--new" }, KEYED, {})
     assert(gone.code == Flags.REFUSED and gone.err:find("no such option: --new; a run starts a fresh session by itself, " ..
         "and --continue goes on with the newest", 1, true) ~= nil, gone.err)
@@ -987,13 +987,10 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(none.code == Flags.REFUSED and none.err:find("needs a command: ask, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
     true) ~= nil)
+  assert(cli({ "serve", "--port", "8765" }, KEYED, {}).err:find("no such command: serve; `cosmic agent chat` holds", 1,
+    true) ~= nil)
   assert(cli({ "sessions", "--jsn" }, KEYED, {}).err:find("sessions: no such option: --jsn", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)
-  for _, given in ipairs({ "", "localhost", "0.0.0.0 " }) do
-    local bound = cli({ "serve", "--bind", given }, KEYED, {})
-    assert(bound.code == Flags.REFUSED and bound.err:find("serve: --bind takes a numeric address", 1, true) ~= nil,
-      bound.err)
-  end
   assert(cli({ "ask", "--chek", "x" }, KEYED, {}).code == Flags.REFUSED)
   local effort = cli({ "ask", "--effort", "huge", "x" }, KEYED, {})
   assert(effort.err:find("ask: --effort takes low, medium, high, xhigh or max, not huge", 1, true) ~= nil, effort.err)
