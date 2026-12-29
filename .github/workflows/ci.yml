@@ -307,7 +307,7 @@
         # which says what each value is; the two lists are held alike by
         # internal/build/workflows_test.tl. A push's `suite` assembles too.
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64-1of2\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"shard\": \"1/2\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-x86_64-2of2\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"shard\": \"2/2\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"shard\": \"\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"shard\": \"\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
+          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64-1of2\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"shard\": \"1/2\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44\"}, {\"name\": \"linux-x86_64-2of2\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"shard\": \"2/2\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"shard\": \"\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"shard\": \"\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44\"}]' || needs.jobs.outputs.platform) }}",
         },
       },
       "runs-on": "${{ matrix.runner }}",
@@ -824,7 +824,7 @@
           name: "set up the leg",
           id: "setup",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"},
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44"},
         },
         # The host's name and the verdicts its suites stand on
         # (.github/actions/leg-verdicts).
@@ -832,7 +832,7 @@
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "${{ matrix.worker }}", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04"},
+          with: {host: "${{ matrix.worker }}", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44", runner: "ubuntu-24.04"},
         },
         # To a path that holds a space (internal/ci/place_tree.tl). After
         # every hashFiles, which reads the checkout.
@@ -898,7 +898,7 @@
             setup: "${{ steps.setup.outcome }}",
             name: "${{ matrix.name }}",
             diagnostics: "${{ runner.temp }}/cosmic-ci/platform/${{ matrix.phase == 'checked' && 'checked' || 'local' }}-diagnostics",
-            image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a",
+            image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44",
           },
         },
         # Whatever failed (a failing verdict takes a passing one out),

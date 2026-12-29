@@ -60,24 +60,6 @@ The page cannot see the files of the computer. So each path in
 `/run/computer` looks like a socket, and where nothing listens, the
 connection opens and then breaks off.
 
-## the requests
-
-The page has one origin, `http://localhost:PORT`. A browser gives a
-passkey to `localhost`, not to `127.0.0.1`.
-
-- `POST /sign-in` with `{"key": ..., "code": ...}` signs in. The answer
-  is 204 with a cookie, or 403.
-- `GET /sockets` returns the names, as `{"sockets": ["computer"]}`.
-- `GET /sockets/NAME` opens a WebSocket that carries the bytes of the
-  socket in binary messages. An empty message ends the bytes of one
-  direction, and the WebSocket closes when both have ended. It closes at
-  once if nothing listens at the socket.
-- Every other GET is for a file of the page, which comes from the site.
-
-The requests for sockets need the cookie. Without it, the answer is 401,
-and its text says where to sign in. A WebSocket from a page of another
-origin gets 403.
-
 ## the sign-in
 
 Each start prints a new code. The page gets a key from the passkey,
@@ -87,7 +69,10 @@ the hash of each key that comes with the code, one on each line of
 remove all passkeys, delete that file. The sessions are in memory, so
 you sign in again after each start.
 
-An app, such as the Mac app, signs in as the page does. It asks the
-person once for the code, and sends the cookie itself.
+## another host
+
+`cosmic machine --page` is one host of the page. The protocol is small,
+so you can write another one: [host.md](host.md) describes it, and
+[host.py](host.py) is a complete host in Python.
 
 [`cosmic.machine`]: ../../cosmic/machine.tl
