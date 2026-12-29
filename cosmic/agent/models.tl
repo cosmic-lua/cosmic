@@ -23,6 +23,8 @@ local record Models
   --- The name of the model that is cheap and quick enough to judge each act of an agent, by provider
   --- ([`cosmic.agent.judge`]).
   SMALL: {string: string}
+  --- The providers that are a program with its own sign-in in place of an API, and the name of each.
+  PROGRAMS: {string: string}
 end
 
 Models.ALL = {
@@ -39,9 +41,11 @@ Models.ALL = {
   { name = "lite", model = "gemini-3.5-flash-lite", provider = "gemini" },
 }
 Models.FIRST = { anthropic = "opus", openai = "sol", gemini = "helium", openrouter = "anthropic/claude-sonnet-5.6",
-  claude = "claude/opus" }
+  claude = "claude/opus", antigravity = "antigravity/helium" }
 Models.SMALL = { anthropic = "haiku", openai = "luna", gemini = "lite", openrouter = "anthropic/claude-haiku-5.5",
-  claude = "claude/haiku" }
+  claude = "claude/haiku", antigravity = "antigravity/helium" }
+
+Models.PROGRAMS = { claude = "Claude Code", antigravity = "Antigravity" }
 
 --- Returns the models of `provider` that have a short name, the most able first.
 function Models.of(provider: string): {Models.Model}

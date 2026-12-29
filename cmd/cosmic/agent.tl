@@ -142,6 +142,7 @@ local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Machine = require("cosmic.machine")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
@@ -778,8 +779,8 @@ local record Stop
   code: integer
 end
 
---- Returns the providers that have a credential, in selection order: those set in the environment first, then those
---- whose key `cosmic agent key` saved ([`with_kept`]).
+--- Returns the providers that have a credential or a Unix socket with their name, in selection order: those set in the
+--- environment first, then those whose key `cosmic agent key` saved ([`with_kept`]).
 local function signed_in(r: Run): {string}
   local kept = " " .. (r.io.env(KEPT) or "") .. " "
   local out: mut {string} = {}
@@ -2235,8 +2236,14 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   -- Anthropic's is always open. Another provider's is open when it is asked for or its key is set.
   local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or
     Choice.provider(got.values["--model"] or kept_model() or r.io.env(CHOSEN) or "")
-  if wanted == "claude" then
-    return { why = "Claude Code answers, which needs its own files and sign-in", unheld = true }
+  local program = Models.PROGRAMS[wanted or ""]
+  if program ~= nil then
+    return { why = program .. " answers, which needs its own files and sign-in", unheld = true }
+  end
+  for _, name in ipairs(Keys.PROVIDERS) do
+    if Machine.sockets()[name] ~= nil then
+      return { why = "the API of " .. name .. " is at a socket, which a held session cannot be granted alone", unheld = true }
+    end
   end
   local signed = " " .. table.concat(signed_in(r), " ") .. " "
   for _, name in ipairs(Keys.PROVIDERS) do
@@ -2948,7 +2955,7 @@ local function model(r: Run, got: Flags.Parsed): integer
     return bare.written(r.complain, r.io.out("Cleared: a new session uses the first provider whose key is set.\n"))
   end
   local signed = signed_in(r)
-  if #signed == 0 and (name == nil or Choice.provider(name) ~= "claude") then
+  if #signed == 0 and Models.PROGRAMS[Choice.provider(name or r.io.env(CHOSEN) or "") or ""] == nil then
     r.complain("model: no provider key is set; run cosmic agent key to add one")
     return bare.undone
   end

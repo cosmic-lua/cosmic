@@ -19,19 +19,18 @@
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` and the option
 --- `--resume-session-at` are of its Agent SDK.
 
-local Compaction = require("cosmic.agent.compaction")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local Machine = require("cosmic.machine")
-local Proc = require("cosmic.proc")
 local Program = require("cosmic.agent.program")
 local Provider = require("cosmic.agent.provider")
+local Retold = require("cosmic.agent.retold")
 local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local String = require("cosmic.string")
 
 local type Object = {string: Json.Value}
+local object, copy, content_of, result_of = Retold.object, Retold.copy, Retold.content_of, Retold.result_of
 local NONE <const>: Object = {}
 
 local record ClaudeCode
@@ -92,109 +91,16 @@ local record Live
   calls: mut {string: Object}
 end
 
-local function object(v?: Json.Value): Object
-  return Json.object_of(v) or {}
-end
-
-local function copy(from: Object): mut {string: Json.Value}
-  local out: mut {string: Json.Value} = {}
-  for k, v in pairs(from) do
-    out[k] = v
-  end
-  return out
-end
-
---- Returns the content of `message` as a list of blocks.
-local function blocks_of(message: Object): {Json.Value}
-  local content = message["content"]
-  if content is string then return { { type = "text", text = content } } end
-  return Json.array_of(content) or {}
-end
-
---- Returns `block` as words, for a model that did not see it.
-local function words_of(block: Object): string
-  local kind = block["type"]
-  local function text(v?: Json.Value): string
-    if v is string then return v end
-    local out: mut {string} = {}
-    for _, one in ipairs(Json.array_of(v) or {}) do
-      out[#out + 1] = words_of(object(one))
-    end
-    return table.concat(out, "\n")
-  end
-  if kind == "text" then return Json.string_of(block["text"]) or "" end
-  if kind == "compaction" then
-    return Compaction.SUMMED_UP .. (Json.string_of(block["content"]) or "")
-  end
-  if kind == "tool_use" then
-    return "[called " .. (Json.string_of(block["name"]) or "") .. ": " .. assert(Json.encode(object(block["input"]))) .. "]"
-  end
-  if kind == "tool_result" then return "[result: " .. text(block["content"]) .. "]" end
-  if kind == "thinking" or kind == "redacted_thinking" then return "" end
-  return "[" .. tostring(kind) .. "]"
-end
-
---- Returns the content of one message that says `messages`. From the first message of a model on, they are words,
---- except for the last one of the user.
-local function content_of(messages: {Json.Value}): {Json.Value}
-  local out: mut {Json.Value} = {}
-  local told: mut {string} = {}
-  for i, item in ipairs(messages) do
-    local message = object(item)
-    local blocks = blocks_of(message)
-    local answers = false
-    for _, block in ipairs(blocks) do
-      if object(block)["type"] == "tool_result" then answers = true end
-    end
-    if #told > 0 or message["role"] == "assistant" then
-      if i == #messages and not answers then
-        out[#out + 1] = { type = "text", text = "<conversation_until_now>\n" .. table.concat(told, "\n\n") .. "\n</conversation_until_now>" }
-        told = {}
-      else
-        for _, block in ipairs(blocks) do
-          local words = words_of(object(block))
-          local line = (Json.string_of(message["role"]) or "") .. ": " .. words
-          if words ~= "" then told[#told + 1] = line end
-        end
-        continue
-      end
-    end
-    table.move(blocks, 1, #blocks, #out + 1, out)
-  end
-  if #told > 0 then
-    out[#out + 1] = { type = "text", text = "<conversation_until_now>\n" .. table.concat(told, "\n\n") ..
-        "\n</conversation_until_now>\n\nGo on from there." }
-  end
-  return out
-end
-
---- Returns where `message` of the model is in the conversations of Claude Code, or nil if it is not of Claude Code.
-local function mark_of(message: Object): Mark?
-  if message["role"] ~= "assistant" then return nil end
-  local kept = object(object(message["reasoning_details"])["claude_code"])
-  local session, at = kept["session"], kept["at"]
-  return if session is string and at is string then { session = session, at = at } else nil end
-end
-
 --- Returns the request for `input`.
 local function asked_of(input: Provider.Input): Asked
-  local from = 0
-  local mark: Mark? = nil
-  for i = #input.messages, 1, -1 do
-    mark = mark_of(object(input.messages[i]))
-    if mark ~= nil then
-      from = i
-      break
-    end
-  end
   local messages = input.messages
-  local after: mut {Json.Value} = {}
-  for i = from + 1, #messages do
-    after[#after + 1] = messages[i]!
-  end
+  local kept, after = Retold.since(messages, "claude_code")
+  local at = object(kept)
+  local session, id = at["session"], at["at"]
+  local mark: Mark? = if session is string and id is string then { session = session, at = id } else nil end
   return { model = if input.model:sub(1, #ClaudeCode.PREFIX) == ClaudeCode.PREFIX then input.model:sub(#ClaudeCode.PREFIX + 1) else input.model end,
     effort = input.effort, system = String.trim(input.system .. "\n\n" .. input.where) .. "\n\n" .. HERE, tools = input.tools,
-    mark = mark, after = content_of(after),
+    mark = mark, after = content_of(if mark ~= nil then after else messages end),
     whole = function(): {Json.Value} return content_of(messages) end }
 end
 
@@ -224,18 +130,6 @@ local function answer(live: Live, line: Object, result: Object): (true) | (nil, 
   return send(live, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "",
     -- A notification has no id.
     response = { mcp_response = { jsonrpc = "2.0", id = if id == nil then 0 else id end, result = result } } } })
-end
-
---- Returns the result of a tool in the form of MCP.
-local function result_of(block: Object): Object
-  local out: mut {Json.Value} = {}
-  for _, item in ipairs(blocks_of(block)) do
-    local one = object(item)
-    local source = object(one["source"])
-    out[#out + 1] = if one["type"] == "image" then { type = "image", data = Json.string_of(source["data"]) or "", mimeType = Json.string_of(source["media_type"]) or "" }
-      else one end
-  end
-  return { content = Json.array(out), isError = block["is_error"] == true }
 end
 
 --- Answers the calls whose results are there.
@@ -609,15 +503,7 @@ end
 --- Returns what starts Claude Code: on the machine at the socket `computer` ([`cosmic.machine`]), or else on this
 --- computer. Returns nil and why if it cannot start here. `env` reads an environment variable.
 function ClaudeCode.find(env: function(string): string?): (Program.Start) | (nil, Failure)
-  local computer = Machine.sockets()["computer"]
-  if computer ~= nil then return Program.at(computer) end
-  if env("COSMIC_AGENT_HELD") == "1" then
-    return nil, Failure.new("Claude Code cannot run in the sandbox of this session: name its model, as in --model claude/opus, and the session starts without that sandbox")
-  end
-  if Proc.find("claude") == nil then
-    return nil, Failure.new("Claude Code is not here: there is no claude in the PATH")
-  end
-  return Program.here
+  return Program.find("claude", "Claude Code", "claude/opus", env)
 end
 
 --- Signs a request: Claude Code signs in by itself.
