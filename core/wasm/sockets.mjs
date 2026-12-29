@@ -9,8 +9,8 @@
 
 const encoder = new TextEncoder();
 
-/** How long the other end may still speak after its program closed the connection. One that is silent gets all that was written first. */
-const LAST_MS = 5000;
+/** How long the other end has to take what was written, after its program closed the connection. The page cannot see how much it took. */
+const LAST_MS = 60000;
 /** How often a connection looks whether it has sent what was written. */
 const LOOK_MS = 10;
 /** The most bytes of one line's input. */
@@ -53,28 +53,32 @@ export function offerSockets(host, names, base = '/sockets/') {
   host.schemes.computer = (url, stream) => {
     const socket = open('computer'), ask = (...all) => sends(socket, ...all.map(what => encoder.encode(JSON.stringify({id: 'socket', ...what}) + '\n')));
     const decoder = new TextDecoder();
-    let rest = '', closed = false;
+    let rest = '';
     socket.onopen = () => { ask({connect: named(url)}); stream.opened(); };
     socket.onmessage = ({data}) => {
       const lines = (rest + decoder.decode(data, {stream: true})).split('\n');
       rest = lines.pop();
       for (const line of lines) {
         const {output, eof, error, exit} = JSON.parse(line);
-        if (output && closed) setTimeout(() => socket.close(), LAST_MS);
-        else if (output) stream.push(Uint8Array.from(atob(output), char => char.charCodeAt(0)));
-        if (error) stream.fail(error);
+        if (output) stream.push(Uint8Array.from(atob(output), char => char.charCodeAt(0)));
+        // An input that the other end no longer took is no fault of what it said.
+        if (error && !stream.finished) stream.fail(error);
         if (eof) stream.finish();
-        if (exit !== undefined) { stream.finish(); socket.close(); }
+        if (exit !== undefined) { stream.end(); socket.close(); }
       }
     };
     ends(socket, stream);
     return {
       write(bytes) { ask(...Array.from({length: Math.ceil(bytes.length / INPUT_MOST)}, (_, i) => ({input: base64(bytes.subarray(i * INPUT_MOST, (i + 1) * INPUT_MOST))}))); },
-      close() { closed = true; if (socket.readyState === WebSocket.OPEN) ask({eof: true}); else socket.close(); },
+      close() {
+        if (socket.readyState !== WebSocket.OPEN) return socket.close();
+        ask({eof: true});
+        setTimeout(() => socket.close(), LAST_MS);
+      },
       unsent: () => socket.bufferedAmount,
     };
   };
-  for (const [path, {url}] of [...host.nodes]) if (/^(socket|computer):/.test(url)) host.nodes.delete(path);
+  for (const [path, {url, paths}] of [...host.nodes]) if (/^(socket|computer):/.test(url ?? paths)) host.nodes.delete(path);
   for (const name of names) host.offer_socket(`/run/${name}.sock`, `socket:${encodeURIComponent(name)}`);
   if (names.includes('computer')) host.offer_sockets('/run/computer', 'computer:');
   host.env = {...host.env, COSMIC_SOCKETS: '/run'};

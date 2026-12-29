@@ -879,6 +879,8 @@ async function sockets() {
   try {
     const host = new Host({workers, args: ['page', 'sockets'], out: (fd, bytes) => said.push(bytes)});
     offerSockets(host, ['computer', 'echo', 'gone']);
+    offerSockets(host, []);
+    assert.deepEqual([...host.nodes.keys()].filter(path => path.startsWith('/run/')), []);
     // As after a resume, with other sockets.
     offerSockets(host, ['broken', 'computer', 'echo']);
     assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
