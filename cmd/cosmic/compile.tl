@@ -25,6 +25,9 @@
 --- lists what `--standalone` would refuse, while the command still exits 0 and writes the Lua. On a syntax error, it
 --- refuses the input and writes nothing. For any other error, it reports the error and still writes the Lua.
 ---
+--- `--pack` instead compiles whole programs as a run of each file does, and writes them to one file that a run takes them from
+--- ([`internal.build.compiled_pack`]). An error in a program is then refused.
+---
 --- Like `cosmic json`, it prints no summary. Without `-o`, it writes the Lua of a single file to standard output. Its
 --- exit status reports the result:
 ---
@@ -43,6 +46,7 @@ local bare = require("internal.build.bare")
 local exit_status = require("internal.build.exit_status")
 local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local type importer = require("internal.build.importer")
 local type Grammar = require("lang.compile_grammar")
 local type Ast = require("lang.ast")
 local type Scopes = require("lang.scopes")
@@ -65,6 +69,8 @@ local record Request
   files: {string}
   --- The directory to write `<name>.lua` in, or nil for standard output.
   directory: string?
+  --- The file to write a pack of the programs `files` to, or nil to write Lua.
+  pack: string?
   errors: boolean
   --- The directory module names are relative to, nil for the working directory.
   root: string?
@@ -80,6 +86,7 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   local request: Request = {
     files = parsed.words,
     directory = parsed.values["-o"],
+    pack = parsed.values["--pack"],
     errors = parsed.set["--errors"] == true,
     root = parsed.values["--root"],
   }
@@ -89,6 +96,14 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   if #request.files == 0 then
     return nil, "name at least one .tl file to compile"
   end
+  if request.pack ~= nil then
+    if request.pack == "" then
+      return nil, "--pack needs a file to write the programs in"
+    end
+    if request.directory ~= nil or request.errors or request.root ~= nil then
+      return nil, "--pack takes no -o, --errors or --root: it writes one file, refuses each error, and takes the folder of each file as its project"
+    end
+  end
   if request.directory == "" then
     return nil, "-o needs a directory to write the Lua in"
   end
@@ -96,7 +111,7 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   for _, path in ipairs(request.files) do
     if not base_of(path):match("%.d%.tl$") then compiled = compiled + 1 end
   end
-  if request.directory == nil and compiled > 1 then
+  if request.directory == nil and request.pack == nil and compiled > 1 then
     return nil, "give -o <dir> to write one .lua per file, or name one file to print its Lua"
   end
   local dashes = 0
@@ -108,6 +123,9 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   end
   for _, path in ipairs(request.files) do
     if path == "" then return nil, bare.empty_file end
+    if request.pack ~= nil and (path == "-" or path:match("%.d%.tl$") ~= nil) then
+      return nil, path .. ": --pack takes programs that `cosmic <file.tl>` runs"
+    end
     if path ~= "-" and not base_of(path):match("^.+%.tl$") then
       return nil, path .. ": not a .tl source: name the file you want compiled"
     end
@@ -145,6 +163,42 @@ local function located(path: string, e: Grammar.Problem): string
   return line
 end
 
+--- Compiles the programs `files` as `cosmic <file>` does, and writes them to `pack` ([`internal.build.compiled_pack`]).
+local function packed(files: {string}, pack: string, complain: function(string)): integer
+  local standalone = require("internal.build.standalone")
+  local all: mut {standalone.Compiles} = {}
+  for i, file in ipairs(files) do
+    local source, why = Fs.read(file)
+    if source == nil then
+      complain(said(file, tostring(why)))
+      return bare.undone
+    end
+    local reached = standalone.reached(file, (base_of(file):gsub("%.tl$", "")), source, Fs.dirname(file))
+    if reached == nil then
+      complain(file .. ": only a build of its project can run it, because it is a test or a module of it has another source than Teal")
+      return bare.refused
+    end
+    local outcome: importer.Outcome = { refused = false }
+    local compiles, trouble = standalone.compiled(reached, outcome)
+    if compiles == nil then
+      complain(trouble)
+      return if outcome.refused then exit_status.uncompiled else bare.undone end
+    end
+    all[i] = compiles
+  end
+  local text = standalone.packed(all)
+  if text == nil then
+    complain("this cosmic has no boot hash, by which a run finds a compiled program: use a complete one")
+    return bare.undone
+  end
+  local ok, why = Fs.write_output(pack, text)
+  if not ok then
+    complain(said(pack, tostring(why)))
+    return bare.undone
+  end
+  return bare.ok
+end
+
 --- Runs the line Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local line = read.line
@@ -154,6 +208,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if request == nil then
     return refuse(trouble)
   end
+  local pack = request.pack
+  if pack ~= nil then return packed(request.files, pack, complain) end
 
   local root, root_why = Fs.absolute(request.root or ".")
   if root == nil then
@@ -363,10 +419,10 @@ end
 verb.spec = {
   name = "compile",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.compile_test", "cmd.cosmic.compile_grammar_test", "cmd.cosmic.compile_tool_test" },
+  tests = { "cmd.cosmic.compile_test", "cmd.cosmic.compile_grammar_test", "cmd.cosmic.compile_tool_test", "cmd.cosmic.compile_pack_tool_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`compile` prints the Lua of one file or writes one .lua per file under `-o`. It exits 0 when the Lua is written, 2 for a refused command line, 4 for a syntax error or a `.d.tl` that the build refuses, and 5 for a read or write failure.",
+  exits = "`compile` prints the Lua of one file or writes one .lua per file under `-o`, or a file of whole programs with `--pack`. It exits 0 when the Lua is written, 2 for a refused command line, 4 for a syntax error, a `.d.tl` that the build refuses, or any error with `--pack`, and 5 for a read or write failure.",
   passthrough = "its output is the Lua asked for, so its exit status is the verdict (cmd/cosmic/compile_test.tl)",
 }
 

@@ -117,6 +117,14 @@ These files run in a build of their whole project instead:
 
 Setting `COSMIC_STANDALONE=0` makes any file build its project.
 
+The first run of a program checks and compiles it, which can take
+seconds in a web page or on a phone. To ship a program that starts at
+once, compile it in advance, and name the file when you run it with the
+same cosmic:
+
+    cosmic compile --pack programs app/main.tl
+    COSMIC_COMPILED=programs cosmic app/main.tl
+
 ## help for one verb
 
 `cosmic help` prints a short index, one line per verb.
