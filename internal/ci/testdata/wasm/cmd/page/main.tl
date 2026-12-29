@@ -695,6 +695,57 @@ local function offered(): integer
   return 0
 end
 
+--- What the Unix socket at `path` says once it has got a word, or why there is none.
+local function asks(path: string): string
+  local conn, why = Net.connect(Net.unix(path))
+  if conn == nil then return named(why.errno) end
+  local _, _ = conn:write("word")
+  local all = ""
+  while true do
+    local got, broken = conn:read()
+    if got == nil then
+      all = all .. (if all == "" then "" else ", then " end) .. named(broken.errno)
+      break
+    end
+    if got == false then break end
+    all = all .. got
+  end
+  assert(conn:close())
+  return all
+end
+
+--- A link leads to a Unix socket that only the host knows.
+local function linked(): integer
+  assert(Fs.mkdirs("/run"))
+  assert(Fs.symlink("/run/computer/home/ann/my build.sock", "/run/build.sock"))
+  local _ <close> = assert(Net.connect(Net.unix("/run/build.sock")))
+  print("a link leads there, none " .. asks("/run/none.sock") .. ", in no folder " .. asks("/run/no/none.sock"))
+  return 0
+end
+
+--- The Unix sockets that the page gives by core/wasm/sockets.mjs.
+local function sockets(): integer
+  assert(Fs.symlink("/run/computer/home/ann/my build.sock", "/run/build.sock"))
+  local names: mut {string} = {}
+  for name, path in pairs(Machine.sockets()) do
+    names[#names + 1] = name .. " at " .. path
+  end
+  table.sort(names)
+  print("sockets " .. table.concat(names, ", "))
+  print("a file of the kind " .. assert(Fs.stat("/run/echo.sock")).kind .. ", " .. assert(Fs.stat("/run/build.sock")).kind)
+  print("echo " .. asks("/run/echo.sock"))
+  print("a link " .. asks("/run/build.sock") .. ", " .. asks("/run/../run/build.sock"))
+  print("read as a file " .. assert(Fs.read("/run/build.sock")))
+  print("none there " .. asks("/run/computer/none") .. ", " .. asks("/run/none.sock"))
+  assert(sys.chdir("/run"))
+  print("beneath " .. asks("echo.sock") .. ", " .. asks("computer/home/../home/ann/my build.sock") .. ", " .. asks("computer/none/../home/ann/my build.sock"))
+  local file <close> = assert(Fs.open_write("/run/echo.sock"))
+  print("written as a file " .. tostring(file:write("more")!))
+  print("broken off " .. asks("/run/broken.sock"))
+  print("listed " .. tostring(#assert(Fs.list("/run/computer"))))
+  return 0
+end
+
 --- What a watch tells of files, in the page's own directory and in a volume: of the changes of this program and of a child, and of
 --- one that no program of this host makes.
 local function watches(): integer
@@ -931,6 +982,8 @@ local function main(words: {string}): integer
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
+  if word == "sockets" then return sockets() end
+  if word == "linked" then return linked() end
   if word == "pipes" then return pipes() end
   if word == "watches" then return watches() end
   if word == "directories" then return serves_directory() end

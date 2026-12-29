@@ -71,7 +71,10 @@ uint32_t host_follow (program *p, const char *from, const char *text, size_t len
       to->slashed = true;
       continue;
     }
-    if (!to->exists) return W_NOENT;
+    if (!to->exists) {
+      /* What is wanted beneath it, for who can do without it. */
+      return snprintf(to->path + used, PATH_MOST - used, "/%s", name) < (int)(PATH_MOST - used) ? W_NOENT : 37;
+    }
     if (known && !S_ISDIR(to->st.st_mode)) return W_NOTDIR;
     if (size == 2 && name[0] == '.' && name[1] == '.') {
       while (used > 0 && to->path[--used] != '/');

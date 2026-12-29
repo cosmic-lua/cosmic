@@ -1243,7 +1243,13 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "opts.keepalive_ns", 3)
   local conn: Net.Conn
   if Wasm.here then
-    local made, why = Pages.connect((if address.kind == "unix" then "unix:" else "tcp:" end) .. named(address), timeout_ns, timeout_ns)
+    local to = "tcp:" .. named(address)
+    if address.kind == "unix" then
+      -- The host does not know this program's directory.
+      local path = named(address)
+      to = "unix:" .. (if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end)
+    end
+    local made, why = Pages.connect(to, timeout_ns, timeout_ns)
     if made == nil then return nil, why end
     conn = made
   else

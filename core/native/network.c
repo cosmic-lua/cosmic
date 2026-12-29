@@ -348,6 +348,18 @@ uint32_t host_open_url (program *p, const char *url, struct open **out) {
   }
   if (strncmp(url, "listen:", 7) == 0) return listening(host, url + 7, out);
   if (strncmp(url, "accept:", 7) == 0) return accepts(host, atoi(url + 7), out);
+  /* A link leads to a Unix socket too, one of which only the app may know. */
+  char socket_at[PATH_MOST + 5];
+  if (strncmp(url, "unix:", 5) == 0) {
+    struct place place;
+    pthread_rwlock_rdlock(&host->files);
+    uint32_t trouble = host_follow(p, "/", url + 5, strlen(url + 5), true, &place);
+    pthread_rwlock_unlock(&host->files);
+    if (trouble == 0 || trouble == W_NOENT) {
+      snprintf(socket_at, sizeof socket_at, "unix:%s", place.path);
+      url = socket_at;
+    }
+  }
   bool tcp = strncmp(url, "tcp:", 4) == 0;
   if (tcp && !held) {
     const char *colon = strrchr(url + 4, ':');

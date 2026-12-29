@@ -44,6 +44,22 @@ cosmic machine --page 8100 --socket computer.sock
 The other end can be in a sandbox as here, in a container, or on another
 computer.
 
+The programs of the page find the sockets as files in `/run`, such as
+`/run/computer.sock` and `/run/anthropic.sock`. Each connection to such a
+file, and each opening of it, is a new connection on your computer.
+
+A program there can also reach any other Unix socket of the computer,
+with no change to this command. `/run/computer/PATH` is the socket at
+`/PATH`, and a link gives it a name of its own:
+
+```text
+ln -s /run/computer/Users/ann/cert.sock /run/cert.sock
+```
+
+The page cannot see the files of the computer. So each path in
+`/run/computer` looks like a socket, and where nothing listens, the
+connection opens and then breaks off.
+
 ## the sign-in
 
 Each start prints a new code. The page gets a key from the passkey,
