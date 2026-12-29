@@ -138,6 +138,9 @@ local function test_signs_in(tmp: string)
     local refused = ask(page, "GET", "/sockets", {})
     assert(refused.status == 401 and refused.body == "Sign in at " .. origin .. "/sign-in", refused.body)
     assert(ask(page, "POST", "/sign-in", {}, '{"key":"mine","code":"wrong"}').status == 403)
+    for _, key in ipairs({ "", '"key":"",' }) do
+      assert(ask(page, "POST", "/sign-in", {}, "{" .. key .. '"code":"' .. page.code .. '"}').status == 400)
+    end
     local headers = sign_in(page)
     assert(ask(page, "POST", "/sign-in", {}, '{"key":"mine"}').status == 204, "a known key needs no code")
     assert(assert(Fs.read(page.home .. "/.config/cosmic/page-keys")):find("^%x+$") ~= nil, "it keeps a hash")
@@ -196,7 +199,7 @@ local function test_no_program_outlives_its_page(tmp: string)
     local headers = sign_in(page)
     -- Starts a program that adds to the file `name` all the time.
     local function start(socket: WebSocket.Socket, name: string)
-      local script = "trap '' TERM; while :; do echo; sleep 0.05; done > " .. name .. " & trap - TERM; echo up; wait"
+      local script = "trap '' TERM; : > " .. name .. "; while :; do echo; sleep 0.05; done > " .. name .. " & trap - TERM; echo up; wait"
       local line = assert(Json.encode({ id = "1", start = { words = { "sh", "-c", script } } }))
       assert(told(socket, line .. "\n", '"output".*\n') == "1 dXAK")
     end
@@ -249,9 +252,9 @@ local function test_joins_frames(tmp: string)
   end)
 end
 
---- The host in Python takes no key that is empty, because it would then need no code.
+--- An empty key is refused, because it would then need no code.
 local function test_needs_a_key(tmp: string)
-  with_one(tmp, {}, true, function(page)
+  with(tmp, {}, function(page)
     for _, key in ipairs({ "", '"key":"",', '"key":null,' }) do
       assert(ask(page, "POST", "/sign-in", {}, ('{%s"code":"%s"}'):format(key, page.code)).status == 400, key)
     end
@@ -390,6 +393,24 @@ local function test_nobody_takes_the_bytes(tmp: string)
       end
       assert(all < 3000000, "it was held for all bytes")
       assert(busy:close())
+    end)
+  end)
+  assert(listener:close())
+end
+
+--- A signal ends the command while the page has a socket open.
+local function test_ends_with_an_open_socket(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/echo.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with(tmp, { socket = path }, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local _ <const> = assert(open(page, "echo", headers))
+      local _ <close> = assert(listener:accept())
+      -- Nobody reads it, so the page does not answer that it closes.
+      assert(page.process:stop(sys.SIGTERM))
+      assert(assert(page.process:wait()).code == 0)
     end)
   end)
   assert(listener:close())

@@ -115,6 +115,11 @@ local function carry(page: Bytes, path: string)
       given = true
       if taken or not all then local _, _ = socket:close() end
     end)
+    -- Also where the server stops, which closes this task.
+    local _ <close> = Defer.new(function()
+      writing:cancel()
+      reading:cancel()
+    end)
     while true do
       local got, _ = socket:receive()
       if got == nil then break end
@@ -133,15 +138,9 @@ local function carry(page: Bytes, path: string)
       end
       news:notify_all()
       while size > MOST and not taken do
-        if news:wait(PATIENCE) == nil then
-          writing:cancel()
-          reading:cancel()
-          return
-        end
+        if news:wait(PATIENCE) == nil then return end
       end
     end
-    writing:cancel()
-    reading:cancel()
   end)
 end
 
@@ -157,8 +156,6 @@ local class Page
   key: string
   --- The code with which a new key can sign in. After that, the key needs no code.
   code: string
-  --- The paths of the Unix sockets, by name.
-  sockets: {string: string}
   sessions: mut {string: boolean}
 
   --- Signs a page or an app in with `key`, which comes from a passkey or from the app. The first time, a key needs
@@ -200,7 +197,7 @@ local class Page
 
   --- Opens the socket `name` for `request`.
   function open(self, name: string, request: Server.Request): Server.Reply
-    local path = self.sockets[name]
+    local path = Machine.sockets()[name]
     if path == nil and name ~= COMPUTER then
       return reply(404, "there is no socket " .. name)
     end
@@ -224,7 +221,9 @@ local class Page
       if body == nil then return reply(400, tostring(unread)) end
       local given = Json.decode_object(body)
       if given == nil then return reply(400, "the body is not a JSON object") end
-      return self:sign_in(Json.string_of(given["key"]) or "", Json.string_of(given["code"]) or "")
+      local key = Json.string_of(given["key"]) or ""
+      if key == "" then return reply(400, "the body has no key") end
+      return self:sign_in(key, Json.string_of(given["code"]) or "")
     end
     if method ~= "GET" then return reply(404) end
     local name = path:match("^/sockets/([^/]+)$")
@@ -238,7 +237,7 @@ local class Page
       return self:open(plain, request)
     end
     local names: mut {string} = { COMPUTER }
-    for one in pairs(self.sockets) do
+    for one in pairs(Machine.sockets()) do
       if one ~= COMPUTER then names[#names + 1] = one end
     end
     table.sort(names)
@@ -264,7 +263,7 @@ function machine_page.serve(port: integer, site: string, keys: string): (true) |
   local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
     site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
-    code = assert(Oauth.random(16)), sockets = Machine.sockets(), sessions = {},
+    code = assert(Oauth.random(16)), sessions = {},
   }
   local served, why = Server.serve({
     listeners = { Net.tcp("127.0.0.1", port) },
