@@ -26,7 +26,9 @@
 ---       model = "anthropic/claude-haiku-4.5" })
 
 local type Failure = require("cosmic.failure")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local type ByteStream = require("cosmic.stream")
 local Stream = require("cosmic.agent.stream")
 
 local record Provider
@@ -70,6 +72,19 @@ local record Provider
     no_images?: boolean
   end
 
+  --- An open reply: its status and headers, and its body, which the agent reads to its end and closes.
+  record Reply
+    --- The HTTP status.
+    status: integer
+    --- The reply's headers, by lowercase name.
+    headers: {string: string}
+    --- The body: an [`Http.Response`] itself, or [`cosmic.stream.from_string`] in a test.
+    body: ByteStream.Reader
+  end
+
+  --- Opens one HTTP request, matching Http.open so a test can substitute its own.
+  type Send = function(url: string, opts: Http.OpenOptions): (Reply) | (nil, Failure)
+
   --- The provider's name, as `--provider` says it.
   name: string
   --- The API's root, unless one is given.
@@ -110,6 +125,11 @@ local record Provider
   message: function(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   --- Returns a readable error message for a request that failed with `status` and `body`.
   explain: function(status: integer, body: string): string
+  --- Sends a request, for a provider that is not reached over HTTP. It is given the request that [`Http.open`] would
+  --- take, and returns the reply. Nil for HTTP.
+  send?: Provider.Send
+  --- Ends what the provider keeps between requests, such as a process. Nil for nothing.
+  close?: function()
 end
 
 return Provider

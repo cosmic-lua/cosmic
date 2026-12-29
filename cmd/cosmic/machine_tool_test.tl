@@ -180,9 +180,9 @@ local function test_a_bad_request_is_told(tmp: string)
   assert(assert(client.child.stdin_stream):write("what\n"))
   assert(client:hear().id == "")
   client:ask({ id = "a" })
-  assert(client:hear().error == "a request has one of start, input, signal, eof, key, service and sign")
+  assert(client:hear().error == "a request has one of start, connect, input, signal, eof, key, service and sign")
   client:ask({ id = "a", eof = true, input = "" })
-  assert(client:hear().error == "a request has one of start, input, signal, eof, key, service and sign")
+  assert(client:hear().error == "a request has one of start, connect, input, signal, eof, key, service and sign")
   local starts: {Machine.Start} = {
     { words = {} }, { words = { "sh" }, cwd = "" }, { words = { "a\0b" } }, { words = { "sh" }, env = { ["a=b"] = "" } },
   }
@@ -325,6 +325,7 @@ local Failure = require("cosmic.failure")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Program = require("cosmic.agent.program")
 local Stream = require("cosmic.stream")
 local names: mut {string} = {}
 for name in pairs(Machine.sockets()) do names[#names + 1] = name end
@@ -339,6 +340,10 @@ Poll.run(function()
       print(tostring(status))
     end)
   end
+  local program = assert(Program.at(assert(Machine.sockets()["computer"]))({ "sh", "-c", "cat; echo last >&2" }))
+  assert(program:write("back\n"))
+  assert(program:read() == "back\n")
+  assert(program:close())
 end)
 ]]))
   do
@@ -363,6 +368,65 @@ end)
   local ended = assert(far:wait())
   assert(ended.code == 0, tostring(ended.code))
   assert(Fs.stat(tmp .. "/far/computer.sock") == nil)
+end
+
+--- A machine connects to a socket where it is, and the connection is like a program. A folder gives the sockets in it.
+local function test_connects_to_a_socket(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  assert(Fs.mkdirs(tmp .. "/run"))
+  local listener = assert(Net.listen(Net.unix(tmp .. "/run/cert.sock")))
+  assert(Fs.write(tmp .. "/run/notes.txt", ""))
+  assert(Fs.write(tmp .. "/names.tl", 'for name, path in pairs(require("cosmic.machine").sockets()) do print(name, path) end\n'))
+  local client <close> = machine(tmp, "--socket", "run/")
+  client:ask({ id = "names", start = { words = { "names.tl" } } })
+  assert(client:status("names") == 0, client.said["names:2"])
+  assert(client.said["names:1"] == "cert\t" .. assert(Fs.absolute(tmp)) .. "/run/cert.sock\n", client.said["names:1"])
+  client:ask({ id = "c", connect = "run/cert.sock" })
+  client:types("c", "sign ")
+  client:types("c", "this")
+  local conn = assert(listener:accept())
+  assert(conn:write("signed"))
+  assert(conn:shutdown("write"))
+  -- The other end has said all, and still reads.
+  local event = client:hear()
+  while event.eof ~= true do
+    assert(event.id == "c" and event.exit == nil)
+    event = client:hear()
+  end
+  client:types("c", " and that")
+  client:ask({ id = "c", eof = true })
+  assert(assert(Stream.read_all(conn)) == "sign this and that")
+  assert(conn:close())
+  assert(client:status("c") == 0 and client.said["c:1"] == "signed", client.said["c:1"])
+  -- A signal closes it, and so does the end of the client.
+  client:ask({ id = "d", connect = "run/cert.sock" })
+  local second = assert(listener:accept())
+  assert(second:shutdown("write"))
+  assert(client:hear().eof == true)
+  client:ask({ id = "d", signal = 15 })
+  assert(client:status("d") == 0 and second:read() == false)
+  -- Input that the other end did not take is a failure, also after its last word.
+  client:ask({ id = "f", connect = "run/cert.sock" })
+  local gone = assert(listener:accept())
+  assert(gone:close())
+  while client:hear().eof ~= true do end
+  client:types("f", "lost")
+  assert(client:hear().error ~= nil)
+  assert(client:status("f") == 1)
+  client:ask({ id = "e", connect = "run/cert.sock" })
+  local third = assert(listener:accept())
+  assert(assert(client.child.stdin_stream):close())
+  assert(third:read() == false)
+  assert(listener:close())
+end
+
+--- A connection to a path where nothing listens is refused as a program that does not start is.
+local function test_refuses_a_connection_to_nothing(tmp: string)
+  local client <close> = machine(tmp)
+  client:ask({ id = "c", connect = "none.sock" })
+  local refused = client:hear()
+  assert(refused.id == "c" and refused.error ~= nil and refused.error:find("none.sock", 1, true) ~= nil, refused.error)
+  assert(client:status("c") == 126)
 end
 
 --- Two sockets with one name are refused before the machine starts, because a program could reach only one of them.

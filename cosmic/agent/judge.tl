@@ -20,10 +20,12 @@
 local Agent = require("cosmic.agent")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Sessions = require("cosmic.agent.sessions")
+local Poll = require("cosmic.poll")
 local Provider = require("cosmic.agent.provider")
 
 local record Judge
@@ -362,10 +364,14 @@ local function open(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, 
   return { status = got.status, headers = got.headers, body = got }
 end
 
---- Asks the judge configured by `options` whether `act` is allowed for the session in `messages`. Waits up to 20
---- seconds and always returns a verdict, using "ask" on any failure.
-function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Act): Judge.Verdict
+--- Does what [`Judge.ask`] says. Only a request over HTTP keeps to the time.
+local function ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Act): Judge.Verdict
   local started = Clock.monotonic_ns()
+  -- Each question is a conversation of its own.
+  local _ <close> = Defer.new(function()
+    local ends = options.provider.close
+    if ends ~= nil then ends() end
+  end)
   local provider, rules, effort = options.provider, options.rules or Judge.RULES, options.effort or "low"
   local request: Sessions.Request = { started = Clock.now_ns() // Clock.ms(1), ms = 0, model = options.model, effort = effort,
     max_tokens = MOST_TOKENS, betas = provider.betas, system = rules, status = 0, headers = "{}", shape = "{}", judge = true }
@@ -390,7 +396,7 @@ function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Ac
   if body == nil then return unsure("the judge could not be asked: " .. tostring(body_why)) end
   local signed, sign_why = options.sign()
   if signed == nil then return unsure("the judge could not be asked: " .. tostring(sign_why)) end
-  local send = options.send or open
+  local send = options.send or options.provider.send or open
   local headers = provider.headers(signed, false)
   request.betas = headers["anthropic-beta"] or provider.betas
   sent = true
@@ -424,6 +430,21 @@ function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Ac
   end
   local said_so = read(table.concat(words))
   return answered(said_so.answer, said_so.why, usage)
+end
+
+--- Asks the judge configured by `options` whether `act` is allowed for the session in `messages`. Waits up to 20
+--- seconds and always returns a verdict, using "ask" on any failure.
+function Judge.ask(options: Judge.Options, messages: {Json.Value}, act: Judge.Act): Judge.Verdict
+  if options.provider.send == nil then return ask(options, messages, act) end
+  local verdict: Judge.Verdict = { answer = "ask", why = "the judge did not answer in time", ns = TIMEOUT }
+  Poll.within(function()
+    local asking = Poll.spawn(function() verdict = ask(options, messages, act) end)
+    if asking:join(TIMEOUT) == nil then
+      asking:cancel()
+      Poll.shielded(function() local _, _ = asking:join() end)
+    end
+  end)
+  return verdict
 end
 
 return Judge
