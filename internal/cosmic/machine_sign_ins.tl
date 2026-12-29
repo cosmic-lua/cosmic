@@ -46,6 +46,7 @@ local record Service
   host: string
   code: string
   token: string
+  how?: string
   state?: string
 end
 
@@ -87,6 +88,8 @@ end
 local class SignIn
   name: string
   host: string
+  --- What the person does to sign in, or "".
+  how: string
   code: Url.Parts
   token: Url.Parts
   spec: Spec
@@ -215,7 +218,7 @@ local class SignIn
       asked.headers["authorization"] = nil
       return nil
     end
-    return says(401, { message = "You are not signed in to " .. self.name .. ". To sign in, run: win run " .. self.name })
+    return says(401, { message = "You are not signed in to " .. self.name .. "." .. (if self.how ~= "" then " " .. self.how else "" end) })
   end
 
   --- Whether the token ends soon and can be renewed now, or has ended.
@@ -290,7 +293,7 @@ function SignIns.new(service: Service, spec: SignIns.Spec): (SignIn) | (nil, Fai
     end
     kept = read
   end
-  return { name = service.name, host = service.host:lower(), code = code, token = token, spec = spec, kept = kept,
+  return { name = service.name, host = service.host:lower(), how = service.how or "", code = code, token = token, spec = spec, kept = kept,
     turn = Poll.lock("machine: outside a task"), ending = false, later = 0 }
 end
 

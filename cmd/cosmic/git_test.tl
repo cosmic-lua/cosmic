@@ -166,11 +166,11 @@ local function test_refusals_say_what_to_do(tmp: string)
   fails(w, 2, "the remote is origin, not upstream", "push", "upstream")
   fails(w, 2, "not core.pager", "config", "core.pager", "x")
   w.token = ""
-  fails(w, 5, "run `win run GitHub` to sign in", "push")
+  fails(w, 5, "says which token", "push")
   w.token = "wrong"
   passes(w, "switch", "-c", "topic")
   fails(w, 5, "Bad credentials", "push")
-  fails(w, 5, "the sign-in has ended: at use.cosmic.as, run `win run GitHub` to sign in", "push")
+  fails(w, 5, "the sign-in has ended", "push")
   -- One that the App is not installed on is not there for its token.
   w.token = "secret"
   fails(w, 5, "choose it at https://github.com/apps/", "clone", "https://github.com/owner/other")
