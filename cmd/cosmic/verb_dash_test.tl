@@ -16,7 +16,6 @@ local no_dash <const>: {string:string} = {
   ["agent prompt --run-text"] = "a session reads the same file, from none of its input",
   ["agent resume --mcp"] = "the agent reads its prompt from standard input",
   ["agent rpc --mcp"] = "rpc speaks over standard input and output",
-  ["agent serve --mcp"] = "serve passes its options to an rpc session, which speaks over standard input and output",
   ["lsp --socket"] = "a Unix socket to listen on, not a file to read",
   ["release get -o"] = "an executable, renamed into place once verified",
   ["release launcher -o"] = "an executable, renamed into place once verified",

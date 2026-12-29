@@ -6,10 +6,9 @@
 ---
 --- `cosmic agent ask [prompt...]` runs one prompt to completion, using the given words or all of standard input.
 --- `chat` reads one prompt per line in a single conversation until `/exit` or end of standard input. `resume`
---- finishes an unfinished turn. `rpc` runs one session for another program, and `serve` shows a session as a web
---- page.
+--- finishes an unfinished turn. `rpc` runs one session for another program.
 ---
---- ask, chat, rpc and serve start a new session by default. `--continue` resumes the newest session in the working
+--- ask, chat and rpc start a new session by default. `--continue` resumes the newest session in the working
 --- directory, `--session` resumes a chosen session, and `--fork` starts from a copy of a session. `sessions` lists
 --- the newest sessions in the working directory. `prompt` prints what the model receives before a prompt: the system
 --- prompt, the working directory and MCP servers (after the cache mark), and the run tool's description. `policy`
@@ -2704,38 +2703,6 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   return code
 end
 
---- Runs `serve`, the page for one rpc session ([`cmd.cosmic.agent_serve`]). Runs `rpc` as a child with this command
---- line minus `--port`, so it is held to the same sandbox as any rpc.
-local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
-  if #got.words > 0 then
-    r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
-    return bare.refused
-  end
-  local port = got.integers["--port"] or 8765
-  local bind = got.values["--bind"]
-  if bind ~= nil and bind:find("^[%x.:]+$") == nil then
-    r.complain("serve: --bind takes a numeric address (0.0.0.0, 127.0.0.1, ::), not '" .. bind .. "'")
-    return bare.refused
-  end
-  local program, missing = Proc.executable()
-  if program == nil then
-    r.complain("serve: this program: " .. tostring(missing))
-    return bare.undone
-  end
-  local command: mut {string} = { program, "agent", "rpc" }
-  local i = 3
-  while i <= #argv do
-    local word = argv[i] or ""
-    i = i + 1
-    if word == "--port" or word == "--bind" then
-      i = i + 1
-    elseif word:sub(1, 7) ~= "--port=" and word:sub(1, 7) ~= "--bind=" then
-      command[#command + 1] = word
-    end
-  end
-  return require("cmd.cosmic.agent_serve").main(command, port, r.complain, nil, bind)
-end
-
 --- Acquires the lock for marks in `locks`. A run holds this lock while creating a mark or ending leftover marks, so
 --- it does not skip a mark another run is ending or end one not yet locked. Returns the descriptor to close, or nil
 --- and a reason on failure.
@@ -3270,7 +3237,6 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
     r.again_id = going:match("^%S+")
     r.auto = going:find(" on", 1, true) ~= nil
   end
-  if sub == "serve" then return serve(r, parsed, argv) end
   -- Check before reading anything, whether or not this run is sandboxed: an earlier run's commands may have left a
   -- link. A session that is already held was checked at startup and may not be able to tell who owns a link.
   local judged = (SESSIONS[sub] == true or sub == "prompt") and to.env("COSMIC_AGENT_HELD") ~= "1"
@@ -3369,7 +3335,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_grant_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_grant_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test" },
   parsed = function(read: verb_spec.Read): integer return run_all(read) end,
   bare = true,
   exits = "`agent` prints the model's words or events and nothing after. It exits 0 on success. It exits 1 if a turn is stopped or spends its budget, or if there is no session to show. It exits 2 if it refuses the command line. It exits 5 if a request fails, a file or the sessions database cannot be read, a session cannot start, or output cannot be written.",

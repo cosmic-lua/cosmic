@@ -67,7 +67,7 @@
 ---
 --- An older database upgrades when opened. Upgrades are one-way: an older cosmic refuses a newer database.
 ---
---- Ask, chat, rpc and serve start a session. --continue resumes the newest session in the working directory,
+--- Ask, chat and rpc start a session. --continue resumes the newest session in the working directory,
 --- --session <id> resumes any session, and --fork resumes a copy. Resumed sessions use their last model unless
 --- --model names another. `cosmic agent sessions` lists sessions. The file mode is 0600 and its directory is 0700
 --- because it holds what tools read. Read it with sqlite3, or delete it to forget every session.
