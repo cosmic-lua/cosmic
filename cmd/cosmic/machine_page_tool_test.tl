@@ -1,4 +1,5 @@
---- `cosmic machine --page` run as a program, with a page and a Unix socket that this test plays.
+--- `cosmic machine --page` and the host in Python of doc/guides/host.md run as programs, with a page and a Unix socket
+--- that this test plays.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -9,13 +10,14 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local WebSocket = require("cosmic.http.websocket")
 local unix_socket = require("internal.build.unix_socket")
 
-Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
+Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" }, { path = "doc/guides/host.md", letters = "r" } }, loopback = { "127.0.0.1" } }
 
 --- A page with a home folder of its own.
 local record Page
@@ -38,17 +40,46 @@ local function ask(page: Page, method: string, path: string, headers: {string: s
   }))
 end
 
---- Starts a page in `tmp` with the options `more` and runs `does` with it.
-local function with(tmp: string, more: {string}, does: function(page: Page))
+--- What a test gives a host.
+local record Options
+  site?: string
+  socket?: string
+end
+
+--- Returns the words that start the host in Python, with its program in `tmp`, or nil if there is no Python here.
+local function python(tmp: string, port: integer, options: Options): {string}?
+  local program, _ = Proc.find("python3")
+  if program == nil then return nil end
+  local guide = assert(Fs.read("doc/guides/host.md"))
+  local text = assert(guide:match('```text\n(""".-\n)```\n'), "the guide has no program")
+  assert(Fs.write(tmp .. "/host.py", text))
+  local words: mut {string} = { program, tmp .. "/host.py", tostring(port), options.site or "http://localhost:1" }
+  local socket = options.socket
+  if socket ~= nil then words[#words + 1] = socket end
+  return words
+end
+
+--- Starts a host in `tmp` and runs `does` with it: the reference, or the one in Python.
+local function with_one(tmp: string, options: Options, in_python: boolean, does: function(page: Page))
   local env = Test.environment()
   env["HOME"], env["XDG_CONFIG_HOME"], env["PATH"] = tmp, nil, "/usr/bin:/bin"
   local taken = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local port = assert(taken.address.port)
   assert(taken:close())
-  local started = Test.cosmic({ "machine", "--page", tostring(port), table.unpack(more) }, {
-    env = env, cwd = tmp, stdout = "stream", ends_with_parent = true, timeout_ns = Clock.seconds(60),
-  })
-  local process = assert(Child.start(started.argv, started.options))
+  local how: Child.Options = { env = env, cwd = tmp, stdout = "stream", ends_with_parent = true, timeout_ns = Clock.seconds(60) }
+  local process: Child.Handle
+  if in_python then
+    local words = python(tmp, port, options)
+    if words == nil then return end
+    process = assert(Child.start(words, how))
+  else
+    local words: mut {string} = { "machine", "--page", tostring(port) }
+    local site, socket = options.site, options.socket
+    if site ~= nil then words[#words + 1] = "--site=" .. site end
+    if socket ~= nil then words[#words + 1] = "--socket=" .. socket end
+    local started = Test.cosmic(words, how)
+    process = assert(Child.start(started.argv, started.options))
+  end
   local lines = Stream.lines(assert(process.stdout_stream))
   local said: mut {string} = {}
   for n = 1, 3 do
@@ -57,6 +88,15 @@ local function with(tmp: string, more: {string}, does: function(page: Page))
   end
   does({ home = tmp, port = port, process = process, said = said, code = assert(said[3]!:match("#(.+)$")) })
   local _, _ = process:stop()
+end
+
+--- Runs `does` with each host in turn.
+local function with(tmp: string, options: Options, does: function(page: Page))
+  for _, in_python in ipairs({ false, true }) do
+    local home = tmp .. (if in_python then "/python" else "/cosmic" end)
+    assert(Fs.mkdirs(home))
+    with_one(home, options, in_python, does)
+  end
 end
 
 --- Signs in with a new key, and returns the cookie.
@@ -105,23 +145,76 @@ local function test_signs_in(tmp: string)
   end)
 end
 
---- The socket `computer` is a machine that runs programs of this computer.
+--- Sends `lines` to the socket `computer`, and returns what it says until a program has ended: `eof`, `error`, `exit` and
+--- the status, or the number of an output and its bytes in base64.
+local function told(socket: WebSocket.Socket, lines: string): string
+  assert(socket:send(lines, "binary"))
+  local bytes = ""
+  while bytes:find('"exit".*\n') == nil do
+    bytes = bytes .. assert(socket:receive(Clock.seconds(30))).data
+  end
+  local all: mut {string} = {}
+  for line in bytes:gmatch("[^\n]+") do
+    local event = assert(Json.decode_object(line))
+    all[#all + 1] = if event["eof"] == true then "eof" elseif event["error"] ~= nil then "error" elseif event["exit"] ~= nil then "exit " .. tostring(event["exit"])
+      else tostring(event["fd"]) .. " " .. (Json.string_of(event["output"]) or "") end
+  end
+  return table.concat(all, ", ")
+end
+
+--- The socket `computer` starts programs of this computer and ends them.
 local function test_serves_a_machine(tmp: string)
   with(tmp, {}, function(page)
     local headers = sign_in(page)
     Poll.run(function()
       local socket = assert(open(page, "computer", headers))
-      assert(socket:send('{"id":"1","start":{"words":["sh","-c","echo here"]}}\n', "binary"))
-      local all = ""
-      while all:find('"exit"', 1, true) == nil do
-        all = all .. assert(socket:receive(Clock.seconds(30))).data
-      end
-      assert(all:find("aGVyZQo=", 1, true) ~= nil, all) -- "here" and a line end
+      local all = told(socket, '{"id":"1","start":{"words":["sh","-c","echo $A; wc -c >&2; exit 3"],"env":{"A":"here"}}}\n{"id":"1","input":"aGVs"}\n{"id":"1","eof":true}\n')
+      -- "here" and "3", each with a line end. The two outputs have no order.
+      assert(all == "1 aGVyZQo=, 2 Mwo=, exit 3" or all == "2 Mwo=, 1 aGVyZQo=, exit 3", all)
+      all = told(socket, '{"id":"1","start":{"words":["sh","-c","sleep 30; true"]}}\n{"id":"1","signal":15}\n')
+      assert(all == "exit 143", all)
+      all = told(socket, '{"id":"1","start":{"words":["sh"],"cwd":"/none"}}\n')
+      assert(all == "error, exit 126", all)
+      assert(socket:send('{"id":"1","input":"aGVs"}\n{"id":"2","start":{"words":["sh","-c","sleep 30"]}}\n', "binary"))
       assert(socket:send("", "binary"))
-      assert(heard(socket) == "")
+      heard(socket)
       assert(socket:close())
     end)
   end)
+end
+
+--- The page connects to a Unix socket by its path.
+local function test_connects(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/build.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with(tmp, {}, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local socket = assert(open(page, "computer", headers))
+      Poll.spawn(function()
+        local conn = assert(listener:accept())
+        assert(conn:write("hi"))
+        assert(conn:shutdown("write"))
+        assert(assert(Stream.read_all(conn)) == "hel")
+        assert(conn:close())
+      end)
+      local start = assert(Json.encode({ id = "c", connect = path }))
+      local all = told(socket, start .. '\n{"id":"c","input":"aGVs"}\n{"id":"c","eof":true}\n')
+      assert(all == "1 aGk=, eof, exit 0", all)
+      Poll.spawn(function()
+        local conn = assert(listener:accept())
+        assert(conn:read() == false)
+        assert(conn:close())
+      end)
+      all = told(socket, start .. '\n{"id":"c","signal":15}\n')
+      assert(all:find("exit 0$") ~= nil, all)
+      all = told(socket, assert(Json.encode({ id = "c", connect = path .. ".none" })) .. "\n")
+      assert(all == "error, exit 126", all)
+      assert(socket:close())
+    end)
+  end)
+  assert(listener:close())
 end
 
 --- The bytes of a Unix socket reach the page, and the end of each direction does too.
@@ -129,7 +222,7 @@ local function test_carries_a_socket(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/echo.sock"
   local listener = assert(Net.listen(Net.unix(path)))
-  with(tmp, { "--socket", path }, function(page)
+  with(tmp, { socket = path }, function(page)
     local headers = sign_in(page)
     assert(ask(page, "GET", "/sockets", headers).body == '{"sockets":["computer","echo"]}')
     Poll.run(function()
@@ -157,7 +250,7 @@ local function test_either_end_goes_away(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/my end.sock"
   local listener = assert(Net.listen(Net.unix(path)))
-  with(tmp, { "--socket", path }, function(page)
+  with_one(tmp, { socket = path }, false, function(page)
     local headers = sign_in(page)
     Poll.run(function()
       local half = assert(open(page, "my%20end", headers))
@@ -223,7 +316,7 @@ local function test_gives_the_site(tmp: string)
   end, on_ready = function(_: {Net.Address}, server: Net.Server)
     Poll.spawn(function()
       local _ <close> = Defer.new(function() server:stop() end)
-      with(tmp, { "--site", site .. "/" }, function(page)
+      with(tmp, { site = site .. "/" }, function(page)
         local got = ask(page, "GET", "/a/b.css?x=1", {})
         assert(got.status == 200 and got.body == "file /a/b.css?x=1" and got.headers["content-type"] == "text/css", got.body)
       end)
