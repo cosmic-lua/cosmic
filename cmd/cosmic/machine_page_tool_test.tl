@@ -179,7 +179,8 @@ local function test_either_end_goes_away(tmp: string)
       local busy = assert(listener:accept())
       assert(full:send(("x"):rep(3000000), "binary"))
       assert(full:close())
-      assert(Clock.sleep(Clock.ms(200)))
+      -- Longer than the page waits for an end that takes nothing.
+      assert(Clock.sleep(Clock.seconds(6)))
       local all = 0
       while true do
         local got = busy:read()
@@ -188,6 +189,14 @@ local function test_either_end_goes_away(tmp: string)
       end
       assert(all < 3000000, "it was held for all bytes")
       assert(busy:close())
+
+      local quick = assert(open(page, "my%20end", headers))
+      local slow = assert(listener:accept())
+      assert(quick:send(("z"):rep(3000000), "binary"))
+      Poll.spawn(function() local _, _ = quick:close() end)
+      assert(Clock.sleep(Clock.ms(200)))
+      assert(#assert(Stream.read_all(slow)) == 3000000, "it gets what the page said before its end")
+      assert(slow:close())
 
       local last = assert(open(page, "my%20end", headers))
       local short = assert(listener:accept())

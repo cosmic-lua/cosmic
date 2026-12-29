@@ -23,6 +23,10 @@ local WebSocket = require("cosmic.http.websocket")
 local COMPUTER <const> = "computer"
 --- The most bytes in one message of the page, and the most that wait for a socket.
 local MOST <const> = 1 << 26
+--- How many bytes are written at once.
+local PIECE <const> = 1 << 16
+--- How long the other end may take no byte once the page is gone.
+local LAST <const> = Clock.seconds(5)
 --- How long a page may stop to read, as one does that a debugger holds.
 local PATIENCE <const> = Clock.hours(1)
 
@@ -74,6 +78,8 @@ local function carry(page: Bytes, path: string)
   -- What the page said and the other end has not taken. The page is heard meanwhile, as only that shows that it is gone.
   local waiting: mut {string} = {}
   local size = 0
+  -- How many bytes the other end took.
+  local written = 0
   -- Whether the page has ended its bytes, whether the other end has them all or takes no more, and whether it has ended
   -- its own.
   local said, taken, given = false, false, false
@@ -85,7 +91,14 @@ local function carry(page: Bytes, path: string)
         waiting, size = {}, 0
         news:notify_all()
         if bytes ~= "" then
-          if there:write(bytes) == nil then break end
+          local failed = false
+          for at = 1, #bytes, PIECE do
+            local piece = bytes:sub(at, at + PIECE - 1)
+            failed = there:write(piece) == nil
+            if failed then break end
+            written = written + #piece
+          end
+          if failed then break end
         elseif said then
           local _, _ = there:shutdown("write")
           break
@@ -104,7 +117,15 @@ local function carry(page: Bytes, path: string)
     end)
     while true do
       local got, _ = socket:receive()
-      if got == nil or got.kind == "close" then break end
+      if got == nil then break end
+      if got.kind == "close" then
+        -- The other end still gets what the page said before, unless it stops to take it.
+        said = true
+        news:notify_all()
+        local before = -1
+        while before ~= written and writing:join(LAST) == nil do before = written end
+        break
+      end
       said = said or got.data == ""
       if not said and not taken then
         waiting[#waiting + 1] = got.data
@@ -112,7 +133,11 @@ local function carry(page: Bytes, path: string)
       end
       news:notify_all()
       while size > MOST and not taken do
-        if news:wait() == nil then break end
+        if news:wait(PATIENCE) == nil then
+          writing:cancel()
+          reading:cancel()
+          return
+        end
       end
     end
     writing:cancel()
