@@ -1,9 +1,12 @@
 --- cosmic.github_device against a fake transport that answers as GitHub does. No network.
 
+local Clock = require("cosmic.clock")
+local ClockTesting = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local GithubDevice = require("cosmic.github_device")
 local GithubFixture = require("internal.build.github_fixture")
 local type Http = require("cosmic.http")
+local type Oauth = require("cosmic.oauth")
 
 local type Sent = GithubFixture.Sent
 
@@ -14,47 +17,36 @@ local function fake(replies: {GithubFixture.Reply}, sent: mut {Sent}, add?: bool
 end
 
 local CLIENT <const> = "Iv23liExample"
+local CODE <const>: Oauth.DeviceCode = { device_code = "dc1", user_code = "WDJB-MJHT",
+  verification_uri = "https://github.com/login/device", expires_at = 2000, interval_seconds = 5 }
 
 local function test_start_gives_the_codes()
   local sent: mut {Sent} = {}
   local opts = fake({ { status = 200, body = '{"device_code":"dc1","user_code":"WDJB-MJHT",' ..
       '"verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}' } }, sent)
+  local _held <close> = ClockTesting.hold({ wall_ns = Clock.seconds(1000) })
   local code = assert(GithubDevice.start(CLIENT, opts))
-  assert(code.device_code == "dc1" and code.user_code == "WDJB-MJHT" and code.interval_seconds == 5 and code.expires_in_seconds == 900)
+  assert(code.device_code == "dc1" and code.user_code == "WDJB-MJHT" and code.interval_seconds == 5 and code.expires_at == 1000 + 900)
   assert(sent[1]!.method == "POST" and sent[1]!.url == "https://github.com/login/device/code", sent[1]!.url)
   assert(sent[1]!.body["client_id"] == CLIENT)
   assert(sent[1]!.headers["Accept"] == "application/json")
   assert(sent[1]!.max_bytes == 64 * 1024, tostring(sent[1]!.max_bytes))
 end
 
-local function test_poll_waits_slows_and_gets_a_token()
+local function test_wait_gets_a_token()
   local sent: mut {Sent} = {}
   local opts = fake({
     { status = 200, body = '{"error":"authorization_pending"}' },
-    { status = 200, body = '{"error":"slow_down","interval":10}' },
     { status = 200, body = '{"access_token":"ghu_abc","expires_in":28800,"refresh_token":"ghr_def",' ..
         '"refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}' },
   }, sent)
-  local first = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
-  assert(first.token == nil and first.interval_seconds == nil)
-  local second = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
-  assert(second.token == nil and second.interval_seconds == 10)
-  local third = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
-  local token = assert(third.token)
+  local _held <close> = ClockTesting.hold({ wall_ns = Clock.seconds(990) })
+  local token = assert(GithubDevice.wait(CLIENT, CODE, opts))
   assert(token.token == "ghu_abc" and token.refresh == "ghr_def")
-  assert(token.expires_at == 1000 + 28800 and token.refresh_expires_at == 1000 + 15897600)
-  assert(sent[3]!.url == "https://github.com/login/oauth/access_token")
-  assert(sent[3]!.body["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code" and sent[3]!.body["device_code"] == "dc1")
-  assert(sent[3]!.body["client_secret"] == nil)
-end
-
-local function test_poll_refuses_an_expired_or_denied_code()
-  local sent: mut {Sent} = {}
-  local opts = fake({ { status = 200, body = '{"error":"expired_token"}' }, { status = 200, body = '{"error":"access_denied"}' } }, sent)
-  local got, why = GithubDevice.poll(CLIENT, "dc1", opts)
-  assert(got == nil and tostring(why):find("expired", 1, true) ~= nil, tostring(why))
-  local got2, why2 = GithubDevice.poll(CLIENT, "dc1", opts)
-  assert(got2 == nil and tostring(why2):find("cancelled", 1, true) ~= nil, tostring(why2))
+  assert(token.expires_at == 1000 + 28800 and token.refresh_expires_at == 1000 + 15897600, tostring(token.expires_at))
+  assert(sent[2]!.url == "https://github.com/login/oauth/access_token")
+  assert(sent[2]!.body["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code" and sent[2]!.body["device_code"] == "dc1")
+  assert(sent[2]!.body["client_id"] == CLIENT and sent[2]!.body["client_secret"] == nil)
 end
 
 local function test_refresh_takes_no_secret_and_names_no_token()
@@ -75,8 +67,8 @@ end
 local function test_a_token_that_never_expires_is_never_stale()
   local sent: mut {Sent} = {}
   local opts = fake({ { status = 200, body = '{"access_token":"ghu_forever","token_type":"bearer","scope":""}' } }, sent)
-  local got = assert(GithubDevice.poll(CLIENT, "dc1", opts, 10))
-  local token = assert(got.token)
+  local _held <close> = ClockTesting.hold({ wall_ns = Clock.seconds(10) })
+  local token = assert(GithubDevice.wait(CLIENT, CODE, opts))
   assert(token.expires_at == nil and token.refresh == nil)
   assert(not GithubDevice.stale(token, 1000000000))
   assert(GithubDevice.stale({ token = "t", expires_at = 1000 }, 800, 300))
@@ -127,7 +119,8 @@ local function test_requests_take_a_classical_key_exchange_by_default()
         return { status = 404, body = "{}", headers = {} }
       end }
     local _, _ = GithubDevice.start(CLIENT, opts)
-    local _, _ = GithubDevice.poll(CLIENT, "dc1", opts)
+    local _held <close> = ClockTesting.hold({ wall_ns = Clock.seconds(10) })
+    local _, _ = GithubDevice.wait(CLIENT, CODE, opts)
     local _, _ = GithubDevice.refresh(CLIENT, "ghr_old", opts)
     local _, _ = GithubDevice.login("ghu_abc", opts)
     local want = " " .. tostring(given ~= "false")

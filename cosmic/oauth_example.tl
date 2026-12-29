@@ -3,6 +3,7 @@
 --- uses [`Oauth.PostOptions.request`] as a stand-in for the token endpoint. A real call omits `request`.
 
 local Clock = require("cosmic.clock")
+local ClockTesting = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -102,6 +103,29 @@ function Example.error_of()
   local tokens, why = Oauth.tokens(got)
   print(sign_in_again, why) -- true  oauth: the token endpoint refused: "invalid_grant" ("the token was revoked")
   assert(sign_in_again and tokens == nil and why.message:find("the token was revoked", 1, true) ~= nil)
+end
+
+--- Signs a person in with no browser of the program's own. The server says that it waits, and then gives the tokens. A
+--- held clock ([`cosmic.clock.testing`]) takes the time out of the wait.
+function Example.device_tokens()
+  local _held <close> = ClockTesting.hold()
+  local asked = 0
+  local how: Oauth.PostOptions = { client_id = "my-app", timeout_ns = Clock.seconds(30),
+    request = function(_method: string, url: string, _how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      if url == "https://as.example.test/device" then
+        return { status = 200, headers = {},
+          body = '{"device_code":"dc-1","user_code":"WDJB-MJHT","verification_uri":"https://as.example.test/enter"}' }
+      end
+      asked = asked + 1
+      if asked == 1 then
+        return { status = 400, headers = {}, body = '{"error":"authorization_pending"}' }
+      end
+      return { status = 200, headers = {}, body = '{"access_token":"at-1"}' }
+    end }
+  local code = assert(Oauth.device_code("https://as.example.test/device", { { name = "scope", value = "read" } }, how))
+  assert("Enter " .. code.user_code .. " at " .. code.verification_uri == "Enter WDJB-MJHT at https://as.example.test/enter")
+  local tokens = assert(Oauth.device_tokens("https://as.example.test/token", code, how))
+  assert(tokens.access_token == "at-1" and asked == 2)
 end
 
 return Example
