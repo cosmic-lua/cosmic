@@ -10,6 +10,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local tool_fixture = require("internal.build.tool_fixture")
 
 Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
@@ -17,7 +18,7 @@ Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", let
 local STAND_IN <const> = [[
 #!/bin/sh
 printf '%s\n' "$*"
-trap 'echo > "$HOME/stopped"; exit 0' TERM
+echo "$$" > "$HOME/pid"
 while IFS= read -r line; do
   case "$line" in *'"end"'*) printf 'cut \377\n'; printf 'no model \377\n' >&2; exit 3;; esac
   printf '%s\n' "$line"
@@ -134,6 +135,7 @@ local function test_a_page_signs_in_and_runs_claude_code(tmp: string)
     assert(table.concat(got, ",") == "400,400,400,204,204", table.concat(got, ","))
     local lines = heard(bridge, headers, id, 4)
     local words = lines[1]!
+    local process = assert(math.tointeger(tonumber((assert(Fs.read(tmp .. "/pid"))))))
     assert(words:find("--tools= ", 1, true) ~= nil and words:find("--model=opus", 1, true) ~= nil and
         words:find("--system-prompt=words", 1, true) ~= nil, words)
     -- Without any of these, Claude Code has tools or commands of the computer.
@@ -154,7 +156,13 @@ local function test_a_page_signs_in_and_runs_claude_code(tmp: string)
     local nul = ask(bridge, "POST", "/agents", headers, '{"system":"a\\u0000b"}')
     assert(nul.status == 500 and nul.body == "system has a NUL byte", nul.body)
     assert(ask(bridge, "DELETE", "/agents/" .. id, headers).status == 204)
-    assert(Fs.stat(tmp .. "/stopped") ~= nil, "the process has ended")
+    local until_ns = Clock.monotonic_ns() + Clock.seconds(30)
+    while true do
+      local runs, _ = sys.kill(process, 0)
+      if not runs then break end
+      assert(Clock.monotonic_ns() < until_ns, "the process still runs")
+      assert(Clock.sleep(Clock.ms(10)))
+    end
     assert(ask(bridge, "POST", "/agents/" .. id, headers, '{"type":"user","message":"hello"}').status == 404)
   end)
 end
