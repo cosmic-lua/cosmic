@@ -14,7 +14,8 @@
     "mode 100750 through held",
     "child read of its parent",
     "child read of its parent",
-    "child given of its parent"
+    "child given of its parent",
+    "child given at the lowest of its parent"
   ],
   "files": [
     "written EBADF, cut EINVAL, synced EBADF",
