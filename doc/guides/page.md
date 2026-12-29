@@ -30,7 +30,8 @@ its file without `.sock`:
 cosmic machine --page 8100 --socket anthropic.sock --socket build.sock
 ```
 
-Any program can listen at such a socket. If its name is that of a
+A folder gives each `.sock` file in it, also one that comes later. Any
+program can listen at such a socket. If its name is that of a
 provider, such as `anthropic`, the agent sends its requests there, and
 the program can add the key. To choose what the page gets as `computer`,
 give a socket with that name:

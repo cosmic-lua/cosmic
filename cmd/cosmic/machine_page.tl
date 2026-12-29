@@ -157,8 +157,6 @@ local class Page
   key: string
   --- The code with which a new key can sign in. After that, the key needs no code.
   code: string
-  --- The paths of the Unix sockets, by name.
-  sockets: {string: string}
   sessions: mut {string: boolean}
 
   --- Signs a page or an app in with `key`, which comes from a passkey or from the app. The first time, a key needs
@@ -200,7 +198,7 @@ local class Page
 
   --- Opens the socket `name` for `request`.
   function open(self, name: string, request: Server.Request): Server.Reply
-    local path = self.sockets[name]
+    local path = Machine.sockets()[name]
     if path == nil and name ~= COMPUTER then
       return reply(404, "there is no socket " .. name)
     end
@@ -238,7 +236,7 @@ local class Page
       return self:open(plain, request)
     end
     local names: mut {string} = { COMPUTER }
-    for one in pairs(self.sockets) do
+    for one in pairs(Machine.sockets()) do
       if one ~= COMPUTER then names[#names + 1] = one end
     end
     table.sort(names)
@@ -264,7 +262,7 @@ function machine_page.serve(port: integer, site: string, keys: string): (true) |
   local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
     site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
-    code = assert(Oauth.random(16)), sockets = Machine.sockets(), sessions = {},
+    code = assert(Oauth.random(16)), sessions = {},
   }
   local served, why = Server.serve({
     listeners = { Net.tcp("127.0.0.1", port) },
