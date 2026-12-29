@@ -2095,7 +2095,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     for _, image in ipairs(beside) do
       results[#results + 1] = image
     end
-    if #results > 0 and not halted and failed == nil then
+    -- After a stop, the messages stay with the caller for the next turn.
+    if #results > 0 and not halted and not s.stopped and failed == nil then
       for _, t in ipairs(steering(s)) do
         sent[#sent + 1] = t
       end
