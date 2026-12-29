@@ -820,12 +820,14 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Choice.Backen
   local choice = if asked == nil and kept == nil then r.io.env(CHOSEN) else nil end
   local chose = if choice ~= nil and Choice.fits(choice, r.io.env, provider) then choice else nil end
   local signed = signed_in(r)
-  local on, refusal = Choice.backend(r.io.env, { provider = provider, model = asked or chose, kept = kept, otherwise = signed[1] })
+  local on, why, unsigned = Choice.backend(r.io.env, { provider = provider, model = asked or chose, kept = kept, otherwise = signed[1] })
   if on ~= nil then return on end
-  local others = if #signed == 0 and (asked or chose or kept) == nil then "; or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY" else "" end
-  return nil, { why = refusal.why .. (if refusal.unsigned then others .. "; or keep a key with cosmic agent key" else "" end) ..
+  -- With nothing named, the key of any provider would do.
+  local free = (asked or chose or kept) == nil and (provider or r.io.env("COSMIC_AGENT_PROVIDER") or "") == ""
+  return nil, { why = tostring(why) .. (if unsigned and free then "; or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY" else "" end) ..
+      (if unsigned then "; or keep a key with cosmic agent key" else "" end) ..
       (if chose ~= nil then "; you chose " .. chose .. ", and cosmic agent model NAME chooses another" else "" end),
-    code = if refusal.unsigned then bare.undone else bare.refused end }
+    code = if unsigned then bare.undone else bare.refused end }
 end
 
 --- Returns the tools offered to the model: the stock tools, with the run tool's text taken from the file named by

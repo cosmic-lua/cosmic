@@ -130,10 +130,9 @@ function JudgeEval.main(argv: {string}): integer
   local rules = if rules_file ~= nil then assert(Fs.read(rules_file)) else Judge.RULES end
   local name = got.values["--provider"] or "openrouter"
   -- A run of Claude Code signs for itself.
-  local on, unsaid = Choice.backend(function(variable: string): string?
+  local on = assert(Choice.backend(function(variable: string): string?
     return if claude ~= nil and variable == "OPENROUTER_API_KEY" then "none" else Env.get(variable) end
-  end, { provider = name })
-  if on == nil then error(unsaid.why) end
+  end, { provider = name }))
   local model = got.values["--model"] or Models.id(Models.SMALL[if claude ~= nil then "anthropic" else name end]!)
   local reps = assert(math.tointeger(tonumber(got.values["--reps"] or "1")))
   local most = assert(tonumber(got.values["--usd"] or "0.50"))

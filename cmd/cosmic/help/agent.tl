@@ -60,8 +60,8 @@
 --- Model and session:
 ---
 --- - `--model` picks the model and its provider. Anthropic (`ANTHROPIC_API_KEY`) takes `opus`, `sonnet` or `haiku`
----   (the latest of each), or a full `claude-...` name. OpenAI (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`) takes `astra`, `sol`, `terra`
----   or `luna` (the latest of each), or a full `gpt-...` name. Google (`GEMINI_API_KEY`,
+---   (the latest of each), or a full `claude-...` name. OpenAI (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`)
+---   takes `astra`, `sol`, `terra` or `luna` (the latest of each), or a full `gpt-...` name. Google (`GEMINI_API_KEY`,
 ---   `cosmic docs cosmic.agent.gemini`) takes `carbon`, `neon`, `helium` or `lite`, or a full `gemini-...` name.
 ---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs cosmic.agent.openrouter`) takes a maker and model
 ---   (`anthropic/claude-haiku-5.5`), any model that takes tools.

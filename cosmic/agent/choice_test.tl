@@ -66,10 +66,12 @@ local function test_a_name_gives_its_provider_and_model()
     ["sol"] = "openai gpt-6.2-sol https://api.openai.com/v1", ["gpt-9"] = "openai gpt-9 https://api.openai.com/v1",
     ["lite"] = "gemini gemini-3.5-flash-lite https://generativelanguage.googleapis.com/v1beta", ["a/b:free"] = "openrouter a/b:free https://openrouter.ai/api/v1" }
   for name, wants in pairs(cases) do
-    local on, refusal = Choice.backend(env, { model = name })
-    assert(on ~= nil, if refusal ~= nil then refusal.why else "" end)
+    local on = assert(Choice.backend(env, { model = name }))
     assert(on.provider.name .. " " .. on.model .. " " .. on.base_url == wants, name)
   end
+  -- Another root of OpenAI's API may serve a model by any name, also by a short one of another provider.
+  local served = reading({ OPENAI_API_KEY = "o", OPENAI_BASE_URL = "http://localhost:1" })
+  assert(assert(Choice.backend(served, { provider = "openai", model = "lite" })).model == "lite")
   -- With no name, the first provider with a credential answers with its first model.
   assert(table.concat(Choice.signed(env), " ") == "anthropic openai gemini openrouter")
   assert(assert(Choice.backend(reading({ GEMINI_API_KEY = "g" }), {})).model == "gemini-helium")
@@ -81,9 +83,9 @@ end
 local function test_a_backend_that_cannot_be_had_says_why()
   local env = reading({ ANTHROPIC_API_KEY = "a" })
   local function refused(wanted: Choice.Wanted, part: string, unsigned?: boolean)
-    local on, refusal = Choice.backend(env, wanted)
+    local on, why, only_key = Choice.backend(env, wanted)
     assert(on == nil, part)
-    assert(refusal.why:find(part, 1, true) ~= nil and refusal.unsigned == (unsigned == true), refusal.why)
+    assert(why.message:find(part, 1, true) ~= nil and only_key == (unsigned == true), why.message)
   end
   refused({ model = "sol" }, "OPENAI_API_KEY", true)
   refused({ model = "mythos" }, "no provider has the model mythos: anthropic has opus, sonnet, haiku and claude-...; openai has astra")

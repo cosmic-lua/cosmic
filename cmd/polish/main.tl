@@ -229,7 +229,7 @@ end
 
 --- Asks through the Gemini API, with the key of the environment.
 local function by_api(model: string, effort: string, rules: string, used: Used): (Send) | (nil, string)
-  local url = Gemini.base_url(Env.get) .. "/models/" .. (Models.id(model)) .. ":generateContent"
+  local url = Gemini.base_url(Env.get) .. "/models/" .. Models.id(model) .. ":generateContent"
   local sign, no_key = Gemini.sign(Env.get)
   if sign == nil then return nil, tostring(no_key) end
   return function(batch: {Found}): ({Rewrite}) | (nil, string)
@@ -294,7 +294,7 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
   if agy == nil then return nil, "the Antigravity CLI is not on PATH: " .. tostring(missing) end
   assert(Fs.mkdirs(dir .. "/.agents/agents"))
   assert(Fs.write(dir .. "/.agents/agents/polish.md", AGENT .. TASK .. rules))
-  local id = (Models.id(model)) .. "-" .. effort
+  local id = Models.id(model) .. "-" .. effort
 
   local function run(argv: {string}, input: string): (Child.Result) | (nil, Failure)
     return Child.run(argv, { cwd = dir, input = input, stdout = "capture", stderr = "capture", timeout_ns = TIMEOUT_NS })

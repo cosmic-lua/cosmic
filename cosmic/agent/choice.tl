@@ -52,14 +52,6 @@ local record Choice
     --- The provider when nothing above says one; the first with a credential ([`Choice.signed`]) if nil.
     otherwise?: string
   end
-
-  --- Why [`Choice.backend`] gives none.
-  record Refusal
-    --- The reason, in words.
-    why: string
-    --- Whether only the credential is missing: the provider and the model are good.
-    unsigned: boolean
-  end
 end
 
 --- What the environment says of one provider.
@@ -126,13 +118,12 @@ local function unknown(name: string): string
   return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name"
 end
 
---- Returns the provider, the model and the credential for what `wanted` names, or nil and why there are none. `env`
+--- Returns the provider, the model and the credential for what `wanted` names, or nil and a failure. `env`
 --- reads the keys and the roots of the APIs, by the names of their environment variables. A program that keeps its keys
---- elsewhere gives a function that knows them. Call it for each conversation, because a provider can hold a state of its
---- own.
-function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): (Choice.Backend) | (nil, Choice.Refusal)
-  local function refused(why: string, unsigned?: boolean): (nil, Choice.Refusal)
-    return nil, { why = why, unsigned = unsigned == true }
+--- elsewhere gives a function that knows them. The last value is true if only the credential is missing.
+function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): (Choice.Backend) | (nil, Failure, boolean)
+  local function refused(why: string): (nil, Failure, boolean)
+    return nil, Failure.new(why), false
   end
   local named = wanted.provider or env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
@@ -164,8 +155,11 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
     return refused(if of ~= nil then "the model " .. asked .. " belongs to the provider " .. of .. ", not anthropic" else unknown(asked) end)
   end
   local sign, unsigned = api.sign(env)
-  if sign == nil then return refused(tostring(unsigned), true) end
-  return { provider = api.provider, model = Models.id(model), sign = sign, base_url = api.base_url(env) }
+  if sign == nil then return nil, unsigned, true end
+  -- The root of one provider may serve a model whose name is a short one of another.
+  local short = Models.find(model)
+  if short ~= nil and short.provider == chosen then model = short.model end
+  return { provider = api.provider, model = model, sign = sign, base_url = api.base_url(env) }
 end
 
 --- Returns the path to the settings file beside [`Keys.path`], or nil if [`Keys.path`] returns nil.

@@ -589,6 +589,13 @@ local function test_model_chooses_who_answers_fresh_sessions()
   r = cli({ "ask", "--provider", "openai", "x" }, { OPENAI_API_KEY = "k" }, {})
   answering = nil
   assert(other:find("api.openai.com", 1, true) ~= nil and r.err:find("gpt-6.2-sol answers", 1, true) ~= nil, r.err)
+  -- With nothing chosen, a key of any provider helps. With a provider named, only its own does.
+  assert(cli({ "model", "--clear" }, {}, {}).code == 0)
+  r = cli({ "ask", "x" }, {}, {})
+  assert(r.code == Flags.UNDONE and r.err:find("or OPENAI_API_KEY, GEMINI_API_KEY", 1, true) ~= nil, r.err)
+  r = cli({ "ask", "--provider", "openai", "x" }, {}, {})
+  assert(r.code == Flags.UNDONE and r.err:find("set OPENAI_API_KEY", 1, true) ~= nil and r.err:find("GEMINI", 1, true) == nil, r.err)
+  assert(cli({ "model", "haiku" }, KEYED, {}).code == 0)
   r = cli({ "model", "mythos" }, KEYED, {})
   assert(r.code == Flags.REFUSED and assert(Fs.read(home .. "/.config/cosmic/settings")) == "agent: model haiku\n", r.err)
   r = cli({ "model", "haik" }, KEYED, {})
