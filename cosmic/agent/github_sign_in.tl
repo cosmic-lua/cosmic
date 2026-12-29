@@ -15,10 +15,8 @@
 ---
 --- No failure includes a token or the sign-in code.
 
-local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local GithubDevice = require("cosmic.github_device")
-local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 
 local record GithubSignIn
@@ -70,39 +68,9 @@ function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: func
   local code, why = GithubDevice.start(client, opts)
   if code == nil then return nil, why end
   show(code.user_code, code.verification_uri)
-  local ends = Clock.monotonic_ns() + Clock.seconds(code.expires_in_seconds)
-  local every = math.max(1, code.interval_seconds)
-  local lost: Failure? = nil
-  while Clock.monotonic_ns() < ends do
-    local slept, cancelled = Clock.sleep(Clock.seconds(every))
-    if slept == nil then return nil, cancelled end
-    if goes_on ~= nil then
-      local on, given_up = goes_on()
-      if on == nil then return nil, given_up end
-    end
-    -- Retry failed or rate-limited requests, because the user may already be on the verification page.
-    local reached = true
-    local got, refused = GithubDevice.poll(client, code.device_code, { ...opts,
-      request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-        local reply, unsent = (opts.request or Http.request)(method, url, how)
-        reached = reply ~= nil and reply.status < 500 and reply.status ~= 429
-        if reply == nil then return nil, unsent end
-        return reply
-      end })
-    lost = refused
-    if goes_on ~= nil then
-      local on, given_up = goes_on()
-      if on == nil then return nil, given_up end
-    end
-    if got ~= nil then
-      local token = got.token
-      if token ~= nil then return kept_as(client, token) end
-      every = math.max(every, got.interval_seconds or 0)
-    elseif reached then
-      return nil, refused
-    end
-  end
-  return refuse("the code expired: start again" .. (if lost ~= nil then "; the last request failed: " .. tostring(lost) else "" end))
+  local token, ended = GithubDevice.wait(client, code, opts, goes_on)
+  if token == nil then return nil, ended end
+  return kept_as(client, token)
 end
 
 --- Returns the token from `kept` if it is still valid for a run starting at `now` (Unix seconds, or the current time
