@@ -292,8 +292,8 @@ local function take_acp(live: Live, line: Object): (News | true) | (nil, Failure
       if live.began[of] ~= live.prompts then return true end
       return { text = text, of = of }
     elseif kind == "usage_update" then
-      local all = if update["turnUsage"] ~= nil then update["turnUsage"] else object(update["_meta"])["turnUsage"] end
-      if all ~= nil then live.used = object(all) end
+      local all = Json.object_of(object(object(update["_meta"])["antigravity"])["turnUsage"])
+      if all ~= nil then live.used = all end
     elseif kind == "tool_call" then
       live.calls = live.calls + 1
       live.failed = update["status"] == "failed"

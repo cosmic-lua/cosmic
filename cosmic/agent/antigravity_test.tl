@@ -71,7 +71,7 @@ end
 
 --- Asks whether the next call can run.
 local function ask(its: Its)
-  update(its, { sessionUpdate = "usage_update", turnUsage = { inputTokens = 3 * (3 - #its.left), outputTokens = 1, cachedReadTokens = 0 } })
+  update(its, { sessionUpdate = "usage_update", _meta = { antigravity = { turnUsage = { inputTokens = 3 * (3 - #its.left), outputTokens = 1, cachedReadTokens = 0 } } } })
   local call: Object = { toolCallId = "c" .. tostring(its.left[1]!), name = "mcp_machine_add", status = "pending" }
   its.seen.calls = its.seen.calls + 1
   local shown = Retold.copy(call)
