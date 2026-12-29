@@ -1,9 +1,9 @@
---- The file a source run (`cosmic <file.tl>`) runs, which cmd/cosmic/dispatch.tl's `run` sets before it loads the file and
+--- The file a source run (`cosmic <file.tl>`) runs, which cmd/cosmic/dispatch.tl's `start` sets before it loads the file and
 --- [`Proc.relaunch`] returns as its `script`, and the module it is, by which [`cosmic.web.assets`] knows the program a
 --- `cmd/<name>/main.tl` run from its source is; and, in a test worker, the test module it runs. It is kept here, not in cosmic.proc's record, so the tool's write stays
 --- out of the public module's surface.
 local record source_run
-  --- The file's absolute path, also where `cosmic <file.tl>` runs the file as `--standalone` does since it needs no
+  --- The file's absolute path, also where `cosmic <file.tl>` runs the file with no build of its
   --- tree; nil in any other run: a built program, a test, `-e` or `--standalone` typed.
   mut script?: string
   --- The directory of the file's tree, absolute, which the files of its modules are named from; nil where `script` is.
@@ -12,7 +12,8 @@ local record source_run
   --- `script` is.
   mut main?: string
   --- The project's last build the run attaches, by its absolute path, which [`cosmic.doc`] opens a connection of
-  --- its own to, to scope a program's documentation to it (the store's are read-only); nil where `script` is.
+  --- its own to, to scope a program's documentation to it (the store's are read-only); nil where
+  --- `script` is, and in a run with no build of its tree.
   mut projection?: string
   --- The module the program names as its pages ([`Flags.Documented`]), once [`Flags.dispatch`] is handed one, which
   --- [`cosmic.errors`] reads an error's guidance from as the program's build carries it; nil before, and in any run

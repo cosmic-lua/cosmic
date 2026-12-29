@@ -1065,9 +1065,8 @@ local function record_of<T is Some>(name: string, make?: function(mode: Shape.Mo
     Shape.Typed<T>
   if make == nil or node == nil then
     error(("shape: record_of(%q) was not resolved: the build writes a record's check from a call written as " ..
-      "Shape.record_of(\"Name\") in a module it compiles, so an aliased or computed call, a chunk loaded by " ..
-      "hand, and a script run with --standalone have none for it; call Shape.record_of(\"Name\") directly " ..
-      "under a build, or run the script as `cosmic script.tl`"):format(name), 2)
+      "Shape.record_of(\"Name\") in a module it compiles, so an aliased or computed call and a chunk loaded " ..
+      "by hand have none for it; call Shape.record_of(\"Name\") directly"):format(name), 2)
   end
   return {
     name = name, spec = spec_for(make, node, "plain"), make = make, node = node, into = typed_into,

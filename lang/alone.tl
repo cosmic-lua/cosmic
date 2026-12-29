@@ -551,32 +551,13 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   end
   if options.goes_on == true then allowed[#allowed + 1] = "unread" end
   local redeclared: {string} = if options.goes_on == true then { "shadows" } else {} end
-  for _, line in ipairs(build:held(result, false, { checked = allowed, scoped = redeclared })) do
-    told[#told + 1] = line
-  end
-  if not result.broken then
-    if options.project == true then
-      for _, line in ipairs(Alone.filed(file, result, ProjectRefusals.places(result.chunk, result.scoped, Alone.kept))) do
-        told[#told + 1] = line
-      end
-    end
-  end
   local function beside(name: string): string?
     local near = options.nearby
     if near == nil or near[name] == nil then return nil end
     return near[name]!.text
   end
-  if not result.broken then
-    if options.contracts == true then
-      for _, line in ipairs(breaches_alone(build, result, file)) do
-        told[#told + 1] = line
-      end
-    end
-    for _, line in ipairs(Alone.overreach(file, result, beside)) do
-      told[#told + 1] = line
-    end
-  end
-  -- A module of the tree the text reached is checked as the text is, and its errors told under its own file.
+  -- A module of the tree the text reached is checked as the text is, and its errors told under its own file, ahead of
+  -- the text's, which can follow from them.
   local near_code: mut {string: string} = {}
   local near_names = reached(options.nearby or {}, file, result.text)
   for _, name in ipairs(near_names) do
@@ -611,6 +592,24 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
           near_code[name] = lua
         end
       end
+    end
+  end
+  for _, line in ipairs(build:held(result, false, { checked = allowed, scoped = redeclared })) do
+    told[#told + 1] = line
+  end
+  if not result.broken then
+    if options.project == true then
+      for _, line in ipairs(Alone.filed(file, result, ProjectRefusals.places(result.chunk, result.scoped, Alone.kept))) do
+        told[#told + 1] = line
+      end
+    end
+    if options.contracts == true then
+      for _, line in ipairs(breaches_alone(build, result, file)) do
+        told[#told + 1] = line
+      end
+    end
+    for _, line in ipairs(Alone.overreach(file, result, beside)) do
+      told[#told + 1] = line
     end
   end
   if #told > 0 then

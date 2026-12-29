@@ -290,8 +290,8 @@ end
 --- library docs are hidden: neither `cosmic.*` modules nor tool-carried guides appear. A tool-carried guide is a
 --- guide row in a database that documents the standard library without holding the guide's module. A test store
 --- declaring `store_text` holds its tree's public guides as modules, so they appear as in a built program. Thus a
---- built program reads what `cosmic build` embedded, and a program run from source reads the project's last build
---- from the tool's store. For `cmd/<name>/main.tl` run from source, [`scope_to_program`] restricts the view to match
+--- built program reads what `cosmic build` embedded, and a program run from source in a build of its tree reads
+--- that build from the tool's store. For `cmd/<name>/main.tl` run from source, [`scope_to_program`] restricts the view to match
 --- the built program. `program` is the command name users type to run it, used in page hints. `commands` lists its
 --- commands ([`Doc.Command`]). `pages` is the module holding its command pages ([`Flags.Documented`]), which a build
 --- carries because it is named. Returns nil and a [`Failure`] if a database cannot be read. Raises, naming

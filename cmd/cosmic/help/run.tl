@@ -31,12 +31,15 @@
 ---
 --- Cosmic never reads a file that the run does not require, directly or through another module, so a broken one does
 --- not matter. It writes only its compile cache: a later run checks again only the modules that changed, and those that
---- require them. An unused name is no error in a run. `cosmic check` tells it.
+--- require them. Such a run checks less than `cosmic check`. It accepts an unused name and a `require` of another
+--- folder's `internal/` module or of a program's module. In the file itself, it also accepts a failure that is never
+--- read, and a library module that is used with no `require`.
 ---
 --- Some files run only in a build of their whole tree: a program's `cmd/<name>/main.tl`, a `_test.tl` file, a file that
---- requires a template (`.tmpl`) or a declaration (`.d.tl`), directly or through another module, and a file in cosmic's
---- own checkout. COSMIC_STANDALONE=0 makes any file build its tree. A program that reads its own project's
---- documentation ([`cosmic.doc`]) or modules ([`cosmic.store`]) finds them only in such a build.
+--- requires a template (`.tmpl`), a declaration (`.d.tl`) or a module that has the name of one of the tool's own,
+--- directly or through another module, and a file in cosmic's own checkout. COSMIC_STANDALONE=0 makes any file build
+--- its tree. A program that reads its own project's documentation ([`cosmic.doc`]) or modules
+--- ([`cosmic.store`]) finds them only in such a build.
 ---
 --- In a build, a file that fails to parse or type-check stops the run only if the entry file requires it. Cosmic skips
 --- an unrequired broken file with a warning that names the file and the reason, and runs the entry file. A whole-tree
@@ -57,7 +60,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "check a file and the modules it requires, and run it",
+  about = "check and run a file with what it requires",
   usage = "<file.tl|folder|-> [args]",
   examples = {
     { line = "hello.tl", about = "check hello.tl and run it" },

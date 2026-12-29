@@ -380,13 +380,18 @@ local function line_of(text: string, line: integer): string
   return found or ""
 end
 
+--- Returns the module of chunk `name` in a run with no build of its tree, or nil for any other name.
+local function unbuilt(name: string): source_run.Chunk.Module?
+  local running = source_run.chunk
+  return if running == nil then nil elseif name == source_run.main then running.main else running.modules[name] end
+end
+
 --- Returns `cosmic: at <file>:<line>: <that line>` for line `line` of chunk `name`, or nil if the line cannot be
 --- read. Looks up `name` in the loaded databases first. Otherwise uses the file loaded without a tree: either the
 --- file given to `cosmic <file.tl>` (whose chunk is named after its module) or the `.tl` path used by `--standalone`.
 local function shown(name: string, line: integer): string?
   local held = Store.module_source(name)
-  local running = source_run.chunk
-  local beside = if running == nil then nil elseif name == source_run.main then running.main else running.modules[name] end
+  local beside = unbuilt(name)
   local file = name
   local text: string? = nil
   if beside ~= nil then
@@ -444,7 +449,7 @@ function Errors.position(message: string, raised?: string): string?
     -- Another chunk's truncated name: its line is already in the message, and `raised` would point to a different
     -- one.
     return nil
-  elseif name ~= nil and (Store.module_source(name) == nil or
+  elseif name ~= nil and ((unbuilt(name) == nil and Store.module_source(name) == nil) or
       (chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk))) then
     name = nil
   end

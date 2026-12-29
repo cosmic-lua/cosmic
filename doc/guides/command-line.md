@@ -102,14 +102,17 @@ it.
 cosmic checks the file and the modules of its project that it requires,
 directly or through another, and runs it. It never reads the other files
 of the project, so a broken one does not matter. It writes only its
-compile cache, and a later run checks again only what changed.
+compile cache, and a later run checks again only what changed. Such a
+run checks less than `cosmic check` does: `cosmic help run` lists what it
+lets pass.
 
 These files run in a build of their whole project instead:
 
 - a program's `cmd/<name>/main.tl`
 - a `_test.tl` file
-- a file that requires a template (`.tmpl`) or a declaration (`.d.tl`),
-  directly or through another module
+- a file that requires a template (`.tmpl`), a declaration (`.d.tl`) or
+  a module that has the name of one of cosmic's own, directly or through
+  another module
 - a file in cosmic's own checkout
 
 Setting `COSMIC_STANDALONE=0` makes any file build its project.

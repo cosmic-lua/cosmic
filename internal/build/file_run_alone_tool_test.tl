@@ -121,6 +121,19 @@ local function test_a_run_is_as_that_of_a_build(tmp: string)
       (alone.stderr or ""):find('cosmic: at lib/more.tl:6: error("no more")\n', 1, true) ~= nil,
     tostring(alone.stdout) .. tostring(alone.stderr))
   assert(built.code == alone.code and built.stdout == alone.stdout, tostring(built.stdout) .. tostring(built.stderr))
+  -- The words of a module, a record's check from another module, and an error that blames the caller.
+  put(dir, { ["lib/point.tl"] = 'local Shape = require("cosmic.shape")\nlocal record Point\n  x: integer\nend\n' ..
+      'local record M\n  shape: Shape.Typed<Point>\nend\nlocal m: M = { shape = Shape.record_of("Point") }\nreturn m\n',
+    ["lib/blame.tl"] = 'local name, second = ...\nprint(name, second)\nlocal record Blame\nend\n' ..
+      'function Blame.at(n: any)\n  error("bad " .. tostring(n), 2)\nend\nreturn Blame\n',
+    ["blamed.tl"] = 'local Point = require("lib.point")\nlocal Blame = require("lib.blame")\n' ..
+      'local point = Point.shape:into({ x = 3 })\nif point ~= nil then print(point.x) end\nBlame.at(1)\n' })
+  -- Only a build warns of a broken file.
+  assert(Fs.remove(dir .. "/lib/broken.tl"))
+  alone, built = run(dir, home, "blamed.tl"), run(dir, home, "blamed.tl", true)
+  assert(alone.code == 1 and (alone.stdout or ""):find("\n3\n", 1, true) ~= nil, tostring(alone.stdout) .. tostring(alone.stderr))
+  assert(built.stdout == alone.stdout and built.stderr == alone.stderr, tostring(built.stdout) .. tostring(built.stderr) ..
+      tostring(alone.stdout) .. tostring(alone.stderr))
 end
 
 --- A name the project has no module of is refused with the module it may have meant. One asked for by `pcall` may be
@@ -137,12 +150,20 @@ local function test_a_module_the_project_does_not_have(tmp: string)
   assert(found.stdout == "true\n", tostring(found.stdout) .. tostring(found.stderr))
 end
 
---- A project's module that has the name of one of the tool's is the one the program gets.
-local function test_a_module_named_as_the_tools_is_the_projects(tmp: string)
-  local dir, home = project(tmp, { ["lang/lexer.tl"] = 'local word: string = "mine"\nreturn word\n',
-    ["script.tl"] = 'local word = require("lang.lexer")\nprint(word)\n' })
-  local result = run(dir, home, "script.tl")
-  assert(result.stdout == "mine\n", tostring(result.stdout) .. tostring(result.stderr))
+--- A file that reaches a template or a module with the name of one of the tool's runs in a build of its tree, which
+--- makes the one and refuses the other.
+local function test_a_module_that_needs_a_build(tmp: string)
+  local dir, home = project(tmp, { ["lib/page/init.tmpl"] = "<p>{{.}}</p>\n",
+    ["lib/shown.tl"] = 'local _ = require("lib.page")\nreturn 1\n',
+    ["page.tl"] = 'local n = require("lib.shown")\nprint(n)\n' })
+  local shown, built = run(dir, home, "page.tl"), run(dir, home, "page.tl", true)
+  assert(shown.code == built.code and shown.stdout == built.stdout and shown.stderr == built.stderr,
+    tostring(shown.stderr) .. tostring(built.stderr))
+  assert(#assert(Fs.list(home)) > 0, "the tree was not built")
+  put(dir, { ["lang/lexer.tl"] = "return 1\n", ["named.tl"] = 'local n = require("lang.lexer")\nprint(n)\n' })
+  local named = run(dir, home, "named.tl")
+  assert(named.code == 4 and (named.stderr or ""):find("cosmic has a module `lang.lexer` of its own", 1, true) ~= nil,
+    tostring(named.stdout) .. tostring(named.stderr))
 end
 
 --- A program's main runs in a build of its tree, which has its documentation.

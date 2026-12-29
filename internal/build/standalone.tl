@@ -87,9 +87,9 @@ local record standalone
 end
 
 --- Returns the cache path for a clean compile of `source` by this binary, or nil if [`Fs.cache_dir`] returns no cache
---- directory or the binary records no boot hash. `kind` says how `source` was checked, and with what. A database with no boot hash (such as a test's closure store) does
---- not tie its sources to a build, so a cache key without a boot hash would outlive edits to the modules `source` was
---- checked against.
+--- directory or the binary records no boot hash. `kind` says how `source` was checked, and with what. A database with
+--- no boot hash (such as a test's closure store) does not tie its sources to a build, so a cache key without a boot
+--- hash would outlive edits to the modules `source` was checked against.
 local function cached_path(source: string, kind: string, variables?: {string:string}): string?
   local boot = Store.meta("boot_hash") or ""
   if boot == "" then
@@ -283,12 +283,14 @@ end
 ---
 --- Returns nil if the file runs only in a build of its tree: a program's main (`cmd/<name>/main.tl`, which serves
 --- `static/` and documents its program from the build), a test, and a file that reaches a module that the build makes
---- from another source than Teal (a template) or types from a declaration.
+--- from another source than Teal (a template) or types from a declaration, or that has the name of one of the tool's
+--- own modules (the build refuses a module of the checker's name, and runs the others).
 function standalone.reached(file: string, name: string, source: string, root: string): standalone.Reached?
   if name:match("_test$") ~= nil or ("." .. name):match("%.cmd%.[^.]+%.main$") ~= nil then
     return nil
   end
   local Nearby = require("lang.chunk_requires")
+  if Store.holds(name) == true then return nil end
   local modules: mut {string: source_run.Chunk.Module} = {}
   local requires: mut {string: {string}} = {}
   local pending: mut {{string}} = { { name, file, source } }
@@ -301,11 +303,12 @@ function standalone.reached(file: string, name: string, source: string, root: st
       if modules[required] ~= nil then continue end
       local near = Nearby.file({ root }, required)
       if near ~= nil then
+        if Store.holds(required) == true then return nil end
         modules[required] = { file = near.file, text = near.text, declared = false }
         pending[#pending + 1] = { required, near.file, near.text }
       else
         local stem = root .. "/" .. required:gsub("%.", "/")
-        for _, ending in ipairs({ ".tmpl", ".d.tl", "/init.d.tl" }) do
+        for _, ending in ipairs({ ".tmpl", "/init.tmpl", ".d.tl", "/init.d.tl" }) do
           local there, _ = Fs.status(stem .. ending)
           if there ~= nil and there.exists then return nil end
         end
@@ -364,9 +367,7 @@ end
 function standalone.compiled(reached: standalone.Reached, outcome?: importer.Outcome): standalone.Compiles?, string
   local file, name, modules = reached.file, reached.name, reached.modules
   if next(modules) == nil then
-    local before = kept_at(cached_path(reached.text, "file"))
-    local code, trouble = before, ""
-    if code == nil then code, trouble = standalone.code(file, reached.text, nil, nil, outcome) end
+    local code, trouble = standalone.code(file, reached.text, nil, nil, outcome)
     if code == nil then return nil, trouble end
     return { reached = reached, code = { [name] = code }, kept_anew = false }, ""
   end
@@ -434,14 +435,15 @@ function standalone.compiled(reached: standalone.Reached, outcome?: importer.Out
   return { reached = reached, code = code, kept_anew = kept_anew and swept ~= nil }, ""
 end
 
---- Gives `require` the modules of `compiles`, the file among them, as the modules of a build are given. A module the tool
---- has loaded under the name of one gives way to it. Returns nil on success, or an error message if one does not load.
+--- Gives `require` the modules of `compiles`, the file among them, as the modules of a build are given. Returns nil on success, or an error message if one does not load.
 function standalone.provide(compiles: standalone.Compiles): string?
   local globals = Globals.table()
   for name, code in pairs(compiles.code) do
     local chunk, trouble = OwnRequire.load(name, code, globals)
     if chunk == nil then return trouble end
-    package.loaded[name], package.preload[name] = nil, chunk
+    -- `require` gives a module its name alone, and the file gets the run's words ([`LoadModule.run`]).
+    package.preload[name] = if name == compiles.reached.name then chunk
+      else function(...: any): (any...) return chunk(name, name) end end
   end
   local reached = compiles.reached
   source_run.chunk = { modules = reached.modules, require = globals["require"],
@@ -455,16 +457,15 @@ function standalone.requires(file: string, source: string): {string}?, string
   return require("lang.alone").requires(file, source)
 end
 
---- Returns true if `cosmic <file>` can run `file` as `--standalone` based on its path and `source` alone. That holds
---- when `file`:
+--- Returns true if `cosmic check` can check `file` with no build of its tree, by its path and `source` alone. That
+--- holds when `file`:
 ---
 --- - is not a program's main (`cmd/<name>/main.tl`, which serves `static/` and documents its program from the build)
 --- - is not a test (`_test.tl`, whose tests come from the tree compile)
 --- - requires by literal name only `cosmic.*` modules ([`internal.build.code_text`]'s `requires`), which the binary
 ---   carries
 ---
---- Such a file compiles alone as it would in its tree, and a standalone run builds nothing. The caller decides
---- whether the tree is cosmic's own (where `cosmic.*` modules come from its sources rather than the binary).
+--- Such a file compiles alone as it would in its tree. The caller decides whether the tree is cosmic's own (where `cosmic.*` modules come from its sources rather than the binary).
 function standalone.runs_alone(file: string, source: string): boolean
   if file:match("_test%.tl$") ~= nil or ("/" .. file):match("/cmd/[^/]+/main%.tl$") ~= nil then
     return false

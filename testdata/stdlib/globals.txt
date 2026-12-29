@@ -158,7 +158,7 @@ global os record
 global package record
   field config: string
   field loaded: mut {string: any}
-  field preload: {string: function(p1?: string, p2?: any): any}
+  field preload: mut {string: function(...: any): any...}
   field searchers: {function(string): ((string | (function(p1?: string, p2?: any): any))?, any)}
 global string record
   field byte: function(string, p2?: integer): integer?

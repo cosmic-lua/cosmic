@@ -53,15 +53,14 @@ end
 --- transaction instead of failing with "database is locked": two builds
 --- of one tree at once, from two terminals or two parallel tests, both
 --- finish. The first lets go once the second says it waits, not after a
---- guess at how long the second takes to reach the lock. The file requires
---- another of its tree, so its run builds the tree rather than running the
---- file alone, which takes no lock.
+--- guess at how long the second takes to reach the lock. The file is a
+--- program's main, so its run builds the tree rather than running the file
+--- alone, which takes no lock.
 local function test_a_second_build_of_a_tree_waits_for_the_first(tmp: string)
-  assert(Fs.write(tmp .. "/zero.tl", "local record Zero\n  value: integer\nend\nlocal zero: Zero = { value = 0 }\n" ..
-      "return zero\n"))
-  assert(Fs.write(tmp .. "/main.tl", 'local zero = require("zero")\nreturn function(): integer return zero.value end\n'))
+  assert(Fs.mkdirs(tmp .. "/cmd/zero"))
+  assert(Fs.write(tmp .. "/cmd/zero/main.tl", "return function(): integer return 0 end\n"))
   local held = assert(work.open(tmp))
-  local second, said = waiting(tmp, { "main.tl" })
+  local second, said = waiting(tmp, { "cmd/zero/main.tl" })
   assert(work.abort(held))
   local waited = said:find("waiting for it", 1, true) ~= nil
   -- Read to its end, so the build never blocks on a full pipe and a failure says all it said.
