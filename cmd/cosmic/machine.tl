@@ -1,7 +1,7 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
-local Env = require("cosmic.env")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
