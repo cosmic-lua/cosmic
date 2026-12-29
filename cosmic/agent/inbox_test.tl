@@ -59,4 +59,10 @@ local function test_a_now_stops_the_turn_until_the_model_has_it()
   inbox:add("wait", "now")
   inbox:stop()
   assert(#inbox:steering() == 0 and inbox:stopping() and inbox:next() == "wait" and inbox:stopping())
+  -- One that waits when a turn begins goes into it.
+  inbox:add("a", "steer")
+  inbox:add("b", "now")
+  assert(inbox:next() == "a")
+  inbox:begin()
+  assert(not inbox:stopping() and inbox:steering()[1] == "b")
 end

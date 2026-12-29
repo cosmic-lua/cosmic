@@ -43,7 +43,7 @@ local record Inbox
     add: function(self: Box<T>, item: T, kind: Kind)
     --- Stops the turn that runs.
     stop: function(self: Box<T>)
-    --- Begins a turn: a stop before it does not end it.
+    --- Begins a turn: a stop or a `now` before it does not end it.
     begin: function(self: Box<T>)
     --- Returns whether the turn must stop, because of [`stop`] or a `now` that the model has not received.
     stopping: function(self: Box<T>): boolean
@@ -62,7 +62,7 @@ local record State<T is Some>
   is Inbox.Box<T>
   items: mut {T}
   --- The kind of each item.
-  kinds: mut {Inbox.Kind}
+  mut kinds: mut {Inbox.Kind}
   mut stopped: boolean
   add: function(self: State<T>, item: T, kind: Inbox.Kind)
   stop: function(self: State<T>)
@@ -79,8 +79,17 @@ function State.add<T is Some>(self: State<T>, item: T, kind: Inbox.Kind)
 end
 
 function State.stop<T is Some>(self: State<T>) self.stopped = true end
-function State.begin<T is Some>(self: State<T>) self.stopped = false end
 function State.count<T is Some>(self: State<T>): integer return #self.items end
+
+function State.begin<T is Some>(self: State<T>)
+  self.stopped = false
+  -- The tool that a `now` was to stop is over.
+  local kinds: mut {Inbox.Kind} = {}
+  for _, kind in ipairs(self.kinds) do
+    kinds[#kinds + 1] = if kind == "now" then "steer" else kind end
+  end
+  self.kinds = kinds
+end
 
 function State.stopping<T is Some>(self: State<T>): boolean
   if self.stopped then return true end
