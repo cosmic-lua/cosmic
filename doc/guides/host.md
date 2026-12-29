@@ -169,11 +169,13 @@ If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
 Python has no root certificates. On a Mac with the Python of python.org,
 run `Install Certificates.command` from its folder in Applications.
 
-This host is simpler than the reference in two ways:
+This host is simpler than the reference in three ways:
 
 - While the program at a Unix socket takes no bytes, the host does not
   see that the page is gone. The connection then stays open until that
   program goes on or ends.
+- If the program closes its end before it has read all bytes of the page,
+  the page can see a clean end.
 - It does not answer `key`, `service` and `sign`, except with an
   `error`.
 
