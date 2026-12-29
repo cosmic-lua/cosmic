@@ -253,7 +253,7 @@ local class SignIn
       local status, got = self:post(self.token, { { name = "grant_type", value = "refresh_token" }, { name = "refresh_token", value = refresh },
         { name = "client_id", value = client or "" } })
       if status == nil then
-        self.later, self.unanswered = now_ms() + AGAIN, got.message
+        self.later, self.unanswered = now_ms() + AGAIN, (got.message:gsub("^oauth: ", ""))
         return
       end
       said = got
