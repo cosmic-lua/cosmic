@@ -33,7 +33,7 @@ local Ip = require("cosmic.net.ip")
 local Json = require("cosmic.json")
 local Judge = require("cosmic.agent.judge")
 local Poll = require("cosmic.poll")
-local type Sessions = require("cosmic.agent.sessions")
+local Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -376,7 +376,7 @@ local record Auto
   --- State reported by a held session.
   record Said
     --- The session's id, once reported.
-    mut id?: integer
+    mut id?: string
     --- Whether auto mode is on.
     mut auto: boolean
     --- Unanswered requests from the session, oldest first.
@@ -415,7 +415,7 @@ local record Auto
   --- A held session's side of the pipes.
   record Held
     --- Reports this session's `id` to the starter.
-    say: function(id: integer)
+    say: function(id: string)
     --- Reports whether auto mode is on or off.
     auto: function(on: boolean)
     --- Returns notes received since the last call.
@@ -476,8 +476,8 @@ function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
       for line in rest:gmatch("([^\n]*)\n") do
         if line == "on" or line == "off" then
           said.auto = line == "on"
-        elseif said.id == nil and line:find("^%d+$") ~= nil then
-          said.id = math.tointeger(tonumber(line))
+        elseif said.id == nil and line:sub(1, 8) == "session " and Sessions.is_id(line:sub(9)) then
+          said.id = line:sub(9)
         else
           local read, _ = Json.decode_object(line)
           local fields = read or {}
@@ -589,8 +589,8 @@ function Auto.held(): Auto.Held
       take()
       return opened
     end,
-    say = function(id: integer)
-      local _, _ = sys.write(ID_FD, tostring(id) .. "\n")
+    say = function(id: string)
+      local _, _ = sys.write(ID_FD, "session " .. id .. "\n")
     end,
     auto = function(on: boolean)
       local _, _ = sys.write(ID_FD, (if on then "on" else "off" end) .. "\n")

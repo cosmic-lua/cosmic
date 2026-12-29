@@ -90,7 +90,7 @@ local record Tools
     --- The sessions database, for a snippet's history and output calls; nil for none.
     db?: Sqlite.Handle
     --- The session's id: `?1` to a history query.
-    session?: integer
+    session?: string
     --- The sandbox policy for tools (cosmic.agent.policy); nil for none.
     policy?: Sandbox.Policy
     --- The worker run sends its snippets to (cosmic.agent.worker); nil for none.
@@ -254,7 +254,7 @@ end
 
 --- Returns the parameter values for a history query on `statement`: `?1` is `session` if present, and all other
 --- parameters are NULL.
-local function session_values(statement: Sqlite.Statement, session?: integer): {Sqlite.Param}
+local function session_values(statement: Sqlite.Statement, session?: string): {Sqlite.Param}
   local values: mut {Sqlite.Param} = {}
   for index = 1, statement:parameters() do
     values[index] = if index == 1 and session ~= nil then session else Sqlite.NULL end
@@ -295,7 +295,7 @@ end
 --- Returns the rows of `query` on `db` as column objects for a snippet's history call, with `?1` bound to `session`.
 --- Stops between rows when `over` returns true (time expired or the user stopped the turn). A step that exceeds the
 --- time limit on `db` or is stopped by Ctrl-C fails ([`Sqlite.Handle.time_limit`]).
-local function objects_of(db: Sqlite.Handle, query: string, session: integer?, over: function(): boolean):
+local function objects_of(db: Sqlite.Handle, query: string, session: string?, over: function(): boolean):
     (Json.Value) | (nil, Failure)
   local statement, why = db:prepare(query)
   if statement == nil then return nil, why end

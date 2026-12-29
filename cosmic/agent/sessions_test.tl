@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 9)
+  assert(version:integer(1) == 10)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -36,9 +36,9 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 8 is made version 9, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 8 is made version 10, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
-local function test_an_older_database_is_made_version_9(tmp: string)
+local function test_an_older_database_is_made_version_10(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
   -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
@@ -55,7 +55,7 @@ local function test_an_older_database_is_made_version_9(tmp: string)
         tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 9)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 10)
     assert(#assert(Sessions.allowed(again, id)) == 0)
     assert(assert(assert(again:rows("SELECT summary FROM requests"))[1]):integer(1) == 0)
     assert(assert(Sessions.load(again, id)).model == "m")
@@ -64,6 +64,55 @@ local function test_an_older_database_is_made_version_9(tmp: string)
     assert(next(assert(Sessions.pushed(again, id))) == nil)
     assert(again:close())
   end
+end
+
+--- The ids of a database of version 9 are numbers. They stay as text, and all that a session holds stays with it, in its order.
+local function test_ids_that_are_numbers_become_text(tmp: string)
+  local shape <close> = assert(Sessions.open(":memory:"))
+  local path = tmp .. "/numbers.db"
+  local old = assert(Sqlite.open(path, { writable = true, create = true }))
+  for _, row in ipairs(assert(shape:rows("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'outputs\\_fts\\_%' ESCAPE '\\' ORDER BY type <> 'table'"))) do
+    local sql = row:text(1):gsub("session TEXT", "session INTEGER"):gsub("id TEXT PRIMARY KEY NOT NULL", "id INTEGER PRIMARY KEY")
+    assert(old:exec(sql))
+  end
+  assert(old:exec("INSERT INTO sessions (id, cwd, started, model) VALUES (9, '/', 5, 'm'), (10, '/', 6, 'm'); " ..
+      "INSERT INTO messages (session, seq, message) VALUES (10, 1, '{\"content\":\"mark\"}'), (9, 1, '{\"content\":\"mark\"}'), (9, 2, '{}'); " ..
+      "INSERT INTO outputs (id, session, tool, input, text, is_error, call) VALUES (7, 9, 'run', '{}', 'words', 0, 'c'); " ..
+      "INSERT INTO pushed VALUES (9, 'o/r', 'b', '" .. string.rep("1", 40) .. "'); INSERT INTO allowed (session, does, given) VALUES (9, 'pay', ''); " ..
+      "INSERT INTO systems VALUES (1, x'00', 's'); " ..
+      "INSERT INTO requests (session, seq, started, ms, model, effort, max_tokens, betas, system, status, headers, input_tokens, cache_read, cache_write_5m, cache_write_1h) " ..
+      "VALUES (9, 2, 1, 1, 'm', 'low', 1, '', 1, 200, '{}', 3, 1, 0, 0); PRAGMA user_version = 9"))
+  assert(old:close())
+  local db <close> = assert(Sessions.open(path))
+  assert(Sessions.latest(db, "/") == "10" and Sessions.began(db, "9") == 5)
+  local listed = assert(Sessions.list(db, "/", 5))
+  assert(#listed == 2 and listed[1]!.id == "10" and listed[2]!.id == "9" and listed[2]!.messages == 2 and listed[2]!.context == 4)
+  assert(Sessions.marked(db, "mark") == "10")
+  local answer = Sessions.answer(db, "9", "c")
+  assert(answer ~= nil and answer ~= false and answer.text == "words")
+  assert(assert(assert(Sessions.pushed(db, "9"))["o/r"])["b"] ~= nil and #assert(Sessions.allowed(db, "9")) == 1)
+  -- The index of the outputs still finds the old one, and takes new ones.
+  assert(Sessions.output(db, "9", { tool = "run", input = "{}", text = "more words", is_error = false }) == 8)
+  assert(#assert(db:rows("SELECT rowid FROM outputs_fts WHERE outputs_fts MATCH 'words'")) == 2)
+  assert(#assert(db:rows("SELECT typeof(session) FROM requests WHERE typeof(session) = 'text'")) == 1)
+  -- What the steps make is what a new database has.
+  local function schema(one: Sqlite.Handle): string
+    return assert(one:rows("SELECT group_concat(name || ' ' || type, ', ' ORDER BY name) FROM sqlite_schema"))[1]!:text(1)
+  end
+  assert(schema(db) == schema(shape))
+end
+
+--- A program can choose the id of a session. An id that a session has, or that is no name for a file, is refused.
+local function test_a_session_has_the_id_that_it_is_given()
+  local db <close> = assert(Sessions.open(":memory:"))
+  assert(Sessions.start(db, "/", "m", 0, "k3x9a") == "k3x9a")
+  assert(Sessions.start(db, "/", "m", 0, "k3x9a") == nil)
+  for _, id in ipairs({ "", "../x", "a b", "-x" }) do
+    local none, why = Sessions.start(db, "/", "m", 0, id)
+    assert(none == nil and tostring(why):find("not a session's id", 1, true) ~= nil, id)
+  end
+  local own = assert(Sessions.start(db, "/", "m", 0))
+  assert(own:find("^%l%w%w%w%w$") ~= nil and own:find("%d") ~= nil, own)
 end
 
 --- A fork holds its session's messages, its tools' outputs, the branches it pushed, what auto mode let by, and whether its last turn ended.
@@ -92,7 +141,7 @@ local function test_a_fork_holds_its_sessions_messages_and_outputs()
   local answer = Sessions.answer(db, b, "c1")
   assert(answer ~= nil and answer ~= false)
   assert(answer.text == "out" and not answer.is_error)
-  local none, none_why = Sessions.fork(db, 999, "/c", "m", 2)
+  local none, none_why = Sessions.fork(db, "999", "/c", "m", 2)
   assert(none == nil and tostring(none_why):find("no session 999", 1, true) ~= nil, none_why)
 end
 
@@ -177,7 +226,7 @@ local function test_the_messages_that_came_since()
   assert(#all == 2 and all[1]!.seq == 1 and all[1]!.at == 5000000 and all[1]!.model == nil)
   assert(all[2]!.at == 7000000 and all[2]!.model == "n")
   assert(#assert(Sessions.since(db, id, 2)) == 0)
-  assert(Sessions.began(db, id) == 0 and Sessions.began(db, 99) == false)
+  assert(Sessions.began(db, id) == 0 and Sessions.began(db, "99") == false)
   assert(Sessions.add(db, id, { role = "user", content = "more" }, "n"))
   local more = assert(Sessions.since(db, id, 2))
   assert(#more == 1 and more[1]!.seq == 3 and more[1]!.at ~= nil)
@@ -215,7 +264,7 @@ local function test_a_session_is_found_by_the_mark_of_its_first_prompt()
   local db <close> = assert(Sessions.open(":memory:"))
   local first, second = assert(Sessions.start(db, "/a", "m", 0)), assert(Sessions.start(db, "/b", "m", 0))
   assert(db:run("INSERT INTO messages (session, seq, message) VALUES (?1, 1, '{\"content\":\"hi mark-1\"}'), (?2, 1, '{}'), (?2, 2, '\"mark-1\"')",
-    { { integer = first }, { integer = second } }))
+    { { text = first }, { text = second } }))
   assert(Sessions.fork(db, first, "/c", "m", 1))
   assert(Sessions.marked(db, "mark-1") == first and Sessions.marked(db, "mark-2") == false)
 end

@@ -457,15 +457,15 @@ local function with_rpc(tmp: string, address: Net.Address,
 end
 
 --- `show --follow --json` of a session that holds one message, its database and its id.
-local function followed(base: string): (Child.Handle, Sqlite.Handle, integer)
+local function followed(base: string): (Child.Handle, Sqlite.Handle, string)
   local home = base .. "/home"
   assert(Fs.mkdirs(home))
   local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
-  local id = assert(Sessions.start(db, base, "m", 0))
+  local id = assert(Sessions.start(db, base, "m", 0, "k3x9a"))
   assert(Sessions.add(db, id, { role = "user", content = "one" }, "m"))
   local env = Test.environment()
   env["HOME"] = home
-  local started = Test.cosmic({ "agent", "show", "--follow", "--json", "--session", tostring(id) }, { env = env, cwd = base,
+  local started = Test.cosmic({ "agent", "show", "--follow", "--json", "--session", id }, { env = env, cwd = base,
     timeout_ns = Child.FOREVER, stdin = "null", stdout = "stream", stderr = "inherit" })
   return assert(Child.start(started.argv, started.options)), db, id
 end
@@ -482,7 +482,7 @@ local function test_show_follows_a_session(tmp: string)
   assert(second is string and second:find('"content":"two"', 1, true) ~= nil)
   -- It ends where its session is deleted, though another has its id by then.
   assert(db:exec("DELETE FROM messages; DELETE FROM sessions"))
-  assert(Sessions.start(db, base, "m", 1) == id)
+  assert(Sessions.start(db, base, "m", 1, id) == id)
   assert(assert(child:wait(Clock.seconds(20))).code == Flags.UNDONE)
 end
 

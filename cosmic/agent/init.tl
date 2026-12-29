@@ -180,7 +180,7 @@ local record Agent
     --- The database the session is kept in (cosmic.agent.sessions); nil for one kept nowhere.
     db?: Sqlite.Handle
     --- The session's id in `db`.
-    id?: integer
+    id?: string
     --- How often its last turn was started again, as kept; 0 by default.
     restarts?: integer
     --- Whether its last turn ended for good, as kept; false by default, so a conversation that ends with the user's word is unfinished.
@@ -303,7 +303,7 @@ local record Agent
     --- The agent's working directory.
     cwd: string
     --- The session's id where it is kept; nil where it is not.
-    id?: integer
+    id?: string
     --- The paths the call touches, as reported by [`Tools.Tool`]'s `paths`. Empty for a tool that declares none. Such
     --- a tool may touch any path (for example, run).
     paths: {Tools.Touch}
@@ -421,7 +421,7 @@ local record Agent
     --- nil for a session kept nowhere.
     mut db?: Sqlite.Handle
     --- Its id in `db`.
-    mut id?: integer
+    mut id?: string
     --- How often its last turn was started again (`resume`).
     mut restarts: integer
     --- Whether its last turn ended for good: not to be resumed.
@@ -1092,7 +1092,7 @@ end
 --- Returns an opaque provider key for `s` by hashing its directory and id. This reveals neither value and separates
 --- sessions with the same id in different directories.
 local function session_key(s: Agent.Session): string
-  return Hash.hex_sha256("cosmic agent session\0" .. s.cwd .. "\0" .. tostring(s.id or 0)):sub(1, 32)
+  return Hash.hex_sha256("cosmic agent session\0" .. s.cwd .. "\0" .. (s.id or "")):sub(1, 32)
 end
 
 --- Builds the provider input for the next request of `s`, using up to `upto` messages (all if nil). When `cut` is
