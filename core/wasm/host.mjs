@@ -1851,7 +1851,7 @@ export class Host {
       if (open instanceof Listener) return {...told, port: open.port, most: open.most, waiting: open.waiting.map(one => opens.of(one))};
       const {far} = open.handler ?? {}, within = open === this.stdin || !open.handler || far instanceof Stream;
       return {...told, stdin: open === this.stdin, chunks: (open.chunks ?? [open.chunk]).map(part), unread: open.unread ?? 0, marks: open.marks ?? 0, open: open.open, far: far instanceof Stream ? opens.of(far) : undefined,
-        ended: open.ended ?? true, failed: open.failed || (within || open.ended !== false ? 0 : E.CONNRESET)};
+        ended: (open.ended ?? true) || open.finished === true, failed: open.failed || (within || open.ended !== false || open.finished ? 0 : E.CONNRESET)};
     });
     const table = [...shared.table.values()].map(({pid, group, parent, bound, status, host}) => ({pid, group, parent, bound, status, host: host && {
       program: host.program, args: host.args, env: host.env, root: host.root, passed: [...host.passed], stamp: host.stamp, making: host.making, descriptors: [...host.descriptors].map(([fd, open]) => [fd, opens.of(open)]),
@@ -2122,7 +2122,7 @@ export class Host {
       if (part === '..') parts.pop(); else if (part !== '' && part !== '.') parts.push(part); else continue;
       if (part.length > NAME_MOST / 3 && encoder.encode(part).length > NAME_MOST) refuse(E.NAMETOOLONG);
       const node = part === '..' ? null : this.nodes.get('/' + parts.join('/'));
-      if (node?.paths) { above = node; depth = parts.length; } else if (parts.length <= depth) { above = null; depth = 0; }
+      if (node?.paths) { above = node; depth = parts.length; } else if (parts.length < depth || (parts.length === depth && part !== '..')) { above = null; depth = 0; }
       if (node?.kind !== 'link' || (!follow && rest.length === 0)) continue;
       if (++links > LINKS_MOST) refuse(E.LOOP);
       const target = this.target(node);

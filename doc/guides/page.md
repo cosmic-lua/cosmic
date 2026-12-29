@@ -56,6 +56,10 @@ with no change to this command. `/run/computer/PATH` is the socket at
 ln -s /run/computer/Users/ann/cert.sock /run/cert.sock
 ```
 
+The page cannot see the files of the computer. So each path in
+`/run/computer` looks like a socket, and where nothing listens, the
+connection opens and then breaks off.
+
 ## the requests
 
 The page has one origin, `http://localhost:PORT`. A browser gives a

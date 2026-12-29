@@ -856,14 +856,16 @@ async function sockets() {
   // Plays the host. What it is sent for `echo` comes back once, and the computer has one socket.
   class Host_ {
     static OPEN = 1;
-    constructor(url) { Object.assign(this, {url, readyState: 0, bufferedAmount: 0}); opened.push(url); setTimeout(() => { this.readyState = 1; this.onopen(); if (url.endsWith('echo')) this.gives('hello'), this.gives(''); }, 5); }
+    // As in a browser, what was sent is gone a little later, with no event.
+    get bufferedAmount() { return performance.now() < this.gone ? 1 : 0; }
+    constructor(url) { Object.assign(this, {url, readyState: 0, gone: 0}); opened.push(url); setTimeout(() => { this.readyState = 1; this.onopen(); if (url.endsWith('echo')) this.gives('hello'), this.gives(''); if (url.endsWith('broken')) this.gives('part'), setTimeout(() => this.close(), 10); }, 5); }
     gives(text) { setTimeout(() => this.onmessage({data: new Uint8Array(Buffer.from(text)).buffer}), 5); }
     // In two parts, as a line may come.
     tells(event) { const line = `${JSON.stringify({id: 'socket', ...event})}\n`; this.gives(line.slice(0, 9)); this.gives(line.slice(9)); }
     close() { if (this.readyState === 3) return; this.readyState = 3; setTimeout(() => this.onclose({wasClean: true}), 5); }
     send(bytes) {
-      assert.equal(this.readyState, 1);
-      if (this.url.endsWith('echo')) return;
+      this.gone = performance.now() + 5;
+      if (!this.url.endsWith('computer')) return;
       const {id, connect, input, eof} = JSON.parse(Buffer.from(bytes));
       assert.equal(id, 'socket');
       if (connect === '/home/ann/my build.sock') { this.tells({output: Buffer.from('built').toString('base64'), fd: 1}); this.tells({eof: true}); }
@@ -876,11 +878,13 @@ async function sockets() {
   Object.assign(globalThis, {WebSocket: Host_, location: {href: 'http://localhost:8100/worker.js'}});
   try {
     const host = new Host({workers, args: ['page', 'sockets'], out: (fd, bytes) => said.push(bytes)});
-    offerSockets(host, ['computer', 'echo']);
+    offerSockets(host, ['computer', 'echo', 'gone']);
+    // As after a resume, with other sockets.
+    offerSockets(host, ['broken', 'computer', 'echo']);
     assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
-    assert.equal(Buffer.concat(said).toString(), 'sockets build at /run/build.sock, computer at /run/computer.sock, echo at /run/echo.sock\na file of the kind socket, socket\necho hello\n' +
-      'a link built, built\nread as a file built\nunix:/run/computer/none: /none: ENOENT\nnone there ECONNRESET, ENOENT\nlisted 0\n');
-    assert.deepEqual(opened, ['echo', 'computer', 'computer', 'computer', 'computer'].map(name => `ws://localhost:8100/sockets/${name}`));
+    assert.equal(Buffer.concat(said).toString(), 'sockets broken at /run/broken.sock, build at /run/build.sock, computer at /run/computer.sock, echo at /run/echo.sock\na file of the kind socket, socket\necho hello\n' +
+      'a link built, built\nread as a file built\nunix:/run/computer/none: /none: ENOENT\nnone there ECONNRESET, ENOENT\nbeneath hello, built, built\nwritten as a file true\nunix:/run/broken.sock: the connection failed\nbroken off part, then ECONNRESET\nlisted 0\n');
+    assert.deepEqual(opened, ['echo', 'computer', 'computer', 'computer', 'computer', 'echo', 'computer', 'computer', 'echo', 'broken'].map(name => `ws://localhost:8100/sockets/${name}`));
     // The computer has all that a program wrote before it closed.
     assert.deepEqual(told.slice(0, 5), ['word', 'eof', 'word', 'eof', 'eof']);
   } finally { [globalThis.WebSocket, globalThis.location] = before; }

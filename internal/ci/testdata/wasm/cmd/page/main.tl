@@ -699,10 +699,21 @@ end
 local function asks(path: string): string
   local conn, why = Net.connect(Net.unix(path))
   if conn == nil then return named(why.errno) end
-  local written, unwritten = conn:write("word")
-  local all, broken = conn:read()
+  local _, _ = conn:write("word")
+  local all = ""
+  while true do
+    local got, broken = conn:read()
+    if got == nil then
+      all = all .. (if all == "" then "" else ", then " end) .. named(broken.errno)
+      break
+    end
+    if got == false then break end
+    all = all .. got
+    -- An echo has no end.
+    if all == "word" then break end
+  end
   assert(conn:close())
-  return if written == nil then named(unwritten.errno) elseif all == nil then named(broken.errno) elseif all == false then "nothing" else all end
+  return all
 end
 
 --- A link leads to a Unix socket that only the host knows.
@@ -727,6 +738,11 @@ local function sockets(): integer
   print("a link " .. asks("/run/build.sock") .. ", " .. asks("/run/../run/build.sock"))
   print("read as a file " .. assert(Fs.read("/run/build.sock")))
   print("none there " .. asks("/run/computer/none") .. ", " .. asks("/run/none.sock"))
+  assert(sys.chdir("/run"))
+  print("beneath " .. asks("echo.sock") .. ", " .. asks("computer/home/../home/ann/my build.sock") .. ", " .. asks("computer/none/../home/ann/my build.sock"))
+  local file <close> = assert(Fs.open_write("/run/echo.sock"))
+  print("written as a file " .. tostring(file:write("more")!))
+  print("broken off " .. asks("/run/broken.sock"))
   print("listed " .. tostring(#assert(Fs.list("/run/computer"))))
   return 0
 end
