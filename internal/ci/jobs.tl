@@ -32,7 +32,7 @@ local record Leg
   image: string
 end
 
-local UBUNTU <const> = "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"
+local UBUNTU <const> = "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:a9026b713d97da96e2dc245a59aad093c03ae52f120bfefa83c2758f9c8a7e44"
 local ALPINE <const> = "ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72"
 
 local X86_64 <const>: Leg = { name = "linux-x86_64", runner = "ubuntu-24.04", target = "x86_64-linux-musl", image = UBUNTU }
