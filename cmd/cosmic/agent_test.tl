@@ -984,8 +984,8 @@ end
 local function test_the_command_line_is_refused_where_it_should_be()
   home = scratch()
   local none = cli({}, KEYED, {})
-  assert(none.code == Flags.REFUSED and none.err:find("needs a command: ask, chat", 1, true) ~= nil, none.err)
-  assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
+  assert(none.code == Flags.REFUSED and none.err:find("needs a command: ask, bridge, chat", 1, true) ~= nil, none.err)
+  assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <bridge|chat|", 1,
     true) ~= nil)
   assert(cli({ "serve", "--port", "8765" }, KEYED, {}).err:find("no such command: serve; `cosmic agent chat` holds", 1,
     true) ~= nil)
