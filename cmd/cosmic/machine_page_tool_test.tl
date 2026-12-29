@@ -13,6 +13,7 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local WebSocket = require("cosmic.http.websocket")
+local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
@@ -92,6 +93,9 @@ local function test_signs_in(tmp: string)
     local refused = ask(page, "GET", "/sockets", {})
     assert(refused.status == 401 and refused.body == "Sign in at " .. origin .. "/sign-in", refused.body)
     assert(ask(page, "POST", "/sign-in", {}, '{"key":"mine","code":"wrong"}').status == 403)
+    for _, key in ipairs({ "", '"key":"",' }) do
+      assert(ask(page, "POST", "/sign-in", {}, "{" .. key .. '"code":"' .. page.code .. '"}').status == 400)
+    end
     local headers = sign_in(page)
     assert(ask(page, "POST", "/sign-in", {}, '{"key":"mine"}').status == 204, "a known key needs no code")
     assert(assert(Fs.read(page.home .. "/.config/cosmic/page-keys")):find("^%x+$") ~= nil, "it keeps a hash")
@@ -209,6 +213,24 @@ local function test_either_end_goes_away(tmp: string)
       assert(Clock.sleep(Clock.ms(200)))
       assert(#heard(last) == 3000000)
       assert(assert(last:receive(Clock.seconds(30))).kind == "close")
+    end)
+  end)
+  assert(listener:close())
+end
+
+--- A signal ends the command while the page has a socket open.
+local function test_ends_with_an_open_socket(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/echo.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with(tmp, { "--socket", path }, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local _ <const> = assert(open(page, "echo", headers))
+      local _ <close> = assert(listener:accept())
+      -- Nobody reads it, so the page does not answer that it closes.
+      assert(page.process:stop(sys.SIGTERM))
+      assert(assert(page.process:wait()).code == 0)
     end)
   end)
   assert(listener:close())

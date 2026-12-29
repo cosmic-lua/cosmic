@@ -115,6 +115,11 @@ local function carry(page: Bytes, path: string)
       given = true
       if taken or not all then local _, _ = socket:close() end
     end)
+    -- Also where the server stops, which closes this task.
+    local _ <close> = Defer.new(function()
+      writing:cancel()
+      reading:cancel()
+    end)
     while true do
       local got, _ = socket:receive()
       if got == nil then break end
@@ -133,15 +138,9 @@ local function carry(page: Bytes, path: string)
       end
       news:notify_all()
       while size > MOST and not taken do
-        if news:wait(PATIENCE) == nil then
-          writing:cancel()
-          reading:cancel()
-          return
-        end
+        if news:wait(PATIENCE) == nil then return end
       end
     end
-    writing:cancel()
-    reading:cancel()
   end)
 end
 
@@ -222,7 +221,9 @@ local class Page
       if body == nil then return reply(400, tostring(unread)) end
       local given = Json.decode_object(body)
       if given == nil then return reply(400, "the body is not a JSON object") end
-      return self:sign_in(Json.string_of(given["key"]) or "", Json.string_of(given["code"]) or "")
+      local key = Json.string_of(given["key"]) or ""
+      if key == "" then return reply(400, "the body has no key") end
+      return self:sign_in(key, Json.string_of(given["code"]) or "")
     end
     if method ~= "GET" then return reply(404) end
     local name = path:match("^/sockets/([^/]+)$")
