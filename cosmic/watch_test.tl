@@ -362,7 +362,13 @@ local function test_ends_of_a_look_that_waits(tmp: string)
         kind = if why ~= nil then why.kind else "" end
       end)
       assert(Clock.sleep(Clock.ms(20)))
-      if how == "closed" then watch:close() else waiting:cancel() end
+      if how == "closed" then
+        watch:close()
+      else
+        waiting:cancel()
+        -- Before the writer is through: a look that goes on at this very moment would tell of the change instead.
+        assert(waiting:join(LONG))
+      end
       assert(writer:exec("COMMIT"))
       assert(waiting:join(LONG))
       if how == "cancelled" then
