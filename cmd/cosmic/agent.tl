@@ -79,7 +79,9 @@
 ---                                          as a model event says)
 ---     {"type":"abort"}                     stops the turn, a tool or a
 ---                                          reply where it is, as SIGINT
----                                          does; the words so far stay
+---                                          does; the words so far stay,
+---                                          and the commands that wait
+---                                          run next
 ---     {"type":"resume"}                    finishes an unfinished turn
 ---     {"type":"clear"}                     begins anew in this session,
 ---                                          after the turn, as a clear
@@ -89,7 +91,8 @@
 ---                                          with "past":true, then how many:
 ---                                          {"type":"history","messages":4}
 ---
---- Between turns, steer and follow_up run as prompts.
+--- Between turns, steer and follow_up run as prompts. A steer that
+--- comes too late for its turn runs before each follow_up.
 ---
 --- Like `cosmic json`, it prints no summary: standard output holds only the model's output or events. Exit codes: 0
 --- on success, 1 when an ask or resume turn is stopped or exhausts its budget, 2 on invalid arguments, and 5 when a
@@ -106,6 +109,7 @@ local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Http = require("cosmic.http")
+local Inbox = require("cosmic.agent.inbox")
 local Model = require("cmd.cosmic.agent_model")
 local Named = require("cmd.cosmic.agent_named")
 local Attachment = require("cosmic.agent.attachment")
@@ -1421,28 +1425,23 @@ end
 --- What a turn does: an agent's `prompt` or `resume`.
 local type Go = function(Agent.Session): (true) | (nil, Failure)
 
---- Runs `go` on `s` with `on` receiving its events while signals are held; Ctrl-C stops the turn. `poll` reads input
---- typed during the turn into `steers` and returns whether the user stopped the turn. Restores `s`'s `on`, `steering`
---- and `stopping` afterward.
-local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), go: Go, poll?: function(): boolean,
-                    steers?: mut {string}): (true) | (nil, Failure)
+--- What arrives during a turn ([`cosmic.agent.inbox`]).
+local record Arrives
+  --- Reads what has arrived, and returns whether the turn must stop.
+  stopping: function(): boolean
+  --- Returns the texts that go to the model now.
+  steering: function(): {string}
+end
+
+--- Runs `go` on `s` with `on` receiving its events while signals are held; Ctrl-C stops the turn. `arrives` gives what
+--- the user sends during the turn. Restores `s`'s `on`, `steering` and `stopping` afterward.
+local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), go: Go, arrives?: Arrives): (true) | (nil, Failure)
   local held_signals = r.io.hold()
-  local held: mut {string} = steers or {}
   local was_on, was_steering, was_stopping = s.on, s.steering, s.stopping
   s.on = on
-  s.steering = function(): {string}
-    if poll ~= nil then poll() end
-    local out: mut {string} = {}
-    for i, t in ipairs(held) do
-      out[i] = t
-    end
-    for i = #held, 1, -1 do
-      table.remove(held, i)
-    end
-    return out
-  end
+  s.steering = if arrives ~= nil then arrives.steering else nil end
   s.stopping = function(): boolean
-    local asked = poll ~= nil and poll()
+    local asked = arrives ~= nil and arrives.stopping()
     return asked or held_signals.caught() ~= 0
   end
   local ok, why = go(s)
@@ -1727,38 +1726,41 @@ local function chat(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.text(liner(r.io), r.io.err, laid_out)
   return with_session(r, "chat", got, function(s: Agent.Session): integer
-    local later: mut {string} = {}
-    local steers: mut {string} = {}
-    -- Reads what the user types while the model works. /later waits for the turn to end.
-    local function poll(): boolean
-      if not r.io.tty() then return false end
+    local inbox: Inbox.Box<string> = Inbox.new()
+    -- Reads what the user types while the model works.
+    local function poll()
+      if not r.io.tty() then return end
       while true do
         local line = r.io.typed()
-        if line == nil then return false end
+        if line == nil then return end
         local asker = r.asker
         if asker == nil or not asker:answer(line) then
           if switches_auto(r, got, line) then continue end
-          local clears = false
-          for _, one in ipairs(later) do
-            clears = clears or one:match("^/clear%s*$") ~= nil
-          end
-          -- Lines typed after a queued /clear go to the fresh agent.
-          if (clears and line:sub(1, 7) ~= "/later ") or line == "/exit" or line:match("^/clear%s*$") ~= nil or line:match("^/model%f[^%w]") ~= nil then
-            -- Another model takes over, or the agent begins anew, once the turn has ended.
-            later[#later + 1] = line
-          elseif line:sub(1, 7) == "/later " then
-            local rest = line:sub(8)
-            later[#later + 1] = rest
+          local waits = line:match("^/later (.*)$")
+          local text = waits or line
+          if text:match("^/clear%s*$") ~= nil then
+            inbox:add(text, "clear")
+          elseif text == "/exit" or text:match("^/model%f[^%w]") ~= nil then
+            inbox:add(text, "setting")
+          elseif waits ~= nil then
+            inbox:add(text, "later")
           elseif takes_picture(line) then
             -- Only text lines can steer.
             r.io.err("cosmic: agent: a line with a picture waits for the turn to end")
-            later[#later + 1] = line
+            inbox:add(line, "later")
           elseif not line:match("^%s*$") then
-            steers[#steers + 1] = line
+            inbox:add(line, "steer")
           end
         end
       end
     end
+    local arrives: Arrives = { stopping = function(): boolean
+      poll()
+      return inbox:stopping()
+    end, steering = function(): {string}
+      poll()
+      return inbox:steering()
+    end }
     -- Returns whether a path was opened for the next start of the session.
     local function opened(): boolean
       local pausing = s.pausing
@@ -1766,23 +1768,22 @@ local function chat(r: Run, got: Flags.Parsed): integer
     end
     -- Leaves the turn so the session can restart with the granted path.
     local function leave(): integer
-      local _ = poll()
-      for _, lines in ipairs({ steers, later }) do
-        for _, line in ipairs(lines) do
-          if line == "/exit" then return bare.ok end
-          r.io.err("cosmic: agent: not sent, type it again: " .. line)
-        end
+      poll()
+      while true do
+        local line = inbox:next()
+        if line == nil then return AGAIN end
+        if line == "/exit" then return bare.ok end
+        r.io.err("cosmic: agent: not sent, type it again: " .. line)
       end
-      return AGAIN
     end
     if s:unfinished() then
-      local ok, trouble = turn(r, s, events, resuming, poll, steers)
+      local ok, trouble = turn(r, s, events, resuming, arrives)
       if s.paused then return leave() end
       if not ok then r.complain("chat: the unfinished turn: " .. tostring(trouble)) end
       if opened() then return leave() end
     end
     while true do
-      local line: string? = table.remove(steers, 1) or table.remove(later, 1)
+      local line: string? = inbox:next()
       if line == nil then
         line = next_line(r, s, "chat", "> ", keep)
         local asker = r.asker
@@ -1802,7 +1803,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
       end
       if not line:match("^%s*$") then
         local pictures = pictures_in(r, line)
-        local ok, trouble = turn(r, s, events, prompting(line, pictures), poll, steers)
+        local ok, trouble = turn(r, s, events, prompting(line, pictures), arrives)
         if s.paused then return leave() end
         if not ok then
           r.complain("chat: " .. tostring(trouble) .. (if #pictures == 0 or tostring(trouble):find("HTTP 40[04]") == nil then "" else
@@ -1866,9 +1867,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.json(liner(r.io))
   return with_session(r, "rpc", got, function(s: Agent.Session): integer
-    local queue: mut {{string: Json.Value}} = {}
-    local steers: mut {string} = {}
-    local stopping = false
+    local inbox: Inbox.Box<{string: Json.Value}> = Inbox.new()
     local function command(line: string): {string: Json.Value}?
       if line:match("^%s*$") then return nil end
       local c, bad = Json.decode_object(line)
@@ -1877,38 +1876,39 @@ local function rpc(r: Run, got: Flags.Parsed): integer
       end
       return c
     end
-    -- Handles commands that arrive during a turn. steer and abort act on the running turn, and the rest wait.
-    local function poll(): boolean
+    -- Reads the commands that arrive during a turn.
+    local function poll()
       while true do
         local line = r.io.typed()
-        if line == nil then return stopping end
+        if line == nil then return end
         local c = command(line)
-        local text = c and c["text"]
-        local waits = false
-        for _, one in ipairs(queue) do
-          waits = waits or one["type"] == "clear"
-        end
-        -- A steer after a queued clear goes to the fresh agent.
-        if c ~= nil and c["type"] == "steer" and not waits and text is string and c["attachments"] == nil and c["model"] == nil then
-          steers[#steers + 1] = text
-        elseif c ~= nil and c["type"] == "abort" then
-          -- Drop commands queued before the abort, but keep any queued clear.
-          local clears: mut {{string: Json.Value}} = {}
-          for _, one in ipairs(queue) do
-            if one["type"] == "clear" then table.insert(clears, one) end
-          end
-          stopping, queue = true, clears
-          for i = #steers, 1, -1 do
-            table.remove(steers, i)
-          end
-        elseif c ~= nil then
-          queue[#queue + 1] = c
+        if c == nil then continue end
+        local kind = c["type"]
+        if kind == "abort" then
+          inbox:stop()
+        elseif kind == "clear" then
+          inbox:add(c, "clear")
+        elseif kind == "steer" and c["text"] is string and c["attachments"] == nil and c["model"] == nil then
+          inbox:add(c, "steer")
+        else
+          inbox:add(c, "later")
         end
       end
     end
+    local arrives: Arrives = { stopping = function(): boolean
+      poll()
+      return inbox:stopping()
+    end, steering = function(): {string}
+      poll()
+      local texts: mut {string} = {}
+      for i, c in ipairs(inbox:steering()) do
+        texts[i] = Json.string_of(c["text"]) or ""
+      end
+      return texts
+    end }
     emit(r, { type = "session", id = s.id or "", unfinished = s:unfinished(), model = String.as_utf8(s.model) })
     while true do
-      local c = table.remove(queue, 1)
+      local c = inbox:next()
       if c == nil then
         local line = next_line(r, s, "rpc", "", keep, events)
         if line == nil then return bare.ok end
@@ -1960,16 +1960,9 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           emit_end(r, Failure.new(unchanged))
         else
           if name ~= nil then emit(r, { type = "model", model = String.as_utf8(s.model) }) end
-          stopping = false
-          local _, trouble = turn(r, s, events, go, poll, steers)
+          inbox:begin()
+          local _, trouble = turn(r, s, events, go, arrives)
           emit_end(r, trouble)
-          -- A steer that came too late for the turn is the next prompt.
-          for i, t in ipairs(steers) do
-            table.insert(queue, i, { type = "prompt", text = t })
-          end
-          for i = #steers, 1, -1 do
-            table.remove(steers, i)
-          end
         end
       end
     end

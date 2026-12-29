@@ -298,6 +298,11 @@ local function test_json_rpc_and_resume_on_the_command_line()
     stop_reason = "tool_use" } }, { '{"type":"prompt","text":"go"}' }, { '{"type":"abort"}' })
   assert(r.code == 0 and #a.sent == 0 and r.out:find('"error":"stopped by the user","ok":false', 1, true) ~= nil,
     r.out)
+  -- A stop keeps what waits, and a steer that came too late goes first.
+  r, a = cli({ "rpc" }, KEYED, { text_reply("one"), text_reply("two") }, { '{"type":"prompt","text":"go"}' },
+    { '{"type":"follow_up","text":"then"}', '{"type":"steer","text":"late"}', '{"type":"abort"}' })
+  assert(#a.sent == 2 and said(a, 1):find('"late"', 1, true) ~= nil and said(a, 1):find('"then"', 1, true) == nil and
+      said(a, 2):find('"then"', 1, true) ~= nil, r.out)
   r = cli({ "rpc", "--continue" }, KEYED, { text_reply("x") }, { '{"type":"resume"}' })
   assert(r.out:find('"error":"no unfinished turn"', 1, true) ~= nil, r.out)
   -- What was said so far, for a program that shows it: before a turn of this run, and after one.
