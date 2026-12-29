@@ -26,6 +26,11 @@ struct locked_file {
   /* The descriptor of the host's own locks, or -1. */
   int fd;
   bool writes;
+  /* On a system whose flock(2) and fcntl(2) locks are in one list: how many
+   * open files of the host have the lock of the whole file, and if the one
+   * that has it is alone with it. */
+  size_t wholes;
+  bool whole_alone;
   struct range *ranges;
   size_t count;
   struct locked_file *next;
@@ -46,7 +51,7 @@ static bool mirrored (struct locked_file *file, long long start, long long end) 
   bool all = true;
   while (start < end) {
     long long until = end;
-    short kind = F_UNLCK;
+    short kind = file->wholes == 0 ? F_UNLCK : file->whole_alone && file->writes ? F_WRLCK : F_RDLCK;
     for (size_t i = 0; i < file->count; i++) {
       const struct range *one = &file->ranges[i];
       if (one->start <= start && one->end > start) {
@@ -84,7 +89,7 @@ static void change (struct locked_file *file, int pid, char kind, long long star
 /* Takes a file that holds no lock out of the table. Returns true if it did. */
 static bool lapse (struct locked_file **at) {
   struct locked_file *file = *at;
-  if (file == NULL || file->count > 0) return false;
+  if (file == NULL || file->count > 0 || file->wholes > 0) return false;
   *at = file->next;
   if (file->fd >= 0) close(file->fd);
   free(file->ranges);
@@ -108,6 +113,55 @@ static void open_for_locks (const cosmic_host *host, const struct open *open, st
   else close(fd);
 }
 
+/* Finds the file of `open` in the table, or puts it there. The caller has
+ * `locks_lock`. */
+static struct locked_file **entered (cosmic_host *host, const struct open *open) {
+  struct locked_file **at = place_of(host, open->dev, open->ino);
+  if (*at != NULL) return at;
+  *at = host_checked(calloc(1, sizeof **at));
+  (*at)->dev = open->dev;
+  (*at)->ino = open->ino;
+  open_for_locks(host, open, *at);
+  return at;
+}
+
+/* Takes or gives up the lock of the open file (flock(2)), `r`, `w` or `u`.
+ * Where the system has flock(2) and fcntl(2) locks in one list, a real one
+ * would refuse the host's own of the same file. So there the table has these
+ * locks too, and the host locks for itself what both kinds need in all. */
+uint32_t host_lock_whole (cosmic_host *host, struct open *open, char kind) {
+  int how = (kind == 'w' ? LOCK_EX : kind == 'r' ? LOCK_SH : LOCK_UN) | LOCK_NB;
+  uint32_t trouble = 0;
+  pthread_mutex_lock(&host->locks_lock);
+#if defined(__APPLE__)
+  if (open->is == IS_FILE && open->stream == 0 && (kind != 'u' || open->locked != '\0')) {
+    struct locked_file **at = entered(host, open), *file = *at;
+    size_t wholes = file->wholes, others = wholes - (open->locked != '\0');
+    bool alone = file->whole_alone, alone_else = alone && open->locked != 'w';
+    if (alone_else ? kind != 'u' : kind == 'w' && others > 0) trouble = W_AGAIN;
+    else {
+      file->wholes = others + (kind != 'u');
+      file->whole_alone = kind == 'w' || alone_else;
+      /* A file that has no path any more has no lock of the host either. */
+      if (file->fd >= 0 ? !mirrored(file, 0, LLONG_MAX) : flock(open->fd, how) != 0) trouble = file->fd >= 0 ? W_AGAIN : host_errno(errno);
+      if (trouble != 0) {
+        file->wholes = wholes;
+        file->whole_alone = alone;
+        mirrored(file, 0, LLONG_MAX);
+      }
+    }
+    if (trouble == 0) open->locked = kind == 'u' ? '\0' : kind;
+    lapse(at);
+    pthread_mutex_unlock(&host->locks_lock);
+    return trouble;
+  }
+#endif
+  if (open->fd >= 0 && flock(open->fd, how) != 0) trouble = host_errno(errno);
+  else open->locked = kind == 'u' ? '\0' : kind;
+  pthread_mutex_unlock(&host->locks_lock);
+  return trouble;
+}
+
 /* Takes, changes or gives up a lock. `kind` is `r`, `w`, `u`, or `q`, which
  * only asks if `w` would be given. */
 uint32_t host_lock (program *p, struct open *open, char kind, long long start, long long length, bool file) {
@@ -116,13 +170,7 @@ uint32_t host_lock (program *p, struct open *open, char kind, long long start, l
    * of it. */
   if (open->is == IS_FOLDER ? !host_obeys(p, open->path, GIVES_R, false)
       : open->is == IS_FILE && p->policy_count > 0 && !(open->rights & (RIGHT_READ | RIGHT_WRITE))) return W_ACCES;
-  if (file) {
-    /* The system's own is of the open file, as the program's is. */
-    int how = kind == 'w' ? LOCK_EX : kind == 'r' ? LOCK_SH : LOCK_UN;
-    if (open->fd >= 0 && flock(open->fd, how | LOCK_NB) != 0) return host_errno(errno);
-    open->locked = kind == 'u' ? '\0' : kind;
-    return 0;
-  }
+  if (file) return host_lock_whole(host, open, kind);
   if (open->is != IS_FILE) return 0;
   /* As fcntl(2) has it, a lock alone needs a file open to be written. */
   if (kind == 'w' && !(open->rights & RIGHT_WRITE)) return W_BADF;
@@ -140,12 +188,8 @@ uint32_t host_lock (program *p, struct open *open, char kind, long long start, l
     if (fcntl(found->fd, F_OFD_GETLK, &lock) == 0 && lock.l_type != F_UNLCK) trouble = W_AGAIN;
   }
   if (trouble == 0 && kind != 'q' && (found != NULL || kind != 'u')) {
-    if (found == NULL) {
-      found = *at = host_checked(calloc(1, sizeof *found));
-      found->dev = open->dev;
-      found->ino = open->ino;
-      open_for_locks(host, open, found);
-    }
+    at = entered(host, open);
+    found = *at;
     /* What was held stays so where another process refuses the new lock. */
     size_t count = found->count;
     struct range *before = host_checked(malloc((count + 1) * sizeof *before));
@@ -220,13 +264,7 @@ bool host_resume_locks (cosmic_host *host, struct bytes *from, struct open **ope
     const struct open *open = NULL;
     for (size_t i = 0; i < count; i++) if (opens[i]->is == IS_FILE && opens[i]->dev == dev && opens[i]->ino == ino) open = opens[i];
     if (open == NULL) continue;
-    struct locked_file **at = place_of(host, dev, ino);
-    if (*at == NULL) {
-      *at = host_checked(calloc(1, sizeof **at));
-      (*at)->dev = dev;
-      (*at)->ino = ino;
-      open_for_locks(host, open, *at);
-    }
+    struct locked_file **at = entered(host, open);
     change(*at, pid, kind, start, end);
     all = mirrored(*at, start, end) && all;
   }

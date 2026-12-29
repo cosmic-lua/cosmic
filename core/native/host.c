@@ -109,6 +109,8 @@ void host_free_open (cosmic_host *host, struct open *open) {
     pthread_mutex_unlock(&host->lock);
     host_forget_list(open->list);
   }
+  /* What leads to a descriptor of the app's shares its lock with the app. */
+  if (open->locked != '\0' && open->stream == 0) host_lock_whole(host, open, 'u');
   if (open->fd >= 0) close(open->fd);
   if (open->ear >= 0) close(open->ear);
   free(open->path);
