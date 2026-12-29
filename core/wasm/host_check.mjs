@@ -1212,7 +1212,18 @@ async function signs() {
   reached.length = posted.length = 0;
   await Promise.all([1, 2].map(() => again(at, {headers: new Headers(its)})));
   assert.deepEqual([reached.map(([, headers]) => headers.authorization), posted], [['Bearer token-2', 'Bearer token-2'], [`${service.token} grant_type=refresh_token&refresh_token=refresh-1&client_id=me`]]);
+  const state = next.keys.all.get(Signer.name(service.host));
   assert.equal((await Keys.open('signs')).all.get(service.host), 'token-2');
+  assert.equal((await (await again(service.code, {method: 'post', headers: new Headers(), body: 'client_id=me'})).json()).device_code, 'code:AB-1', 'a method that the browser corrects');
+  // Another tab has a newer token, which a sign-in here leaves as it is.
+  const beside = await Keys.open('signs');
+  await again(at, {headers: new Headers(its)});
+  await beside.changed(all => { all.set(service.host, 'token-9'); all.set(Signer.name(service.host), 'newer'); return true; });
+  await again(service.code, {method: 'POST', headers: new Headers(), body: 'client_id=me'});
+  await beside.changed(() => false);
+  assert.deepEqual([beside.all.get(service.host), beside.all.get(Signer.name(service.host))], ['token-9', 'newer']);
+  await beside.changed(all => { all.set(service.host, 'token-2'); all.set(Signer.name(service.host), state); return true; });
+  await next.keys.changed(() => false);
   // A token that cannot be stored is not one that the program has.
   const {write} = Keys.prototype;
   Keys.prototype.write = async () => { throw new Error('full'); };

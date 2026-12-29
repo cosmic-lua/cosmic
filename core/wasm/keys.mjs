@@ -94,7 +94,7 @@ export class Signer {
     }});
     host.stdin.opened();
     host.run(this.module).then(async code => { throw new Error(`the machine of the keys ended with status ${code}: ${await new Blob(said).text()}`); }).catch(error => {
-      this.host = null; this.sent.clear();
+      this.host = null; this.lost = null; this.sent.clear();
       for (const {reject} of this.waits.values()) reject(error);
       this.waits.clear();
     });
@@ -106,7 +106,7 @@ export class Signer {
       if (key === undefined) this.sent.delete(host); else this.sent.set(host, key);
       this.stored = this.stored.then(() => this.keys.changed(all => {
         // The person can have typed a key of their own meanwhile, or another tab has a newer token.
-        if (key !== before && all.get(host) !== before) return false;
+        if (all.get(host) !== before) return false;
         all.set(Signer.name(host), state);
         if (key === undefined) all.delete(host); else if (key !== before) all.set(host, key);
         return true;
@@ -149,11 +149,13 @@ export class Signer {
    */
   signed(reach) {
     return async (url, how) => {
+      // `fetch` sends `post` as POST.
+      const method = (how.method ?? 'GET').toUpperCase();
       const {host, origin, pathname, href} = new URL(url), service = this.services.find(it => it.host === host), headers = new Headers(how.headers);
       for (const drop of service?.drops ?? []) headers.delete(drop);
-      const signs = how.method === 'POST' && this.services.some(it => [it.code, it.token].includes(origin + pathname)), has = CARRIERS.filter(name => /key:|^basic /i.test(headers.get(name)));
+      const signs = method === 'POST' && this.services.some(it => [it.code, it.token].includes(origin + pathname)), has = CARRIERS.filter(name => /key:|^basic /i.test(headers.get(name)));
       if (signs || has.length) {
-        const asked = this.asks({url: href, method: how.method ?? 'GET', headers: Object.fromEntries(has.map(name => [name, headers.get(name)])), body: signs ? await new Response(how.body).text() : undefined});
+        const asked = this.asks({url: href, method, headers: Object.fromEntries(has.map(name => [name, headers.get(name)])), body: signs ? await new Response(how.body).text() : undefined});
         this.going.add(asked);
         const {headers: given, answer} = await asked.finally(() => this.going.delete(asked));
         if (answer) return new Response(answer.body, {status: answer.status, headers: {'content-type': 'application/json'}});
