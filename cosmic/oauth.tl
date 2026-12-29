@@ -316,8 +316,12 @@ function Oauth.device_tokens(url: string, code: Oauth.DeviceCode, opts: Oauth.Po
       continue
     end
     local object = Json.decode_object(got.body)
+    local busy = got.status >= 500 or got.status == 429
+    if object == nil and not busy and got.status >= 300 then
+      return refuse("the token endpoint returned HTTP " .. tostring(got.status))
+    end
     -- A server between may answer with a page of its own.
-    if object == nil or got.status >= 500 or got.status == 429 then
+    if object == nil or busy then
       lost = Failure.new("oauth: the token endpoint returned HTTP " .. tostring(got.status))
       continue
     end

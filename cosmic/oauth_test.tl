@@ -187,6 +187,8 @@ local function test_a_device_flow_ends()
     assert(got == nil and why ~= nil and #asked == 1)
     assert(why.kind == case[2] and why.message:find(case[3]!, 1, true) ~= nil and why.message:find("dc-secret", 1, true) == nil, why.message)
   end
+  local none, missing, once = waited({ reply(404, "<html>") })
+  assert(none == nil and #once == 1 and tostring(missing):find("returned HTTP 404", 1, true) ~= nil, tostring(missing))
   local got, why, asked = waited({ reply(200, "") })
   assert(got == nil and why ~= nil and why.kind == "timeout" and #asked == 180, tostring(#asked))
   assert(why.message:find("start again; the last request failed: oauth: the token endpoint: no route", 1, true) ~= nil, why.message)
