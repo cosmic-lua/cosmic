@@ -153,11 +153,12 @@ end
 --- A file that reaches a template or a module with the name of one of the tool's runs in a build of its tree, which
 --- makes the one and refuses the other.
 local function test_a_module_that_needs_a_build(tmp: string)
-  local dir, home = project(tmp, { ["lib/page/init.tmpl"] = "<p>{{.}}</p>\n",
-    ["lib/shown.tl"] = 'local _ = require("lib.page")\nreturn 1\n',
+  local dir, home = project(tmp, { ["lib/data.tl"] = "local record Data\n  record Page\n    word: string\n  end\nend\nreturn Data\n",
+    ["lib/page/init.tmpl"] = "{{type Page from lib.data}}\n<p>{{.word}}</p>\n",
+    ["lib/shown.tl"] = 'local Page = require("lib.page")\nlocal kind: string = type(Page)\nreturn kind\n',
     ["page.tl"] = 'local n = require("lib.shown")\nprint(n)\n' })
   local shown, built = run(dir, home, "page.tl"), run(dir, home, "page.tl", true)
-  assert(shown.code == built.code and shown.stdout == built.stdout and shown.stderr == built.stderr,
+  assert(shown.code == 0 and shown.stdout == built.stdout and shown.stderr == built.stderr,
     tostring(shown.stderr) .. tostring(built.stderr))
   assert(#assert(Fs.list(home)) > 0, "the tree was not built")
   put(dir, { ["lang/lexer.tl"] = "return 1\n", ["named.tl"] = 'local n = require("lang.lexer")\nprint(n)\n' })
