@@ -5,6 +5,7 @@
 --- project. It starts from an empty home. It has no web tools either, and its sandbox reaches the API's host alone, as
 --- the fix it is asked for is public.
 local Agent = require("cosmic.agent")
+local Models = require("cosmic.agent.models")
 local Json = require("cosmic.json")
 local Printed = require("eval.printed")
 local Runs = require("eval.runs")
@@ -17,17 +18,9 @@ end
 --- Where OpenRouter serves Anthropic's own API.
 local OPENROUTER <const> = "https://openrouter.ai/api"
 
---- The model that `cosmic agent` takes for "opus", "sonnet" or "haiku", so that both agents run one; else `model`.
-local function same_model(model: string): string
-  if model == "opus" then return Agent.MODELS.opus end
-  if model == "sonnet" then return Agent.MODELS.sonnet end
-  if model == "haiku" then return Agent.MODELS.haiku end
-  return model
-end
-
 --- The command that asks it for `prompt`, spending at most `usd`.
 function Claude.command(program: string, model: string, effort: string?, usd: number, prompt: string): {string}
-  local argv: mut {string} = { program, "-p", prompt, "--model", same_model(model), "--output-format", "stream-json", "--verbose",
+  local argv: mut {string} = { program, "-p", prompt, "--model", Models.id(model), "--output-format", "stream-json", "--verbose",
     -- The sandbox holds it, and nobody is there to ask.
     "--dangerously-skip-permissions", "--disallowedTools", "WebSearch,WebFetch", "--strict-mcp-config",
     "--max-budget-usd", string.format("%.4f", usd) }

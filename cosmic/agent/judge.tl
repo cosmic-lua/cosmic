@@ -63,7 +63,7 @@ local record Judge
   record Options
     --- The provider that handles the request.
     provider: Provider
-    --- The model, as the provider names it ([`Judge.MODELS`]).
+    --- The model, as the provider names it ([`Models.SMALL`] in [`cosmic.agent.models`] names one for each provider).
     model: string
     --- What signs the request.
     sign: Auth.Sign
@@ -77,14 +77,9 @@ local record Judge
     rules?: string
   end
 
-  --- Default judge model for each provider name.
-  MODELS: {string: string}
   --- Default system prompt for the judge.
   RULES: string
 end
-
-Judge.MODELS = { anthropic = "claude-haiku-5-5", openai = "gpt-6-luna", openrouter = "anthropic/claude-haiku-5.5",
-  gemini = "gemini-3.5-flash-lite" }
 
 Judge.RULES = [[
 You decide whether an act of a software agent may go on without its person being asked. The agent works in a sandbox, for one person. You read a record, one JSON object to a line:

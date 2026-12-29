@@ -1,6 +1,6 @@
 --- @public
 --- OpenAI as a [`cosmic.agent.provider`], serving OpenAI and Codex models through the Responses API. Use
---- `cosmic agent --model sol`, `astra`, `terra` or `luna` (the latest of each, [`OpenAI.MODELS`]), or any OpenAI
+--- `cosmic agent --model sol`, `astra`, `terra` or `luna` (the latest of each, [`cosmic.agent.models`]), or any OpenAI
 --- model name (`--model gpt-6.2-sol`, listed at https://developers.openai.com/api/docs/models). The model must
 --- support function tools and reasoning effort (gpt-5 or later).
 ---
@@ -30,8 +30,6 @@ local Stream = require("cosmic.agent.stream")
 local record OpenAI
   --- OpenAI's Responses API.
   provider: Provider
-  --- The latest model in each family, keyed by the name `--model` takes.
-  MODELS: {string: string}
   --- Maximum prompt tokens before the model's higher pricing tier applies to the entire prompt.
   SHORT_PROMPT: integer
   --- Returns https://api.openai.com/v1, or the value of OPENAI_BASE_URL when set.
@@ -40,7 +38,6 @@ local record OpenAI
   sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
 end
 
-OpenAI.MODELS = { astra = "gpt-6.3-astra", sol = "gpt-6.2-sol", terra = "gpt-6.1-terra", luna = "gpt-6-luna" }
 OpenAI.SHORT_PROMPT = 272000
 
 local ROOT <const> = "https://api.openai.com/v1"

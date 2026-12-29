@@ -1,5 +1,12 @@
 --- @public
---- Stores the default model set by `cosmic agent model` for runs without `--model`. It is saved as
+--- Chooses the model that answers, its provider and its credential. [`Choice.backend`] does it for each program that has an
+--- agent, from a name such as `opus`, `gpt-6-luna` or `anthropic/claude-haiku-5.5` ([`cosmic.agent.models`] lists the short
+--- names):
+---
+---     local on = assert(Choice.backend(Env.get, { model = "sonnet" }))
+---     local agent = Agent.new({ provider = on.provider, model = on.model, sign = on.sign, base_url = on.base_url, cwd = "." })
+---
+--- It also stores the default model set by `cosmic agent model` for runs without `--model`. It is saved as
 --- the line `agent: model NAME` in the `settings` file beside the keys ([`cosmic.agent.keys`]). The name uses the same
 --- form as `--model`, so `opus` continues to track the latest Opus.
 ---
@@ -9,25 +16,67 @@
 ---     assert(name ~= nil, why)
 ---     print(if name is string then name else "none" end)
 
+local Anthropic = require("cosmic.agent.anthropic")
+local type Auth = require("cosmic.agent.auth")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
 local Keys = require("cosmic.agent.keys")
+local Models = require("cosmic.agent.models")
 local OpenAI = require("cosmic.agent.openai")
+local OpenRouter = require("cosmic.agent.openrouter")
+local type Provider = require("cosmic.agent.provider")
 local String = require("cosmic.string")
 
 local record Choice
+  --- Where a conversation goes, and what signs it. Its fields are those of [`cosmic.agent.Options`].
+  record Backend
+    --- What makes each request and reads the reply.
+    provider: Provider
+    --- The model, as the provider names it.
+    model: string
+    --- What signs each request.
+    sign: Auth.Sign
+    --- The API's root.
+    base_url: string
+  end
+
+  --- What [`Choice.backend`] chooses from. Each field may be left out.
+  record Wanted
+    --- The provider. If nil, COSMIC_AGENT_PROVIDER or the name of the model says it.
+    provider?: string
+    --- The model that was asked for.
+    model?: string
+    --- The model of the session that goes on, for when no other is asked for.
+    kept?: string
+    --- The provider when nothing above says one; the first with a credential ([`Choice.signed`]) if nil.
+    otherwise?: string
+  end
 end
+
+--- What the environment says of one provider.
+local record Api
+  provider: Provider
+  base_url: function(env: function(string): string?): string
+  sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
+end
+
+local APIS <const>: {string: Api} = {
+  anthropic = { provider = Anthropic.provider, base_url = Anthropic.base_url, sign = Anthropic.sign },
+  openai = { provider = OpenAI.provider, base_url = OpenAI.base_url, sign = OpenAI.sign },
+  gemini = { provider = Gemini.provider, base_url = Gemini.base_url, sign = Gemini.sign },
+  openrouter = { provider = OpenRouter.provider, base_url = OpenRouter.base_url, sign = OpenRouter.sign },
+}
 
 --- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter), or nil if `name` does
 --- not identify one.
 function Choice.provider(name: string): string?
   if name:find("/", 1, true) ~= nil then return "openrouter" end
-  if name == "opus" or name == "sonnet" or name == "haiku" or name:sub(1, 7) == "claude-" then
-    return "anthropic"
-  end
-  if Gemini.MODELS[name] ~= nil or name:sub(1, 7) == "gemini-" then return "gemini" end
-  return if OpenAI.MODELS[name] ~= nil or name:sub(1, 4) == "gpt-" then "openai" else nil end
+  local found = Models.find(name)
+  if found ~= nil then return found.provider end
+  if name:sub(1, 7) == "claude-" then return "anthropic" end
+  if name:sub(1, 7) == "gemini-" then return "gemini" end
+  return if name:sub(1, 4) == "gpt-" then "openai" else nil end
 end
 
 --- Returns whether `name` matches the provider in COSMIC_AGENT_PROVIDER (read via `env`, or overridden by
@@ -37,6 +86,80 @@ function Choice.fits(name: string, env: function(string): string?, provider?: st
   if named == "" then return true end
   if named == "openai" and (env("OPENAI_BASE_URL") or "") ~= "" then return true end
   return (Choice.provider(name) or "openai") == named
+end
+
+--- Returns the root of the API of `provider`, which a variable of `env` can change, or nil if there is no such provider.
+function Choice.base_url(provider: string, env: function(string): string?): string?
+  local api = APIS[provider]
+  return if api ~= nil then api.base_url(env) else nil end
+end
+
+--- Returns the providers that have a credential in `env`, in the order of [`Keys.PROVIDERS`].
+function Choice.signed(env: function(string): string?): {string}
+  local out: mut {string} = {}
+  for _, name in ipairs(Keys.PROVIDERS) do
+    if APIS[name]!.sign(env) ~= nil then out[#out + 1] = name end
+  end
+  return out
+end
+
+--- Returns the words for a model name that no provider takes.
+local function unknown(name: string): string
+  if name == "" then return "the name of the model is empty" end
+  local takes: mut {string} = {}
+  for _, provider in ipairs({ "anthropic", "openai", "gemini" }) do
+    local names: mut {string} = {}
+    for _, one in ipairs(Models.of(provider)) do
+      names[#names + 1] = one.name
+    end
+    takes[#takes + 1] = provider .. " has " .. table.concat(names, ", ") .. " and " ..
+      (if provider == "anthropic" then "claude" elseif provider == "openai" then "gpt" else "gemini" end) .. "-..."
+  end
+  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name"
+end
+
+--- Returns the provider, the model and the credential for what `wanted` names, or nil and a failure. `env`
+--- reads the keys and the roots of the APIs, by the names of their environment variables. A program that keeps its keys
+--- elsewhere gives a function that knows them. The last value is true if only the credential is missing.
+function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): (Choice.Backend) | (nil, Failure, boolean)
+  local function refused(why: string): (nil, Failure, boolean)
+    return nil, Failure.new(why), false
+  end
+  local named = wanted.provider or env("COSMIC_AGENT_PROVIDER")
+  if named == "" then named = nil end
+  if named ~= nil and APIS[named] == nil then
+    return refused("the provider must be anthropic, openai, gemini or openrouter, not " .. named)
+  end
+  local asked, kept = wanted.model, wanted.kept
+  local name = asked or kept
+  local of = if name ~= nil then Choice.provider(name) else nil end
+  if asked == nil and kept ~= nil then
+    -- Behind another root, OpenAI's API may serve models by any name.
+    local elsewhere = named == "openai" and (env("OPENAI_BASE_URL") or "") ~= ""
+    if named ~= nil and of ~= nil and of ~= named and not elsewhere then
+      return refused("the session's model " .. kept .. " belongs to the provider " .. of .. ": use that provider, or choose another model")
+    end
+    if named == nil and of == nil then
+      return refused("the session's model " .. kept .. " has no known provider: name the provider too")
+    end
+  end
+  local chosen = named or of or (if name == nil then wanted.otherwise or Choice.signed(env)[1] else nil end) or "anthropic"
+  local api = APIS[chosen]
+  if api == nil then return refused("there is no provider " .. chosen) end
+  local model = name or Models.FIRST[chosen]!
+  if chosen == "openrouter" and model:find("/", 1, true) == nil then
+    return refused(model .. " is not a model of OpenRouter: use vendor/name, such as " .. Models.FIRST["openrouter"]! ..
+        " (https://openrouter.ai/models)")
+  end
+  if chosen == "anthropic" and asked ~= nil and of ~= "anthropic" then
+    return refused(if of ~= nil then "the model " .. asked .. " belongs to the provider " .. of .. ", not anthropic" else unknown(asked) end)
+  end
+  local sign, unsigned = api.sign(env)
+  if sign == nil then return nil, unsigned, true end
+  -- The root of one provider may serve a model whose name is a short one of another.
+  local short = Models.find(model)
+  if short ~= nil and short.provider == chosen then model = short.model end
+  return { provider = api.provider, model = model, sign = sign, base_url = api.base_url(env) }
 end
 
 --- Returns the path to the settings file beside [`Keys.path`], or nil if [`Keys.path`] returns nil.

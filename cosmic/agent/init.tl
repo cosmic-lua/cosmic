@@ -6,7 +6,7 @@
 --- showed, and [`Agent.Session.resume`] resumes the turn where it stopped.
 ---
 ---     local sign = assert(Auth.from(Env.get, "https://api.anthropic.com"))
----     local agent = Agent.new({ sign = sign, cwd = cwd, model = Agent.MODELS.sonnet })
+---     local agent = Agent.new({ sign = sign, cwd = cwd, model = Models.id("sonnet") })
 ---     local function say(line: string) print(line) end
 ---     agent.on = Show.text(say, say)
 ---     local ok, why = agent:prompt("what is in this directory?")
@@ -89,6 +89,7 @@ local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Prompt = require("cosmic.agent.prompt")
 local Gemini = require("cosmic.agent.gemini")
+local Models = require("cosmic.agent.models")
 local OpenAI = require("cosmic.agent.openai")
 local Provider = require("cosmic.agent.provider")
 local Tools = require("cosmic.agent.tools")
@@ -137,7 +138,7 @@ local record Agent
     sign: Auth.Sign
     --- Where the tools run from.
     cwd: string
-    --- The model, as the API names it; the latest Opus ([`Agent.MODELS`]) by default.
+    --- The model, as the API names it; the latest Opus ([`cosmic.agent.models`]) by default.
     model?: string
     --- Thinking effort: low, medium, high, xhigh, or max. Defaults to the model's effort ([`Agent.effort`]).
     effort?: string
@@ -511,19 +512,6 @@ local record Agent
     close: function(Session)
   end
 
-  --- The models to choose from: the latest Opus, Sonnet and Haiku.
-  record Models
-    --- The latest Opus.
-    opus: string
-    --- The latest Sonnet.
-    sonnet: string
-    --- The latest Haiku: the cheapest, for many short runs such as evals.
-    haiku: string
-  end
-  --- The models `--model` accepts, the latest of each.
-  MODELS: Models
-  --- The default model.
-  MODEL: string
   --- The default effort for models without a specific effort in [`Agent.effort`].
   EFFORT: string
   --- Returns the default effort for `model` (given as an API model name). Returns low for Haiku, which costs a
@@ -533,8 +521,6 @@ local record Agent
   BUDGET_SPENT: string
 end
 
-Agent.MODELS = { opus = "claude-opus-5-6", sonnet = "claude-sonnet-5-6", haiku = "claude-haiku-5-5" }
-Agent.MODEL = "opus"
 Agent.EFFORT = "medium"
 -- Haiku 5.5, eval/agent with run only, 12 tasks x3 in two rounds (2026-11-25): medium $0.0013-0.0014 a run, low
 -- $0.0010-0.0011, every run passed at both.
@@ -2324,7 +2310,7 @@ function Agent.new(options: Agent.Options): Agent.Session
   for _, t in ipairs(options.tools or Tools.all()) do
     tools[#tools + 1] = t
   end
-  local model = options.model or Agent.MODELS.opus
+  local model = options.model or Models.id("opus")
   local github = options.github
   if github ~= nil and github.origin == nil then github = AgentGithub.fixed(github, options.cwd) end
   local agent: AgentSession = {

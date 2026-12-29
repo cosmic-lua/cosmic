@@ -39,8 +39,6 @@ local Stream = require("cosmic.agent.stream")
 local record OpenRouter
   --- OpenRouter's chat completions API.
   provider: Provider
-  --- The default model for `cosmic agent` when none is specified.
-  MODEL: string
   --- Returns the API root URL from OPENROUTER_BASE_URL via `env`, or the default.
   base_url: function(env: function(string): string?): string
   --- Returns a request signer using the key from `env`, or nil and a failure if no key is set.
@@ -57,7 +55,6 @@ local record OpenRouter
 end
 
 OpenRouter.COMPACT_AT = 100000
-OpenRouter.MODEL = "anthropic/claude-sonnet-5.6"
 
 --- Minimum pricing-tier threshold worth compacting for. Below this (for example, Qwen's 32000 tier), the system
 --- prompt, tools, and latest turn leave little to summarize, causing repeated compactions.

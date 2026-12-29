@@ -10,6 +10,7 @@
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")
+local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
@@ -21,9 +22,25 @@ local record Anthropic
   --- Maximum prompt tokens before higher pricing applies to the whole prompt, keyed by API model name. Models with a
   --- single price have no entry ([`cosmic.agent.Price`]).
   SHORT_PROMPT: {string: integer}
+  --- Returns ANTHROPIC_BASE_URL, or https://api.anthropic.com if unset.
+  base_url: function(env: function(string): string?): string
+  --- Signs with the first credential that `env` has ([`Auth.from`]).
+  sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
 end
 
 Anthropic.SHORT_PROMPT = { ["claude-haiku-5-5"] = 100000 }
+
+local ROOT <const> = "https://api.anthropic.com"
+
+--- Returns ANTHROPIC_BASE_URL, or https://api.anthropic.com if unset.
+function Anthropic.base_url(env: function(string): string?): string
+  return Auth.root(env, "ANTHROPIC_BASE_URL", ROOT)
+end
+
+--- Signs with the first credential that `env` has ([`Auth.from`]).
+function Anthropic.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
+  return Auth.from(env, Anthropic.base_url(env))
+end
 
 local VERSION <const> = "2026-10-21"
 local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-09-04"
@@ -130,7 +147,7 @@ end
 
 Anthropic.provider = {
   name = "anthropic",
-  base_url = "https://api.anthropic.com",
+  base_url = ROOT,
   path = function(_: string): string return "/v1/messages" end,
   betas = BETAS,
   warms = true,

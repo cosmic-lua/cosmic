@@ -3,6 +3,7 @@
 --- unfinished taken up again.
 
 local Agent = require("cosmic.agent")
+local Models = require("cosmic.agent.models")
 local agent_fixture = require("internal.build.agent_fixture")
 local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
@@ -54,7 +55,7 @@ local function test_the_loop_runs_tools_until_the_turn_ends()
     }, stop_reason = "tool_use" },
     text_reply("done"),
   })
-  local s = Agent.new({ model = Agent.MODELS.opus, effort = "high", sign = keyed("k"), base_url = "https://api.test",
+  local s = Agent.new({ model = Models.id("opus"), effort = "high", sign = keyed("k"), base_url = "https://api.test",
     system = "sys", cwd = dir, send = send })
   -- The default tools, and one of the test's own that answers with no worker.
   local tools: mut {Tools.Tool} = {}
@@ -104,7 +105,7 @@ end
 --- request asks the model for one, and the next turn reads it as the model's.
 local function test_an_answer_from_a_tool_ends_the_turn()
   local a, send = api({ { content = { say_call("t1", "made") }, stop_reason = "tool_use" }, text_reply("again") })
-  local s = Agent.new({ model = Agent.MODELS.haiku, sign = keyed("k"), base_url = "https://api.test", system = "sys",
+  local s = Agent.new({ model = Models.id("haiku"), sign = keyed("k"), base_url = "https://api.test", system = "sys",
     cwd = scratch(), send = send })
   s.tools = { {
     name = "say", snippet = "Say a text", guidelines = {}, description = "Answers its text.",
@@ -128,7 +129,7 @@ end
 --- The images of a tool's result go to the model after its text, and stay with the session.
 local function test_the_images_of_a_result_go_to_the_model()
   local a, send = api({ { content = { say_call("t1", "look") }, stop_reason = "tool_use" }, text_reply("a dot") })
-  local s = Agent.new({ model = Agent.MODELS.haiku, sign = keyed("k"), base_url = "https://api.test", system = "sys",
+  local s = Agent.new({ model = Models.id("haiku"), sign = keyed("k"), base_url = "https://api.test", system = "sys",
     cwd = scratch(), send = send })
   local full, blind: string?, string? = "", ""
   s.tools = { {
@@ -154,7 +155,7 @@ end
 --- The API takes text alone in a result that failed: the images that it showed stand after it.
 local function test_the_images_of_a_failed_result_stand_beside_it()
   local a, send = api({ { content = { say_call("t1", "look") }, stop_reason = "tool_use" }, text_reply("a dot") })
-  local s = Agent.new({ model = Agent.MODELS.haiku, sign = keyed("k"), base_url = "https://api.test", system = "sys",
+  local s = Agent.new({ model = Models.id("haiku"), sign = keyed("k"), base_url = "https://api.test", system = "sys",
     cwd = scratch(), send = send })
   s.tools = { {
     name = "say", snippet = "Say a text", guidelines = {}, description = "Answers its text.",
@@ -172,12 +173,12 @@ end
 
 --- Each model has its own effort unless one is named: low for Haiku, medium for the rest.
 local function test_the_effort_is_the_models_own_unless_named()
-  assert(Agent.effort(Agent.MODELS.haiku) == "low" and Agent.effort(Agent.MODELS.opus) == Agent.EFFORT)
+  assert(Agent.effort(Models.id("haiku")) == "low" and Agent.effort(Models.id("opus")) == Agent.EFFORT)
   local function made(model: string, effort?: string): string
     return Agent.new({ model = model, effort = effort, sign = keyed("k"), system = "sys", cwd = "/", where = "" }).effort
   end
-  assert(made(Agent.MODELS.haiku) == "low" and made(Agent.MODELS.sonnet) == "medium")
-  assert(made(Agent.MODELS.haiku, "high") == "high")
+  assert(made(Models.id("haiku")) == "low" and made(Models.id("sonnet")) == "medium")
+  assert(made(Models.id("haiku"), "high") == "high")
 end
 
 --- The sandbox is a list of layers, held stacked: a tool is handed the policy of them all, where a write one layer
@@ -227,7 +228,7 @@ end
 local function test_the_loop_says_why_it_stops()
   local function once(replies: {Json.Value}, sign?: Auth.Sign): boolean, string, Api
     local a, send = api(replies)
-    local s = Agent.new({ model = Agent.MODELS.sonnet, effort = "low", sign = sign or keyed("k"),
+    local s = Agent.new({ model = Models.id("sonnet"), effort = "low", sign = sign or keyed("k"),
       base_url = "https://api.test", system = "", cwd = "/", send = send })
     local ok, why = s:prompt("hi")
     return ok == true, tostring(why), a
