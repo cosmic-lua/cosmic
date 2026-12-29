@@ -16,6 +16,8 @@ local Url = require("cosmic.url")
 
 --- How long before its end a token is renewed, and the time between two tries, in ms.
 local EARLY <const>, AGAIN <const> = 300000, 60000
+--- How long a code lasts if the service does not say it, in seconds.
+local LASTS <const> = 900
 --- How long a service may take to answer.
 local ANSWER_NS <const> = Clock.seconds(30)
 --- The maximum size in bytes of a request for a token.
@@ -33,9 +35,10 @@ local record Kept
   ends?: integer
   --- The id of the program at the service that asked for the token.
   client?: string
-  --- The sign-in that waits for the person: the code that they enter, and the one that gives the token.
-  code?: string
-  device?: string
+  --- The answer with the code of the sign-in that waits for the person, as JSON.
+  asked?: string
+  --- When that code ends, in ms since 1970.
+  asked_until?: integer
 end
 
 local KEPT <const> = Shape.record_of("Kept")
@@ -67,6 +70,27 @@ local function says(status: integer, value: {string: Json.Value}): Credential.An
   return { status = status, body = assert(Json.encode(value)) }
 end
 
+--- Returns the parts of `said`, an answer without a token, that a program needs.
+local function refusal(said: {string: Json.Value}): Credential.Answer
+  local out: mut {string: Json.Value} = { error = Json.string_of(said["error"]) or "the answer is not complete" }
+  for _, name in ipairs({ "error_description", "interval" }) do
+    local value = said[name]
+    if value ~= nil then out[name] = value end
+  end
+  return says(400, out)
+end
+
+--- Returns the answer `said`, whose code ends at `until_ms`, with a name in place of the device code.
+local function gives(said: {string: Json.Value}, until_ms: integer): Credential.Answer
+  local out: mut {string: Json.Value} = {}
+  for name, value in pairs(said) do
+    out[name] = value
+  end
+  out["device_code"] = DEVICE .. (Json.string_of(said["user_code"]) or "")
+  out["expires_in"] = (until_ms - now_ms()) // 1000
+  return says(200, out)
+end
+
 --- Whether `value`, of the header `authorization`, has `name` in it: as the token, or as the user or the password of a Basic one.
 local function named(value: string, name: string): boolean
   local based = value:match("^[Bb][Aa][Ss][Ii][Cc] (.+)$")
@@ -81,7 +105,7 @@ local class SignIn
   token: Url.Parts
   spec: Spec
   mut kept: Kept
-  --- Held during a renewal, because a token for renewal works only once.
+  --- Held during a request to the service, because a code and a token for renewal work only once.
   turn: Poll.Lock
   --- The time of the next try, after one that failed.
   mut later: integer
@@ -97,8 +121,10 @@ local class SignIn
 
   --- Stores `kept`, with `key` for the host.
   function store(self, kept: Kept, key?: string): (true) | (nil, Failure)
+    local ok, why = self.spec.keep(self.host, assert(Json.encode_any(kept)), key)
+    if ok == nil then return nil, why end
     self.kept = kept
-    return self.spec.keep(self.host, assert(Json.encode_any(kept)), key)
+    return true
   end
 
   --- Sends the form `fields` to `to`. Returns the status and the answer, which can have an `error`.
@@ -117,52 +143,85 @@ local class SignIn
     return got.status, said
   end
 
-  --- Keeps the token of the answer `said` to `client` as the key for the host.
-  function take(self, said: {string: Json.Value}, client?: string, refresh?: string): (true) | (nil, Failure)
+  --- Keeps the token of the answer `said` to `client` as the key for the host. `waits` has the sign-in that still waits.
+  function take(self, said: {string: Json.Value}, waits: Kept, client?: string, refresh?: string): (true) | (nil, Failure)
     local token, lasts = Json.string_of(said["access_token"]), Json.integer_of(said["expires_in"])
     return self:store({ token = token, refresh = Json.string_of(said["refresh_token"]) or refresh, client = client,
-      ends = if lasts ~= nil then now_ms() + lasts * 1000 else nil end }, token)
+      ends = if lasts ~= nil then now_ms() + lasts * 1000 else nil end, asked = waits.asked, asked_until = waits.asked_until }, token)
   end
 
-  --- Answers a request of a program for a device code, or for a token if `token` is true.
-  function asks(self, text: string?, token: boolean): Credential.Answer
-    local form = if text ~= nil then Url.decode_query(text) else nil end
-    if form == nil then return says(400, { error = "invalid_request" }) end
+  --- Returns the answer with the code that waits for the person, or nil.
+  function waiting(self): {string: Json.Value}?
+    local asked, until_ms = self.kept.asked, self.kept.asked_until
+    if asked == nil or until_ms == nil or until_ms <= now_ms() then return nil end
+    return (Json.decode_object(asked))
+  end
+
+  --- Answers a request of a program for a device code.
+  function gives_code(self, fields: {Url.Pair}): Credential.Answer
+    local asked = self:waiting()
+    -- The person can be at the service with this code, and the program that asked for it can have ended.
+    if asked ~= nil then return gives(asked, self.kept.asked_until!) end
+    local status, said = self:post(self.code, fields)
+    if status == nil then
+      return says(502, { error = self.name .. " did not answer: " .. said.message })
+    end
+    if Json.string_of(said["device_code"]) == nil or Json.string_of(said["user_code"]) == nil then
+      return refusal(said)
+    end
+    local ends = now_ms() + (Json.integer_of(said["expires_in"]) or LASTS) * 1000
+    local kept, why = self:store({ ...self.kept, asked = assert(Json.encode(said)), asked_until = ends }, self.spec.key(self.host))
+    if kept == nil then return says(400, { error = why.message }) end
+    return gives(said, ends)
+  end
+
+  --- Answers a request of a program for a token.
+  function gives_token(self, given: {Url.Pair}): Credential.Answer
     local fields: mut {Url.Pair} = {}
     local client: string? = nil
-    for _, pair in ipairs(form.pairs) do
+    local with_code = false
+    for _, pair in ipairs(given) do
       local value = pair.value
-      if token and pair.name == "device_code" then
-        local device = self.kept.device
-        -- Another program can have started a newer sign-in.
-        if device == nil or value ~= DEVICE .. (self.kept.code or "") then
+      if pair.name == "device_code" then
+        local asked = self:waiting()
+        local device = if asked ~= nil then Json.string_of(asked["device_code"]) else nil end
+        if asked == nil or device == nil or value ~= DEVICE .. (Json.string_of(asked["user_code"]) or "") then
           return says(400, { error = "expired_token" })
         end
-        value = device
+        value, with_code = device, true
       end
       if pair.name == "client_id" then client = value end
       fields[#fields + 1] = { name = pair.name, value = value }
     end
-    local status, said = self:post(if token then self.token else self.code end, fields)
+    local status, said = self:post(self.token, fields)
     if status == nil then
       return says(502, { error = self.name .. " did not answer: " .. said.message })
     end
-    if token then
-      if Json.string_of(said["access_token"]) == nil then return says(status, said) end
-      local taken, why = self:take(said, client)
-      if taken == nil then return says(502, { error = why.message }) end
-      return says(status, { access_token = "key:" .. self.host, token_type = "bearer", scope = Json.string_of(said["scope"]) or "" })
+    if Json.string_of(said["access_token"]) == nil then
+      local why = Json.string_of(said["error"])
+      -- The next sign-in needs a new code.
+      if with_code and why ~= "authorization_pending" and why ~= "slow_down" then
+        local _, _ = self:store({ ...self.kept, asked = nil, asked_until = nil }, self.spec.key(self.host))
+      end
+      return refusal(said)
     end
-    local device, code = Json.string_of(said["device_code"]), Json.string_of(said["user_code"])
-    if device == nil or code == nil then return says(status, said) end
-    local kept, why = self:store({ ...self.kept, code = code, device = device }, self.spec.key(self.host))
-    if kept == nil then return says(502, { error = why.message }) end
-    local answer: mut {string: Json.Value} = {}
-    for name, value in pairs(said) do
-      answer[name] = value
-    end
-    answer["device_code"] = DEVICE .. code
-    return says(status, answer)
+    local taken, why = self:take(said, {}, client)
+    if taken == nil then return says(400, { error = why.message }) end
+    return says(status, { access_token = "key:" .. self.host, token_type = "bearer", scope = Json.string_of(said["scope"]) or "" })
+  end
+
+  --- Answers a request of a program to `to`, `code` or `token`, with the body `text`.
+  function asks(self, text: string?, to: Url.Parts): Credential.Answer
+    local form = if text ~= nil then Url.decode_query(text) else nil end
+    if form == nil then return says(400, { error = "the body is not a form" }) end
+    if self.turn:acquire() == nil then return says(502, { error = "the machine ends" }) end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    return if to == self.token then self:gives_token(form.pairs) else self:gives_code(form.pairs) end
+  end
+
+  --- Waits until what the service answers is stored.
+  function rests(self)
+    if self.turn:acquire() ~= nil then self.turn:release() end
   end
 
   --- Sees a request to `host` first ([`Credential.To`]).
@@ -170,7 +229,7 @@ local class SignIn
     if asked.method == "POST" then
       for _, one in ipairs({ self.code, self.token }) do
         if host == one.host and asked.path == one.path then
-          return self:asks(asked.body(MOST), one == self.token)
+          return self:asks(asked.body(MOST), one)
         end
       end
     end
@@ -185,33 +244,42 @@ local class SignIn
     return says(401, { message = "You are not signed in to " .. self.name .. ". To sign in, run: win run " .. self.name })
   end
 
-  --- Renews a token that ends soon. If the service refuses, the person is no longer signed in. If the service does not answer, the
-  --- old token stays, and a later request tries again.
-  function renew(self)
-    if self.turn:acquire() == nil then return end
-    local _ <close> = Defer.new(function() self.turn:release() end)
+  --- Whether the token ends soon and can be renewed now, or has ended.
+  function due(self): boolean
     local kept, now = self.kept, now_ms()
-    local token, refresh, ends = kept.token, kept.refresh, kept.ends
+    local ends = kept.ends
     -- The person can have typed a token of their own.
-    if ends == nil or self.spec.key(self.host) ~= token or now < ends - (if refresh ~= nil then EARLY else 0 end) or now < self.later then
-      return
-    end
+    if ends == nil or self.spec.key(self.host) ~= kept.token then return false end
+    return now >= ends - (if kept.refresh ~= nil then EARLY else 0 end) and now >= self.later
+  end
+
+  --- Renews a token that ends soon. If the service refuses, the person is no longer signed in when the token ends. If the service
+  --- does not answer, the old token stays, and a later request tries again.
+  function renew(self)
+    if not self:due() or self.turn:acquire() == nil then return end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    -- Another request can have done it meanwhile.
+    if not self:due() then return end
+    local token, refresh, client = self.kept.token, self.kept.refresh, self.kept.client
     local said: {string: Json.Value} = {}
     if refresh ~= nil then
       local status, got = self:post(self.token, { { name = "grant_type", value = "refresh_token" }, { name = "refresh_token", value = refresh },
-        { name = "client_id", value = kept.client or "" } })
+        { name = "client_id", value = client or "" } })
       if status == nil then
-        self.later = now + AGAIN
+        self.later = now_ms() + AGAIN
         return
       end
       said = got
     end
-    -- The person can have signed in again meanwhile.
+    -- The person can have typed another token meanwhile.
     if self.spec.key(self.host) ~= token then return end
     if Json.string_of(said["access_token"]) ~= nil then
-      local _, _ = self:take(said, kept.client, refresh)
+      local _, _ = self:take(said, self.kept, client, refresh)
+    elseif now_ms() < (self.kept.ends or 0) then
+      -- The token still works, and another try can succeed.
+      self.later = now_ms() + AGAIN
     else
-      local _, _ = self:store({ code = kept.code, device = kept.device })
+      local _, _ = self:store({ asked = self.kept.asked, asked_until = self.kept.asked_until })
     end
   end
 end

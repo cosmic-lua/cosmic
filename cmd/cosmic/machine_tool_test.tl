@@ -178,9 +178,9 @@ local function test_a_bad_request_is_told(tmp: string)
   assert(assert(client.child.stdin_stream):write("what\n"))
   assert(client:hear().id == "")
   client:ask({ id = "a" })
-  assert(client:hear().error == "a request has one of start, input, signal, eof and key")
+  assert(client:hear().error == "a request has one of start, input, signal, eof, key and service")
   client:ask({ id = "a", eof = true, input = "" })
-  assert(client:hear().error == "a request has one of start, input, signal, eof and key")
+  assert(client:hear().error == "a request has one of start, input, signal, eof, key and service")
   local starts: {Machine.Start} = {
     { words = {} }, { words = { "sh" }, cwd = "" }, { words = { "a\0b" } }, { words = { "sh" }, env = { ["a=b"] = "" } },
   }

@@ -88,6 +88,9 @@ local record Machine
   --- The machine also keeps the device code (RFC 8628), and gives `code:USER_CODE` in its place. It renews the token before the
   --- token ends. If the person is not signed in, a GET or HEAD request to `host` that has the name of the token goes there
   --- without it, and another one gets the status 401.
+  ---
+  --- The requests to the hosts of `code` and `token` go through the machine as those to a host with a key do, so a program must
+  --- trust the machine's certificates.
   record Service
     --- What a person calls it.
     name: string

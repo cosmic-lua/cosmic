@@ -82,7 +82,7 @@ local record Credential
     path: string
     --- The headers, by lowercased name. A change to them is a change to the request.
     headers: mut {string: string}
-    --- Reads the body: nil if it fails or has more bytes than `most`.
+    --- Reads the body: nil if it fails or has more bytes than `most`. Who reads it has to answer.
     body: function(most: integer): string?
   end
 
@@ -347,7 +347,7 @@ local function headers_to_send(given: {string: string},
     dropped[name] = true
   end
   for name, value in pairs(given) do
-    if OWN[name] ~= true and dropped[name] ~= true and name ~= "content-length" and not reshapes(name) then
+    if OWN[name] ~= true and dropped[name] ~= true and name ~= "content-length" and not (#held > 0 and reshapes(name)) then
       out[name] = value
     end
   end
@@ -497,7 +497,7 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   })
   if got == nil then return refused(502, tostring(why)) end
   local reply <close> = got
-  local form = unread(method, reply.status, reply.headers)
+  local form = if #to.held > 0 then unread(method, reply.status, reply.headers) else "" end
   if form ~= "" then
     return refused(502, "the server sent " .. form .. ", so the relay cannot find and hide secrets")
   end

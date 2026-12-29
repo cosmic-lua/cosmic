@@ -87,6 +87,13 @@ local function joined(): Net.Conn?, Net.Conn?, Failure
   return near, far, none
 end
 
+local UNNAMED <const> = "a key is for the name of a host, such as api.example.com"
+
+--- Whether `name` can be that of a host with a key.
+local function nameable(name: string): boolean
+  return name:find("^[%w.-]+$") ~= nil and Ip.address(name) == nil
+end
+
 local class Keys
   --- What a program's environment has beside the machine's, to use the keys.
   env: {string: string}
@@ -109,9 +116,7 @@ local class Keys
   --- Keeps `value` as the key for `host`, or with nil forgets the one that is there.
   function keep(self, host: string, value?: string): (true) | (nil, Failure)
     local name = host:lower()
-    if name:find("^[%w.-]+$") == nil or Ip.address(name) ~= nil then
-      return nil, Failure.new("a key is for the name of a host, such as api.example.com")
-    end
+    if not nameable(name) then return nil, Failure.new(UNNAMED) end
     if value == nil then
       self.values[name] = nil
       return self:settle(name)
@@ -169,6 +174,7 @@ local class Keys
       end,
     })
     if made == nil then return nil, why end
+    if not nameable(made.host) then return nil, Failure.new(UNNAMED) end
     local names = made:hosts()
     for i, one in ipairs(self.sign_ins) do
       if one.host == made.host then
@@ -220,6 +226,10 @@ local class Keys
   --- Ends the proxy and what goes through it, and removes the certificates.
   function close(self)
     local _, _ = self.listener:close()
+    -- A token for renewal works only once, so the client must hear of the new one.
+    for _, one in ipairs(self.sign_ins) do
+      one:rests()
+    end
     for task in pairs(self.tasks) do
       task:kill()
     end
