@@ -302,9 +302,7 @@ local record Shape
   --- The build, not the program, writes the check. After `name`, it passes `make` (a function that builds the record)
   --- and `node` (the node describing its fields); pass neither yourself. The checker types any `make` a program
   --- passes, so it either returns a `T` or fails to compile. A call the build did not complete raises an error. This
-  --- happens when called through another name, with a computed name, in a chunk loaded by hand, or in a script run
-  --- with `--standalone` (which has no build). Run such a script as `cosmic script.tl`, which builds the tree around
-  --- it.
+  --- happens when called through another name, with a computed name, or in a chunk loaded by hand.
   record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 
   --- What the generated code calls.
@@ -1067,9 +1065,8 @@ local function record_of<T is Some>(name: string, make?: function(mode: Shape.Mo
     Shape.Typed<T>
   if make == nil or node == nil then
     error(("shape: record_of(%q) was not resolved: the build writes a record's check from a call written as " ..
-      "Shape.record_of(\"Name\") in a module it compiles, so an aliased or computed call, a chunk loaded by " ..
-      "hand, and a script run with --standalone have none for it; call Shape.record_of(\"Name\") directly " ..
-      "under a build, or run the script as `cosmic script.tl`"):format(name), 2)
+      "Shape.record_of(\"Name\") in a module it compiles, so an aliased or computed call and a chunk loaded " ..
+      "by hand have none for it; call Shape.record_of(\"Name\") directly"):format(name), 2)
   end
   return {
     name = name, spec = spec_for(make, node, "plain"), make = make, node = node, into = typed_into,

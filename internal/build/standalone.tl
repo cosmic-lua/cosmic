@@ -1,14 +1,13 @@
 --- `cosmic --standalone <file.tl> [args...]`: runs one file against this binary's own embedded standard library and
 --- nothing else.
 ---
---- When `cosmic <file.tl>` runs a file that requires a project module, it builds the tree the file sits in first. It
---- stages the tree into its build directory, compiles every module in it, and refuses to proceed when the running
---- binary is stale against that tree. When a file requires only `cosmic.*` modules, `cosmic <file.tl>` runs it
---- standalone ([`standalone.runs_alone`]). Building fits a project, not a script whose job is to repair the tree:
---- [`bin/zig`] rebuilds a stale core, so it cannot require a fresh core to run. A standalone run reads only the one
---- file, checks and compiles it in memory with the embedded compiler, and calls it. Nothing is staged, no build
---- directory is written, the tree around the file is never read, and the binary's age against that tree does not
---- matter.
+--- `cosmic <file.tl>` runs a file in the same way, and gives it the modules of its project that it requires too
+--- ([`standalone.reached`], [`standalone.compiled`]). Only a program's main, a test, and a file that reaches a template, a
+--- declaration or a module with a name of the tool's build the tree first, which stages the tree into its build directory and compiles every module in it.
+--- A standalone run fits a script whose job is to repair the tree: [`bin/zig`] rebuilds a stale core, so it cannot
+--- require a fresh core to run. A standalone run reads only the one file, checks and compiles it in memory with the
+--- embedded compiler, and calls it. Nothing is staged, no build directory is written, the tree around the file is never
+--- read, and the binary's age against that tree does not matter.
 ---
 --- Checking a file types every standard module it requires, which costs far more than running it, so clean compiles
 --- are cached. Compiled Lua is stored under `$XDG_CACHE_HOME/cosmic/standalone` (defaults to
@@ -64,13 +63,34 @@ local record standalone
     --- The number of syntax errors, or 0 if the file parses. `mended` does not count syntax errors.
     syntax: integer
   end
+  --- A file and the modules of its project that it requires, directly or through another ([`standalone.reached`]).
+  record Reached
+    file: string
+    --- The module the file is.
+    name: string
+    text: string
+    --- The modules by name, among them those that the project does not have (`absent`). Excludes `cosmic.*`.
+    modules: {string: source_run.Chunk.Module}
+    --- The directory of the project.
+    root: string
+    --- The names of `modules` that the file and each module require themselves, by module.
+    requires: {string: {string}}
+  end
+  --- A checked file and its modules, as Lua ([`standalone.compiled`]).
+  record Compiles
+    reached: Reached
+    --- The Lua of the file and of each module that is not absent, by module.
+    code: {string: string}
+    --- Whether this call checked any of them, and has kept all that it checked.
+    kept_anew: boolean
+  end
 end
 
 --- Returns the cache path for a clean compile of `source` by this binary, or nil if [`Fs.cache_dir`] returns no cache
---- directory or the binary records no boot hash. A database with no boot hash (such as a test's closure store) does
---- not tie its sources to a build, so a cache key without a boot hash would outlive edits to the modules `source` was
---- checked against.
-local function cached_path(source: string, variables?: {string:string}, own?: boolean, strict?: boolean): string?
+--- directory or the binary records no boot hash. `kind` says how `source` was checked, and with what. A database with
+--- no boot hash (such as a test's closure store) does not tie its sources to a build, so a cache key without a boot
+--- hash would outlive edits to the modules `source` was checked against.
+local function cached_path(source: string, kind: string, variables?: {string:string}): string?
   local boot = Store.meta("boot_hash") or ""
   if boot == "" then
     return nil
@@ -79,10 +99,7 @@ local function cached_path(source: string, variables?: {string:string}, own?: bo
   if dir == nil then
     return nil
   end
-  -- A chunk that takes the tool's own modules is checked against more than a file is, so its Lua is kept apart. The
-  -- kind is a word ahead of a separator, so no source spells another kind's key. A strict check is kept apart from a
-  -- run, which lets an unused name pass.
-  local kind = (if own == true then "own" else "file" end) .. (if strict == true then "-strict" else "" end)
+  -- The kind stands ahead of a separator, so no source spells another kind's key.
   local key = Hash.hex_sha256(boot .. "\0grammar-new\0" .. kind .. "\0" .. source)
   return dir .. "/" .. key .. ".lua"
 end
@@ -192,6 +209,30 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   return answer, ""
 end
 
+--- Returns the cached Lua at `path` and dates its use, or nil if there is none.
+local function kept_at(path: string?): string?
+  if path == nil then return nil end
+  -- A cache that cannot be read is a miss.
+  local read, _ = Fs.read(path)
+  if read ~= nil then used(path) end
+  return read
+end
+
+--- Records in `outcome` what `made`, a refusal, says of the file.
+local function tell_outcome(made: Checker.Made, outcome: importer.Outcome)
+  outcome.refused = true
+  local errors, syntax = 0, 0
+  for _, line in ipairs(made.told) do
+    local problem = line.problem
+    if problem ~= nil then
+      errors = errors + 1
+      if problem.stage == "syntax" then syntax = syntax + 1 end
+      if problem.code == "require_unknown" then outcome.unfound = true end
+    end
+  end
+  outcome.errors, outcome.syntax, outcome.mended = errors, syntax, #(made.edits or {}) + (made.later or 0)
+end
+
 --- Checks and compiles `source` (the file `file`) from Teal to Lua. Uses the cache if this binary compiled these
 --- exact bytes cleanly before, and caches the result otherwise. Finds the cache through `variables` if given (as
 --- [`Fs.cache_dir`] does), or this process's environment otherwise. Returns nil and all checker errors if the file is
@@ -210,14 +251,11 @@ end
 --- tree build does.
 function standalone.code(file: string, source: string, variables?: {string:string}, own?: boolean,
                          outcome?: importer.Outcome, strict?: boolean): string?, string
-  local cached = cached_path(source, variables, own, strict)
-  local code: string?
-  if cached ~= nil then
-    -- A cache that cannot be read is a miss.
-    local read, _ = Fs.read(cached)
-    code = read
-    if read ~= nil then used(cached) end
-  end
+  -- A chunk that takes the tool's own modules is checked against more than a file is, so its Lua is kept apart. A strict
+  -- check is kept apart from a run, which lets an unused name pass.
+  local kind = (if own == true then "own" else "file" end) .. (if strict == true then "-strict" else "" end)
+  local cached = cached_path(source, kind, variables)
+  local code = kept_at(cached)
   if code == nil then
     -- Only a cache miss loads the checker and the embedded declarations for the standard library (and the tool's
     -- modules when `own` is true). A cached run loads none of the checker's hundred modules
@@ -227,19 +265,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
       return nil, trouble
     end
     if made.code == nil then
-      if outcome ~= nil then
-        outcome.refused = true
-        local errors, syntax = 0, 0
-        for _, line in ipairs(made.told) do
-          local problem = line.problem
-          if problem ~= nil then
-            errors = errors + 1
-            if problem.stage == "syntax" then syntax = syntax + 1 end
-            if problem.code == "require_unknown" then outcome.unfound = true end
-          end
-        end
-        outcome.errors, outcome.syntax, outcome.mended = errors, syntax, #(made.edits or {}) + (made.later or 0)
-      end
+      if outcome ~= nil then tell_outcome(made, outcome) end
       return nil, table.concat(made.lines, "\n")
     end
     code = made.code
@@ -251,22 +277,201 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   return code, ""
 end
 
+--- Returns whether the module name `name` is one of the tool's own, or of the language's libraries (`string`), which
+--- `require` gives in place of a project's.
+local function taken(name: string): boolean
+  return package.loaded[name] ~= nil or Store.holds(name) == true
+end
+
+--- Returns `file` (module `name`, with text `source`) and what it reaches in the project at the directory `root`, "."
+--- for the working directory. Reads the names from the tokens of each file, so it loads no checker. A file that does
+--- not lex reaches nothing, and the checker refuses it.
+---
+--- Returns nil if the file runs only in a build of its tree: a program's main (`cmd/<name>/main.tl`, which serves
+--- `static/` and documents its program from the build), a test, and a file that reaches a module that the build makes
+--- from another source than Teal (a template) or types from a declaration, or that has a name
+--- that is [`taken`].
+function standalone.reached(file: string, name: string, source: string, root: string): standalone.Reached?
+  if name:match("_test$") ~= nil or ("." .. name):match("%.cmd%.[^.]+%.main$") ~= nil then
+    return nil
+  end
+  local Nearby = require("lang.chunk_requires")
+  if taken(name) then return nil end
+  local modules: mut {string: source_run.Chunk.Module} = {}
+  local requires: mut {string: {string}} = {}
+  local pending: mut {{string}} = { { name, file, source } }
+  while #pending > 0 do
+    local one = assert(table.remove(pending))
+    local own: mut {string} = {}
+    for _, required in ipairs(CodeText.requires(one[3]!, one[2]!) or {}) do
+      if required == "cosmic" or required:sub(1, 7) == "cosmic." then continue end
+      own[#own + 1] = required
+      if modules[required] ~= nil then continue end
+      local near = Nearby.file({ root }, required)
+      if near ~= nil then
+        if taken(required) then return nil end
+        modules[required] = { file = near.file, text = near.text, declared = false }
+        pending[#pending + 1] = { required, near.file, near.text }
+      else
+        local stem = root .. "/" .. required:gsub("%.", "/")
+        for _, ending in ipairs({ ".tmpl", "/init.tmpl", ".d.tl", "/init.d.tl" }) do
+          local there, _ = Fs.status(stem .. ending)
+          if there ~= nil and there.exists then return nil end
+        end
+        modules[required] = { file = required, text = "", declared = false, absent = true }
+      end
+    end
+    if requires[one[1]!] == nil then requires[one[1]!] = own end
+  end
+  return { file = file, name = name, text = source, root = root, modules = modules, requires = requires }
+end
+
+--- Returns the part of a cache key that stands for the modules `name` reaches: each one's name and the digest of its
+--- text, or `-` for one that is absent. A module is checked against their types, so its Lua is kept for them.
+local function reached_key(reached: standalone.Reached, name: string, digests: {string: string}): string
+  local seen: mut {string: boolean} = {}
+  local names: mut {string} = {}
+  local pending: mut {string} = { name }
+  while #pending > 0 do
+    for _, required in ipairs(reached.requires[assert(table.remove(pending))] or {}) do
+      if seen[required] ~= true then
+        seen[required] = true
+        names[#names + 1] = required
+        pending[#pending + 1] = required
+      end
+    end
+  end
+  table.sort(names)
+  local parts: mut {string} = {}
+  for _, required in ipairs(names) do
+    parts[#parts + 1] = required .. " " .. (digests[required] or "-")
+  end
+  return table.concat(parts, "\n")
+end
+
+--- Returns the modules in the project at `root` whose name ends in `name`, as a refusal of `require(name)` names them.
+local function meant_in(root: string, name: string): {string}
+  local found: mut {string} = {}
+  local tail = "/" .. name:gsub("%.", "/") .. ".tl"
+  local skip_input = require("internal.build.identity").skip_input
+  local paths, _ = Fs.walk(root, { skip = function(entry: string, last: string, _kind: string): boolean
+    return skip_input(entry, last)
+  end })
+  for _, path in ipairs(paths or {}) do
+    if path:sub(-#tail) == tail then
+      found[#found + 1] = "`" .. path:gsub("%.tl$", ""):gsub("/", ".") .. "` (" .. path .. ")"
+    end
+  end
+  table.sort(found)
+  return found
+end
+
+--- Checks and compiles `reached.file` and the modules it reaches, in one build, with the leniency of a run
+--- ([`standalone.code`]). Each module is cached by its text and those of the modules it reaches, and one that the cache
+--- holds is read only for its types. Returns nil and all checker errors if one is not clean. `outcome` works as in
+--- [`standalone.code`].
+function standalone.compiled(reached: standalone.Reached, outcome?: importer.Outcome): standalone.Compiles?, string
+  local file, name, modules = reached.file, reached.name, reached.modules
+  if next(modules) == nil then
+    local code, trouble = standalone.code(file, reached.text, nil, nil, outcome)
+    if code == nil then return nil, trouble end
+    return { reached = reached, code = { [name] = code }, kept_anew = false }, ""
+  end
+  local digests: mut {string: string} = {}
+  for each, module in pairs(modules) do
+    if module.absent ~= true then digests[each] = Hash.hex_sha256(module.text) end
+  end
+  local paths: mut {string: string} = {}
+  local code: mut {string: string} = {}
+  local near: mut {string: Checker.Nearby} = {}
+  local function look(each: string, text: string, kind: string): string?
+    local path = cached_path(text, kind .. "\n" .. reached_key(reached, each, digests))
+    if path ~= nil then paths[each] = path end
+    return kept_at(path)
+  end
+  local own = look(name, reached.text, "file")
+  local whole = own ~= nil
+  -- The file may be required by a module it reaches, a circle that the check refuses. Its own Lua is `own`.
+  for each, module in pairs(modules) do
+    if module.absent == true then continue end
+    local kept = if each == name then nil else look(each, module.text, "module") end
+    near[each] = { file = module.file, text = module.text, written = kept ~= nil }
+    if kept ~= nil then code[each] = kept else whole = false end
+  end
+  if own ~= nil and whole then
+    code[name] = own
+    return { reached = reached, code = code, kept_anew = false }, ""
+  end
+  local Alone = require("lang.alone")
+  local options, trouble = Alone.options()
+  if options == nil then
+    return nil, file .. ": " .. trouble
+  end
+  local carried = Alone.carried()
+  options.lax = true
+  options.nearby = near
+  options.meant = function(module: string, _file: string): {string}
+    return meant_in(reached.root, module)
+  end
+  options.standard = function(module: string): Driver.Source?
+    local one = near[module]
+    if one == nil then return carried(module) end
+    return require("lang.driver").source(module, one.file, one.text, "tl")
+  end
+  local made = Alone.checked(file, reached.text, options, nil, true, true)
+  local main = made.code
+  if main == nil then
+    if outcome ~= nil then tell_outcome(made, outcome) end
+    return nil, table.concat(made.lines, "\n")
+  end
+  code[name] = main
+  for each, lua in pairs(made.nearby or {}) do
+    code[each] = lua
+  end
+  local swept: string? = nil
+  local kept_anew = true
+  for each, path in pairs(paths) do
+    if near[each] ~= nil and near[each]!.written == true then continue end
+    local lua = code[each]
+    local written = if lua ~= nil then Fs.write(path, lua, 0x180) else nil end
+    if written ~= true then kept_anew = false end
+    swept = path:match("^(.*)/[^/]+$")
+  end
+  if swept ~= nil then sweep(swept) end
+  return { reached = reached, code = code, kept_anew = kept_anew and swept ~= nil }, ""
+end
+
+--- Gives `require` the modules of `compiles`, the file among them, as the modules of a build are given. Returns nil on success, or an error message if one does not load.
+function standalone.provide(compiles: standalone.Compiles): string?
+  local globals = Globals.table()
+  for name, code in pairs(compiles.code) do
+    local chunk, trouble = OwnRequire.load(name, code, globals)
+    if chunk == nil then return trouble end
+    -- `require` gives a module its name alone, and the file gets the run's words ([`LoadModule.run`]).
+    package.preload[name] = if name == compiles.reached.name then chunk
+      else function(...: any): (any...) return chunk(name, name) end end
+  end
+  local reached = compiles.reached
+  source_run.chunk = { modules = reached.modules, require = globals["require"],
+    main = { file = reached.file, text = reached.text, declared = false } }
+  return nil
+end
+
 --- Returns the modules that `source` (the Teal file `file`) requires by literal name, in source order, parsed using
 --- the same checker syntax tree as [`standalone.code`]. Returns nil and an error message if the file does not parse.
 function standalone.requires(file: string, source: string): {string}?, string
   return require("lang.alone").requires(file, source)
 end
 
---- Returns true if `cosmic <file>` can run `file` as `--standalone` based on its path and `source` alone. That holds
---- when `file`:
+--- Returns true if `cosmic check` can check `file` with no build of its tree, by its path and `source` alone. That
+--- holds when `file`:
 ---
 --- - is not a program's main (`cmd/<name>/main.tl`, which serves `static/` and documents its program from the build)
 --- - is not a test (`_test.tl`, whose tests come from the tree compile)
 --- - requires by literal name only `cosmic.*` modules ([`internal.build.code_text`]'s `requires`), which the binary
 ---   carries
 ---
---- Such a file compiles alone as it would in its tree, and a standalone run builds nothing. The caller decides
---- whether the tree is cosmic's own (where `cosmic.*` modules come from its sources rather than the binary).
+--- Such a file compiles alone as it would in its tree. The caller decides whether the tree is cosmic's own (where `cosmic.*` modules come from its sources rather than the binary).
 function standalone.runs_alone(file: string, source: string): boolean
   if file:match("_test%.tl$") ~= nil or ("/" .. file):match("/cmd/[^/]+/main%.tl$") ~= nil then
     return false

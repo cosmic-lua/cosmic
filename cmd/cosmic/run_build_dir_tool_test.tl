@@ -19,6 +19,7 @@ local function run(root: string, cache: string, file: string, word: string): Chi
   local env = Test.environment()
   env.XDG_CACHE_HOME = cache -- checked: map_field
   env.COSMIC_BUILD_HOME = nil -- checked: map_field
+  env["COSMIC_STANDALONE"] = "0"
   local started = Test.cosmic({ file, word }, { cwd = root, env = env,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   return (assert(Child.run(started.argv, started.options)))
