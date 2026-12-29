@@ -61,6 +61,20 @@ local function test_a_type_error_is_published_where_the_checker_finds_it()
   assert(edge(told, "start").line == 4, tostring(edge(told, "start").line))
 end
 
+--- A file opened through a link inside the project is checked as the module that the build knows by its real name.
+local function test_a_file_opened_through_a_link_is_the_module_of_its_real_name()
+  local root = project()
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(Fs.mkdirs(root .. "/app"))
+  assert(Fs.write(root .. "/lib/box.tl", BOX))
+  local user = 'local Box = require("lib.box")\nlocal xs: mut {string} = {}\nassert(Box.make(xs).n == 0)\n'
+  assert(Fs.symlink("../lib", root .. "/app/lib"))
+  local renamed = BOX:gsub("  make: ", "  built: "):gsub("{ make = make }", "{ built = make }")
+  local ran = served(root, { initialize(root), open(root, "app/lib/box.tl", renamed), open(root, "user.tl", user) })
+  local told = only(nth(ran, #publications(ran)))
+  assert(told.message:find("make", 1, true) ~= nil, told.message)
+end
+
 local function test_a_field_that_is_not_mut_is_refused_when_it_is_assigned()
   local root = project()
   local text = "local record Box\n  n: integer\nend\nlocal box: Box = { n = 1 }\nbox.n = 2\nreturn box\n"

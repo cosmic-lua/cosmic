@@ -610,6 +610,34 @@ local function test_stage_takes_a_link_for_what_it_leads_to(tmp: string)
   assert(work.close(handle))
 end
 
+--- Two programs that each link the project's `lib` stage its files once, under their real names. A link stays its own
+--- name where it leads to what the walk skips, or where its place or its own name gives the file another role.
+local function test_stage_reads_a_file_once_however_many_links_lead_to_it(tmp: string)
+  for _, dir in ipairs({ "lib", "apps/a", "apps/b", "cmd/c", "bin", "static", "testdata" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. dir))
+  end
+  assert(Fs.write(tmp .. "/lib/util.tl", "return {}\n"))
+  assert(Fs.write(tmp .. "/bin/tool.tl", "return {}\n"))
+  assert(Fs.write(tmp .. "/apps/a/main.tl", "return {}\n"))
+  for link, target in pairs({
+      ["apps/a/lib"] = "../../lib", ["apps/b/lib"] = "../a/lib", ["cmd/c/lib"] = "../../lib",
+      ["apps/a/util.tl"] = "../../lib/util.tl", ["apps/a/up"] = "..",
+      ["apps/a/other_test.tl"] = "../../lib/util.tl", ["apps/b/tool.tl"] = "../../bin/tool.tl",
+      ["static/util.tl"] = "../lib/util.tl", ["testdata/lib"] = "../lib",
+  }) do
+    assert(Fs.symlink(target, tmp .. "/" .. link))
+  end
+  local handle = assert(work.open(tmp))
+  assert(work.stage(handle, { own = false }))
+  local staged: mut {string} = {}
+  for _, row in ipairs(assert(handle.db:rows("SELECT path FROM files ORDER BY path"))) do
+    staged[#staged + 1] = row:text(1)
+  end
+  local said = table.concat(staged, " ")
+  assert(said == "apps/a/main.tl apps/a/other_test.tl apps/b/tool.tl lib/util.tl static/util.tl testdata/lib/util.tl", said)
+  assert(work.close(handle))
+end
+
 --- Stages `project`, then refuses once `link` leads to `target`: the
 --- refusal names the link and leaves what the first stage staged.
 local function refused_above(project: string, target: string, link: string)
