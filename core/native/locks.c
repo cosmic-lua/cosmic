@@ -27,9 +27,10 @@ struct locked_file {
   int fd;
   bool writes;
   /* On a system whose flock(2) and fcntl(2) locks are in one list: how many
-   * open files of the host have the lock of the whole file. That keeps other
-   * processes out already, and would refuse the host's own fcntl(2) locks. */
+   * open files of the host have the lock of the whole file, and if the one
+   * that has it is alone with it. */
   size_t wholes;
+  bool whole_alone;
   struct range *ranges;
   size_t count;
   struct locked_file *next;
@@ -46,11 +47,11 @@ static bool apart (const struct range *one, long long start, long long end) { re
 /* Has the system hold on the bytes from `start` to `end` what the table
  * does; false where another process has a lock that keeps it out. */
 static bool mirrored (struct locked_file *file, long long start, long long end) {
-  if (file->fd < 0 || file->wholes > 0) return true;
+  if (file->fd < 0) return true;
   bool all = true;
   while (start < end) {
     long long until = end;
-    short kind = F_UNLCK;
+    short kind = file->wholes == 0 ? F_UNLCK : file->whole_alone && file->writes ? F_WRLCK : F_RDLCK;
     for (size_t i = 0; i < file->count; i++) {
       const struct range *one = &file->ranges[i];
       if (one->start <= start && one->end > start) {
@@ -125,41 +126,40 @@ static struct locked_file **entered (cosmic_host *host, const struct open *open)
 }
 
 /* Takes or gives up the lock of the open file (flock(2)), `r`, `w` or `u`.
- * The system's own is of the open file too. */
+ * Where the system has flock(2) and fcntl(2) locks in one list, a real one
+ * would refuse the host's own of the same file. So there the table has these
+ * locks too, and the host locks for itself what both kinds need in all. */
 uint32_t host_lock_whole (cosmic_host *host, struct open *open, char kind) {
   int how = (kind == 'w' ? LOCK_EX : kind == 'r' ? LOCK_SH : LOCK_UN) | LOCK_NB;
-  bool takes = kind != 'u';
-#if defined(__APPLE__)
-  bool had = open->locked != '\0';
-  if (open->fd < 0 || open->is != IS_FILE || (!had && !takes)) {
-    if (open->fd >= 0 && flock(open->fd, how) != 0) return host_errno(errno);
-    open->locked = takes ? kind : '\0';
-    return 0;
-  }
+  uint32_t trouble = 0;
   pthread_mutex_lock(&host->locks_lock);
-  struct locked_file **at = entered(host, open), *file = *at;
-  /* The first of these locks takes the place of the fcntl(2) locks that the
-   * host has for the table, and they come back after the last one. */
-  if (file->wholes == 0 && file->fd >= 0) {
-    struct flock none = { .l_type = F_UNLCK, .l_whence = SEEK_SET };
-    fcntl(file->fd, F_OFD_SETLK, &none);
+#if defined(__APPLE__)
+  if (open->is == IS_FILE && open->stream == 0 && (kind != 'u' || open->locked != '\0')) {
+    struct locked_file **at = entered(host, open), *file = *at;
+    size_t wholes = file->wholes, others = wholes - (open->locked != '\0');
+    bool alone = file->whole_alone, alone_else = alone && open->locked != 'w';
+    if (alone_else ? kind != 'u' : kind == 'w' && others > 0) trouble = W_AGAIN;
+    else {
+      file->wholes = others + (kind != 'u');
+      file->whole_alone = kind == 'w' || alone_else;
+      /* A file that has no path any more has no lock of the host either. */
+      if (file->fd >= 0 ? !mirrored(file, 0, LLONG_MAX) : flock(open->fd, how) != 0) trouble = file->fd >= 0 ? W_AGAIN : host_errno(errno);
+      if (trouble != 0) {
+        file->wholes = wholes;
+        file->whole_alone = alone;
+        mirrored(file, 0, LLONG_MAX);
+      }
+    }
+    if (trouble == 0) open->locked = kind == 'u' ? '\0' : kind;
+    lapse(at);
+    pthread_mutex_unlock(&host->locks_lock);
+    return trouble;
   }
-  uint32_t trouble = flock(open->fd, how) == 0 ? 0 : host_errno(errno);
-  if (trouble == 0) {
-    if (takes && !had) file->wholes++;
-    if (had && !takes && file->wholes > 0) file->wholes--;
-    open->locked = takes ? kind : '\0';
-  }
-  mirrored(file, 0, LLONG_MAX);
-  lapse(at);
+#endif
+  if (open->fd >= 0 && flock(open->fd, how) != 0) trouble = host_errno(errno);
+  else open->locked = kind == 'u' ? '\0' : kind;
   pthread_mutex_unlock(&host->locks_lock);
   return trouble;
-#else
-  (void)host;
-  if (open->fd >= 0 && flock(open->fd, how) != 0) return host_errno(errno);
-  open->locked = takes ? kind : '\0';
-  return 0;
-#endif
 }
 
 /* Takes, changes or gives up a lock. `kind` is `r`, `w`, `u`, or `q`, which
@@ -183,7 +183,7 @@ uint32_t host_lock (program *p, struct open *open, char kind, long long start, l
     const struct range *one = &found->ranges[i];
     if (one->pid != p->pid && !apart(one, start, end) && (kind != 'r' || one->alone)) trouble = W_AGAIN;
   }
-  if (trouble == 0 && kind == 'q' && found != NULL && found->fd >= 0 && found->wholes == 0) {
+  if (trouble == 0 && kind == 'q' && found != NULL && found->fd >= 0) {
     struct flock lock = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = start, .l_len = length };
     if (fcntl(found->fd, F_OFD_GETLK, &lock) == 0 && lock.l_type != F_UNLCK) trouble = W_AGAIN;
   }
