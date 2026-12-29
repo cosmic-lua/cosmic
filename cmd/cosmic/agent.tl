@@ -92,7 +92,8 @@
 ---                                          {"type":"history","messages":4}
 ---
 --- Between turns, steer and follow_up run as prompts. A steer that
---- comes too late for its turn runs before each follow_up.
+--- comes too late for its turn runs before the other commands that
+--- wait, but not before a clear that came first.
 ---
 --- Like `cosmic json`, it prints no summary: standard output holds only the model's output or events. Exit codes: 0
 --- on success, 1 when an ask or resume turn is stopped or exhausts its budget, 2 on invalid arguments, and 5 when a

@@ -9,7 +9,7 @@
 --- - A `setting`, such as another model, waits too.
 --- - A `clear` begins the conversation anew after the turn, so each item after it waits for that.
 --- - After the turn, the items come in the order of arrival, except that a steer that came too late goes before each
----   `later`.
+---   `later`. The first item begins a turn, and each steer behind it goes into that turn.
 --- - A stop ends the turn and nothing else. The items that wait are kept, and come next.
 ---
 --- An item has any type: a line, or an event of a window. A session reads the inbox through two functions:
@@ -47,7 +47,7 @@ local record Inbox
     begin: function(self: Box<T>)
     --- Returns whether the turn must stop, because of [`stop`] or a `now` that the model has not received.
     stopping: function(self: Box<T>): boolean
-    --- Removes and returns the items that go to the model in the turn that runs.
+    --- Removes and returns the items that go to the model in the turn that runs. There are none after [`stop`].
     steering: function(self: Box<T>): {T}
     --- Removes and returns the next item after a turn, or returns nil if none waits.
     next: function(self: Box<T>): T?
@@ -99,6 +99,7 @@ end
 
 function State.steering<T is Some>(self: State<T>): {T}
   local out: mut {T} = {}
+  if self.stopped then return out end
   local at = 1
   while true do
     local kind = self.kinds[at]

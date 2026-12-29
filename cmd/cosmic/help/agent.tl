@@ -109,8 +109,8 @@
 --- - `clear` starts fresh after the turn. The model reads nothing said before it, though the history stays in the
 ---   session. A `clear` event says so.
 ---
---- Between turns, `steer` and `follow_up` run as prompts. A `steer` that comes too late for its turn runs before each
---- `follow_up`.
+--- Between turns, `steer` and `follow_up` run as prompts. A `steer` that comes too late for its turn runs before the
+--- other commands that wait, but not before a `clear` that came first.
 ---
 --- The sandbox (`cosmic docs cosmic.agent.policy`):
 ---

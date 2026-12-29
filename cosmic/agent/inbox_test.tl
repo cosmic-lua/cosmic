@@ -46,7 +46,7 @@ local function test_a_stop_keeps_what_waits()
   inbox:add("a", "steer")
   inbox:add("b", "later")
   inbox:stop()
-  assert(inbox:stopping() and inbox:count() == 2)
+  assert(inbox:stopping() and #inbox:steering() == 0 and inbox:count() == 2)
   inbox:begin()
   assert(not inbox:stopping() and rest(inbox) == "a b")
 end
@@ -58,5 +58,5 @@ local function test_a_now_stops_the_turn_until_the_model_has_it()
   -- A stop is more than that.
   inbox:add("wait", "now")
   inbox:stop()
-  assert(#inbox:steering() == 1 and inbox:stopping())
+  assert(#inbox:steering() == 0 and inbox:stopping() and inbox:next() == "wait" and inbox:stopping())
 end
