@@ -238,7 +238,7 @@ end
 --- @entry the programs of a machine
 function Machine.sockets(): mut {string: string}
   local out: mut {string: string} = {}
-  for path in (Env.get(Machine.SOCKETS) or ""):gmatch("[^:]+") do
+  for path in (Env.read("COSMIC_SOCKETS") or ""):gmatch("[^:]+") do
     out[Machine.socket_name(path)] = path
   end
   return out

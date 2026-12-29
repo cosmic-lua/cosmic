@@ -1,6 +1,7 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
@@ -110,31 +111,44 @@ local function offer(given: {string}): (true) | (nil, Failure)
       return nil, Failure.new("--socket cannot take " .. bare.shown(one) .. ": its path has a colon")
     end
     local name = Machine.socket_name(path)
+    if name == "" then
+      return nil, Failure.new("--socket needs the path of a socket, not " .. bare.shown(one))
+    end
     if taken[name] ~= nil then
       return nil, Failure.new(("--socket has two sockets with the name %s: %s and %s"):format(bare.shown(name), taken[name]!, one))
     end
     taken[name] = one
     paths[#paths + 1] = path
   end
-  if #paths > 0 then assert(sys.setenv(Machine.SOCKETS, table.concat(paths, ":"))) end
+  -- Also if there are none, because this process can be a program of a machine with sockets of its own.
+  assert(sys.setenv(Machine.SOCKETS, table.concat(paths, ":")))
   return true
 end
 
 --- Serves a machine to each client that connects to the socket file `path`, until a signal arrives. All of them have the
 --- files of this process. Only this user can connect. Returns nil and a Failure if it cannot listen there.
 local function listen(path: string): (true) | (nil, Failure)
+  local open: mut {Net.Conn: true} = {}
   return Net.serve{
     listeners = { Net.unix(path) },
     listen = { mode = 0x180, stale = "replace" },
     serve = function(conn: Net.Conn)
+      open[conn] = true
+      local _ <close> = Defer.new(function() open[conn] = nil end)
       -- If the connection fails, its programs have ended, and there is no client to tell.
       local _, _ = Machine.serve(conn, conn)
     end,
     on_ready = function(_: {Net.Address}, _: Net.Server)
       bare.err("cosmic: machine: listening at " .. bare.escape(path, { strict_utf8 = true }))
     end,
-    -- The programs of a client end with its connection.
-    grace_ns = Clock.seconds(0),
+    -- A client that asks nothing more is through: its programs end, and what the machine keeps for it.
+    on_stop = function(_: Net.Server)
+      for conn in pairs(open) do
+        local _, _ = conn:shutdown("read")
+      end
+    end,
+    -- For a client that does not read what its programs write.
+    grace_ns = Clock.seconds(5),
   }
 end
 
