@@ -6,8 +6,7 @@
 ---
 --- `cosmic agent ask [prompt...]` runs one prompt to completion, using the given words or all of standard input.
 --- `chat` reads one prompt per line in a single conversation until `/exit` or end of standard input. `resume`
---- finishes an unfinished turn. `rpc` runs one session for another program. `bridge` lets a page use the Claude Code
---- or the Antigravity of this computer ([`cmd.cosmic.agent_bridge`]).
+--- finishes an unfinished turn. `rpc` runs one session for another program.
 ---
 --- ask, chat and rpc start a new session by default. `--continue` resumes the newest session in the working
 --- directory, `--session` resumes a chosen session, and `--fork` starts from a copy of a session. `sessions` lists
@@ -3152,14 +3151,6 @@ end
 local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?: mut {Again}): integer
   local given = io or standard
   local complain = bare.complainer("agent", given.err)
-  -- It starts no session of this agent, and Claude Code takes its own credentials from the environment.
-  if read.path[1] == "bridge" then
-    if #read.line.words > 0 then
-      complain("bridge: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "bridge" }))
-      return bare.refused
-    end
-    return require("cmd.cosmic.agent_bridge").main(assert(read.line.integers["--port"]), assert(read.line.values["--site"]), complain)
-  end
   -- Before anything starts, the process takes any secrets passed by another agent and clears its own secrets from the
   -- environment memory readable by other processes (D077: on macOS, any unsandboxed process of the same user can read
   -- it via KERN_PROCARGS2).
@@ -3296,7 +3287,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_grant_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_bridge_tool_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_grant_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test" },
   parsed = function(read: verb_spec.Read): integer return run_all(read) end,
   bare = true,
   exits = "`agent` prints the model's words or events and nothing after. It exits 0 on success. It exits 1 if a turn is stopped or spends its budget, or if there is no session to show. It exits 2 if it refuses the command line. It exits 5 if a request fails, a file or the sessions database cannot be read, a session cannot start, or output cannot be written.",
