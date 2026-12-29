@@ -283,16 +283,21 @@ local class Keys
 
   --- Ends the proxy and what goes through it, and removes the certificates.
   function close(self)
-    local way = self.way
-    if way ~= nil then
-      local _, _ = way.listener:close()
-    end
     -- A token for renewal works only once, so the client must hear of the new one.
     for _, one in ipairs(self.sign_ins) do
       one.ending = true
     end
     for _, one in ipairs(self.sign_ins) do
       one:rests()
+    end
+    self:drop()
+  end
+
+  --- Does what `close` does, but waits for no sign-in, as a task that is killed cannot wait. Safe to call more than once.
+  function drop(self)
+    local way = self.way
+    if way ~= nil then
+      local _, _ = way.listener:close()
     end
     for task in pairs(self.tasks) do
       task:kill()

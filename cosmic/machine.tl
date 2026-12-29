@@ -464,6 +464,11 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (n
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
     local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, refusing = nil }
+    -- If this task is killed, only this ends the keys, whose tasks would go on.
+    local _ <close> = Defer.new(function()
+      local keys = kernel.keys
+      if keys ~= nil then keys:drop() end
+    end)
     for line in lines:each() do
       local request, unread = Shape.decode_into(line, REQUEST.spec)
       if request == nil then

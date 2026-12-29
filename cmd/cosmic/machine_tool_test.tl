@@ -309,7 +309,7 @@ end
 
 --- A program of one machine starts programs on another by its socket, two at the same time on one connection each. The
 --- machine that listens goes on after its clients. A signal ends it and removes the socket, also while a client is there
---- that has a program and gave a key.
+--- that gave a key and does not read what its program writes.
 local function test_a_program_reaches_another_machine_by_a_socket(tmp: string)
   unix_socket.skip_if_refused(tmp)
   assert(Fs.mkdirs(tmp .. "/far"))
@@ -356,7 +356,7 @@ end)
   end
   local late <close> = assert(Net.connect(Net.unix(tmp .. "/far/computer.sock")))
   assert(late:write('{"id":"k","key":{"host":"h.example","value":"0123456789abcdef0123456789abcdef"}}\n' ..
-      '{"id":"p","start":{"words":["sh","-c","echo up; sleep 100"]}}\n'))
+      '{"id":"p","start":{"words":["sh","-c","echo up; yes"]}}\n'))
   local up, down = Stream.lines(late, 1 << 16):next()
   assert(up ~= nil and up ~= false, tostring(down))
   assert(far:stop(sys.SIGTERM))
