@@ -277,7 +277,12 @@ a passkey, and the page gives it to the program.
 
 A page keeps a person's API keys outside of its host
 ([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
-header, and the page puts in the key as `fetched` makes the request.
+header. `Signer` asks a second `cosmic machine`, in a host of its own,
+for the key of each such request before the browser makes it. So a page
+and an app share the rules for keys, sign-ins and renewals in
+[`internal/cosmic/machine_keys.tl`], and the programs, whose memory the
+page saves, never share a host with a key. That machine starts at the
+first request that needs it.
 
 A large program does not need to download in full before it starts.
 `cosmic pack --page` splits its database into parts, placing what

@@ -51,8 +51,8 @@ local record Service
 end
 
 local record Spec
-  --- The PEM of what the certificates of the service are verified against.
-  trust: string
+  --- The PEM of what the certificates of the service are verified against; nil in a page, whose browser verifies them.
+  trust?: string
   --- Returns the key for a host now.
   key: function(host: string): string?
   --- Keeps `key` for the host, or none with nil, and has the client store it with `state`.
@@ -120,11 +120,12 @@ local class SignIn
 
   --- Sends the form `fields` to `to`. Returns the status and the answer, which can have an `error`.
   function post(self, to: Url.Parts, fields: {Url.Pair}): (integer, {string: Json.Value}) | (nil, Failure)
+    local trust = self.spec.trust
     -- Not every service has a hybrid key exchange yet.
     local got, why = Oauth.post("https://" .. to.host .. to.path, fields, { timeout_ns = ANSWER_NS, classical = true,
-      request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-        return Http.request(method, url, { ...how, roots = "none", ca = self.spec.trust })
-      end })
+      request = if trust == nil then nil else function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+        return Http.request(method, url, { ...how, roots = "none", ca = trust })
+      end end })
     if got == nil then return nil, why end
     if got.status >= 500 or got.status == 429 then
       return nil, Failure.new("status " .. tostring(got.status))
@@ -233,10 +234,11 @@ local class SignIn
   --- Renews a token that ends soon. If the service refuses, the person is no longer signed in when the token ends. If the service
   --- does not answer, the old token stays, and a later request tries again.
   function renew(self)
+    local later = self.later
     if not self:due() or self.turn:acquire() == nil then return end
     local _ <close> = Defer.new(function() self.turn:release() end)
-    -- Another request can have done it meanwhile.
-    if self.ending or not self:due() then return end
+    -- Another request can have done it meanwhile, or got no answer.
+    if self.ending or self.later ~= later or not self:due() then return end
     local token, refresh, client = self.kept.token, self.kept.refresh, self.kept.client
     local said: {string: Json.Value} = {}
     if refresh ~= nil then

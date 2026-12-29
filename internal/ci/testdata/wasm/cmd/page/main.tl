@@ -8,6 +8,7 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
+local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -22,6 +23,19 @@ local Volume = require("cosmic.volume")
 local Watch = require("cosmic.watch")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
+
+--- The input of a machine, whose reads wait as one of its tasks.
+local class Requests is Stream.Reader
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    local ready, why = Poll.readable(0)
+    if ready == nil then return nil, why end
+    return Stream.from_fd(0):read(max_bytes)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
 
 --- Runs this program again as a child, with the word `word`.
 local function child(word: string, options: Child.Options): Child.Result
@@ -943,6 +957,12 @@ local function main(words: {string}): integer
     return 0
   end
   if word == "saved" then return saved() end
+  if word == "machine" then
+    -- As `cosmic machine` does for `Signer` of core/wasm/keys.mjs.
+    local requests: Requests = { skip = nil }
+    assert(Machine.serve(requests, Stream.to_fd(1)))
+    return 0
+  end
   if word == "echoes" then
     local count = 0
     for line in Stream.lines(Stream.from_fd(0)):each() do
