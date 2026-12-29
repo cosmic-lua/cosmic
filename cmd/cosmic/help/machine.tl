@@ -15,7 +15,8 @@
 ---
 --- `--socket <path>` gives the programs a Unix socket of this computer, and may be repeated. Any program can listen there,
 --- such as a proxy to an API or another machine. A program finds the paths with [`Machine.sockets`], by the name of the
---- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons.
+--- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons. The path of a folder gives all files in it
+--- whose names end with `.sock`, also those that come there later.
 ---
 --- `--listen <path>` creates a Unix socket and serves a machine to each client that connects, in place of standard input
 --- and output, until a signal arrives. A client can start any program with the rights of this user. To limit a client, run
@@ -46,7 +47,7 @@ local command: Flags.Command = {
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
-    ["--socket"] = { value = "path", about = "a Unix socket for the programs (repeatable)" },
+    ["--socket"] = { value = "path", about = "a Unix socket for the programs, or a folder of them (repeatable)" },
   },
 }
 

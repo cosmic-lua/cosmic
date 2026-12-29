@@ -18,6 +18,7 @@
 
 local Anthropic = require("cosmic.agent.anthropic")
 local type Auth = require("cosmic.agent.auth")
+local ClaudeCode = require("cosmic.agent.claude_code")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
@@ -68,9 +69,11 @@ local APIS <const>: {string: Api} = {
   openrouter = { provider = OpenRouter.provider, base_url = OpenRouter.base_url, sign = OpenRouter.sign },
 }
 
---- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter), or nil if `name` does
+--- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter, and claude/model is the
+--- Claude Code of [`cosmic.agent.claude_code`]), or nil if `name` does
 --- not identify one.
 function Choice.provider(name: string): string?
+  if name:sub(1, #ClaudeCode.PREFIX) == ClaudeCode.PREFIX then return "claude" end
   if name:find("/", 1, true) ~= nil then return "openrouter" end
   local found = Models.find(name)
   if found ~= nil then return found.provider end
@@ -127,8 +130,8 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
   end
   local named = wanted.provider or env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
-  if named ~= nil and APIS[named] == nil then
-    return refused("the provider must be anthropic, openai, gemini or openrouter, not " .. named)
+  if named ~= nil and named ~= "claude" and APIS[named] == nil then
+    return refused("the provider must be anthropic, openai, gemini, openrouter or claude, not " .. named)
   end
   local asked, kept = wanted.model, wanted.kept
   local name = asked or kept
@@ -144,6 +147,15 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
     end
   end
   local chosen = named or of or (if name == nil then wanted.otherwise or Choice.signed(env)[1] else nil end) or "anthropic"
+  if chosen == "claude" then
+    local model = name or Models.FIRST["claude"]!
+    if Choice.provider(model) ~= "claude" or model == ClaudeCode.PREFIX then
+      return refused(model .. " is not a model of Claude Code: use claude/opus, claude/sonnet or claude/haiku")
+    end
+    local start, absent = ClaudeCode.find(env)
+    if start == nil then return nil, absent, false end
+    return { provider = ClaudeCode.provider(start), model = model, sign = ClaudeCode.sign, base_url = "" }
+  end
   local api = APIS[chosen]
   if api == nil then return refused("there is no provider " .. chosen) end
   local model = name or Models.FIRST[chosen]!
