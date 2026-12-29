@@ -19,6 +19,8 @@
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
 ---
+--- A client can also name the services that the person signs in to, so that no program gets their tokens ([`Machine.Service`]).
+---
 --- A client can also give the machine a key of a person, which the programs use and are not told ([`Machine.Key`]):
 ---
 ---     {"id": "", "key": {"host": "api.example.com", "value": "sk-..."}}
@@ -81,6 +83,38 @@ local record Machine
     value?: string
   end
 
+  --- A service that a person signs in to with a program of the machine, by a flow of OAuth. If the program asks `token` for a
+  --- token, the machine keeps the token as the key for `host` ([`Machine.Key`]) and gives the program `key:HOST` in its place.
+  --- The machine also keeps the device code (RFC 8628), and gives `code:USER_CODE` in its place. It renews the token before the
+  --- token ends. If the person is not signed in, a GET or HEAD request to `host` that has the name of the token goes there
+  --- without it, and another one gets the status 401.
+  ---
+  --- The requests to the hosts of `code` and `token` go through the machine as those to a host with a key do, so a program must
+  --- trust the machine's certificates.
+  record Service
+    --- What a person calls it.
+    name: string
+    --- The host that takes the token, at port 443.
+    host: string
+    --- The address that gives a device code: an `https:` URL with no port and no query.
+    code: string
+    --- The address that gives a token, in the same form.
+    token: string
+    --- What the machine last told the client to keep ([`Machine.SignIn`]).
+    state?: string
+  end
+
+  --- The sign-in to a service has changed. The client stores it, and gives it back to the next machine: `state` in
+  --- [`Machine.Service`], after `key` in a [`Machine.Key`]. Both are secret.
+  record SignIn
+    --- The host of the service.
+    host: string
+    --- What the machine knows of the sign-in, as text.
+    state: string
+    --- The key for the host now; nil for none.
+    key?: string
+  end
+
   --- What a client asks of the program `id`; one of the other fields is set. Requests for a program that has ended
   --- are ignored, because the client may not know it has ended yet.
   record Request
@@ -96,9 +130,11 @@ local record Machine
     signal?: integer
     --- A key for the machine to keep. It is of no program, and `id` only names the request in an `error`.
     key?: Machine.Key
+    --- A service that the person can sign in to, with `id` as for `key`.
+    service?: Machine.Service
   end
 
-  --- What happened to the program `id`: one of `output`, `exit` and `error` is there.
+  --- What happened to the program `id`: one of `output`, `exit`, `error` and `sign_in` is there.
   record Event
     --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
@@ -111,6 +147,8 @@ local record Machine
     --- Why a request was refused. When a start request is refused, the program's `exit` follows, except when a
     --- program with that `id` is already running.
     error?: string
+    --- What to store of a sign-in. `id` is "".
+    sign_in?: Machine.SignIn
   end
 
   --- What [`Machine.call`] runs, and where its bytes go.
@@ -262,26 +300,28 @@ local class Kernel
     end
   end
 
-  function keep(self, key: Machine.Key): (true) | (nil, Failure)
+  --- The keys, which the first call opens.
+  function opened(self): (MachineKeys.Keys) | (nil, Failure)
     local keys = self.keys
-    if keys == nil then
-      local opened, why = require("internal.cosmic.machine_keys").open()
-      if opened == nil then return nil, why end
-      keys = opened
-      self.keys = opened
-    end
-    return keys:keep(key.host, key.value)
+    if keys ~= nil then return keys end
+    local opened, why = require("internal.cosmic.machine_keys").open(function(host: string, state: string, key?: string)
+      self:tell({ id = "", sign_in = { host = host, state = state, key = key } })
+    end)
+    if opened == nil then return nil, why end
+    self.keys = opened
+    return opened
   end
 
   function take(self, request: Machine.Request): (true) | (nil, Failure)
-    local start, input, signal, eof, key = request.start, request.input, request.signal, request.eof, request.key
+    local start, input, signal, eof = request.start, request.input, request.signal, request.eof
+    local key, service = request.key, request.service
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal, eof and key")
+      return nil, Failure.new("a request has one of start, input, signal, eof, key and service")
     end
     if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
@@ -301,9 +341,13 @@ local class Kernel
           return true
         end)
       end
-    elseif key ~= nil then
+    elseif key ~= nil or service ~= nil then
       return tried(function(): (true) | (nil, Failure)
-        return self:keep(key)
+        local keys, why = self:opened()
+        if keys == nil then return nil, why end
+        if key ~= nil then return keys:keep(key.host, key.value) end
+        local its = service!
+        return keys:serve({ name = its.name, host = its.host, code = its.code, token = its.token, state = its.state })
       end)
     elseif one ~= nil then
       one.input:close()
