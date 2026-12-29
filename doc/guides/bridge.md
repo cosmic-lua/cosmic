@@ -137,7 +137,8 @@ and `Sec-Fetch-Site: same-origin` itself.
 ## the program in Python
 
 This bridge has only Claude Code, and keeps one key: to choose a new
-passkey, delete `~/.use-bridge/key` and start it again. It needs Python
+passkey, delete `~/.use-bridge/key` and start it again. Do the same if
+`cosmic agent bridge` has stored more than one key there. It needs Python
 3.9 or later. Copy it to `bridge.py` and run `python3 bridge.py`.
 
 If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your

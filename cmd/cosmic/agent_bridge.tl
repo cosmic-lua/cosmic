@@ -7,7 +7,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Env = require("cosmic.env")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -69,13 +69,15 @@ local function conversation(value: Json.Value?): string
   return (Json.string_of(value) or ""):match("^[%x-]+$") or ""
 end
 
---- Returns the words that start Claude Code.
+--- Returns the words that start Claude Code, or nil and a Failure if `claude` is not in the PATH or an option has a NUL
+--- byte.
 local function claude(options: {string: Json.Value}): ({string}) | (nil, Failure)
   local program, missing = Proc.find("claude")
   if program == nil then return nil, missing end
   local words: mut {string} = { program, table.unpack(CLAUDE) }
   for field, option in pairs(OPTIONS) do
     local value = if field == "resume" then conversation(options[field]) else Json.string_of(options[field]) or "" end
+    if value:find("\0", 1, true) ~= nil then return nil, Failure.new(field .. " has a NUL byte") end
     if value ~= "" then words[#words + 1] = "--" .. option .. "=" .. value end
   end
   return words
@@ -152,7 +154,8 @@ local class Bridge
   end
 
   --- Returns the words that start Antigravity as an agent named `name`. A file describes this agent: it has the system
-  --- prompt and none of Antigravity's own tools for files, commands and the web.
+  --- prompt and none of Antigravity's own tools for files, commands and the web. Returns nil and a Failure if `agy` is not
+  --- in the PATH.
   function antigravity(self, options: {string: Json.Value}, name: string): ({string}) | (nil, Failure)
     local program, missing = Proc.find("agy")
     if program == nil then return nil, missing end
@@ -194,7 +197,7 @@ local class Bridge
   end
 
   --- Starts an agent, and returns what the page needs to know of it. `options` can hold only the fields of `OPTIONS`,
-  --- so the page cannot give Claude Code a tool of this computer.
+  --- so the page cannot give Claude Code a tool of this computer. Returns nil and a Failure if the program does not start.
   function start(self, options: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
     for id, agent in pairs(self.agents) do
       -- The page of this agent has been closed for a long time.
@@ -238,7 +241,9 @@ local class Bridge
     end)
     Poll.spawn(function()
       for line in Stream.lines(assert(process.stdout_stream), 1 << 30):each() do
-        agent.lines[#agent.lines + 1] = line
+        -- One line that JSON cannot hold would fail the answer for all agents.
+        local text = String.as_utf8(line)
+        agent.lines[#agent.lines + 1] = text
         self:tell()
       end
       local _, _ = process:wait()
@@ -300,7 +305,7 @@ local class Bridge
         local lines: {string} = if agent ~= nil then agent.lines else {} end
         local ended = agent == nil or agent.ended
         some = some or #lines > 0 or ended
-        out[id] = { lines = Json.array(table.move(lines, 1, #lines, 1, {})), ended = ended, why = if agent ~= nil and ended then String.trim(agent.why) else "" end }
+        out[id] = { lines = Json.array(table.move(lines, 1, #lines, 1, {})), ended = ended, why = if agent ~= nil and ended then String.trim(String.as_utf8(agent.why)) else "" end }
       end
       local left = until_ns - Clock.monotonic_ns()
       if some or left <= 0 then return out end

@@ -17,8 +17,9 @@ Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", let
 local STAND_IN <const> = [[
 #!/bin/sh
 printf '%s\n' "$*"
+trap 'echo > "$HOME/stopped"; exit 0' TERM
 while IFS= read -r line; do
-  case "$line" in *'"end"'*) echo 'no model' >&2; exit 3;; esac
+  case "$line" in *'"end"'*) printf 'cut \377\n'; printf 'no model \377\n' >&2; exit 3;; esac
   printf '%s\n' "$line"
 done
 ]]
@@ -31,14 +32,6 @@ local record Bridge
   --- The three lines that it printed.
   said: {string}
   code: string
-end
-
---- Returns a port that nothing uses.
-local function free_port(): integer
-  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(listener.address.port)
-  assert(listener:close())
-  return port
 end
 
 --- Sends a request to `bridge`, and returns the reply.
@@ -60,7 +53,9 @@ local function with(tmp: string, does: function(bridge: Bridge), site?: string)
   end
   local env = Test.environment()
   env["HOME"], env["PATH"] = tmp, tmp .. "/bin:/usr/bin:/bin"
-  local port = free_port()
+  local taken = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local port = assert(taken.address.port)
+  assert(taken:close())
   local started = Test.cosmic({ "agent", "bridge", "--port", tostring(port), "--site", site or "http://127.0.0.1:1/" }, {
     env = env, cwd = tmp, stdout = "stream", ends_with_parent = true, timeout_ns = Clock.seconds(60),
   })
@@ -141,6 +136,10 @@ local function test_a_page_signs_in_and_runs_claude_code(tmp: string)
     local words = lines[1]!
     assert(words:find("--tools= ", 1, true) ~= nil and words:find("--model=opus", 1, true) ~= nil and
         words:find("--system-prompt=words", 1, true) ~= nil, words)
+    -- Without any of these, Claude Code has tools or commands of the computer.
+    for _, option in ipairs({ "--strict-mcp-config", "--disable-slash-commands", "--setting-sources=user", '"deny":["Read"]' }) do
+      assert(words:find(option, 1, true) ~= nil, option .. " is not in " .. words)
+    end
     assert(words:find("resume", 1, true) == nil and words:find("Bash", 1, true) == nil, words)
     assert(lines[2]!:find('"subtype":"initialize","sdkMcpServers":["machine"]', 1, true) ~= nil, lines[2])
     assert(assert(Json.decode_object(lines[3]!))["message"] == "hello" and lines[3]!:find("more", 1, true) == nil, lines[3])
@@ -149,9 +148,13 @@ local function test_a_page_signs_in_and_runs_claude_code(tmp: string)
     -- An agent that fails tells its last words.
     local failing = start(bridge, headers, "{}")
     assert(ask(bridge, "POST", "/agents/" .. failing, headers, '{"type":"user","message":"end"}').status == 204)
-    local _, ended, why = heard(bridge, headers, failing, 3)
-    assert(ended and why == "no model", why)
+    local last, ended, why = heard(bridge, headers, failing, 100)
+    assert(last[3] == "cut \u{FFFD}", last[3])
+    assert(ended and why == "no model \u{FFFD}", why)
+    local nul = ask(bridge, "POST", "/agents", headers, '{"system":"a\\u0000b"}')
+    assert(nul.status == 500 and nul.body == "system has a NUL byte", nul.body)
     assert(ask(bridge, "DELETE", "/agents/" .. id, headers).status == 204)
+    assert(Fs.stat(tmp .. "/stopped") ~= nil, "the process has ended")
     assert(ask(bridge, "POST", "/agents/" .. id, headers, '{"type":"user","message":"hello"}').status == 404)
   end)
 end
@@ -206,5 +209,5 @@ local function test_the_command_line(tmp: string)
   local words = tool_fixture.cosmic(tmp, { "agent", "bridge", "8100" })
   assert(words.code == 2 and words.err:find("bridge: takes no words", 1, true) ~= nil, words.err)
   local port = tool_fixture.cosmic(tmp, { "agent", "bridge", "--port", "0" })
-  assert(port.code == 2, port.err)
+  assert(port.code == 2 and port.err:find("bridge: --port", 1, true) ~= nil, port.err)
 end
