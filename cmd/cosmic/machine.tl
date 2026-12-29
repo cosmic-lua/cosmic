@@ -105,6 +105,7 @@ local function offer(given: {string}): (true) | (nil, Failure)
   local paths: mut {string} = {}
   local taken: mut {string: string} = {}
   for _, one in ipairs(given) do
+    if one == "" then return nil, Failure.new("--socket needs the path of a socket") end
     local path, why = from_root(one)
     if path == nil then return nil, why end
     path = path:match("^(/.-)/*$") or path

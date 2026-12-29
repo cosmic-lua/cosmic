@@ -384,18 +384,22 @@ local class Kernel
     self.running[id] = one
     one.telling = Poll.spawn(function()
       local _ <close> = Defer.new(close)
+      local lost: Failure? = nil
       local feeding = Poll.spawn(function()
         while true do
           local bytes = one.input:receive()
           if bytes == nil or bytes == false then break end
-          if conn:write(bytes) == nil then return end
+          local put, broken = conn:write(bytes)
+          if put == nil then
+            if not closed then lost = lost or broken end
+            return
+          end
         end
         local _, _ = conn:shutdown("write")
       end)
-      local lost: Failure? = nil
       while true do
         local bytes, broken = conn:read()
-        if bytes == nil and not closed then lost = broken end
+        if bytes == nil and not closed then lost = lost or broken end
         if bytes == nil or bytes == false then break end
         self:tell({ id = id, output = Codec.base64(bytes), fd = 1 })
       end
@@ -406,8 +410,9 @@ local class Kernel
       feeding:cancel()
       input:close()
       self.running[id] = nil
-      if lost ~= nil then self:tell({ id = id, error = lost.message }) end
-      self:tell({ id = id, exit = if lost ~= nil then 1 else 0 end })
+      local trouble = lost
+      if trouble ~= nil then self:tell({ id = id, error = trouble.message }) end
+      self:tell({ id = id, exit = if trouble ~= nil then 1 else 0 end })
     end)
     return true
   end
