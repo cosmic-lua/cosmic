@@ -1,6 +1,6 @@
 # The image the glibc Linux legs of .github/workflows/ci.yml run in:
-# Ubuntu with the tools the actions and the build need already installed,
-# so a CI run installs nothing from a mirror. .github/workflows/ci-images.yml
+# Ubuntu with the tools the actions, the build and the tests (python3) need
+# already installed, so a CI run installs nothing from a mirror. .github/workflows/ci-images.yml
 # builds it for linux/amd64 and linux/arm64 and publishes it to GHCR; ci.yml
 # and internal/ci/jobs.tl name it by digest, and moving that digest is a deliberate edit.
 #
@@ -27,5 +27,5 @@ RUN --mount=type=secret,id=ca,required=true,mode=0444 \
     set -- -o Acquire::Retries=5 -o Acquire::https::CaInfo=/run/secrets/ca && \
     apt-get "$@" --error-on=any update && \
     DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --no-install-recommends \
-      ca-certificates curl git xz-utils zstd && \
+      ca-certificates curl git python3 xz-utils zstd && \
     rm -rf /var/lib/apt/lists/*
