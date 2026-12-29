@@ -164,6 +164,11 @@ local function test_a_module_that_needs_a_build(tmp: string)
   local named = run(dir, home, "named.tl")
   assert(named.code == 4 and (named.stderr or ""):find("cosmic has a module `lang.lexer` of its own", 1, true) ~= nil,
     tostring(named.stdout) .. tostring(named.stderr))
+  assert(Fs.remove(dir .. "/lang/lexer.tl"))
+  put(dir, { ["utf8.tl"] = "return 1\n", ["named.tl"] = 'local n = require("utf8")\nprint(n)\n' })
+  local library = run(dir, home, "named.tl")
+  assert(library.code == 4 and (library.stderr or ""):find("is named for `utf8`", 1, true) ~= nil,
+    tostring(library.stdout) .. tostring(library.stderr))
 end
 
 --- A program's main runs in a build of its tree, which has its documentation.

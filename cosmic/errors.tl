@@ -383,7 +383,8 @@ end
 --- Returns the module of chunk `name` in a run with no build of its tree, or nil for any other name.
 local function unbuilt(name: string): source_run.Chunk.Module?
   local running = source_run.chunk
-  return if running == nil then nil elseif name == source_run.main then running.main else running.modules[name] end
+  local module = if running == nil then nil elseif name == source_run.main then running.main else running.modules[name] end
+  return if module ~= nil and module.absent == true then nil else module end
 end
 
 --- Returns `cosmic: at <file>:<line>: <that line>` for line `line` of chunk `name`, or nil if the line cannot be

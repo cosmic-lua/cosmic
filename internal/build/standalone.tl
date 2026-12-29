@@ -2,8 +2,8 @@
 --- nothing else.
 ---
 --- `cosmic <file.tl>` runs a file in the same way, and gives it the modules of its project that it requires too
---- ([`standalone.reached`], [`standalone.compiled`]). Only a program's main, a test, and a file that reaches a template or
---- a declaration build the tree first, which stages the tree into its build directory and compiles every module in it.
+--- ([`standalone.reached`], [`standalone.compiled`]). Only a program's main, a test, and a file that reaches a template, a
+--- declaration or a module with a name of the tool's build the tree first, which stages the tree into its build directory and compiles every module in it.
 --- A standalone run fits a script whose job is to repair the tree: [`bin/zig`] rebuilds a stale core, so it cannot
 --- require a fresh core to run. A standalone run reads only the one file, checks and compiles it in memory with the
 --- embedded compiler, and calls it. Nothing is staged, no build directory is written, the tree around the file is never
@@ -277,20 +277,26 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   return code, ""
 end
 
+--- Returns whether the module name `name` is one of the tool's own, or of the language's libraries (`string`), which
+--- `require` gives in place of a project's.
+local function taken(name: string): boolean
+  return package.loaded[name] ~= nil or Store.holds(name) == true
+end
+
 --- Returns `file` (module `name`, with text `source`) and what it reaches in the project at the directory `root`, "."
 --- for the working directory. Reads the names from the tokens of each file, so it loads no checker. A file that does
 --- not lex reaches nothing, and the checker refuses it.
 ---
 --- Returns nil if the file runs only in a build of its tree: a program's main (`cmd/<name>/main.tl`, which serves
 --- `static/` and documents its program from the build), a test, and a file that reaches a module that the build makes
---- from another source than Teal (a template) or types from a declaration, or that has the name of one of the tool's
---- own modules (the build refuses a module of the checker's name, and runs the others).
+--- from another source than Teal (a template) or types from a declaration, or that has a name
+--- that is [`taken`].
 function standalone.reached(file: string, name: string, source: string, root: string): standalone.Reached?
   if name:match("_test$") ~= nil or ("." .. name):match("%.cmd%.[^.]+%.main$") ~= nil then
     return nil
   end
   local Nearby = require("lang.chunk_requires")
-  if Store.holds(name) == true then return nil end
+  if taken(name) then return nil end
   local modules: mut {string: source_run.Chunk.Module} = {}
   local requires: mut {string: {string}} = {}
   local pending: mut {{string}} = { { name, file, source } }
@@ -303,7 +309,7 @@ function standalone.reached(file: string, name: string, source: string, root: st
       if modules[required] ~= nil then continue end
       local near = Nearby.file({ root }, required)
       if near ~= nil then
-        if Store.holds(required) == true then return nil end
+        if taken(required) then return nil end
         modules[required] = { file = near.file, text = near.text, declared = false }
         pending[#pending + 1] = { required, near.file, near.text }
       else
