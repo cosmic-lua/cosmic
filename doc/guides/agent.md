@@ -103,8 +103,19 @@ export OPENROUTER_API_KEY="$(cat ~/.config/openrouter/key)"
 cosmic agent ask --model anthropic/claude-haiku-5.5 'hi'
 ```
 
-The model's name selects the provider: a name with a slash uses
-OpenRouter. `--provider anthropic|openai|gemini|openrouter` or
+To use the Claude Code of this computer, with the account that it is
+signed in to and no key, write `claude/` before the name of the model:
+
+```text
+cosmic agent ask --model claude/opus 'hi'
+```
+
+Claude Code answers, and `cosmic agent` still runs the tools and keeps
+the session. The session itself then runs without a sandbox, because
+Claude Code needs its own files; the tools keep theirs.
+
+The model's name selects the provider: any other name with a slash uses
+OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude` or
 `COSMIC_AGENT_PROVIDER` sets the provider directly. If you name no
 model, the agent uses the first of Anthropic, OpenAI, Google and
 OpenRouter that has a key set, and prints a line saying which. Each key

@@ -574,6 +574,15 @@ function Sessions.count(db: Sqlite.Handle, id: string): (integer) | (nil, Failur
   return rows[1]!:integer(1)
 end
 
+--- Returns the model that session `id` last used, or false if there is no such session.
+function Sessions.model(db: Sqlite.Handle, id: string): (string | false) | (nil, Failure)
+  local rows, why = db:rows("SELECT model FROM sessions WHERE id = ?1", { { text = id } })
+  if rows == nil then return nil, why end
+  local row = rows[1]
+  if row == nil then return false end
+  return row:text(1)
+end
+
 --- Loads session `id` and its messages in order. Returns nil and a failure if the session does not exist.
 function Sessions.load(db: Sqlite.Handle, id: string): (Sessions.Loaded) | (nil, Failure)
   local found, why = db:rows("SELECT model, restarts, ended FROM sessions WHERE id = ?1",
