@@ -7,7 +7,7 @@ It needs only the standard library of Python 3.9 or later, and no cosmic here: t
 PAGE is the page, which has a shell of the machine. With --site, the files of that site take its place. host.md describes the
 protocol. There is one more socket, `computer`, where the class Machine starts programs and connects to other sockets.
 """
-import argparse, base64, contextlib, hashlib, hmac, json, os, queue, secrets, signal, socket, subprocess, sys, threading
+import argparse, base64, contextlib, hashlib, hmac, json, os, queue, secrets, signal, socket, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -111,14 +111,19 @@ class Program:
         Program.all.add(self)
 
     def signal(self, number):
-        with contextlib.suppress(OSError):  # all may have ended
+        """Sends a signal to the program and what it started. Returns False if all have ended."""
+        try:
             os.killpg(self.process.pid, number)
+        except OSError:
+            return False
+        return True
 
     def close(self):
         self.signal(signal.SIGTERM)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            self.process.wait(GRACE)
-        self.signal(signal.SIGKILL)  # also for what it left in the background
+        until = time.monotonic() + GRACE
+        while self.signal(0) and time.monotonic() < until:
+            time.sleep(0.02)
+        self.signal(signal.SIGKILL)
 
     def feed(self, pieces):
         with contextlib.suppress(OSError), self.process.stdin as stdin:  # the program may read no more
@@ -126,7 +131,7 @@ class Program:
                 stdin.write(piece)
                 stdin.flush()
 
-    def attend(self, tell, feeding):
+    def attend(self, tell):
         def follow(stream, fd):
             for piece in iter(lambda: stream.read1(PIECE), b""):
                 tell(output=base64.b64encode(piece).decode(), fd=fd)
@@ -146,12 +151,14 @@ class Connection:
 
     def __init__(self, path):
         self.socket, self.closed, self.lost = connect(path), False, None
+        self.over = threading.Event()  # nothing more goes to the other end
 
     def signal(self, number):
         self.close()
 
     def close(self):
         self.closed = True
+        self.over.set()
         hang_up(self.socket)
 
     def feed(self, pieces):
@@ -161,8 +168,9 @@ class Connection:
             self.socket.shutdown(socket.SHUT_WR)
         except OSError as error:  # the other end can still have something to say
             self.lost = self.lost or error
+        self.over.set()
 
-    def attend(self, tell, feeding):
+    def attend(self, tell):
         with self.socket:
             try:
                 for piece in iter(lambda: self.socket.recv(PIECE), b""):
@@ -171,7 +179,7 @@ class Connection:
                 self.lost = self.lost or error
             if not self.closed and not self.lost:
                 tell(eof=True)
-                feeding.join()
+                self.over.wait()
         if self.closed or not self.lost:
             return 0
         tell(error=str(self.lost))
@@ -195,11 +203,12 @@ class Machine:
             with contextlib.suppress(OSError), self.client.makefile("rb") as lines:
                 for line in lines:
                     self.take(line)
-            with self.turn:
-                ending = [(spawn(one.close), attending) for one, _, attending in self.running.values()]
+            ending = [(spawn(one.close), attending) for one, _, attending in list(self.running.values())]
             for closing, attending in ending:
                 closing.join()
                 attending.join()
+            with self.turn:  # the last `exit` may be on its way
+                pass
 
     def take(self, line):
         id = ""
@@ -234,11 +243,11 @@ class Machine:
 
         def attend():
             ready.wait()
-            status = one.attend(lambda **event: self.tell(id, **event), feeding)
+            status = one.attend(lambda **event: self.tell(id, **event))
             pieces.put(None)
             self.tell(id, exit=status)
 
-        feeding = spawn(one.feed, iter(pieces.get, None))
+        spawn(one.feed, iter(pieces.get, None))
         self.running[id] = one, pieces, spawn(attend)
         ready.set()
 
@@ -518,12 +527,15 @@ def main():
     print(sign_in + ("" if page.keys.exists() else "#" + page.code))
     print(f"For a new app: {page.code}\nFor a new passkey: {sign_in}#{page.code}", flush=True)
     for one in signal.SIGTERM, signal.SIGHUP:
-        signal.signal(one, lambda *_: sys.exit())
+        if signal.getsignal(one) != signal.SIG_IGN:  # as nohup has it
+            signal.signal(one, lambda *_: sys.exit())
     try:
         page.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        for one in signal.SIGINT, signal.SIGTERM, signal.SIGHUP:  # a second one must not stop this
+            signal.signal(one, signal.SIG_IGN)
         for closing in [spawn(one.close) for one in list(Program.all)]:
             closing.join()
 
