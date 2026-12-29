@@ -3,7 +3,6 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -71,7 +70,7 @@ local function with_one(tmp: string, options: Options, in_python: boolean, does:
   local process: Child.Handle
   if in_python then
     local program, _ = Proc.find("python3")
-    if program == nil then return end
+    if program == nil then return Test.skip("this host has no python3") end
     process = assert(Child.start({ program, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, how))
   else
     local started = Test.cosmic({ "machine", table.unpack(words) }, how)
@@ -155,7 +154,7 @@ end
 --- Sends `lines` to the socket `computer`, and returns what it says until `last` is there, or a program has ended: `eof`, `error`, `exit` and
 --- the status, or the number of an output and its bytes in base64.
 local function told(socket: WebSocket.Socket, lines: string, last?: string): string
-  assert(socket:send(lines, "binary"))
+  if lines ~= "" then assert(socket:send(lines, "binary")) end
   local bytes = ""
   while bytes:find(last or '"exit".*\n') == nil do
     bytes = bytes .. assert(socket:receive(Clock.seconds(30))).data
@@ -190,20 +189,25 @@ local function test_serves_a_machine(tmp: string)
   end)
 end
 
---- The programs of a page end when it goes away without a word, and when the host ends.
+--- The programs of a page end when it goes away without a word, and when the host ends, also one that a shell started and
+--- that takes no SIGTERM.
 local function test_no_program_outlives_its_page(tmp: string)
   with(tmp, {}, function(page)
     local headers = sign_in(page)
-    -- Starts a program, and returns its number.
-    local function started(socket: WebSocket.Socket): integer
-      local one = told(socket, '{"id":"1","start":{"words":["sh","-c","echo $$; exec sleep 1000"]}}\n', '"output".*\n')
-      return assert(math.tointeger(tonumber((assert(Codec.unbase64(assert(one:match("^1 (.+)$")))):gsub("%s", "")))))
+    -- Starts a program that adds to the file `name` all the time.
+    local function start(socket: WebSocket.Socket, name: string)
+      local script = "trap '' TERM; while :; do echo; sleep 0.05; done > " .. name .. " & trap - TERM; echo up; wait"
+      local line = assert(Json.encode({ id = "1", start = { words = { "sh", "-c", script } } }))
+      assert(told(socket, line .. "\n", '"output".*\n') == "1 dXAK")
     end
-    local function ends(pid: integer)
-      for _ = 1, 500 do
-        local alive, _ = sys.kill(pid, 0)
-        if not alive then return end
-        assert(Clock.sleep(Clock.ms(20)))
+    -- An ended program can keep its number until its parent looks, so its number does not show whether it runs.
+    local function ends(name: string)
+      local path, before = page.home .. "/" .. name, -1
+      for _ = 1, 40 do
+        local size = #assert(Fs.read(path))
+        if size == before then return end
+        before = size
+        assert(Clock.sleep(Clock.ms(250)))
       end
       error("the program runs yet")
     end
@@ -211,13 +215,47 @@ local function test_no_program_outlives_its_page(tmp: string)
       local conn: Net.Conn = assert(Net.connect(Net.tcp("127.0.0.1", page.port)))
       local own = "localhost:" .. tostring(page.port)
       local gone = assert(WebSocket.client(conn, own, "/sockets/computer", { headers = headers, origin = "http://" .. own }))
-      local first = started(gone)
+      start(gone, "first")
       assert(conn:close())
-      ends(first)
-      local last = started(assert(open(page, "computer", headers)))
-      local _, _ = page.process:stop()
-      ends(last)
+      ends("first")
+      start(assert(open(page, "computer", headers)), "last")
+      -- The terminal of the host closes.
+      local _, _ = page.process:stop(sys.SIGHUP)
+      ends("last")
     end)
+  end)
+end
+
+--- A browser can cut a message into frames, with a ping between two of them.
+local function test_joins_frames(tmp: string)
+  with(tmp, {}, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local conn = assert(Net.connect(Net.tcp("127.0.0.1", page.port)))
+      local own = "localhost:" .. tostring(page.port)
+      local socket = assert(WebSocket.client(conn, own, "/sockets/computer", { headers = headers, origin = "http://" .. own }))
+      -- The mask of each frame is 0.
+      local function frame(head: integer, bytes: string)
+        assert(conn:write(string.char(head, 0x80 + #bytes) .. "\0\0\0\0" .. bytes))
+      end
+      frame(0x02, '{"id":"1","start":')
+      frame(0x89, "")
+      frame(0x00, '{"words":["sh","-c","exit 5"]}}\n')
+      -- This part is empty, and the message is not.
+      frame(0x80, "")
+      assert(told(socket, "") == "exit 5")
+      assert(socket:close())
+    end)
+  end)
+end
+
+--- The host in Python takes no key that is empty, because it would then need no code.
+local function test_needs_a_key(tmp: string)
+  with_one(tmp, {}, true, function(page)
+    for _, key in ipairs({ "", '"key":"",', '"key":null,' }) do
+      assert(ask(page, "POST", "/sign-in", {}, ('{%s"code":"%s"}'):format(key, page.code)).status == 400, key)
+    end
+    assert(Fs.stat(page.home .. "/.config/cosmic/page-keys") == nil)
   end)
 end
 

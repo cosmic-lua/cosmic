@@ -56,6 +56,7 @@ The host makes a code at each start, and prints the address
 a key: that of use.cosmic.as derives the key from a passkey, and that of
 host.py keeps a random one in the storage of the browser. The host stores the SHA-256 of a
 key that comes with the code, so that this key needs no code after that.
+An empty key is refused, because it would sign in everyone who sends none.
 The cookie has the name `page-PORT`, a random value, and
 `Path=/; HttpOnly; SameSite=Strict`.
 
@@ -77,7 +78,8 @@ of the page, but still reads them: the program can have more to say.
 Most languages have a library for WebSockets. Without one, a host needs
 four things of RFC 6455: the answer to the handshake, frames of all
 three lengths, the mask on the frames of the page, and messages that
-come in several frames. It answers a ping with a pong. A message of the
+come in several frames. It answers a ping with a pong, and a close with
+a close. A message of the
 page can have 64 MiB at most, because the reference host refuses a
 longer one.
 
@@ -130,7 +132,7 @@ The host answers with:
 The host ignores a line for an `id` that has ended. When the page sends
 no more or is gone, the host ends all of its programs and connections.
 Each `exit` comes before the empty message of the host. The programs
-also end when the host does.
+also end when the host does, by Ctrl-C or because its terminal closes.
 
 ## what a host can leave out
 

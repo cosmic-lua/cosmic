@@ -31,7 +31,7 @@ input { width: 100%; padding: 0; border: 0; outline: 0; background: none; font: 
 <script type="module">
 const show = text => { output.textContent += text; line.scrollIntoView(); };
 // The key signs this browser in. A new key needs the code once, which is in the address that the host prints.
-const key = localStorage.key ??= crypto.randomUUID() + crypto.randomUUID();
+const key = localStorage.sign_in ??= crypto.randomUUID() + crypto.randomUUID();
 const signed = await fetch('/sign-in', {method: 'POST', body: JSON.stringify({key, code: location.hash.slice(1)})});
 if (signed.ok) {
   history.replaceState(null, '', '/');
@@ -111,16 +111,14 @@ class Program:
         Program.all.add(self)
 
     def signal(self, number):
-        if self.process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(self.process.pid, number)
+        with contextlib.suppress(OSError):  # all may have ended
+            os.killpg(self.process.pid, number)
 
     def close(self):
         self.signal(signal.SIGTERM)
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             self.process.wait(GRACE)
-        except subprocess.TimeoutExpired:
-            self.signal(signal.SIGKILL)
+        self.signal(signal.SIGKILL)  # also for what it left in the background
 
     def feed(self, pieces):
         with contextlib.suppress(OSError), self.process.stdin as stdin:  # the program may read no more
@@ -137,9 +135,9 @@ class Program:
         if self.process.stderr:
             outputs.append(spawn(follow, self.process.stderr, 2))
         status = self.process.wait()
-        Program.all.discard(self)
         for output in outputs:
             output.join()
+        Program.all.discard(self)
         return status if status >= 0 else 128 - status
 
 
@@ -161,9 +159,8 @@ class Connection:
             for piece in pieces:
                 self.socket.sendall(piece)
             self.socket.shutdown(socket.SHUT_WR)
-        except OSError as error:
+        except OSError as error:  # the other end can still have something to say
             self.lost = self.lost or error
-            hang_up(self.socket)
 
     def attend(self, tell, feeding):
         with self.socket:
@@ -189,6 +186,8 @@ class Machine:
 
     def tell(self, id, **event):
         with self.turn, contextlib.suppress(OSError):  # if the client is gone, its requests end too
+            if "exit" in event:
+                self.running.pop(id, None)
             self.client.sendall(json.dumps({"id": id, **event}).encode() + b"\n")
 
     def serve(self):
@@ -196,7 +195,8 @@ class Machine:
             with contextlib.suppress(OSError), self.client.makefile("rb") as lines:
                 for line in lines:
                     self.take(line)
-            ending = [(spawn(one.close), attending) for one, _, attending in list(self.running.values())]
+            with self.turn:
+                ending = [(spawn(one.close), attending) for one, _, attending in self.running.values()]
             for closing, attending in ending:
                 closing.join()
                 attending.join()
@@ -236,7 +236,6 @@ class Machine:
             ready.wait()
             status = one.attend(lambda **event: self.tell(id, **event), feeding)
             pieces.put(None)
-            del self.running[id]
             self.tell(id, exit=status)
 
         feeding = spawn(one.feed, iter(pieces.get, None))
@@ -248,7 +247,7 @@ class WebSocket:
     """The end of the server of a WebSocket (RFC 6455)."""
 
     def __init__(self, reader, writer):
-        self.reader, self.writer, self.turn = reader, writer, threading.Lock()
+        self.reader, self.writer, self.turn, self.closed = reader, writer, threading.Lock(), False
 
     @staticmethod
     def accept(key):
@@ -263,7 +262,9 @@ class WebSocket:
         else:
             head = bytes([0x80 | kind, 127]) + size.to_bytes(8, "big")
         with self.turn:
-            self.writer.write(head + data)
+            if not self.closed:
+                self.closed = kind == 8
+                self.writer.write(head + data)
 
     def close(self):
         self.send((1000).to_bytes(2, "big"), 8)
@@ -286,8 +287,8 @@ class WebSocket:
             data = self.read(size)
             whole = int.from_bytes(data, "big") ^ int.from_bytes((mask * (size // 4 + 1))[:size], "big")
             data, kind = whole.to_bytes(size, "big"), first & 0x0F
-            if kind == 8:  # close
-                return
+            if kind == 8:
+                return self.close()
             if kind == 9:  # ping
                 self.send(data, 10)
             elif kind < 3:  # a part of a message
@@ -449,9 +450,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(404)
         try:
             given = json.loads(body)
-            key, code = str(given.get("key", "")), str(given.get("code", ""))
-        except (ValueError, AttributeError):
-            return self.answer(400, b"the body is not a JSON object")
+            key, code = given["key"], str(given.get("code", ""))
+            if not key or not isinstance(key, str):  # it would sign in everyone who sends none
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.answer(400, b"the body is not a JSON object with a key")
         session = self.server.sign_in(key, code)
         if not session:
             return self.answer(403)
@@ -463,6 +466,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Page(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128  # how many connections can wait
 
     def __init__(self, port, site, paths):
         super().__init__(("127.0.0.1", port), Handler)
@@ -471,6 +475,7 @@ class Page(ThreadingHTTPServer):
         config = os.environ.get("XDG_CONFIG_HOME", "")
         self.keys = (Path(config) if config.startswith("/") else Path.home() / ".config") / "cosmic" / "page-keys"
         self.code = secrets.token_urlsafe(16)  # with it, a new key can sign in
+        self.turn = threading.Lock()
         self.sessions = set()  # the cookies of those that are signed in
 
     def sockets(self):
@@ -483,13 +488,16 @@ class Page(ThreadingHTTPServer):
 
     def sign_in(self, key, code):
         """Returns the cookie of a new session, or None. A key needs the code only the first time."""
-        kept = self.keys.read_text().split() if self.keys.exists() else []
         hashed = hashlib.sha256(key.encode()).hexdigest()
-        if hashed not in kept:
-            if not hmac.compare_digest(code.encode(), self.code.encode()):
-                return None
-            self.keys.parent.mkdir(parents=True, exist_ok=True)
-            self.keys.write_text("\n".join([*kept, hashed]))
+        with self.turn:
+            kept = self.keys.read_text().split() if self.keys.exists() else []
+            if hashed not in kept:
+                if not hmac.compare_digest(code.encode(), self.code.encode()):
+                    return None
+                self.keys.parent.mkdir(parents=True, exist_ok=True)
+                new = self.keys.with_name(f"page-keys.{os.getpid()}")
+                new.write_text("\n".join([*kept, hashed]))
+                new.replace(self.keys)
         session = f"page-{self.port}={secrets.token_urlsafe(32)}"
         self.sessions.add(session)
         return session
@@ -509,7 +517,8 @@ def main():
     sign_in = page.origin + "/sign-in"
     print(sign_in + ("" if page.keys.exists() else "#" + page.code))
     print(f"For a new app: {page.code}\nFor a new passkey: {sign_in}#{page.code}", flush=True)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+    for one in signal.SIGTERM, signal.SIGHUP:
+        signal.signal(one, lambda *_: sys.exit())
     try:
         page.serve_forever()
     except KeyboardInterrupt:
