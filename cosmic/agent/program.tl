@@ -135,4 +135,19 @@ function Program.at(path: string): Program.Start
   end
 end
 
+--- Returns what starts the command `name` of the product `product`: on the machine at the socket `computer`
+--- ([`cosmic.machine`]), or else on this computer. Returns nil and why if it cannot start here. `model` is one of its
+--- models, and `env` reads an environment variable.
+function Program.find(name: string, product: string, model: string, env: function(string): string?): (Program.Start) | (nil, Failure)
+  local computer = Machine.sockets()["computer"]
+  if computer ~= nil then return Program.at(computer) end
+  if env("COSMIC_AGENT_HELD") == "1" then
+    return nil, Failure.new(product .. " cannot run in the sandbox of this session: name its model, as in --model " .. model .. ", and the session starts without that sandbox")
+  end
+  if Proc.find(name) == nil then
+    return nil, Failure.new(product .. " is not here: there is no " .. name .. " in the PATH")
+  end
+  return Program.here
+end
+
 return Program
