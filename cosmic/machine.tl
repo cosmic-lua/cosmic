@@ -87,7 +87,7 @@ local record Machine
   --- token, the machine keeps the token as the key for `host` ([`Machine.Key`]) and gives the program `key:HOST` in its place.
   --- The machine also keeps the device code (RFC 8628), and gives `code:USER_CODE` in its place. It renews the token before the
   --- token ends. If the person is not signed in, a GET or HEAD request to `host` that has the name of the token goes there
-  --- without it, and another one gets the status 401.
+  --- without it, and another one gets the status 401 with a message that ends with `how`.
   ---
   --- The requests to the hosts of `code` and `token` go through the machine as those to a host with a key do, so a program must
   --- trust the machine's certificates.
@@ -100,6 +100,8 @@ local record Machine
     code: string
     --- The address that gives a token, in the same form.
     token: string
+    --- A sentence for the person that says how to sign in, such as "To sign in, open the app GitHub.". Nil for none.
+    how?: string
     --- What the machine last told the client to keep ([`Machine.SignIn`]).
     state?: string
   end
@@ -347,7 +349,7 @@ local class Kernel
         if keys == nil then return nil, why end
         if key ~= nil then return keys:keep(key.host, key.value) end
         local its = service!
-        return keys:serve({ name = its.name, host = its.host, code = its.code, token = its.token, state = its.state })
+        return keys:serve({ name = its.name, host = its.host, code = its.code, token = its.token, how = its.how, state = its.state })
       end)
     elseif one ~= nil then
       one.input:close()

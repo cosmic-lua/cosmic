@@ -147,7 +147,8 @@ local function test_a_key_that_no_header_carries_is_refused(tmp: string)
 end
 
 --- A service that the test plays: `id.a.test` gives codes and tokens, and `api.a.test` takes them.
-local SERVICE <const>: Machine.Service = { name = "Service", host = "api.a.test", code = "https://id.a.test/code", token = "https://id.a.test/token" }
+local SERVICE <const>: Machine.Service = { name = "Service", host = "api.a.test", code = "https://id.a.test/code", token = "https://id.a.test/token",
+  how = "Open the app Service." }
 local FORM <const>, SIGNED <const> = "application/x-www-form-urlencoded", "Bearer key:api.a.test"
 
 local function post(path: string, form: string): Machine.Request
@@ -184,7 +185,7 @@ local function test_a_program_signs_in_and_gets_no_token(tmp: string)
     local read = ask({ id = "", service = SERVICE }, get("api.a.test", "Authorization", SIGNED))
     assert(read == "200 api.a.test none\n", read)
     local change = ask({ id = "post", start = { words = { "get.tl", "https://api.a.test/", "Authorization", SIGNED, "x" } } })
-    assert(change:find("401 ", 1, true) == 1 and change:find("win run Service", 1, true) ~= nil, change)
+    assert(change == '401 {"message":"You are not signed in to Service. Open the app Service."}\n', change)
     assert(#seen == 1, table.concat(seen, ", "))
 
     local code = ask(post("/code", "client_id=me"))
