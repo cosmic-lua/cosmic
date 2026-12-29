@@ -23,7 +23,7 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { p
 local EVENT <const> = Shape.record_of("cosmic.machine.Event")
 local KEY <const> = "sk-of-the-person-0123456789"
 
---- Sends each of its words, a URL and a header with its value, and prints what came.
+--- Sends a request to the URL of its first word, with a header and its value, and prints what came. A fourth word is a form to post.
 local PROGRAM <const> = [==[
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
@@ -34,18 +34,23 @@ return function(args: {string}): integer
     print(if fd == nil and errno == sys.EACCES then "closed to me" else "open" end)
     return 0
   end
-  local got, why = Http.get(args[1]!, { headers = { [args[2]!] = args[3]! }, timeout_ns = Clock.seconds(20) })
+  local got, why = Http.request(if args[4] ~= nil then "POST" else "GET" end, args[1]!, { headers = { [args[2]!] = args[3]! }, body = args[4], timeout_ns = Clock.seconds(20) })
   print(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(why) end)
   return 0
 end
 ]==]
 
---- Runs `body` with a machine, and what asks it: a function that sends requests and gives all that came until a program or a refusal ended.
-local function with_machine(tmp: string, body: function(ask: function(...: Machine.Request): string, seen: {string}))
+--- Runs `body` with a machine, and what asks it: a function that sends requests and gives all that came until a program or a refusal ended. `seen` has the
+--- credentials that the server got, and `stored` what the machine told to store. `answer` may answer a request to the server.
+local function with_machine(tmp: string, body: function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn}),
+                            answer?: function(req: Server.Request): Server.Reply?)
+  local stored: mut {Machine.SignIn} = {}
   local seen: mut {string} = {}
   local troubles = assert(Server.serving({
     tls = TlsFixture.certs(),
     handle = function(req: Server.Request): Server.Reply
+      local own = if answer ~= nil then answer(req) else nil end
+      if own ~= nil then return own end
       local sent = req.headers["authorization"] or req.headers["x-goog-api-key"] or req.headers["x-other"] or "none"
       seen[#seen + 1] = sent
       return { status = 200, body = (req.headers["host"] or "") .. " " .. sent }
@@ -72,11 +77,12 @@ local function with_machine(tmp: string, body: function(ask: function(...: Machi
           if line == nil then error(why) end
           assert(line ~= false, "the machine ended")
           local event = assert(Shape.decode_into(line, EVENT.spec))
+          if event.sign_in ~= nil then stored[#stored + 1] = event.sign_in! end
           if event.output ~= nil then said = said .. assert(Codec.unbase64(event.output)) end
           if event.error ~= nil then return "refused: " .. event.error end
           if event.exit ~= nil then return said end
         end
-      end, seen)
+      end, seen, stored)
       assert(assert(child.stdin_stream):close())
       assert(assert(child:wait()).code == 0)
     end)
@@ -137,5 +143,99 @@ local function test_a_key_that_no_header_carries_is_refused(tmp: string)
     assert(short:find("^refused: the key for api.a.test is not 16 to") ~= nil and short:find("short", 1, true) == nil, short)
     local address = ask({ id = "", key = { host = "127.0.0.1", value = KEY } })
     assert(address == "refused: a key is for the name of a host, such as api.example.com", address)
+  end)
+end
+
+--- A service that the test plays: `id.a.test` gives codes and tokens, and `api.a.test` takes them.
+local SERVICE <const>: Machine.Service = { name = "Service", host = "api.a.test", code = "https://id.a.test/code", token = "https://id.a.test/token" }
+local FORM <const>, SIGNED <const> = "application/x-www-form-urlencoded", "Bearer key:api.a.test"
+
+local function post(path: string, form: string): Machine.Request
+  return { id = "post", start = { words = { "get.tl", "https://id.a.test" .. path, "Content-Type", FORM, form } } }
+end
+
+--- Returns a server of the service, whose tokens end after `lasts()` seconds. `forms` receives the forms.
+local function service(forms: mut {string}, lasts: function(): integer?): function(req: Server.Request): Server.Reply?
+  local made = 0
+  return function(req: Server.Request): Server.Reply?
+    if req.headers["host"] ~= "id.a.test" or req.method ~= "POST" then return nil end
+    local form = assert(Stream.read_all(req.body))
+    forms[#forms + 1] = form
+    if req.path == "/code" then
+      return { status = 200, body = '{"device_code":"dc-secret","user_code":"AB-1","verification_uri":"https://a.test/","interval":1}' }
+    end
+    local ends = lasts()
+    if ends == nil then return { status = 400, body = '{"error":"authorization_pending"}' } end
+    if ends < 0 then return { status = 200, body = '{"error":"bad_refresh_token"}' } end
+    made = made + 1
+    local more = if ends > 0 then (',"expires_in":%d,"refresh_token":"refresh-secret-%d"'):format(ends, made) else "" end
+    return { status = 200, body = ('{"access_token":"token-secret-000%d","token_type":"bearer","scope":"x"%s}'):format(made, more) }
+  end
+end
+
+--- A program signs in and gets names alone. The token goes to the host of the service, and what is stored gives it to the next machine.
+local function test_a_program_signs_in_and_gets_no_token(tmp: string)
+  local lasts: integer? = nil
+  local forms: mut {string} = {}
+  local server = service(forms, function(): integer? return lasts end)
+  local last: Machine.SignIn? = nil
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
+    -- Without a sign-in, a read goes without the name, and a change does not go.
+    local read = ask({ id = "", service = SERVICE }, get("api.a.test", "Authorization", SIGNED))
+    assert(read == "200 api.a.test none\n", read)
+    local change = ask({ id = "post", start = { words = { "get.tl", "https://api.a.test/", "Authorization", SIGNED, "x" } } })
+    assert(change:find("401 ", 1, true) == 1 and change:find("win run Service", 1, true) ~= nil, change)
+    assert(#seen == 1, table.concat(seen, ", "))
+
+    local code = ask(post("/code", "client_id=me"))
+    assert(code:find('"device_code":"code:AB-1"', 1, true) ~= nil and code:find("secret", 1, true) == nil, code)
+    local poll = post("/token", "grant_type=device&device_code=code%3AAB-1&client_id=me")
+    local waits = ask(poll)
+    assert(waits == '400 {"error":"authorization_pending"}\n', waits)
+    assert(forms[2] == "grant_type=device&device_code=dc-secret&client_id=me", forms[2])
+    local other = ask(post("/token", "device_code=code%3AOLD&client_id=me"))
+    assert(other == '400 {"error":"expired_token"}\n' and #forms == 2, other)
+    lasts = 3600
+    local got = ask(poll)
+    assert(got:find('"access_token":"key:api.a.test"', 1, true) ~= nil and got:find("secret", 1, true) == nil, got)
+    local put = ask(get("api.a.test", "Authorization", SIGNED))
+    assert(put == "200 api.a.test Bearer " .. ("*"):rep(17) .. "\n" and seen[#seen] == "Bearer token-secret-0001", put)
+    last = stored[#stored]
+    assert(#stored == 2 and last!.host == "api.a.test" and last!.key == "token-secret-0001")
+  end, server)
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
+    ask({ id = "", key = { host = last!.host, value = last!.key } }, { id = "", service = { ...SERVICE, state = last!.state } }, get("api.a.test", "Authorization", SIGNED))
+    assert(seen[#seen] == "Bearer token-secret-0001" and #stored == 0, seen[#seen])
+  end, server)
+end
+
+--- A token that ends soon is renewed before its use. If the service refuses, the person is not signed in any more. A key that the person typed stays.
+local function test_a_token_is_renewed(tmp: string)
+  local lasts: integer? = 200
+  local forms: mut {string} = {}
+  local server = service(forms, function(): integer? return lasts end)
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
+    ask({ id = "", service = SERVICE }, post("/token", "grant_type=x&client_id=me"))
+    local use = get("api.a.test", "Authorization", SIGNED)
+    ask(use)
+    assert(seen[#seen] == "Bearer token-secret-0002" and forms[2] == "grant_type=refresh_token&refresh_token=refresh-secret-1&client_id=me", forms[2])
+    assert(stored[#stored]!.key == "token-secret-0002")
+    ask({ id = "", key = { host = "api.a.test", value = KEY } }, use)
+    assert(seen[#seen] == "Bearer " .. KEY and #forms == 2, "a key of the person's own")
+    ask({ id = "", key = { host = "api.a.test", value = "token-secret-0002" } }, use)
+    assert(#forms == 3 and seen[#seen] == "Bearer token-secret-0003", seen[#seen])
+    lasts = -1
+    local said = ask(use)
+    assert(said == "200 api.a.test none\n" and stored[#stored]!.key == nil, said)
+  end, server)
+end
+
+--- An address that is not one of https is refused, and a state that no machine gave too, without telling it.
+local function test_a_service_that_is_none_is_refused(tmp: string)
+  with_machine(tmp, function(ask: function(...: Machine.Request): string)
+    local plain = ask({ id = "", service = { ...SERVICE, token = "http://id.a.test/token" } })
+    assert(plain:find("^refused: an address of a service is an https URL") ~= nil, plain)
+    local state = ask({ id = "", service = { ...SERVICE, state = "state-secret" } })
+    assert(state == "refused: the state of the sign-in to Service is not one that a machine gave", state)
   end)
 end

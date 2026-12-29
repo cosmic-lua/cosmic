@@ -71,6 +71,25 @@ local record Credential
     head_ns: integer
     --- How long either side may send nothing.
     idle_ns: integer
+    --- Sees each request first. It may answer it, and the host then gets nothing of it.
+    first?: function(asked: Credential.Asked): Credential.Answer?
+  end
+
+  --- A request of a program, before its credential is put in.
+  record Asked
+    method: string
+    --- The path, still %-escaped, with no query.
+    path: string
+    --- The headers, by lowercased name. A change to them is a change to the request.
+    headers: mut {string: string}
+    --- Reads the body: nil if it fails or has more bytes than `most`.
+    body: function(most: integer): string?
+  end
+
+  --- An answer in the host's place, a JSON text.
+  record Answer
+    status: integer
+    body: string
   end
 end
 
@@ -405,11 +424,14 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   for _, one in ipairs(to.held) do
     secrets[#secrets + 1] = one
   end
-  local function refused(status: integer, why: string): string
+  local function answered(status: integer, kind: string, text: string)
     client:set_timeout(to.head_ns)
+    local _ = wire.send(client, { status = status, headers = { ["Content-Type"] = kind }, body = text, close = true,
+      method = method, version = version, date = Time.format_http(Clock.now_ns()) })
+  end
+  local function refused(status: integer, why: string): string
     local told = hidden(why, secrets)
-    local _ = wire.send(client, { status = status, headers = { ["Content-Type"] = "text/plain; charset=utf-8" },
-      body = told .. "\n", close = true, method = method, version = version, date = Time.format_http(Clock.now_ns()) })
+    answered(status, "text/plain; charset=utf-8", told .. "\n")
     return "refused: " .. told
   end
   local head, refusal = wire.read_head(input, LIMITS)
@@ -426,7 +448,32 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   if method == "HEAD" and head.length ~= 0 then
     return refused(400, "a HEAD request has no body")
   end
-  local headers, names, encoded = headers_to_send(head.headers, to.held)
+  local function continues()
+    if head.continue then
+      client:set_timeout(to.head_ns)
+      local _, _ = client:write("HTTP/1.1 100 Continue\r\n\r\n")
+    end
+  end
+  local given = head.headers
+  local first_look = to.first
+  if first_look ~= nil then
+    local copy: mut {string: string} = {}
+    for name, value in pairs(given) do
+      copy[name] = value
+    end
+    local asked: Credential.Asked = { method = method, path = head.path, headers = copy, body = function(most: integer): string?
+      if head.length == 0 then return "" end
+      local text, more = Stream.read_at_most(wire.body(input, head, continues), most)
+      return if text == nil or more then nil else text end
+    end }
+    local answer = first_look(asked)
+    if answer ~= nil then
+      answered(answer.status, "application/json", answer.body)
+      return ("answered %s: status %d"):format(method, answer.status)
+    end
+    given = asked.headers
+  end
+  local headers, names, encoded = headers_to_send(given, to.held)
   for _, form in ipairs(encoded) do
     secrets[#secrets + 1] = form
   end
@@ -439,12 +486,7 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To,
   local body: (string | Stream.Reader)? = nil
   local body_length: integer? = nil
   if head.length ~= 0 then
-    body = wire.body(input, head, function()
-      if head.continue then
-        client:set_timeout(to.head_ns)
-        local _, _ = client:write("HTTP/1.1 100 Continue\r\n\r\n")
-      end
-    end)
+    body = wire.body(input, head, continues)
     body_length = head.length
   elseif head.headers["content-length"] ~= nil then
     body = ""

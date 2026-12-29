@@ -4,6 +4,9 @@
 --- ([`internal.cosmic.relay_credential`]). Any other connection passes through as it is, to where this process would have
 --- connected.
 ---
+--- The services that a person signs in to ([`Machine.Service`] of [`cosmic.machine`]) go the same way: their tokens become keys
+--- ([`internal.cosmic.machine_sign_ins`]).
+---
 --- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
 --- alone. The proxy asks for a password, as each user of this computer reaches its port.
 
@@ -11,6 +14,7 @@ local Certificate = require("internal.cosmic.relay_certificate")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local type Config = require("internal.cosmic.relay_config")
+local SignIns = require("internal.cosmic.machine_sign_ins")
 local Connection = require("internal.cosmic.connection")
 local Credential = require("internal.cosmic.relay_credential")
 local Environment = require("cosmic.http.proxy")
@@ -86,7 +90,13 @@ end
 local class Keys
   --- What a program's environment has beside the machine's, to use the keys.
   env: {string: string}
-  --- Where a request goes that has a key, by the host.
+  --- The keys, by the host.
+  values: mut {string: string}
+  --- The services.
+  sign_ins: mut {SignIns.SignIn}
+  --- Tells the client what to store of a sign-in.
+  tell: function(host: string, state: string, key?: string)
+  --- Where a request goes that ends here, by the host.
   hosts: mut {string: Credential.To}
   authority: Certificate.Authority
   trust: string
@@ -103,16 +113,77 @@ local class Keys
       return nil, Failure.new("a key is for the name of a host, such as api.example.com")
     end
     if value == nil then
-      self.hosts[name] = nil
-      return true
+      self.values[name] = nil
+      return self:settle(name)
     end
     local unfit = RelayStart.secret_problem(value)
     if unfit ~= "" then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
-    local pair, unsigned = self.authority.sign({ name })
-    if pair == nil then return nil, unsigned end
-    local held: mut {Config.Credential} = { { name = "key:" .. name, host = name, given = "key:" .. name, value = value,
-      placeholder = string.rep("*", #value) } }
-    self.hosts[name] = { host = name, held = held, trust = self.trust, pair = pair, certs = nil, dial = nil, head_ns = HEAD_NS, idle_ns = IDLE_NS }
+    self.values[name] = value
+    return self:settle(name)
+  end
+
+  --- Has the requests to `name` end here if the host has a key or is one of a service.
+  function settle(self, name: string): (true) | (nil, Failure)
+    local value = self.values[name]
+    local served: mut {SignIns.SignIn} = {}
+    for _, one in ipairs(self.sign_ins) do
+      if one:has(name) then served[#served + 1] = one end
+    end
+    if value == nil and #served == 0 then
+      self.hosts[name] = nil
+      return true
+    end
+    local before = self.hosts[name]
+    local pair = if before ~= nil then before.pair else nil end
+    if pair == nil then
+      local signed, unsigned = self.authority.sign({ name })
+      if signed == nil then return nil, unsigned end
+      pair = signed
+    end
+    local held: mut {Config.Credential} = {}
+    if value ~= nil then
+      held[1] = { name = "key:" .. name, host = name, given = "key:" .. name, value = value, placeholder = string.rep("*", #value) }
+    end
+    self.hosts[name] = { host = name, held = held, trust = self.trust, pair = pair, certs = if before ~= nil then before.certs else nil end,
+      dial = nil, head_ns = HEAD_NS, idle_ns = IDLE_NS,
+      first = if #served == 0 then nil else function(asked: Credential.Asked): Credential.Answer?
+        for _, one in ipairs(served) do
+          local answer = one:first(name, asked)
+          if answer ~= nil then return answer end
+        end
+        return nil
+      end end }
+    return true
+  end
+
+  --- Takes a service, in place of the one with the same host.
+  function serve(self, service: SignIns.Service): (true) | (nil, Failure)
+    local made, why = SignIns.new(service, {
+      trust = self.trust,
+      key = function(host: string): string? return self.values[host] end,
+      keep = function(host: string, state: string, key?: string): (true) | (nil, Failure)
+        local kept, unkept = self:keep(host, key)
+        if kept == nil then return nil, unkept end
+        self.tell(host, state, key)
+        return true
+      end,
+    })
+    if made == nil then return nil, why end
+    local names = made:hosts()
+    for i, one in ipairs(self.sign_ins) do
+      if one.host == made.host then
+        for _, name in ipairs(one:hosts()) do
+          names[#names + 1] = name
+        end
+        table.remove(self.sign_ins, i)
+        break
+      end
+    end
+    self.sign_ins[#self.sign_ins + 1] = made
+    for _, name in ipairs(names) do
+      local settled, unsettled = self:settle(name)
+      if settled == nil then return nil, unsettled end
+    end
     return true
   end
 
@@ -136,7 +207,12 @@ local class Keys
     if near == nil or far == nil then return nil, why end
     self:runs(function()
       local held <close> = far
-      local _ = Credential.exchange(held, "", to, true)
+      local name = host:lower()
+      for _, one in ipairs(self.sign_ins) do
+        -- A new token gives the host a new place.
+        if one.host == name then one:renew() end
+      end
+      local _ = Credential.exchange(held, "", self.hosts[name] or to, true)
     end)
     return near
   end
@@ -155,8 +231,8 @@ local record MachineKeys
   type Keys = Keys
 end
 
---- Starts the proxy, with no key yet. In a task of [`Poll.run`].
-function MachineKeys.open(): (Keys) | (nil, Failure)
+--- Starts the proxy, with no key yet. `tell` receives what the client stores of a sign-in. In a task of [`Poll.run`].
+function MachineKeys.open(tell: function(host: string, state: string, key?: string)): (Keys) | (nil, Failure)
   if Pages.browser then
     return nil, Failure.new("in a page, the page keeps the keys (keys.mjs) and not the machine")
   end
@@ -181,7 +257,7 @@ function MachineKeys.open(): (Keys) | (nil, Failure)
   for _, name in ipairs(Certificate.VARIABLES) do
     env[name] = dir .. "/" .. RelayStart.TRUSTED
   end
-  local keys: Keys = { env = env, hosts = {}, authority = authority, trust = trust, dir = dir, listener = listener, tasks = {} }
+  local keys: Keys = { env = env, values = {}, sign_ins = {}, tell = tell, hosts = {}, authority = authority, trust = trust, dir = dir, listener = listener, tasks = {} }
   local options: Proxy.Options = { password = password, timeouts = { idle_ns = IDLE_NS },
     dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
       return keys:reach(host, port, timeout_ns)
