@@ -6,6 +6,7 @@ local Failure = require("cosmic.failure")
 local Github = require("cosmic.github")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Url = require("cosmic.url")
 
 local record github_fixture
   --- A request sent to GitHub's API.
@@ -16,7 +17,7 @@ local record github_fixture
     url: string
     --- Its headers.
     headers: {string:string}
-    --- The JSON body, or `{}` if none.
+    --- The JSON object or the form that it sends, or `{}` if none.
     body: {string: Json.Value}
     --- The maximum number of bytes read from the reply.
     max_bytes?: integer
@@ -40,7 +41,17 @@ function github_fixture.fake(replies: {github_fixture.Reply}, sent: mut {github_
     local reply = replies[#sent + 1]
     local body: {string: Json.Value} = {}
     local given = how.body
-    if given is string then body = assert(Json.decode_object(given)) end
+    if given is string then
+      if (how.headers or {})["Content-Type"] == "application/x-www-form-urlencoded" then
+        local form: mut {string: Json.Value} = {}
+        for _, pair in ipairs(assert(Url.decode_query(given)).pairs) do
+          form[pair.name] = pair.value
+        end
+        body = form
+      else
+        body = assert(Json.decode_object(given))
+      end
+    end
     sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body, max_bytes = how.max_bytes,
       classical = how.classical }
     if reply == nil then return nil, Failure.new("no reply for " .. url) end

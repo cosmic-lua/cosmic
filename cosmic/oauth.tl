@@ -1,7 +1,7 @@
 --- Shared OAuth 2.0 client operations: random state, PKCE (RFC 7636), fetching a metadata document, posting a form to
---- a token endpoint, and reading its reply (RFC 6749 section 5). The grant itself (authorization code, device code,
---- refresh token, or JWT) stays with the caller: [`cosmic.mcp.oauth`], [`Web.oidc`], [`cosmic.github_device`] and
---- [`cosmic.agent.auth`].
+--- a token endpoint, and reading its reply (RFC 6749 section 5). The device flow (RFC 8628) is here whole. Any other
+--- grant (authorization code, refresh token, or JWT) stays with the caller: [`cosmic.mcp.oauth`], [`Web.oidc`],
+--- [`cosmic.github_device`] and [`cosmic.agent.auth`].
 ---
 ---     local pkce = assert(Oauth.pkce())
 ---     local state = assert(Oauth.random(16))
@@ -16,10 +16,18 @@
 ---     }, { client_id = client_id, timeout_ns = Clock.seconds(30) }))
 ---     local tokens = assert(Oauth.tokens(got))
 ---
+--- The device flow is for a program that no browser can come back to. The person enters a code at the server:
+---
+---     local how: Oauth.PostOptions = { client_id = client_id, timeout_ns = Clock.seconds(30) }
+---     local code = assert(Oauth.device_code(device_endpoint, {}, how))
+---     print("Enter " .. code.user_code .. " at " .. code.verification_uri)
+---     local signed_in = assert(Oauth.device_tokens(token_endpoint, code, how))
+---
 --- No failure names a secret, a code or a verifier; what a token
 --- endpoint says of itself is quoted and cut short.
 --- @public
 
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local clip <const> = require("internal.cosmic.clip").quoted
 local Failure = require("cosmic.failure")
@@ -101,6 +109,21 @@ local record Oauth
     --- The ID token of an OpenID Connect reply.
     id_token?: string
   end
+
+  --- The codes that start a device flow, from [`Oauth.device_code`]. A program can store them and call
+  --- [`Oauth.device_tokens`] after a restart.
+  record DeviceCode
+    --- The code that gets the token. It is a secret, so do not show it.
+    device_code: string
+    --- The code that the person enters, such as `WDJB-MJHT`.
+    user_code: string
+    --- The address where the person enters the code.
+    verification_uri: string
+    --- When both codes stop working, in Unix seconds.
+    expires_at: integer
+    --- The minimum time between two requests for the token, in seconds.
+    interval_seconds: integer
+  end
 end
 
 --- Maximum bytes [`Oauth.document`] reads, and the default limit for [`Oauth.post`] replies.
@@ -149,9 +172,8 @@ function Oauth.document(url: string, opts: Oauth.GetOptions): (Oauth.Document) |
   return { status = 200, object = object }
 end
 
---- Posts `form` (form-encoded) to the token endpoint `url` with the client credentials from `opts`, without following
---- redirects. Returns the reply regardless of status, or nil and a failure if no reply arrives.
-function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Reply) | (nil, Failure)
+--- Posts `form` as [`Oauth.post`] does. A failure names `endpoint`.
+local function send_form(endpoint: string, url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Reply) | (nil, Failure)
   local pairs_: mut {Url.Pair} = {}
   for _, pair in ipairs(form) do
     pairs_[#pairs_ + 1] = pair
@@ -162,7 +184,7 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   }
   local id, secret = opts.client_id, opts.client_secret
   if secret ~= nil then
-    if id == nil then error("oauth: client_secret requires client_id", 2) end
+    if id == nil then error("oauth: client_secret requires client_id", 3) end
   end
   if secret ~= nil and id ~= nil and opts.secret_in_form ~= true then
     -- RFC 6749 section 2.3.1: each half form-encoded before it is joined.
@@ -176,7 +198,15 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   local got, why = send("POST", url, { timeout_ns = opts.timeout_ns, follow = false,
     max_bytes = opts.max_bytes or MAX_BYTES, body = Url.encode_query(pairs_), headers = headers,
     classical = opts.classical })
-  if got == nil then return nil, Failure.within(why, "oauth: the token endpoint") end
+  if got == nil then return nil, Failure.within(why, "oauth: " .. endpoint) end
+  return got
+end
+
+--- Posts `form` (form-encoded) to the token endpoint `url` with the client credentials from `opts`, without following
+--- redirects. Returns the reply regardless of status, or nil and a failure if no reply arrives.
+function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Reply) | (nil, Failure)
+  local got, why = send_form("the token endpoint", url, form, opts)
+  if got == nil then return nil, why end
   return got
 end
 
@@ -186,6 +216,13 @@ function Oauth.error_of(got: Http.Reply): string?
   local object = Json.decode_object(got.body)
   if object == nil then return nil end
   return Json.string_of(object["error"])
+end
+
+--- Returns the member `name` of `object` if it is a whole number above 0, at most 2^32, or nil.
+local function positive(object: {string: Json.Value}, name: string): integer?
+  local n = Json.integer_of(object[name])
+  if n ~= nil and n > 0 then return math.min(n, LONGEST_LIFE) end
+  return nil
 end
 
 --- Returns the tokens granted by a token endpoint reply `got`. Fails if the status is not 200, the body is not a JSON
@@ -211,11 +248,6 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   if object["token_type"] ~= nil and (kind == nil or kind:lower() ~= "bearer") then
     return refuse("the token endpoint returned a token_type that is not Bearer")
   end
-  local function positive(name: string): integer?
-    local n = Json.integer_of(object[name])
-    if n ~= nil and n > 0 then return math.min(n, LONGEST_LIFE) end
-    return nil
-  end
   local scopes: {string}? = nil
   local scope = Json.string_of(object["scope"])
   if scope ~= nil then
@@ -225,9 +257,86 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
     end
     scopes = list
   end
-  return { access_token = access, token_type = kind, expires_in_seconds = positive("expires_in"),
-    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in_seconds = positive("refresh_token_expires_in"),
+  return { access_token = access, token_type = kind, expires_in_seconds = positive(object, "expires_in"),
+    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in_seconds = positive(object, "refresh_token_expires_in"),
     scopes = scopes, id_token = Json.string_of(object["id_token"]) }
+end
+
+local function now_s(): integer
+  return Clock.now_ns() // Clock.seconds(1)
+end
+
+--- Starts a device flow (RFC 8628) at the device authorization endpoint `url`, and returns the codes. `form` has the
+--- fields beside the client ID, such as `scope`. Show the person `user_code` and `verification_uri`, then call
+--- [`Oauth.device_tokens`]. If the reply does not say how long the codes last, they last 15 minutes.
+function Oauth.device_code(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Oauth.DeviceCode) | (nil, Failure)
+  local got, why = send_form("the device endpoint", url, form, opts)
+  if got == nil then return nil, why end
+  local said, _ = Json.decode_object(got.body)
+  local object = said or {}
+  local device, user = Json.string_of(object["device_code"]), Json.string_of(object["user_code"])
+  local uri = Json.string_of(object["verification_uri"])
+  if device == nil or user == nil or uri == nil then
+    local err = Json.string_of(object["error"])
+    if err == nil then
+      return refuse("the device endpoint returned HTTP " .. tostring(got.status) .. " with no device code")
+    end
+    return refuse("the device endpoint refused: " .. Oauth.refusal(err, Json.string_of(object["error_description"])))
+  end
+  return { device_code = device, user_code = user, verification_uri = uri,
+    expires_at = now_s() + (positive(object, "expires_in") or 900), interval_seconds = positive(object, "interval") or 5 }
+end
+
+--- Waits until the person has entered `code`, and returns the tokens from the token endpoint `url`. Asks again if a
+--- request fails or the server is busy, because the person may already be at the server.
+---
+--- Returns nil and a failure if the person or the server refuses. The failure's kind is "timeout" if the code expired,
+--- and "cancelled" if the wait was cancelled; the code still works after a cancelled wait. Calls `goes_on` before and
+--- after each request. If it fails, the wait ends with its failure.
+function Oauth.device_tokens(url: string, code: Oauth.DeviceCode, opts: Oauth.PostOptions,
+                             goes_on?: function(): (true) | (nil, Failure)): (Oauth.Tokens) | (nil, Failure)
+  local form: {Url.Pair} = { { name = "grant_type", value = "urn:ietf:params:oauth:grant-type:device_code" },
+    { name = "device_code", value = code.device_code } }
+  local every = math.max(1, code.interval_seconds)
+  local lost: Failure? = nil
+  while now_s() < code.expires_at do
+    local slept, cancelled = Clock.sleep(Clock.seconds(every))
+    if slept == nil then return nil, cancelled end
+    if goes_on ~= nil then
+      local on, given_up = goes_on()
+      if on == nil then return nil, given_up end
+    end
+    local got, unsent = Oauth.post(url, form, opts)
+    if goes_on ~= nil then
+      local on, given_up = goes_on()
+      if on == nil then return nil, given_up end
+    end
+    if got == nil then
+      lost = unsent
+      continue
+    end
+    local object = Json.decode_object(got.body)
+    -- A server between may answer with a page of its own.
+    if object == nil or got.status >= 500 or got.status == 429 then
+      lost = Failure.new("oauth: the token endpoint returned HTTP " .. tostring(got.status))
+      continue
+    end
+    lost = nil
+    local err = Json.string_of(object["error"])
+    if err == nil then return Oauth.tokens(got) end
+    if err == "slow_down" then
+      every = math.max(every + 5, positive(object, "interval") or 0)
+    elseif err == "access_denied" then
+      return refuse("the sign-in was cancelled")
+    elseif err == "expired_token" then
+      break
+    elseif err ~= "authorization_pending" then
+      -- The code alone: a description may quote the device code.
+      return refuse("the token endpoint refused: " .. Oauth.refusal(err))
+    end
+  end
+  return nil, Failure.timeout("oauth: the code expired: start again" ..
+      (if lost ~= nil then "; the last request failed: " .. tostring(lost) else "" end))
 end
 
 return Oauth
