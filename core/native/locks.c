@@ -35,12 +35,6 @@ struct locked_file {
   struct locked_file *next;
 };
 
-#if defined(__APPLE__)
-#define ONE_LIST true
-#else
-#define ONE_LIST false
-#endif
-
 static struct locked_file **place_of (cosmic_host *host, dev_t dev, ino_t ino) {
   struct locked_file **at = &host->locks;
   while (*at != NULL && ((*at)->dev != dev || (*at)->ino != ino)) at = &(*at)->next;
@@ -134,8 +128,10 @@ static struct locked_file **entered (cosmic_host *host, const struct open *open)
  * The system's own is of the open file too. */
 uint32_t host_lock_whole (cosmic_host *host, struct open *open, char kind) {
   int how = (kind == 'w' ? LOCK_EX : kind == 'r' ? LOCK_SH : LOCK_UN) | LOCK_NB;
-  bool had = open->locked != '\0', takes = kind != 'u';
-  if (!ONE_LIST || open->fd < 0 || open->is != IS_FILE || (!had && !takes)) {
+  bool takes = kind != 'u';
+#if defined(__APPLE__)
+  bool had = open->locked != '\0';
+  if (open->fd < 0 || open->is != IS_FILE || (!had && !takes)) {
     if (open->fd >= 0 && flock(open->fd, how) != 0) return host_errno(errno);
     open->locked = takes ? kind : '\0';
     return 0;
@@ -158,6 +154,12 @@ uint32_t host_lock_whole (cosmic_host *host, struct open *open, char kind) {
   lapse(at);
   pthread_mutex_unlock(&host->locks_lock);
   return trouble;
+#else
+  (void)host;
+  if (open->fd >= 0 && flock(open->fd, how) != 0) return host_errno(errno);
+  open->locked = takes ? kind : '\0';
+  return 0;
+#endif
 }
 
 /* Takes, changes or gives up a lock. `kind` is `r`, `w`, `u`, or `q`, which
