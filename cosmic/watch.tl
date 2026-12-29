@@ -215,21 +215,27 @@ local class Watcher
     local function file(st: sys.Stat): string
       return ("%d %d %s"):format(st.dev, st.ino, tostring(whole))
     end
-    local there, there_why, there_errno = sys.lstat(path)
-    if there == nil then return nil, there_why, there_errno end
-    local before = self.apart[file(there)]
-    if before ~= nil then return before end
-    local id, why, errno = sys.watch_add(self.fd, path, whole)
-    if id == nil then return nil, why, errno end
-    -- One of a volume has no descriptor. Another file may have come to the path since the look above.
-    if id > 0xffffffff then return id end
-    local st, _, _ = sys.fstat(id)
-    if st ~= nil then
-      local name = file(st)
-      self.known[id] = name
-      self.apart[name] = id
+    for _ = 1, TRIES_MOST do
+      local there, there_why, there_errno = sys.lstat(path)
+      if there == nil then return nil, there_why, there_errno end
+      local before = self.apart[file(there)]
+      if before ~= nil then return before end
+      local id, why, errno = sys.watch_add(self.fd, path, whole)
+      if id == nil then return nil, why, errno end
+      -- One of a volume has no descriptor.
+      if id > 0xffffffff then return id end
+      -- The system opens the file and then watches it. If another takes its place between the two, nothing tells of it. So the
+      -- file that is watched has to be the one at the path still.
+      local st, _, _ = sys.fstat(id)
+      local now, _, _ = sys.lstat(path)
+      if st ~= nil and now ~= nil and file(st) == file(now) then
+        self.known[id] = file(st)
+        self.apart[file(st)] = id
+        return id
+      end
+      local _, _ = sys.watch_remove(self.fd, id)
     end
-    return id
+    return nil, sys.errno_message(sys.ENOENT), sys.ENOENT
   end
 
   --- Has the system watch no more what is in `before` and in no place now.
