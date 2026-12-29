@@ -309,25 +309,25 @@ end
 local function test_what_a_run_spent_is_read_from_its_session()
   local db = assert(Sqlite.memory())
   assert(db:exec([[
-CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT);
-CREATE TABLE requests (session INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
+CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);
+CREATE TABLE requests (session TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
   cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
-CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT, shown TEXT);
-CREATE TABLE messages (session INTEGER, seq INTEGER, message TEXT);
-INSERT INTO messages VALUES (2, 1, '{"role":"user","content":"a compaction"}'),
-  (2, 2, '{"role":"assistant","content":[{"type":"compaction","content":"before"},{"type":"text","text":"hi"}]}'),
-  (2, 3, '{"role":"assistant","content":[{"type":"text","text":"compaction"}]}'),
-  (2, 4, '{"role":"assistant","content":[{"type":"compaction","content":"again"}]}'),
-  (1, 1, '{"role":"assistant","content":[{"type":"compaction","content":"another"}]}');
-INSERT INTO sessions VALUES (1, '/tmp/bench-a-todos-1'), (2, '/tmp/bench-a-todos-2');
-INSERT INTO requests VALUES (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 529), (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 200),
-  (2, 10, 1, 100, 5, NULL, 0.25, 1500, 200), (2, 20, 2, 200, NULL, 7, 0.5, 500, 200),
-  (1, 999, 999, 999, 999, 999, 9.0, 9, 200);
-INSERT INTO outputs (session, tool, input, text) VALUES (2, 'run', '{}', 'The checker refused the snippet, so it did not run:
+CREATE TABLE outputs (session TEXT, tool TEXT, input TEXT, text TEXT, shown TEXT);
+CREATE TABLE messages (session TEXT, seq INTEGER, message TEXT);
+INSERT INTO messages VALUES ('a2', 1, '{"role":"user","content":"a compaction"}'),
+  ('a2', 2, '{"role":"assistant","content":[{"type":"compaction","content":"before"},{"type":"text","text":"hi"}]}'),
+  ('a2', 3, '{"role":"assistant","content":[{"type":"text","text":"compaction"}]}'),
+  ('a2', 4, '{"role":"assistant","content":[{"type":"compaction","content":"again"}]}'),
+  ('z1', 1, '{"role":"assistant","content":[{"type":"compaction","content":"another"}]}');
+INSERT INTO sessions VALUES ('z1', '/tmp/bench-a-todos-1'), ('a2', '/tmp/bench-a-todos-2');
+INSERT INTO requests VALUES ('a2', NULL, NULL, NULL, NULL, NULL, NULL, 0, 529), ('a2', NULL, NULL, NULL, NULL, NULL, NULL, 0, 200),
+  ('a2', 10, 1, 100, 5, NULL, 0.25, 1500, 200), ('a2', 20, 2, 200, NULL, 7, 0.5, 500, 200),
+  ('z1', 999, 999, 999, 999, 999, 9.0, 9, 200);
+INSERT INTO outputs (session, tool, input, text) VALUES ('a2', 'run', '{}', 'The checker refused the snippet, so it did not run:
 -e:1: x (view_written): y
 -e:2: z (view_written): w
--e:3: q (semicolon): r'), (2, 'bash', '', ''), (2, 'run', '{"code":"Host.bash(\\"ls\\")"}', 'ok'),
-  (2, 'run', '{"code":"Host.grep(\"a\", Host.find(\".\")) Host.grep(\"b\", {}) local c: {Host.Count} = MyHost.top()\nHost.write(\"x\", \"\")"}', 'ok'), (1, 'read', '', '');
+-e:3: q (semicolon): r'), ('a2', 'bash', '', ''), ('a2', 'run', '{"code":"Host.bash(\\"ls\\")"}', 'ok'),
+  ('a2', 'run', '{"code":"Host.grep(\"a\", Host.find(\".\")) Host.grep(\"b\", {}) local c: {Host.Count} = MyHost.top()\nHost.write(\"x\", \"\")"}', 'ok'), ('z1', 'read', '', '');
 ]]))
   local s = assert(Agent.spent_in(db, "bench-a-todos-2"))
   assert(s.requests == 4 and s.input == 30 and s.output == 3 and s.cache_read == 300 and s.cache_write == 12)
@@ -699,10 +699,10 @@ end
 local function test_a_runs_refusals_name_their_causes_and_guesses()
   local db = assert(Sqlite.memory())
   assert(db:exec([[
-CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT);
-CREATE TABLE requests (session INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
+CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);
+CREATE TABLE requests (session TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
   cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
-CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT, shown TEXT);
+CREATE TABLE outputs (session TEXT, tool TEXT, input TEXT, text TEXT, shown TEXT);
 INSERT INTO sessions VALUES (1, '/tmp/bench-a-json-1');
 INSERT INTO requests VALUES (1, 1, 1, 1, 1, 1, 0.1, 100, 200);
 INSERT INTO outputs (session, tool, input, text) VALUES

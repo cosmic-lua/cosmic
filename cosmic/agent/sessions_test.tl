@@ -97,7 +97,7 @@ local function test_ids_that_are_numbers_become_text(tmp: string)
   assert(#assert(db:rows("SELECT typeof(session) FROM requests WHERE typeof(session) = 'text'")) == 1)
   -- What the steps make is what a new database has.
   local function schema(one: Sqlite.Handle): string
-    return assert(one:rows("SELECT group_concat(name || ' ' || type, ', ' ORDER BY name) FROM sqlite_schema"))[1]!:text(1)
+    return assert(one:rows("SELECT group_concat(coalesce(sql, name), '; ' ORDER BY name) FROM sqlite_schema"))[1]!:text(1)
   end
   assert(schema(db) == schema(shape))
 end

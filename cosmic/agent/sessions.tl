@@ -7,8 +7,8 @@
 --- Each tool's full output is also stored in `outputs` and indexed for full-text search (FTS5, trigram). The model
 --- reads a short excerpt first and fetches the rest with Host.output or Host.history in run when needed.
 ---
----     sessions      id (text: a new one such as k3x9a, or one that the
----                   program that started it chose), cwd, started (Unix time), model (the last used),
+---     sessions      id (text: a new one such as k3x9a, or the one
+---                   that was given to Sessions.start), cwd, started (Unix time), model (the last used),
 ---                   restarts and ended (of the last turn)
 ---     messages      session, seq (from 1), message (JSON), at (when it came,
 ---                   Unix ms), model (of a reply)
