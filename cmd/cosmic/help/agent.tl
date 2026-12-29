@@ -66,6 +66,7 @@
 ---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs cosmic.agent.openrouter`) takes a maker and model
 ---   (`anthropic/claude-haiku-5.5`), any model that takes tools. `claude/opus`, `claude/sonnet` or `claude/haiku` is
 ---   that model of the Claude Code of this computer, with its own sign-in (`cosmic docs cosmic.agent.claude_code`).
+---   `antigravity/helium`, or another of its models, is the same for Antigravity (`cosmic docs cosmic.agent.antigravity`).
 --- - Without `--model`, an existing session keeps its own model. A fresh session uses what `cosmic agent model`
 ---   chose. If none is set, it uses the first provider with a key, in order: `opus` (Anthropic), `sol` (OpenAI),
 ---   `helium` (Google), or `anthropic/claude-sonnet-5.6` (OpenRouter). Unless only Anthropic's key is set, a line on
@@ -174,11 +175,12 @@ local Flags = require("cosmic.flags")
 
 local model: Flags.Option = { value = "name",
   about = "opus, sonnet, haiku or claude-...; astra, sol, terra, luna or gpt-... of OpenAI; " ..
-    "carbon, neon, helium, lite or gemini-... of Google; vendor/name of OpenRouter; claude/opus of Claude Code " ..
+    "carbon, neon, helium, lite or gemini-... of Google; vendor/name of OpenRouter; claude/opus of Claude Code; " ..
+    "antigravity/helium of Antigravity " ..
     "(default the session's own, else what `cosmic agent model` chose, else one by the key that is set)" }
 local provider: Flags.Option = { value = "name", about = "where the conversation goes (default COSMIC_AGENT_PROVIDER, else the " ..
     "model's, else the first whose key is set)",
-  choices = { "anthropic", "openai", "gemini", "openrouter", "claude" } }
+  choices = { "anthropic", "openai", "gemini", "openrouter", "claude", "antigravity" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
 local continue_: Flags.Option = { about = "go on with the newest session in this directory, not a fresh one" }

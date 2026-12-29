@@ -17,6 +17,7 @@
 ---     print(if name is string then name else "none" end)
 
 local Anthropic = require("cosmic.agent.anthropic")
+local Antigravity = require("cosmic.agent.antigravity")
 local type Auth = require("cosmic.agent.auth")
 local ClaudeCode = require("cosmic.agent.claude_code")
 local Failure = require("cosmic.failure")
@@ -27,6 +28,7 @@ local Machine = require("cosmic.machine")
 local Models = require("cosmic.agent.models")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
+local type Program = require("cosmic.agent.program")
 local Provider = require("cosmic.agent.provider")
 local String = require("cosmic.string")
 
@@ -70,11 +72,27 @@ local APIS <const>: {string: Api} = {
   openrouter = { provider = OpenRouter.provider, base_url = OpenRouter.base_url, sign = OpenRouter.sign },
 }
 
---- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter, and claude/model is the
---- Claude Code of [`cosmic.agent.claude_code`]), or nil if `name` does
---- not identify one.
+--- A program that answers in place of an API ([`Models.PROGRAMS`]).
+local record Answers
+  find: function(env: function(string): string?): (Program.Start) | (nil, Failure)
+  provider: function(start: Program.Start): Provider
+  sign: Auth.Sign
+  --- The names of its models, in words.
+  takes: string
+end
+
+local PROGRAMS <const>: {string: Answers} = {
+  claude = { find = ClaudeCode.find, provider = ClaudeCode.provider, sign = ClaudeCode.sign, takes = "claude/opus, claude/sonnet or claude/haiku" },
+  antigravity = { find = Antigravity.find, provider = Antigravity.provider, sign = Antigravity.sign,
+    takes = "antigravity/ with helium, neon, carbon, hydrogen, opus or sonnet" },
+}
+
+--- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter, claude/model is the
+--- Claude Code of [`cosmic.agent.claude_code`], and antigravity/model is the Antigravity of
+--- [`cosmic.agent.antigravity`]), or nil if `name` does not identify one.
 function Choice.provider(name: string): string?
-  if name:sub(1, #ClaudeCode.PREFIX) == ClaudeCode.PREFIX then return "claude" end
+  if String.starts_with(name, ClaudeCode.PREFIX) then return "claude" end
+  if String.starts_with(name, Antigravity.PREFIX) then return "antigravity" end
   if name:find("/", 1, true) ~= nil then return "openrouter" end
   local found = Models.find(name)
   if found ~= nil then return found.provider end
@@ -121,7 +139,7 @@ local function unknown(name: string): string
     takes[#takes + 1] = provider .. " has " .. table.concat(names, ", ") .. " and " ..
       (if provider == "anthropic" then "claude" elseif provider == "openai" then "gpt" else "gemini" end) .. "-..."
   end
-  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name"
+  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name; claude and antigravity have claude/opus and antigravity/helium"
 end
 
 --- Returns the provider, the model and the credential for what `wanted` names, or nil and a failure. `env`
@@ -133,8 +151,8 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
   end
   local named = wanted.provider or env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
-  if named ~= nil and named ~= "claude" and APIS[named] == nil then
-    return refused("the provider must be anthropic, openai, gemini, openrouter or claude, not " .. named)
+  if named ~= nil and PROGRAMS[named] == nil and APIS[named] == nil then
+    return refused("the provider must be anthropic, openai, gemini, openrouter, claude or antigravity, not " .. named)
   end
   local asked, kept = wanted.model, wanted.kept
   local name = asked or kept
@@ -150,14 +168,15 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
     end
   end
   local chosen = named or of or (if name == nil then wanted.otherwise or Choice.signed(env)[1] else nil end) or "anthropic"
-  if chosen == "claude" then
-    local model = name or Models.FIRST["claude"]!
-    if Choice.provider(model) ~= "claude" or model == ClaudeCode.PREFIX then
-      return refused(model .. " is not a model of Claude Code: use claude/opus, claude/sonnet or claude/haiku")
+  local program = PROGRAMS[chosen]
+  if program ~= nil then
+    local model = name or Models.FIRST[chosen]!
+    if Choice.provider(model) ~= chosen or model == chosen .. "/" then
+      return refused(model .. " is not a model of " .. Models.PROGRAMS[chosen]! .. ": use " .. program.takes)
     end
-    local start, absent = ClaudeCode.find(env)
+    local start, absent = program.find(env)
     if start == nil then return nil, absent, false end
-    return { provider = ClaudeCode.provider(start), model = model, sign = ClaudeCode.sign, base_url = "" }
+    return { provider = program.provider(start), model = model, sign = program.sign, base_url = "" }
   end
   local api = APIS[chosen]
   if api == nil then return refused("there is no provider " .. chosen) end
