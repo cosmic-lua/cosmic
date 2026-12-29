@@ -47,8 +47,8 @@ Give the page the same port each time: at another port, the machine has
 an empty disk. For the same reason, its files are not those of
 https://use.cosmic.as.
 
-The passkey of the page also belongs to `localhost`. It signs in to the
-host, and `Lock` can encrypt the disk with it.
+Passkeys work, because the page is at `localhost`. One signs in to the
+host. `Lock` makes another one and encrypts the disk with it.
 
 ## the sign-in
 
@@ -152,11 +152,12 @@ Python 3.9 or later, no package, and no cosmic on your computer. It
 takes the options of `cosmic machine --page`:
 
 ```text
-python3 host.py --page 8100 --socket cert.sock
+python3 host.py --page 2676 --socket cert.sock
 ```
 
 Open the address that it prints, and create a passkey. The environment
-of use.cosmic.as opens.
+of use.cosmic.as opens. Without `--page`, the port is 2676, which is
+COSM on the keys of a phone.
 
 Both hosts keep the keys in the same file, so a passkey of one signs in
 at the other. The classes `Program`, `Connection` and `Machine` are the

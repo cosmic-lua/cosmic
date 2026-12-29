@@ -9,6 +9,7 @@ socket, `computer`, where the class Machine starts programs and connects to othe
 """
 import argparse, base64, contextlib, hashlib, hmac, json, os, queue, secrets, signal, socket, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -329,14 +330,16 @@ class Handler(BaseHTTPRequestHandler):
         """Answers with a file of the page, which comes from the site."""
         request = urllib.request.Request(self.server.site + self.path, headers={"User-Agent": "host"})
         try:
-            got = urllib.request.build_opener(SameAddress).open(request, timeout=60)
-        except urllib.error.HTTPError as error:
-            got = error
-        except OSError as error:
+            try:
+                got = urllib.request.build_opener(SameAddress).open(request, timeout=60)
+            except urllib.error.HTTPError as error:  # an answer such as 404
+                got = error
+            with got:
+                body = got.read()
+        except (OSError, HTTPException) as error:
             return self.answer(502, f"{self.server.site} did not answer: {error}".encode())
         own = ("connection", "content-length", "date", "server", "transfer-encoding")
-        with got:
-            self.answer(got.status, got.read(), [one for one in got.headers.items() if one[0].lower() not in own])
+        self.answer(got.status, body, [one for one in got.headers.items() if one[0].lower() not in own])
 
     def open(self, name):
         """Makes this connection a WebSocket with the bytes of the socket `name`."""
@@ -430,7 +433,7 @@ class Page(ThreadingHTTPServer):
 
 def main():
     parser = argparse.ArgumentParser(description="Gives a page with a cosmic machine, connected to Unix sockets of this computer.")
-    parser.add_argument("--page", type=int, default=8100, metavar="PORT")
+    parser.add_argument("--page", type=int, default=2676, metavar="PORT")  # COSM on the keys of a phone
     parser.add_argument("--site", default="https://use.cosmic.as", metavar="URL", help="the site that has the files of the page")
     parser.add_argument("--socket", action="append", default=[], metavar="PATH")
     given = parser.parse_args()
