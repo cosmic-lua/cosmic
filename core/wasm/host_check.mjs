@@ -19,6 +19,7 @@ import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
 import {Keys, Signer} from './keys.mjs';
+import {offerSockets} from './sockets.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -849,6 +850,42 @@ async function offered() {
   assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
 }
 
+/** A program has the sockets of the page's host as files, and through the socket `computer` each other one of that computer. */
+async function sockets() {
+  const said = [], told = [], opened = [];
+  // Plays the host. What it is sent for `echo` comes back once, and the computer has one socket.
+  class Host_ {
+    static OPEN = 1;
+    constructor(url) { Object.assign(this, {url, readyState: 0, bufferedAmount: 0}); opened.push(url); setTimeout(() => { this.readyState = 1; this.onopen(); if (url.endsWith('echo')) this.gives('hello'), this.gives(''); }, 5); }
+    gives(text) { setTimeout(() => this.onmessage({data: new Uint8Array(Buffer.from(text)).buffer}), 5); }
+    // In two parts, as a line may come.
+    tells(event) { const line = `${JSON.stringify({id: 'socket', ...event})}\n`; this.gives(line.slice(0, 9)); this.gives(line.slice(9)); }
+    close() { if (this.readyState === 3) return; this.readyState = 3; setTimeout(() => this.onclose({wasClean: true}), 5); }
+    send(bytes) {
+      assert.equal(this.readyState, 1);
+      if (this.url.endsWith('echo')) return;
+      const {id, connect, input, eof} = JSON.parse(Buffer.from(bytes));
+      assert.equal(id, 'socket');
+      if (connect === '/home/ann/my build.sock') { this.tells({output: Buffer.from('built').toString('base64'), fd: 1}); this.tells({eof: true}); }
+      else if (connect) { this.tells({error: `${connect}: ENOENT`}); this.tells({exit: 1}); }
+      if (input) told.push(`${Buffer.from(input, 'base64')}`);
+      if (eof) { told.push('eof'); this.tells({exit: 0}); }
+    }
+  }
+  const before = [globalThis.WebSocket, globalThis.location];
+  Object.assign(globalThis, {WebSocket: Host_, location: {href: 'http://localhost:8100/worker.js'}});
+  try {
+    const host = new Host({workers, args: ['page', 'sockets'], out: (fd, bytes) => said.push(bytes)});
+    offerSockets(host, ['computer', 'echo']);
+    assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
+    assert.equal(Buffer.concat(said).toString(), 'sockets build at /run/build.sock, computer at /run/computer.sock, echo at /run/echo.sock\na file of the kind socket, socket\necho hello\n' +
+      'a link built, built\nread as a file built\nunix:/run/computer/none: /none: ENOENT\nnone there ECONNRESET, ENOENT\nlisted 0\n');
+    assert.deepEqual(opened, ['echo', 'computer', 'computer', 'computer', 'computer'].map(name => `ws://localhost:8100/sockets/${name}`));
+    // The computer has all that a program wrote before it closed.
+    assert.deepEqual(told.slice(0, 5), ['word', 'eof', 'word', 'eof', 'eof']);
+  } finally { [globalThis.WebSocket, globalThis.location] = before; }
+}
+
 /** A program that computes ends by a signal, where it has a worker, and the host tells how long it took. */
 async function computes() {
   const said = [], took = [], host = new Host({workers: inWorker, args: ['page', 'computes'], measure: what => { took.push(what); }, out: (_, bytes) => { said.push(bytes); setTimeout(() => host.stop(2), 20); }});
@@ -1318,7 +1355,7 @@ if (program) {
     pools.delete('program');
     await programs();
     await parts();
-    if (Host.PAUSES || workers) await offered(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
+    if (Host.PAUSES || workers) await offered(), await sockets(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
   await crashes();

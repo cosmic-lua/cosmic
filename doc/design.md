@@ -222,6 +222,10 @@ of one host. Programs reach it with `tcp:` and a loopback address, and
 the page reaches it through the host's `connect`, so a web server runs
 unchanged. Its connections do not report the peer's port or user, and
 they close both directions together.
+A Unix socket opens `unix:<path>`, and the path may be a link to it. The
+page puts one at a path (`offer_socket`), where a program finds it as a
+file too. [`core/wasm/sockets.mjs`] does that in `/run` with the sockets
+of `cosmic machine --page`.
 
 `PrivateFiles` stores files in the browser's private storage.
 `SharedFiles` puts databases from those files in shared memory, along
@@ -2584,6 +2588,7 @@ with the status `proposed`.
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/wasm/worker.mjs`]: ../core/wasm/worker.mjs
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
+[`core/wasm/sockets.mjs`]: ../core/wasm/sockets.mjs
 [`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
 [`core/watch.c`]: ../core/watch.c

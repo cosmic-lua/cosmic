@@ -205,7 +205,7 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
 end
 
 --- The scripts this cosmic carries to run a wasm program in a page.
-local SCRIPTS <const>: {string} = { "host.mjs", "keys.mjs", "passkey.mjs", "worker_http.mjs" }
+local SCRIPTS <const>: {string} = { "host.mjs", "keys.mjs", "passkey.mjs", "sockets.mjs", "worker_http.mjs" }
 
 --- Returns the file `path` that this cosmic carries for a page, or nil and an error.
 local function carried(path: string): string?, string

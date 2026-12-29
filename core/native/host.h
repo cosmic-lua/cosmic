@@ -55,8 +55,10 @@ extern "C" {
      * `tcp:` itself, and has no other scheme. For a program that a policy
      * holds, `held` is true: the stream leads to the host and port that the
      * URL names and to no other. Where `named` is false then, only a `*`
-     * grants the host, which gives no address of a private network. NULL for
-     * none. It is called in the program's thread. */
+     * grants the host, which gives no address of a private network. A
+     * connection to a Unix socket is `unix:<path>`, with links followed, also
+     * where the system has nothing at that path. NULL for none. It is called
+     * in the program's thread. */
     int (*open_url)(void *data, const char *url, bool held, bool named);
     void *data;
   };
