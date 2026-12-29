@@ -292,7 +292,8 @@ local function take_acp(live: Live, line: Object): (News | true) | (nil, Failure
       if live.began[of] ~= live.prompts then return true end
       return { text = text, of = of }
     elseif kind == "usage_update" then
-      live.used = object(if update["turnUsage"] ~= nil then update["turnUsage"] else object(update["_meta"])["turnUsage"] end)
+      local all = if update["turnUsage"] ~= nil then update["turnUsage"] else object(update["_meta"])["turnUsage"] end
+      if all ~= nil then live.used = object(all) end
     elseif kind == "tool_call" then
       live.calls = live.calls + 1
       live.failed = update["status"] == "failed"
@@ -529,8 +530,13 @@ local function begin(start: Program.Start, asked: Asked, terms: string, mark?: M
   local described = "---\nname: " .. name ..
     "\ndescription: Has only the tools of cosmic.\nexcludeDefaultComponents: true\n---\n" .. asked.system
   -- One argument has a limit of 128 KiB on Linux.
-  for at = 1, #described, 100000 do
-    command[#command + 1] = described:sub(at, at + 99999)
+  local at = 1
+  while at <= #described do
+    local last = math.min(at + 99999, #described)
+    -- Each argument is whole UTF-8, as a socket takes it.
+    while last < #described and (described:byte(last + 1)! & 0xC0) == 0x80 do last = last - 1 end
+    command[#command + 1] = described:sub(at, last)
+    at = last + 1
   end
   local program, why = start(command)
   if program == nil then return nil, Failure.within(why, "Antigravity did not start"), false end

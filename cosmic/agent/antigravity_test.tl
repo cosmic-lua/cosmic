@@ -190,7 +190,7 @@ local function seen(): Seen
   return { starts = 0, told = "", models = {}, opened = {}, said = {}, results = {}, closed = 0, cleaned = 0, prompts = 0, calls = 0, texts = 0, status = "completed" }
 end
 
-local function agent(of: Seen, messages?: {Json.Value}): Agent.Session
+local function agent(of: Seen, messages?: {Json.Value}, system?: string): Agent.Session
   local its: Its? = nil
   local function start(words: {string}): (Program.Running) | (nil, Failure)
     assert(words[1] == "sh" and words[2] == "-c")
@@ -203,6 +203,9 @@ local function agent(of: Seen, messages?: {Json.Value}): Agent.Session
       return relay
     end
     of.starts = of.starts + 1
+    for i = 6, #words do
+      assert(#words[i]! <= 100000 and utf8.len(words[i]!) ~= nil)
+    end
     of.told = table.concat(words, "", 6)
     local now: Its = { seen = of, acp = Channel.new({ capacity = 100 }), mcp = Channel.new({ capacity = 100 }), prompt = 0, left = {}, said = "" }
     its = now
@@ -214,7 +217,7 @@ local function agent(of: Seen, messages?: {Json.Value}): Agent.Session
     run = function(input: Tools.Object): Tools.Result
       return { text = "got " .. tostring(input["n"]), is_error = false }
     end }
-  return Agent.new({ provider = Antigravity.provider(start), sign = Antigravity.sign, model = "antigravity/neon", effort = "max", system = "S", where = "", cwd = "/", tools = { add },
+  return Agent.new({ provider = Antigravity.provider(start), sign = Antigravity.sign, model = "antigravity/neon", effort = "max", system = system or "S", where = "", cwd = "/", tools = { add },
     messages = messages })
 end
 
@@ -283,6 +286,17 @@ local function test_a_failure()
     assert(it.closed == 1, tostring(it.closed))
     local dead, lost = s:prompt("die")
     assert(dead == nil and tostring(lost):find("Antigravity ended: gone", 1, true) ~= nil, tostring(lost))
+  end)
+end
+
+--- A long system prompt goes in several arguments, each of them whole UTF-8.
+local function test_a_long_system_prompt()
+  Poll.run(function()
+    for _, start in ipairs({ "", "x" }) do
+      local it, long = seen(), start .. ("é"):rep(120000)
+      assert(agent(it, nil, long):prompt("hello"))
+      assert(it.told:sub(-#long) == long)
+    end
   end)
 end
 
