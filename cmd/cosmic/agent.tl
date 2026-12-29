@@ -103,10 +103,10 @@ local Ask = require("cmd.cosmic.agent_ask")
 local Auto = require("cmd.cosmic.agent_auto")
 local AgentGrant = require("cmd.cosmic.agent_grant")
 local AgentMcp = require("cosmic.agent.mcp")
-local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Http = require("cosmic.http")
 local Model = require("cmd.cosmic.agent_model")
+local Models = require("cosmic.agent.models")
 local Named = require("cmd.cosmic.agent_named")
 local Attachment = require("cosmic.agent.attachment")
 local Image = require("cosmic.image")
@@ -114,13 +114,10 @@ local Ip = require("cosmic.net.ip")
 local Judge = require("cosmic.agent.judge")
 local KeyWords = require("cmd.cosmic.agent_key_words")
 local Keys = require("cosmic.agent.keys")
-local Gemini = require("cosmic.agent.gemini")
-local OpenAI = require("cosmic.agent.openai")
 local Oauth = require("cosmic.oauth")
 local GithubSignIn = require("cosmic.agent.github_sign_in")
 local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
 local OpenRouter = require("cosmic.agent.openrouter")
-local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Verb = require("cmd.cosmic.help.agent")
@@ -767,17 +764,7 @@ local function hold_session(r: Run, id: string): integer?, string
 end
 
 --- A session and its lock descriptor ([`hold_session`]), or nil if no lock was held.
-local type Opened = {session: Agent.Session, lock: integer?, on: Backend}
-
---- Where a run sends its conversation, and how it signs.
-local record Backend
-  provider: Provider
-  --- The model, as the provider names it.
-  model: string
-  sign: Auth.Sign
-  --- The API's root.
-  base: string
-end
+local type Opened = {session: Agent.Session, lock: integer?, on: Choice.Backend}
 
 --- Why a session does not start and its exit status: 2 for a refused command line, or 5 for a failure outside the
 --- command line (no credential, a session in use).
@@ -789,16 +776,12 @@ end
 --- Returns the providers that have a credential, in selection order: those set in the environment first, then those
 --- whose key `cosmic agent key` saved ([`with_kept`]).
 local function signed_in(r: Run): {string}
-  local signed: {string: boolean} = { anthropic = Auth.from(r.io.env, "") ~= nil, openai = OpenAI.sign(r.io.env) ~= nil,
-    gemini = Gemini.sign(r.io.env) ~= nil, openrouter = OpenRouter.sign(r.io.env) ~= nil }
   local kept = " " .. (r.io.env(KEPT) or "") .. " "
   local out: mut {string} = {}
   local later: mut {string} = {}
-  for _, name in ipairs(Keys.PROVIDERS) do
-    if signed[name] == true then
-      local into = if kept:find(" " .. name .. " ", 1, true) ~= nil then later else out end
-      into[#into + 1] = name
-    end
+  for _, name in ipairs(Choice.signed(r.io.env)) do
+    local into = if kept:find(" " .. name .. " ", 1, true) ~= nil then later else out end
+    into[#into + 1] = name
   end
   return table.move(later, 1, #later, #out + 1, out)
 end
@@ -829,76 +812,20 @@ local function naming_model(r: Run, got: Flags.Parsed, name: string): Flags.Pars
   return { ...got, values = values }
 end
 
---- Returns the backend named by `got`, or nil and a reason if none can be resolved. The provider comes from
---- --provider, then COSMIC_AGENT_PROVIDER, then the provider implied by the model name (`kept`, the session's last
---- model, when --model is omitted, or the model chosen with `cosmic agent model` for a fresh session), then the first
---- provider with a credential.
-local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (nil, Stop)
-  local named = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")
-  if named == "" then named = nil end
-  local asked = got.values["--model"]
-  local chose = ""
+--- Returns the backend that `got` names, or nil and a reason ([`Choice.backend`]). `kept` is the last model of the
+--- session that goes on, for when --model is left out. A fresh session takes the model chosen with `cosmic agent model`
+--- then, unless a named provider does not have it.
+local function backend(r: Run, got: Flags.Parsed, kept?: string): (Choice.Backend) | (nil, Stop)
+  local provider, asked = got.values["--provider"], got.values["--model"]
   local choice = if asked == nil and kept == nil then r.io.env(CHOSEN) else nil end
-  -- A named provider that does not match the choice ignores the choice.
-  if choice ~= nil and Choice.fits(choice, r.io.env, named) then
-    asked, chose = choice, "; you chose " .. choice .. ", and cosmic agent model NAME chooses another"
-  end
-  local name = asked or kept
-  if named ~= nil and named ~= "anthropic" and named ~= "openai" and named ~= "gemini" and named ~= "openrouter" then
-    return nil, { why = "--provider must be anthropic, openai, gemini or openrouter", code = bare.refused }
-  end
-  local of = if name ~= nil then Choice.provider(name) else nil end
-  -- Behind another root, OpenAI's API may serve models by any name.
-  local elsewhere = named == "openai" and (r.io.env("OPENAI_BASE_URL") or "") ~= ""
-  if asked == nil and kept ~= nil and named ~= nil and of ~= nil and of ~= named and not elsewhere then
-    return nil, { why = "the session's model " .. kept .. " belongs to --provider " .. of .. "; use that provider, or choose another " ..
-        "with --model", code = bare.refused }
-  end
-  if asked == nil and kept ~= nil and named == nil and of == nil then
-    return nil, { why = "the session's model " .. kept .. " has no known provider; specify it with --provider",
-      code = bare.refused }
-  end
-  local chosen = named or of or (if name == nil then signed_in(r)[1] else nil end) or "anthropic"
-  if chosen == "openai" then
-    local wanted = name or "sol"
-    local base = OpenAI.base_url(r.io.env)
-    local sign, sign_why = OpenAI.sign(r.io.env)
-    if sign == nil then return nil, { why = tostring(sign_why) .. chose, code = bare.undone } end
-    return { provider = OpenAI.provider, model = OpenAI.MODELS[wanted] or wanted, sign = sign, base = base }
-  elseif chosen == "gemini" then
-    local wanted = name or Gemini.MODEL
-    local base = Gemini.base_url(r.io.env)
-    local sign, sign_why = Gemini.sign(r.io.env)
-    if sign == nil then return nil, { why = tostring(sign_why) .. chose, code = bare.undone } end
-    return { provider = Gemini.provider, model = Gemini.MODELS[wanted] or wanted, sign = sign, base = base }
-  elseif chosen == "openrouter" then
-    local wanted = name or OpenRouter.MODEL
-    if wanted:find("/", 1, true) == nil then
-      return nil, { why = "--model " .. wanted .. " is not an OpenRouter model; use vendor/name, such as " ..
-          "anthropic/claude-haiku-5.5 (https://openrouter.ai/models)" .. chose, code = bare.refused }
-    end
-    local base = OpenRouter.base_url(r.io.env)
-    local sign, sign_why = OpenRouter.sign(r.io.env)
-    if sign == nil then return nil, { why = tostring(sign_why) .. chose, code = bare.undone } end
-    return { provider = OpenRouter.provider, model = wanted, sign = sign, base = base }
-  end
-  local model = name
-  if asked ~= nil or kept == nil then
-    local alias = asked or Agent.MODEL
-    model = if alias == "opus" then Agent.MODELS.opus elseif alias == "sonnet" then Agent.MODELS.sonnet
-      elseif alias == "haiku" then Agent.MODELS.haiku else nil end
-    if model == nil then
-      return nil, { why = "--model takes opus, sonnet or haiku, not " .. bare.shown(tostring(alias)) ..
-          " (for OpenAI: astra, sol, terra, luna, or gpt-...; for Gemini: carbon, neon, helium, lite, or gemini-...; for OpenRouter: vendor/name)" .. chose, code = bare.refused }
-    end
-  end
-  local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-  local sign, sign_why = Auth.from(r.io.env, base)
-  if sign == nil then
-    return nil, { why = tostring(sign_why) .. "; or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key" .. chose,
-      code = bare.undone }
-  end
-  return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }
+  local chose = if choice ~= nil and Choice.fits(choice, r.io.env, provider) then choice else nil end
+  local signed = signed_in(r)
+  local on, refusal = Choice.backend(r.io.env, { provider = provider, model = asked or chose, kept = kept, otherwise = signed[1] })
+  if on ~= nil then return on end
+  local others = if #signed == 0 and (asked or chose or kept) == nil then "; or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY" else "" end
+  return nil, { why = refusal.why .. (if refusal.unsigned then others .. "; or keep a key with cosmic agent key" else "" end) ..
+      (if chose ~= nil then "; you chose " .. chose .. ", and cosmic agent model NAME chooses another" else "" end),
+    code = if refusal.unsigned then bare.undone else bare.refused end }
 end
 
 --- Returns the tools offered to the model: the stock tools, with the run tool's text taken from the file named by
@@ -920,12 +847,12 @@ local function told(r: Run, note: Auto.Note): string
 end
 
 --- Returns the judge options for a session on `on`.
-local function judge_on(on: Backend): Judge.Options
-  return { provider = on.provider, model = assert(Judge.MODELS[on.provider.name]), sign = on.sign, base_url = on.base }
+local function judge_on(on: Choice.Backend): Judge.Options
+  return { provider = on.provider, model = Models.id(Models.SMALL[on.provider.name]!), sign = on.sign, base_url = on.base_url }
 end
 
 --- Returns the conversation of `s` (a session of this process on `on`) for its judge.
-local function talk_in(r: Run, s: Agent.Session, on: Backend): Auto.Talk
+local function talk_in(r: Run, s: Agent.Session, on: Choice.Backend): Auto.Talk
   return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send }, keep = function(request: Sessions.Request)
     local db, id = s.db, s.id
     if db == nil or id == nil then return end
@@ -937,7 +864,7 @@ end
 --- Returns the callback a session's worker uses to ask about a target not covered by a grant
 --- ([`Child.Options.ask_connect`]), or nil if nothing is asked. A held session asks its starter; otherwise the judge
 --- or the user is asked. `on` is the backend for the session's conversation.
-local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function(host: string, port: integer): Child.Approval?)?
+local function ask_connect_of(r: Run, got: Flags.Parsed, on: Choice.Backend): (function(host: string, port: integer): Child.Approval?)?
   if not answers(r, got) then return nil end
   if r.io.env("COSMIC_AGENT_HELD") == "1" then
     return function(host: string, port: integer): Child.Approval?
@@ -969,7 +896,7 @@ end
 local JUDGE_AT <const> = "COSMIC_AGENT_JUDGE"
 
 --- Starts a task that has session `s` on `on` judge for its desktop page, if one is present, and returns that task.
-local function judges_for_page(r: Run, s: Agent.Session, on: Backend): Poll.Task?
+local function judges_for_page(r: Run, s: Agent.Session, on: Choice.Backend): Poll.Task?
   local path = r.io.env(JUDGE_AT)
   if path == nil or path == "" then return nil end
   local kept_before = #s.messages
@@ -1056,7 +983,7 @@ end
 
 --- Configures `s` so that, in auto mode, the judge decides whether each snippet call that changes something outside
 --- the sandbox is allowed.
-local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Backend, own: Auto.Own)
+local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Choice.Backend, own: Auto.Own)
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     return talk_in(r, s, on)
   end, function(note: Auto.Note) told(r, note) end, nil, own)
@@ -1197,7 +1124,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   end
   local room, room_why = Attachment.fits_session(Agent.since_clear(held), items)
   if not room then return refused(tostring(room_why), bare.undone) end
-  local model, sign, base = chosen.model, chosen.sign, chosen.base
+  local model, sign, base = chosen.model, chosen.sign, chosen.base_url
   -- Resolve the policy and MCP servers before creating a session row so a failure leaves no row.
   local policy, policy_why = policy_of(r, got, here)
   if policy == nil then return refused(tostring(policy_why)) end
@@ -1693,7 +1620,7 @@ local function changes_model(r: Run, got: Flags.Parsed, s: Agent.Session, name: 
   if budget ~= nil and budget.cost ~= nil and not on.provider.reports_cost and Agent.cost(on.model, {}) == nil then
     return "pricing is unknown for " .. on.model .. ", so --budget cost cannot be tracked"
   end
-  s.model, s.provider, s.sign, s.base_url = on.model, on.provider, on.sign, on.base
+  s.model, s.provider, s.sign, s.base_url = on.model, on.provider, on.sign, on.base_url
   s.effort = got.values["--effort"] or Agent.effort(on.model)
   -- The cache that is kept warm is the other model's.
   s.sent_ns = nil
@@ -2289,16 +2216,14 @@ end
 local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy, config: Policy.Config,
                               servers: {AgentMcp.Server}, media: {string}): Holding
   local connect: mut {string} = {}
-  local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
-  if api ~= nil then connect[#connect + 1] = api end
-  -- Include another provider's endpoint when requested or when its key is set.
+  -- Anthropic's is always open. Another provider's is open when it is asked for or its key is set.
   local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER") or Choice.provider(got.values["--model"] or "")
-  local others: {{string}} = { { "openai", OpenAI.base_url(r.io.env) }, { "gemini", Gemini.base_url(r.io.env) },
-    { "openrouter", OpenRouter.base_url(r.io.env) } }
   local signed = " " .. table.concat(signed_in(r), " ") .. " "
-  for _, other in ipairs(others) do
-    local name = other[1] or ""
-    local reached = if wanted == name or signed:find(" " .. name .. " ", 1, true) ~= nil then target_of(other[2] or "") else nil end
+  for _, name in ipairs(Keys.PROVIDERS) do
+    if name ~= "anthropic" and name ~= wanted and signed:find(" " .. name .. " ", 1, true) == nil then
+      continue
+    end
+    local reached = target_of(Choice.base_url(name, r.io.env)!)
     if reached ~= nil then connect[#connect + 1] = reached end
   end
   for _, target in ipairs(AgentGithub.reaches(r.io.env)) do
@@ -3007,10 +2932,10 @@ local function model(r: Run, got: Flags.Parsed): integer
     r.complain("model: no provider key is set; run cosmic agent key to add one")
     return bare.undone
   end
-  local on, stop: Backend?, Stop? = nil, nil
+  local on, stop: Choice.Backend?, Stop? = nil, nil
   if name ~= nil then on, stop = backend(r, naming_model(r, got, name)) end
   local unread = ""
-  local rows: {Model.Row} = {}
+  local rows: {Models.Model} = {}
   -- OpenRouter is the only provider whose model names are not known locally.
   if on == nil or on.provider.name == "openrouter" then
     rows = Model.rows(signed, function(): {string}?
@@ -3026,7 +2951,7 @@ local function model(r: Run, got: Flags.Parsed): integer
     on = backend(r, got)
     local now = if on ~= nil then on.model else "" end
     local lines: mut {string} = {}
-    local all: mut {Model.Row} = {}
+    local all: mut {Models.Model} = {}
     if on ~= nil and not Model.names(rows, now, on.provider.name) then
       -- A model chosen by its full name, or one not in the list.
       all[1] = { name = now, model = now, provider = on.provider.name }

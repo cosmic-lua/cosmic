@@ -1,6 +1,6 @@
 --- @public
 --- Google's Gemini models as a [`cosmic.agent.provider`], using the Gemini API (`streamGenerateContent`). Select a
---- model with `cosmic agent --model helium`, another short name in [`Gemini.MODELS`], or a Google model name
+--- model with `cosmic agent --model helium`, another short name in [`cosmic.agent.models`], or a Google model name
 --- (`--model gemini-helium`; see https://ai.google.dev/gemini-api/docs/models). The model must support function tools
 --- and a thinking level (Gemini 3 or later).
 ---
@@ -29,10 +29,6 @@ local Url = require("cosmic.url")
 local record Gemini
   --- The Gemini API.
   provider: Provider
-  --- The latest model in each family, keyed by the name `--model` takes.
-  MODELS: {string: string}
-  --- The model `cosmic agent` uses when none is given.
-  MODEL: string
   --- The maximum prompt tokens before a model's higher pricing applies to the whole prompt, keyed by API model name.
   --- Omitted for models with a single price.
   SHORT_PROMPT: {string: integer}
@@ -42,8 +38,6 @@ local record Gemini
   sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
 end
 
-Gemini.MODELS = { carbon = "gemini-4-carbon", neon = "gemini-4-neon", helium = "gemini-helium", lite = "gemini-3.5-flash-lite" }
-Gemini.MODEL = "helium"
 Gemini.SHORT_PROMPT = { ["gemini-3.1-pro-preview"] = 200000 }
 
 local ROOT <const> = "https://generativelanguage.googleapis.com/v1beta"

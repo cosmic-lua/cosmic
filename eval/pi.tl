@@ -4,7 +4,7 @@
 --- It starts from an empty home, so it has no settings, extensions, skills or instructions of a user. Two files are put
 --- there: where the API is, and an extension that ends a run past its dollars, as Pi has no option for that. The
 --- sandbox is [`claude.tl`]'s: Pi asks for no permission itself.
-local Agent = require("cosmic.agent")
+local Models = require("cosmic.agent.models")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -43,8 +43,7 @@ end
 
 --- The command that asks it for `prompt` from a run whose HOME is `home`. Its model is the one `cosmic agent` takes for the same name.
 function Pi.command(program: string, home: string, model: string, effort: string?, prompt: string): {string}
-  local named: {string: string} = { opus = Agent.MODELS.opus, sonnet = Agent.MODELS.sonnet, haiku = Agent.MODELS.haiku }
-  local argv: mut {string} = { program, "--print", "--session-dir", Pi.sessions(home), "--provider", "anthropic", "--model", named[model] or model }
+  local argv: mut {string} = { program, "--print", "--session-dir", Pi.sessions(home), "--provider", "anthropic", "--model", Models.id(model) }
   if effort ~= nil then
     argv[#argv + 1] = "--thinking"
     argv[#argv + 1] = effort

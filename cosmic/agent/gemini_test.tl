@@ -1,6 +1,7 @@
 --- The Gemini provider: the request it writes, the stream it reads, and what it says of a failure.
 
 local Agent = require("cosmic.agent")
+local Models = require("cosmic.agent.models")
 local agent_fixture = require("internal.build.agent_fixture")
 local Failure = require("cosmic.failure")
 local Gemini = require("cosmic.agent.gemini")
@@ -170,7 +171,7 @@ end
 
 local function test_the_judge_asks_its_model()
   local asked = ""
-  local verdict = Judge.ask({ provider = Gemini.provider, model = Judge.MODELS["gemini"]!, sign = function(): ({string: string}) | (nil, Failure)
+  local verdict = Judge.ask({ provider = Gemini.provider, model = Models.id(Models.SMALL["gemini"]!), sign = function(): ({string: string}) | (nil, Failure)
     return {}
   end,
     send = function(url: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
@@ -206,8 +207,8 @@ local function test_what_a_model_takes_and_costs()
   end))
   assert(asked == "/models/gemini-3.1-pro-preview" and takes.tokens == 1048576 and takes.price_step == 200000)
   assert(assert(Gemini.provider.context("gemini-helium", function(_: string): string? return nil end)).tokens == nil)
-  for name, model in pairs(Gemini.MODELS) do
-    assert(Agent.cost(model, { input_tokens = 1000000 }) ~= nil, name)
+  for _, one in ipairs(Models.ALL) do
+    assert(Agent.cost(one.model, { input_tokens = 1000000 }) ~= nil, one.name)
   end
   assert(math.abs(Agent.cost("gemini-helium", { input_tokens = 1000000, output_tokens = 1000000, cache_read_input_tokens = 1000000 })! - 9.075) < 1e-9)
   assert(math.abs(Agent.cost("gemini-3.1-pro-preview", { input_tokens = 1000000 })! - 4) < 1e-9)

@@ -60,7 +60,7 @@
 --- Model and session:
 ---
 --- - `--model` picks the model and its provider. Anthropic (`ANTHROPIC_API_KEY`) takes `opus`, `sonnet` or `haiku`
----   (the latest of each). OpenAI (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`) takes `astra`, `sol`, `terra`
+---   (the latest of each), or a full `claude-...` name. OpenAI (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`) takes `astra`, `sol`, `terra`
 ---   or `luna` (the latest of each), or a full `gpt-...` name. Google (`GEMINI_API_KEY`,
 ---   `cosmic docs cosmic.agent.gemini`) takes `carbon`, `neon`, `helium` or `lite`, or a full `gemini-...` name.
 ---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs cosmic.agent.openrouter`) takes a maker and model
@@ -168,7 +168,7 @@
 local Flags = require("cosmic.flags")
 
 local model: Flags.Option = { value = "name",
-  about = "opus, sonnet or haiku; astra, sol, terra, luna or gpt-... of OpenAI; " ..
+  about = "opus, sonnet, haiku or claude-...; astra, sol, terra, luna or gpt-... of OpenAI; " ..
     "carbon, neon, helium, lite or gemini-... of Google; vendor/name of OpenRouter " ..
     "(default the session's own, else what `cosmic agent model` chose, else one by the key that is set)" }
 local provider: Flags.Option = { value = "name", about = "where the conversation goes (default COSMIC_AGENT_PROVIDER, else the " ..

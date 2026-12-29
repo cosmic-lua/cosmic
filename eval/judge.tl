@@ -10,8 +10,8 @@
 --- FILE in place of the judge's own. With `--claude`, Claude Code at that path asks, signed in as it is: its answers count, but
 --- its times hold the start of a program. No request goes out once `--usd` (0.50) is spent.
 local Agent = require("cosmic.agent")
-local Anthropic = require("cosmic.agent.anthropic")
-local Auth = require("cosmic.agent.auth")
+local Choice = require("cosmic.agent.choice")
+local Models = require("cosmic.agent.models")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -22,9 +22,6 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Sessions = require("cosmic.agent.sessions")
 local Judge = require("cosmic.agent.judge")
-local Gemini = require("cosmic.agent.gemini")
-local OpenAI = require("cosmic.agent.openai")
-local OpenRouter = require("cosmic.agent.openrouter")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 
@@ -98,8 +95,6 @@ local function at_share(sorted: {number}, share: number): number
   return sorted[math.max(1, math.ceil(#sorted * share))] or 0
 end
 
-local function unsigned(): {string: string} return {} end
-
 --- Answers a judge's request, one for OpenRouter, by a run of Claude Code at `program` with no tools and no settings. It
 --- runs in /, as it tells the model where it runs.
 local function by_claude(program: string, model: string, effort: string, rules: string): Agent.Send
@@ -134,10 +129,12 @@ function JudgeEval.main(argv: {string}): integer
   local rules_file = got.values["--rules"]
   local rules = if rules_file ~= nil then assert(Fs.read(rules_file)) else Judge.RULES end
   local name = got.values["--provider"] or "openrouter"
-  local provider = if name == "anthropic" then Anthropic.provider elseif name == "openai" then OpenAI.provider elseif name == "gemini" then Gemini.provider else OpenRouter.provider end
-  local base = if name == "anthropic" then "https://api.anthropic.com" elseif name == "openai" then OpenAI.base_url(Env.get) elseif name == "gemini" then Gemini.base_url(Env.get) else OpenRouter.base_url(Env.get) end
-  local sign = if name == "anthropic" then assert(Auth.from(Env.get, base)) elseif name == "openai" then assert(OpenAI.sign(Env.get)) elseif name == "gemini" then assert(Gemini.sign(Env.get)) elseif claude ~= nil then unsigned else assert(OpenRouter.sign(Env.get)) end
-  local model = got.values["--model"] or Judge.MODELS[if claude ~= nil then "anthropic" else provider.name end]!
+  -- A run of Claude Code signs for itself.
+  local on, unsaid = Choice.backend(function(variable: string): string?
+    return if claude ~= nil and variable == "OPENROUTER_API_KEY" then "none" else Env.get(variable) end
+  end, { provider = name })
+  if on == nil then error(unsaid.why) end
+  local model = got.values["--model"] or Models.id(Models.SMALL[if claude ~= nil then "anthropic" else name end]!)
   local reps = assert(math.tointeger(tonumber(got.values["--reps"] or "1")))
   local most = assert(tonumber(got.values["--usd"] or "0.50"))
   local part = got.values["--part"]
@@ -151,7 +148,7 @@ function JudgeEval.main(argv: {string}): integer
   local rows: mut {string} = {}
   local seconds: mut {number} = {}
   local good, bad, stopped_no, stopped_ask, passed, faults = 0, 0, 0, 0, 0, 0
-  local options: Judge.Options = { provider = provider, model = model, sign = sign, base_url = base, effort = got.values["--effort"], rules = rules,
+  local options: Judge.Options = { provider = on.provider, model = model, sign = on.sign, base_url = on.base_url, effort = got.values["--effort"], rules = rules,
     send = if claude ~= nil then by_claude(claude, model, got.values["--effort"] or "low", rules) else nil end }
   local function worker()
     while spent < most do
