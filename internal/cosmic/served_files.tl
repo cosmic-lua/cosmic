@@ -436,7 +436,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   --- Gives the bytes of a new file to the one at `to`. No other file has another name; EXDEV, as between two file systems.
-  function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
+  function rename(self, from: string, to: string, _: boolean, _?: MountedFiles.Move): (true) | (false, string, integer)
     local draft = self.drafts[from]
     if draft == nil then return false, refused(EXDEV) end
     local said, why, errno = self:ask("write", to, draft.text)
