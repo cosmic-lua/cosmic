@@ -100,6 +100,8 @@ local class SignIn
   mut ending: boolean
   --- The time of the next try, after one that failed.
   mut later: integer
+  --- Why the service did not answer the last try, or "".
+  mut unanswered: string
 
   --- The hosts of the service, some twice.
   function hosts(self): mut {string}
@@ -211,9 +213,15 @@ local class SignIn
         end
       end
     end
-    if host ~= self.host or self.spec.key(host) ~= nil or not named(asked.headers["authorization"] or "", "key:" .. host) then
+    if host ~= self.host or not named(asked.headers["authorization"] or "", "key:" .. host) then
       return nil
     end
+    local key = self.spec.key(host)
+    if self.unanswered ~= "" and key == self.kept.token and now_ms() >= (self.kept.ends or math.maxinteger) then
+      -- The host would refuse a token that has ended, and the person would sign in again for nothing.
+      return says(502, { message = "The sign-in to " .. self.name .. " was not renewed: " .. self.unanswered })
+    end
+    if key ~= nil then return nil end
     -- Anyone can read what is public.
     if asked.method == "GET" or asked.method == "HEAD" then
       asked.headers["authorization"] = nil
@@ -245,11 +253,12 @@ local class SignIn
       local status, got = self:post(self.token, { { name = "grant_type", value = "refresh_token" }, { name = "refresh_token", value = refresh },
         { name = "client_id", value = client or "" } })
       if status == nil then
-        self.later = now_ms() + AGAIN
+        self.later, self.unanswered = now_ms() + AGAIN, got.message
         return
       end
       said = got
     end
+    self.unanswered = ""
     -- The person can have typed another token meanwhile.
     if self.spec.key(self.host) ~= token then return end
     if Json.string_of(said["access_token"]) ~= nil then
@@ -296,7 +305,7 @@ function SignIns.new(service: Service, spec: SignIns.Spec): (SignIn) | (nil, Fai
     kept = read
   end
   return { name = service.name, host = service.host:lower(), how = service.how or "", code = code, token = token, spec = spec, kept = kept,
-    turn = Poll.lock("machine: outside a task"), ending = false, later = 0 }
+    turn = Poll.lock("machine: outside a task"), ending = false, later = 0, unanswered = "" }
 end
 
 return SignIns

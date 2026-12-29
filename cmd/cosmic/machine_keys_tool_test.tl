@@ -168,6 +168,7 @@ local function service(forms: mut {string}, lasts: function(): integer?): functi
     end
     local ends = lasts()
     if ends == nil then return { status = 400, body = '{"error":"authorization_pending"}' } end
+    if ends == -2 then return { status = 503, body = "" } end
     if ends < 0 then return { status = 200, body = '{"error":"bad_refresh_token"}' } end
     made = made + 1
     local more = if ends > 0 then (',"expires_in":%d,"refresh_token":"refresh-secret-%d"'):format(ends, made) else "" end
@@ -211,7 +212,7 @@ local function test_a_program_signs_in_and_gets_no_token(tmp: string)
   end, server)
 end
 
---- A token that ends soon is renewed before its use. If the service refuses, the person is not signed in any more. A key that the person typed stays.
+--- A token that ends soon is renewed before its use. If the service does not answer, a request with a token that has ended says so. If it refuses, the person is not signed in any more. A key that the person typed stays.
 local function test_a_token_is_renewed(tmp: string)
   local lasts: integer? = 200
   local forms: mut {string} = {}
@@ -232,6 +233,13 @@ local function test_a_token_is_renewed(tmp: string)
     lasts = 1
     local poll = post("/token", "device_code=code%3AAB-1&client_id=me")
     assert(ask(poll):find('"key:api.a.test"', 1, true) ~= nil, "a renewal keeps the sign-in that waits")
+    lasts = -2
+    assert(Clock.sleep(Clock.ms(1100)))
+    local lost = ask(use)
+    assert(lost == '502 {"message":"The sign-in to Service was not renewed: status 503"}\n', lost)
+    lasts = 1
+    ask(use)
+    assert(stored[#stored]!.key == "token-secret-0006" and seen[#seen] == "Bearer token-secret-0006", seen[#seen])
     lasts = -1
     assert(Clock.sleep(Clock.ms(1100)))
     local said = ask(use)
