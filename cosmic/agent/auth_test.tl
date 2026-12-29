@@ -9,6 +9,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ env = { "TMPDIR" } }
 
@@ -71,6 +72,8 @@ local function test_secrets_are_handed_on_as_they_are()
       assert(Env.set("OPENROUTER_API_KEY", nil))
       assert(Env.set(Auth.KEYS_VARIABLE, tostring(fd)))
       assert(Auth.take())
+      local left, _, errno = sys.read(fd, 1)
+      assert(left == nil and errno == sys.EBADF, "take closes the descriptor of the keys")
       assert(Env.get("OPENROUTER_API_KEY") == odd and Env.get("ANTHROPIC_AUTH_TOKEN") == nil)
       assert(Env.get(Auth.KEYS_VARIABLE) == nil)
     end))

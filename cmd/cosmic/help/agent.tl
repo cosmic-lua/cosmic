@@ -1,4 +1,4 @@
---- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...`: a small coding
+--- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|sessions|show> ...`: a small coding
 --- agent, after pi. It pairs Claude or another model with one tool, run. The run tool checks and runs snippets in the
 --- cosmic environment in a worker kept for the session. Those snippets read, edit and write files, run programs
 --- allowed by `--commands`, and query what the agent has kept. Every snippet runs in a sandbox.
@@ -33,11 +33,6 @@
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
 ---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
 ---   each as a request event with `"warm": true`.
---- - `serve` runs one session, as `rpc` does, and shows it as a web page on this machine (`--port`, default 8765). It
----   prints a URL with a secret token, which the page keeps for its own tab. The page sends prompts, with images and
----   sounds, steers and stops a turn. The server signs no requests and runs no tools; the session behind it does,
----   inside the same sandbox as every session. Closing the page leaves the session running; reopening the URL shows
----   what happened.
 --- - `key [provider]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
 ---   sets none. It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
 ---   `key openrouter` also prints a sign-in page and accepts the code from that page instead of a key. The key goes
@@ -77,7 +72,7 @@
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each turn may spend, using any of the four limits.
 ---   Turns counts requests. The model reads the limits with the prompt. The first limit reached ends the turn for
 ---   good, and the agent says which one.
---- - `ask`, `chat`, `rpc` and `serve` start a fresh session. `--continue` continues the newest session in the
+--- - `ask`, `chat` and `rpc` start a fresh session. `--continue` continues the newest session in the
 ---   directory, and `--session <id>` continues any session. `--fork` copies the newest session (or `--session`'s) and
 ---   continues in the copy. Each says so on standard error. `resume` takes the newest session, or `--session`'s.
 --- - The model's one tool is run. Its snippets run no program unless `--commands` lets them (Host.bash).
@@ -99,10 +94,9 @@
 --- The rpc commands are:
 ---
 --- - `{"type":"prompt","text":"..."}` runs a turn. `"attachments"` is a list of files (each as base64 bytes) that
----   adds images and sounds like `ask --image` and `--audio`, with the same limits. Sent to `serve`, one command
----   holds at most 23 MiB of files. `follow_up` also takes `"attachments"`, and `steer` does not. `"model":"haiku"`
----   switches the model from this prompt on, and emits a `model` event. If that model is unavailable, the turn ends
----   without an answer.
+---   adds images and sounds like `ask --image` and `--audio`, with the same limits. `follow_up` also takes
+---   `"attachments"`, and `steer` does not. `"model":"haiku"` switches the model from this prompt on, and emits a
+---   `model` event. If that model is unavailable, the turn ends without an answer.
 --- - `steer` goes to the model after the running tool, and skips the calls after it.
 --- - `follow_up` runs after the turn.
 --- - `abort` stops the turn, a tool or a reply where it is. The words so far are kept as a message.
@@ -230,16 +224,6 @@ local function waiting_spec(): mut {string: Flags.Option}
   return spec
 end
 
---- The options of `serve`: a waiting session's, the port and the address it listens at.
-local function serve_spec(): mut {string: Flags.Option}
-  local spec = waiting_spec()
-  spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
-  spec["--bind"] = { value = "address", about = "listen at this numeric address, not 127.0.0.1: 0.0.0.0 in a container " ..
-      "whose port is published to the host's loopback as the same number; the URL and the page's Host stay " ..
-      "127.0.0.1 (see doc/guides/agent.md)" }
-  return spec
-end
-
 local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 32 MiB; a large one is made smaller) with the prompt; " ..
     "may be repeated, up to 20" }
@@ -250,7 +234,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "run Claude, a coding agent, in a sandbox",
-  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...",
+  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "start a conversation, one prompt per line" },
@@ -264,7 +248,7 @@ local command: Flags.Command = {
     chat = { about = "start a conversation, one prompt per line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
-    serve = { about = "serve one session as a web page on this machine", spec = serve_spec() },
+    serve = { moved = "`cosmic agent chat` holds a conversation, and `cosmic agent rpc` runs a session for another program" },
     sessions = { about = "list the newest sessions in this directory",
       spec = { ["--json"] = { about = "print a JSON object per session, one a line" } } },
     show = { about = "print a kept session as Markdown: the newest in this directory, or --session",

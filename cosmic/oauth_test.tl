@@ -1,6 +1,7 @@
 --- cosmic.oauth against a fake transport. No network.
 
 local Clock = require("cosmic.clock")
+local ClockTesting = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
@@ -123,4 +124,83 @@ local function test_error_of_reads_the_code()
   assert(Oauth.error_of(reply(200, '{"error":"slow_down","interval":10}')) == "slow_down")
   assert(Oauth.error_of(reply(200, '{"access_token":"at"}')) == nil)
   assert(Oauth.error_of(reply(200, 'nope')) == nil)
+end
+
+local DEVICE <const>: Oauth.DeviceCode = { device_code = "dc-secret", user_code = "AB-1", verification_uri = "https://as.example/device",
+  expires_at = 1000, interval_seconds = 5 }
+
+--- Waits for the tokens of [`DEVICE`] from 100 s after 1970, with `answers` in order and then the last again. Returns what came
+--- and, for each request, its time and its device code. An empty body stands for no reply.
+local function waited(answers: {Http.Reply}, goes_on?: function(): (true) | (nil, Failure)): Oauth.Tokens?, Failure?, {string}
+  local asked: mut {string} = {}
+  local _held <close> = ClockTesting.hold({ wall_ns = Clock.seconds(100) })
+  local got, why = Oauth.device_tokens("https://as.example/token", DEVICE, { client_id = "app", timeout_ns = 1,
+    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      local form = how.body
+      local pairs_ = assert(Url.decode_query(if form is string then form else "" end)).pairs
+      local line = tostring(Clock.now_ns() // Clock.seconds(1)) .. " " .. pairs_[2]!.value .. " " .. pairs_[3]!.value
+      asked[#asked + 1] = line
+      local answer = answers[math.min(#asked, #answers)]!
+      if answer.body == "" then return nil, Failure.new("no route") end
+      return answer
+    end }, goes_on)
+  if got == nil then return nil, why, asked end
+  return got, nil, asked
+end
+
+local function test_a_device_flow_starts()
+  local seen: mut {Seen} = {}
+  local _held <close> = ClockTesting.hold({ wall_ns = Clock.seconds(100) })
+  local function start(status: integer, body: string): (Oauth.DeviceCode) | (nil, Failure)
+    return Oauth.device_code("https://as.example/device", { { name = "scope", value = "read" } },
+      { client_id = "app", timeout_ns = 1, request = sender(seen, reply(status, body)) })
+  end
+  local code = assert(start(200, '{"device_code":"dc","user_code":"AB-1","verification_uri":"https://as.example/d","expires_in":60,"interval":7}'))
+  assert(code.device_code == "dc" and code.user_code == "AB-1" and code.verification_uri == "https://as.example/d")
+  assert(code.expires_at == 160 and code.interval_seconds == 7)
+  assert(seen[1]!.form["scope"] == "read" and seen[1]!.form["client_id"] == "app")
+  local bare = assert(start(200, '{"device_code":"dc","user_code":"AB-1","verification_uri":"u","interval":-1}'))
+  assert(bare.expires_at == 1000 and bare.interval_seconds == 5)
+  local none, why = start(400, '{"error":"invalid_scope","error_description":"no read"}')
+  assert(none == nil and tostring(why):find('refused: "invalid_scope" ("no read")', 1, true) ~= nil, tostring(why))
+  local page, bad = start(404, "<html>")
+  assert(page == nil and tostring(bad):find("HTTP 404 with no device code", 1, true) ~= nil, tostring(bad))
+end
+
+local function test_a_device_flow_waits_slows_down_and_goes_on_after_a_lost_request()
+  local pending = reply(400, '{"error":"authorization_pending"}')
+  local got, why, asked = waited({ pending, reply(400, '{"error":"slow_down"}'), reply(400, '{"error":"slow_down","interval":30}'), reply(200, ""),
+    reply(502, '{"error":"bad"}'), reply(429, '{"error":"busy"}'), reply(200, "<html>"), pending, reply(200, '{"access_token":"at"}') })
+  assert(got ~= nil and got.access_token == "at", tostring(why))
+  assert(table.concat(asked, ",") == "105 dc-secret app,110 dc-secret app,120 dc-secret app,150 dc-secret app,180 dc-secret app," ..
+      "210 dc-secret app,240 dc-secret app,270 dc-secret app,300 dc-secret app", table.concat(asked, ","))
+end
+
+local function test_a_device_flow_ends()
+  for _, case in ipairs({
+      { '{"error":"access_denied"}', "other", "the sign-in was cancelled" },
+      { '{"error":"expired_token"}', "timeout", "the code expired: start again" },
+      { '{"error":"invalid_grant","error_description":"dc-secret"}', "other", 'refused: "invalid_grant"' },
+      { '{"token":1}', "other", "no access_token" },
+  }) do
+    local got, why, asked = waited({ reply(200, case[1]!) })
+    assert(got == nil and why ~= nil and #asked == 1)
+    assert(why.kind == case[2] and why.message:find(case[3]!, 1, true) ~= nil and why.message:find("dc-secret", 1, true) == nil, why.message)
+  end
+  local none, missing, once = waited({ reply(404, "<html>") })
+  assert(none == nil and #once == 1 and tostring(missing):find("returned HTTP 404", 1, true) ~= nil, tostring(missing))
+  local got, why, asked = waited({ reply(200, "") })
+  assert(got == nil and why ~= nil and why.kind == "timeout" and #asked == 180, tostring(#asked))
+  assert(why.message:find("start again; the last request failed: oauth: the token endpoint: no route", 1, true) ~= nil, why.message)
+end
+
+--- A caller that gives up gets no token, also one that came at that moment.
+local function test_a_device_flow_is_given_up()
+  local looks = 0
+  local got, why, asked = waited({ reply(200, '{"access_token":"at"}') }, function(): (true) | (nil, Failure)
+    looks = looks + 1
+    if looks > 1 then return nil, Failure.new("given up") end
+    return true
+  end)
+  assert(got == nil and why ~= nil and why.message == "given up" and #asked == 1)
 end

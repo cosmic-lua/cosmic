@@ -226,12 +226,44 @@ local function test_no_change_is_missed(tmp: string)
       local handle = assert(Child.start({ program, path, "300" }, { stdin = "null", stdout = "null", timeout_ns = LONG }))
       local seen: string? = nil
       while seen ~= "300" do
-        assert(watch:wait(LONG))
+        -- Less than a test may take, so that a change that is missed is named.
+        local told_of, why = watch:wait(Clock.seconds(8))
+        if told_of == nil then
+          error(path .. ": " .. tostring(why) .. " after " .. tostring(seen) .. "; it has " .. tostring((Fs.read(path))))
+        end
         seen = Fs.read(path)
       end
       assert(assert(handle:wait()).ok)
     end
   end)
+end
+
+--- On macOS the system opens a file before it watches it, and nothing tells of another that takes its place between the two. A
+--- path has two watches, so a change is missed where that comes about for both. Here the queue is emptied after each, as if
+--- neither was told.
+local function test_a_file_replaced_as_it_is_added(tmp: string)
+  if sys.WATCH_FILES_APART == 0 then Test.skip("only macOS opens a file to watch it") end
+  -- The watch names what it follows without links.
+  local path = assert(Fs.absolute(tmp)) .. "/file"
+  assert(Fs.write(path, "one"))
+  local add = sys.watch_add
+  local replaced: mut {boolean: boolean} = {}
+  sys.watch_add = function(queue: integer, name: string, whole: boolean): (integer) | (nil, string, integer) -- checked: field_fixed
+    local id, why, errno = add(queue, name, whole)
+    if id == nil then return nil, why, errno end
+    if name == path and not (replaced[whole] == true) then
+      replaced[whole] = true
+      assert(Fs.write(path, "two"))
+      assert(sys.watch_read(queue))
+    end
+    return id
+  end
+  local opened, why = Watch.open({ path })
+  sys.watch_add = add -- checked: field_fixed
+  local watch <close> = assert(opened, why)
+  assert(replaced[false] == true and replaced[true] == true)
+  assert(Fs.write(path, "three"))
+  told(watch, path, "a write to the file that took its place")
 end
 
 local function test_a_database_and_a_snapshot_of_a_volume(tmp: string)
