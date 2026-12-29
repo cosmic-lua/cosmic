@@ -595,7 +595,7 @@ local function explain(status: integer, text: string): string
     return "OpenRouter refused the credential (" .. at .. "): check OPENROUTER_API_KEY. " .. told
   elseif status == 402 then
     return "OpenRouter has too little credit for this request (" .. at .. "), which it counts at the price of the longest " ..
-      "reply asked for: add credit at https://openrouter.ai/credits or pick a cheaper --model. " .. told
+      "reply asked for: add credit at https://openrouter.ai/credits or choose a cheaper model. " .. told
   elseif (status == 404 or status == 400) and (told:lower():find("support image", 1, true) ~= nil or told:lower():find("image input", 1, true) ~= nil) then
     return "OpenRouter has no endpoint that takes images for this model (" .. at .. "): pick a model that does " ..
       "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image, in a new session if this one holds images. " .. told
@@ -603,7 +603,7 @@ local function explain(status: integer, text: string): string
     return "OpenRouter has no endpoint that takes audio for this model (" .. at .. "): pick a model that does " ..
       "(https://openrouter.ai/models?input_modalities=audio), or send the prompt without --audio. " .. told
   elseif status == 404 then
-    return "OpenRouter has no such model, or none that takes tools (" .. at .. "): check --model, as maker/model, " ..
+    return "OpenRouter has no such model, or none that takes tools (" .. at .. "): check its name, as maker/model, " ..
       "against https://openrouter.ai/models. " .. told
   end
   return at .. ": " .. told

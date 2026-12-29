@@ -334,7 +334,7 @@ local function explain(status: integer, text: string): string
     return "OpenAI has no credit left for this key (" .. at .. "): add some at https://platform.openai.com/settings/organization/billing. " ..
       "A ChatGPT plan pays for no API use. " .. told
   elseif status == 404 then
-    return "OpenAI has no such model, or not for this key (" .. at .. "): check --model against " ..
+    return "OpenAI has no such model, or not for this key (" .. at .. "): check its name against " ..
       "https://developers.openai.com/api/docs/models. " .. told
   end
   return at .. ": " .. told
