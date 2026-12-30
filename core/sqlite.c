@@ -2229,6 +2229,7 @@ static const luaL_Reg module[] = {
   {"open_result", sqlite_open_result},
   {"disown", sqlite_disown},
   {"files", cosmic_volume_vfs_files},
+  {"beside_lock", cosmic_volume_beside_lock},
   {NULL, NULL},
 };
 

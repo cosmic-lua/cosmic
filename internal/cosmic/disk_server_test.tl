@@ -2,6 +2,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local type Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -32,13 +33,13 @@ local record Serving
   disk: string
 end
 
---- Serves a volume in memory at a socket, in a task of [`Poll.run`], while `body` runs.
-local function serving(tmp: string, body: function(Serving))
+--- Serves a volume at a socket, in a task of [`Poll.run`], while `body` runs: one in memory, or in a file where `in_file`.
+local function serving(tmp: string, body: function(Serving), in_file?: boolean)
   unix_socket.skip_if_refused(tmp)
   -- A socket's path has at most about 100 bytes, which the directory of a test may pass.
   local folder = assert(Fs.mkdtemp("cosmic-disk-"))
   Poll.run(function()
-    local volume <close> = assert(Volume.memory())
+    local volume <close> = if in_file == true then assert(Volume.open(tmp .. "/volume.db")) else assert(Volume.memory()) end
     assert(volume:mount(tmp .. "/direct"))
     local listener = assert(Net.listen(Net.unix(folder .. "/disk.sock")))
     local served <close> = disk_server.serve(volume.files, listener)
@@ -175,7 +176,7 @@ local function test_a_watch_hears_each_change_of_the_disk(tmp: string)
 end
 
 --- Two children write one database on the disk at the same time, and each waits for the other's transactions.
-local function test_two_children_write_a_database_at_once(tmp: string)
+local function two_children_write_a_database_at_once(tmp: string, in_file: boolean)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
   serving(tmp, function(at: Serving)
     local one <close> = assert(Child.start({ program, "sql", at.disk .. "/t.db", "50" }, { stdout = "capture", timeout_ns = LONG }))
@@ -187,11 +188,19 @@ local function test_two_children_write_a_database_at_once(tmp: string)
     local db <close> = assert(Sqlite.open(at.direct .. "/t.db"))
     assert(assert(db:one("SELECT count(*) FROM t")):integer(1) == 100)
     assert(assert(db:one("PRAGMA integrity_check")):text(1) == "ok")
-  end)
+  end, in_file)
+end
+
+local function test_two_children_write_a_database_at_once(tmp: string)
+  two_children_write_a_database_at_once(tmp, false)
+end
+
+local function test_two_children_write_a_database_at_once_in_a_volume_file(tmp: string)
+  two_children_write_a_database_at_once(tmp, true)
 end
 
 --- A child killed in a transaction leaves a hot journal and its locks; the next program rolls the journal back.
-local function test_a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp: string)
+local function a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp: string, in_file: boolean)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
   serving(tmp, function(at: Serving)
     local first = assert(Child.run({ program, "sql", at.disk .. "/t.db", "3" }, { stdout = "capture", timeout_ns = LONG }))
@@ -207,7 +216,15 @@ local function test_a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp: st
     assert(after.stdout == "4\n", after.stdout)
     local db <close> = assert(Sqlite.open(at.direct .. "/t.db"))
     assert(assert(db:one("PRAGMA integrity_check")):text(1) == "ok")
-  end)
+  end, in_file)
+end
+
+local function test_a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp: string)
+  a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp, false)
+end
+
+local function test_a_killed_writer_leaves_a_journal_that_is_rolled_back_in_a_volume_file(tmp: string)
+  a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp, true)
 end
 
 --- A write-ahead log needs memory that the readers share, which no socket carries: SQLite takes one with an exclusive
@@ -222,4 +239,77 @@ local function test_a_write_ahead_log_needs_an_exclusive_lock(tmp: string)
     assert(shared.ok, tostring(shared.stderr))
     assert(shared.stdout == "delete 1\n", shared.stdout)
   end)
+end
+
+--- The program that serves the disk writes a database through its own mount while a child writes it through the disk.
+--- It never waits for a lock within SQLite, which would stop the server too, but in a wait of [`Poll.run`].
+local function the_server_and_a_child_write_a_database_at_once(tmp: string, in_file: boolean)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    local made = assert(Child.run({ program, "sql", at.disk .. "/t.db", "0" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(made.ok, tostring(made.stderr))
+    local child <close> = assert(Child.start({ program, "sql", at.disk .. "/t.db", "50" }, { stdout = "capture", timeout_ns = LONG }))
+    local db <close> = assert(Sqlite.open(at.direct .. "/t.db", { writable = true }))
+    db:busy_timeout(0)
+    local wrote = 0
+    local deadline = Clock.monotonic_ns() + LONG
+    while wrote < 50 do
+      assert(Clock.monotonic_ns() < deadline, "the server's program never had the database")
+      local done, _ = db:transact(function(): (true) | (nil, Failure)
+        return db:exec("INSERT INTO t VALUES (-1)")
+      end)
+      if done then wrote = wrote + 1 else assert(Clock.sleep(Clock.ms(1))) end
+    end
+    local ended = assert(child:wait())
+    assert(ended.code == 0, tostring(ended.code) .. " " .. tostring(ended.stderr))
+    assert(assert(db:one("SELECT count(*) FROM t")):integer(1) == 100)
+    assert(assert(db:one("PRAGMA integrity_check")):text(1) == "ok")
+  end, in_file)
+end
+
+local function test_the_server_and_a_child_write_a_database_at_once(tmp: string)
+  the_server_and_a_child_write_a_database_at_once(tmp, false)
+end
+
+local function test_the_server_and_a_child_write_a_database_at_once_in_a_volume_file(tmp: string)
+  the_server_and_a_child_write_a_database_at_once(tmp, true)
+end
+
+--- A lock that a session takes over the disk holds against SQLite in the server's own program, and goes with the session.
+local function a_session_lock_holds_against_the_server(tmp: string, in_file: boolean)
+  serving(tmp, function(at: Serving)
+    do
+      local db <close> = assert(Sqlite.open(at.direct .. "/t.db", { writable = true }))
+      assert(db:exec("CREATE TABLE t (n INTEGER)"))
+    end
+    local db <close> = assert(Sqlite.open(at.direct .. "/t.db", { writable = true }))
+    db:busy_timeout(0)
+    do
+      local conn <close> = assert(Net.connect(Net.unix(at.socket)))
+      assert(ask(conn, "1", "hello", disk_wire.VERSION)[2] == "ok")
+      local opened = ask(conn, "2", "open", "/t.db", "rw")
+      assert(opened[2] == "ok", table.concat(opened, " "))
+      local id = opened[3]!
+      assert(ask(conn, "3", "dblock", id, "9", "1")[3] == "1")
+      assert(ask(conn, "4", "dblock", id, "9", "2")[3] == "1")
+      assert(ask(conn, "5", "reserved", id)[3] == "1")
+      local taken, why = db:exec("BEGIN IMMEDIATE")
+      assert(not taken, "the server's program wrote while a session held RESERVED")
+      assert(tostring(why):find("locked", 1, true) ~= nil or tostring(why):find("busy", 1, true) ~= nil, tostring(why))
+    end
+    local deadline = Clock.monotonic_ns() + LONG
+    while not db:exec("BEGIN IMMEDIATE") do
+      assert(Clock.monotonic_ns() < deadline, "the session's lock stayed")
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(db:exec("COMMIT"))
+  end, in_file)
+end
+
+local function test_a_session_lock_holds_against_the_server(tmp: string)
+  a_session_lock_holds_against_the_server(tmp, false)
+end
+
+local function test_a_session_lock_holds_against_the_server_in_a_volume_file(tmp: string)
+  a_session_lock_holds_against_the_server(tmp, true)
 end

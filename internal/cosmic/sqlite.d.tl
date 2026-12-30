@@ -307,6 +307,10 @@ local record sqlite
   --- From now on SQLite opens by `calls` what they say is in a volume. Nil takes them away; a database that is open by
   --- them stays so.
   files: function(calls?: FileCalls)
+  --- Whether the lock `key`, which a server of a disk takes for one of its sessions, gets SQLite's lock `level` on the
+  --- file `path` beside a volume's database, or goes down to it, as a database opened in this process does. Level 0 lets
+  --- go of the file, and -1 says whether another lock holds RESERVED or more. A file that cannot be opened gets no lock.
+  beside_lock: function(path: string, key: integer, level: integer): boolean
   --- The SQLite library's version, such as "3.55.0".
   version: string
   --- `x` as SQLite writes a REAL as text: what `CAST(x AS TEXT)` and a

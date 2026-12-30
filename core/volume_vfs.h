@@ -15,4 +15,12 @@
  * open by them stays so. */
 int cosmic_volume_vfs_files (lua_State *L);
 
+/* beside_lock(path, key, level): whether the lock `key`, which a server of
+ * a disk takes for one of its sessions, gets SQLite's lock `level` on the
+ * file `path` beside a volume's database, or goes down to it, as a
+ * database opened in this process does. Level 0 lets go of the file, and
+ * -1 says whether another lock holds RESERVED or more. A file that cannot
+ * be opened gets no lock. */
+int cosmic_volume_beside_lock (lua_State *L);
+
 #endif

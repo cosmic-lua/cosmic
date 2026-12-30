@@ -12,6 +12,7 @@ local type Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local disk_wire = require("internal.cosmic.disk_wire")
+local Raw = require("internal.cosmic.sqlite")
 local sys = require("cosmic.sys")
 
 local type Files = MountedFiles.Files
@@ -30,6 +31,22 @@ end
 
 --- A number for each lock of SQLite that a session takes, apart from the descriptors of this process.
 local last_key = 0
+
+--- Returns the file beside the database `id` of `files` that holds SQLite's locks for every program, as
+--- [`./internal/cosmic/volume_calls.tl`] names it; nil for files that nobody but this process has.
+local function beside(files: Files, id: integer): string?
+  local locks = files.locks
+  if locks == nil then return nil end
+  return locks .. tostring(id) .. "-db"
+end
+
+--- Returns whether the lock `key` gets SQLite's lock `level` on the database `id`, or goes down to it. A volume in a
+--- file has it on the file beside, as a program that opens the volume itself does.
+local function database_lock(files: Files, id: integer, key: integer, level: integer): boolean
+  local path = beside(files, id)
+  if path ~= nil then return Raw.beside_lock(path, key, level) end
+  return files:lock_database(id, key, level)
+end
 
 local function no(tag: string, why: string, errno: integer): {string}
   return { tag, "no", why, disk_wire.errno_name(errno) }
@@ -77,7 +94,7 @@ local class Session
   function release(self)
     local files = self.files
     for _, held in pairs(self.databases) do
-      local _ = files:lock_database(held.id, held.key, 0)
+      local _ = database_lock(files, held.id, held.key, 0)
     end
     self.databases = {}
     for _, held in pairs(self.holders) do
@@ -197,11 +214,17 @@ local class Session
       return ok(tag, if got then "1" else "0" end)
     elseif verb == "dblock" then
       local id, level = disk_wire.integer(a), disk_wire.integer(c)
-      local got = files:lock_database(id, self:key(id, b), level)
+      local got = database_lock(files, id, self:key(id, b), level)
       if level == 0 then self.databases[tostring(id) .. ":" .. b] = nil end
       return ok(tag, if got then "1" else "0" end)
     elseif verb == "reserved" then
-      for _, level in pairs(files.database_locks[disk_wire.integer(a)] or {}) do
+      local id = disk_wire.integer(a)
+      local path = beside(files, id)
+      -- A lock of its own, which holds nothing, asks.
+      if path ~= nil then
+        return ok(tag, if Raw.beside_lock(path, self:key(id, "reserved"), -1) then "1" else "0" end)
+      end
+      for _, level in pairs(files.database_locks[id] or {}) do
         if level > 1 then return ok(tag, "1") end
       end
       return ok(tag, "0")

@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "check.h"
 #include "lauxlib.h"
 #include "sealed_vfs.h"
 #include "sqlite3.h"
@@ -290,6 +291,81 @@ static int open_beside (struct volume_file *f, const char *path) {
     f->beside = NULL;
   }
   return rc;
+}
+
+/* A lock of [`cosmic_volume_beside_lock`]: the file beside a database
+ * that it is held on, by the key that the server gave it. */
+struct held_beside {
+  lua_Integer key;
+  /* The level held, as SQLite's own VFS does not say it. */
+  int level;
+  sqlite3_file *file;
+  sqlite3_filename name;
+  struct held_beside *next;
+};
+
+static struct held_beside *helds;
+
+/* Unlocks and closes the lock at `at`, and takes it from the list. */
+static void let_go_beside (struct held_beside **at) {
+  struct held_beside *held = *at;
+  *at = held->next;
+  if (held->file->pMethods != NULL) {
+    held->file->pMethods->xUnlock(held->file, SQLITE_LOCK_NONE);
+    held->file->pMethods->xClose(held->file);
+  }
+  sqlite3_free(held->file);
+  sqlite3_free_filename(held->name);
+  sqlite3_free(held);
+}
+
+/* Opens the file `path` for a new lock `key`, and puts it first in the
+ * list: NULL where it cannot be opened. */
+static struct held_beside *hold_beside (const char *path, lua_Integer key) {
+  struct volume_file opened;
+  memset(&opened, 0, sizeof opened);
+  if (system_vfs == NULL || open_beside(&opened, path) != SQLITE_OK) return NULL;
+  struct held_beside *held = sqlite3_malloc64(sizeof *held);
+  if (held == NULL) {
+    opened.beside->pMethods->xClose(opened.beside);
+    sqlite3_free(opened.beside);
+    sqlite3_free_filename(opened.beside_name);
+    return NULL;
+  }
+  *held = (struct held_beside){ .key = key, .level = SQLITE_LOCK_NONE, .file = opened.beside,
+    .name = opened.beside_name, .next = helds };
+  helds = held;
+  return held;
+}
+
+int cosmic_volume_beside_lock (lua_State *L) {
+  const char *path = luaL_checkstring(L, 1);
+  lua_Integer key = luaL_checkinteger(L, 2);
+  int level = cosmic_checkint(L, 3);
+  luaL_argcheck(L, level >= -1 && level <= SQLITE_LOCK_EXCLUSIVE, 3, "a lock level of SQLite, or -1");
+  struct held_beside **at = &helds;
+  while (*at != NULL && (*at)->key != key) at = &(*at)->next;
+  if (level == SQLITE_LOCK_NONE) {
+    if (*at != NULL) let_go_beside(at);
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  struct held_beside *held = *at != NULL ? *at : hold_beside(path, key);
+  if (held == NULL) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  sqlite3_file *file = held->file;
+  if (level == -1) {
+    int reserved = 0;
+    int rc = file->pMethods->xCheckReservedLock(file, &reserved);
+    lua_pushboolean(L, rc == SQLITE_OK && reserved != 0);
+    return 1;
+  }
+  int rc = level > held->level ? file->pMethods->xLock(file, level) : file->pMethods->xUnlock(file, level);
+  if (rc == SQLITE_OK) held->level = level;
+  lua_pushboolean(L, rc == SQLITE_OK);
+  return 1;
 }
 
 static int volume_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *file, int flags,
