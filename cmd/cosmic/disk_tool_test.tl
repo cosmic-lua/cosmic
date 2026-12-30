@@ -16,6 +16,9 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 
 local LONG <const> = Clock.seconds(60)
 
+--- The byte PENDING of SQLite's unix VFS.
+local PENDING <const> = 0x40000000
+
 --- A disk of its own prints where it listens, serves the volume there, and ends with its input, taking its socket.
 local function test_a_disk_serves_its_volume_until_its_input_ends(tmp: string)
   unix_socket.skip_if_refused(tmp)
@@ -31,6 +34,9 @@ local function test_a_disk_serves_its_volume_until_its_input_ends(tmp: string)
     local made = ninep_fixture.ask(conn, ninep.Tlcreate, { 1, "note", ninep.O_WRONLY, 420, 0 })
     assert(made.type == ninep.Rlcreate, tostring(made.type))
     assert(ninep_fixture.ask(conn, ninep.Twrite, { 1, 0, "kept" }):int(1) == 4)
+    -- SQLite's lock, which the disk holds beside the volume, also with no volume mounted.
+    local pending = ninep_fixture.ask(conn, ninep.Tlock, { 1, ninep.RDLCK, 0, PENDING, 1, 7, "t" })
+    assert(pending.type == ninep.Rlock and pending:int(1) == ninep.LOCK_SUCCESS, tostring(pending:int(1)))
   end)
   assert(assert(disk.stdin_stream):close())
   local ended = assert(disk:wait())

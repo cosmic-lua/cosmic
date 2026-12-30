@@ -275,14 +275,18 @@ static const sqlite3_io_methods shared_methods = VOLUME_METHODS(2);
 static sqlite3_vfs *system_vfs;
 static sqlite3_vfs volume_vfs;
 
-/* Opens the file of the system at `path` for the locks of `f`. */
+/* Opens the file of the system at `path` for the locks of `f`. A server of
+ * a volume that mounts none has not installed this VFS: SQLite's default
+ * is then the system's own. */
 static int open_beside (struct volume_file *f, const char *path) {
+  sqlite3_vfs *system = system_vfs != NULL ? system_vfs : sqlite3_vfs_find(NULL);
+  if (system == NULL) return SQLITE_ERROR;
   f->beside_name = sqlite3_create_filename(path, "", "", 0, NULL);
-  f->beside = sqlite3_malloc64((sqlite3_uint64)system_vfs->szOsFile);
+  f->beside = sqlite3_malloc64((sqlite3_uint64)system->szOsFile);
   int rc = SQLITE_NOMEM;
   if (f->beside_name != NULL && f->beside != NULL) {
-    memset(f->beside, 0, (size_t)system_vfs->szOsFile);
-    rc = system_vfs->xOpen(system_vfs, f->beside_name, f->beside,
+    memset(f->beside, 0, (size_t)system->szOsFile);
+    rc = system->xOpen(system, f->beside_name, f->beside,
                            SQLITE_OPEN_MAIN_DB | SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
   }
   if (rc != SQLITE_OK) {
@@ -324,7 +328,7 @@ static void let_go_beside (struct held_beside **at) {
 static struct held_beside *hold_beside (const char *path, lua_Integer key) {
   struct volume_file opened;
   memset(&opened, 0, sizeof opened);
-  if (system_vfs == NULL || open_beside(&opened, path) != SQLITE_OK) return NULL;
+  if (open_beside(&opened, path) != SQLITE_OK) return NULL;
   struct held_beside *held = sqlite3_malloc64(sizeof *held);
   if (held == NULL) {
     opened.beside->pMethods->xClose(opened.beside);

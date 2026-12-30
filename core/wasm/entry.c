@@ -9,6 +9,8 @@
 
 #include "compat.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -115,6 +117,20 @@ static int64_t now_ms (void) {
  * what it asks about changes only while the page has it. */
 #define HELD_MS 5
 
+/* Returns whether the host is a page's, which cannot wait for a descriptor
+ * while the program holds its thread. The native host answers `native:` with
+ * EEXIST, as internal/cosmic/page_stream.tl reads it. */
+static bool in_page (void) {
+  static int known = -1;
+  if (known < 0) {
+    int kept = errno, fd = open("/dev/url/native:", O_RDWR | O_NONBLOCK);
+    known = !(fd < 0 && errno == EEXIST);
+    if (fd >= 0) close(fd);
+    errno = kept;
+  }
+  return known == 1;
+}
+
 bool cosmic_wait_parks (lua_State *L, struct pollfd *fds, nfds_t count, int64_t timeout_ns) {
   if (!hosted) return false;
   if (timeout_ns == 0 && now_ms() - resumed_ms < HELD_MS) return false;
@@ -125,9 +141,10 @@ bool cosmic_wait_parks (lua_State *L, struct pollfd *fds, nfds_t count, int64_t 
     parked = true;
     return true;
   }
-  /* The clock goes on while the thread is held, but no descriptor does: a
-   * host pauses a sleep at most (core/wasm/host.mjs). */
-  if (timeout_ns != 0 && count > 0 && poll(fds, count, 0) == 0)
+  /* In a page the clock goes on while the thread is held, but no descriptor
+   * does: a host pauses a sleep at most (core/wasm/host.mjs). The native host
+   * gives each program a thread of its own, so a wait holds only that one. */
+  if (timeout_ns != 0 && count > 0 && in_page() && poll(fds, count, 0) == 0)
     luaL_error(L, "a program in a page can wait for a descriptor in its main function or in a task of `cosmic.poll`, "
                   "not in another coroutine or under a call of C");
   return false;
