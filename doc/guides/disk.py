@@ -36,7 +36,7 @@ LINUX = {
     "EINVAL": 22, "EFBIG": 27, "ENOSPC": 28, "EROFS": 30, "ENAMETOOLONG": 36, "ENOSYS": 38,
     "ENOTEMPTY": 39, "ELOOP": 40, "ENODATA": 61, "EPROTO": 71, "EOPNOTSUPP": 95,
 }
-ENOENT, EIO, EBADF, EINVAL, ENODATA, EOPNOTSUPP = 2, 5, 9, 22, 61, 95
+ENOENT, EIO, EBADF, ENOTDIR, EINVAL, ELOOP, ENODATA, EOPNOTSUPP = 2, 5, 9, 20, 22, 40, 61, 95
 
 # Linux's flags of an open.
 O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, O_APPEND = 0o3, 0o100, 0o200, 0o1000, 0o2000
@@ -205,9 +205,19 @@ class Session:
         return fid
 
     def inside(self, path, name):
-        if name in ("", ".", "..") or "/" in name:
+        """Returns the path of `name` in the directory `path`. A link is not a way out of the folder: the client
+        reads it and walks where it leads."""
+        if name in ("", ".", "..") or "/" in name or "\0" in name:
             raise Refused(EINVAL)
+        if path != self.root and os.path.islink(path):
+            raise Refused(ENOTDIR)
         return os.path.join(path, name)
+
+    def unlinked(self, path):
+        """Returns `path`, which must not be a link, as a call that would follow it could lead out of the folder."""
+        if path != self.root and os.path.islink(path):
+            raise Refused(ELOOP)
+        return path
 
     def clunk(self, number):
         fid = self.fids.pop(number, None)
@@ -249,7 +259,7 @@ class Session:
             self.fids[newfid] = Fid(path)
             return 111, qids
         if kind == 8:  # Tstatfs
-            fs = os.statvfs(fid.path)
+            fs = os.statvfs(self.root)
             return 9, [0x01021997, fs.f_bsize, fs.f_blocks, fs.f_bfree, fs.f_bavail, fs.f_files,
                        fs.f_ffree, 0, 255]
         if kind == 24:  # Tgetattr
@@ -262,21 +272,22 @@ class Session:
         if kind == 26:  # Tsetattr
             _, valid, mode, _uid, _gid, size, atime, atime_ns, mtime, mtime_ns = values
             if valid & SET_MODE:
-                os.chmod(fid.path, mode & 0o7777)
+                os.chmod(self.unlinked(fid.path), mode & 0o7777)
             if valid & SET_SIZE:
-                os.truncate(fid.path, size)
+                os.truncate(self.unlinked(fid.path), size)
             if valid & (SET_ATIME | SET_MTIME):
                 st = os.lstat(fid.path)
                 at = atime * 10**9 + atime_ns if valid & SET_ATIME_SET else st.st_atime_ns
                 mt = mtime * 10**9 + mtime_ns if valid & SET_MTIME_SET else st.st_mtime_ns
-                os.utime(fid.path, ns=(at, mt))
+                os.utime(fid.path, ns=(at, mt), follow_symlinks=False)
             return 27, []
         if kind == 12:  # Tlopen
             return 13, [*self.open(fid, values[1]), 0]
         if kind == 14:  # Tlcreate: the fid is the new file's after it.
             _, name, flags, mode, _gid = values
             path = self.inside(fid.path, name)
-            os.close(os.open(path, os.O_CREAT | (os.O_EXCL if flags & O_EXCL else 0) | os.O_RDONLY, mode & 0o7777))
+            os.close(os.open(path, os.O_CREAT | (os.O_EXCL if flags & O_EXCL else 0) | os.O_RDONLY | os.O_NOFOLLOW,
+                             mode & 0o7777))
             fid.path = path
             return 15, [*self.open(fid, flags & ~(O_CREAT | O_EXCL)), 0]
         if kind == 72:  # Tmkdir
@@ -291,7 +302,7 @@ class Session:
             return 23, [os.readlink(fid.path)]
         if kind == 40:  # Treaddir: the offset of an entry is the number of those before it, and itself.
             if fid.entries is None or values[1] == 0:
-                fid.entries = sorted(os.listdir(fid.path))
+                fid.entries = sorted(os.listdir(self.unlinked(fid.path)))
             out, at = [], values[1]
             for name in fid.entries[values[1]:]:
                 try:
@@ -340,7 +351,7 @@ class Session:
             os.rename(fid.path, self.inside(into.path, values[2]))
             return 21, []
         if kind in (52, 54):  # Tlock, Tgetlock
-            st = os.stat(fid.path)
+            st = os.lstat(fid.path)
             key = (st.st_dev, st.st_ino)
             if kind == 52:
                 _, lock_type, _flags, start, length, proc_id, client_id = values
@@ -377,7 +388,7 @@ class Session:
             mode |= os.O_TRUNC
         if fid.fd is not None:
             os.close(fid.fd)
-        fid.fd = os.open(fid.path, mode | (os.O_APPEND if flags & O_APPEND else 0))
+        fid.fd = os.open(fid.path, mode | os.O_NOFOLLOW | (os.O_APPEND if flags & O_APPEND else 0))
         fid.appends = bool(flags & O_APPEND)
         return qid(os.fstat(fid.fd))
 
