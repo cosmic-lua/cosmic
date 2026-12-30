@@ -12,8 +12,9 @@ For a new app: EXAMPLE-CODE
 For a new passkey: http://localhost:8100/sign-in#EXAMPLE-CODE
 ```
 
-Open the first address, create a passkey, and the page opens. The
-command runs until you press Ctrl-C. `--site` gives another copy of the
+Open the first address and create a passkey. The page opens, or it asks
+you to sign in with the passkey once your password manager has saved it.
+The command runs until you press Ctrl-C. `--site` gives another copy of the
 page, such as one that you develop.
 
 ## the sockets
