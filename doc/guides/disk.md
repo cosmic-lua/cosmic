@@ -18,7 +18,8 @@ repeat it. `PATH` is one of these:
   `cosmic disk` for it, which serves the volume at a socket of its own;
 - a folder. Each `NAME.db` and `NAME.sock` in it is a disk. The machine
   looks at the folder each second: a disk that comes is mounted, and a
-  disk that goes is taken away.
+  disk that goes is taken away. Programs that run already see the change
+  too, at their next use of a path in `/n`.
 
 ```text
 cosmic disk notes.db notes.sock
