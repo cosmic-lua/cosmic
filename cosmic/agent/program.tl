@@ -1,7 +1,7 @@
 --- @public
 --- A program that an agent talks to over its standard streams, such as the Claude Code of [`cosmic.agent.claude_code`].
---- It runs on this computer ([`Program.here`]), or on the machine at the other end of a Unix socket
---- ([`Program.at`]), as `cosmic machine --listen` serves one.
+--- It runs on this computer ([`Program.here`]), at the other end of a Unix socket of its own ([`Program.served`]), or on
+--- the machine at the other end of one ([`Program.at`]), as `cosmic machine --listen` serves one.
 ---
 ---     local start = Program.at(assert(Machine.sockets()["computer"]))
 ---     local program = assert(start({ "cat" }))
@@ -127,6 +127,45 @@ function Program.at(path: string): Program.Start
     local running: There = { conn = conn, events = Stream.lines(conn, math.maxinteger), tail = "", skip = nil }
     -- A machine starts programs of cosmic: its shell finds the others in the PATH.
     local asked, why = running:ask({ id = ID, start = { words = { "sh", "-c", 'exec "$@"', "sh", table.unpack(words) } } })
+    if asked == nil then
+      local _, _ = running:close()
+      return nil, why
+    end
+    return running
+  end
+end
+
+--- The program of a connection to a socket of its own. The bytes are those of its standard streams.
+local class Served is Program.Running
+  conn: Net.Conn
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    return self.conn:read(max_bytes)
+  end
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    return self.conn:write(bytes)
+  end
+
+  --- Whatever went wrong came as the last line of the output.
+  function last_words(self): string
+    return "the connection to its socket ended"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+end
+
+--- Returns what connects to the program that answers at the Unix socket `path`, once for each start. The first line that
+--- it gets has the arguments as a JSON list, without the name of the program. Whoever serves the socket decides which
+--- program that is and which arguments it takes. The guide `host` describes the socket.
+function Program.served(path: string): Program.Start
+  return function(words: {string}): (Program.Running) | (nil, Failure)
+    local conn, unreached = Net.connect(Net.unix(path))
+    if conn == nil then return nil, unreached end
+    local running: Served = { conn = conn, skip = nil }
+    local asked, why = running:write(assert(Json.encode(Json.array({ table.unpack(words, 2) }))) .. "\n")
     if asked == nil then
       local _, _ = running:close()
       return nil, why

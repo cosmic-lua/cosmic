@@ -22,6 +22,7 @@
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Machine = require("cosmic.machine")
 local Program = require("cosmic.agent.program")
 local Provider = require("cosmic.agent.provider")
 local Retold = require("cosmic.agent.retold")
@@ -410,7 +411,7 @@ local function go_on(live: Live, content: {Json.Value}): (true) | (nil, Failure)
 end
 
 --- Returns a provider whose requests go to a process of Claude Code that `start` starts ([`Program.here`],
---- [`Program.at`]). It is for one conversation at a time. Close it to end the process.
+--- [`Program.served`], [`Program.at`]). It is for one conversation at a time. Close it to end the process.
 function ClaudeCode.provider(start: Program.Start): Provider
   local live: Live? = nil
   local asked: Asked? = nil
@@ -500,9 +501,20 @@ function ClaudeCode.provider(start: Program.Start): Provider
   }
 end
 
---- Returns what starts Claude Code: on the machine at the socket `computer` ([`cosmic.machine`]), or else on this
---- computer. Returns nil and why if it cannot start here. `env` reads an environment variable.
+--- Returns the path of the Unix socket where Claude Code itself answers ([`Program.served`]), or nil if there is none: the
+--- value of `COSMIC_CLAUDE_SOCKET`, or else the socket `claude` of this machine ([`Machine.sockets`]). `env` reads an
+--- environment variable.
+function ClaudeCode.socket(env: function(string): string?): string?
+  local path = env("COSMIC_CLAUDE_SOCKET") or ""
+  return if path ~= "" then path else Machine.sockets()["claude"] end
+end
+
+--- Returns what starts Claude Code: at its own socket ([`ClaudeCode.socket`]), or else on the machine at the socket
+--- `computer` ([`cosmic.machine`]), or else on this computer. Returns nil and why if it cannot start here. `env` reads an
+--- environment variable.
 function ClaudeCode.find(env: function(string): string?): (Program.Start) | (nil, Failure)
+  local own = ClaudeCode.socket(env)
+  if own ~= nil then return Program.served(own) end
   return Program.find("claude", "Claude Code", "claude/opus", env)
 end
 

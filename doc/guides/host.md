@@ -135,6 +135,35 @@ no more or is gone, the host ends all of its programs and connections.
 Each `exit` comes before the empty message of the host. The programs
 also end when the host does, by Ctrl-C or because its terminal closes.
 
+## a socket for one program
+
+A host can offer one program at a socket with its name, and leave out
+`computer`. The page can then use that program, and cannot start others.
+The agent of the page looks for Claude Code at the socket `claude`
+first, and then at `computer`. Each connection is one run of the program:
+
+1. The page sends a line with the arguments, as a JSON list of strings,
+   such as `["--model=opus", "--effort=high"]`. The host decides which
+   of them the program gets. The page sends all arguments of
+   [`cosmic.agent.claude_code`], so a host with its own fixed command
+   takes `--model`, `--effort`, `--resume` and `--resume-session-at`
+   from the list, and ignores the others.
+2. All bytes after that line are the standard input of the program, and
+   the bytes of the host are its standard output.
+3. If the program does not start or fails, the host sends the reason as
+   a last line that is not JSON, such as the end of its standard error.
+4. The program ends when the page closes the connection.
+
+The options of Claude Code alone do not confine it. Some lines of its
+standard input, such as the control requests `mcp_set_servers` and
+`apply_flag_settings`, start commands on the computer. To give the page the
+model and nothing else, pass on only the lines that the agent needs:
+`initialize`, `user`, and the `control_response` with the result of a
+tool.
+
+`cosmic machine --page` offers such a program too, if another program
+serves the socket: `--socket claude.sock`.
+
 ## what a host can leave out
 
 - `connect`, if no program of the page asks for a socket by its path.
@@ -179,4 +208,5 @@ This host is simpler than the reference in three ways:
 - It does not answer `key`, `service` and `sign`, except with an
   `error`.
 
+[`cosmic.agent.claude_code`]: ../../cosmic/agent/claude_code.tl
 [`cosmic.machine`]: ../../cosmic/machine.tl

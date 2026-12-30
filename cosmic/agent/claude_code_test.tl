@@ -250,3 +250,14 @@ local function test_a_slash_is_no_command()
   assert(s:prompt("/compact"))
   assert(it.said[1] == '[{"text":" /compact","type":"text"}]', it.said[1])
 end
+
+--- The path of the variable comes before the socket of the machine. An empty one names none.
+local function test_the_socket_of_its_own()
+  local function socket(value?: string): string?
+    return ClaudeCode.socket(function(name: string): string?
+      return if name == "COSMIC_CLAUDE_SOCKET" then value else nil end
+    end)
+  end
+  assert(socket("/a/b.sock") == "/a/b.sock")
+  assert(socket("") == nil and socket() == nil)
+end
