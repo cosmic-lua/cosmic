@@ -141,10 +141,15 @@ local class Served is Program.Running
 
   --- Returns the last line of the output that is still to come, if it is no object of JSON. It says why the program failed.
   function reason(self): string?
-    local lines, last = Stream.lines(self.conn, math.maxinteger), ""
+    local pieces: mut {string} = {}
     while true do
-      local line, _ = lines:next()
-      if not (line is string) then break end
+      -- The read can fail once all is read, because the other end did not take the words.
+      local piece, _ = self.conn:read()
+      if not (piece is string) then break end
+      pieces[#pieces + 1] = piece
+    end
+    local last = ""
+    for line in table.concat(pieces):gmatch("[^\n]+") do
       if line:find("%S") ~= nil then last = line end
     end
     return if last == "" or last:sub(1, 1) == "{" then nil else last end
