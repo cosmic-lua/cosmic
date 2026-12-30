@@ -17,6 +17,14 @@ local function test_a_header_value_is_plain_where_it_can_be_and_base64_where_not
   assert(Mcp.header_read("=?base64?!!?=") == nil, "a sentinel that is not base64 is refused")
 end
 
+local function test_an_object_schema_has_one_text_for_each_order_of_its_required_names()
+  local fields: {string: Json.Value} = { a = { type = "string" }, b = { type = "string" }, c = { type = "string" } }
+  local given: {string} = { "c", "a", "b" }
+  local text = assert(Json.encode(Mcp.object_schema(fields, given)))
+  assert(text:find('"required":["a","b","c"]', 1, true) ~= nil, text)
+  assert(given[1] == "c", "the caller's list stays as it was")
+end
+
 local function test_mirrors_are_found_by_properties_alone()
   local schema: {string: Json.Value} = {
     type = "object",
