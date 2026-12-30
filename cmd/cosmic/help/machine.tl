@@ -13,6 +13,9 @@
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
 ---
+--- `--disk <file>` gives the programs one more disk at `/n/NAME`, as in Plan 9, where NAME is the name of the file
+--- without `.db`, and may be repeated. A disk is a volume, created if it does not exist, as the first file is.
+---
 --- `--socket <path>` gives the programs a Unix socket of this computer, and may be repeated. Any program can listen there,
 --- such as a proxy to an API or another machine. A program finds the paths with [`Machine.sockets`], by the name of the
 --- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons. The path of a folder gives all files in it
@@ -41,16 +44,18 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [--to <path>]... [<file>]",
+  usage = "[--encrypted] [--disk <file>]... [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [--to <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
     { line = "--page 8100", about = "give the page of use.cosmic.as a machine of this computer" },
+    { line = "home.db --disk notes.db", about = "the same, with notes.db at /n/notes" },
     { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
     { line = "--to app.sock --socket proxy.sock", about = "give the sockets to a program that listens at app.sock" },
   },
   spec = {
+    ["--disk"] = { value = "file", about = "one more disk, at /n/NAME for the file NAME.db (repeatable)" },
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },

@@ -91,6 +91,44 @@ local function live_in(file: string, key?: string): (true) | (nil, Failure)
   return true
 end
 
+--- Where the other disks are, each in a folder of its name, as in Plan 9.
+local DISKS <const> = "/n"
+
+--- The volumes of the other disks, kept open as long as this program runs.
+local disks: mut {Volume.Open} = {}
+
+--- Mounts each file in `paths` at `/n/NAME`, where NAME is the name of the file without `.db`. Returns nil and a Failure
+--- if a name is not valid, if two disks have the same name, or if a disk does not open.
+local function mount_disks(paths: {string}): (true) | (nil, Failure)
+  if #paths == 0 then return true end
+  -- So that `/n` is there, also on a system that has no such folder.
+  local folder, unmade = Volume.memory()
+  if folder == nil then return nil, unmade end
+  disks[#disks + 1] = folder
+  local made, unmounted = folder:mount(DISKS)
+  if not made then return nil, unmounted end
+  local taken: mut {string: string} = {}
+  for _, path in ipairs(paths) do
+    local name = (Fs.basename(path):gsub("%.db$", ""))
+    if #name > 64 or name:find("^[%w][%w._-]*$") == nil then
+      return nil, Failure.new("--disk needs a file whose name is a letter or a digit, and then letters, digits, `.`, `_` or `-`, not " .. bare.shown(path))
+    end
+    if taken[name] ~= nil then
+      return nil, Failure.new(("--disk has two disks with the name %s: %s and %s"):format(bare.shown(name), taken[name]!, path))
+    end
+    taken[name] = path
+    local volume, unopened = Volume.open(path)
+    if volume == nil then return nil, unopened end
+    disks[#disks + 1] = volume
+    local there = DISKS .. "/" .. name
+    local made_there, unmade_there = Fs.mkdirs(there)
+    if made_there == nil then return nil, unmade_there end
+    local mounted, why = volume:mount(there)
+    if not mounted then return nil, why end
+  end
+  return true
+end
+
 --- Returns `path` from the root. No file needs to be there yet, unlike for [`Fs.absolute`].
 local function from_root(path: string): (string) | (nil, Failure)
   if path:sub(1, 1) == "/" then return path end
@@ -201,6 +239,14 @@ local function run(read: verb_spec.Read): integer
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
+  local others: mut {string} = {}
+  for _, one in ipairs(read.line.all["--disk"] or {}) do
+    local path, why = from_root(one)
+    if path == nil then return undone(why) end
+    others[#others + 1] = path
+  end
+  local mounted, unmounted = mount_disks(others)
+  if mounted == nil then return undone(unmounted) end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.

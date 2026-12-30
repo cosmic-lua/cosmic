@@ -113,6 +113,26 @@ local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
   assert(client.said["sh:1"] == "by it")
 end
 
+--- Each `--disk` is at `/n/NAME` and keeps its files. Two disks with one name are refused.
+local function test_more_disks_are_in_n(tmp: string)
+  do
+    local client <close> = machine(tmp, "home.db", "--disk", "notes.db", "--disk", "other.db")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "echo hi > /n/notes/x && ls /n" } } })
+    assert(client:status("sh") == 0, client.said["sh:2"])
+    assert(client.said["sh:1"] == "notes\nother\n", client.said["sh:1"])
+  end
+  do
+    local client <close> = machine(tmp, "--disk", "notes.db")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "cat /n/notes/x" } } })
+    assert(client:status("sh") == 0, client.said["sh:2"])
+    assert(client.said["sh:1"] == "hi\n", client.said["sh:1"])
+  end
+  assert(Fs.mkdirs(tmp .. "/a"))
+  local started = Test.cosmic({ "machine", "--disk", "notes.db", "--disk", "a/notes.db" }, { cwd = tmp, input = "", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code ~= 0 and result.stderr!:find("two disks", 1, true) ~= nil, result.stderr)
+end
+
 --- An encrypted disk is opened by the key ahead of the first request, and its programs have the files. Another key, a part of
 --- one and none are refused, and so is one for a disk that is not encrypted.
 local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: string)
