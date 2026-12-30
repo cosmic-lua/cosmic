@@ -1,16 +1,17 @@
 --- The host in Python, doc/guides/host.py, run as a program with the cases of `cosmic machine --page`. It has no socket
---- `computer`, and offers programs by name. A script stands in for its `claude`.
+--- `computer`. doc/guides/programs.py offers programs to it at host.sock, and a script stands in for their `claude`.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Cases = require("cmd.cosmic.machine_page_fixture")
 
 Test.policy{
   profiles = { "system" },
   env = { "PATH" },
-  grants = { { path = "doc/guides/host.py", letters = "r" } },
+  grants = { { path = "doc/guides/host.py", letters = "r" }, { path = "doc/guides/programs.py", letters = "r" } },
   loopback = { "127.0.0.1" },
   requires = { "program:python3" },
 }
@@ -32,7 +33,8 @@ echo why it failed >&2
 exit 3
 ]]
 
---- Starts the host in the home folder of `options`, with the script in its PATH.
+--- Starts the host in the home folder of `options`, and the programs with the script in their PATH. Returns once the
+--- programs are offered.
 local function start(words: {string}, options: Child.Options): Child.Handle
   local python = assert(Proc.find("python3"))
   local env: mut {string: string} = {}
@@ -43,10 +45,16 @@ local function start(words: {string}, options: Child.Options): Child.Handle
   assert(Fs.mkdirs(folder))
   assert(Fs.write(folder .. "/" .. OWN, CLAUDE))
   assert(Fs.chmod(folder .. "/" .. OWN, 0x1ed))
-  env["PATH"] = folder .. ":" .. (env["PATH"] or "")
-  return assert(Child.start({ python, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, {
+  local host = assert(Child.start({ python, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, {
     env = env, cwd = options.cwd, stdout = options.stdout, ends_with_parent = options.ends_with_parent, timeout_ns = options.timeout_ns,
   }))
+  env["PATH"] = folder .. ":" .. (env["PATH"] or "")
+  local programs = assert(Child.start({ python, assert(Fs.absolute("doc/guides/programs.py")) }, {
+    env = env, cwd = options.cwd, stdout = "stream", ends_with_parent = true, timeout_ns = options.timeout_ns,
+  }))
+  local said = Stream.lines(assert(programs.stdout_stream)):next()
+  assert(said is string and said:find(" has " .. OWN, 1, true) ~= nil, "the programs are not offered")
+  return host
 end
 
 --- A key signs in with the code first, and then without it. Only a page that is signed in has the sockets.

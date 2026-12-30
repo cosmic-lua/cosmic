@@ -12,175 +12,26 @@ The page of a checkout is at cosmic.localhost, a name that no other server of th
 The published page knows only localhost, so it is there, with another passkey and other files. Both names need no setup.
 The checkouts are those of github.com/cosmic-lua/use and github.com/cosmic-lua/cosmic, beside this file.
 
-The page gets only what is named here, each as /run/NAME.sock: the sockets of --socket, those that a program offers at the Unix
-socket host.sock in STATE, and the programs in PROGRAMS, which are Claude Code without tools. It cannot run a command of its own or
-open another socket of this computer. With --to, a program that listens at PATH gets them too, as this offers them there, and
+The page gets only what is named here, each as /run/NAME.sock: the sockets of --socket, and those that a program offers at the
+Unix socket host.sock in STATE, such as programs.py beside this file. It cannot run a command of its own or open another socket of
+this computer. With --to, a program that listens at PATH gets them too, as this offers them there, and
 again each time it starts.
 
 This began as cosmic/doc/guides/host.py; host.md there describes the protocol, also that of host.sock. There is no socket `computer` here.
 """
-import argparse, base64, contextlib, hashlib, hmac, json, os, re, secrets, shutil, signal, socket, subprocess, sys, threading, time
+import argparse, base64, contextlib, hashlib, hmac, json, os, re, secrets, signal, socket, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PIECE = 1 << 16  # the most bytes that are read at once, and the most of a sign-in
-MESSAGE = 1 << 26  # the most bytes of a message from the page, and of a line to a program with templates
-STATE = Path.home() / ".local/state/cosmic-host"  # has a folder for each program
+MESSAGE = 1 << 26  # the most bytes of a message from the page
+STATE = Path.home() / ".local/state/cosmic-host"  # has host.sock
 OPENING = 20  # the seconds that a program may take to open a socket that it offers, and a new connection to say its first line
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a name that a program can offer
 HERE = Path(__file__).absolute().parent  # has the checkouts `use` and `cosmic`, also where this file is a link
 SESSION = 12 * 3600  # how many seconds a sign-in lasts
-GRACE = 2  # how many seconds a program has to end once its client is gone
-
-
-TEXT = {"type": "text", "text": str}
-IMAGE = {"type": "image", "source": {"type": "base64", "media_type": str, "data": str}}
-
-# The programs that the page can use, each as the socket /run/NAME.sock there: the command, the options that a client can add to it, and
-# the templates of the JSON lines that a client can send (`fitted`), or None for any bytes.
-PROGRAMS = {
-    # Claude Code without its tools, and without the settings, hooks and MCP servers of this computer. Its `machine` is the client.
-    # Other lines than these could change its settings or add MCP servers, and so start programs here.
-    "claude": (["claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages",
-                "--restricted", "--tools=", "--disable-slash-commands", "--setting-sources=", "--strict-mcp-config",
-                '--mcp-config={"mcpServers":{"machine":{"type":"sdk","name":"machine"}}}', "--allowedTools=mcp__machine__*",
-                '--settings={"permissions":{"deny":["Read"]},"env":{"MCP_TOOL_TIMEOUT":"100000000"}}'],  # else `@/path` gives a file
-               ["--model", "--effort", "--resume", "--resume-session-at"],
-               [{"type": "control_request", "request_id": str,
-                 "request": {"subtype": "initialize", "sdkMcpServers": ["machine"], "systemPrompt": str}},
-                {"type": "user", "message": {"role": "user", "content": [
-                    TEXT, IMAGE, {"type": "tool_result", "tool_use_id": str, "content": (str, [TEXT, IMAGE]), "is_error?": bool}]}},
-                {"type": "control_response", "response": {"subtype": "success", "request_id": str, "response": {
-                    "mcp_response": {"jsonrpc": "2.0", "id": (int, str), "result": dict}}}}]),
-}
-
-
-def fitted(template, value):
-    """Returns the parts of `value` that `template` has. Raises a ValueError if it does not fit.
-
-    A type stands for any value of it, a tuple for one of its templates, a list for a list whose items each fit one of its
-    templates, and a dict for one with these keys, of which those with `?` can be missing. All else stands for itself.
-    """
-    if isinstance(template, type):
-        if type(value) is template:
-            return value
-    elif isinstance(template, tuple):
-        for one in template:
-            with contextlib.suppress(ValueError):
-                return fitted(one, value)
-    elif isinstance(template, list):
-        if type(value) is list:
-            return [fitted(tuple(template), one) for one in value]
-    elif isinstance(template, dict):
-        if type(value) is dict and all(key in value or key.endswith("?") for key in template):
-            return {key.rstrip("?"): fitted(one, value[key.rstrip("?")]) for key, one in template.items() if key.rstrip("?") in value}
-    elif type(value) is type(template) and value == template:
-        return value
-    raise ValueError("it fits no template")
-
-
-class Program:
-    """A program of PROGRAMS, which each connection to its socket starts.
-
-    The client first sends a line with a JSON list of arguments. Those of the form --option=value whose option it can add go to the
-    program. After that, the bytes are those of the standard input and output. With templates, a line of input that fits none ends
-    the program. If the program fails, the end of its standard error, or what was wrong with the line, comes as a last line.
-    """
-
-    all = set()  # those that run, which end with this process
-
-    def __init__(self, name, there):
-        self.name, self.there, self.process, self.closed, self.turn = name, there, None, False, threading.Lock()
-        self.refused = b""  # why a line of input ended the program
-
-    def serve(self):
-        with self.there, self.there.makefile("rb") as lines, contextlib.suppress(OSError):
-            try:
-                arguments = json.loads(lines.readline(PIECE))
-                if not isinstance(arguments, list) or not all(isinstance(one, str) for one in arguments):
-                    raise ValueError("the first line is not a JSON list of arguments")
-                self.start(arguments)
-            except (OSError, ValueError) as error:  # such as a command that is not there
-                self.there.sendall(f"{self.name} did not start: {error}\n".encode())
-                return hang_up(self.there)
-            said = []
-            hearing = [spawn(self.feed, lines), spawn(self.hear, said)]
-            for piece in iter(lambda: self.process.stdout.read1(PIECE), b""):
-                self.there.sendall(piece)
-            status = self.ended(block=True)
-            hearing[1].join()
-            why = self.refused or b" ".join(b"".join(said).split())
-            if (status or self.refused) and why:
-                self.there.sendall(b"\n" + why + b"\n")  # the output may have ended within a line
-            hang_up(self.there)
-
-    def start(self, arguments):
-        command, options, _ = PROGRAMS[self.name]
-        added = [one for one in arguments if "=" in one and one.split("=")[0] in options]
-        folder = STATE / self.name  # an empty one, always the same, because a program can keep things by its folder
-        folder.mkdir(parents=True, exist_ok=True)
-        with self.turn:
-            if self.closed:
-                raise OSError("the client is gone")
-            self.process = subprocess.Popen(
-                [*command, *added], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                start_new_session=True)  # so that a signal also reaches the programs that this one started
-            Program.all.add(self)
-
-    def feed(self, lines):
-        with contextlib.suppress(OSError, ValueError), self.process.stdin as stdin:  # either end may be gone
-            templates = PROGRAMS[self.name][2]
-            for piece in iter(lambda: lines.readline(MESSAGE + 1) if templates else lines.read1(PIECE), b""):
-                if templates:
-                    try:
-                        if len(piece) > MESSAGE:
-                            raise ValueError("the line is too long")
-                        # The program gets a line made anew, so it reads just what was looked at here.
-                        piece = json.dumps(fitted(tuple(templates), json.loads(piece))).encode() + b"\n"
-                    except (ValueError, RecursionError):
-                        self.refused = f"the host does not pass on such a line to {self.name}".encode()
-                        print(f"{self.refused.decode()}: {piece[:200]!r}", file=sys.stderr, flush=True)
-                        self.signal(signal.SIGTERM)
-                        return
-                stdin.write(piece)
-                stdin.flush()
-
-    def hear(self, said):
-        for piece in iter(lambda: self.process.stderr.read1(PIECE), b""):
-            said[:] = [b"".join([*said, piece])[-4096:]]
-
-    def ended(self, block=False):
-        """Returns the status of the program once it has ended, else None. Where Python has os.waitid, the program stays
-        unreaped until close reaps it. So no other group can take the number of its group before close sends the last signal.
-        """
-        if hasattr(os, "waitid"):  # not in Python on macOS before 3.13
-            with contextlib.suppress(ChildProcessError):  # close reaped it already
-                got = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT | (0 if block else os.WNOHANG))
-                return got and (got.si_status if got.si_code == os.CLD_EXITED else -got.si_status)
-        return self.process.wait() if block else self.process.poll()
-
-    def signal(self, number):
-        """Sends a signal to the program and what it started. Returns False if all have ended."""
-        try:
-            os.killpg(self.process.pid, number)
-        except OSError:
-            return False
-        return True
-
-    def close(self):
-        with self.turn:
-            self.closed = True
-        if not self.process:
-            return
-        self.signal(signal.SIGTERM)
-        until = time.monotonic() + GRACE
-        while self.ended() is None and time.monotonic() < until:
-            time.sleep(0.02)
-        self.signal(signal.SIGKILL)
-        self.process.wait()
-        Program.all.discard(self)
 
 
 class WebSocket:
@@ -281,16 +132,13 @@ def carry(page, there):
 
 
 class Hub:
-    """The sockets that are offered, by name: those of --socket, those that programs offer at the socket `host.sock`, and the
-    programs of PROGRAMS. A program offers there as `offer` does it at another socket, in the lines of host.md. The first
-    program that offers a name has it.
+    """The sockets that are offered, by name: those of --socket, and those that programs offer at the socket `host.sock`. A
+    program offers there as `offer` does it at another socket, in the lines of host.md. The first program that offers a name
+    has it.
     """
 
     def __init__(self, paths):
         self.paths, self.turn, self.controls, self.waiting = paths, threading.Lock(), [], {}
-
-    def programs(self):
-        return {name for name, one in PROGRAMS.items() if shutil.which(one[0][0])}
 
     def offerer(self, name):
         with self.turn:
@@ -299,25 +147,20 @@ class Hub:
     def names(self):
         with self.turn:
             offered = {name for _, names in self.controls for name in names}
-        return sorted({*sockets(self.paths), *offered, *self.programs()})
+        return sorted({*sockets(self.paths), *offered})
 
     def knows(self, name):
-        return name in sockets(self.paths) or self.offerer(name) is not None or name in self.programs()
+        return name in sockets(self.paths) or self.offerer(name) is not None
 
     def reach(self, name):
-        """Returns a socket with the bytes of `name`, and what to call once they end, or raises an OSError."""
+        """Returns a socket with the bytes of `name`, or raises an OSError."""
         path = sockets(self.paths).get(name)
         if path:
-            return connect(path), None
+            return connect(path)
         tell = self.offerer(name)
-        if tell:
-            return self.ask(tell, name), None
-        if name not in self.programs():
+        if not tell:
             raise FileNotFoundError(f"there is no socket {name}")
-        there, client = socket.socketpair()
-        program = Program(name, client)
-        spawn(program.serve)
-        return there, program.close
+        return self.ask(tell, name)
 
     def ask(self, tell, name):
         """Asks the program that offers `name` for a new connection to it. A random ID, so that no other program can take
@@ -352,10 +195,8 @@ class Hub:
         return True
 
     def listen(self, path):
-        """Takes the programs that offer sockets at the Unix socket `path`. Only the user of this one can connect. It
-        binds in the folder, as a path can be longer than a socket takes, so it runs before any other thread. It does not
+        """Takes the programs that offer sockets at the Unix socket `path`. Only the user of this one can connect. It does not
         take the socket of another host that still listens there."""
-        here = os.getcwd()
         try:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             private(path.parent)
@@ -367,11 +208,8 @@ class Hub:
                 raise FileExistsError("another host listens there")
             path.unlink(missing_ok=True)
             listener = socket.socket(socket.AF_UNIX)
-            os.chdir(path.parent)
-            try:
-                listener.bind(path.name)
-            finally:
-                os.chdir(here)
+            with short(str(path)) as name:
+                listener.bind(name)
             path.chmod(0o600)
             listener.listen(64)
         except OSError as error:
@@ -525,7 +363,7 @@ def offer(to, hub):
 def opens(to, hub, number, name, tell):
     """Gives the program at `to` a new connection for its request `number`, with the bytes of `name`."""
     try:
-        there, done = hub.reach(name)
+        there = hub.reach(name)
     except OSError as error:
         with contextlib.suppress(OSError):
             tell({"refused": number, "error": str(error)})
@@ -537,9 +375,6 @@ def opens(to, hub, number, name, tell):
         join(given, there)
     except OSError:
         there.close()
-    finally:
-        if done:
-            done()
 
 
 def spawn(does, *arguments):
@@ -548,10 +383,30 @@ def spawn(does, *arguments):
     return thread
 
 
+SHORT = threading.Lock()  # held while this process is in another folder, to reach a socket with a long path
+
+
+@contextlib.contextmanager
+def short(path):
+    """Gives `path` as a name that a socket takes: itself, or if it is too long, its name in its folder, which is then the folder of
+    this process. The paths of this process are all absolute, so no other thread depends on its folder."""
+    if len(os.fsencode(path)) < 100:
+        yield path
+        return
+    with SHORT:
+        here = os.getcwd()
+        os.chdir(os.path.dirname(path))
+        try:
+            yield os.path.basename(path)
+        finally:
+            os.chdir(here)
+
+
 def connect(path):
     there = socket.socket(socket.AF_UNIX)
     try:
-        there.connect(path)
+        with short(path) as name:
+            there.connect(name)
     except OSError as error:
         there.close()
         raise OSError(f"{path}: {error.strerror or error}") from error
@@ -655,14 +510,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         page = WebSocket(self.rfile, self.wfile)
         try:
-            there, done = self.server.hub.reach(name)
+            there = self.server.hub.reach(name)
         except OSError:  # nothing listens there, which the page learns by the end
             return page.close()
-        try:
-            carry(page, there)
-        finally:
-            if done:
-                done()
+        carry(page, there)
 
     def do_POST(self):
         try:
@@ -793,6 +644,8 @@ def main():
     parser.add_argument("--socket", action="append", default=[], metavar="PATH")
     parser.add_argument("--to", action="append", default=[], metavar="PATH", help="also offer the sockets to the program that listens there")
     given = parser.parse_args()
+    # Absolute, so that no path changes its meaning while `short` is in another folder.
+    given.socket, given.to = [os.path.abspath(one) for one in given.socket], [os.path.abspath(one) for one in given.to]
     for one in signal.SIGTERM, signal.SIGHUP:
         if signal.getsignal(one) != signal.SIG_IGN:  # as nohup has it
             signal.signal(one, lambda *_: sys.exit())
@@ -813,15 +666,9 @@ def serve(page):
     sign_in = page.origin + "/sign-in"
     print(sign_in + ("" if page.keys.exists() else "#" + page.code))
     print(f"For a new app: {page.code}\nFor a new passkey: {sign_in}#{page.code}", flush=True)
-    try:
+    # A program at a socket of the page learns that the page is gone by the end of its connection, also when this ends.
+    with contextlib.suppress(KeyboardInterrupt):
         page.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        for one in signal.SIGINT, signal.SIGTERM, signal.SIGHUP:  # a second one must not stop this
-            signal.signal(one, signal.SIG_IGN)
-        for closing in [spawn(one.close) for one in list(Program.all)]:
-            closing.join()
 
 
 if __name__ == "__main__":

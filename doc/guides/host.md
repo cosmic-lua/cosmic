@@ -203,10 +203,17 @@ environment of use.cosmic.as opens. Without `--page`, the port is 2676, which is
 COSM on the keys of a phone.
 
 Both hosts keep the keys in the same file, so a passkey of one signs in
-at the other. Like the reference host, it has no socket `computer`.
-`PROGRAMS` names the programs that it can start, such as `claude`, each
-as a socket of its own. `Program` starts them, and `WebSocket` is the
-part of RFC 6455.
+at the other. Like the reference host, it has no socket `computer`, and
+`WebSocket` is the part of RFC 6455.
+
+[programs.py](programs.py) beside it offers programs of the computer
+at `host.sock`, to either host. Each connection starts the program, and
+the program ends with the connection. Its `PROGRAMS` has Claude Code
+without its tools, as the socket `claude`, for the agent of the page:
+
+```text
+python3 programs.py
+```
 
 If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
 Python has no root certificates. On a Mac with the Python of python.org,
