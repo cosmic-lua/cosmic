@@ -10,11 +10,17 @@ local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local ninep = require("internal.cosmic.ninep")
 local ninep_fixture = require("internal.build.ninep_fixture")
+local remote_files = require("internal.cosmic.remote_files")
+local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
+local volume_calls = require("internal.cosmic.volume_calls")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
 local LONG <const> = Clock.seconds(60)
+
+--- The errno EIO, on Linux and macOS.
+local EIO <const> = 5
 
 --- The byte PENDING of SQLite's unix VFS.
 local PENDING <const> = 0x40000000
@@ -69,4 +75,41 @@ local function test_a_disk_needs_a_volume(tmp: string)
   local ran = assert(Child.run(started.argv, started.options))
   assert(ran.code == 2, tostring(ran.code) .. " " .. tostring(ran.stderr))
   assert(tostring(ran.stderr):find("needs the file of a volume", 1, true) ~= nil, tostring(ran.stderr))
+end
+
+--- The locks of a session go with it, so a file that held one fails when its session ends, until it is opened again:
+--- another program may hold the lock now.
+local function test_a_file_whose_lock_went_with_its_session_fails(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local folder = assert(Fs.mkdtemp("cosmic-disk-"))
+  local socket = folder .. "/d.sock"
+  local function serve(): Child.Handle
+    local started = Test.cosmic({ "disk", tmp .. "/notes.db", socket }, { stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = LONG })
+    local disk = assert(Child.start(started.argv, started.options))
+    local at = Stream.lines(assert(disk.stdout_stream)):next()
+    assert(at == socket, tostring(at))
+    return disk
+  end
+  local first = serve()
+  local remote = remote_files.at(remote_files.served(Net.unix(socket)))
+  assert(Fs.mkdirs(tmp .. "/n"))
+  assert(volume_calls.mount(remote, tmp .. "/n"))
+  local fd = assert(sys.open(tmp .. "/n/f", sys.O_RDWR | sys.O_CREAT, 0x1a4))
+  assert(sys.flock(fd, "exclusive"))
+  assert(sys.write(fd, "a"))
+  assert(assert(first.stdin_stream):close())
+  assert(assert(first:wait()).code == 0)
+  local again = serve()
+  local wrote, _, errno = sys.write(fd, "b")
+  assert(wrote == nil and errno == EIO, tostring(wrote) .. " " .. tostring(errno))
+  assert(sys.close(fd))
+  local other = assert(sys.open(tmp .. "/n/f", sys.O_RDWR))
+  assert(sys.lseek(other, 1, sys.SEEK_SET))
+  assert(sys.write(other, "c"))
+  assert(sys.close(other))
+  assert(Fs.read(tmp .. "/n/f") == "ac")
+  local _ = volume_calls.unmount(remote)
+  assert(assert(again.stdin_stream):close())
+  assert(assert(again:wait()).code == 0)
+  assert(Fs.remove_tree(folder))
 end

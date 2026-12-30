@@ -97,7 +97,7 @@ end
 
 --- Returns the reply `message`, or nil, why and an errno if it is an Rlerror, or not of type `answers`.
 local function answered(message: Message?, answers: integer): (Message) | (nil, string, integer)
-  if message == nil then return nil, GONE, 0 end
+  if message == nil then return nil, GONE, EIO end
   if message.type == ninep.Rlerror then return nil, refused(ninep.from_linux(message:int(1))) end
   if message.type ~= answers then return nil, refused(EIO) end
   return message
@@ -210,7 +210,12 @@ local class RemoteFiles is Files
   holders: mut {Holder: integer}
   mut last_holder: integer
   --- The level of SQLite's lock of each database, by its node and the descriptor.
-  levels: mut {integer: mut {integer: integer}}
+  mut levels: mut {integer: mut {integer: integer}}
+  --- The holders of a flock of each node, by the node.
+  mut flocked: mut {integer: mut {integer: boolean}}
+  --- The nodes whose locks went with a session that ended. They are not read or written until they close, as
+  --- another program may have the locks now.
+  lost: mut {integer: boolean}
   --- The variables whose values the server wants, as its `cosmic.disk` said.
   mut variables: mut {string}
   --- Whether the server tells why a write, fsync, clunk or rename failed, as its `cosmic.disk` said.
@@ -219,6 +224,13 @@ local class RemoteFiles is Files
   function close_session(self)
     if self.fd >= 0 and self.pid == sys.getpid() then local _, _ = sys.close(self.fd) end
     self.fd, self.pid = -1, 0
+    for id in pairs(self.levels) do
+      self.lost[id] = true
+    end
+    for id in pairs(self.flocked) do
+      self.lost[id] = true
+    end
+    self.levels, self.flocked = {}, {}
     for _, open in pairs(self.opens) do
       for flags in pairs(open.fids) do
         open.fids[flags] = nil
@@ -231,7 +243,7 @@ local class RemoteFiles is Files
     local conn, why = Net.connect(self.address)
     if conn == nil then
       if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
-      return nil, GONE, 0
+      return nil, GONE, EIO
     end
     local fd, dup_why, dup_errno = sys.dup(conn.fd)
     local _, _ = conn:close()
@@ -247,7 +259,7 @@ local class RemoteFiles is Files
     local reply = exchange(self.fd, ninep.encode(kind, 1, values))
     if reply == nil then
       self:close_session()
-      return nil, GONE, 0
+      return nil, GONE, EIO
     end
     return answered(reply, kind + 1)
   end
@@ -321,7 +333,7 @@ local class RemoteFiles is Files
         { root, ninep.NOFID, "", ninep.aname("cosmic.env", nil, self.variables, env), sys.geteuid() })), ninep.Rattach)
       if attached == nil then
         self:close_session()
-        return nil, GONE, 0
+        return nil, GONE, EIO
       end
       local _ = exchange(fd, ninep.encode(ninep.Tclunk, 1, { 0 }))
       self.root = root
@@ -345,7 +357,7 @@ local class RemoteFiles is Files
       local reply = exchange(self.fd, ninep.walk(1, from, fid, some))
       if reply == nil then
         self:close_session()
-        return nil, GONE, 0
+        return nil, GONE, EIO
       end
       local walked, walk_why, walk_errno = answered(reply, ninep.Rwalk)
       if walked == nil or #walked.qids < #some then
@@ -593,6 +605,7 @@ local class RemoteFiles is Files
     open.count = open.count + by
     if open.count > 0 then return true end
     self.opens[id] = nil
+    self.lost[id] = nil
     -- The last write of a file that is written whole can fail at its clunk.
     local failed: string? = nil
     local failed_errno = 0
@@ -610,6 +623,7 @@ local class RemoteFiles is Files
   end
 
   function settle(self, id: integer): (true) | (false, string, integer)
+    if self.lost[id] == true then return false, refused(EIO) end
     local fid = self:writing(id, false) or self:writing(id, true)
     if fid == nil then return true end
     local settled, why, errno = self:done(ninep.Tfsync, { fid })
@@ -698,6 +712,7 @@ local class RemoteFiles is Files
   end
 
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
+    if self.lost[id] == true then return nil, refused(EIO) end
     local fid = self:reading(id)
     if fid == nil then return nil, refused(sys.EBADF) end
     local parts: mut {string} = {}
@@ -751,6 +766,7 @@ local class RemoteFiles is Files
   end
 
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
+    if self.lost[id] == true then return nil, refused(EIO) end
     local fid = if at == nil then self:writing(id, true) else nil end
     local where = at
     if fid == nil then
@@ -781,6 +797,7 @@ local class RemoteFiles is Files
   end
 
   function resize(self, id: integer, size: integer): (true) | (false, string, integer)
+    if self.lost[id] == true then return false, refused(EIO) end
     return self:with_fid(id, function(fid: integer): (true) | (false, string, integer)
       return self:done(ninep.Tsetattr, { fid, ninep.SET_SIZE, 0, 0, 0, size, 0, 0, 0, 0 })
     end)
@@ -833,6 +850,7 @@ local class RemoteFiles is Files
   end
 
   function lock(self, id: integer, owner: Holder, how: string): boolean
+    if self.lost[id] == true then return how == "unlock" end
     local number = self.holders[owner]
     if number == nil then
       if how == "unlock" then return true end
@@ -844,7 +862,18 @@ local class RemoteFiles is Files
     if fid == nil then return false end
     local kind = if how == "shared" then ninep.RDLCK elseif how == "exclusive" then ninep.WRLCK else ninep.UNLCK end
     local reply, _, _ = self:call(ninep.Tlock, { fid, kind, 0, 0, 0, number, "cosmic" })
-    return reply ~= nil and reply:int(1) == ninep.LOCK_SUCCESS
+    local got = reply ~= nil and reply:int(1) == ninep.LOCK_SUCCESS
+    if got then
+      local holders = self.flocked[id] or {}
+      if how == "unlock" then
+        holders[number] = nil
+      else
+        holders[number] = true
+      end
+      self.flocked[id] = holders
+      if next(holders) == nil then self.flocked[id] = nil end
+    end
+    return got
   end
 
   --- Returns whether the bytes from `start`, `length` long, get the lock `kind` for the descriptor `fd`.
@@ -856,6 +885,7 @@ local class RemoteFiles is Files
   --- Takes SQLite's lock `level` on the database `id` for the descriptor `fd`, or goes down to it, by the bytes that
   --- SQLite's unix VFS locks.
   function lock_database(self, id: integer, fd: integer, level: integer): boolean
+    if self.lost[id] == true then return level == 0 end
     local fid = self:any(id)
     if fid == nil then return false end
     local levels = self.levels[id] or {}
@@ -921,7 +951,7 @@ function remote_files.at(served: string): RemoteFiles
   local holders: mut {Holder: integer} = setmetatable({}, { __mode = "k" })
   return {
     device = device_of(served), address = address_of(served), fd = -1, pid = 0, msize = ninep.MSIZE, root = 0,
-    last_fid = 0, opens = {}, paths = {}, holders = holders, last_holder = 0, levels = {}, variables = {}, explains = false,
+    last_fid = 0, opens = {}, paths = {}, holders = holders, last_holder = 0, levels = {}, flocked = {}, lost = {}, variables = {}, explains = false,
     whole = false, served = served, locks = nil, log = nil, source = nil, snapshot = nil, key = nil,
     locked = false, placeholder = false, database_locks = {}, told = nil,
   }
