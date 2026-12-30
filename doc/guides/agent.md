@@ -114,7 +114,8 @@ In the same way, `antigravity/helium` is a model of Antigravity (its
 command `agy`). `cosmic docs cosmic.agent.antigravity` tells more.
 
 If Claude Code answers at a Unix socket of its own
-([host.md](host.md)), name the path in `COSMIC_CLAUDE_SOCKET`.
+([host.md](host.md)), name the path in `COSMIC_CLAUDE_SOCKET`. A socket
+`claude.sock` in `COSMIC_SOCKETS` needs no other name.
 
 Claude Code answers, and `cosmic agent` still runs the tools and keeps
 the session. The session itself then runs without a sandbox, because

@@ -139,12 +139,28 @@ end
 local class Served is Program.Running
   conn: Net.Conn
 
+  --- Returns the last line of the output that is still to come, if it is not JSON. It says why the program failed.
+  function reason(self): string?
+    local tail = ""
+    while true do
+      local more, _ = self.conn:read()
+      if not (more is string) then break end
+      tail = (tail .. more):sub(-TAIL)
+    end
+    local line = tail:match("([^\n]*%S[^\n]*)%s*$")
+    return if line ~= nil and Json.decode(line) == nil then line else nil end
+  end
+
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     return self.conn:read(max_bytes)
   end
 
   function write(self, bytes: string): (true) | (nil, Failure)
-    return self.conn:write(bytes)
+    local sent, why = self.conn:write(bytes)
+    if sent ~= nil then return true end
+    -- The other end is gone, but what it said is still there.
+    local said = if why.kind == "cancelled" then nil else self:reason() end
+    return nil, if said ~= nil then Failure.new(said) else why end
   end
 
   --- Whatever went wrong came as the last line of the output.

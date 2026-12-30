@@ -184,6 +184,8 @@ local record News
   call?: string
   --- Claude Code has nothing more to say: true, or why it failed.
   ended?: boolean | string
+  --- The last words of a process that ended.
+  died?: string
 end
 
 --- Returns the next news, or false when the process ended. It answers the messages of MCP that come before.
@@ -195,7 +197,7 @@ local function next_news(live: Live): (News | false) | (nil, Failure)
     local line = Json.decode_object(text)
     if line == nil then
       -- Words that are not JSON say why it ends.
-      if text:match("%S") ~= nil then return { ended = text } end
+      if text:match("%S") ~= nil then return { died = text } end
       continue
     end
     local kind = line["type"]
@@ -337,7 +339,11 @@ local class Message is Stream.Reader
         self.died = true
         return nil, Failure.new("Claude Code ended: " .. self.live.program:last_words())
       end
-      local ended = news.ended
+      local ended, words = news.ended, news.died
+      if words ~= nil then
+        self.died = true
+        return nil, Failure.new(words)
+      end
       if ended is string then return nil, Failure.new(ended) end
       self.mark = news.mark or self.mark
       if news.event ~= nil then self:take(news.event) end

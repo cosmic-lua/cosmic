@@ -6,6 +6,8 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Program = require("cosmic.agent.program")
 local Tools = require("cosmic.agent.tools")
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
 
 local type Object = {string: Json.Value}
 local NONE <const>: Object = {}
@@ -23,6 +25,8 @@ local record Seen
   --- The results of the calls, as MCP has them.
   results: mut {string}
   mut closed: integer
+  --- Whether the process ends at the next words, with a line that says why.
+  mut dies: boolean
 end
 
 --- A process that calls the tool `add` twice, one call after the other, for words that contain "add", and says "done"
@@ -79,7 +83,10 @@ local class Fake is Program.Running
 
   function write(self, bytes: string): (true) | (nil, Failure)
     local line = assert(Json.decode_object(bytes))
-    if line["type"] == "user" then
+    if line["type"] == "user" and self.seen.dies then
+      self.seen.dies = false
+      self.out, self.over = "\nkilled by the computer\n", true
+    elseif line["type"] == "user" then
       local said = assert(Json.encode(object(line["message"])["content"]!))
       self.seen.said[#self.seen.said + 1] = said
       if said:find("add", 1, true) ~= nil then
@@ -138,7 +145,7 @@ local class Fake is Program.Running
 end
 
 local function seen(): Seen
-  return { starts = {}, said = {}, results = {}, closed = 0 }
+  return { starts = {}, said = {}, results = {}, closed = 0, dies = false }
 end
 
 local function agent(of: Seen, messages?: {Json.Value}): Agent.Session
@@ -251,13 +258,33 @@ local function test_a_slash_is_no_command()
   assert(it.said[1] == '[{"text":" /compact","type":"text"}]', it.said[1])
 end
 
---- The path of the variable comes before the socket of the machine. An empty one names none.
+--- A process that ended between two turns with words that say why is replaced by one that continues the conversation.
+local function test_a_process_that_died_between_turns()
+  local it = seen()
+  local s = agent(it)
+  assert(s:prompt("hello"))
+  it.dies = true
+  assert(s:prompt("again"))
+  assert(#it.starts == 2 and table.concat(it.starts[2]!, " "):find("--resume=s1", 1, true) ~= nil, tostring(#it.starts))
+end
+
+--- The path of the variable comes first, then the socket `claude` of the machine, and then its socket `computer`.
 local function test_the_socket_of_its_own()
-  local function socket(value?: string): string?
-    return ClaudeCode.socket(function(name: string): string?
+  local folder = assert(Fs.mkdtemp("sockets-"))
+  assert(Fs.write(folder .. "/claude.sock", ""))
+  assert(Fs.write(folder .. "/computer.sock", ""))
+  local function env(value?: string): function(string): string?
+    return function(name: string): string?
       return if name == "COSMIC_CLAUDE_SOCKET" then value else nil end
-    end)
+    end
   end
-  assert(socket("/a/b.sock") == "/a/b.sock")
-  assert(socket("") == nil and socket() == nil)
+  assert(ClaudeCode.socket(env("/a/b.sock")) == "/a/b.sock")
+  assert(ClaudeCode.socket(env("")) == nil and ClaudeCode.socket(env()) == nil)
+  assert(Env.with("COSMIC_SOCKETS", folder, function()
+    assert(ClaudeCode.socket(env("/a/b.sock")) == "/a/b.sock")
+    assert(ClaudeCode.socket(env("")) == folder .. "/claude.sock")
+    -- Nothing listens there, and the failure names the path.
+    local none, why = assert(ClaudeCode.find(env()))({ "claude" })
+    assert(none == nil and tostring(why):find("claude.sock", 1, true) ~= nil, tostring(why))
+  end))
 end

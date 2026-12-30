@@ -7,9 +7,10 @@ the reference host ([page.md](page.md)). This guide is the protocol,
 and [host.py](host.py) is a complete second host, in Python with only
 its standard library. The same tests run against both.
 
-A host knows nothing of agents. The machine in the page speaks with
-Claude Code, Antigravity or any other program itself. The host only
-starts what the page names, and carries the bytes.
+A host needs to know nothing of agents. The machine in the page speaks
+with Claude Code, Antigravity or any other program itself. The host
+starts what the page names, and carries the bytes. It can also offer
+[one program](#a-socket-for-one-program) instead.
 
 ## the requests
 
@@ -151,7 +152,9 @@ first, and then at `computer`. Each connection is one run of the program:
 2. All bytes after that line are the standard input of the program, and
    the bytes of the host are its standard output.
 3. If the program does not start or fails, the host sends the reason as
-   a last line that is not JSON, such as the end of its standard error.
+   one last line that is not JSON, such as the end of its standard
+   error. A line end comes before it, because the output can stop within
+   a line.
 4. The program ends when the page closes the connection.
 
 The options of Claude Code alone do not confine it. Some lines of its

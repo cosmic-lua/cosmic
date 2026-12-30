@@ -34,6 +34,27 @@ local function test_a_program_at_its_own_socket()
   end)
 end
 
+--- The program did not start. Its last line says why, also to a client that still writes.
+local function test_the_reason_reaches_a_client_that_writes()
+  Poll.run(function()
+    local path = assert(Fs.mkdtemp("served-")) .. "/it.sock"
+    local listener <close> = assert(Net.listen(Net.unix(path)))
+    local serving = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert(conn:write('{"type":"other"}\nit did not start: no such command\n'))
+    end)
+    local program, unstarted = Program.served(path)({ "it" })
+    assert(serving:join())
+    local why = unstarted
+    if program ~= nil then
+      local _, unsent = program:write("hello\n")
+      why = unsent
+      assert(program:close())
+    end
+    assert(tostring(why) == "it did not start: no such command", tostring(why))
+  end)
+end
+
 --- Nothing listens at the path.
 local function test_a_socket_that_is_not_there()
   local none, why = Program.served(assert(Fs.mkdtemp("served-")) .. "/it.sock")({ "it" })
