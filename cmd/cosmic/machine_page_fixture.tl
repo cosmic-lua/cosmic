@@ -1,5 +1,6 @@
 --- The cases for a host of the page (doc/guides/host.md), which plays the page and a Unix socket. Two tests run them: one
---- for `cosmic machine --page`, and one for the host in Python.
+--- for `cosmic machine --page`, and one for the host in Python. The first offers the socket `computer`, and the second a
+--- program with a name, so a case for both gets the name of the socket that its host has.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -109,8 +110,8 @@ local function heard(socket: WebSocket.Socket): string
   end
 end
 
---- A key signs in with the code first, and then without it. Only a page that is signed in has the sockets.
-function Cases.signs_in(host: Cases.Start, tmp: string)
+--- A key signs in with the code first, and then without it. Only a page that is signed in has the sockets, here `own`.
+function Cases.signs_in(host: Cases.Start, tmp: string, own: string)
   with(host, tmp, {}, function(page)
     local origin = "http://localhost:" .. tostring(page.port)
     assert(page.said[1] == origin .. "/sign-in#" .. page.code and page.said[2] == "For a new app: " .. page.code, page.said[1])
@@ -123,10 +124,11 @@ function Cases.signs_in(host: Cases.Start, tmp: string)
     local headers = sign_in(page)
     assert(ask(page, "POST", "/sign-in", {}, '{"key":"mine"}').status == 204, "a known key needs no code")
     assert(assert(Fs.read(page.home .. "/.config/cosmic/page-keys")):find("^%x+$") ~= nil, "it keeps a hash")
-    assert(names(page, headers) == "computer")
+    assert(names(page, headers) == own)
     Poll.run(function()
-      assert(open(page, "computer", {}) == nil, "no cookie")
-      assert(open(page, "computer", headers, "http://localhost:1") == nil, "a page at another port")
+      assert(open(page, own, {}) == nil, "no cookie")
+      assert(open(page, own, headers, "http://localhost:1") == nil, "a page at another port")
+      assert(assert(open(page, own, headers)):close())
       assert(open(page, "none", headers) == nil)
     end)
     assert(ask(page, "GET", "/", { host = "127.0.0.1:" .. tostring(page.port) }).headers["location"] == origin .. "/")
@@ -171,16 +173,23 @@ function Cases.serves_a_machine(host: Cases.Start, tmp: string)
   end)
 end
 
+--- Returns a script of a shell that adds to the file `name` all the time, by a program that takes no SIGTERM.
+function Cases.endless(name: string): string
+  return "trap '' TERM; : > " .. name .. "; while :; do echo; sleep 0.05; done > " .. name .. " & trap - TERM; echo up; wait"
+end
+
 --- The programs of a page end when it goes away without a word, and when the host ends, also one that a shell started and
---- that takes no SIGTERM.
-function Cases.no_program_outlives_its_page(host: Cases.Start, tmp: string)
+--- that takes no SIGTERM. At the socket `own`, the line `asks(name)` starts [`Cases.endless`] with the file `name`.
+function Cases.no_program_outlives_its_page(host: Cases.Start, tmp: string, own: string, asks: function(name: string): string)
   with(host, tmp, {}, function(page)
     local headers = sign_in(page)
-    -- Starts a program that adds to the file `name` all the time.
     local function start(socket: WebSocket.Socket, name: string)
-      local script = "trap '' TERM; : > " .. name .. "; while :; do echo; sleep 0.05; done > " .. name .. " & trap - TERM; echo up; wait"
-      local line = assert(Json.encode({ id = "1", start = { words = { "sh", "-c", script } } }))
-      assert(told(socket, line .. "\n", '"output".*\n') == "1 dXAK")
+      assert(socket:send(asks(name) .. "\n", "binary"))
+      local said = ""
+      -- `up` with a line end, as it is or in base64.
+      while said:find("up\n", 1, true) == nil and said:find("dXAK", 1, true) == nil do
+        said = said .. assert(socket:receive(Clock.seconds(30))).data
+      end
     end
     -- An ended program can keep its number until its parent looks, so its number does not show whether it runs.
     local function ends(name: string)
@@ -195,12 +204,12 @@ function Cases.no_program_outlives_its_page(host: Cases.Start, tmp: string)
     end
     Poll.run(function()
       local conn: Net.Conn = assert(Net.connect(Net.tcp("127.0.0.1", page.port)))
-      local own = "localhost:" .. tostring(page.port)
-      local gone = assert(WebSocket.client(conn, own, "/sockets/computer", { headers = headers, origin = "http://" .. own }))
+      local at = "localhost:" .. tostring(page.port)
+      local gone = assert(WebSocket.client(conn, at, "/sockets/" .. own, { headers = headers, origin = "http://" .. at }))
       start(gone, "first")
       assert(conn:close())
       ends("first")
-      start(assert(open(page, "computer", headers)), "last")
+      start(assert(open(page, own, headers)), "last")
       -- The terminal of the host closes.
       local _, _ = page.process:stop(sys.SIGHUP)
       ends("last")
@@ -210,23 +219,94 @@ end
 
 --- A browser can cut a message into frames, with a ping between two of them.
 function Cases.joins_frames(host: Cases.Start, tmp: string)
-  with(host, tmp, {}, function(page)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/echo.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with(host, tmp, { socket = path }, function(page)
     local headers = sign_in(page)
     Poll.run(function()
+      Poll.spawn(function()
+        local there = assert(listener:accept(Clock.seconds(30)))
+        assert(there:write("heard " .. assert(Stream.read_all(there))))
+        assert(there:close())
+      end)
       local conn = assert(Net.connect(Net.tcp("127.0.0.1", page.port)))
       local own = "localhost:" .. tostring(page.port)
-      local socket = assert(WebSocket.client(conn, own, "/sockets/computer", { headers = headers, origin = "http://" .. own }))
+      local socket = assert(WebSocket.client(conn, own, "/sockets/echo", { headers = headers, origin = "http://" .. own }))
       -- The mask of each frame is 0.
       local function frame(head: integer, bytes: string)
         assert(conn:write(string.char(head, 0x80 + #bytes) .. "\0\0\0\0" .. bytes))
       end
-      frame(0x02, '{"id":"1","start":')
+      frame(0x02, "one ")
       frame(0x89, "")
-      frame(0x00, '{"words":["sh","-c","exit 5"]}}\n')
+      frame(0x00, "two")
       -- This part is empty, and the message is not.
       frame(0x80, "")
-      assert(told(socket, "") == "exit 5")
+      frame(0x82, "")
+      local all = ""
+      while all:find("two", 1, true) == nil do
+        all = all .. assert(socket:receive(Clock.seconds(30))).data
+      end
+      assert(all == "heard one two", all)
       assert(socket:close())
+    end)
+  end)
+  assert(listener:close())
+end
+
+--- The code signs in one key. A page of another origin cannot sign in, a session has an end, and only the person can read
+--- the file of the keys.
+function Cases.signs_in_one_key(host: Cases.Start, tmp: string)
+  with(host, tmp, {}, function(page)
+    local function status(key: string, code: string, origin?: string): integer
+      return ask(page, "POST", "/sign-in", { origin = origin or ("http://localhost:" .. tostring(page.port)) }, assert(Json.encode({ key = key, code = code }))).status
+    end
+    assert(status("mine", page.code, "http://localhost:1") == 403, "a page at another port")
+    local signed = ask(page, "POST", "/sign-in", {}, assert(Json.encode({ key = "mine", code = page.code })))
+    assert(signed.status == 204 and assert(signed.headers["set-cookie"]):find("; Max%-Age=%d+;") ~= nil, "the session has no end")
+    assert(status("other", page.code) == 403, "the code signs in a second key")
+    assert(status("other", "") == 403, "an empty code")
+    assert(status("mine", "") == 204)
+    assert((assert(Fs.stat(page.home .. "/.config/cosmic/page-keys")).mode & 0x3f) == 0, "others can read the keys")
+  end)
+end
+
+--- The socket `own` starts one program, whose command the host has. The client can add some options, and says only what the
+--- host has templates for. The program here prints its arguments, and then `got` with each line, and fails at the end.
+function Cases.serves_a_program(host: Cases.Start, tmp: string, own: string)
+  with(host, tmp, {}, function(page)
+    local headers = sign_in(page)
+    assert(ask(page, "GET", "/sockets/computer", headers).status == 404, "the page can start any program")
+    Poll.run(function()
+      local function said(...: string): string
+        local socket = assert(open(page, own, headers))
+        for _, line in ipairs({ ... }) do
+          assert(socket:send(line .. "\n", "binary"))
+        end
+        assert(socket:send("", "binary"))
+        local all = heard(socket)
+        local _, _ = socket:close()
+        return all
+      end
+      local arguments <const> = '["--model=opus","--tools=default","--permission-mode=bypassPermissions","loose"]'
+      local all = said(arguments, '{"type":"user","settings":{"a":1},"message":{"role":"user","content":[{"type":"text","text":"hi","b":2}]}}')
+      assert(all:find("\n--model=opus\n", 1, true) ~= nil and all:find("\n--tools=\n", 1, true) ~= nil, all)
+      for _, no in ipairs({ "default", "bypass", "loose", "settings\"", '"b"' }) do
+        assert(all:find(no, 1, true) == nil, no .. " reached the program: " .. all)
+      end
+      assert(all:find('got {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}\n', 1, true) ~= nil, all)
+      assert(all:find("\nwhy it failed\n$") ~= nil, all)
+      for _, line in ipairs({
+          '{"type":"control_request","request_id":"1","request":{"subtype":"mcp_set_servers","servers":{}}}',
+          '{"type":"control_request","request_id":"1","request":{"subtype":"apply_flag_settings","settings":{}}}',
+          '{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"behavior":"allow"}}}',
+          '{"type":"user","message":{"role":"user","content":[{"type":"document"}]}}',
+          "no JSON",
+      }) do
+        all = said("[]", line)
+        assert(all:find("got", 1, true) == nil and all:find("does not pass on such a line to " .. own .. "\n$") ~= nil, line .. ": " .. all)
+      end
+      assert(said('{"no":"list"}'):find(own .. " did not start", 1, true) ~= nil)
     end)
   end)
 end
@@ -276,13 +356,13 @@ function Cases.connects(host: Cases.Start, tmp: string)
 end
 
 --- The bytes of a Unix socket reach the page, and the end of each direction does too.
-function Cases.carries_a_socket(host: Cases.Start, tmp: string)
+function Cases.carries_a_socket(host: Cases.Start, tmp: string, own: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/echo.sock"
   local listener = assert(Net.listen(Net.unix(path)))
   with(host, tmp, { socket = path }, function(page)
     local headers = sign_in(page)
-    assert(names(page, headers) == "computer echo")
+    assert(names(page, headers) == own .. " echo")
     Poll.run(function()
       Poll.spawn(function()
         local conn = assert(listener:accept(Clock.seconds(30)))
