@@ -23,7 +23,8 @@ from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-PIECE = 1 << 16  # the most bytes that are read at once
+PIECE = 1 << 16  # the most bytes that are read at once, and the most of a sign-in
+MESSAGE = 1 << 26  # the most bytes of a message from the page, and of a line to a program with templates
 STATE = Path.home() / ".local/state/cosmic-host"  # has a folder for each program
 HERE = Path(__file__).absolute().parent  # has the checkouts `use` and `cosmic`, also where this file is a link
 SESSION = 12 * 3600  # how many seconds a sign-in lasts
@@ -93,7 +94,7 @@ class Program:
     def serve(self):
         with self.there, self.there.makefile("rb") as lines, contextlib.suppress(OSError):
             try:
-                arguments = json.loads(lines.readline())
+                arguments = json.loads(lines.readline(PIECE))
                 if not isinstance(arguments, list) or not all(isinstance(one, str) for one in arguments):
                     raise ValueError("the first line is not a JSON list of arguments")
                 self.start(arguments)
@@ -104,7 +105,7 @@ class Program:
             hearing = [spawn(self.feed, lines), spawn(self.hear, said)]
             for piece in iter(lambda: self.process.stdout.read1(PIECE), b""):
                 self.there.sendall(piece)
-            status = self.process.wait()
+            status = self.ended(block=True)
             hearing[1].join()
             why = self.refused or b" ".join(b"".join(said).split())
             if (status or self.refused) and why:
@@ -127,9 +128,11 @@ class Program:
     def feed(self, lines):
         with contextlib.suppress(OSError, ValueError), self.process.stdin as stdin:  # either end may be gone
             templates = PROGRAMS[self.name][2]
-            for piece in lines if templates else iter(lambda: lines.read1(PIECE), b""):
+            for piece in iter(lambda: lines.readline(MESSAGE + 1) if templates else lines.read1(PIECE), b""):
                 if templates:
                     try:
+                        if len(piece) > MESSAGE:
+                            raise ValueError("the line is too long")
                         # The program gets a line made anew, so it reads just what was looked at here.
                         piece = json.dumps(fitted(tuple(templates), json.loads(piece))).encode() + b"\n"
                     except (ValueError, RecursionError):
@@ -143,6 +146,16 @@ class Program:
     def hear(self, said):
         for piece in iter(lambda: self.process.stderr.read1(PIECE), b""):
             said[:] = [b"".join([*said, piece])[-4096:]]
+
+    def ended(self, block=False):
+        """Returns the status of the program once it has ended, else None. Where Python has os.waitid, the program stays
+        unreaped until close reaps it. So no other group can take the number of its group before close sends the last signal.
+        """
+        if hasattr(os, "waitid"):  # not in Python on macOS before 3.13
+            with contextlib.suppress(ChildProcessError):  # close reaped it already
+                got = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT | (0 if block else os.WNOHANG))
+                return got and (got.si_status if got.si_code == os.CLD_EXITED else -got.si_status)
+        return self.process.wait() if block else self.process.poll()
 
     def signal(self, number):
         """Sends a signal to the program and what it started. Returns False if all have ended."""
@@ -159,7 +172,7 @@ class Program:
             return
         self.signal(signal.SIGTERM)
         until = time.monotonic() + GRACE
-        while self.process.poll() is None and time.monotonic() < until:
+        while self.ended() is None and time.monotonic() < until:
             time.sleep(0.02)
         self.signal(signal.SIGKILL)
         self.process.wait()
@@ -206,6 +219,9 @@ class WebSocket:
             size &= 0x7F  # the other bit says that there is a mask, which each frame of a browser has
             if size > 125:
                 size = int.from_bytes(self.read(2 if size == 126 else 8), "big")
+            if len(message) + size > MESSAGE:
+                self.send((1009).to_bytes(2, "big"), 8)  # too big
+                raise ConnectionError("the message of the page is too big")
             mask = self.read(4)
             data = self.read(size)
             whole = int.from_bytes(data, "big") ^ int.from_bytes((mask * (size // 4 + 1))[:size], "big")
@@ -310,6 +326,8 @@ class Handler(BaseHTTPRequestHandler):
         page, path = self.server, self.path.partition("?")[0]
         if self.elsewhere():
             return
+        if not self.path.startswith("/"):  # else the site could become another, as in https://use.cosmic.as@example.com
+            return self.answer(400)
         if path != "/sockets" and not path.startswith("/sockets/"):
             self.site()
         elif not any(page.knows(one) for one in self.headers.get("Cookie", "").split("; ")):
@@ -342,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         request = urllib.request.Request(self.server.site + self.path, headers={"User-Agent": "host", "Accept": "text/event-stream"})
         try:
-            got = urllib.request.urlopen(request)
+            got = urllib.request.build_opener(SameAddress).open(request)
         except urllib.error.HTTPError as error:
             error.close()
             return self.answer(error.code)
@@ -387,7 +405,14 @@ class Handler(BaseHTTPRequestHandler):
                 program.close()
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            size = -1
+        if not 0 <= size <= PIECE:  # a read of -1 bytes would wait until the connection ends
+            self.close_connection = True
+            return self.answer(413 if size > PIECE else 400)
+        body = self.rfile.read(size)
         if self.elsewhere():
             return
         if self.path != "/sign-in":
