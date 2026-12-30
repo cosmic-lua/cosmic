@@ -95,6 +95,26 @@ local function test_a_session_says_its_version_and_refuses_what_it_does_not_know
   end)
 end
 
+--- A step of a walk has no slash and no NUL, and a name that is made has none and is not "." or "..". The parent of a
+--- directory at the top is the root.
+local function test_a_name_is_one_step(tmp: string)
+  serving(tmp, function(at: Serving)
+    local conn <close> = assert(Net.connect(Net.unix(at.socket)))
+    ninep_fixture.attach(conn)
+    assert(errno_of(ninep_fixture.walk(conn, { "a/b" })) == sys.EINVAL)
+    assert(errno_of(ninep_fixture.walk(conn, { "a\0b" })) == sys.EINVAL)
+    for _, name in ipairs({ "..", ".", "", "x/y" }) do
+      assert(errno_of(ninep_fixture.ask(conn, ninep.Tmkdir, { 0, name, 0x1ed, 0 })) == sys.EINVAL, name)
+    end
+    assert(ninep_fixture.ask(conn, ninep.Tmkdir, { 0, "d", 0x1ed, 0 }).type == ninep.Rmkdir)
+    local up = ninep_fixture.walk(conn, { "d", ".." })
+    assert(up.type == ninep.Rwalk and #up.qids == 2, tostring(errno_of(up)))
+    local root = ninep.attr(ninep_fixture.ask(conn, ninep.Tgetattr, { 0, ninep.GETATTR_ALL }))
+    local there = ninep.attr(ninep_fixture.ask(conn, ninep.Tgetattr, { 1, ninep.GETATTR_ALL }))
+    assert(there.qid.path == root.qid.path, "the parent of /d is not the root")
+  end)
+end
+
 --- The locks of a session go when its connection ends, also where its program did not let go of them.
 local function test_a_session_lets_go_of_its_locks_when_it_ends(tmp: string)
   serving(tmp, function(at: Serving)

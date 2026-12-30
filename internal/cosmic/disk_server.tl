@@ -80,9 +80,22 @@ end
 
 --- Returns `path` joined with `name`, or its parent for "..".
 local function joined(path: string, name: string): string
-  if name == ".." then return path:match("^(.*)/[^/]*$") or "/" end
+  if name == ".." then
+    local up = path:match("^(.*)/[^/]*$")
+    return if up == nil or up == "" then "/" else up end
+  end
   if name == "." or name == "" then return path end
   return (if path == "/" then "" else path end) .. "/" .. name
+end
+
+--- Whether `name` can be a step of a walk: no "/" and no NUL, and at most 255 bytes.
+local function is_step(name: string): boolean
+  return #name <= 255 and name:find("[/%z]") == nil
+end
+
+--- Whether `name` names a file that a directory holds, which is made, removed or renamed: a step, and not "", "." or "..".
+local function is_name(name: string): boolean
+  return is_step(name) and name ~= "" and name ~= "." and name ~= ".."
 end
 
 --- Returns the qid of `node`.
@@ -286,6 +299,10 @@ local class Session
       local qids: mut {ninep.Qid} = {}
       local path = fid.path
       for i, name in ipairs(message.names) do
+        if not is_step(name) then
+          if i == 1 then return linux(EINVAL) end
+          return ninep.walked(tag, qids)
+        end
         local next_path = joined(path, name)
         local node, _, errno = fid.files:find(next_path)
         if node == nil then
@@ -353,6 +370,7 @@ local class Session
       if node == nil then return no(errno) end
       return open(fid, node, message:int(2), ninep.Rlopen)
     elseif kind == ninep.Tlcreate then
+      if not is_name(message:str(2)) then return linux(EINVAL) end
       local path = joined(fid.path, message:str(2))
       local flags = message:int(3)
       local node, _, errno = files:find(path)
@@ -369,6 +387,7 @@ local class Session
       self.fids[message:int(1)] = { files = files, path = path, id = nil, how = nil, entries = nil, xattr = nil }
       return open(self.fids[message:int(1)]!, node, flags & ~(ninep.O_CREAT | ninep.O_EXCL), ninep.Rlcreate)
     elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tmknod then
+      if not is_name(message:str(2)) then return linux(EINVAL) end
       local path = joined(fid.path, message:str(2))
       local made_kind: sys.Kind = "dir"
       local mode, target = message:int(3) & 0xfff, nil
@@ -446,6 +465,7 @@ local class Session
       if not settled then return no(errno, why) end
       return reply(ninep.Rfsync, {})
     elseif kind == ninep.Tremove or kind == ninep.Tunlinkat then
+      if kind == ninep.Tunlinkat and not is_name(message:str(2)) then return linux(EINVAL) end
       local path = if kind == ninep.Tremove then fid.path else joined(fid.path, message:str(2)) end
       local node, _, errno = files:find(path)
       local done: boolean = false
@@ -466,10 +486,12 @@ local class Session
       if kind == ninep.Trename then
         local into = self.fids[message:int(2)]
         if into == nil then return linux(EBADF) end
+        if not is_name(message:str(3)) then return linux(EINVAL) end
         from, to = fid.path, joined(into.path, message:str(3))
       else
         local into = self.fids[message:int(3)]
         if into == nil then return linux(EBADF) end
+        if not is_name(message:str(2)) or not is_name(message:str(4)) then return linux(EINVAL) end
         from, to = joined(fid.path, message:str(2)), joined(into.path, message:str(4))
       end
       local done, why, errno = files:rename(from, to, false)
