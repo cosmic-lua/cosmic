@@ -1150,7 +1150,15 @@ local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (tru
   if open.files.served ~= nil then
     -- The server holds the lock for this process, which waits for it as for one of the system.
     local waited = 0
-    while not open.files:lock(open.id, open.holder, how) do
+    while true do
+      local got, why, errno: boolean?, string?, integer? = nil, nil, nil
+      if open.files.try_lock ~= nil then
+        got, why, errno = open.files:try_lock(open.id, open.holder, how)
+      else
+        got = open.files:lock(open.id, open.holder, how)
+      end
+      if got == nil then return false, why!, errno! end
+      if got then break end
       if timeout_ms ~= nil and timeout_ms >= 0 and waited >= timeout_ms then
         return false, refused(sys.ETIMEDOUT)
       end

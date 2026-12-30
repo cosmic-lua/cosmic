@@ -849,8 +849,11 @@ local class RemoteFiles is Files
     return marks
   end
 
-  function lock(self, id: integer, owner: Holder, how: string): boolean
-    if self.lost[id] == true then return how == "unlock" end
+  function try_lock(self, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
+    if self.lost[id] == true then
+      if how == "unlock" then return true end
+      return nil, refused(EIO)
+    end
     local number = self.holders[owner]
     if number == nil then
       if how == "unlock" then return true end
@@ -858,22 +861,29 @@ local class RemoteFiles is Files
       number = self.last_holder
       self.holders[owner] = number
     end
+    -- A file that was opened only to be held, such as a directory, has no fid that is open.
     local fid = self:any(id)
-    if fid == nil then return false end
+    if fid == nil then return nil, refused(sys.EBADF) end
     local kind = if how == "shared" then ninep.RDLCK elseif how == "exclusive" then ninep.WRLCK else ninep.UNLCK end
-    local reply, _, _ = self:call(ninep.Tlock, { fid, kind, 0, 0, 0, number, "cosmic" })
-    local got = reply ~= nil and reply:int(1) == ninep.LOCK_SUCCESS
-    if got then
-      local holders = self.flocked[id] or {}
-      if how == "unlock" then
-        holders[number] = nil
-      else
-        holders[number] = true
-      end
-      self.flocked[id] = holders
-      if next(holders) == nil then self.flocked[id] = nil end
+    local reply, why, errno = self:call(ninep.Tlock, { fid, kind, 0, 0, 0, number, "cosmic" })
+    if reply == nil then return nil, why, errno end
+    local status = reply:int(1)
+    if status == ninep.LOCK_BLOCKED then return false end
+    if status ~= ninep.LOCK_SUCCESS then return nil, refused(EIO) end
+    local holders = self.flocked[id] or {}
+    if how == "unlock" then
+      holders[number] = nil
+    else
+      holders[number] = true
     end
-    return got
+    self.flocked[id] = holders
+    if next(holders) == nil then self.flocked[id] = nil end
+    return true
+  end
+
+  function lock(self, id: integer, owner: Holder, how: string): boolean
+    local got, _, _ = self:try_lock(id, owner, how)
+    return got == true
   end
 
   --- Returns whether the bytes from `start`, `length` long, get the lock `kind` for the descriptor `fd`.

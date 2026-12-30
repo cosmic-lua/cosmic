@@ -129,6 +129,9 @@ local interface Files
   --- Whether any holds SQLite's lock RESERVED or above on the database `id`, where another process keeps the locks; nil
   --- where they are in `database_locks`.
   reserved?: function(Files, id: integer): boolean
+  --- As `lock`, where another process keeps the locks: true if `owner` got it, false if another holds it, or nil, why and
+  --- an errno if it cannot be had at all.
+  try_lock?: function(Files, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
 end
 
 local record MountedFiles
