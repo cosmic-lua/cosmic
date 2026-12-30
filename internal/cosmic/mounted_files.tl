@@ -1,6 +1,6 @@
 --- Internal: what [`./internal/cosmic/volume_calls.tl`] asks of the files that it puts under a directory: those of a
 --- [`cosmic.volume`] ([`./internal/cosmic/volume_files.tl`]), or those that a program serves
---- ([`./internal/cosmic/served_files.tl`]).
+--- ([`./internal/cosmic/function_files.tl`]), or those of a disk at a socket ([`./internal/cosmic/remote_files.tl`]).
 ---
 --- A path here is one within them: absolute, `/` for their root, with no empty part, `.`, `..` or slash at its end, and no
 --- link above its last part. A refusal is one of [`cosmic.sys`]: why, and an errno.
@@ -72,6 +72,8 @@ local interface Files
   mut placeholder: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
   served: string?
+  --- Whether each file is read whole as it is opened and written whole at its close, so that no database can be one.
+  mut whole?: boolean
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
 
@@ -121,6 +123,9 @@ local interface Files
   lock: function(Files, id: integer, owner: Holder, how: string): boolean
   --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id`, or goes down to it.
   lock_database: function(Files, id: integer, fd: integer, level: integer): boolean
+  --- Whether any holds SQLite's lock RESERVED or above on the database `id`, where another process keeps the locks; nil
+  --- where they are in `database_locks`.
+  reserved?: function(Files, id: integer): boolean
 end
 
 local record MountedFiles

@@ -554,7 +554,7 @@ local function rename_both(from: string, to: string, with: string, with_to: stri
   end
   local old, new, other, other_new = places[1]!, places[2]!, places[3]!, places[4]!
   local files = old.files
-  if files == nil or files.served ~= nil then return false, refused(sys.EXDEV) end
+  if files == nil or files.whole == true then return false, refused(sys.EXDEV) end
   for _, at in ipairs(places) do
     if at.files ~= files then return false, refused(sys.EXDEV) end
     if at.dotted ~= nil then return false, refused(volume_files.EBUSY) end
@@ -1102,8 +1102,20 @@ end
 local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (true) | (false, string, integer)
   local open = opened[fd]
   if open == nil then return real.flock(fd, how, timeout_ms) end
-  if open.files.served ~= nil then return false, refused(sys.EOPNOTSUPP) end
+  if open.files.whole == true then return false, refused(sys.EOPNOTSUPP) end
   local locks = open.files.locks
+  if open.files.served ~= nil then
+    -- The server holds the lock for this process, which waits for it as for one of the system.
+    local waited = 0
+    while not open.files:lock(open.id, open.holder, how) do
+      if timeout_ms ~= nil and timeout_ms >= 0 and waited >= timeout_ms then
+        return false, refused(sys.ETIMEDOUT)
+      end
+      local _, _, _ = sys.poll({}, {}, 5)
+      waited = waited + 5
+    end
+    return true
+  end
   if locks == nil then
     -- Nobody but this process has the volume, and it cannot let go of a lock while it waits for one.
     if open.files:lock(open.id, open.holder, how) then return true end
@@ -1324,8 +1336,8 @@ local databases: Raw.FileCalls = {
     if at == nil then return nil end
     local files = at.files
     if files == nil then return ELSEWHERE end
-    -- A database is written in place, and a served file whole.
-    if files.served ~= nil then return nil end
+    -- A database is written in place, and some served files whole.
+    if files.whole == true then return nil end
     local still = files.snapshot ~= nil
     if still and at.node == nil and (flags & SQLITE_MAKES) ~= 0 then return NOWHERE end
     local wanted = if (flags & SQLITE_WRITES) ~= 0 and not still then sys.O_RDWR else sys.O_RDONLY end
@@ -1384,6 +1396,7 @@ local databases: Raw.FileCalls = {
   reserved = function(fd: integer): integer?
     local open = opened[fd]
     if open == nil then return nil end
+    if open.files.reserved ~= nil then return if open.files:reserved(open.id) then 1 else 0 end end
     for _, level in pairs(open.files.database_locks[open.id] or {}) do
       if level > 1 then return 1 end
     end

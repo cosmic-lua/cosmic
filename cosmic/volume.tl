@@ -71,7 +71,7 @@ local Stream = require("cosmic.stream")
 local Measured = require("internal.cosmic.measured")
 local Mounts = require("internal.cosmic.mounts")
 local Packed = require("internal.cosmic.packed")
-local served_files = require("internal.cosmic.served_files")
+local remote_files = require("internal.cosmic.remote_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
@@ -272,7 +272,7 @@ local function inherit(text: string)
     local directory, resolved, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4]
     if directory == nil or resolved == nil or path == nil or snapshot == nil then break end
     if sealed == "served" then
-      volume_calls.adopt(served_files.at(path), directory, resolved)
+      volume_calls.adopt(remote_files.at(path), directory, resolved)
       continue
     end
     local key: string? = nil

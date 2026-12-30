@@ -1,0 +1,154 @@
+--- A volume that a program serves as a disk at a socket: its messages, its sessions, and children that use it.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fake = require("cosmic.fake")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local Volume = require("cosmic.volume")
+local disk_server = require("internal.cosmic.disk_server")
+local disk_wire = require("internal.cosmic.disk_wire")
+local remote_files = require("internal.cosmic.remote_files")
+local sys = require("cosmic.sys")
+local unix_socket = require("internal.build.unix_socket")
+local volume_calls = require("internal.cosmic.volume_calls")
+local _ = require("internal.build.disk_child_fake")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+local LONG <const> = Clock.seconds(30)
+
+--- What a test has while a volume in memory is served.
+local record Serving
+  --- The socket of the disk.
+  socket: string
+  --- Where this program sees the volume itself. It must not use the disk, as it serves the disk.
+  direct: string
+  --- Where the disk is mounted, for children alone.
+  disk: string
+end
+
+--- Serves a volume in memory at a socket, in a task of [`Poll.run`], while `body` runs.
+local function serving(tmp: string, body: function(Serving))
+  unix_socket.skip_if_refused(tmp)
+  -- A socket's path has at most about 100 bytes, which the directory of a test may pass.
+  local folder = assert(Fs.mkdtemp("cosmic-disk-"))
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/direct"))
+    local listener = assert(Net.listen(Net.unix(folder .. "/disk.sock")))
+    local served <close> = disk_server.serve(volume.files, listener)
+    local remote = remote_files.at(remote_files.served(listener.address))
+    assert(Fs.mkdirs(tmp .. "/n"))
+    local mounted, why = volume_calls.mount(remote, tmp .. "/n")
+    assert(mounted, why)
+    body({ socket = folder .. "/disk.sock", direct = tmp .. "/direct", disk = tmp .. "/n" })
+    local _ = volume_calls.unmount(remote)
+    assert(not served.closed)
+  end)
+  assert(Fs.remove_tree(folder))
+end
+
+--- Sends `fields` on `conn`, and returns the reply.
+local function ask(conn: Net.Conn, ...: string): {string}
+  assert(disk_wire.send(conn, { ... }))
+  return assert(disk_wire.receive(conn))
+end
+
+local function test_a_session_says_its_version_and_refuses_what_it_does_not_know(tmp: string)
+  serving(tmp, function(at: Serving)
+    local conn <close> = assert(Net.connect(Net.unix(at.socket)))
+    local refused = ask(conn, "1", "hello", "disk/0")
+    assert(refused[1] == "1" and refused[2] == "no" and refused[4] == "EPROTO", table.concat(refused, " "))
+    local hello = ask(conn, "2", "hello", disk_wire.VERSION)
+    assert(hello[2] == "ok" and hello[3] == disk_wire.VERSION and hello[4] == "", table.concat(hello, " "))
+    local unknown = ask(conn, "3", "frob", "/")
+    assert(unknown[1] == "3" and unknown[2] == "no" and unknown[4] == "ENOSYS", table.concat(unknown, " "))
+    local missing = ask(conn, "4", "find", "/nothing")
+    assert(missing[2] == "no" and missing[4] == "ENOENT", table.concat(missing, " "))
+  end)
+end
+
+--- The locks of a session go when its connection ends, also where its program did not let go of them.
+local function test_a_session_lets_go_of_its_locks_when_it_ends(tmp: string)
+  serving(tmp, function(at: Serving)
+    assert(Fs.write(at.direct .. "/f", ""))
+    local function opened(conn: Net.Conn): string
+      assert(ask(conn, "1", "hello", disk_wire.VERSION)[2] == "ok")
+      local reply = ask(conn, "2", "open", "/f", "rw")
+      assert(reply[2] == "ok", table.concat(reply, " "))
+      assert(ask(conn, "3", "count", reply[3]!, "1")[2] == "ok")
+      return reply[3]!
+    end
+    local other <close> = assert(Net.connect(Net.unix(at.socket)))
+    local theirs = opened(other)
+    do
+      local first <close> = assert(Net.connect(Net.unix(at.socket)))
+      local id = opened(first)
+      assert(ask(first, "4", "lock", id, "1", "exclusive")[3] == "1")
+      assert(ask(other, "4", "lock", theirs, "1", "exclusive")[3] == "0")
+      assert(ask(first, "5", "dblock", id, "7", "4")[3] == "1")
+      assert(ask(other, "5", "dblock", theirs, "7", "1")[3] == "0")
+    end
+    -- The server learns of the end in its own task.
+    local deadline = Clock.monotonic_ns() + LONG
+    while ask(other, "6", "lock", theirs, "1", "exclusive")[3] ~= "1" do
+      assert(Clock.monotonic_ns() < deadline, "the lock was never let go")
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(ask(other, "7", "dblock", theirs, "7", "1")[3] == "1")
+  end)
+end
+
+local function test_a_child_makes_moves_and_writes_at_an_offset(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    local ran = assert(Child.run({ program, "files", at.disk }, { stdout = "capture", timeout_ns = LONG }))
+    assert(ran.ok, tostring(ran.stderr))
+    assert(ran.stdout == "b: hello WORLD\n", ran.stdout)
+    assert(Fs.read(at.direct .. "/d/b") == "hello WORLD")
+    assert(Fs.stat(at.direct .. "/d/a") == nil and Fs.stat(at.direct .. "/d/c") == nil)
+    assert((assert(Fs.stat(at.direct .. "/d/b")).mode & 0xfff) == 0x180)
+  end)
+end
+
+--- SQLite keeps a database on the disk, with its journal, and two programs take turns at it.
+local function test_children_write_a_database_on_the_disk(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    for i, want in ipairs({ "20\n", "40\n" }) do
+      local ran = assert(Child.run({ program, "sql", at.disk .. "/t.db", "20" }, { stdout = "capture", timeout_ns = LONG }))
+      assert(ran.ok, tostring(i) .. ": " .. tostring(ran.stderr))
+      assert(ran.stdout == want, ran.stdout)
+    end
+    local db <close> = assert(Sqlite.open(at.direct .. "/t.db"))
+    assert(assert(db:one("SELECT count(*) FROM t")):integer(1) == 40)
+  end)
+end
+
+--- An flock that a child holds stops another child, until the holder is killed.
+local function test_a_flock_goes_with_its_holder(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    local function try(): string
+      local ran = assert(Child.run({ program, "try", at.disk .. "/lock" }, { stdout = "capture", timeout_ns = LONG }))
+      assert(ran.ok, tostring(ran.stderr))
+      return ran.stdout!
+    end
+    local holder <close> = assert(Child.start({ program, "hold", at.disk .. "/lock" }, { stdout = "stream", timeout_ns = LONG }))
+    local said = Stream.lines(assert(holder.stdout_stream)):next()
+    assert(said == "held", tostring(said))
+    local refused = try()
+    assert(refused == "ETIMEDOUT\n" or refused == "EWOULDBLOCK\n" or refused == "EAGAIN\n", refused)
+    assert(holder:stop(sys.SIGKILL))
+    local _, _ = holder:wait()
+    local deadline = Clock.monotonic_ns() + LONG
+    while try() ~= "held\n" do
+      assert(Clock.monotonic_ns() < deadline, "the lock went not with its holder")
+    end
+  end)
+end
