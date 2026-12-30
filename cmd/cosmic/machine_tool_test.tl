@@ -174,7 +174,18 @@ local function test_a_disk_is_a_socket_or_each_in_a_folder(tmp: string)
       end
       return said
     end
+    -- A program that runs already has it too, and sees it go.
+    local turns: mut {string} = {}
+    for turn = 1, 100 do
+      turns[turn] = tostring(turn)
+    end
+    local each = "for i in " .. table.concat(turns, " ") .. "; do "
+    client:ask({ id = "early", start = { words = { "sh", "-c", "echo ready; " .. each ..
+        "if cat /n/late/x 2> /dev/null; then break; fi; sleep 0.1; done; " .. each ..
+        "if [ ! -d /n/late ]; then echo went; break; fi; sleep 0.1; done" } } })
+    client:until_said("early", 1, "ready\n")
     assert(sys.symlink(at, tmp .. "/f/late.sock"))
+    client:until_said("early", 1, "ready\nhi\n")
     local came = ls_n_until("late\nother\nshared\n")
     assert(came == "late\nother\nshared\n", came)
     client:ask({ id = "cat", start = { words = { "sh", "-c", "cat /n/late/x" } } })
@@ -182,6 +193,7 @@ local function test_a_disk_is_a_socket_or_each_in_a_folder(tmp: string)
     assert(sys.unlink(tmp .. "/f/late.sock"))
     local went = ls_n_until("other\nshared\n")
     assert(went == "other\nshared\n", went)
+    client:until_said("early", 1, "ready\nhi\nwent\n")
   end
   assert(assert(disk.stdin_stream):close())
   assert(assert(disk:wait()).code == 0)

@@ -16,7 +16,7 @@ local Stream = require("cosmic.stream")
 local Verb = require("cmd.cosmic.help.machine")
 local Volume = require("cosmic.volume")
 local bare = require("internal.build.bare")
-local type MountedFiles = require("internal.cosmic.mounted_files")
+local Packed = require("internal.cosmic.packed")
 local remote_files = require("internal.cosmic.remote_files")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -103,16 +103,37 @@ local DISKS <const> = "/n"
 --- which ends when its input does, with this program.
 local disks: mut {Volume.Open} = {}
 
---- A disk at `/n/NAME`: where it came from, its files, and the `cosmic disk` that serves it, if this program started one.
+--- A disk at `/n/NAME`: where it came from, where it is served, and the `cosmic disk` that serves it, if this program
+--- started one.
 local record Mounted
   path: string
-  files: MountedFiles.Files
+  served: string
   server: Child.Handle?
 end
 
 --- The disks at `/n`, by name, and the folders whose disks come and go while this program runs.
 local on_n: mut {string: Mounted} = {}
 local folders: mut {string} = {}
+
+--- The file that names the disks at `/n` and where each is served ([`volume_calls.follow`]), in a folder of this
+--- program's own. This program and its children read it again when it changes, so a disk that comes is at `/n` for a
+--- program that runs already.
+local listing: string? = nil
+
+--- Writes the disks of `on_n` to `listing`. Returns nil and a Failure if that fails.
+local function list_disks(): (true) | (nil, Failure)
+  local names: mut {string} = {}
+  for name in pairs(on_n) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  local fields: mut {string} = {}
+  for _, name in ipairs(names) do
+    fields[#fields + 1] = name
+    fields[#fields + 1] = on_n[name]!.served
+  end
+  return Fs.write(assert(listing), Packed.pack(fields), 0x180)
+end
 
 --- Returns the disk that a server of a volume prints where it listens: a path, or `127.0.0.1:PORT`.
 local function served_at(line: string): string?
@@ -175,16 +196,13 @@ local function mount_disk(path: string, socket: boolean): (true) | (nil, Failure
     if at == nil then return nil, unserved end
     served, server = at, unserved
   end
-  local there = DISKS .. "/" .. name
-  local files = remote_files.at(served)
-  local made, unmade = Fs.mkdirs(there)
-  local done, why, errno: boolean?, string?, integer? = made ~= nil, nil, nil
-  if done == true then done, why, errno = volume_calls.mount(files, there) end
-  if done ~= true then
+  on_n[name] = { path = path, served = served, server = server }
+  local listed, unlisted = list_disks()
+  if listed == nil then
+    on_n[name] = nil
     if server ~= nil then local _, _ = server:close() end
-    return nil, unmade or Failure.of_errno(errno!, why!, there)
+    return nil, unlisted
   end
-  on_n[name] = { path = path, files = files, server = server }
   return true
 end
 
@@ -193,10 +211,8 @@ local function unmount_disk(name: string)
   local disk = on_n[name]
   if disk == nil then return end
   on_n[name] = nil
-  local _ = volume_calls.unmount(disk.files)
-  volume_calls.close(disk.files)
+  local _, _ = list_disks()
   if disk.server ~= nil then local _, _ = disk.server:close() end
-  local _, _ = Fs.remove(DISKS .. "/" .. name)
 end
 
 --- Returns the disks in the folder `folder`: the path of each `NAME.db` and `NAME.sock`, and whether it is a socket.
@@ -260,6 +276,12 @@ local function mount_disks(paths: {string}): (true) | (nil, Failure)
   disks[#disks + 1] = folder
   local made, unmounted = folder:mount(DISKS)
   if not made then return nil, unmounted end
+  local own, unowned = Fs.mkdtemp("cosmic-disks-")
+  if own == nil then return nil, unowned end
+  listing = own .. "/n"
+  local listed, not_listed = list_disks()
+  if listed == nil then return nil, not_listed end
+  volume_calls.follow(DISKS, assert(listing), remote_files.at)
   for _, path in ipairs(paths) do
     local st, _unstat = sys.stat(path)
     if st ~= nil and st.kind == "dir" then
@@ -401,6 +423,9 @@ local function run(read: verb_spec.Read): integer
   end
   local mounted, unmounted = mount_disks(others)
   if mounted == nil then return undone(unmounted) end
+  local _ <close> = Defer.new(function()
+    if listing ~= nil then local _, _ = Fs.remove_tree(Fs.dirname(listing!)) end
+  end)
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.

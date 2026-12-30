@@ -268,11 +268,25 @@ local function inherit(text: string)
   local keys = keys_in(pipe or "")
   local at = 1
   local locked = false
+  local empty: Volume.Open? = nil
+  --- Returns a directory that nothing is in, which refuses a change.
+  local function nothing(): volume_files.VolumeFiles
+    local with_nothing = empty or assert(Volume.memory())
+    empty = with_nothing
+    in_memory = in_memory + 1
+    return volume_files.placeholder(with_nothing.files.db, (1 << 61) | in_memory)
+  end
   for i = 2, #fields - 4, 5 do
     local directory, resolved, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4]
     if directory == nil or resolved == nil or path == nil or snapshot == nil then break end
     if sealed == "served" then
       volume_calls.adopt(remote_files.at(path), directory, resolved)
+      continue
+    end
+    -- A directory of disks that come and go: it is there while it has none.
+    if sealed == "table" then
+      volume_calls.adopt(nothing(), directory, resolved)
+      volume_calls.follow(resolved, path, remote_files.at)
       continue
     end
     local key: string? = nil
@@ -302,13 +316,7 @@ local function inherit(text: string)
     end
     volume_calls.adopt(volume.files, directory, resolved)
   end
-  local empty: Volume.Open? = nil
-  volume_calls.lead(function(): volume_files.VolumeFiles
-    local with_nothing = empty or assert(Volume.memory())
-    empty = with_nothing
-    in_memory = in_memory + 1
-    return volume_files.placeholder(with_nothing.files.db, (1 << 61) | in_memory)
-  end)
+  volume_calls.lead(nothing)
   local directory = fields[1]
   if directory ~= nil and directory ~= "" then
     local there, why, errno = sys.chdir(directory)

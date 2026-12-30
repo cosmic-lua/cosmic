@@ -368,6 +368,37 @@ local function too_long(path: string): boolean
   return false
 end
 
+--- A disk that a table put at its name.
+local record Listed
+  --- Where it is served ([`internal.cosmic.remote_files`]).
+  served: string
+  files: Files
+end
+
+--- A directory whose disks a file names, which another program changes while this one runs ([`VolumeCalls.follow`]).
+local record Table
+  --- The directory, absolute and clean, with no link on it.
+  directory: string
+  --- The file: each name and where its disk is served, as [`internal.cosmic.packed`] fields.
+  path: string
+  --- Returns the files of the disk served at `served`.
+  open: function(served: string): Files
+  --- The device, number, size and time of the file when it was read last, or nil before that.
+  mut stamp: string?
+  --- The disks at the names in the directory.
+  names: mut {string: Listed}
+end
+
+--- The tables that this process follows.
+local tables: mut {Table} = {}
+
+--- The files of the disks that a table put, which only that table hands on.
+local from_table: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
+
+--- Reads again each table whose directory holds the clean absolute path `path`, if its file changed: set by
+--- [`VolumeCalls.follow`].
+local following: (function(path: string))? = nil
+
 --- Where `path` leads.
 local function place(path: string, links: Links): (Place) | (nil, string, integer)
   local whole = path
@@ -379,6 +410,8 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
   end
   local clean = is_tidy(whole)
   local direct = if clean then whole else tidy(whole) end
+  local follow = following
+  if follow ~= nil then follow(direct) end
   local mount = mount_of(direct)
   if mount == nil and (clean or mount_of(whole) == nil) then
     -- The system reads its own path, but for one that starts in a volume.
@@ -1665,8 +1698,15 @@ local function handed(cwd?: string): Mounts.Handed
     ordered[i] = mount
   end
   table.sort(ordered, function(a: Mount, b: Mount): boolean return a.turn < b.turn end)
+  for _, table_ in ipairs(tables) do
+    fields[#fields + 1] = table_.directory
+    fields[#fields + 1] = table_.directory
+    fields[#fields + 1] = table_.path
+    fields[#fields + 1] = ""
+    fields[#fields + 1] = "table"
+  end
   for _, mount in ipairs(ordered) do
-    if linked[mount.directory] == true then continue end
+    if linked[mount.directory] == true or from_table[mount.files] == true then continue end
     local source, served = mount.files.source, mount.files.served
     if served ~= nil then
       fields[#fields + 1] = mount.directory
@@ -1948,6 +1988,72 @@ function VolumeCalls.unmount(files: Files, directory?: string): boolean
     Mounts.now = nil
   end
   return found
+end
+
+--- Whether a table is being read, as reading it uses the calls that read it again.
+local reading = false
+
+--- Reads the table `table_` again if its file changed. A file that is not there names no disk. One that cannot be read
+--- keeps the disks, and is read at the next use.
+local function read_table(table_: Table)
+  local st, _, _ = sys.stat(table_.path)
+  local stamp = if st ~= nil then ("%d %d %d %d %d"):format(st.dev, st.ino, st.size, st.mtime, st.mtime_ns) else "" end
+  if stamp == table_.stamp then return end
+  local text = ""
+  if st ~= nil then
+    local read, _ = Fs.read(table_.path)
+    if read == nil then return end
+    text = read
+  end
+  table_.stamp = stamp
+  local fields = Packed.unpack(text)
+  local now: mut {string: string} = {}
+  for i = 1, #fields - 1, 2 do
+    now[fields[i]!] = fields[i + 1]!
+  end
+  for name, disk in pairs(table_.names) do
+    if now[name] ~= disk.served then
+      table_.names[name] = nil
+      from_table[disk.files] = nil
+      local _ = VolumeCalls.unmount(disk.files)
+      VolumeCalls.close(disk.files)
+    end
+  end
+  for name, served in pairs(now) do
+    if table_.names[name] == nil and name:find("^[%w][%w._-]*$") ~= nil then
+      local files = table_.open(served)
+      table_.names[name] = { served = served, files = files }
+      from_table[files] = true
+      local at = table_.directory .. "/" .. name
+      VolumeCalls.adopt(files, at, at)
+    end
+  end
+end
+
+--- Reads again each table whose directory holds the clean absolute path `path`, if its file changed.
+local function follow_tables(path: string)
+  if reading then return end
+  reading = true
+  for _, table_ in ipairs(tables) do
+    local directory = table_.directory
+    if path:sub(1, #directory) == directory and (#path == #directory or path:byte(#directory + 1) == 47) then
+      local ok, why = pcall(read_table, table_)
+      if not ok then
+        reading = false
+        error(why, 0)
+      end
+    end
+  end
+  reading = false
+end
+
+--- Puts the disks that the file `path` names at their names in the clean absolute directory `directory`, with no link on
+--- it, and has them follow that file while this process runs: when a path in the directory is used, a file that changed
+--- is read again, and the disks that came are mounted and those that went are taken. `open` returns the files of a disk
+--- from where it is served. The table is handed to child processes, which follow it too.
+function VolumeCalls.follow(directory: string, path: string, open: function(served: string): Files)
+  tables[#tables + 1] = { directory = directory, path = path, open = open, stamp = nil, names = {} }
+  following = follow_tables
 end
 
 --- Ends every descriptor of `files`. The number stays taken until its holder closes it, so none is given out twice.
