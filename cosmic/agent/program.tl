@@ -1,7 +1,7 @@
 --- @public
 --- A program that an agent talks to over its standard streams, such as the Claude Code of [`cosmic.agent.claude_code`].
---- It runs on this computer ([`Program.here`]), or on the machine at the other end of a Unix socket
---- ([`Program.at`]), as `cosmic machine --listen` serves one.
+--- It runs on this computer ([`Program.here`]), at the other end of a Unix socket of its own ([`Program.served`]), or on
+--- the machine at the other end of one ([`Program.at`]), as `cosmic machine --listen` serves one.
 ---
 ---     local start = Program.at(assert(Machine.sockets()["computer"]))
 ---     local program = assert(start({ "cat" }))
@@ -135,10 +135,59 @@ function Program.at(path: string): Program.Start
   end
 end
 
---- Returns what starts the command `name` of the product `product`: on the machine at the socket `computer`
---- ([`cosmic.machine`]), or else on this computer. Returns nil and why if it cannot start here. `model` is one of its
---- models, and `env` reads an environment variable.
+--- The one program of a connection to its own socket. The bytes are those of its standard streams.
+local class Served is Program.Running
+  conn: Net.Conn
+  last: string
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    return self.conn:read(max_bytes)
+  end
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    return self.conn:write(bytes)
+  end
+
+  --- What went wrong is the last line of its output.
+  function last_words(self): string
+    return self.last
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+end
+
+--- Returns what connects to the program that listens at the Unix socket `path`, once for each start. The first line has
+--- the arguments as a JSON list. Whoever offers the socket decides which program that is, and which arguments it takes.
+function Program.served(path: string): Program.Start
+  return function(words: {string}): (Program.Running) | (nil, Failure)
+    local conn, unreached = Net.connect(Net.unix(path))
+    if conn == nil then return nil, unreached end
+    local running: Served = { conn = conn, last = "", skip = nil }
+    local asked, why = running:write(assert(Json.encode(Json.array({ table.unpack(words, 2) }))) .. "\n")
+    if asked == nil then
+      local _, _ = running:close()
+      return nil, why
+    end
+    return running
+  end
+end
+
+--- Returns the path of the socket where the command `name` itself answers, or nil. It is the value of the variable
+--- `COSMIC_NAME_SOCKET`, such as `COSMIC_CLAUDE_SOCKET`, or else the socket `name` of this machine
+--- ([`Machine.sockets`]), such as `/run/claude.sock`.
+function Program.socket(name: string, env: function(string): string?): string?
+  local path = env("COSMIC_" .. name:upper() .. "_SOCKET") or ""
+  return if path ~= "" then path else Machine.sockets()[name] end
+end
+
+--- Returns what starts the command `name` of the product `product`: at its own socket ([`Program.socket`]), on the
+--- machine at the socket `computer` ([`cosmic.machine`]), or else on this computer. Returns nil and why if it cannot
+--- start here. `model` is one of its models, and `env` reads an environment variable.
 function Program.find(name: string, product: string, model: string, env: function(string): string?): (Program.Start) | (nil, Failure)
+  local own = Program.socket(name, env)
+  if own ~= nil then return Program.served(own) end
   local computer = Machine.sockets()["computer"]
   if computer ~= nil then return Program.at(computer) end
   if env("COSMIC_AGENT_HELD") == "1" then
