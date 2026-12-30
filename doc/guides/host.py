@@ -1,4 +1,4 @@
-"""Gives a page at http://localhost:PORT with a cosmic machine in it, and connects that to the Unix sockets of this computer.
+"""Gives a page at http://cosmic.localhost:PORT with a cosmic machine in it, and connects that to the Unix sockets of this computer.
 
 It needs only the standard library of Python 3.9 or later.
 
@@ -8,7 +8,8 @@ It needs only the standard library of Python 3.9 or later.
 
     [--page PORT] [--socket PATH]...
 
-All of them have the same address, so the installed app, the passkey and the files in the page stay when you switch.
+The page of a checkout is at cosmic.localhost, a name that no other server of this computer shares its cookie and its passkey with.
+The published page knows only localhost, so it is there, with another passkey and other files. Both names need no setup.
 The checkouts are those of github.com/cosmic-lua/use and github.com/cosmic-lua/cosmic, beside this file.
 
 The page gets only what is named here, each as /run/NAME.sock: the sockets of --socket, and the programs in PROGRAMS, which are
@@ -25,6 +26,7 @@ from pathlib import Path
 PIECE = 1 << 16  # the most bytes that are read at once
 STATE = Path.home() / ".local/state/cosmic-host"  # has a folder for each program
 HERE = Path(__file__).absolute().parent  # has the checkouts `use` and `cosmic`, also where this file is a link
+SESSION = 12 * 3600  # how many seconds a sign-in lasts
 GRACE = 2  # how many seconds a program has to end once its client is gone
 
 
@@ -310,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path != "/sockets" and not path.startswith("/sockets/"):
             self.site()
-        elif not any(one in page.sessions for one in self.headers.get("Cookie", "").split("; ")):
+        elif not any(page.knows(one) for one in self.headers.get("Cookie", "").split("; ")):
             self.answer(401, f"Sign in at {page.origin}/sign-in".encode())
         elif path == "/sockets":
             names = sorted({*page.sockets(), *(name for name, one in PROGRAMS.items() if shutil.which(one[0][0]))})
@@ -390,6 +392,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path != "/sign-in":
             return self.answer(404)
+        if self.headers.get("Origin", self.server.origin) != self.server.origin:  # an app can leave it out
+            return self.answer(403)
         try:
             given = json.loads(body)
             key, code = given["key"], str(given.get("code", ""))
@@ -400,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         session = self.server.sign_in(key, code)
         if not session:
             return self.answer(403)
-        self.answer(204, headers=[("Set-Cookie", f"{session}; Path=/; HttpOnly; SameSite=Strict")])
+        self.answer(204, headers=[("Set-Cookie", f"{session}; Path=/; Max-Age={SESSION}; HttpOnly; SameSite=Strict")])
 
     def log_message(self, *_):
         pass
@@ -410,15 +414,20 @@ class Page(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128  # how many connections can wait
 
-    def __init__(self, port, site, paths):
+    def __init__(self, port, site, paths, name):
         super().__init__(("127.0.0.1", port), Handler)
         self.port, self.site, self.paths = port, site.rstrip("/"), paths
-        self.origin = "http://localhost" + ("" if port == 80 else f":{port}")  # a browser leaves out port 80
+        self.origin = f"http://{name}" + ("" if port == 80 else f":{port}")  # a browser leaves out port 80
         config = os.environ.get("XDG_CONFIG_HOME", "")
         self.keys = (Path(config) if config.startswith("/") else Path.home() / ".config") / "cosmic" / "page-keys"
-        self.code = secrets.token_urlsafe(16)  # with it, a new key can sign in
+        if self.keys.exists():
+            self.keys.chmod(0o600)
+        self.code = secrets.token_urlsafe(16)  # with it, one new key can sign in
         self.turn = threading.Lock()
-        self.sessions = set()  # the cookies of those that are signed in
+        self.sessions = {}  # the cookies of those that are signed in, and when each ends
+
+    def knows(self, session):
+        return self.sessions.get(session, 0) > time.time()
 
     def sockets(self):
         """Returns the paths of the sockets by name. A folder has those that are in it now."""
@@ -429,19 +438,24 @@ class Page(ThreadingHTTPServer):
         return found
 
     def sign_in(self, key, code):
-        """Returns the cookie of a new session, or None. A key needs the code only the first time."""
+        """Returns the cookie of a new session, or None. A key needs the code only the first time, and the code is for one key."""
         hashed = hashlib.sha256(key.encode()).hexdigest()
         with self.turn:
             kept = self.keys.read_text().split() if self.keys.exists() else []
             if hashed not in kept:
-                if not hmac.compare_digest(code.encode(), self.code.encode()):
+                if not self.code or not hmac.compare_digest(code.encode(), self.code.encode()):
                     return None
                 self.keys.parent.mkdir(parents=True, exist_ok=True)
                 new = self.keys.with_name(f"page-keys.{os.getpid()}")
-                new.write_text("\n".join([*kept, hashed]))
+                new.unlink(missing_ok=True)
+                with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+                    file.write("\n".join([*kept, hashed]))
                 new.replace(self.keys)
+                self.code = None
+                print("A new passkey signed in. To add another one, start this again.", flush=True)
         session = f"page-{self.port}={secrets.token_urlsafe(32)}"
-        self.sessions.add(session)
+        now = time.time()
+        self.sessions = {**{one: end for one, end in self.sessions.items() if end > now}, session: now + SESSION}
         return session
 
     def handle_error(self, *_):
@@ -504,9 +518,9 @@ def main():
     for one in signal.SIGTERM, signal.SIGHUP:
         if signal.getsignal(one) != signal.SIG_IGN:  # as nohup has it
             signal.signal(one, lambda *_: sys.exit())
-    page = Page(given.page, given.site, given.socket)
+    page = Page(given.page, given.site, given.socket, "cosmic.localhost" if given.checkout else "localhost")
     try:
-        with dev_server(given.checkout) if given.checkout else contextlib.nullcontext(given.site) as page.site:
+        with dev_server(given.checkout) if given.checkout else contextlib.nullcontext(page.site) as page.site:
             serve(page)
     except KeyboardInterrupt:
         pass
