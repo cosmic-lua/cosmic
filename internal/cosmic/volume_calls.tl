@@ -2004,7 +2004,9 @@ local reading = false
 --- Reads the table `table_` again if its file changed. A file that is not there names no disk. One that cannot be read
 --- keeps the disks, and is read at the next use.
 local function read_table(table_: Table)
-  local st, _, _ = sys.stat(table_.path)
+  local st, _, errno = sys.stat(table_.path)
+  -- Only a table that is gone takes the disks away: a child that a sandbox keeps from the table keeps what it has.
+  if st == nil and errno ~= sys.ENOENT then return end
   local stamp = if st ~= nil then ("%d %d %d %d %d"):format(st.dev, st.ino, st.size, st.mtime, st.mtime_ns) else "" end
   if stamp == table_.stamp then return end
   local text = ""
