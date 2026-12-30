@@ -267,6 +267,10 @@ local function test_each_library_module_named_by_a_string_is_known()
     ["cosmic.store cosmic.time"] = "compared",
     ["cosmic.store cosmic.web.htmx"] = "compared",
     ["cosmic.store internal.cosmic.trust"] = "compared",
+    -- Attach names of a disk (doc/guides/disk.md), which no module starts.
+    ["internal.cosmic.ninep cosmic.env"] = "an attach name",
+    ["internal.cosmic.ninep cosmic.stream"] = "an attach name",
+    ["internal.cosmic.remote_files cosmic.stream"] = "an attach name",
     -- Written into the module a template becomes, whose own `imports` rows name them.
     ["cosmic.template.codegen cosmic.html"] = "written",
     ["cosmic.template.codegen cosmic.template.slots"] = "written",

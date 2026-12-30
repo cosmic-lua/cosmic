@@ -37,6 +37,23 @@ local function test_a_disk_serves_its_volume_until_its_input_ends(tmp: string)
     -- SQLite's lock, which the disk holds beside the volume, also with no volume mounted.
     local pending = ninep_fixture.ask(conn, ninep.Tlock, { 1, ninep.RDLCK, 0, PENDING, 1, 7, "t" })
     assert(pending.type == ninep.Rlock and pending:int(1) == ninep.LOCK_SUCCESS, tostring(pending:int(1)))
+    -- From EXCLUSIVE, SQLite steps down to SHARED in two messages. Between them, the owner still has RESERVED.
+    local function lock(kind: integer, start: integer, length: integer, owner: integer): integer
+      return ninep_fixture.ask(conn, ninep.Tlock, { 1, kind, 0, start, length, owner, "t" }):int(1)
+    end
+    local shared = PENDING + 2
+    assert(lock(ninep.RDLCK, shared, 510, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.UNLCK, PENDING, 1, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.WRLCK, PENDING + 1, 1, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.WRLCK, PENDING, 1, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.WRLCK, shared, 510, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.RDLCK, shared, 510, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.RDLCK, PENDING, 1, 8) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.RDLCK, shared, 510, 8) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.UNLCK, PENDING, 1, 8) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.WRLCK, PENDING + 1, 1, 8) == ninep.LOCK_BLOCKED, "two owners hold RESERVED")
+    assert(lock(ninep.UNLCK, PENDING, 2, 7) == ninep.LOCK_SUCCESS)
+    assert(lock(ninep.WRLCK, PENDING + 1, 1, 8) == ninep.LOCK_SUCCESS)
   end)
   assert(assert(disk.stdin_stream):close())
   local ended = assert(disk:wait())

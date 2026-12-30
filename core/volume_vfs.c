@@ -366,6 +366,19 @@ int cosmic_volume_beside_lock (lua_State *L) {
     lua_pushboolean(L, rc == SQLITE_OK && reserved != 0);
     return 1;
   }
+  /* xUnlock takes only SHARED or NONE. A step down to RESERVED goes to
+   * SHARED and up again. SQLite steps down from EXCLUSIVE only after its
+   * commit, on its way to SHARED, so if another takes RESERVED between,
+   * this one stays at SHARED, and the step down is done all the same. */
+  if (level < held->level && level > SQLITE_LOCK_SHARED) {
+    int rc = file->pMethods->xUnlock(file, SQLITE_LOCK_SHARED);
+    if (rc == SQLITE_OK) {
+      held->level = SQLITE_LOCK_SHARED;
+      if (file->pMethods->xLock(file, level) == SQLITE_OK) held->level = level;
+    }
+    lua_pushboolean(L, rc == SQLITE_OK);
+    return 1;
+  }
   int rc = level > held->level ? file->pMethods->xLock(file, level) : file->pMethods->xUnlock(file, level);
   if (rc == SQLITE_OK) held->level = level;
   lua_pushboolean(L, rc == SQLITE_OK);
