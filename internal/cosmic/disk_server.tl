@@ -513,7 +513,15 @@ local class Session
       if start == 0 and length == 0 then
         local how = if lock_type == ninep.RDLCK then "shared" elseif lock_type == ninep.WRLCK then "exclusive" else "unlock" end
         local got = files:lock(id, self:holder(id, owner), how)
-        if how == "unlock" then self.holders[tostring(id) .. ":" .. owner] = nil end
+        if how == "unlock" then
+          self.holders[tostring(id) .. ":" .. owner] = nil
+          -- SQLite lets go of its locks so, as a POSIX lock of the whole file.
+          local held = self.databases[tostring(id) .. ":" .. owner]
+          if held ~= nil then
+            local _ = database_lock(files, id, held.key, 0)
+            self.databases[tostring(id) .. ":" .. owner] = nil
+          end
+        end
         return status(got)
       end
       if start + length <= PENDING or start >= SHARED_FIRST + SHARED_SIZE or (length == 0 and start < PENDING) then

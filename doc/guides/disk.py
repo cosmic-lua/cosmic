@@ -366,6 +366,9 @@ class Session:
                 return 55, [held[1], held[2], 0 if held[3] is None else held[3] - held[2], held[0][1], ""]
             if start == 0 and length == 0:
                 got = LOCKS.set_flock(key, owner, lock_type)
+                # SQLite lets go of its locks so, as a POSIX lock of the whole file.
+                if lock_type == UNLCK:
+                    LOCKS.set_range(key, owner, UNLCK, 0, None)
             else:
                 got = LOCKS.set_range(key, owner, lock_type, start, end)
             return 53, [LOCK_SUCCESS if got else LOCK_BLOCKED]

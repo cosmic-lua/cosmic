@@ -113,8 +113,10 @@ answer `LOCK_BLOCKED` (1) at once, and the client asks again.
 RESERVED. Answer with the type of the lock that is in the way, or
 `UNLCK` (2) for none.
 
-Two kinds of lock in one table work too: a lock of the whole file then
-keeps SQLite out. disk.py keeps the two apart, as cosmic does.
+An `UNLCK` of the whole file lets go of both kinds for its owner, as
+SQLite's unix VFS lets go of all its locks so. Two kinds of lock in one
+table work too: a lock of the whole file then keeps SQLite out. disk.py
+keeps the two apart, as cosmic does.
 
 ### SQLite on a disk
 
