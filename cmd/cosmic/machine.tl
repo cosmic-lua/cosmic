@@ -267,7 +267,8 @@ end
 
 --- Mounts each disk in `paths` at `/n/NAME`: a socket where a disk is served, NAME.sock; a volume, NAME.db, which a
 --- server of its own serves; or a folder, for each of those in it, now and while this program runs. Returns nil and a
---- Failure if a name is not valid, if two disks have the same name, or if a disk is not served.
+--- Failure if a name is not valid, if two disks have the same name, or if a disk is not served. A disk of a folder
+--- that does not mount is told on standard error instead.
 local function mount_disks(paths: {string}): (true) | (nil, Failure)
   if #paths == 0 then return true end
   -- So that `/n` is there, also on a system that has no such folder.
@@ -293,9 +294,13 @@ local function mount_disks(paths: {string}): (true) | (nil, Failure)
         sorted[#sorted + 1] = one
       end
       table.sort(sorted)
+      -- A disk of a folder that does not mount is told, as one that comes later is, and the others are there.
       for _, one in ipairs(sorted) do
         local done, why = mount_disk(one, each[one]!)
-        if done == nil then return nil, why end
+        if done == nil then
+          told[one] = true
+          bare.err("cosmic: machine: " .. why.message)
+        end
       end
     else
       local done, why = mount_disk(path, st ~= nil and st.kind == "socket")

@@ -156,6 +156,8 @@ local function test_a_disk_is_a_socket_or_each_in_a_folder(tmp: string)
   end
   assert(sys.symlink(at, tmp .. "/f/shared.sock"))
   assert(Fs.write(tmp .. "/f/ignored.txt", ""))
+  -- One that does not mount is told, and the machine has the others.
+  assert(Fs.write(tmp .. "/f/bad name.db", ""))
   do
     local client <close> = machine(tmp, "--disk", "f")
     client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /n && cat /n/shared/x /n/other/y" } } })
