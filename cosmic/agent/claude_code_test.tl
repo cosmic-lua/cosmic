@@ -38,6 +38,8 @@ local class Fake is Program.Running
   --- The numbers that the calls still to come add.
   mut left: {integer}
   mut over: boolean
+  --- Why it takes no words, or nil if it does.
+  refuses?: string
 
   function put(self, line: Object)
     self.out = self.out .. assert(Json.encode(line)) .. "\n"
@@ -82,6 +84,8 @@ local class Fake is Program.Running
   end
 
   function write(self, bytes: string): (true) | (nil, Failure)
+    local refuses = self.refuses
+    if refuses ~= nil then return nil, Failure.new(refuses) end
     local line = assert(Json.decode_object(bytes))
     if line["type"] == "user" and self.seen.dies then
       self.seen.dies = false
@@ -151,8 +155,10 @@ end
 local function agent(of: Seen, messages?: {Json.Value}): Agent.Session
   local function start(words: {string}): (Program.Running) | (nil, Failure)
     of.starts[#of.starts + 1] = words
-    local lost = table.concat(words, " "):find("--resume=lost", 1, true) ~= nil
-    local fake: Fake = { seen = of, out = if lost then "No conversation found with session ID: lost\n" else "" end, count = 0, left = {}, over = false, skip = nil }
+    local command = table.concat(words, " ")
+    local lost = command:find("--resume=lost", 1, true) ~= nil
+    local fake: Fake = { seen = of, out = if lost then "No conversation found with session ID: lost\n" else "" end, count = 0, left = {}, over = false,
+      refuses = if command:find("--resume=lost-early", 1, true) ~= nil then "No conversation found with session ID: lost-early" else nil end, skip = nil }
     return fake
   end
   local add: Tools.Tool = { name = "add", description = "adds", schema = { type = "object" }, snippet = "", guidelines = {},
@@ -258,6 +264,15 @@ local function test_a_slash_is_no_command()
   assert(it.said[1] == '[{"text":" /compact","type":"text"}]', it.said[1])
 end
 
+--- Claude Code can end before it has read the words, because it has no such conversation. It then gets the whole one.
+local function test_a_lost_conversation_that_takes_no_words()
+  local it = seen()
+  local t = agent(it, { { role = "user", content = "hello" },
+    { role = "assistant", content = Json.array({ { type = "text", text = "mine" } }), reasoning_details = { claude_code = { session = "lost-early", at = "u7" } } } })
+  assert(t:prompt("go"))
+  assert(#it.starts == 2 and #it.said == 1 and it.said[1]!:find("conversation_until_now", 1, true) ~= nil, it.said[1])
+end
+
 --- A process that ended between two turns with words that say why is replaced by one that continues the conversation.
 local function test_a_process_that_died_between_turns()
   local it = seen()
@@ -268,7 +283,7 @@ local function test_a_process_that_died_between_turns()
   assert(#it.starts == 2 and table.concat(it.starts[2]!, " "):find("--resume=s1", 1, true) ~= nil, tostring(#it.starts))
 end
 
---- The path of the variable comes first, then the socket `claude` of the machine, and then its socket `computer`.
+--- The path of the variable comes first, then the socket `claude` of the machine, and only then its socket `computer`.
 local function test_the_socket_of_its_own()
   local folder = assert(Fs.mkdtemp("sockets-"))
   assert(Fs.write(folder .. "/claude.sock", ""))
@@ -286,5 +301,8 @@ local function test_the_socket_of_its_own()
     -- Nothing listens there, and the failure names the path.
     local none, why = assert(ClaudeCode.find(env()))({ "claude" })
     assert(none == nil and tostring(why):find("claude.sock", 1, true) ~= nil, tostring(why))
+    assert(Fs.remove(folder .. "/claude.sock"))
+    local neither, for_it = assert(ClaudeCode.find(env()))({ "claude" })
+    assert(neither == nil and tostring(for_it):find("computer.sock", 1, true) ~= nil, tostring(for_it))
   end))
 end

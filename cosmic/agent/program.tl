@@ -139,16 +139,15 @@ end
 local class Served is Program.Running
   conn: Net.Conn
 
-  --- Returns the last line of the output that is still to come, if it is not JSON. It says why the program failed.
+  --- Returns the last line of the output that is still to come, if it is no object of JSON. It says why the program failed.
   function reason(self): string?
-    local tail = ""
+    local lines, last = Stream.lines(self.conn, math.maxinteger), ""
     while true do
-      local more, _ = self.conn:read()
-      if not (more is string) then break end
-      tail = (tail .. more):sub(-TAIL)
+      local line, _ = lines:next()
+      if not (line is string) then break end
+      if line:find("%S") ~= nil then last = line end
     end
-    local line = tail:match("([^\n]*%S[^\n]*)%s*$")
-    return if line ~= nil and Json.decode(line) == nil then line else nil end
+    return if last == "" or last:sub(1, 1) == "{" then nil else last end
   end
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)

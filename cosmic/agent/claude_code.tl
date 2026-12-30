@@ -459,7 +459,6 @@ function ClaudeCode.provider(start: Program.Start): Provider
         local mark = now.mark
         if attempt == 2 and mark == nil then continue end
         on, trouble = begin(start, now, terms, if attempt == 2 then now.after else now.whole() end, if attempt == 2 then mark else nil end)
-        if on == nil then return nil, trouble end
         live = on
       end
       if trouble == nil then
