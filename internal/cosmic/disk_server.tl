@@ -384,6 +384,8 @@ local class Session
         end
       end
       if node == nil then return no(errno) end
+      -- The fid is the new file's now, so what it had open before is not.
+      if fid.id ~= nil then local _, _, _ = files:count(fid.id!, -1) end
       self.fids[message:int(1)] = { files = files, path = path, id = nil, how = nil, entries = nil, xattr = nil }
       return open(self.fids[message:int(1)]!, node, flags & ~(ninep.O_CREAT | ninep.O_EXCL), ninep.Rlcreate)
     elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tmknod then
