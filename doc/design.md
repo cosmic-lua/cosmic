@@ -241,14 +241,17 @@ a volume, with SQLite's locks taken on a system file beside the volume's
 own. A program started by [`cosmic.child`] mounts its parent's volumes
 from an environment variable before its main module runs.
 
-A program can also serve the files of a directory itself
-([`cosmic.directory`]). They are mounted as a volume's are
-([`internal/cosmic/mounted_files.tl`]). Each call asks the serving
-program on a connection of its own
-([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a
-loopback port. A stream is that connection's own descriptor, so waiting
-on it is a wait of the system, and its server notices when a reader
-ends.
+A disk is a socket that speaks 9P2000.L
+([`internal/cosmic/disk_server.tl`], [`internal/cosmic/ninep.tl`]): a
+unix socket, or in a page a loopback port. A machine mounts each disk at
+`/n/NAME`, as a volume is mounted
+([`internal/cosmic/mounted_files.tl`]). Each process of a client has a
+session of its own ([`internal/cosmic/remote_files.tl`]), so its calls
+wait in the system and not in a task. A program can also serve the
+files of a directory itself ([`cosmic.directory`]), as such a disk. A
+stream is a connection of its own, whose descriptor goes to the reader,
+so waiting on it is a wait of the system, and its server notices when a
+reader ends.
 
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
@@ -2671,10 +2674,12 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/disk_server.tl`]: ../internal/cosmic/disk_server.tl
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
-[`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
+[`internal/cosmic/ninep.tl`]: ../internal/cosmic/ninep.tl
+[`internal/cosmic/remote_files.tl`]: ../internal/cosmic/remote_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

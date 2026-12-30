@@ -12,7 +12,8 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local disk_server = require("internal.cosmic.disk_server")
-local disk_wire = require("internal.cosmic.disk_wire")
+local ninep = require("internal.cosmic.ninep")
+local ninep_fixture = require("internal.build.ninep_fixture")
 local remote_files = require("internal.cosmic.remote_files")
 local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
@@ -54,23 +55,43 @@ local function serving(tmp: string, body: function(Serving), in_file?: boolean)
   assert(Fs.remove_tree(folder))
 end
 
---- Sends `fields` on `conn`, and returns the reply.
-local function ask(conn: Net.Conn, ...: string): {string}
-  assert(disk_wire.send(conn, { ... }))
-  return assert(disk_wire.receive(conn))
+--- Returns the errno, of this system, of the reply `message`; 0 where it is no error.
+local function errno_of(message: ninep.Message): integer
+  if message.type ~= ninep.Rlerror then return 0 end
+  return ninep.from_linux(message:int(1))
+end
+
+--- SQLite's lock bytes, as its unix VFS takes them.
+local PENDING <const> = 0x40000000
+local RESERVED <const> = PENDING + 1
+local SHARED_FIRST <const> = PENDING + 2
+local SHARED_SIZE <const> = 510
+
+--- Takes the lock of `lock_type` on `length` bytes at `start` of the open fid 1 for `owner`; true if it was given.
+local function locked(conn: Net.Conn, lock_type: integer, start: integer, length: integer, owner: integer): boolean
+  local reply = ninep_fixture.ask(conn, ninep.Tlock, { 1, lock_type, 0, start, length, owner, "" })
+  assert(reply.type == ninep.Rlock, tostring(errno_of(reply)))
+  return reply:int(1) == ninep.LOCK_SUCCESS
+end
+
+--- Walks the fid 1 to `name` on `conn` and opens it to read and write.
+local function opened(conn: Net.Conn, name: string)
+  assert(ninep_fixture.walk(conn, { name }).type == ninep.Rwalk)
+  local reply = ninep_fixture.ask(conn, ninep.Tlopen, { 1, ninep.O_RDWR })
+  assert(reply.type == ninep.Rlopen, tostring(errno_of(reply)))
 end
 
 local function test_a_session_says_its_version_and_refuses_what_it_does_not_know(tmp: string)
   serving(tmp, function(at: Serving)
     local conn <close> = assert(Net.connect(Net.unix(at.socket)))
-    local refused = ask(conn, "1", "hello", "disk/0")
-    assert(refused[1] == "1" and refused[2] == "no" and refused[4] == "EPROTO", table.concat(refused, " "))
-    local hello = ask(conn, "2", "hello", disk_wire.VERSION)
-    assert(hello[2] == "ok" and hello[3] == disk_wire.VERSION and hello[4] == "", table.concat(hello, " "))
-    local unknown = ask(conn, "3", "frob", "/")
-    assert(unknown[1] == "3" and unknown[2] == "no" and unknown[4] == "ENOSYS", table.concat(unknown, " "))
-    local missing = ask(conn, "4", "find", "/nothing")
-    assert(missing[2] == "no" and missing[4] == "ENOENT", table.concat(missing, " "))
+    assert(ninep_fixture.ask(conn, ninep.Tversion, { ninep.MSIZE, "9P2000" }):str(2) == "unknown")
+    assert(ninep_fixture.ask(conn, ninep.Tattach, { 0, ninep.NOFID, "", "", 0 }).type == ninep.Rlerror)
+    ninep_fixture.attach(conn)
+    -- Tauth: this disk has no authentication.
+    assert(ninep_fixture.ask(conn, ninep.Tauth, { 2, "", "", 0 }).type == ninep.Rlerror)
+    assert(errno_of(ninep_fixture.walk(conn, { "nothing" })) == sys.ENOENT)
+    local xattr = ninep_fixture.ask(conn, ninep.Txattrwalk, { 0, 1, "cosmic.disk" })
+    assert(xattr.type == ninep.Rxattrwalk, tostring(errno_of(xattr)))
   end)
 end
 
@@ -78,30 +99,25 @@ end
 local function test_a_session_lets_go_of_its_locks_when_it_ends(tmp: string)
   serving(tmp, function(at: Serving)
     assert(Fs.write(at.direct .. "/f", ""))
-    local function opened(conn: Net.Conn): string
-      assert(ask(conn, "1", "hello", disk_wire.VERSION)[2] == "ok")
-      local reply = ask(conn, "2", "open", "/f", "rw")
-      assert(reply[2] == "ok", table.concat(reply, " "))
-      assert(ask(conn, "3", "count", reply[3]!, "1")[2] == "ok")
-      return reply[3]!
-    end
     local other <close> = assert(Net.connect(Net.unix(at.socket)))
-    local theirs = opened(other)
+    ninep_fixture.attach(other)
+    opened(other, "f")
     do
       local first <close> = assert(Net.connect(Net.unix(at.socket)))
-      local id = opened(first)
-      assert(ask(first, "4", "lock", id, "1", "exclusive")[3] == "1")
-      assert(ask(other, "4", "lock", theirs, "1", "exclusive")[3] == "0")
-      assert(ask(first, "5", "dblock", id, "7", "4")[3] == "1")
-      assert(ask(other, "5", "dblock", theirs, "7", "1")[3] == "0")
+      ninep_fixture.attach(first)
+      opened(first, "f")
+      assert(locked(first, ninep.WRLCK, 0, 0, 1))
+      assert(not locked(other, ninep.WRLCK, 0, 0, 1))
+      assert(locked(first, ninep.WRLCK, SHARED_FIRST, SHARED_SIZE, 7))
+      assert(not locked(other, ninep.RDLCK, SHARED_FIRST, SHARED_SIZE, 7))
     end
     -- The server learns of the end in its own task.
     local deadline = Clock.monotonic_ns() + LONG
-    while ask(other, "6", "lock", theirs, "1", "exclusive")[3] ~= "1" do
+    while not locked(other, ninep.WRLCK, 0, 0, 1) do
       assert(Clock.monotonic_ns() < deadline, "the lock was never let go")
       assert(Clock.sleep(Clock.ms(5)))
     end
-    assert(ask(other, "7", "dblock", theirs, "7", "1")[3] == "1")
+    assert(locked(other, ninep.RDLCK, SHARED_FIRST, SHARED_SIZE, 7))
   end)
 end
 
@@ -286,13 +302,13 @@ local function a_session_lock_holds_against_the_server(tmp: string, in_file: boo
     db:busy_timeout(0)
     do
       local conn <close> = assert(Net.connect(Net.unix(at.socket)))
-      assert(ask(conn, "1", "hello", disk_wire.VERSION)[2] == "ok")
-      local opened = ask(conn, "2", "open", "/t.db", "rw")
-      assert(opened[2] == "ok", table.concat(opened, " "))
-      local id = opened[3]!
-      assert(ask(conn, "3", "dblock", id, "9", "1")[3] == "1")
-      assert(ask(conn, "4", "dblock", id, "9", "2")[3] == "1")
-      assert(ask(conn, "5", "reserved", id)[3] == "1")
+      ninep_fixture.attach(conn)
+      opened(conn, "t.db")
+      assert(locked(conn, ninep.RDLCK, SHARED_FIRST, SHARED_SIZE, 9))
+      assert(locked(conn, ninep.WRLCK, RESERVED, 1, 9))
+      -- Another owner asks whether RESERVED is held.
+      local asked = ninep_fixture.ask(conn, ninep.Tgetlock, { 1, ninep.WRLCK, RESERVED, 1, 0x7ffffffe, "" })
+      assert(asked.type == ninep.Rgetlock and asked:int(1) == ninep.WRLCK, tostring(errno_of(asked)))
       local taken, why = db:exec("BEGIN IMMEDIATE")
       assert(not taken, "the server's program wrote while a session held RESERVED")
       assert(tostring(why):find("locked", 1, true) ~= nil or tostring(why):find("busy", 1, true) ~= nil, tostring(why))

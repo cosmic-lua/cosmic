@@ -8,18 +8,13 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
-local disk_wire = require("internal.cosmic.disk_wire")
+local ninep = require("internal.cosmic.ninep")
+local ninep_fixture = require("internal.build.ninep_fixture")
 local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
 local LONG <const> = Clock.seconds(60)
-
---- Sends `fields` on `conn`, and returns the reply.
-local function ask(conn: Net.Conn, ...: string): {string}
-  assert(disk_wire.send(conn, { ... }))
-  return assert(disk_wire.receive(conn))
-end
 
 --- A disk of its own prints where it listens, serves the volume there, and ends with its input, taking its socket.
 local function test_a_disk_serves_its_volume_until_its_input_ends(tmp: string)
@@ -30,12 +25,12 @@ local function test_a_disk_serves_its_volume_until_its_input_ends(tmp: string)
   assert(at ~= nil and at ~= false and at:sub(1, 1) == "/", tostring(at))
   Poll.run(function()
     local conn <close> = assert(Net.connect(Net.unix(at)))
-    assert(ask(conn, "1", "hello", disk_wire.VERSION)[2] == "ok")
-    local made = ask(conn, "2", "make", "/note", "file", "420", "")
-    assert(made[2] == "ok", table.concat(made, " "))
-    local opened = ask(conn, "3", "open", "/note", "w")
-    assert(opened[2] == "ok", table.concat(opened, " "))
-    assert(ask(conn, "4", "write", opened[3]!, "0", "kept")[2] == "ok")
+    assert(ninep_fixture.ask(conn, ninep.Tversion, { ninep.MSIZE, ninep.VERSION }):str(2) == ninep.VERSION)
+    assert(ninep_fixture.ask(conn, ninep.Tattach, { 0, ninep.NOFID, "", "", 0 }).type == ninep.Rattach)
+    assert(ninep_fixture.walk(conn, {}).type == ninep.Rwalk)
+    local made = ninep_fixture.ask(conn, ninep.Tlcreate, { 1, "note", ninep.O_WRONLY, 420, 0 })
+    assert(made.type == ninep.Rlcreate, tostring(made.type))
+    assert(ninep_fixture.ask(conn, ninep.Twrite, { 1, 0, "kept" }):int(1) == 4)
   end)
   assert(assert(disk.stdin_stream):close())
   local ended = assert(disk:wait())

@@ -51,8 +51,8 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local disk_server = require("internal.cosmic.disk_server")
-local disk_wire = require("internal.cosmic.disk_wire")
 local function_files = require("internal.cosmic.function_files")
+local ninep = require("internal.cosmic.ninep")
 local remote_files = require("internal.cosmic.remote_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
@@ -236,15 +236,36 @@ end
 local function opens(address: Net.Address, path: string): (integer) | (nil, string, integer)
   local conn, why = Net.connect(address)
   if conn == nil then return nil, why.message, why.errno end
-  local asker: mut {string} = { "0", "attach", path, "r" }
-  local sent, unsent = disk_wire.send(conn, asker)
-  local reply, unread = disk_wire.receive(conn)
-  if sent == nil or reply == nil or reply[2] ~= "ok" then
+  local function shut()
     local _, _ = conn:close()
-    if reply ~= nil then return nil, reply[3] or "refused", disk_wire.errno_of(reply[4]) end
-    local cause = unsent or unread
-    return nil, cause.message, 0
   end
+  -- This program serves the stream too, so each wait here lets its task answer.
+  local function ask(kind: integer, tag: integer, values: {ninep.Value}): (ninep.Message) | (nil, string, integer)
+    local sent, unsent = conn:write(ninep.encode(kind, tag, values))
+    if sent == nil then
+      shut()
+      return nil, unsent.message, 0
+    end
+    local reply = disk_server.receive(conn, ninep.MOST)
+    if reply == nil then
+      shut()
+      return nil, "the stream was not served", 0
+    end
+    if reply.type == ninep.Rlerror then
+      shut()
+      return nil, "refused", ninep.from_linux(reply:int(1))
+    end
+    if reply.type ~= kind + 1 then
+      shut()
+      return nil, "refused", 5
+    end
+    return reply
+  end
+  local version, version_why, version_errno = ask(ninep.Tversion, ninep.NOTAG, { ninep.MSIZE, ninep.VERSION })
+  if version == nil then return nil, version_why, version_errno end
+  local attached, attach_why, attach_errno = ask(ninep.Tattach, 1,
+    { 0, ninep.NOFID, "", ninep.aname("cosmic.stream", path), sys.geteuid() })
+  if attached == nil then return nil, attach_why, attach_errno end
   local fd, dup_why, dup_errno = sys.dup(conn.fd)
   local _, _ = conn:close()
   if fd == nil then return nil, dup_why, dup_errno end

@@ -1,9 +1,17 @@
 --- Internal: serves any files that [`./internal/cosmic/mounted_files.tl`] describes, a volume's or those that functions
---- say, as a disk at a socket (doc/guides/disk.md). [`./internal/cosmic/remote_files.tl`] is the other end.
+--- say, as a disk at a socket that speaks 9P2000.L ([`./internal/cosmic/ninep.tl`], doc/guides/disk.md).
+--- [`./internal/cosmic/remote_files.tl`] is the other end.
 ---
 --- Each connection is one session, and the server answers its requests in their order. What a session opened and the
---- locks it took are its own: they go when its connection ends, also where its program was killed. A connection that
---- begins with "attach" is a stream instead, which a session opened.
+--- locks it took are its own: they go when its connection ends, also when its program was killed.
+---
+--- The locks of a Tlock: one of the whole file (start 0, length 0) is a flock. Those of the bytes that SQLite locks in a
+--- database (as its unix VFS does) are SQLite's locks of the database, which a volume in a file keeps beside it, so that a
+--- program that opens the volume itself agrees. Other byte ranges are refused.
+---
+--- Not served: Tauth (none is needed), Txattrcreate, Tlink, and a Tread of a fifo, which only the attach name
+--- [`cosmic.stream`] serves.
+--- TODO: serve a Tread of a fifo, once a client other than remote_files needs one.
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
@@ -11,12 +19,14 @@ local MountedFiles = require("internal.cosmic.mounted_files")
 local type Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
-local disk_wire = require("internal.cosmic.disk_wire")
+local ninep = require("internal.cosmic.ninep")
 local Raw = require("internal.cosmic.sqlite")
 local sys = require("cosmic.sys")
 
 local type Files = MountedFiles.Files
 local type Holder = MountedFiles.Holder
+local type Node = MountedFiles.Node
+local type Message = ninep.Message
 
 local record Options
   --- The variables whose values each session tells, for the files to be other ones for each.
@@ -28,6 +38,16 @@ local record Options
   --- Writes the stream at `path` to `reader`, for one who told `asker`, until it ends. Without it, no stream is served.
   stream?: function(path: string, asker: {string: string}, reader: Stream.Writer): (true) | (nil, string, integer)
 end
+
+--- The bytes that SQLite's unix VFS locks in a database.
+local PENDING <const> = 0x40000000
+local RESERVED <const> = PENDING + 1
+local SHARED_FIRST <const> = PENDING + 2
+local SHARED_SIZE <const> = 510
+
+--- Linux's errnos that a reply needs.
+local EIO <const>, EBADF <const>, EINVAL <const>, ENODATA <const>, EOPNOTSUPP <const>, EPROTO <const> =
+  5, 9, 22, 61, 95, 71
 
 --- A number for each lock of SQLite that a session takes, apart from the descriptors of this process.
 local last_key = 0
@@ -48,202 +68,478 @@ local function database_lock(files: Files, id: integer, key: integer, level: int
   return files:lock_database(id, key, level)
 end
 
-local function no(tag: string, why: string, errno: integer): {string}
-  return { tag, "no", why, disk_wire.errno_name(errno) }
+--- Returns whether another than the lock `key` holds SQLite's lock RESERVED or above on the database `id`.
+local function reserved(files: Files, id: integer, key: integer): boolean
+  local path = beside(files, id)
+  if path ~= nil then return Raw.beside_lock(path, key, -1) end
+  for other, level in pairs(files.database_locks[id] or {}) do
+    if other ~= key and level > 1 then return true end
+  end
+  return false
 end
 
-local function ok(tag: string, ...: string): mut {string}
-  return { tag, "ok", ... }
+--- Returns `path` joined with `name`, or its parent for "..".
+local function joined(path: string, name: string): string
+  if name == ".." then return path:match("^(.*)/[^/]*$") or "/" end
+  if name == "." or name == "" then return path end
+  return (if path == "/" then "" else path end) .. "/" .. name
 end
 
---- The errnos that cosmic.sys does not name, with the same numbers on Linux and macOS.
-local EIO <const>, ENXIO <const> = 5, 6
+--- Returns the qid of `node`.
+local function qid_of(node: Node): ninep.Qid
+  local kind = if node.kind == "dir" then ninep.QTDIR elseif node.kind == "link" then ninep.QTSYMLINK else ninep.QTFILE end
+  return { type = kind, version = (node.modified ~ node.size) & 0xffffffff, path = node.id }
+end
+
+--- Returns the kind bits of `node`'s mode.
+local function kind_bits(node: Node): integer
+  if node.kind == "dir" then return ninep.S_IFDIR end
+  if node.kind == "link" then return ninep.S_IFLNK end
+  if node.kind == "fifo" then return ninep.S_IFIFO end
+  return ninep.S_IFREG
+end
+
+--- Returns the type of an entry of a directory for `kind`.
+local function entry_type(kind: sys.Kind): integer
+  if kind == "dir" then return ninep.DT_DIR end
+  if kind == "link" then return ninep.DT_LNK end
+  if kind == "fifo" then return ninep.DT_FIFO end
+  return ninep.DT_REG
+end
+
+--- Returns how the Linux flags `flags` of an open open a file.
+local function opening(flags: integer): MountedFiles.Opening
+  local access = flags & 3
+  return {
+    reads = access == 0 or access == ninep.O_RDWR,
+    writes = access == ninep.O_WRONLY or access == ninep.O_RDWR,
+    appends = (flags & ninep.O_APPEND) ~= 0,
+    empties = (flags & ninep.O_TRUNC) ~= 0,
+    waits = (flags & ninep.O_NONBLOCK) == 0,
+  }
+end
+
+--- What a fid stands for.
+local record Fid
+  files: Files
+  path: string
+  --- The number that the files gave the file when it was opened, which the session counts; nil before.
+  mut id: integer?
+  mut how: MountedFiles.Opening?
+  --- The entries of a directory that was opened, made at its first Treaddir.
+  mut entries: {ninep.Entry}?
+  --- The value of an extended attribute, for a fid of Txattrwalk.
+  xattr: string?
+end
+
+--- What a session holds of SQLite's locks of one database, by one owner: the bytes it locks, 0 for none, 1 to read and 2
+--- to write, and the level that those come to.
+local record Bytes
+  mut pending: integer
+  mut reserved: integer
+  mut shared: integer
+  mut level: integer
+end
+
+--- Returns the level of SQLite's lock that `bytes` hold, from `before`: PENDING alone keeps the level that was.
+local function level_of(bytes: Bytes, before: integer): integer
+  if bytes.shared == 2 then return 4 end
+  if bytes.reserved > 0 then return 2 end
+  if bytes.pending == 2 then return math.max(before, 1) end
+  if bytes.shared == 1 or bytes.pending == 1 then return 1 end
+  return 0
+end
+
+--- Returns whether the range from `start`, `length` long (0 for all from there), covers any byte from `first` that is
+--- `count` long.
+local function covers(start: integer, length: integer, first: integer, count: integer): boolean
+  if start >= first + count then return false end
+  return length == 0 or start + length > first
+end
 
 --- What one connection opened and holds.
 local class Session
   mut files: Files
   options: Options
-  --- How many descriptors of each file the session counts.
-  mut counts: mut {integer: integer}
-  --- The holders of flocks, by the number that the session gave each, and the file each holds.
+  mut msize: integer
+  fids: mut {integer: Fid}
+  --- The holders of flocks, by the file and the owner of a Tlock.
   mut holders: mut {string: {holder: Holder, id: integer}}
-  --- The keys of SQLite's locks, by the file and the descriptor that the session gave.
-  mut databases: mut {string: {id: integer, key: integer}}
+  --- The keys of SQLite's locks, and the bytes that each locks, by the file and the owner of a Tlock.
+  mut databases: mut {string: {id: integer, key: integer, bytes: Bytes}}
+  --- The words of the last write, fsync, clunk or rename that failed with no errno, which the extended attribute
+  --- `cosmic.error` tells; "" for none. Such a failure goes as EIO.
+  mut why: string
 
-  function holder(self, id: integer, number: string): Holder
-    local held = self.holders[number]
-    if held == nil or held.id ~= id then
+  function holder(self, id: integer, owner: string): Holder
+    local at = tostring(id) .. ":" .. owner
+    local held = self.holders[at]
+    if held == nil then
       held = { holder = { lock = -1 }, id = id }
-      self.holders[number] = held
+      self.holders[at] = held
     end
     return held.holder
   end
 
-  function key(self, id: integer, fd: string): integer
-    local at = tostring(id) .. ":" .. fd
+  function database(self, id: integer, owner: string): {id: integer, key: integer, bytes: Bytes}
+    local at = tostring(id) .. ":" .. owner
     local held = self.databases[at]
     if held == nil then
       last_key = last_key - 1
-      held = { id = id, key = last_key }
+      held = { id = id, key = last_key, bytes = { pending = 0, reserved = 0, shared = 0, level = 0 } }
       self.databases[at] = held
     end
-    return held.key
+    return held
+  end
+
+  --- Lets go of the fid `number`: the count of its open file. Returns the failure of the count.
+  function clunk(self, number: integer): (true) | (false, string, integer)
+    local fid = self.fids[number]
+    if fid == nil then return true end
+    self.fids[number] = nil
+    local id = fid.id
+    if id == nil then return true end
+    return fid.files:count(id, -1)
   end
 
   --- Lets go of all that the session holds.
   function release(self)
-    local files = self.files
     for _, held in pairs(self.databases) do
-      local _ = database_lock(files, held.id, held.key, 0)
+      local _ = database_lock(self.files, held.id, held.key, 0)
     end
     self.databases = {}
     for _, held in pairs(self.holders) do
-      local _ = files:lock(held.id, held.holder, "unlock")
+      local _ = self.files:lock(held.id, held.holder, "unlock")
     end
     self.holders = {}
-    for id, count in pairs(self.counts) do
-      for _ = 1, count do
-        local _, _, _ = files:count(id, -1)
-      end
+    local numbers: mut {integer} = {}
+    for number in pairs(self.fids) do
+      numbers[#numbers + 1] = number
     end
-    self.counts = {}
+    for _, number in ipairs(numbers) do
+      local _, _, _ = self:clunk(number)
+    end
   end
 
-  --- The reply to `request`.
-  function answer(self, request: {string}): {string}
-    local tag, verb = request[1] or "", request[2] or ""
-    local files = self.files
-    local function node_reply(node?: MountedFiles.Node, why?: string, errno?: integer): {string}
-      if node == nil then return no(tag, why or "", errno or 0) end
-      local reply: mut {string} = ok(tag)
-      disk_wire.put_node(reply, node)
-      return reply
+  --- Returns the reply to `message`.
+  function answer(self, message: Message): string
+    local tag = message.tag
+    --- Refuses with `errno`. Keeps `why` for the attribute `cosmic.error` where there is no errno.
+    local function no(errno: integer, why?: string): string
+      if why ~= nil and errno == 0 then self.why = why end
+      return ninep.lerror(tag, ninep.to_linux(errno))
     end
-    local function done(yes: boolean, why?: string, errno?: integer): {string}
-      return if yes then ok(tag) else no(tag, why or "", errno or 0) end
+    local function linux(ecode: integer): string
+      return ninep.lerror(tag, ecode)
     end
-    local a, b, c = request[3] or "", request[4] or "", request[5] or ""
-    if verb == "hello" then
-      if a ~= disk_wire.VERSION then
-        return no(tag, "this disk speaks " .. disk_wire.VERSION, disk_wire.errno_of("EPROTO"))
+    local function reply(kind: integer, values: {ninep.Value}): string
+      return ninep.encode(kind, tag, values)
+    end
+    local function node_of(fid: Fid): (Node) | (nil, string, integer)
+      local id = fid.id
+      if id ~= nil then return fid.files:held(id) end
+      return fid.files:find(fid.path)
+    end
+    local function qid_values(node: Node, ...: ninep.Value): {ninep.Value}
+      local qid = qid_of(node)
+      local values: mut {ninep.Value} = { qid.type, qid.version, qid.path }
+      for _, value in ipairs({ ... }) do
+        values[#values + 1] = value
       end
-      return ok(tag, disk_wire.VERSION, if self.options.whole == true then "whole" else "" end, table.unpack(self.options.variables or {}))
-    elseif verb == "env" then
-      local for_asker = self.options.for_asker
-      if for_asker ~= nil then
-        local asker: mut {string: string} = {}
-        for i = 3, #request - 1, 2 do
-          asker[request[i]!] = request[i + 1]!
+      return values
+    end
+    --- Opens the file of `fid`, as `flags` say, counts it, and answers with a reply of type `answers`.
+    local function open(fid: Fid, node: Node, flags: integer, answers: integer): string
+      local how = opening(flags)
+      if node.kind == "fifo" then return linux(EOPNOTSUPP) end
+      if node.kind ~= "dir" then
+        local id, why, errno = fid.files:open(node, how)
+        if id == nil then
+          local _ = why
+          return no(errno)
         end
-        self:release()
-        self.files = for_asker(asker)
+        local _, _, _ = fid.files:count(id, 1)
+        fid.id = id
       end
-      return ok(tag)
-    elseif verb == "find" then
-      local node, why, errno = files:find(a)
-      return node_reply(node, why, errno)
-    elseif verb == "held" then
-      local node, why, errno = files:held(disk_wire.integer(a))
-      return node_reply(node, why, errno)
-    elseif verb == "list" then
-      local names, why, errno = files:list(a)
-      if names == nil then return no(tag, why, errno) end
-      local reply: mut {string} = ok(tag)
-      for name, kind in pairs(names) do
-        reply[#reply + 1] = name
-        reply[#reply + 1] = kind
-      end
-      return reply
-    elseif verb == "make" then
-      local node, why, errno = files:make(a, disk_wire.kind(b), disk_wire.integer(c), request[6])
-      return node_reply(node, why, errno)
-    elseif verb == "temp" then
-      local node, why, errno = files:make_temporary(a, disk_wire.integer(b))
-      return node_reply(node, why, errno)
-    elseif verb == "open" then
-      local node, why, errno = files:find(a)
-      if node == nil then return no(tag, why, errno) end
-      local id, open_why, open_errno = files:open(node, disk_wire.how(b))
-      if id == nil then return no(tag, open_why, open_errno) end
-      return ok(tag, tostring(id))
-    elseif verb == "count" then
-      local id, by = disk_wire.integer(a), disk_wire.integer(b)
-      local now = (self.counts[id] or 0) + by
-      if now < 0 then return no(tag, sys.errno_message(sys.EBADF), sys.EBADF) end
-      if now > 0 then self.counts[id] = now else self.counts[id] = nil end
-      local yes, why, errno = files:count(id, by)
-      return done(yes, why, errno)
-    elseif verb == "settle" then
-      local yes, why, errno = files:settle(disk_wire.integer(a))
-      return done(yes, why, errno)
-    elseif verb == "unlink" then
-      local yes, why, errno = files:unlink(a)
-      return done(yes, why, errno)
-    elseif verb == "rmdir" then
-      local yes, why, errno = files:rmdir(a)
-      return done(yes, why, errno)
-    elseif verb == "rmtree" then
-      local yes, why, errno = files:remove_tree(a)
-      return done(yes, why, errno)
-    elseif verb == "rename" then
-      local also: MountedFiles.Move? = nil
-      if request[6] ~= nil and request[7] ~= nil then
-        also = { from = request[6]!, to = request[7]! }
-      end
-      local yes, why, errno = files:rename(a, b, c == "new", also)
-      return done(yes, why, errno)
-    elseif verb == "set" then
-      local yes, why, errno = files:set(disk_wire.integer(a), disk_wire.maybe(b), disk_wire.maybe(c))
-      return done(yes, why, errno)
-    elseif verb == "read" then
-      local got, why, errno = files:read(disk_wire.integer(a), disk_wire.integer(b), math.min(disk_wire.integer(c), disk_wire.PIECE))
-      if got == nil then return no(tag, why, errno) end
-      return ok(tag, got)
-    elseif verb == "write" then
-      local ends, why, errno = files:write(disk_wire.integer(a), disk_wire.maybe(b), c)
-      if ends == nil then return no(tag, why, errno) end
-      return ok(tag, tostring(ends))
-    elseif verb == "resize" then
-      local yes, why, errno = files:resize(disk_wire.integer(a), disk_wire.integer(b))
-      return done(yes, why, errno)
-    elseif verb == "lock" then
-      local id = disk_wire.integer(a)
-      local holder = self:holder(id, b)
-      local got = files:lock(id, holder, c)
-      if c == "unlock" then self.holders[b] = nil end
-      return ok(tag, if got then "1" else "0" end)
-    elseif verb == "dblock" then
-      local id, level = disk_wire.integer(a), disk_wire.integer(c)
-      local got = database_lock(files, id, self:key(id, b), level)
-      if level == 0 then self.databases[tostring(id) .. ":" .. b] = nil end
-      return ok(tag, if got then "1" else "0" end)
-    elseif verb == "reserved" then
-      local id = disk_wire.integer(a)
-      local path = beside(files, id)
-      -- A lock of its own, which holds nothing, asks.
-      if path ~= nil then
-        return ok(tag, if Raw.beside_lock(path, self:key(id, "reserved"), -1) then "1" else "0" end)
-      end
-      for _, level in pairs(files.database_locks[id] or {}) do
-        if level > 1 then return ok(tag, "1") end
-      end
-      return ok(tag, "0")
-    elseif verb == "marks" then
-      local ids: mut {integer: boolean} = {}
-      for i = 3, #request - 1, 2 do
-        ids[disk_wire.integer(request[i])] = request[i + 1] == "1"
-      end
-      local marks, why, errno = files:marks(ids)
-      if marks == nil then return no(tag, why, errno) end
-      local reply: mut {string} = ok(tag)
-      for id, mark in pairs(marks) do
-        reply[#reply + 1] = tostring(id)
-        reply[#reply + 1] = mark.name
-        reply[#reply + 1] = mark.state
-      end
-      return reply
+      fid.how = how
+      return reply(answers, qid_values(node, self.msize - ninep.HEAD))
     end
-    return no(tag, "this disk has no verb " .. verb, sys.ENOSYS)
+    --- Runs `does` with the number of `fid`'s open file, which it opens for the time if it is not open.
+    local function with_open(fid: Fid, node: Node, does: function(id: integer): (true) | (false, string, integer)): (true) | (false, string, integer)
+      local id = fid.id
+      if id ~= nil then return does(id) end
+      local opened, why, errno = fid.files:open(node, { reads = false, writes = true, appends = false, empties = false, waits = false })
+      if opened == nil then return false, why, errno end
+      local _, _, _ = fid.files:count(opened, 1)
+      local done, done_why, done_errno = does(opened)
+      local _, _, _ = fid.files:count(opened, -1)
+      if not done then return false, done_why, done_errno end
+      return true
+    end
+    local kind = message.type
+    local fid = self.fids[message:int(1)]
+    if kind == ninep.Tflush then
+      return reply(ninep.Rflush, {})
+    end
+    if kind == ninep.Twalk then
+      if fid == nil then return linux(EBADF) end
+      local qids: mut {ninep.Qid} = {}
+      local path = fid.path
+      for i, name in ipairs(message.names) do
+        local next_path = joined(path, name)
+        local node, _, errno = fid.files:find(next_path)
+        if node == nil then
+          if i == 1 then return no(errno) end
+          return ninep.walked(tag, qids)
+        end
+        local qid = qid_of(node)
+        qids[#qids + 1] = qid
+        path = next_path
+      end
+      local _, _, _ = self:clunk(message:int(2))
+      self.fids[message:int(2)] = { files = fid.files, path = path, id = nil, how = nil, entries = nil, xattr = nil }
+      return ninep.walked(tag, qids)
+    end
+    if kind == ninep.Tclunk then
+      if fid == nil then return linux(EBADF) end
+      -- The fid goes even if the count fails, as 9P has it.
+      local counted, why, errno = self:clunk(message:int(1))
+      if not counted then return no(errno, why) end
+      return reply(ninep.Rclunk, {})
+    end
+    if kind == ninep.Tstatfs then
+      return reply(ninep.Rstatfs, { 0x01021997, 4096, 1 << 30, 1 << 29, 1 << 29, 1 << 20, 1 << 19, 0, 255 })
+    end
+    if fid == nil then return linux(EBADF) end
+    local files = fid.files
+    if kind == ninep.Tgetattr then
+      local node, _, errno = node_of(fid)
+      if node == nil then return no(errno) end
+      local qid = qid_of(node)
+      local modified, changed = node.modified, node.changed
+      local nlink = if node.path == nil then 0 elseif node.kind == "dir" then 2 else 1 end
+      return reply(ninep.Rgetattr, {
+        0x7ff, qid.type, qid.version, qid.path, kind_bits(node) | node.mode, sys.geteuid(), sys.getegid(), nlink, 0,
+        node.size, 4096, (node.size + 511) // 512,
+        modified // 1000000000, modified % 1000000000, modified // 1000000000, modified % 1000000000,
+        changed // 1000000000, changed % 1000000000, 0, 0, 0, 0,
+      })
+    elseif kind == ninep.Tsetattr then
+      local node, _, errno = node_of(fid)
+      if node == nil then return no(errno) end
+      local valid = message:int(2)
+      local mode: integer? = if (valid & ninep.SET_MODE) ~= 0 then message:int(3) & 0xfff else nil end
+      local modified: integer? = nil
+      if (valid & ninep.SET_MTIME_SET) ~= 0 then
+        modified = message:int(9) * 1000000000 + message:int(10)
+      elseif (valid & ninep.SET_MTIME) ~= 0 then
+        modified = Clock.now_ns()
+      end
+      local done, _, done_errno = with_open(fid, node, function(id: integer): (true) | (false, string, integer)
+        if (valid & ninep.SET_SIZE) ~= 0 then
+          local resized, why, resize_errno = files:resize(id, message:int(6))
+          if not resized then return false, why, resize_errno end
+        end
+        if mode ~= nil or modified ~= nil then
+          local set, why, set_errno = files:set(id, mode, modified)
+          if not set then return false, why, set_errno end
+        end
+        return true
+      end)
+      if not done then return no(done_errno) end
+      return reply(ninep.Rsetattr, {})
+    elseif kind == ninep.Tlopen then
+      local node, _, errno = node_of(fid)
+      if node == nil then return no(errno) end
+      return open(fid, node, message:int(2), ninep.Rlopen)
+    elseif kind == ninep.Tlcreate then
+      local path = joined(fid.path, message:str(2))
+      local flags = message:int(3)
+      local node, _, errno = files:find(path)
+      if node ~= nil and (flags & ninep.O_EXCL) ~= 0 then return no(sys.EEXIST) end
+      if node == nil then
+        -- A file made only if it is new may be a temporary one, to be renamed: function files hold such a draft.
+        if (flags & ninep.O_EXCL) ~= 0 then
+          node, _, errno = files:make_temporary(path, message:int(4) & 0xfff)
+        else
+          node, _, errno = files:make(path, "file", message:int(4) & 0xfff)
+        end
+      end
+      if node == nil then return no(errno) end
+      self.fids[message:int(1)] = { files = files, path = path, id = nil, how = nil, entries = nil, xattr = nil }
+      return open(self.fids[message:int(1)]!, node, flags & ~(ninep.O_CREAT | ninep.O_EXCL), ninep.Rlcreate)
+    elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tmknod then
+      local path = joined(fid.path, message:str(2))
+      local made_kind: sys.Kind = "dir"
+      local mode, target = message:int(3) & 0xfff, nil
+      if kind == ninep.Tsymlink then
+        made_kind, mode, target = "link", 0x1ff, message:str(3)
+      elseif kind == ninep.Tmknod then
+        local bits = message:int(3) & 0xf000
+        if bits == ninep.S_IFIFO then
+          made_kind = "fifo"
+        elseif bits == ninep.S_IFREG or bits == 0 then
+          made_kind = "file"
+        else
+          return linux(EOPNOTSUPP)
+        end
+      end
+      local node, _, errno = files:make(path, made_kind, mode, target)
+      if node == nil then return no(errno) end
+      local answers = if kind == ninep.Tmkdir then ninep.Rmkdir elseif kind == ninep.Tsymlink then ninep.Rsymlink else ninep.Rmknod end
+      return reply(answers, qid_values(node))
+    elseif kind == ninep.Treadlink then
+      local node, _, errno = node_of(fid)
+      if node == nil then return no(errno) end
+      if node.kind ~= "link" then return linux(EINVAL) end
+      return reply(ninep.Rreadlink, { node.target })
+    elseif kind == ninep.Treaddir then
+      local entries = fid.entries
+      if entries == nil or message:int(2) == 0 then
+        local names, _, errno = files:list(fid.path)
+        if names == nil then return no(errno) end
+        local sorted: mut {string} = {}
+        for name in pairs(names) do
+          sorted[#sorted + 1] = name
+        end
+        table.sort(sorted)
+        local made: mut {ninep.Entry} = {}
+        for i, name in ipairs(sorted) do
+          local node, _, _ = files:find(joined(fid.path, name))
+          local qid: ninep.Qid = if node ~= nil then qid_of(node) else { type = 0, version = 0, path = 0 } end
+          made[#made + 1] = { qid = qid, offset = i, type = entry_type(names[name]!), name = name }
+        end
+        fid.entries = made
+        entries = made
+      end
+      local room = math.min(message:int(3), self.msize - ninep.HEAD)
+      local parts: mut {string} = {}
+      local used = 0
+      for i = message:int(2) + 1, #entries! do
+        local packed = ninep.entry(entries![i]!)
+        if used + #packed > room then break end
+        parts[#parts + 1] = packed
+        used = used + #packed
+      end
+      return reply(ninep.Rreaddir, { table.concat(parts) })
+    elseif kind == ninep.Tread then
+      local xattr = fid.xattr
+      if xattr ~= nil then
+        return reply(ninep.Rread, { xattr:sub(message:int(2) + 1, message:int(2) + message:int(3)) })
+      end
+      local id = fid.id
+      if id == nil then return linux(EBADF) end
+      local got, _, errno = files:read(id, message:int(2), math.min(message:int(3), self.msize - ninep.HEAD))
+      if got == nil then return no(errno) end
+      return reply(ninep.Rread, { got })
+    elseif kind == ninep.Twrite then
+      local id, how = fid.id, fid.how
+      if id == nil or how == nil then return linux(EBADF) end
+      local data = message:str(3)
+      local ends, why, errno = files:write(id, if how.appends then nil else message:int(2) end, data)
+      if ends == nil then return no(errno, why) end
+      return reply(ninep.Rwrite, { #data })
+    elseif kind == ninep.Tfsync then
+      local id = fid.id
+      if id == nil then return reply(ninep.Rfsync, {}) end
+      local settled, why, errno = files:settle(id)
+      if not settled then return no(errno, why) end
+      return reply(ninep.Rfsync, {})
+    elseif kind == ninep.Tremove or kind == ninep.Tunlinkat then
+      local path = if kind == ninep.Tremove then fid.path else joined(fid.path, message:str(2)) end
+      local node, _, errno = files:find(path)
+      local done: boolean = false
+      if node ~= nil then
+        local rmdir = node.kind == "dir" and (kind == ninep.Tremove or (message:int(3) & ninep.AT_REMOVEDIR) ~= 0)
+        if node.kind == "dir" and not rmdir then return no(sys.EISDIR) end
+        if rmdir then
+          done, _, errno = files:rmdir(path)
+        else
+          done, _, errno = files:unlink(path)
+        end
+      end
+      if kind == ninep.Tremove then local _, _, _ = self:clunk(message:int(1)) end
+      if not done then return no(errno or sys.ENOENT) end
+      return reply(if kind == ninep.Tremove then ninep.Rremove else ninep.Runlinkat end, {})
+    elseif kind == ninep.Trenameat or kind == ninep.Trename then
+      local from, to: string, string
+      if kind == ninep.Trename then
+        local into = self.fids[message:int(2)]
+        if into == nil then return linux(EBADF) end
+        from, to = fid.path, joined(into.path, message:str(3))
+      else
+        local into = self.fids[message:int(3)]
+        if into == nil then return linux(EBADF) end
+        from, to = joined(fid.path, message:str(2)), joined(into.path, message:str(4))
+      end
+      local done, why, errno = files:rename(from, to, false)
+      if not done then return no(errno, why) end
+      return reply(if kind == ninep.Trename then ninep.Rrename else ninep.Rrenameat end, {})
+    elseif kind == ninep.Txattrwalk then
+      local name = message:str(3)
+      local text = ""
+      if name == "cosmic.error" then
+        text, self.why = self.why, ""
+      elseif name == "cosmic.disk" then
+        local lines: mut {string} = { "error" }
+        if self.options.whole == true then lines[#lines + 1] = "whole" end
+        for _, variable in ipairs(self.options.variables or {}) do
+          lines[#lines + 1] = "env " .. variable
+        end
+        text = table.concat(lines, "\n")
+      else
+        return linux(ENODATA)
+      end
+      local _, _, _ = self:clunk(message:int(2))
+      self.fids[message:int(2)] = { files = files, path = fid.path, id = nil, how = nil, entries = nil, xattr = text }
+      return reply(ninep.Rxattrwalk, { #text })
+    elseif kind == ninep.Tlock or kind == ninep.Tgetlock then
+      local id = fid.id
+      if id == nil then return linux(EBADF) end
+      local locks = kind == ninep.Tlock
+      local lock_type, start = message:int(2), message:int(if locks then 4 else 3 end)
+      local length = message:int(if locks then 5 else 4 end)
+      local owner = tostring(message:int(if locks then 6 else 5 end)) .. ":" .. message:str(if locks then 7 else 6 end)
+      if not locks then
+        local held = self.databases[tostring(id) .. ":" .. owner]
+        local own = if held ~= nil then held.key else self:database(id, owner).key end
+        local taken = lock_type == ninep.WRLCK and covers(start, length, RESERVED, 1) and reserved(files, id, own)
+        if taken then return reply(ninep.Rgetlock, { ninep.WRLCK, RESERVED, 1, 0, "" }) end
+        return reply(ninep.Rgetlock, { ninep.UNLCK, start, length, message:int(5), message:str(6) })
+      end
+      local function status(got: boolean): string
+        return reply(ninep.Rlock, { if got then ninep.LOCK_SUCCESS else ninep.LOCK_BLOCKED end })
+      end
+      if start == 0 and length == 0 then
+        local how = if lock_type == ninep.RDLCK then "shared" elseif lock_type == ninep.WRLCK then "exclusive" else "unlock" end
+        local got = files:lock(id, self:holder(id, owner), how)
+        if how == "unlock" then self.holders[tostring(id) .. ":" .. owner] = nil end
+        return status(got)
+      end
+      if start + length <= PENDING or start >= SHARED_FIRST + SHARED_SIZE or (length == 0 and start < PENDING) then
+        return reply(ninep.Rlock, { ninep.LOCK_ERROR })
+      end
+      local held = self:database(id, owner)
+      local bytes = held.bytes
+      local before: Bytes = { pending = bytes.pending, reserved = bytes.reserved, shared = bytes.shared, level = bytes.level }
+      local value = if lock_type == ninep.RDLCK then 1 elseif lock_type == ninep.WRLCK then 2 else 0 end
+      if covers(start, length, PENDING, 1) then bytes.pending = value end
+      if covers(start, length, RESERVED, 1) then bytes.reserved = value end
+      if covers(start, length, SHARED_FIRST, SHARED_SIZE) then bytes.shared = value end
+      local level = level_of(bytes, bytes.level)
+      if level ~= bytes.level then
+        if not database_lock(files, id, held.key, level) then
+          bytes.pending, bytes.reserved, bytes.shared = before.pending, before.reserved, before.shared
+          return status(false)
+        end
+        bytes.level = level
+      end
+      if level == 0 and bytes.pending == 0 and bytes.reserved == 0 and bytes.shared == 0 then
+        self.databases[tostring(id) .. ":" .. owner] = nil
+      end
+      return status(true)
+    end
+    return linux(EOPNOTSUPP)
   end
 end
 
@@ -288,31 +584,31 @@ local class Served
   end
 end
 
+--- Reads one message from `conn`, of at most `most` bytes. Returns nil at its end, or if the message is too large or not
+--- one of 9P2000.L.
+local function receive(conn: Net.Conn, most: integer): Message?
+  local head, _ = Stream.read_exact(conn, 4)
+  if head == nil then return nil end
+  local size = string.unpack("<I4", head)
+  if not (size is integer) or size < 7 or size > most then return nil end
+  local rest, _ = Stream.read_exact(conn, size - 4)
+  if rest == nil then return nil end
+  return ninep.decode(head .. rest)
+end
+
 --- Writes the stream at `path` to `conn`, and stops when the reader goes.
-local function streams(files: Files, options: Options, conn: Net.Conn, request: {string})
+local function streams(files: Files, options: Options, conn: Net.Conn, tag: integer, path: string, asker: {string: string})
   local stream = options.stream
-  local tag = request[1] or ""
   if stream == nil then
-    local _, _ = disk_wire.send(conn, no(tag, sys.errno_message(ENXIO), ENXIO))
+    local _, _ = conn:write(ninep.lerror(tag, 6))
     return
   end
-  local asker: mut {string: string} = {}
-  for i = 5, #request - 1, 2 do
-    asker[request[i]!] = request[i + 1]!
-  end
-  local for_asker = options.for_asker
-  if for_asker ~= nil then files = for_asker(asker) end
-  local path = request[3] or "/"
-  local node, why, errno = files:find(path)
-  if node == nil then
-    local _, _ = disk_wire.send(conn, no(tag, why, errno))
+  local node, _, errno = files:find(path)
+  if node == nil or node.kind ~= "fifo" then
+    local _, _ = conn:write(ninep.lerror(tag, if node == nil then ninep.to_linux(errno) else 13 end))
     return
   end
-  if node.kind ~= "fifo" then
-    local _, _ = disk_wire.send(conn, no(tag, sys.errno_message(sys.EACCES), sys.EACCES))
-    return
-  end
-  if disk_wire.send(conn, ok(tag)) == nil then return end
+  if conn:write(ninep.encode(ninep.Rattach, tag, { 0, 0, node.id })) == nil then return end
   local telling = Poll.spawn(function()
     -- A reader that goes ends the writes, whatever the function makes of that.
     local _, _ = pcall(stream, path, asker, conn)
@@ -327,8 +623,8 @@ local function streams(files: Files, options: Options, conn: Net.Conn, request: 
 end
 
 --- Writes a byte to `conn` after each change of the files, until the watcher goes.
-local function tells(served: Served, conn: Net.Conn, request: {string})
-  if disk_wire.send(conn, ok(request[1] or "")) == nil then return end
+local function tells(served: Served, conn: Net.Conn, tag: integer)
+  if conn:write(ninep.encode(ninep.Rattach, tag, { ninep.QTDIR, 0, 0 })) == nil then return end
   local seen = served.changed
   local telling = Poll.spawn(function()
     while true do
@@ -349,34 +645,65 @@ end
 
 --- Answers one connection until it ends.
 local function converse(served: Served, files: Files, options: Options, conn: Net.Conn)
-  local session: Session = { files = files, options = options, counts = {}, holders = {}, databases = {} }
+  local session: Session = { files = files, options = options, msize = ninep.MSIZE, fids = {}, holders = {}, databases = {}, why = "" }
   served.sessions[session] = true
   local _ <close> = Defer.new(function()
     served.sessions[session] = nil
     session:release()
   end)
+  local agreed = false
   while true do
-    local request = disk_wire.receive(conn)
-    if request == nil then return end
-    if request[2] == "attach" then
-      streams(session.files, options, conn, request)
-      return
+    local message = receive(conn, if agreed then session.msize else ninep.MOST end)
+    if message == nil then return end
+    local answer = ""
+    if message.type == ninep.Tversion then
+      -- A new version starts the session again.
+      session:release()
+      local version = message:str(2)
+      agreed = version:sub(1, #ninep.VERSION) == ninep.VERSION
+      session.msize = math.max(math.min(message:int(1), ninep.MOST), 4096)
+      answer = ninep.encode(ninep.Rversion, message.tag, { session.msize, if agreed then ninep.VERSION else "unknown" end })
+    elseif not agreed then
+      answer = ninep.lerror(message.tag, EPROTO)
+    elseif message.type == ninep.Tattach then
+      local attach = ninep.parse_aname(message:str(4))
+      local for_asker = options.for_asker
+      local its = if for_asker ~= nil and attach.kind ~= "" then for_asker(attach.env) else files end
+      if attach.kind == "cosmic.stream" then
+        streams(its, options, conn, message.tag, attach.path or "/", attach.env)
+        return
+      elseif attach.kind == "cosmic.changes" then
+        tells(served, conn, message.tag)
+        return
+      end
+      local root, _, errno = its:find("/")
+      if root == nil then
+        answer = ninep.lerror(message.tag, ninep.to_linux(errno))
+      else
+        local _, _, _ = session:clunk(message:int(1))
+        session.fids[message:int(1)] = { files = its, path = "/", id = nil, how = nil, entries = nil, xattr = nil }
+        -- The locks that a session lets go of at its end are those of the files of its last attach.
+        session.files = its
+        answer = ninep.encode(ninep.Rattach, message.tag, { ninep.QTDIR, 0, root.id })
+      end
+    else
+      local ran, raised = pcall(function() answer = session:answer(message) end)
+      if not ran then
+        local _ = raised
+        answer = ninep.lerror(message.tag, EIO)
+      end
     end
-    if request[2] == "watch" then
-      tells(served, conn, request)
-      return
-    end
-    local reply: {string} = {}
-    local ran, raised = pcall(function() reply = session:answer(request) end)
-    if not ran then reply = no(request[1] or "", tostring(raised), EIO) end
-    if disk_wire.send(conn, reply) == nil then return end
+    if conn:write(answer) == nil then return end
   end
 end
 
 local record disk_server
   type Options = Options
   type Served = Served
+  receive: function(conn: Net.Conn, most: integer): Message?
 end
+
+disk_server.receive = receive
 
 --- Serves `files` to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
 function disk_server.serve(files: Files, listener: Net.Listener, options?: Options): Served

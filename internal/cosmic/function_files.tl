@@ -386,7 +386,6 @@ local record function_files
   type FunctionFiles = FunctionFiles
   type Answer = Answer
   type Asker = Asker
-  number_of: function(path: string): integer
 end
 
 --- The files that `answer` says, for `asker`, as the device `device`. `served` says where another program asks for them.
@@ -397,7 +396,5 @@ function function_files.new(answer: Answer, asker: Asker, device: integer, serve
     placeholder = false, database_locks = {}, told = nil, reserved = nil, changes = nil,
   }
 end
-
-function_files.number_of = number_of
 
 return function_files
