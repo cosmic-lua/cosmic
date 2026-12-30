@@ -183,6 +183,21 @@ local function run(read: verb_spec.Read): integer
   if port ~= nil and at ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page and --listen each serve until a signal: start one machine for each")
   end
+  local to: mut {string} = {}
+  for _, one in ipairs(read.line.all["--to"] or {}) do
+    local path, why = from_root(one)
+    if path == nil then return undone(why) end
+    to[#to + 1] = path
+  end
+  if #to > 0 and at ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--to and --listen each serve until a signal: start one machine for each")
+  end
+  -- The sockets for the page and for each --to, with the socket where programs offer more.
+  local hub = if port ~= nil or #to > 0 then require("cmd.cosmic.machine_hub") else nil end
+  local hub_at = if hub ~= nil then hub.path(Env.get) else nil end
+  if hub ~= nil and hub_at == nil then
+    return undone(Failure.new("HOME is not set, and the sockets of the page are there"))
+  end
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
@@ -208,8 +223,21 @@ local function run(read: verb_spec.Read): integer
     if keys == nil then
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
-    local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys)
+    local sockets = assert(hub).new()
+    local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, sockets, function()
+      sockets:start(assert(hub_at), to)
+    end)
     return if served ~= nil then bare.ok else undone(unserved) end
+  end
+  if hub ~= nil and hub_at ~= nil then
+    local sockets = hub.new()
+    local guard <close> = assert(Signal.guard())
+    Poll.run(function()
+      sockets:start(hub_at, to)
+      local _, _ = guard:wait()
+      sockets:stop()
+    end)
+    return bare.ok
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
@@ -239,7 +267,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--listen` or `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--listen`, `--page` or `--to` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },

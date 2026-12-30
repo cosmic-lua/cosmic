@@ -75,6 +75,9 @@ local function test_needs_a_key(tmp: string) Cases.needs_a_key(start, tmp) end
 --- The bytes of a Unix socket reach the page, and the end of each direction does too.
 local function test_carries_a_socket(tmp: string) Cases.carries_a_socket(start, tmp, OWN) end
 
+--- A program of this user offers sockets at `host.sock`, and the page and the program at `--to` reach them.
+local function test_offers_sockets(tmp: string) Cases.offers_sockets(start, tmp) end
+
 --- A page that goes away ends the connection of its socket, also if the other end is silent. A reply
 --- arrives whole from one that takes no more bytes.
 local function test_either_end_goes_away(tmp: string) Cases.either_end_goes_away(start, tmp) end

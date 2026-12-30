@@ -23,8 +23,15 @@
 --- this command in `cosmic sandbox` or in a container. The socket file has mode 0600.
 ---
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. The page can then
---- connect to each `--socket`, and to one more, `computer`, where this command serves a machine. It prints the address
---- where you sign in with a passkey. `cosmic docs page` describes it.
+--- connect to each `--socket`. It prints the address where you sign in with a passkey. To let the page start programs
+--- here, give it a machine as the socket `computer`: `cosmic machine --listen computer.sock`, and then
+--- `--socket computer.sock`. `cosmic docs page` describes it.
+---
+--- `--to <path>` offers the same sockets to a program that listens at a Unix socket, such as the app of use.cosmic.as on
+--- a Mac, until a signal arrives, and may be repeated. It connects again each time the program goes.
+---
+--- With `--page` or `--to`, a program of this user can offer more sockets at `~/.local/state/cosmic-host/host.sock`, and
+--- the page and each `--to` get them too. `cosmic docs page` describes the lines there.
 ---
 ---     cosmic machine --listen computer.sock
 ---     cosmic machine home.db --socket computer.sock
@@ -34,13 +41,14 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [<file>]",
+  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [--to <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
     { line = "--page 8100", about = "give the page of use.cosmic.as a machine of this computer" },
     { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
+    { line = "--to app.sock --socket proxy.sock", about = "give the sockets to a program that listens at app.sock" },
   },
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
@@ -48,6 +56,7 @@ local command: Flags.Command = {
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--socket"] = { value = "path", about = "a Unix socket for the programs, or a folder of them (repeatable)" },
+    ["--to"] = { value = "path", about = "give the sockets to the program that listens at this Unix socket (repeatable)" },
   },
 }
 

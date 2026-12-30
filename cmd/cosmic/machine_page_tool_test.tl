@@ -1,14 +1,26 @@
---- `cosmic machine --page` run as a program.
+--- `cosmic machine --page` run as a program, with `cosmic machine --listen` as its socket `computer`.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Cases = require("cmd.cosmic.machine_page_fixture")
 
 Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
+--- Starts the host, with a machine of its own as the socket `computer`, which the host carries as any other.
 local function start(words: {string}, options: Child.Options): Child.Handle
-  local started = Test.cosmic({ "machine", table.unpack(words) }, options)
+  local at = assert(options.cwd) .. "/computer.sock"
+  local machine = Test.cosmic({ "machine", "--listen", at }, {
+    env = options.env, cwd = options.cwd, ends_with_parent = true, timeout_ns = options.timeout_ns,
+  })
+  local _ = assert(Child.start(machine.argv, machine.options))
+  for _ = 1, 600 do
+    if Fs.stat(at) ~= nil then break end
+    assert(Clock.sleep(Clock.ms(50)))
+  end
+  local started = Test.cosmic({ "machine", "--socket", at, table.unpack(words) }, options)
   return assert(Child.start(started.argv, started.options))
 end
 
@@ -37,6 +49,9 @@ local function test_connects(tmp: string) Cases.connects(start, tmp) end
 
 --- The bytes of a Unix socket reach the page, and the end of each direction does too.
 local function test_carries_a_socket(tmp: string) Cases.carries_a_socket(start, tmp, "computer") end
+
+--- A program of this user offers sockets at `host.sock`, and the page and the program at `--to` reach them.
+local function test_offers_sockets(tmp: string) Cases.offers_sockets(start, tmp) end
 
 --- A page that goes away ends the connection of its socket, also if the other end is silent. A reply
 --- arrives whole from one that takes no more bytes.

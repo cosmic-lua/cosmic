@@ -91,7 +91,8 @@ and carries the bytes as they are.
 
 `computer` is the control channel: the page asks there for programs and
 for more connections. The host can give the bytes to a
-`cosmic machine --listen` and do nothing more. If it answers itself, it
+`cosmic machine --listen` and do nothing more, as the reference host
+does. If it answers itself, it
 speaks the lines of [`cosmic.machine`]. Each line is a JSON object with
 an `id` that the page chooses, and bytes are in base64. The page sends:
 
@@ -135,12 +136,52 @@ no more or is gone, the host ends all of its programs and connections.
 Each `exit` comes before the empty message of the host. The programs
 also end when the host does, by Ctrl-C or because its terminal closes.
 
+## more sockets
+
+A program of this user can offer more sockets at the Unix socket
+`~/.local/state/cosmic-host/host.sock`. The host listens there once its
+port listens. The folder must belong to this user, and its group and
+others must not write to it. The socket has mode 0600. A host does not
+take the socket of another host that still listens there. Each line is
+a JSON object.
+
+- The first line `{"offers": ["proxy"]}` makes the connection a control.
+  A later line `{"offers": [...]}` changes the names. The names go when
+  the control ends. The first control that offers a name has it.
+- When the page opens `proxy`, the host sends
+  `{"open": "ID", "name": "proxy"}` on that control. ID is a random
+  string of 1 to 64 characters, so that no other program can take the
+  connection.
+- The program then makes a new connection to `host.sock`, and sends
+  `{"opened": "ID"}` there. After that line, the bytes are those of the
+  socket.
+- Or the program sends `{"refused": "ID", "error": "why"}` on the same
+  control. The page then sees the end of its WebSocket. If the control
+  ends first, the open fails at once.
+
+A name is a letter or a digit, and then at most 63 more of those, `.`,
+`_` or `-`. The host leaves out any other name. A first line that is
+not one of the two above, or that does not come in 20 seconds, ends
+the connection. A line has at most 64 KiB.
+
+So a proxy that listens at a Unix socket elsewhere needs only a small
+program that offers it, and no `--socket` and no new start of the host.
+
+`--to PATH` gives the same sockets to a program that listens at the Unix
+socket `PATH`, such as the app of use.cosmic.as on a Mac. The host is
+then the program that offers, with the same lines: it connects to
+`PATH`, offers all its names there, and offers again when they change.
+It connects again each time that program goes. The listener gets every
+socket, so the host connects only if the folder of `PATH` belongs to
+this user and its group and others cannot write to it.
+`cosmic machine --to PATH` does this with no page.
+
 ## what a host can leave out
 
 - `connect`, if no program of the page asks for a socket by its path.
 - `computer`, if the page needs no program of the computer. `/sockets`
   then does not name it.
-- All other sockets.
+- All other sockets, `host.sock` and `--to`.
 - The fields and lines of [`cosmic.machine`] that are not on this page:
   `terminal`, `key`, `service` and `sign`. The page does not send them.
 - The code and the passkey, if something in front of the host already
@@ -162,22 +203,21 @@ environment of use.cosmic.as opens. Without `--page`, the port is 2676, which is
 COSM on the keys of a phone.
 
 Both hosts keep the keys in the same file, so a passkey of one signs in
-at the other. The classes `Program`, `Connection` and `Machine` are the
-socket `computer`, and `WebSocket` is the part of RFC 6455. A `start`
-whose first word is not `sh` runs `cosmic`, if the computer has it.
+at the other. Like the reference host, it has no socket `computer`.
+`PROGRAMS` names the programs that it can start, such as `claude`, each
+as a socket of its own. `Program` starts them, and `WebSocket` is the
+part of RFC 6455.
 
 If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
 Python has no root certificates. On a Mac with the Python of python.org,
 run `Install Certificates.command` from its folder in Applications.
 
-This host is simpler than the reference in three ways:
+This host is simpler than the reference in two ways:
 
 - While the program at a Unix socket takes no bytes, the host does not
   see that the page is gone. The connection then stays open until that
   program goes on or ends.
 - If the program closes its end before it has read all bytes of the page,
   the page can see a clean end.
-- It does not answer `key`, `service` and `sign`, except with an
-  `error`.
 
 [`cosmic.machine`]: ../../cosmic/machine.tl

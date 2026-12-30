@@ -19,12 +19,20 @@ page, such as one that you develop.
 
 ## the sockets
 
-The page always has the socket `computer`. There the command serves a
-machine ([`cosmic.machine`]), which starts programs with your rights, in
-the folder where you started the command. The agent of the page uses it
-to start Claude Code (`cosmic agent --model claude/opus`) or Antigravity
+The page has only the sockets that you give it. This command only
+carries their bytes. A socket with the name `computer` is a machine
+([`cosmic.machine`]), which starts programs with your rights.
+`cosmic machine --listen` serves one, in the folder where you start it:
+
+```text
+cosmic machine --listen computer.sock
+cosmic machine --page 8100 --socket computer.sock
+```
+
+The agent of the page uses it to start Claude Code
+(`cosmic agent --model claude/opus`) or Antigravity
 (`--model antigravity/helium`). Their programs, `claude` and `agy`, must
-be in the `PATH` of the command.
+be in the `PATH` of the machine.
 
 Give more sockets with `--socket`. The name of a socket is the name of
 its file without `.sock`:
@@ -36,8 +44,8 @@ cosmic machine --page 8100 --socket anthropic.sock --socket build.sock
 A folder gives each `.sock` file in it, also one that comes later. Any
 program can listen at such a socket. If its name is that of a
 provider, such as `anthropic`, the agent sends its requests there, and
-the program can add the key. To choose what the page gets as `computer`,
-give a socket with that name:
+the program can add the key. To limit what `computer` can do, start
+its machine in a sandbox:
 
 ```text
 cosmic sandbox --system --programs --grant .:rwc -- cosmic machine --listen computer.sock
@@ -51,8 +59,8 @@ The programs of the page find the sockets as files in `/run`, such as
 `/run/computer.sock` and `/run/anthropic.sock`. Each connection to such a
 file, and each opening of it, is a new connection on your computer.
 
-A program there can also reach any other Unix socket of the computer,
-with no change to this command. `/run/computer/PATH` is the socket at
+With the socket `computer`, a program there can also reach any other
+Unix socket of the computer, with no change to this command. `/run/computer/PATH` is the socket at
 `/PATH`, and a link gives it a name of its own:
 
 ```text

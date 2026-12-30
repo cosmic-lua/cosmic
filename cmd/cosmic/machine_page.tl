@@ -1,5 +1,5 @@
---- `cosmic machine --page`: gives the page of use.cosmic.as at http://localhost:PORT, and carries the Unix sockets of
---- this computer to it as WebSockets. One more socket, `computer`, is a machine of this process itself.
+--- `cosmic machine --page`: gives the page of use.cosmic.as at http://localhost:PORT, and carries the sockets of the
+--- hub (cmd/cosmic/machine_hub.tl) to it as WebSockets.
 --- doc/guides/host.md describes the protocol.
 
 local Clock = require("cosmic.clock")
@@ -10,7 +10,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local Machine = require("cosmic.machine")
+local Hub = require("cmd.cosmic.machine_hub")
 local Net = require("cosmic.net")
 local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
@@ -19,8 +19,6 @@ local Stream = require("cosmic.stream")
 local Url = require("cosmic.url")
 local WebSocket = require("cosmic.http.websocket")
 
---- The name of the socket that is a machine of this process.
-local COMPUTER <const> = "computer"
 --- The most bytes in one message of the page, and the most that wait for a socket.
 local MOST <const> = 1 << 26
 --- How many bytes are written at once.
@@ -68,11 +66,8 @@ local class Bytes is Both
   end
 end
 
---- Carries the bytes between `page` and the Unix socket `path` until both directions have ended, or the page is gone.
-local function carry(page: Bytes, path: string)
-  local there, _ = Net.connect(Net.unix(path))
-  -- The page learns it by the end of the WebSocket.
-  if there == nil then return end
+--- Carries the bytes between `page` and the socket `there` until both directions have ended, or the page is gone.
+local function carry(page: Bytes, there: Net.Conn)
   local _ <close> = Defer.new(function() local _, _ = there:close() end)
   local socket = page.socket
   -- What the page said and the other end has not taken. The page is heard meanwhile, as only that shows that it is gone.
@@ -157,6 +152,7 @@ local class Page
   --- The code with which a new key can sign in. After that, the key needs no code.
   code: string
   sessions: mut {string: boolean}
+  hub: Hub.Hub
 
   --- Signs a page or an app in with `key`, which comes from a passkey or from the app. The first time, a key needs
   --- `code`.
@@ -197,16 +193,15 @@ local class Page
 
   --- Opens the socket `name` for `request`.
   function open(self, name: string, request: Server.Request): Server.Reply
-    local path = Machine.sockets()[name]
-    if path == nil and name ~= COMPUTER then
+    if not self.hub:knows(name) then
       return reply(404, "there is no socket " .. name)
     end
     -- Refuses a page of another origin, which the browser gives the cookie too.
     return WebSocket.accept(request, function(socket: WebSocket.Socket)
-      local bytes: Bytes = { socket = socket, ended = false, skip = nil }
-      if path ~= nil then return carry(bytes, path) end
-      -- If the connection fails, its programs have ended, and there is no client to tell.
-      if Machine.serve(bytes, bytes) ~= nil then local _, _ = socket:send("", "binary") end
+      local there, _ = self.hub:reach(name)
+      -- The page learns it by the end of the WebSocket.
+      if there == nil then return end
+      carry({ socket = socket, ended = false, skip = nil }, there)
     end, { max_message_bytes = MOST, timeout_ns = PATIENCE })
   end
 
@@ -236,12 +231,7 @@ local class Page
       if plain == nil then return reply(400, tostring(why)) end
       return self:open(plain, request)
     end
-    local names: mut {string} = { COMPUTER }
-    for one in pairs(Machine.sockets()) do
-      if one ~= COMPUTER then names[#names + 1] = one end
-    end
-    table.sort(names)
-    return { status = 200, body = assert(Json.encode({ sockets = Json.array(names) })), headers = { ["Content-Type"] = "application/json" } }
+    return { status = 200, body = assert(Json.encode({ sockets = Json.array(self.hub:names()) })), headers = { ["Content-Type"] = "application/json" } }
   end
 end
 
@@ -256,24 +246,27 @@ function machine_page.keys(env: function(string): string?): string?
   return if home:sub(1, 1) == "/" then home .. "/.config/cosmic/page-keys" else nil end
 end
 
---- Serves the page of `site` and the sockets of this process at `port` until a signal arrives. `keys` is the file with
---- the keys that can sign in. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
-function machine_page.serve(port: integer, site: string, keys: string): (true) | (nil, Failure)
+--- Serves the page of `site` and the sockets of `hub` at `port` until a signal arrives, and starts the hub with
+--- `starts` once it listens. `keys` is the file with the keys that can sign in. Prints where to sign in once it listens. Returns nil and
+--- a Failure if it cannot listen.
+function machine_page.serve(port: integer, site: string, keys: string, hub: Hub.Hub, starts: function()): (true) | (nil, Failure)
   -- A browser leaves out port 80.
   local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
     site = (site:gsub("/+$", "")), origin = origin, cookie = "page-" .. tostring(port), key = keys,
-    code = assert(Oauth.random(16)), sessions = {},
+    code = assert(Oauth.random(16)), sessions = {}, hub = hub,
   }
   local served, why = Server.serve({
     listeners = { Net.tcp("127.0.0.1", port) },
     -- For a client that does not read what its programs write.
     grace_ns = Clock.seconds(5),
     on_ready = function(_: {Net.Address}, _: Net.Server)
+      starts()
       local sign_in <const> = origin .. "/sign-in"
       local _, _ = Fs.stdout:write(sign_in .. (if Fs.stat(keys) == nil then "#" .. page.code else "" end) ..
           "\nFor a new app: " .. page.code .. "\nFor a new passkey: " .. sign_in .. "#" .. page.code .. "\n")
     end,
+    on_stop = function(_: Net.Server) hub:stop() end,
     handle = function(request: Server.Request): Server.Reply return page:handle(request) end,
   })
   if served == nil then return nil, why end

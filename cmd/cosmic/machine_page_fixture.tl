@@ -1,6 +1,7 @@
 --- The cases for a host of the page (doc/guides/host.md), which plays the page and a Unix socket. Two tests run them: one
---- for `cosmic machine --page`, and one for the host in Python. The first offers the socket `computer`, and the second a
---- program with a name, so a case for both gets the name of the socket that its host has.
+--- for `cosmic machine --page`, and one for the host in Python. The first gets the socket `computer` from
+--- `cosmic machine --listen`, and the second offers a program with a name, so a case for both gets the name of the socket
+--- that its host has.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -48,6 +49,8 @@ end
 local record Options
   site?: string
   socket?: string
+  --- A Unix socket where a program listens for the sockets of the host.
+  to?: string
 end
 
 --- Starts a host in `tmp` and runs `does` with it.
@@ -63,6 +66,11 @@ local function with(host: Cases.Start, tmp: string, options: Options, does: func
   if socket ~= nil then
     words[#words + 1] = "--socket"
     words[#words + 1] = socket
+  end
+  local to = options.to
+  if to ~= nil then
+    words[#words + 1] = "--to"
+    words[#words + 1] = to
   end
   local process = host(words, how)
   local lines = Stream.lines(assert(process.stdout_stream))
@@ -469,6 +477,124 @@ function Cases.ends_with_an_open_socket(host: Cases.Start, tmp: string)
       -- Nobody reads it, so the page does not answer that it closes.
       assert(page.process:stop(sys.SIGTERM))
       assert(assert(page.process:wait()).code == 0)
+    end)
+  end)
+  assert(listener:close())
+end
+
+--- Reads one line of JSON, a byte at a time, so that the bytes after it stay.
+local function line(conn: Net.Conn): {string: Json.Value}
+  local bytes: mut {string} = {}
+  while true do
+    local got, why = conn:read(1)
+    assert(got ~= nil, why)
+    assert(got ~= false, "the connection ended")
+    if got == "\n" then return assert(Json.decode_object(table.concat(bytes))) end
+    bytes[#bytes + 1] = got
+  end
+end
+
+--- Waits until `holds` is true.
+local function until_it(holds: function(): boolean, why: string)
+  for _ = 1, 200 do
+    if holds() then return end
+    assert(Clock.sleep(Clock.ms(50)))
+  end
+  error(why)
+end
+
+--- Returns the names that a line of `--to` offers.
+local function offered(said: {string: Json.Value}): string
+  local all: mut {string} = {}
+  for _, name in ipairs(assert(Json.array_of(said["offers"]))) do
+    all[#all + 1] = tostring(name)
+  end
+  return " " .. table.concat(all, " ") .. " "
+end
+
+--- A program of this user offers sockets at `host.sock`, and the page and the program at `--to` reach them. A name
+--- with a slash is no name. A refusal ends the WebSocket, and reaches the program at `--to` with its reason. The names go
+--- with the program that offers them.
+function Cases.offers_sockets(host: Cases.Start, tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local hub = tmp .. "/.local/state/cosmic-host/host.sock"
+  local to = tmp .. "/to.sock"
+  local listener = assert(Net.listen(Net.unix(to)))
+  with(host, tmp, { to = to }, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local control: Net.Conn? = nil
+      until_it(function(): boolean
+        control = Net.connect(Net.unix(hub))
+        return control ~= nil
+      end, "the host does not listen at host.sock")
+      local offerer = assert(control)
+      assert(offerer:write('{"offers": ["echo", "nope", "a/b", ".."]}\n'))
+      local offering = Poll.spawn(function()
+        for said in Stream.lines(offerer):each() do
+          local asked = assert(Json.decode_object(said))
+          local number = assert(Json.string_of(asked["open"]))
+          if asked["name"] == "nope" then
+            assert(offerer:write(assert(Json.encode({ refused = number, error = "no echo here" })) .. "\n"))
+          else
+            Poll.spawn(function()
+              local conn = assert(Net.connect(Net.unix(hub)))
+              assert(conn:write(assert(Json.encode({ opened = number })) .. "\n"))
+              assert(conn:write("echo: " .. assert(Stream.read_all(conn))))
+              assert(conn:close())
+            end)
+          end
+        end
+      end)
+      until_it(function(): boolean
+        return (" " .. names(page, headers) .. " "):find(" echo ") ~= nil
+      end, "the page has no echo")
+      assert((" " .. names(page, headers) .. " "):find(" nope ") ~= nil)
+      assert(names(page, headers):find("a/b", 1, true) == nil and names(page, headers):find("..", 1, true) == nil)
+      -- A second program does not take a name that the first offers.
+      local other = assert(Net.connect(Net.unix(hub)))
+      assert(other:write('{"offers": ["echo"]}\n'))
+      -- A connection with an ID that no one gave takes nothing.
+      local guess = assert(Net.connect(Net.unix(hub)))
+      assert(guess:write('{"opened": "1"}\n'))
+      assert(guess:read() == false)
+      assert(guess:close())
+      local socket = assert(open(page, "echo", headers))
+      assert(socket:send("hi", "binary"))
+      assert(socket:send("", "binary"))
+      assert(heard(socket) == "echo: hi")
+      assert(socket:close())
+      local refused = assert(open(page, "nope", headers))
+      local got, _ = refused:receive(Clock.seconds(30))
+      assert(got == nil or got.kind == "close", "a refusal ends the WebSocket")
+      local _, _ = refused:close()
+      assert(other:close())
+      -- The program at --to.
+      local app = assert(listener:accept(Clock.seconds(30)))
+      local said = line(app)
+      until_it(function(): boolean
+        if offered(said):find(" echo ") ~= nil then return true end
+        said = line(app)
+        return false
+      end, "--to has no echo")
+      assert(app:write('{"open": "one", "name": "echo"}\n'))
+      local conn = assert(listener:accept(Clock.seconds(30)))
+      assert(line(conn)["opened"] == "one")
+      assert(conn:write("yo"))
+      assert(conn:shutdown("write"))
+      assert(assert(Stream.read_all(conn)) == "echo: yo")
+      assert(conn:close())
+      assert(app:write('{"open": "two", "name": "nope"}\n'))
+      said = line(app)
+      assert(said["refused"] == "two" and said["error"] == "no echo here", tostring(said["error"]))
+      -- The program that offers goes.
+      offering:cancel()
+      assert(offerer:close())
+      until_it(function(): boolean
+        return (" " .. names(page, headers) .. " "):find(" echo ") == nil
+      end, "the page still has echo")
+      until_it(function(): boolean return offered(line(app)):find(" echo ") == nil end, "--to still has echo")
+      assert(app:close())
     end)
   end)
   assert(listener:close())
