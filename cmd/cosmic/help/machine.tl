@@ -13,8 +13,13 @@
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
 ---
---- `--disk <file>` gives the programs one more disk at `/n/NAME`, as in Plan 9, where NAME is the name of the file
---- without `.db`, and may be repeated. A disk is a volume, created if it does not exist, as the first file is.
+--- `--disk <path>` gives the programs one more disk at `/n/NAME`, as in Plan 9, and may be repeated. Each disk is a
+--- socket that speaks the disk protocol (doc/guides/disk.md):
+---
+--- - a socket `NAME.sock` is a disk that another program serves;
+--- - a volume `NAME.db`, created if it does not exist, is served by a `cosmic disk` of its own, which ends with the
+---   machine;
+--- - a folder gives a disk for each `NAME.db` and `NAME.sock` in it when the machine starts.
 ---
 --- `--socket <path>` gives the programs a Unix socket of this computer, and may be repeated. Any program can listen there,
 --- such as a proxy to an API or another machine. A program finds the paths with [`Machine.sockets`], by the name of the
@@ -44,7 +49,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--disk <file>]... [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [--to <path>]... [<file>]",
+  usage = "[--encrypted] [--disk <path>]... [--listen <path>] [--page <port> [--site <url>]] [--socket <path>]... [--to <path>]... [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
@@ -55,7 +60,7 @@ local command: Flags.Command = {
     { line = "--to app.sock --socket proxy.sock", about = "give the sockets to a program that listens at app.sock" },
   },
   spec = {
-    ["--disk"] = { value = "file", about = "one more disk, at /n/NAME for the file NAME.db (repeatable)" },
+    ["--disk"] = { value = "path", about = "one more disk at /n/NAME: NAME.db, NAME.sock, or a folder of them (repeatable)" },
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
     ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port, with the sockets" },

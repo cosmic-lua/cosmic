@@ -133,6 +133,39 @@ local function test_more_disks_are_in_n(tmp: string)
   assert(result.code ~= 0 and result.stderr!:find("two disks", 1, true) ~= nil, result.stderr)
 end
 
+--- A `--disk` socket is a disk that another program serves, and a `--disk` folder has a disk for each `NAME.db` and
+--- `NAME.sock` in it.
+local function test_a_disk_is_a_socket_or_each_in_a_folder(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local started = Test.cosmic({ "disk", tmp .. "/shared.db" }, { stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local disk <close> = assert(Child.start(started.argv, started.options))
+  local at = Stream.lines(assert(disk.stdout_stream)):next()
+  assert(at ~= nil and at ~= false and at:sub(1, 1) == "/", tostring(at))
+  local name = Fs.basename(at):gsub("%.sock$", "")
+  do
+    local client <close> = machine(tmp, "--disk", at)
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "echo hi > /n/" .. name .. "/x && ls /n" } } })
+    assert(client:status("sh") == 0, client.said["sh:2"])
+    assert(client.said["sh:1"] == name .. "\n", client.said["sh:1"])
+  end
+  assert(Fs.mkdirs(tmp .. "/f"))
+  do
+    local client <close> = machine(tmp, "--disk", "f/other.db")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "echo there > /n/other/y" } } })
+    assert(client:status("sh") == 0, client.said["sh:2"])
+  end
+  assert(sys.symlink(at, tmp .. "/f/shared.sock"))
+  assert(Fs.write(tmp .. "/f/ignored.txt", ""))
+  do
+    local client <close> = machine(tmp, "--disk", "f")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /n && cat /n/shared/x /n/other/y" } } })
+    assert(client:status("sh") == 0, client.said["sh:2"])
+    assert(client.said["sh:1"] == "other\nshared\nhi\nthere\n", client.said["sh:1"])
+  end
+  assert(assert(disk.stdin_stream):close())
+  assert(assert(disk:wait()).code == 0)
+end
+
 --- An encrypted disk is opened by the key ahead of the first request, and its programs have the files. Another key, a part of
 --- one and none are refused, and so is one for a disk that is not encrypted.
 local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: string)
