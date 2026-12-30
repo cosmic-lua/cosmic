@@ -19,7 +19,9 @@
 --- - a socket `NAME.sock` is a disk that another program serves;
 --- - a volume `NAME.db`, created if it does not exist, is served by a `cosmic disk` of its own, which ends with the
 ---   machine;
---- - a folder gives a disk for each `NAME.db` and `NAME.sock` in it when the machine starts.
+--- - a folder gives a disk for each `NAME.db` and `NAME.sock` in it. The machine looks at the folder each second, so a
+---   disk that comes later is mounted, and one that goes is taken. In a folder, a `NAME.sock` is a disk by its name, so
+---   an empty file there names a socket that the host of the machine connects (as the Mac app does for `/srv`).
 ---
 --- `--socket <path>` gives the programs a Unix socket of this computer, and may be repeated. Any program can listen there,
 --- such as a proxy to an API or another machine. A program finds the paths with [`Machine.sockets`], by the name of the

@@ -16,6 +16,7 @@ local Stream = require("cosmic.stream")
 local Verb = require("cmd.cosmic.help.machine")
 local Volume = require("cosmic.volume")
 local bare = require("internal.build.bare")
+local type MountedFiles = require("internal.cosmic.mounted_files")
 local remote_files = require("internal.cosmic.remote_files")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -101,7 +102,17 @@ local DISKS <const> = "/n"
 --- What the other disks need while this program runs: the volume of `/n`, and a server of each volume (`cosmic disk`),
 --- which ends when its input does, with this program.
 local disks: mut {Volume.Open} = {}
-local servers: mut {Child.Handle} = {}
+
+--- A disk at `/n/NAME`: where it came from, its files, and the `cosmic disk` that serves it, if this program started one.
+local record Mounted
+  path: string
+  files: MountedFiles.Files
+  server: Child.Handle?
+end
+
+--- The disks at `/n`, by name, and the folders whose disks come and go while this program runs.
+local on_n: mut {string: Mounted} = {}
+local folders: mut {string} = {}
 
 --- Returns the disk that a server of a volume prints where it listens: a path, or `127.0.0.1:PORT`.
 local function served_at(line: string): string?
@@ -114,13 +125,12 @@ end
 
 --- Starts `cosmic disk` for the volume `path`, and returns the disk where it serves. Returns nil and a Failure if it
 --- does not start, or ends before it says where.
-local function serve_volume(path: string): (string) | (nil, Failure)
+local function serve_volume(path: string): (string, Child.Handle) | (nil, Failure)
   local argv, env, fds, cwd = Proc.relaunch_command({ "disk", path }, nil, nil, false)
   if argv == nil then return nil, env end
   local server, unstarted = Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds, cwd = cwd,
     stdin = "stream", stdout = "stream" })
   if server == nil then return nil, unstarted end
-  servers[#servers + 1] = server
   local lines = Stream.lines(assert(server.stdout_stream))
   local first: string? = nil
   for line in lines:each() do
@@ -128,12 +138,12 @@ local function serve_volume(path: string): (string) | (nil, Failure)
     break
   end
   local unread = lines:failure()
-  if unread ~= nil then return nil, unread end
-  local served = if first ~= nil then served_at(first) else nil end
+  local served = if first ~= nil and unread == nil then served_at(first) else nil end
   if served == nil then
-    return nil, Failure.new("the disk " .. bare.shown(path) .. " is not served: its server ended")
+    local _, _ = server:close()
+    return nil, unread or Failure.new("the disk " .. bare.shown(path) .. " is not served: its server ended")
   end
-  return served
+  return served, server
 end
 
 --- Returns the name of the disk at `path`, its file's name without `ending`. Returns nil and a Failure if the name is
@@ -147,9 +157,101 @@ local function disk_name(path: string, ending: string): (string) | (nil, Failure
   return name
 end
 
+--- Mounts the disk at `path` at `/n/NAME`: a socket, or a volume that a server of its own serves. Returns nil and a
+--- Failure if its name is not valid, if another disk has the name, or if it is not served.
+local function mount_disk(path: string, socket: boolean): (true) | (nil, Failure)
+  local name, unnamed = disk_name(path, if socket then ".sock" else ".db" end)
+  if name == nil then return nil, unnamed end
+  local other = on_n[name]
+  if other ~= nil then
+    return nil, Failure.new(("--disk has two disks with the name %s: %s and %s"):format(bare.shown(name), other.path, path))
+  end
+  local served: string = ""
+  local server: Child.Handle? = nil
+  if socket then
+    served = remote_files.served(Net.unix(path))
+  else
+    local at, unserved = serve_volume(path)
+    if at == nil then return nil, unserved end
+    served, server = at, unserved
+  end
+  local there = DISKS .. "/" .. name
+  local files = remote_files.at(served)
+  local made, unmade = Fs.mkdirs(there)
+  local done, why, errno: boolean?, string?, integer? = made ~= nil, nil, nil
+  if done == true then done, why, errno = volume_calls.mount(files, there) end
+  if done ~= true then
+    if server ~= nil then local _, _ = server:close() end
+    return nil, unmade or Failure.of_errno(errno!, why!, there)
+  end
+  on_n[name] = { path = path, files = files, server = server }
+  return true
+end
+
+--- Takes the disk `name` from `/n`, and ends its server.
+local function unmount_disk(name: string)
+  local disk = on_n[name]
+  if disk == nil then return end
+  on_n[name] = nil
+  local _ = volume_calls.unmount(disk.files)
+  volume_calls.close(disk.files)
+  if disk.server ~= nil then local _, _ = disk.server:close() end
+  local _, _ = Fs.remove(DISKS .. "/" .. name)
+end
+
+--- Returns the disks in the folder `folder`: the path of each `NAME.db` and `NAME.sock`, and whether it is a socket.
+--- A socket is so by its name, as a program of the app finds an offered disk at an empty file.
+local function disks_in(folder: string): ({string: boolean}) | (nil, Failure)
+  local names, unlisted = Fs.list(folder)
+  if names == nil then return nil, unlisted end
+  local each: mut {string: boolean} = {}
+  for _, name in ipairs(names) do
+    if name:sub(-3) == ".db" or name:sub(-5) == ".sock" then
+      each[folder .. "/" .. name] = name:sub(-5) == ".sock"
+    end
+  end
+  return each
+end
+
+--- The disks of the folders that did not mount, told once on standard error, by path.
+local told: mut {string: boolean} = {}
+
+--- Mounts the disks that came into the folders of `--disk` since the last look, and takes those that went. A folder
+--- that cannot be listed keeps its disks.
+local function look_at_folders()
+  local seen: mut {string: boolean} = {}
+  local unlisted: mut {string: boolean} = {}
+  for _, folder in ipairs(folders) do
+    local each, _unlisted = disks_in(folder)
+    if each == nil then unlisted[folder] = true end
+    for path, socket in pairs(each or {}) do
+      seen[path] = true
+      local name = disk_name(path, if socket then ".sock" else ".db" end)
+      if name ~= nil and (on_n[name] == nil or on_n[name]!.path ~= path) and told[path] == nil then
+        local done, why = mount_disk(path, socket)
+        if done == nil then
+          told[path] = true
+          bare.err("cosmic: machine: " .. why.message)
+        end
+      end
+    end
+  end
+  for path in pairs(told) do
+    if seen[path] == nil then told[path] = nil end
+  end
+  for name, disk in pairs(on_n) do
+    local from = Fs.dirname(disk.path)
+    for _, folder in ipairs(folders) do
+      if from == folder and unlisted[folder] == nil and seen[disk.path] == nil then
+        unmount_disk(name)
+      end
+    end
+  end
+end
+
 --- Mounts each disk in `paths` at `/n/NAME`: a socket where a disk is served, NAME.sock; a volume, NAME.db, which a
---- server of its own serves; or a folder, for each of those in it. Returns nil and a Failure if a name is not valid, if
---- two disks have the same name, or if a disk is not served.
+--- server of its own serves; or a folder, for each of those in it, now and while this program runs. Returns nil and a
+--- Failure if a name is not valid, if two disks have the same name, or if a disk is not served.
 local function mount_disks(paths: {string}): (true) | (nil, Failure)
   if #paths == 0 then return true end
   -- So that `/n` is there, also on a system that has no such folder.
@@ -158,46 +260,25 @@ local function mount_disks(paths: {string}): (true) | (nil, Failure)
   disks[#disks + 1] = folder
   local made, unmounted = folder:mount(DISKS)
   if not made then return nil, unmounted end
-  -- Each disk: its path, and whether it is a socket.
-  local each: mut {{path: string, socket: boolean}} = {}
   for _, path in ipairs(paths) do
     local st, _unstat = sys.stat(path)
     if st ~= nil and st.kind == "dir" then
-      local names, unlisted = Fs.list(path)
-      if names == nil then return nil, unlisted end
-      -- TODO: mount the disks that come into the folder later, and unmount those that go, once a machine has a task
-      -- that runs for as long as it does in each of its ways to serve.
-      for _, name in ipairs(names) do
-        if name:sub(-3) == ".db" or name:sub(-5) == ".sock" then
-          each[#each + 1] = { path = path .. "/" .. name, socket = name:sub(-5) == ".sock" }
-        end
+      folders[#folders + 1] = path
+      local each, unlisted = disks_in(path)
+      if each == nil then return nil, unlisted end
+      local sorted: mut {string} = {}
+      for one in pairs(each) do
+        sorted[#sorted + 1] = one
+      end
+      table.sort(sorted)
+      for _, one in ipairs(sorted) do
+        local done, why = mount_disk(one, each[one]!)
+        if done == nil then return nil, why end
       end
     else
-      each[#each + 1] = { path = path, socket = st ~= nil and st.kind == "socket" }
+      local done, why = mount_disk(path, st ~= nil and st.kind == "socket")
+      if done == nil then return nil, why end
     end
-  end
-  local taken: mut {string: string} = {}
-  for _, disk in ipairs(each) do
-    local path = disk.path
-    local name, unnamed = disk_name(path, if disk.socket then ".sock" else ".db" end)
-    if name == nil then return nil, unnamed end
-    if taken[name] ~= nil then
-      return nil, Failure.new(("--disk has two disks with the name %s: %s and %s"):format(bare.shown(name), taken[name]!, path))
-    end
-    taken[name] = path
-    local served: string? = nil
-    if disk.socket then
-      served = remote_files.served(Net.unix(path))
-    else
-      local at, unserved = serve_volume(path)
-      if at == nil then return nil, unserved end
-      served = at
-    end
-    local there = DISKS .. "/" .. name
-    local made_there, unmade_there = Fs.mkdirs(there)
-    if made_there == nil then return nil, unmade_there end
-    local mounted, why, errno = volume_calls.mount(remote_files.at(served!), there)
-    if not mounted then return nil, Failure.of_errno(errno, why, there) end
   end
   return true
 end
@@ -367,6 +448,13 @@ local function run(read: verb_spec.Read): integer
       local ok, why = Machine.serve(requests, events)
       if ok == nil then troubles[#troubles + 1] = why end
     end)
+    -- The disks of the folders of `--disk` come and go while the machine runs.
+    local looking = if #folders > 0 then Poll.spawn(function()
+      while true do
+        if not Clock.sleep(Clock.seconds(1)) then return end
+        look_at_folders()
+      end
+    end) else nil end
     local watching = Poll.spawn(function()
       if guard:wait() == nil then return end
       serving:cancel()
@@ -375,6 +463,7 @@ local function run(read: verb_spec.Read): integer
     end)
     local _, _ = serving:join()
     watching:cancel()
+    if looking ~= nil then looking:cancel() end
   end)
   local why = troubles[1]
   if why == nil then return 0 end

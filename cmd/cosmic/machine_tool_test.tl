@@ -134,7 +134,7 @@ local function test_more_disks_are_in_n(tmp: string)
 end
 
 --- A `--disk` socket is a disk that another program serves, and a `--disk` folder has a disk for each `NAME.db` and
---- `NAME.sock` in it.
+--- `NAME.sock` in it, also one that comes while the machine runs.
 local function test_a_disk_is_a_socket_or_each_in_a_folder(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local started = Test.cosmic({ "disk", tmp .. "/shared.db" }, { stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
@@ -161,6 +161,27 @@ local function test_a_disk_is_a_socket_or_each_in_a_folder(tmp: string)
     client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /n && cat /n/shared/x /n/other/y" } } })
     assert(client:status("sh") == 0, client.said["sh:2"])
     assert(client.said["sh:1"] == "other\nshared\nhi\nthere\n", client.said["sh:1"])
+    -- A disk that comes into the folder later is there in a second or so, and one that goes is taken.
+    local function ls_n_until(want: string): string?
+      local said: string? = nil
+      for turn = 1, 50 do
+        local id = "ls" .. tostring(turn) .. tostring(want:len())
+        client:ask({ id = id, start = { words = { "sh", "-c", "ls /n" } } })
+        assert(client:status(id) == 0, client.said[id .. ":2"])
+        said = client.said[id .. ":1"]
+        if said == want then return said end
+        assert(Clock.sleep(Clock.ms(200)))
+      end
+      return said
+    end
+    assert(sys.symlink(at, tmp .. "/f/late.sock"))
+    local came = ls_n_until("late\nother\nshared\n")
+    assert(came == "late\nother\nshared\n", came)
+    client:ask({ id = "cat", start = { words = { "sh", "-c", "cat /n/late/x" } } })
+    assert(client:status("cat") == 0 and client.said["cat:1"] == "hi\n", client.said["cat:2"])
+    assert(sys.unlink(tmp .. "/f/late.sock"))
+    local went = ls_n_until("other\nshared\n")
+    assert(went == "other\nshared\n", went)
   end
   assert(assert(disk.stdin_stream):close())
   assert(assert(disk:wait()).code == 0)
