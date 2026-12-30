@@ -167,6 +167,10 @@ the connection. A line has at most 64 KiB.
 So a proxy that listens at a Unix socket elsewhere needs only a small
 program that offers it, and no `--socket` and no new start of the host.
 
+A name that ends in `.disk` is a disk: its bytes are 9P2000.L. The app
+of use.cosmic.as has the disk `NAME.disk` at `/n/NAME`
+([disk.md](disk.md)). [disk.py](disk.py) offers a folder in this way.
+
 `--to PATH` gives the same sockets to a program that listens at the Unix
 socket `PATH`, such as the app of use.cosmic.as on a Mac. The host is
 then the program that offers, with the same lines: it connects to

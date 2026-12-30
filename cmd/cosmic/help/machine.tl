@@ -14,7 +14,7 @@
 --- refused.
 ---
 --- `--disk <path>` gives the programs one more disk at `/n/NAME`, as in Plan 9, and may be repeated. Each disk is a
---- socket that speaks the disk protocol (doc/guides/disk.md):
+--- socket that speaks 9P2000.L (doc/guides/disk.md):
 ---
 --- - a socket `NAME.sock` is a disk that another program serves;
 --- - a volume `NAME.db`, created if it does not exist, is served by a `cosmic disk` of its own, which ends with the

@@ -7,11 +7,12 @@
 ---
 --- The extensions of cosmic use only messages of 9P2000.L, and a server without them refuses them:
 ---
---- - the extended attribute `cosmic.disk` of the root: one line for each fact, `whole` (each file is read and written whole)
----   or `env NAME` (the server wants the variable NAME of each session);
---- - the attach names that [`ninep.aname`] makes: [`cosmic.env`] gives those variables; [`cosmic.stream`] and
----   `cosmic.changes` make the connection one of raw bytes after Rattach: the bytes of a stream, or a byte after each
----   change.
+--- - the extended attribute `cosmic.disk` of the root: one line for each fact, `whole` (each file is read and written whole),
+---   `env NAME` (the server wants the variable NAME of each session) or `error` (it has `cosmic.error`);
+--- - the attach names that [`ninep.aname`] makes: `"cosmic.env"` gives those variables; `"cosmic.stream"` and
+---   `"cosmic.changes"` make the connection one of raw bytes after Rattach: the bytes of a stream, or a byte after each
+---   change;
+--- - the extended attribute `cosmic.error`: the words of the last failure with no errno.
 
 local sys = require("cosmic.sys")
 

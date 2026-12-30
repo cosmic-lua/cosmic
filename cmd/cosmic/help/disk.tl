@@ -1,5 +1,5 @@
 --- `cosmic disk <file.db> [socket]`: serves a volume ([`cosmic.volume`]) as a disk, until standard input ends or a
---- signal arrives. A disk is a socket that speaks the protocol disk/1 (doc/guides/disk.md). A program of another
+--- signal arrives. A disk is a socket that speaks 9P2000.L (doc/guides/disk.md). A program of another
 --- process mounts it, and has its files as those of the volume: it reads and writes them at any offset, makes, renames
 --- and removes them, locks them, watches them, and keeps SQLite databases in them. The volume is created if it does not
 --- exist.
