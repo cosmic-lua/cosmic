@@ -68,7 +68,6 @@ local function take(fd: integer, count: integer): string?
   return table.concat(parts)
 end
 
---- The address in `served`, as [`remote_files.served`] made it.
 --- Sends `request`, the first message of a new connection `fd`, and takes its reply. Closes `fd` if it is refused.
 local function begin(fd: integer, request: {string}): (true) | (false, string, integer)
   local reply: {string}? = nil
@@ -84,6 +83,7 @@ local function begin(fd: integer, request: {string}): (true) | (false, string, i
   return false, reply[3] or "refused", disk_wire.errno_of(reply[4])
 end
 
+--- The address in `served`, as [`remote_files.served`] made it.
 local function address_of(served: string): Net.Address
   local fields = Packed.unpack(served)
   if fields[1] == "tcp" then

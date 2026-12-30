@@ -15,7 +15,7 @@ local record verb_help
 end
 
 verb_help.groups = {
-  { "Running code", "run", "standalone", "eval", "repl", "sh", "version", "sandbox", "machine", "agent" },
+  { "Running code", "run", "standalone", "eval", "repl", "sh", "version", "sandbox", "machine", "disk", "agent" },
   { "Project", "test", "check", "fix", "build", "lsp" },
   { "Quick tools", "sql", "json", "codec", "archive", "fetch", "time", "qr", "image", "git", "profile", "acme", "tailscale", "wireguard", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
@@ -44,6 +44,7 @@ verb_help.commands = {
   version = function(): Flags.Command return require("cmd.cosmic.help.version") end,
   sandbox = function(): Flags.Command return require("cmd.cosmic.help.sandbox") end,
   machine = function(): Flags.Command return require("cmd.cosmic.help.machine") end,
+  disk = function(): Flags.Command return require("cmd.cosmic.help.disk") end,
   agent = function(): Flags.Command return require("cmd.cosmic.help.agent") end,
   test = function(): Flags.Command return require("cmd.cosmic.help.test") end,
   check = function(): Flags.Command return require("cmd.cosmic.help.check") end,
