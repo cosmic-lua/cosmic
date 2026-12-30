@@ -2,6 +2,8 @@
 ---
 --- - "files DIR" makes, writes at an offset, renames and removes files in DIR, then prints what is there;
 --- - "sql DB COUNT" adds COUNT rows to the database DB, one transaction each, then prints how many rows it holds;
+--- - "midway DB" writes in a transaction on the table t of DB, prints "midway", and waits until it is killed;
+--- - "wal DB" takes WAL with an exclusive lock, and "shared-wal DB" without, then prints the mode and the rows;
 --- - "hold FILE" holds an exclusive flock on FILE, prints "held", and waits until it is killed;
 --- - "watch FILE COUNT" prints "watching", then a line for each of COUNT changes of FILE;
 --- - "write FILE TEXT" writes TEXT to FILE;
@@ -37,6 +39,8 @@ end
 
 local function sql(path: string, count: integer)
   local db <close> = assert(Sqlite.open(path, { writable = true }))
+  -- Another program may write the database at the same time.
+  db:busy_timeout(Clock.seconds(20))
   assert(db:exec("CREATE TABLE IF NOT EXISTS t (n INTEGER)"))
   for i = 1, count do
     assert(db:exec("BEGIN IMMEDIATE"))
@@ -46,12 +50,45 @@ local function sql(path: string, count: integer)
   print(tostring(assert(db:one("SELECT count(*) AS n FROM t")):integer(1)))
 end
 
+--- Writes more pages than SQLite keeps in memory, so that they reach the database before the commit, then waits to be
+--- killed: the journal that it leaves is hot.
+local function midway(path: string)
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec("PRAGMA cache_size = 2"))
+  assert(db:exec("BEGIN IMMEDIATE"))
+  for _ = 1, 100 do
+    assert(db:exec("INSERT INTO t VALUES (zeroblob(4000))"))
+  end
+  assert(Fs.stdout:write("midway\n"))
+  while true do
+    local _, _ = Clock.sleep(Clock.seconds(1))
+  end
+end
+
+--- Prints the journal mode that SQLite takes for WAL, with an exclusive lock first where `exclusive`, then writes a row.
+local function wal(path: string, exclusive: boolean)
+  local db <close> = assert(Sqlite.open(path, { writable = true }))
+  if exclusive then assert(db:exec("PRAGMA locking_mode = EXCLUSIVE")) end
+  local mode, why = db:one("PRAGMA journal_mode = WAL")
+  if mode == nil then
+    print("refused " .. tostring(why))
+    return
+  end
+  assert(db:exec("CREATE TABLE IF NOT EXISTS t (n INTEGER)"))
+  assert(db:exec("INSERT INTO t VALUES (1)"))
+  print(mode:text(1) .. " " .. tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
+end
+
 local function main(words: {string}): integer
   local verb, path, data = words[1] or "", words[2] or "", words[3] or ""
   if verb == "files" then
     files(path)
   elseif verb == "sql" then
     sql(path, math.tointeger(tonumber(data)) or 0)
+  elseif verb == "midway" then
+    midway(path)
+  elseif verb == "wal" or verb == "shared-wal" then
+    wal(path, verb == "wal")
   elseif verb == "write" then
     assert(Fs.write(path, data))
   elseif verb == "watch" then

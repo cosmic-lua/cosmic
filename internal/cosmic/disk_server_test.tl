@@ -173,3 +173,53 @@ local function test_a_watch_hears_each_change_of_the_disk(tmp: string)
     assert(ended.code == 0, tostring(ended.code))
   end)
 end
+
+--- Two children write one database on the disk at the same time, and each waits for the other's transactions.
+local function test_two_children_write_a_database_at_once(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    local one <close> = assert(Child.start({ program, "sql", at.disk .. "/t.db", "50" }, { stdout = "capture", timeout_ns = LONG }))
+    local other <close> = assert(Child.start({ program, "sql", at.disk .. "/t.db", "50" }, { stdout = "capture", timeout_ns = LONG }))
+    for _, child in ipairs({ one, other }) do
+      local ended = assert(child:wait())
+      assert(ended.code == 0, tostring(ended.code))
+    end
+    local db <close> = assert(Sqlite.open(at.direct .. "/t.db"))
+    assert(assert(db:one("SELECT count(*) FROM t")):integer(1) == 100)
+    assert(assert(db:one("PRAGMA integrity_check")):text(1) == "ok")
+  end)
+end
+
+--- A child killed in a transaction leaves a hot journal and its locks; the next program rolls the journal back.
+local function test_a_killed_writer_leaves_a_journal_that_is_rolled_back(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    local first = assert(Child.run({ program, "sql", at.disk .. "/t.db", "3" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(first.ok, tostring(first.stderr))
+    local writer <close> = assert(Child.start({ program, "midway", at.disk .. "/t.db" }, { stdout = "stream", timeout_ns = LONG }))
+    local said = Stream.lines(assert(writer.stdout_stream)):next()
+    assert(said == "midway", tostring(said))
+    assert((assert(Fs.stat(at.direct .. "/t.db-journal"))).size > 0, "the journal is not hot")
+    assert(writer:stop(sys.SIGKILL))
+    local _, _ = writer:wait()
+    local after = assert(Child.run({ program, "sql", at.disk .. "/t.db", "1" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(after.ok, tostring(after.stderr))
+    assert(after.stdout == "4\n", after.stdout)
+    local db <close> = assert(Sqlite.open(at.direct .. "/t.db"))
+    assert(assert(db:one("PRAGMA integrity_check")):text(1) == "ok")
+  end)
+end
+
+--- A write-ahead log needs memory that the readers share, which no socket carries: SQLite takes one with an exclusive
+--- lock, and keeps its journal without.
+local function test_a_write_ahead_log_needs_an_exclusive_lock(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    local alone = assert(Child.run({ program, "wal", at.disk .. "/w.db" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(alone.ok, tostring(alone.stderr))
+    assert(alone.stdout == "wal 1\n", alone.stdout)
+    local shared = assert(Child.run({ program, "shared-wal", at.disk .. "/s.db" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(shared.ok, tostring(shared.stderr))
+    assert(shared.stdout == "delete 1\n", shared.stdout)
+  end)
+end
