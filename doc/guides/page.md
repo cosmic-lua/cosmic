@@ -46,6 +46,10 @@ cosmic machine --page 8100 --socket computer.sock
 The other end can be in a sandbox as here, in a container, or on another
 computer.
 
+At a socket with the name `claude`, Claude Code itself answers, and the
+agent then does not need `computer` for it. [host.md](host.md) says what
+the program at that socket receives.
+
 The programs of the page find the sockets as files in `/run`, such as
 `/run/computer.sock` and `/run/anthropic.sock`. Each connection to such a
 file, and each opening of it, is a new connection on your computer.
