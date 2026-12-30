@@ -68,7 +68,7 @@ disk.py does.
 
 | message | what the client asks |
 | --- | --- |
-| `Tversion` | `msize` and `9P2000.L`. Answer with your `msize`. A new `Tversion` starts the session again. |
+| `Tversion` | `msize` and `9P2000.L`. Answer with your `msize`, at most the client's. A new `Tversion` starts the session again. |
 | `Tattach` | the root, at fid 0, with the attach name `""`. |
 | `Twalk` | at most 16 names. 0 names makes a copy of the fid. |
 | `Tgetattr` | all the fields. The client reads mode, size, nlink, mtime and ctime. |

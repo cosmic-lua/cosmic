@@ -690,9 +690,12 @@ local function converse(served: Served, files: Files, options: Options, conn: Ne
       -- A new version starts the session again.
       session:release()
       local version = message:str(2)
-      agreed = version:sub(1, #ninep.VERSION) == ninep.VERSION
-      session.msize = math.max(math.min(message:int(1), ninep.MOST), 4096)
-      answer = ninep.encode(ninep.Rversion, message.tag, { session.msize, if agreed then ninep.VERSION else "unknown" end })
+      -- The answer is at most what the client asked for, and a message too small to carry a walk is refused.
+      local msize = math.min(message:int(1), ninep.MOST)
+      agreed = version:sub(1, #ninep.VERSION) == ninep.VERSION and msize >= 4096
+      -- A session that is refused can still read the next Tversion.
+      session.msize = math.max(msize, 4096)
+      answer = ninep.encode(ninep.Rversion, message.tag, { msize, if agreed then ninep.VERSION else "unknown" end })
     elseif not agreed then
       answer = ninep.lerror(message.tag, EPROTO)
     elseif message.type == ninep.Tattach then

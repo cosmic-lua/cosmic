@@ -423,8 +423,9 @@ class Session:
                     for number in list(self.fids):
                         self.clunk(number)
                     LOCKS.release(id(self))
-                    self.msize = max(4096, min(msize, MOST))
-                    agreed = version.startswith(VERSION)
+                    # The answer is at most what the client asked for; a message too small for a walk is refused.
+                    self.msize = min(msize, MOST)
+                    agreed = version.startswith(VERSION) and self.msize >= 4096
                     self.reply(101, tag, [self.msize, VERSION if agreed else "unknown"])
                     continue
                 try:

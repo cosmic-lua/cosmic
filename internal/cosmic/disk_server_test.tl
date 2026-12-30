@@ -85,6 +85,8 @@ local function test_a_session_says_its_version_and_refuses_what_it_does_not_know
   serving(tmp, function(at: Serving)
     local conn <close> = assert(Net.connect(Net.unix(at.socket)))
     assert(ninep_fixture.ask(conn, ninep.Tversion, { ninep.MSIZE, "9P2000" }):str(2) == "unknown")
+    local small = ninep_fixture.ask(conn, ninep.Tversion, { 512, ninep.VERSION })
+    assert(small:int(1) == 512 and small:str(2) == "unknown", "a message too small for a walk was agreed to")
     assert(ninep_fixture.ask(conn, ninep.Tattach, { 0, ninep.NOFID, "", "", 0 }).type == ninep.Rlerror)
     ninep_fixture.attach(conn)
     -- Tauth: this disk has no authentication.
