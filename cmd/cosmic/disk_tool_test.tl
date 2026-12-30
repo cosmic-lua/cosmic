@@ -98,6 +98,12 @@ local function test_a_file_whose_lock_went_with_its_session_fails(tmp: string)
   local remote = remote_files.at(remote_files.served(Net.unix(socket)))
   assert(Fs.mkdirs(tmp .. "/n"))
   assert(volume_calls.mount(remote, tmp .. "/n"))
+  -- A fid that is clunked, or that a walk did not make, is given again, so the numbers stay small.
+  for _ = 1, 200 do
+    assert(sys.stat(tmp .. "/n/missing") == nil)
+    assert(sys.stat(tmp .. "/n") ~= nil)
+  end
+  assert(remote.last_fid < 20, tostring(remote.last_fid))
   local fd = assert(sys.open(tmp .. "/n/f", sys.O_RDWR | sys.O_CREAT, 0x1a4))
   assert(sys.flock(fd, "exclusive"))
   assert(sys.write(fd, "a"))

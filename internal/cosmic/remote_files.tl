@@ -202,6 +202,9 @@ local class RemoteFiles is Files
   mut msize: integer
   mut root: integer
   mut last_fid: integer
+  --- The fids of this session that were clunked, for new ones, so that their numbers stay small.
+  mut free_fids: mut {integer}
+  mut freed: mut {integer: boolean}
   --- The open files, by the number of their node.
   opens: mut {integer: Opened}
   --- The path of each node that was seen, by its number.
@@ -284,18 +287,35 @@ local class RemoteFiles is Files
     if told == nil or told.type ~= ninep.Rxattrwalk then return plain end
     local text = exchange(self.fd, ninep.encode(ninep.Tread, 1, { about, 0, told:int(1) }))
     local _ = exchange(self.fd, ninep.encode(ninep.Tclunk, 1, { about }))
+    self:reuse(about)
     if text == nil or text.type ~= ninep.Rread or text:str(1) == "" then return plain end
     return { why = text:str(1), errno = 0 }
   end
 
   function new_fid(self): integer
+    local fid = table.remove(self.free_fids)
+    if fid ~= nil then
+      self.freed[fid] = nil
+      return fid
+    end
     self.last_fid = self.last_fid + 1
     return self.last_fid
+  end
+
+  --- Gives the number `fid`, which no fid of this session has now, to a new one. A number that this session did not
+  --- give, as one of a session before, is not taken.
+  function reuse(self, fid: integer)
+    if fid > 0 and fid <= self.last_fid and self.freed[fid] == nil then
+      self.freed[fid] = true
+      self.free_fids[#self.free_fids + 1] = fid
+    end
   end
 
   function clunk(self, fid: integer)
     if fid >= 0 and self.fd >= 0 and self.pid == sys.getpid() then
       local _, _ = self:done(ninep.Tclunk, { fid })
+      -- A clunk that fails takes the fid all the same.
+      if self.fd >= 0 then self:reuse(fid) end
     end
   end
 
@@ -312,7 +332,7 @@ local class RemoteFiles is Files
     end
     local msize, unattached, unattached_errno = attach(fd, "")
     if msize == nil then return nil, unattached, unattached_errno end
-    self.fd, self.pid, self.msize, self.root, self.last_fid = fd, sys.getpid(), msize, 0, 0
+    self.fd, self.pid, self.msize, self.root, self.last_fid, self.free_fids, self.freed = fd, sys.getpid(), msize, 0, 0, {}, {}
     -- What the server tells of itself, if it is one of cosmic.
     self.whole, self.variables, self.explains = false, {}, false
     local about = self:new_fid()
@@ -320,6 +340,7 @@ local class RemoteFiles is Files
     if told ~= nil then
       local text, _, _ = answered(exchange(fd, ninep.encode(ninep.Tread, 1, { about, 0, told:int(1) })), ninep.Rread)
       local _ = exchange(fd, ninep.encode(ninep.Tclunk, 1, { about }))
+      self:reuse(about)
       for line in ((if text ~= nil then text:str(1) else "" end) .. "\n"):gmatch("([^\n]*)\n") do
         if line == "whole" then self.whole = true end
         if line == "error" then self.explains = true end
@@ -365,7 +386,7 @@ local class RemoteFiles is Files
       end
       local walked, walk_why, walk_errno = answered(reply, ninep.Rwalk)
       if walked == nil or #walked.qids < #some then
-        if from == fid then self:clunk(fid) end
+        if from == fid then self:clunk(fid) else self:reuse(fid) end
         if walked == nil then return nil, walk_why, walk_errno end
         return nil, refused(ENOENT)
       end
@@ -616,6 +637,7 @@ local class RemoteFiles is Files
     for _, fid in pairs(open.fids) do
       if fid >= 0 and self.fd >= 0 and self.pid == sys.getpid() then
         local clunked, why, errno = self:done(ninep.Tclunk, { fid })
+        if self.fd >= 0 then self:reuse(fid) end
         if not clunked and failed == nil then
           local said = self:explained(why, errno)
           failed, failed_errno = said.why, said.errno
@@ -965,7 +987,7 @@ function remote_files.at(served: string): RemoteFiles
   local holders: mut {Holder: integer} = setmetatable({}, { __mode = "k" })
   return {
     device = device_of(served), address = address_of(served), fd = -1, pid = 0, msize = ninep.MSIZE, root = 0,
-    last_fid = 0, opens = {}, paths = {}, holders = holders, last_holder = 0, levels = {}, flocked = {}, lost = {}, variables = {}, explains = false,
+    last_fid = 0, free_fids = {}, freed = {}, opens = {}, paths = {}, holders = holders, last_holder = 0, levels = {}, flocked = {}, lost = {}, variables = {}, explains = false,
     whole = false, served = served, locks = nil, log = nil, source = nil, snapshot = nil, key = nil,
     locked = false, placeholder = false, database_locks = {}, told = nil,
   }
