@@ -132,6 +132,8 @@ local interface Files
   --- As `lock`, where another process keeps the locks: true if `owner` got it, false if another holds it, or nil, why and
   --- an errno if it cannot be had at all.
   try_lock?: function(Files, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
+  --- Ends the connection of this process to the program that serves the files, which lets go of all it held there.
+  disconnect?: function(Files)
 end
 
 local record MountedFiles

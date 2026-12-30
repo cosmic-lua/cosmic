@@ -238,6 +238,10 @@ local class RemoteFiles is Files
     end
   end
 
+  function disconnect(self)
+    self:close_session()
+  end
+
   --- The descriptor of a new connection, which waits for each read and write.
   function dial(self): (integer) | (nil, string, integer)
     local conn, why = Net.connect(self.address)

@@ -2025,6 +2025,7 @@ local function read_table(table_: Table)
       from_table[disk.files] = nil
       local _ = VolumeCalls.unmount(disk.files)
       VolumeCalls.close(disk.files)
+      if disk.files.disconnect ~= nil then disk.files:disconnect() end
     end
   end
   for name, served in pairs(now) do

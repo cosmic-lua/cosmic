@@ -96,7 +96,7 @@ local class FunctionFiles is MountedFiles.Files
     return {
       device = self.device, answer = self.answer, asker = asker, shared = self.shared, opens = self.opens,
       served = self.served, whole = true, locks = nil, log = nil, source = nil, snapshot = nil, key = nil, locked = false,
-      placeholder = false, database_locks = {}, told = nil, reserved = nil, try_lock = nil, changes = nil,
+      placeholder = false, database_locks = {}, told = nil, reserved = nil, try_lock = nil, disconnect = nil, changes = nil,
     }
   end
 
@@ -393,7 +393,7 @@ function function_files.new(answer: Answer, asker: Asker, device: integer, serve
   return {
     device = device, answer = answer, asker = asker, shared = { drafts = {}, handles = {}, last = 0 }, opens = nil,
     served = served, whole = true, locks = nil, log = nil, source = nil, snapshot = nil, key = nil, locked = false,
-    placeholder = false, database_locks = {}, told = nil, reserved = nil, try_lock = nil, changes = nil,
+    placeholder = false, database_locks = {}, told = nil, reserved = nil, try_lock = nil, disconnect = nil, changes = nil,
   }
 end
 
