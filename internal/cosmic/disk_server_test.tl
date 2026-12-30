@@ -152,3 +152,24 @@ local function test_a_flock_goes_with_its_holder(tmp: string)
     end
   end)
 end
+
+--- A child that watches a file of the disk hears of a change that the server's program makes, and of one that another
+--- child makes through the disk.
+local function test_a_watch_hears_each_change_of_the_disk(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(at: Serving)
+    assert(Fs.write(at.direct .. "/watched", "first"))
+    local watcher <close> = assert(Child.start({ program, "watch", at.disk .. "/watched", "2" }, { stdout = "stream", timeout_ns = LONG }))
+    local lines = Stream.lines(assert(watcher.stdout_stream))
+    assert(lines:next() == "watching")
+    assert(Fs.write(at.direct .. "/watched", "by the server"))
+    local first = lines:next()
+    assert(first == "changed " .. at.disk .. "/watched", tostring(first))
+    local ran = assert(Child.run({ program, "write", at.disk .. "/watched", "by a child" }, { timeout_ns = LONG }))
+    assert(ran.ok, tostring(ran.stderr))
+    local second = lines:next()
+    assert(second == "changed " .. at.disk .. "/watched", tostring(second))
+    local ended = assert(watcher:wait())
+    assert(ended.code == 0, tostring(ended.code))
+  end)
+end

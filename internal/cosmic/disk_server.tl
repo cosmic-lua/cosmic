@@ -230,6 +230,9 @@ local class Served
   tasks: mut {Poll.Task: boolean}
   --- The sessions that have not ended.
   sessions: mut {Session: boolean}
+  --- How many changes the files had, and where those who watch wait for the next.
+  mut changed: integer
+  news: Poll.Notifier
   mut closed: boolean
 
   --- Stops taking connections, and ends each session, which lets go of what it holds at once: the files may close next.
@@ -300,6 +303,27 @@ local function streams(files: Files, options: Options, conn: Net.Conn, request: 
   telling:cancel()
 end
 
+--- Writes a byte to `conn` after each change of the files, until the watcher goes.
+local function tells(served: Served, conn: Net.Conn, request: {string})
+  if disk_wire.send(conn, ok(request[1] or "")) == nil then return end
+  local seen = served.changed
+  local telling = Poll.spawn(function()
+    while true do
+      while seen == served.changed do
+        if served.news:wait() == nil then return end
+      end
+      seen = served.changed
+      if conn:write("c") == nil then return end
+    end
+  end)
+  -- A watcher sends nothing: this ends as it goes.
+  while true do
+    local more = conn:read()
+    if more == nil or more == false then break end
+  end
+  telling:cancel()
+end
+
 --- Answers one connection until it ends.
 local function converse(served: Served, files: Files, options: Options, conn: Net.Conn)
   local session: Session = { files = files, options = options, counts = {}, holders = {}, databases = {} }
@@ -313,6 +337,10 @@ local function converse(served: Served, files: Files, options: Options, conn: Ne
     if request == nil then return end
     if request[2] == "attach" then
       streams(session.files, options, conn, request)
+      return
+    end
+    if request[2] == "watch" then
+      tells(served, conn, request)
       return
     end
     local reply: {string} = {}
@@ -330,7 +358,14 @@ end
 --- Serves `files` to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
 function disk_server.serve(files: Files, listener: Net.Listener, options?: Options): Served
   local given = options or {}
-  local served: Served = { listener = listener, tasks = {}, sessions = {}, closed = false }
+  local served: Served = { listener = listener, tasks = {}, sessions = {}, changed = 0, news = Poll.notifier(), closed = false }
+  -- Who watches here is told too.
+  local before = files.told
+  files.told = function()
+    if before ~= nil then before() end
+    served.changed = served.changed + 1
+    served.news:notify_all()
+  end
   served:spawn(function()
     while true do
       local conn, trouble = listener:accept()

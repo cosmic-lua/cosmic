@@ -41,6 +41,7 @@ local Poll = require("cosmic.poll")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
+local watch_also = require("internal.cosmic.watch_also")
 
 local task_cancelled = assert(Waits.cancelled, "watch: cosmic.poll sets cancelled as it loads")
 
@@ -50,6 +51,22 @@ local LINKS_MOST <const> = 40
 --- How often a path that changes as it is followed is begun again. Beneath /proc are links that lead nowhere and yet are
 --- there, which would be followed for ever.
 local TRIES_MOST <const> = 40
+
+--- Waits until the queue `fd` can be read, or a connection on which a disk that another program serves tells of its
+--- changes. Returns nil and a Failure as [`Poll.readable`] does.
+local function readable(fd: integer, timeout_ns?: integer): (true) | (nil, Failure)
+  local also = watch_also.fds(fd)
+  if #also == 0 then return Poll.readable(fd, timeout_ns) end
+  local fds: mut {integer} = { fd }
+  local events: mut {integer} = { sys.POLLIN }
+  for _, other in ipairs(also) do
+    fds[#fds + 1] = other
+    events[#events + 1] = sys.POLLIN
+  end
+  local ready, why = Poll.wait_any(fds, events, timeout_ns)
+  if ready == nil then return nil, why end
+  return true
+end
 
 --- One path that is watched.
 local record Place
@@ -326,7 +343,7 @@ local class Watcher
       if over then return nil, Failure.timeout() end
       local left = if ends ~= nil then math.max(ends - Clock.monotonic_ns(), 0) else nil end
       -- Where the last look is not sure, the other tasks run once and then it looks again.
-      local ready, wait_why = Poll.readable(self.fd, if self.unsure then 0 else left end)
+      local ready, wait_why = readable(self.fd, if self.unsure then 0 else left end)
       if ready == nil and not (self.unsure and wait_why.kind == "timeout") then
         return nil, wait_why
       end

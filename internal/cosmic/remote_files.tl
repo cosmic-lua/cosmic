@@ -69,6 +69,21 @@ local function take(fd: integer, count: integer): string?
 end
 
 --- The address in `served`, as [`remote_files.served`] made it.
+--- Sends `request`, the first message of a new connection `fd`, and takes its reply. Closes `fd` if it is refused.
+local function begin(fd: integer, request: {string}): (true) | (false, string, integer)
+  local reply: {string}? = nil
+  if put(fd, disk_wire.frame(request)) then
+    local head = take(fd, 8)
+    local size = if head ~= nil then disk_wire.size(head) else nil end
+    local body = if size ~= nil and size > 0 then take(fd, size) else nil end
+    if body ~= nil then reply = Packed.unpack(body) end
+  end
+  if reply ~= nil and reply[2] == "ok" then return true end
+  local _, _ = sys.close(fd)
+  if reply == nil then return false, GONE, 0 end
+  return false, reply[3] or "refused", disk_wire.errno_of(reply[4])
+end
+
 local function address_of(served: string): Net.Address
   local fields = Packed.unpack(served)
   if fields[1] == "tcp" then
@@ -264,20 +279,19 @@ local class RemoteFiles is Files
       request[#request + 1] = name
       request[#request + 1] = Env.get(name) or ""
     end
-    local reply: {string}? = nil
-    if put(fd, disk_wire.frame(request)) then
-      local head = take(fd, 8)
-      local size = if head ~= nil then disk_wire.size(head) else nil end
-      local body = if size ~= nil and size > 0 then take(fd, size) else nil end
-      if body ~= nil then reply = Packed.unpack(body) end
-    end
-    if reply == nil or reply[2] ~= "ok" then
-      local _, _ = sys.close(fd)
-      if reply == nil then return nil, GONE, 0 end
-      return nil, reply[3] or "refused", disk_wire.errno_of(reply[4])
-    end
+    local begun, why_not, errno_not = begin(fd, request)
+    if not begun then return nil, why_not, errno_not end
     -- The descriptor alone goes on, as one of a named pipe would: its reads wait, unless it was opened not to.
     if not how.waits then local _, _, _ = sys.set_nonblocking(fd, true) end
+    return fd
+  end
+
+  function changes(self): (integer) | (nil, string, integer)
+    local fd, why, errno = self:dial()
+    if fd == nil then return nil, why, errno end
+    local begun, why_not, errno_not = begin(fd, { "0", "watch" })
+    if not begun then return nil, why_not, errno_not end
+    local _, _, _ = sys.set_nonblocking(fd, true)
     return fd
   end
 

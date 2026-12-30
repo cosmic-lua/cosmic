@@ -3,12 +3,16 @@
 --- - "files DIR" makes, writes at an offset, renames and removes files in DIR, then prints what is there;
 --- - "sql DB COUNT" adds COUNT rows to the database DB, one transaction each, then prints how many rows it holds;
 --- - "hold FILE" holds an exclusive flock on FILE, prints "held", and waits until it is killed;
+--- - "watch FILE COUNT" prints "watching", then a line for each of COUNT changes of FILE;
+--- - "write FILE TEXT" writes TEXT to FILE;
 --- - "try FILE" prints "held" if it gets an exclusive flock on FILE at once, or the errno name if not.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Watch = require("cosmic.watch")
 -- A program must load this module to have its parent's disks.
 local _ = require("cosmic.volume")
 
@@ -48,6 +52,17 @@ local function main(words: {string}): integer
     files(path)
   elseif verb == "sql" then
     sql(path, math.tointeger(tonumber(data)) or 0)
+  elseif verb == "write" then
+    assert(Fs.write(path, data))
+  elseif verb == "watch" then
+    Poll.run(function()
+      local watch <close> = assert(Watch.open({ path }))
+      assert(Fs.stdout:write("watching\n"))
+      for _ = 1, math.tointeger(tonumber(data)) or 0 do
+        local changed = assert(watch:wait(Clock.seconds(20)))
+        assert(Fs.stdout:write("changed " .. table.concat(changed, " ") .. "\n"))
+      end
+    end)
   elseif verb == "hold" or verb == "try" then
     local fd = assert(sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4))
     local held, _, errno = sys.flock(fd, "exclusive", if verb == "try" then 0 else nil end)

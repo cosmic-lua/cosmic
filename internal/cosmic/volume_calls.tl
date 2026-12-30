@@ -18,6 +18,7 @@ local Poll = require("cosmic.poll")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
+local watch_also = require("internal.cosmic.watch_also")
 local Fs = require("cosmic.fs")
 
 local type Node = MountedFiles.Node
@@ -61,7 +62,12 @@ local record Queue
   mut asked: Files?
   --- The numbers that were not read yet.
   mut came: mut {integer}
+  --- The files that another program serves, by the descriptor that tells of their changes.
+  changes: mut {integer: Files}
 end
+
+--- The files whose `told` wakes the queues that hear them.
+local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
 
 --- The numbers past which no descriptor and no watch of the system is.
 local WATCHED_FROM <const> = 1 << 32
@@ -632,6 +638,10 @@ local function calls_close(fd: integer): (true) | (false, string, integer)
     for id in pairs(logs) do
       local _, _ = sys.watch_remove(fd, id)
     end
+    for changes in pairs(queue.changes) do
+      watch_also.remove(fd, changes)
+      local _, _ = real.close(changes)
+    end
     queues[fd] = nil
   end
   if open == nil then return real.close(fd) end
@@ -1199,8 +1209,17 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
     local those = queue.logs[id] or {}
     those[files] = true
     queue.logs[id] = those
-  elseif files.told == nil then
+  elseif files.changes ~= nil then
+    local changes, why, errno = files:changes()
+    if changes == nil then return nil, why, errno end
+    queue.changes[changes] = files
+    watch_also.add(fd, changes)
+  elseif not (hearing[files] == true) then
+    hearing[files] = true
+    -- A server of these files hears them too.
+    local before = files.told
     files.told = function()
+      if before ~= nil then before() end
       for one, other in pairs(queues) do
         if other.heard[files] == true then
           other.woken[files] = true
@@ -1219,7 +1238,7 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, asked = nil, came = {} }
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, asked = nil, came = {}, changes = {} }
   queues[fd] = queue
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
@@ -1283,6 +1302,20 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
   local queue = queues[fd]
   if got == nil then return nil, why, errno end
   if queue == nil then return got end
+  -- Each byte of a server says that its files changed; its end, that it is gone, which the marks then say.
+  for changes, files in pairs(queue.changes) do
+    while true do
+      local said, _, read_errno = real.read(changes, 4096)
+      if said == nil and (read_errno == sys.EAGAIN or read_errno == sys.EINTR) then break end
+      queue.woken[files] = true
+      if said == nil or said == "" then
+        queue.changes[changes] = nil
+        watch_also.remove(fd, changes)
+        local _, _ = real.close(changes)
+        break
+      end
+    end
+  end
   -- They stay for the next read where this one fails.
   local ids = queue.came
   for _, id in ipairs(got) do
@@ -1936,6 +1969,13 @@ function VolumeCalls.close(files: Files)
     end
     if #ended == 0 and queue.heard[files] ~= true then continue end
     queue.heard[files], queue.woken[files] = nil, nil
+    for changes, those in pairs(queue.changes) do
+      if those == files then
+        queue.changes[changes] = nil
+        watch_also.remove(fd, changes)
+        local _, _ = real.close(changes)
+      end
+    end
     for _, number in ipairs(ended) do
       queue.watched[number] = nil
       queue.came[#queue.came + 1] = -number

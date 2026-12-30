@@ -81,6 +81,9 @@ local interface Files
   --- those who watch.
   mut told?: function()
 
+  --- Returns a descriptor of the system that can be read after each change of these files, also one that another
+  --- program makes. It never waits. Only files that another program serves have it.
+  changes?: function(Files): (integer) | (nil, string, integer)
   --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
   --- cannot be watched is refused.
   marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
