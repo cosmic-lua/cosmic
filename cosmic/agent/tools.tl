@@ -30,6 +30,7 @@ local Failure = require("cosmic.failure")
 local AgentGithub = require("cosmic.agent.github")
 local type AgentEdit = require("cosmic.edit")
 local Json = require("cosmic.json")
+local Mcp = require("cosmic.mcp")
 local Poll = require("cosmic.poll")
 local RunText = require("cosmic.agent.run_text")
 local Sandbox = require("cosmic.sandbox")
@@ -149,9 +150,8 @@ local record Tools
   --- A tool definition: its metadata for the model and its implementation. Create one to add a custom tool to an
   --- agent.
   ---
-  ---     local none: {string: Json.Value} = {}
   ---     local now: Tools.Tool = { name = "now", snippet = "Say the time", guidelines = {},
-  ---       description = "The time, in seconds since 1970.", schema = { type = "object", properties = none },
+  ---       description = "The time, in seconds since 1970.", schema = Mcp.object_schema({}),
   ---       run = function(_: Tools.Object, _: Tools.Context): Tools.Result
   ---         return { text = tostring(Clock.now_ns() // Clock.seconds(1)), is_error = false }
   ---       end }
@@ -165,7 +165,8 @@ local record Tools
     guidelines: {string}
     --- What the model reads of it in the request.
     description: string
-    --- The JSON schema of its input.
+    --- The JSON schema of its input, such as an [`Mcp.object_schema`]. Its text must be the same in each process, or the
+    --- model's prompt cache misses. `pairs` gives another order in each process, so sort a list that is built with it.
     schema: Object
     --- Runs the tool in `context`. Never raises; returns an error result on failure.
     run: function(input: Object, context: Context): Result
@@ -843,14 +844,6 @@ local function integer_field(about: string): Json.Value
   return { type = "integer", description = about }
 end
 
-local function schema(properties: {string: Json.Value}, required: {string}): Tools.Object
-  local names: mut {Json.Value} = {}
-  for _, r in ipairs(required) do
-    names[#names + 1] = r
-  end
-  return { type = "object", properties = properties, required = Json.array(names) }
-end
-
 --- What sessions.db holds, as Host.history tells the model.
 local KEPT_TABLES <const> = "Tables: sessions (id, cwd, started (Unix time), model); messages (session, seq, " ..
   "message: the API's JSON); outputs (id, session, tool, input (JSON), text, is_error); outputs_fts, trigram " ..
@@ -878,7 +871,7 @@ local ALL <const>: {Tools.Tool} = {
         "or find what was seen before with Host.history, rather than running a command or fetching again." },
     -- The words are the text template run_text.tmpl (cosmic.template).
     description = RUN_TEXT,
-    schema = schema({
+    schema = Mcp.object_schema({
       code = string_field("The cosmic program, as the body of a file"),
       title = string_field("What this program does, in 3 to 8 words (\"Count the open orders\"): give it always, " ..
           "since the person reads it in place of the code"),

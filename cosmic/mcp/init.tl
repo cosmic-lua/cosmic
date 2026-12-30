@@ -503,7 +503,8 @@ function Mcp.elicit_url(message: string, url: string): Mcp.Elicitation
 end
 
 --- Returns a JSON Schema for an object with the given `properties` and no other properties. Any property named in
---- `required` must be present.
+--- `required` must be present. The schema lists the required names in byte order, whatever the order of `required`, so the
+--- same tool has the same text in each process. A model's prompt cache depends on that text.
 function Mcp.object_schema(properties: {string: Json.Value}, required?: {string}): {string: Json.Value}
   local schema: mut {string: Json.Value} = {
     type = "object",
@@ -511,10 +512,11 @@ function Mcp.object_schema(properties: {string: Json.Value}, required?: {string}
     additionalProperties = false,
   }
   if required ~= nil and #required > 0 then
-    local names: mut {Json.Value} = {}
+    local names: mut {string} = {}
     for _, name in ipairs(required) do
       names[#names + 1] = name
     end
+    table.sort(names)
     schema["required"] = Json.array(names)
   end
   return schema
