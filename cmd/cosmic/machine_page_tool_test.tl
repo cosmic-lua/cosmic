@@ -9,13 +9,17 @@ local Cases = require("cmd.cosmic.machine_page_fixture")
 
 Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
+--- The machines of the hosts. A handle that is collected ends its child, so each is kept until this program ends.
+local machines: mut {Child.Handle} = {}
+
 --- Starts the host, with a machine of its own as the socket `computer`, which the host carries as any other.
 local function start(words: {string}, options: Child.Options): Child.Handle
   local at = assert(options.cwd) .. "/computer.sock"
   local machine = Test.cosmic({ "machine", "--listen", at }, {
     env = options.env, cwd = options.cwd, ends_with_parent = true, timeout_ns = options.timeout_ns,
   })
-  local _ = assert(Child.start(machine.argv, machine.options))
+  local handle = assert(Child.start(machine.argv, machine.options))
+  machines[#machines + 1] = handle
   for _ = 1, 600 do
     if Fs.stat(at) ~= nil then break end
     assert(Clock.sleep(Clock.ms(50)))
@@ -46,6 +50,9 @@ local function test_needs_a_key(tmp: string) Cases.needs_a_key(start, tmp) end
 
 --- The page connects to a Unix socket by its path.
 local function test_connects(tmp: string) Cases.connects(start, tmp) end
+
+--- The socket `computer` carries much to a Unix socket and back, as the app sends it.
+local function test_carries_much(tmp: string) Cases.carries_much(start, tmp) end
 
 --- The bytes of a Unix socket reach the page, and the end of each direction does too.
 local function test_carries_a_socket(tmp: string) Cases.carries_a_socket(start, tmp, "computer") end

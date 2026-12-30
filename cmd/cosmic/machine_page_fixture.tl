@@ -5,6 +5,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -358,6 +359,60 @@ function Cases.connects(host: Cases.Start, tmp: string)
       all = told(socket, assert(Json.encode({ id = "c", connect = path .. ".none" })) .. "\n")
       assert(all == "error, exit 126", all)
       assert(socket:close())
+    end)
+  end)
+  assert(listener:close())
+end
+
+--- The socket `computer` carries much to a Unix socket and back: 1 MiB in inputs of 64 KiB, as the app sends them.
+function Cases.carries_much(host: Cases.Start, tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/echo.sock"
+  local listener = assert(Net.listen(Net.unix(path)))
+  with(host, tmp, {}, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      Poll.spawn(function()
+        local conn = assert(listener:accept(Clock.seconds(30)))
+        while true do
+          local got, why = conn:read()
+          assert(got ~= nil, tostring(why))
+          if got == false then break end
+          assert(conn:write(got))
+        end
+        assert(conn:shutdown("write"))
+      end)
+      local socket = assert(open(page, "computer", headers))
+      -- Each block differs, so bytes out of order show.
+      local blocks: mut {string} = {}
+      for i = 1, 16 do
+        blocks[#blocks + 1] = ("%04d"):format(i):rep(1 << 14)
+      end
+      local all = table.concat(blocks)
+      assert(socket:send(assert(Json.encode({ id = "much", connect = path })) .. "\n", "binary"))
+      Poll.spawn(function()
+        for _, block in ipairs(blocks) do
+          assert(socket:send(assert(Json.encode({ id = "much", input = Codec.base64(block) })) .. "\n", "binary"))
+        end
+        assert(socket:send('{"id":"much","eof":true}\n', "binary"))
+      end)
+      local bytes, back, ended = "", {}, nil
+      while ended == nil do
+        local message, why = socket:receive(Clock.seconds(30))
+        assert(message ~= nil, tostring(why))
+        bytes = bytes .. message.data
+        for line in bytes:gmatch("([^\n]*)\n") do
+          local event = assert(Json.decode_object(line))
+          local output = Json.string_of(event["output"])
+          if output ~= nil then back[#back + 1] = assert(Codec.unbase64(output)) end
+          if event["error"] ~= nil then ended = Json.string_of(event["error"]) or "error" end
+          if event["exit"] ~= nil then ended = ended or "" end
+        end
+        bytes = bytes:match("[^\n]*$") or ""
+      end
+      assert(ended == "", ended)
+      local got = table.concat(back)
+      assert(got == all, tostring(#got) .. " of " .. tostring(#all) .. " bytes came back")
     end)
   end)
   assert(listener:close())
