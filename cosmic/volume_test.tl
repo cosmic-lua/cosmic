@@ -57,6 +57,50 @@ local function test_files_are_written_read_and_listed(tmp: string)
   assert(names(tmp) == "")
 end
 
+--- More than one transaction of files, new ones and ones that exist.
+local function test_many_files_are_written_at_once(tmp: string)
+  local home = tmp .. "/home"
+  local _ <close> = mounted(home)
+  assert(Fs.write(home .. "/long", ("x"):rep(50000)))
+  assert(Fs.symlink("deep", home .. "/link"))
+  assert(Fs.mkdirs(home .. "/deep"))
+  local texts: mut {string: string} = { long = "short", ["link/a/b"] = "by a link", empty = "" }
+  for i = 1, 300 do
+    texts[("many/%d/%d"):format(i % 7, i)] = ("%d "):format(i):rep(1000)
+  end
+  assert(Volume.write_files(home, texts))
+  for name, text in pairs(texts) do
+    assert(read(home .. "/" .. name) == text, name)
+  end
+  assert(read(home .. "/deep/a/b") == "by a link")
+  local here, there = assert(Fs.stat(home .. "/empty")), assert(Fs.stat(home .. "/deep/a"))
+  assert(Fs.write(home .. "/plain", ""))
+  assert(Fs.mkdirs(home .. "/folder"))
+  assert(here.mode == assert(Fs.stat(home .. "/plain")).mode and there.mode == assert(Fs.stat(home .. "/folder")).mode)
+end
+
+local function test_files_that_cannot_be_written_are_named(tmp: string)
+  local home = tmp .. "/home"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(home))
+  assert(Fs.mkdirs(home .. "/folder"))
+  assert(Fs.symlink(tmp, home .. "/out"))
+  local function refused(directory: string, name: string): string
+    local done, why = Volume.write_files(directory, { a = "first", [name] = "text" })
+    assert(done == nil, name)
+    return tostring(why)
+  end
+  assert(refused(home, "folder"):find(home .. "/folder", 1, true) ~= nil)
+  assert(refused(home, "out/file"):find("/out", 1, true) ~= nil and Fs.stat(tmp .. "/file") == nil)
+  assert(refused(home, "folder/../a/b"):find("/a/b", 1, true) ~= nil)
+  assert(Fs.stat(home .. "/a") == nil)
+  assert(refused(tmp, "b"):find("no volume is mounted here", 1, true) ~= nil)
+  local past <close> = assert(volume:at(assert(volume:snapshot()).id))
+  assert(past:mount(tmp .. "/past"))
+  local _ = refused(tmp .. "/past", "b")
+  assert(Volume.write_files(home, {}))
+end
+
 --- A file and its marks have their new names at once, or both keep the old ones.
 local function test_a_file_moves_with_its_marks_in_one_change(tmp: string)
   local home = tmp .. "/home"

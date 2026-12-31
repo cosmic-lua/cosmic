@@ -338,6 +338,7 @@ local function made(tree: FileTree.Tree, served: string?): ServedFiles
     locked = false,
     placeholder = false,
     told = nil,
+    batch = nil,
     database_locks = {},
     drafts = {},
     handles = {},

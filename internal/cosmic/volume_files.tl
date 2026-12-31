@@ -250,6 +250,10 @@ local class VolumeFiles is MountedFiles.Files
     return false, broken(why)
   end
 
+  function batch(self, work: function(): (string, integer) | (nil)): (true) | (false, string, integer)
+    return self:change(function(_: Files): (string, integer) | (nil) return work() end)
+  end
+
   function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
     local marks: mut {integer: MountedFiles.Mark} = {}
     -- What wakes a watch of a volume is a write to its log, which comes before the commit is there to read. So this takes
