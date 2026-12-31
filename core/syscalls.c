@@ -271,7 +271,11 @@ COSMIC_SYSCALL(process_path, 1) {
 COSMIC_SYSCALL(process_memory, 1) {
   lua_Integer pid = luaL_checkinteger(L, 1);
   if (pid <= 0 || pid > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
+#if defined(__APPLE__)
   return memory_of(L, (pid_t)pid);
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
 }
 
 COSMIC_SYSCALL(processes, 0) {
@@ -302,16 +306,17 @@ COSMIC_SYSCALL(process_about, 1) {
   lua_Integer pid = luaL_checkinteger(L, 1);
   if (pid <= 0 || pid > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
 #if defined(__APPLE__)
-  struct proc_bsdinfo info;
+  struct proc_bsdshortinfo info;
   struct proc_vnodepathinfo at;
   errno = 0;
-  if (proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &info, (int)sizeof info) < (int)sizeof info) return cosmic_fail(L, errno != 0 ? errno : ESRCH);
+  /* The 1 asks for one that has ended too. */
+  if (proc_pidinfo((int)pid, PROC_PIDT_SHORTBSDINFO, 1, &info, (int)sizeof info) < (int)sizeof info) return cosmic_fail(L, errno != 0 ? errno : ESRCH);
   lua_createtable(L, 0, 5);
-  lua_pushinteger(L, (lua_Integer)info.pbi_ppid);
+  lua_pushinteger(L, (lua_Integer)info.pbsi_ppid);
   lua_setfield(L, -2, "parent");
-  lua_pushinteger(L, (lua_Integer)info.pbi_pgid);
+  lua_pushinteger(L, (lua_Integer)info.pbsi_pgid);
   lua_setfield(L, -2, "group");
-  lua_pushboolean(L, info.pbi_status == SZOMB);
+  lua_pushboolean(L, info.pbsi_status == SZOMB);
   lua_setfield(L, -2, "ended");
   if (proc_pidinfo((int)pid, PROC_PIDVNODEPATHINFO, 0, &at, (int)sizeof at) == (int)sizeof at && at.pvi_cdir.vip_path[0] != '\0') {
     lua_pushstring(L, at.pvi_cdir.vip_path);

@@ -2179,10 +2179,10 @@ export class Host {
 
   /** What is ready to be read once the process `one` has ended. */
   exit(one) { return {kind: 'stream', holders: 0, exits: one, chunk: new Uint8Array(), readable: () => one.status !== null, writable: () => false, close() {}, read: () => 0, write: () => refuse(E.BADF)}; }
-  /** The files of /dev/process/, by which core/wasm/process.c asks for processes: what is asked is done as the file is
-   *  opened, or, where a program is handed over, as the answer is read. */
   /** Whether this program may signal another, and so know of it. One that is held signals what is held as it is: itself, and what it started. */
   signals_to({parent, host}) { return this.policies.every(one => host ? host.policies.includes(one) : parent === this.pid); }
+  /** The files of /dev/process/, by which core/wasm/process.c asks for processes: what is asked is done as the file is
+   *  opened, or, where a program is handed over, as the answer is read. */
   process(what) {
     const [name, ...words] = what.split(':'), number = at => Number(words[at]), {shared} = this;
     const says = text => ({kind: 'stream', holders: 0, chunk: typeof text === 'string' ? encoder.encode(text) : text, readable: () => true, writable: () => true, close() {},
@@ -2253,7 +2253,7 @@ export class Host {
       case 'about': {
         const one = shared.table.get(number(0));
         if (!one || !this.signals_to(one)) refuse(E.SRCH);
-        const {args = [], env = {}} = one.host ?? {}, list = Object.entries(env).map(entry => entry.join('='));
+        const {args = [], env = {}} = (one.status === null && one.host) || {}, list = Object.entries(env).map(entry => entry.join('='));
         return says([one.parent, one.group, Number(one.status !== null), args.length, ...args, ...list].map(word => word + '\0').join(''));
       }
       case 'kill': {

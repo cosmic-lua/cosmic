@@ -673,13 +673,13 @@ COSMIC_SYSCALL(process_path, 1);
 COSMIC_SYSCALL(processes, 0);
 
 /*
- * --- Returns the bytes that the system keeps of a process's start: on macOS
- * --- its KERN_PROCARGS2 (the count of its words, its program, its words and
- * --- its environment), on Linux its /proc/<pid>/environ.
+ * --- Returns the bytes that macOS keeps of a process's start, its
+ * --- KERN_PROCARGS2: the count of its words, its program, its words and its
+ * --- environment. On macOS only, as `processes`.
  * ---@param pid integer the process id; one that is not positive raises
  * ---@return string|nil bytes the bytes, or nil on failure
  * ---@return string error what went wrong, when bytes is nil
- * ---@return integer errno the error number, when bytes is nil
+ * ---@return integer errno the error number, when bytes is nil: ENOSYS where it is not macOS
  */
 COSMIC_SYSCALL(process_memory, 1);
 

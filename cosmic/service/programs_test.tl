@@ -53,9 +53,9 @@ end
 
 --- Each system's own form.
 local function test_what_the_systems_say()
-  local start = programs.of_macos(string.pack("<i4", 2) .. "/bin/sh\0\0\0\0sh\0\0A=b\0C=\0\0apple\0")
+  local start = programs.of_macos(string.pack("<i4", 2) .. "/bin/sh\0\0\0\0sh\0\0A=b\0\0\0C=\0\0apple\0")
   assert(#start.words == 2 and start.words[1] == "sh" and start.words[2] == "")
-  assert(table.concat(start.env, " ") == "A=b C=")
+  assert(table.concat(start.env, " ") == "A=b C= apple")
   assert(#programs.of_macos("").words == 0)
   local about = assert(programs.of_linux("7 (a) R 1 (b)) Z 3 5 5 0 -1", "a\0b c\0", "A=b\0", nil))
   assert(about.parent == 3 and about.group == 5 and about.ended and about.words[2] == "b c" and about.env[1] == "A=b")

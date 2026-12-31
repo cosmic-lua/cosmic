@@ -57,7 +57,7 @@ local function parts_of(text: string): mut {string}
 end
 
 --- The words and the environment in what macOS keeps of the start of a program: how many words there are, the path of the
---- program, zeros, the words, and then the environment up to an empty text.
+--- program, zeros, the words, and then the environment, with more texts of the system after it.
 function programs.of_macos(memory: string): Start
   local words, env: mut {string}, mut {string} = {}, {}
   if #memory < 4 then return { words = words, env = env } end
@@ -67,8 +67,8 @@ function programs.of_macos(memory: string): Start
     if #words < count then
       words[#words + 1] = part
     else
-      if part == "" then break end
-      env[#env + 1] = part
+      -- A value that the program has unset is zeros now.
+      if part ~= "" then env[#env + 1] = part end
     end
   end
   return { words = words, env = env }

@@ -8,7 +8,9 @@
 ---
 --- - `PID/status`: one JSON object on a line: `pid`, `parent`, `group` (its process group), `state` ("running", or "ended" while the
 ---   program that started it has not asked how), `dir`, its directory, and `words`, what it was started with. `dir` is missing
----   and `words` is empty where the system does not tell them, as for another user's program.
+---   and `words` is empty where the system does not tell them, as for another user's program. `dir` is the directory that the
+---   program began in, if that is in a volume or in served files, or if it runs in a page or app: the system knows no later
+---   one. A byte that is no UTF-8 is U+FFFD here and in `ns`.
 --- - `PID/ns`: the directories that it was given at its start by programs of cosmic, one JSON object on each line, in the order
 ---   in which they were put there: `path`, and `from`, which is the database of a [`cosmic.volume`], or for served files the
 ---   socket, the address or the URL. A `from` with a slash at its end is a folder of sockets ([`Directory.mount_services`]).
@@ -22,6 +24,7 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local programs = require("internal.cosmic.programs")
 local Service = require("cosmic.service")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
 
@@ -38,9 +41,14 @@ end
 local function status(pid: integer): (string) | (nil, Failure)
   local about, why = programs.about(pid)
   if about == nil then return nil, why end
+  local words: mut {string} = {}
+  for i, word in ipairs(about.words) do
+    words[i] = String.as_utf8(word)
+  end
+  local dir = programs.began(about.env) or about.dir
   local value: Status = {
     pid = pid, parent = about.parent, group = about.group, state = if about.ended then "ended" else "running" end,
-    dir = programs.began(about.env) or about.dir, words = Json.array(about.words),
+    dir = if dir ~= nil then String.as_utf8(dir) else nil end, words = Json.array(words),
   }
   return assert(Json.encode_any(value)) .. "\n"
 end
@@ -50,7 +58,7 @@ local function namespace(pid: integer): (string) | (nil, Failure)
   if about == nil then return nil, why end
   local lines: mut {string} = {}
   for i, mounted in ipairs(programs.mounts(about.env)) do
-    lines[i] = assert(Json.encode_any(mounted)) .. "\n"
+    lines[i] = assert(Json.encode_any({ ...mounted, path = String.as_utf8(mounted.path), from = String.as_utf8(mounted.from) })) .. "\n"
   end
   return table.concat(lines)
 end
@@ -87,9 +95,11 @@ end
 --- as they are opened.
 function Programs.open(): Service.At
   return Service.folder({}, {
-    names = function(): {string}
+    names = function(): ({string}) | (nil, Failure)
       local names: mut {string} = {}
-      for i, pid in ipairs(assert(programs.list())) do
+      local pids, why = programs.list()
+      if pids == nil then return nil, why end
+      for i, pid in ipairs(pids) do
         names[i] = tostring(pid)
       end
       return names
