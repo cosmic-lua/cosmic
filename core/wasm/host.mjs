@@ -875,6 +875,8 @@ class Cipher {
   }
 }
 const NO_ID = new Uint8Array(16);
+// What a browser says of a file that another worker has open. The second is Safari's.
+const FILE_IS_HELD = new Set(['NoModificationAllowedError', 'InvalidStateError']);
 
 /** One file of the pool, `number` its name there. Each block of its bytes is sealed; the last is as long as what it holds. A block half
  *  written opens as none, so what is written waits in `dirty` until the pool commits it ([`PrivateFiles`]' `commit`). */
@@ -1130,7 +1132,7 @@ export class PrivateFiles {
       await files.refill();
     } catch (error) {
       files.close();
-      if (error.name !== 'NoModificationAllowedError') throw error;
+      if (!FILE_IS_HELD.has(error.name)) throw error;
       throw new Error(`the files "${name}" are open in another tab or worker: close it, then load this page again`);
     }
     return files;
@@ -1139,7 +1141,7 @@ export class PrivateFiles {
     const file = await this.directory.getFileHandle(String(name), {create: true});
     let handle;
     while (!handle) try { handle = await file.createSyncAccessHandle(); } catch (error) {
-      if (error.name !== 'NoModificationAllowedError' || performance.now() > this.until) throw error;
+      if (!FILE_IS_HELD.has(error.name) || performance.now() > this.until) throw error;
       await new Promise(done => setTimeout(done, 20));
     }
     if (this.closed) {
