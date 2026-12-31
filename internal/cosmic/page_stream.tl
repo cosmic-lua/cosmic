@@ -9,7 +9,8 @@
 --- - `listen:<host>:<port>:<backlog>`, a port of the page's own loopback to listen at, 0 for one the page picks: it is
 ---   readable while a connection waits, what it reads is the port, and `accept:<port>` takes the connection. A program of the
 ---   page reaches it by `tcp:` and a loopback address, and the page itself by the host's `connect`;
---- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere;
+--- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere. The socket file of a program of the page
+---   is no such path: it is a file that names a port of the loopback ([`Pages.listen_at`]);
 --- - `hidden:`, open while the terminal of the program shows nothing of what is typed ([`internal.cosmic.unseen`]); refused
 ---   where the program reads no terminal;
 --- - `ws:` and `wss:` URLs, a WebSocket of the browser's, whose subprotocols stand after a `#`.
@@ -27,6 +28,7 @@ local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
 local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
 local type Stream = require("cosmic.stream")
 local Wasm = require("internal.cosmic.wasm")
 local raw_socket = require("internal.cosmic.socket")
@@ -204,12 +206,60 @@ function Pages.listen(host: string, port: integer, backlog: integer): (integer, 
   return fd, got
 end
 
---- The next connection to the listener at `address`; a [`Failure`] with EAGAIN where none waits.
-function Pages.accept(address: raw_socket.Address, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
-  local stream, why = Pages.open("accept:" .. tostring(address.port))
+--- The next connection to the listener at `address`, which has `port` of the page's loopback; a [`Failure`] with EAGAIN
+--- where none waits.
+function Pages.accept(port: integer, address: raw_socket.Address, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
+  local stream, why = Pages.open("accept:" .. tostring(port))
   if stream == nil then return nil, why end
-  -- Whoever connects is in this page, and has no port of its own.
-  return Connection.over(stream, address, timeout_ns, { kind = "tcp", host = "127.0.0.1", port = 0 }, stream.fd)
+  -- Whoever connects is in this page, and has no address of its own.
+  local peer: raw_socket.Address = if address.kind == "tcp" then { kind = "tcp", host = "127.0.0.1", port = 0 } else { kind = "unix", path = "" } end
+  return Connection.over(stream, address, timeout_ns, peer, stream.fd)
+end
+
+--- Says what a socket file of a program is: these words, the port and a newline are all that is in it.
+local SOCKET_FILE <const> = "listens at port "
+
+--- The port of the listener whose file is at `path`, or nil and an errno: ENOTSOCK if something else is there.
+function Pages.port_at(path: string): (integer) | (nil, integer)
+  local there, _, missing = sys.stat(path)
+  if there == nil then return nil, missing end
+  if there.kind ~= "file" or there.size > 64 then return nil, raw_socket.ENOTSOCK end
+  local fd, _, unread = sys.open(path, sys.O_RDONLY)
+  if fd == nil then return nil, unread end
+  local text, _, errno = sys.read(fd, 64)
+  local _, _ = sys.close(fd)
+  if text == nil then return nil, errno end
+  local port = if text:sub(1, #SOCKET_FILE) == SOCKET_FILE then math.tointeger(tonumber(text:sub(#SOCKET_FILE + 1))) else nil end
+  if port == nil then return nil, raw_socket.ENOTSOCK end
+  return port
+end
+
+--- Listens at a file that this makes at `path`, and gives the descriptor to wait on, and the port. The port is past those
+--- that an address can name, and is drawn by chance, so a file that a program left behind leads to no other listener.
+function Pages.listen_at(path: string, backlog: integer, mode?: integer): (integer, integer) | (nil, Failure)
+  local drawn, undrawn = Rand.entropy(4)
+  if drawn == nil then return nil, undrawn end
+  local fd, port = Pages.listen("127.0.0.1", (string.unpack("<I4", drawn) & 0x7fffffff) | (1 << 16), backlog)
+  if fd == nil then return nil, port end
+  local file, why, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 0x1ff)
+  if file ~= nil then
+    local written, unwritten, number = sys.write(file, SOCKET_FILE .. tostring(port) .. "\n")
+    local _, _ = sys.close(file)
+    if written ~= nil then return fd, port end
+    why, errno = unwritten, number
+    local _, _ = sys.unlink(path)
+  end
+  local _, _ = sys.close(fd)
+  return nil, Failure.of_errno(errno, why)
+end
+
+--- Removes the file at `path`, unless it is no longer that of the listener at `port`.
+function Pages.forget(path: string, port: integer)
+  local there, _ = sys.lstat(path)
+  -- A link that has the name is somebody else's.
+  if there ~= nil and there.kind == "file" and Pages.port_at(path) == port then
+    local _, _ = sys.unlink(path)
+  end
 end
 
 return Pages

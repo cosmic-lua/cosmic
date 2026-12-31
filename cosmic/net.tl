@@ -145,6 +145,8 @@ local class SocketListener
   socket?: raw_socket.Socket
   --- Internal: see `socket`.
   fd: integer
+  --- Internal: in a web page, the port of its loopback.
+  port?: integer
   --- Internal: see `socket`.
   mut open: boolean
   -- Set by [`set_timeout`], and given to each connection accepted after.
@@ -172,8 +174,9 @@ local class SocketListener
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.closed("net: the listener is closed") end
-      if self.socket == nil then
-        local connection, trouble = Pages.accept(self.address, self.limit)
+      local port = self.port
+      if port ~= nil then
+        local connection, trouble = Pages.accept(port, self.address, self.limit)
         if connection ~= nil then return connection end
         if trouble.errno ~= raw.EAGAIN then return nil, trouble end
       else
@@ -195,6 +198,8 @@ local class SocketListener
     Poll.closing(self.fd)
     local socket = self.socket
     if socket == nil then
+      local path, port = self.address.path, self.port
+      if path ~= nil and port ~= nil then Pages.forget(path, port) end
       local ok, why, errno = sys.close(self.fd)
       if not ok then return nil, refusal(errno, named(self.address) .. ": " .. why) end
       return true
@@ -476,7 +481,7 @@ local record Net
   --- What a unix listener does when a file already exists at its path. "refuse" fails with "Address in use".
   --- "replace" takes over a stale socket file (one that refuses a connect because no server listens there) by
   --- removing it and binding again. The probe is a real connect, so a live server accepts it and sees it close at
-  --- once. Any result other than a refused connect counts as a live server and fails with "Address in use", as does a
+  --- once. In a web page the probe is whether the port that the file names is free, which the server does not see. Any result other than a refused connect counts as a live server and fails with "Address in use", as does a
   --- file that changes during the check. A connect refused by file permissions fails with "Permission denied". A
   --- non-socket file fails with "Not a socket" (ENOTSOCK), including symlinks, which are never followed. In every
   --- failure case, the existing file is left alone. When two listeners replace the same path at once, one listens and
@@ -763,7 +768,7 @@ local function new_listener(socket: raw_socket.Socket, address: Net.Address,
                             timeout_ns: integer?): Opened
   local fd = socket:fd()
   local listener: SocketListener = {
-    address = address, socket = socket, fd = fd, open = true, limit = timeout_ns }
+    address = address, socket = socket, fd = fd, port = nil, open = true, limit = timeout_ns }
   return { listener = listener, fd = fd }
 end
 
@@ -1020,6 +1025,35 @@ local class DirectoryLock
   end
 end
 
+--- Opens a unix listener in a web page, where the socket file is a plain file that names a port of the page's loopback.
+local function listening_at(path: string, backlog: integer, opts: Net.ListenOptions, replace: boolean): (Opened) | (nil, Failure)
+  -- From the root, as the program can go to another directory before it closes the listener.
+  local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
+  local fd, port = Pages.listen_at(whole, backlog, opts.mode)
+  if fd == nil and port.errno == sys.EEXIST then
+    local errno = raw.EADDRINUSE
+    if replace then
+      local held, other = Pages.port_at(whole)
+      if held == nil then
+        errno = other
+      else
+        -- A port that is free has no listener.
+        local free, _ = Pages.listen("127.0.0.1", held, 1)
+        if free ~= nil then
+          local _, _ = sys.close(free)
+          Pages.forget(whole, held)
+          fd, port = Pages.listen_at(whole, backlog, opts.mode)
+        end
+      end
+    end
+    if fd == nil then
+      return nil, Failure.within(refusal(errno, Failure.system(errno).message .. taken_hint(errno, replace)), path)
+    end
+  end
+  if fd == nil then return nil, Failure.within(port, path) end
+  return { listener = { address = Net.unix(whole), socket = nil, fd = fd, port = port, open = true, limit = opts.timeout_ns }, fd = fd }
+end
+
 --- Opens a listener like [`Net.listen`] and returns it with its descriptor, or nil and a Failure carrying the failing
 --- syscall's errno. Raises at `level` above its caller.
 local function listening(address: Net.Address, opts: Net.ListenOptions,
@@ -1036,7 +1070,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
     local host = assert(address.host)
     local fd, port = Pages.listen(host, assert(address.port), backlog)
     if fd == nil then return nil, port end
-    return { listener = { address = Net.tcp(host, port), socket = nil, fd = fd, open = true, limit = opts.timeout_ns }, fd = fd }
+    return { listener = { address = Net.tcp(host, port), socket = nil, fd = fd, port = port, open = true, limit = opts.timeout_ns }, fd = fd }
   end
   local replace = opts.stale == "replace"
   local lock <close>: DirectoryLock = { fd = -1 }
@@ -1045,6 +1079,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
     local held, why = lock:hold(path)
     if not held then return nil, Failure.within(why, path) end
   end
+  if path ~= nil and Wasm.here then return listening_at(path, backlog, opts, replace) end
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
@@ -1071,8 +1106,8 @@ end
 --- Listens at `address`. A unix listener creates its socket file and fails if the path already exists (including a
 --- socket file left by a listener that did not close) rather than taking the path from whatever holds it. A TCP
 --- listener fails with "Address in use" if another listener holds the port. Its `address` holds the bound port. In a
---- web page, a TCP listener binds only to loopback for the page and its other programs, and unix listeners are not
---- available.
+--- web page, both kinds are for the page and its other programs alone: a TCP listener binds only to loopback, and the socket
+--- file of a unix listener is a plain file that says where it listens.
 ---
 --- A unix path too long to bind as a whole is bound from its directory. This raises if the process cannot return to
 --- its working directory afterward. With `opts.stale` set to "replace", a socket file with no listening server is
@@ -1247,10 +1282,14 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
     if address.kind == "unix" then
       -- The host does not know this program's directory.
       local path = named(address)
-      to = "unix:" .. (if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end)
+      local port, _ = Pages.port_at(path)
+      to = if port ~= nil then "tcp:127.0.0.1:" .. tostring(port)
+        else "unix:" .. (if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end) end
     end
     local made, why = Pages.connect(to, timeout_ns, timeout_ns)
-    if made == nil then return nil, why end
+    if made == nil then
+      return nil, if address.kind == "unix" then Failure.within(why, named(address)) else why end
+    end
     conn = made
   else
     local attempt = connection(address, timeout_ns, keepalive)
@@ -1285,8 +1324,8 @@ end
 --- call that refused the connection ([`sys.ECONNREFUSED`]) or broke the handshake. Its kind is "timeout" if
 --- `opts.timeout_ns` or the system connect timeout ([`sys.ETIMEDOUT`]) expires.
 ---
---- In a web page, the page makes the connection and a unix path connects to what the page offers there. This program
---- still performs TLS.
+--- In a web page, the page makes the connection and a unix path connects to the program that listens there, or to what
+--- the page offers there. This program still performs TLS.
 ---
 ---     local client = assert(Tls.client())
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
