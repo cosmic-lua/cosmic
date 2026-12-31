@@ -101,7 +101,7 @@ local class ServedFiles is MountedFiles.Files
   mut ended: boolean
 
   function node_of(self, path: string, look: FileTree.Look): Node
-    local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     return {
       id = FileTree.number_of(path), path = path, kind = look.kind, mode = look.mode, size = look.size, modified = now,
       changed = now, target = "",
@@ -318,11 +318,16 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
---- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. A string is the URL
---- of a WebSocket.
-function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer): ServedFiles
-  local served = if address is string then Packed.pack({ "url", address, "0", tostring(server) })
-    else Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server) }) end
+--- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. An address that is
+--- a string is the URL of a WebSocket. `part` is the path there that is the root here, "" for the whole.
+function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer, part?: string): ServedFiles
+  local kind, place, port = "url", "", 0
+  if address is string then
+    place = address
+  else
+    kind, place, port = address.kind, address.path or address.host or "", address.port or 0
+  end
+  local served = Packed.pack({ kind, place, tostring(port), tostring(server), part or "" })
   return {
     tree = tree,
     served = served,
@@ -343,9 +348,10 @@ function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: 
   }
 end
 
---- The files that another process serves at `address`: the process `server`, 0 for one that is not known.
-function Module.away(address: Net.Address | string, server: integer): ServedFiles
-  return Module.new(ninep_client.new(address, server), address, server)
+--- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
+--- `part` of them.
+function Module.away(address: Net.Address | string, server: integer, part?: string): ServedFiles
+  return Module.new(ninep_client.new(address, server, part), address, server, part)
 end
 
 --- The files that `served` of another process's names.
@@ -354,7 +360,7 @@ function Module.at(served: string): ServedFiles
   local address: Net.Address | string = if fields[1] == "url" then fields[2]!
     elseif fields[1] == "unix" then { kind = "unix", path = fields[2] }
     else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
-  return Module.away(address, math.tointeger(tonumber(fields[4])) or 0)
+  return Module.away(address, math.tointeger(tonumber(fields[4])) or 0, fields[5])
 end
 
 return Module

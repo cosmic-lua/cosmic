@@ -33,7 +33,11 @@ local function served(does: function(address: Net.Address, held: Held), options?
   local held: Held = { body = "hello\n", events = nil, open = 0 }
   local function at(path: string): Directory.File?
     if path == "" then
-      return { names = function(): {string} return { "body", "event" } end }
+      return { names = function(): {string} return { "body", "event", "folder" } end }
+    elseif path == "folder" then
+      return { names = function(): {string} return { "inner" } end }
+    elseif path == "folder/inner" then
+      return { read = function(): string return "in a folder" end }
     elseif path == "body" then
       return {
         read = function(): string return held.body end,
@@ -93,7 +97,7 @@ local function test_files_are_mounted_over_a_websocket(tmp: string)
   served(function(address: Net.Address, held: Held)
     local at = tmp .. "/w"
     local mount <close> = assert(Directory.mount(at, url_of(address)))
-    assert(table.concat(assert(Fs.list(at)), " ") == "body event")
+    assert(table.concat(assert(Fs.list(at)), " ") == "body event folder")
     assert(Fs.read(at .. "/body") == "hello\n")
     -- More than one message of a WebSocket has.
     local large = ("0123456789abcdef"):rep(200000)
@@ -118,6 +122,9 @@ local function test_files_are_mounted_over_a_websocket(tmp: string)
     assert(got == "one")
     mount:close()
     assert(Fs.stat(at) == nil)
+    local text <close> = assert(Directory.mount(tmp .. "/part", url_of(address), { part = "folder" }))
+    assert(Fs.read(tmp .. "/part/inner") == "in a folder")
+    assert(not text.closed)
   end)
 end
 

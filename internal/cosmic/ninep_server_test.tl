@@ -287,6 +287,8 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     -- The attach name says which part of the tree is the root.
     is_refused(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/none", 0 })), 2)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/body", 0 })).type == ninep.Rattach)
+    -- The root is its own parent, so the walk comes no further than the first name.
+    assert(#ask(ninep.walk(1, 1, 5, { "..", "event" })).qids == 1)
     assert(ask(ninep.encode(ninep.Tlopen, 1, { 1, 0 })).type == ninep.Rlopen)
     assert(ask(ninep.encode(ninep.Tread, 1, { 1, 1, 100 })):str(1) == "ello\n")
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)

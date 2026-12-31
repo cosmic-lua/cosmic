@@ -25,7 +25,7 @@
 ---
 --- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it.
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
----   that ends before that has written nothing.
+---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
 --- - A task that is cancelled still writes what it wrote so far, as its `<close>` runs.
 --- - `open` is called once for each time that a program opens the file, in place of `read`, `write` and `append`, and returns what
@@ -42,7 +42,8 @@
 ---   of events is of no use there.
 ---   TODO: hand on what comes as it comes, once a program that serves a terminal's files needs it.
 --- - No file is made, removed or renamed there, and none is locked. The function decides which there are.
---- - A size is 0 until the file is open, and for one with `open` it stays 0. Every time is now.
+--- - A size is 0 until the file is open, and for one with `open` it is what `size` says. A time is now unless `modified`
+---   says another.
 ---
 --- Two programs can each serve files that the other reads. A call that waits for the other program lets the other tasks
 --- run, and those that answer are among them. Outside [`Poll.run`] such a call holds the program, as a call of the system
@@ -119,6 +120,20 @@ local record Directory
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
     open?: function(how: How): (Open) | (nil, Failure)
+    --- The number of bytes that a file with `open` has now, for `ls` and for a program that reads from the end. 0 if nil.
+    size?: function(): integer
+    --- The permission bits of a file with `open`, for `ls`: 0x1a4 (rw-r--r--) if nil. They only tell: what the file can do
+    --- is what its [`Open`] has.
+    mode?: integer
+    --- When it changed last, in nanoseconds since 1970 ([`cosmic.clock`]). Now if nil.
+    modified?: function(): integer
+  end
+
+  --- What [`Directory.mount`] takes.
+  record MountOptions
+    --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
+    --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil. An empty one is an error.
+    part?: string
   end
 
   --- What a program opens a file for.
@@ -189,12 +204,21 @@ local function to_its_end(does: function(): (true) | (nil, Failure)): (true) | (
 end
 
 --- What `file` is, as a program sees it.
-local function look_of(file: Directory.File): FileTree.Look
-  if file.names ~= nil then return { kind = "dir", mode = 0x16d, size = 0, steady = false } end
-  if file.open ~= nil then return { kind = "file", mode = 0x1a4, size = 0, steady = false } end
-  local reads = if file.read ~= nil then 0x124 else 0 end
-  local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
-  return { kind = "file", mode = reads | writes, size = 0, steady = true }
+local function look_of(file: Directory.File): (FileTree.Look) | (nil, string, integer)
+  return guarded(function(): FileTree.Look
+    local changed = file.modified
+    local modified = if changed ~= nil then changed() else nil end
+    if file.names ~= nil then
+      return { kind = "dir", mode = 0x16d, size = 0, steady = false, modified = modified }
+    end
+    if file.open ~= nil then
+      local size = file.size
+      return { kind = "file", mode = file.mode or 0x1a4, size = if size ~= nil then size() else 0 end, steady = false, modified = modified }
+    end
+    local reads = if file.read ~= nil then 0x124 else 0 end
+    local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
+    return { kind = "file", mode = reads | writes, size = 0, steady = true, modified = modified }
+  end)
 end
 
 --- An open directory, which only says what it is.
@@ -230,7 +254,7 @@ end
 --- A file that the program has open by a [`Directory.Open`].
 local class OpenByProgram is FileTree.Open
   is_dir: boolean
-  its_look: FileTree.Look
+  file: Directory.File
   its: Directory.Open
   --- The tasks that read it. A read can wait for as long as it likes, and the close must end it.
   mut reads: mut {Poll.Task: boolean}
@@ -239,7 +263,7 @@ local class OpenByProgram is FileTree.Open
   mut lacks: boolean
 
   function look(self): (FileTree.Look) | (nil, string, integer)
-    return self.its_look
+    return look_of(self.file)
   end
 
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
@@ -418,7 +442,8 @@ local class Functions is FileTree.Tree
   function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
     local file, why, errno = self:found(path)
     if file == nil then return nil, why, errno end
-    local look = look_of(file)
+    local look, look_why, look_errno = look_of(file)
+    if look == nil then return nil, look_why, look_errno end
     if look.kind == "dir" then
       if how.writes then return nil, refused(sys.EISDIR) end
       local directory: OpenDirectory = { is_dir = true, its_look = look }
@@ -432,7 +457,7 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, its_look = look, its = its, reads = {}, closed = false, lacks = false }
+      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false }
       if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)
@@ -533,7 +558,17 @@ end
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
 ---     local far <close> = assert(Directory.mount("/tmp/far", "wss://notes.example.com/files"))
-function Directory.mount(directory: string, address: Net.Address | string): (Directory.Served) | (nil, Failure)
+function Directory.mount(directory: string, address: Net.Address | string, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
+  local part = if options ~= nil then options.part else nil end
+  -- A part that is empty by mistake must not be the whole.
+  if part ~= nil and part:find("[^/]") == nil then
+    error("directory: the part of a mount is empty", 2)
+  end
+  for name in (part or ""):gmatch("[^/]+") do
+    if not FileTree.is_name(name) then
+      error("directory: '" .. name .. "' is no name in a part", 2)
+    end
+  end
   -- TODO: keep the name of a service and look its address up at each connection, once services have names (/srv/NAME): on
   -- another computer the address means something else.
   local named = address
@@ -548,7 +583,7 @@ function Directory.mount(directory: string, address: Net.Address | string): (Dir
       named = { ...address, path = assert(sys.getcwd()) .. "/" .. path }
     end
   end
-  local files = served_files.away(named, 0)
+  local files = served_files.away(named, 0, part)
   local mounted, why, errno = volume_calls.mount(files, directory, true)
   if not mounted then return nil, Failure.of_errno(errno, why, directory) end
   return { files = files, server = nil, folder = nil, closed = false }
