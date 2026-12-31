@@ -474,23 +474,55 @@ local class Talk
     return Sessions.write_file(self.options.db, self.id, name, bytes)
   end
 
-  --- Copies the images that `content` links from the service, because the service can lose the conversation. Fails only if
-  --- the task is cancelled. A file that cannot be read now is asked for again when a program reads it here.
-  function take_files(self, content?: Json.Value): (true) | (nil, Failure)
-    if content is string then
-      for _, name in ipairs(Linked.names(content)) do
-        local got, why = self:read_file(name)
-        if got == nil and why.kind == "cancelled" then return nil, why end
+  --- Copies the images that `contents` link from the service, because the service can lose the conversation. Fails only if
+  --- the task is cancelled. A file that cannot be read now is copied once the log of the service is open again.
+  function take_files(self, contents: {Json.Value}): (true) | (nil, Failure)
+    local names: mut {string} = {}
+    local function walk(content?: Json.Value)
+      if content is string then
+        for _, name in ipairs(Linked.names(content)) do
+          names[#names + 1] = name
+        end
+        return
       end
-      return true
+      for _, value in ipairs(Json.array_of(content) or {}) do
+        local block = Json.object_of(value) or {}
+        walk(block["text"])
+        walk(block["content"])
+      end
     end
-    for _, value in ipairs(Json.array_of(content) or {}) do
-      local block = Json.object_of(value) or {}
-      local taken, untaken = self:take_files(block["text"])
-      if taken ~= nil then taken, untaken = self:take_files(block["content"]) end
-      if taken == nil then return nil, untaken! end
+    for _, content in ipairs(contents) do
+      walk(content)
+    end
+    if #names == 0 then return true end
+    local listed, unlisted = Sessions.files(self.options.db, self.id)
+    if listed == nil then return nil, unlisted end
+    local known: mut {string: boolean} = {}
+    for _, name in ipairs(listed) do
+      known[name] = true
+    end
+    for _, name in ipairs(names) do
+      if known[name] == nil then
+        known[name] = true
+        local got, why = self:read_file(name)
+        if got == nil and (why.kind == "cancelled" or why.errno == sys.EINTR) then
+          return nil, Failure.cancelled()
+        end
+      end
     end
     return true
+  end
+
+  --- Copies the images that the transcript links and that are not here ([`Talk.take_files`]).
+  function take_missing(self): (true) | (nil, Failure)
+    local kept, why = Sessions.since(self.options.db, self.id, 0)
+    if kept == nil then return nil, why end
+    local contents: mut {Json.Value} = {}
+    for _, one in ipairs(kept) do
+      local content = (Json.object_of(one.message) or {})["content"]
+      if content ~= nil then contents[#contents + 1] = content end
+    end
+    return self:take_files(contents)
   end
 
   --- Gives the service, whose folder of the conversation is `there`, the images that `text` links.
@@ -622,11 +654,13 @@ local class Talk
   --- service wrote, and goes at the end of the log.
   function commit(self, at: integer, message?: Json.Value, output?: Sessions.Output, line?: string): (true) | (nil, Failure)
     self:settle()
-    local taken, untaken = self:take_files(Json.array(self.blocks))
-    if taken ~= nil then
-      taken, untaken = self:take_files((Json.object_of(message) or {})["content"])
+    local new: mut {Json.Value} = { Json.array(self.blocks) }
+    if message ~= nil then
+      local list = Json.array({ message })
+      new[#new + 1] = list
     end
-    if taken == nil then return nil, untaken! end
+    local taken, untaken = self:take_files(new)
+    if taken == nil then return nil, untaken end
     local last = if line ~= nil then line .. "\n" else "" end
     local blocks = self.blocks
     local db, row = self.options.db, self:row({ ...self.kept!, read = self.at, settled = self.taken + #last, questions = { table.unpack(self.questions) } })
@@ -887,6 +921,8 @@ local class Talk
         trouble, errno = unopened, log_errno
         if log ~= nil then
           local _ <close> = Defer.new(function() local _, _ = sys.close(log) end)
+          local copied, uncopied = self:take_missing()
+          if copied == nil then return nil, uncopied end
           -- What was read after the last whole line.
           local rest = ""
           while true do

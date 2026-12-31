@@ -1008,3 +1008,52 @@ local function test_images_go_both_ways(tmp: string)
     assert(there:find("status", 1, true) == nil, there)
   end)
 end
+
+--- An image whose copy fails is copied later: after a lost connection, and after the program ended during the copy.
+local function test_an_image_is_copied_later(tmp: string)
+  local function draws(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply(assert(turn:keep_image({ type = "image", source = { type = "base64", media_type = "image/png", data = "UE5H" } })))
+  end
+  Poll.run(function()
+    local talks = assert(AgentService.new({ answers = draws }, tmp .. "/kept.db"))
+    local how = "lost"
+    local waits = false
+    local service <close> = assert(Directory.serve(tmp .. "/n", function(path: string): Directory.File?
+      local file = talks.at(path)
+      if file == nil or path:find("/files/", 1, true) == nil or how == "" then return file end
+      return { read = function(): (string) | (nil, Failure)
+        if how == "lost" then return nil, Failure.system(sys.ECONNRESET, path) end
+        waits = true
+        local _, why = Clock.sleep(Clock.seconds(60))
+        return nil, why or Failure.new("it did not end")
+      end }
+    end))
+    local function start(): Files.Set, Directory.Served
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", service = function(_: string): string
+        return tmp .. "/n"
+      end }))
+      return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
+    end
+    local agents, served = start()
+    local talk = begin(tmp .. "/agent", "echo")
+    local first = ask(talk, "one"):match("files/(%w+%.png)")!
+    comes(talk .. "/status", IDLE)
+    how = "slow"
+    assert(Fs.write(talk .. "/cons", "two"))
+    while not waits do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    served:close()
+    agents:close()
+    how = ""
+    agents, served = start()
+    comes(talk .. "/status", IDLE)
+    local second = assert(Fs.read(talk .. "/cons")):match("files/(%w+%.png)")!
+    local there = table.concat(assert(Fs.list(talk .. "/files")), " ")
+    assert(second ~= first and there:find(first, 1, true) ~= nil and there:find(second, 1, true) ~= nil, there)
+    assert(not service.closed)
+    served:close()
+    agents:close()
+    talks.close()
+  end)
+end
