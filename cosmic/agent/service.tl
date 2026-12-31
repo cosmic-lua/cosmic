@@ -454,18 +454,28 @@ local class Turn is AgentService.Turn
 
   --- Puts what the answer used in the log.
   function usage(self, usage: AgentService.Usage): (true) | (nil, Failure)
-    local fields: mut {{Json.Value}} = { { "model", usage.model } }
-    local function add(name: string, value?: number)
-      if value ~= nil then fields[#fields + 1] = { name, value } end
-    end
-    add("input", usage.input)
-    add("output", usage.output)
-    add("cache_read", usage.cache_read)
-    add("cache_write", usage.cache_write)
-    add("cost_usd", usage.cost_usd)
-    add("context", usage.context)
-    return self.talk:put("usage", fields)
+    return self.talk:put("usage", AgentService.usage_fields(usage))
   end
+end
+
+--- Returns the line `number` of a log, as this module writes it. `fields` has the name and the value of each field after `kind`.
+function AgentService.line(number: integer, turn: integer, kind: string, fields: {{Json.Value}}): (string) | (nil, Failure)
+  return line_of(number, turn, kind, fields)
+end
+
+--- Returns the fields of a line `usage` of the log.
+function AgentService.usage_fields(usage: AgentService.Usage): {{Json.Value}}
+  local fields: mut {{Json.Value}} = { { "model", usage.model } }
+  local function add(name: string, value?: number)
+    if value ~= nil then fields[#fields + 1] = { name, value } end
+  end
+  add("input", usage.input)
+  add("output", usage.output)
+  add("cache_read", usage.cache_read)
+  add("cache_write", usage.cache_write)
+  add("cost_usd", usage.cost_usd)
+  add("context", usage.context)
+  return fields
 end
 
 --- Returns the questions of a new `confirm`, with none in them.

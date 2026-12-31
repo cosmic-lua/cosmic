@@ -41,7 +41,7 @@ local function test_the_tool_records_the_public_library()
   -- Every module of the library a closed directory keeps, one for the tree alone (`--- @tree`) among them. One more here is
   -- a module whose docs a project has lost:
   -- say `--- @public` in it, or name it here on purpose.
-  local kept = "cosmic.agent.linked cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.readmes cosmic.agent.retold cosmic.agent.run_text cosmic.agent.run_text_data " ..
+  local kept = "cosmic.agent.api_answers cosmic.agent.linked cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.readmes cosmic.agent.retold cosmic.agent.run_text cosmic.agent.run_text_data " ..
     "cosmic.agent.tools_file cosmic.agent.tools_server cosmic.agent.where_text cosmic.child.cgroup cosmic.child.hold cosmic.child.sink cosmic.cloudflare.definition cosmic.cloudflare.deploy cosmic.cloudflare.files cosmic.cloudflare.plan " ..
     "cosmic.cloudflare.remote cosmic.cloudflare.store cosmic.doc.declared cosmic.doc.examples cosmic.doc.members cosmic.doc.pages " ..
     "cosmic.doc.resolve cosmic.doc.search cosmic.doc.types cosmic.doc.usage cosmic.html.shown cosmic.http.fetch " ..

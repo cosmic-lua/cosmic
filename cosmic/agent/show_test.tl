@@ -22,9 +22,9 @@ end
 
 local EVENTS <const>: {Agent.Event} = {
   { kind = "text", text = "hi" },
-  { kind = "tool", name = "read", input = { path = "a.tl", offset = 3 } },
-  { kind = "result", name = "read", result = { text = "fine", is_error = false } },
-  { kind = "result", name = "edit", result = { text = "no match\nfor this", is_error = true } },
+  { kind = "tool", id = "t1", name = "read", input = { path = "a.tl", offset = 3 } },
+  { kind = "result", id = "t1", name = "read", result = { text = "fine", is_error = false } },
+  { kind = "result", id = "t1", name = "edit", result = { text = "no match\nfor this", is_error = true } },
   { kind = "message", message = { role = "user", content = "go" }, at = 0 },
 }
 
@@ -44,7 +44,7 @@ end
 local function test_text_holds_no_control_or_bidi_character()
   local hostile = "a\27[2J\xC2\x9B2J\xE2\x80\xAE\xD8\x9Cb\tc"
   local outs, errs = shown({ { kind = "text", text = hostile },
-    { kind = "result", name = "run", result = { text = hostile, is_error = false } } })
+    { kind = "result", id = "t1", name = "run", result = { text = hostile, is_error = false } } })
   assert(outs[1] == "a[2J2Jb\tc", outs[1])
   assert(errs[2] == "a[2J2Jb\tc", table.concat(errs, "|"))
   -- No character is left hidden in the bytes around one taken out.
@@ -93,12 +93,12 @@ end
 
 --- What a snippet changed shows after what it printed: an edit as a diff, a write as its line count.
 local function test_a_run_shows_the_files_its_snippet_changed()
-  local _, errs = shown({ { kind = "result", name = "run", result = { text = "done", is_error = false,
+  local _, errs = shown({ { kind = "result", id = "t1", name = "run", result = { text = "done", is_error = false,
     changes = { { path = "a.md", edits = { { old = "teh", new = "the" } } }, { path = "b.md", lines = 2 } } } } })
   local whole = table.concat(errs, "\n")
   assert(whole == "```output\ndone\n```\nedit a.md\n```diff\n@@\n-teh\n+the\n```\nwrite b.md (2 lines)", whole)
   -- A snippet that raised shows its error, then what it changed, and a count of the changes the answer had no room for.
-  local _, failed = shown({ { kind = "result", name = "run", result = { text = "boom", is_error = true,
+  local _, failed = shown({ { kind = "result", id = "t1", name = "run", result = { text = "boom", is_error = true,
     changes = { { path = "c.md", lines = 1 }, { path = "", more = 3 } } } } })
   local told = table.concat(failed, "\n")
   assert(told == "```error\nboom\n```\nwrite c.md (1 line)\n... 3 more changes not shown", told)
@@ -138,7 +138,7 @@ local function test_call_shows_code_commands_and_edits()
   local cut = Show.call("run", { code = table.concat(long, "\n") })
   assert(#cut == 15 and cut[14] == "... 8 more lines" and cut[15] == "```", cut[14])
   -- A failure's first line is cut as the others are.
-  local _, errs = shown({ { kind = "result", name = "run", result = { text = string.rep("x", 5000), is_error = true } } })
+  local _, errs = shown({ { kind = "result", id = "t1", name = "run", result = { text = string.rep("x", 5000), is_error = true } } })
   local first = assert(errs[2])
   assert(#errs == 3 and #first == 120, tostring(#first))
   -- What run or bash said shows below the call, its first lines in a fence named output.
@@ -146,23 +146,23 @@ local function test_call_shows_code_commands_and_edits()
   for i = 1, 9 do
     said[#said + 1] = tostring(i)
   end
-  local _, outs = shown({ { kind = "result", name = "run", result = { text = table.concat(said, "\n"), is_error = false } } })
+  local _, outs = shown({ { kind = "result", id = "t1", name = "run", result = { text = table.concat(said, "\n"), is_error = false } } })
   assert(table.concat(outs, "|") == "```output|1|2|3|4|5|6|... 3 more lines|```", table.concat(outs, "|"))
 end
 
 local function test_a_fence_outlasts_the_backticks_it_holds()
-  local _, errs = shown({ { kind = "result", name = "bash", result = { text = "```\nhi\n````", is_error = false } } })
+  local _, errs = shown({ { kind = "result", id = "t1", name = "bash", result = { text = "```\nhi\n````", is_error = false } } })
   local joined = table.concat(errs, "|")
   assert(joined == "`````output|```|hi|````|`````", joined)
   -- What a program says reaches the terminal with no control bytes but tab.
-  local _, plain = shown({ { kind = "result", name = "run",
+  local _, plain = shown({ { kind = "result", id = "t1", name = "run",
     result = { text = "\27[31mred\27[0m\r\nover\27]52;c;aGk=\7\tend", is_error = false } } })
   joined = table.concat(plain, "|")
   assert(joined == "```output|[31mred[0m|over]52;c;aGk=\tend|```", joined)
   -- The model's words, and a path a call names, lose them too; an output of no lines shows no fence.
   local outs, errs2 = shown({ { kind = "text", text = "a\27[2Jb\nc" },
-    { kind = "tool", name = "read", input = { path = "x\27[2J" } },
-    { kind = "result", name = "run", result = { text = "", is_error = false } } })
+    { kind = "tool", id = "t1", name = "read", input = { path = "x\27[2J" } },
+    { kind = "result", id = "t1", name = "run", result = { text = "", is_error = false } } })
   assert(#outs == 1 and outs[1] == "a[2Jb\nc", outs[1])
   assert(#errs2 == 1 and errs2[1] == "read x[2J", table.concat(errs2, "|"))
 end

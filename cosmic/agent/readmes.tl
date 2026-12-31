@@ -30,7 +30,7 @@ local FILES <const> = [[
 local REST <const> = [[
 
 A read of `event` or `confirm` waits, so a `grep -r` over them does not end. A conversation goes on when nobody reads. It
-has one answer at a time, and more texts wait for their turn.
+has one answer at a time, and more texts wait for their turn%s.
 
 # The lines of ID/ctl
 
@@ -81,6 +81,27 @@ Follow a conversation without polling: open `event`, read `log` to its end, and 
 `event`.
 ]]
 
+--- Who can answer in [`cosmic.agent.files`].
+local MODELS <const> = [[
+
+# The model
+
+    opus, gpt-6-luna          a model with an API, by its name. This service asks it
+    openrouter/VENDOR/NAME    a model of OpenRouter, in the same way
+    claude/opus               the model `opus` of the agent service `claude`
+    echo                      the agent service `echo`
+
+A conversation can change to another model of the same service, or from one model with an API to another.
+
+A model with an API has the tools of `machine` or none, and works in `dir` on the computer that serves these files. Its
+answer ends if this service ends. An agent service works on.
+
+A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
+behind one that does. The model gets it after the call that runs, and the calls after that one are left out. The answer to
+the text before it ends there, and what the agent says from then on is the answer to the new text. A text that the model
+never got is in `log` and not in `body`.
+]]
+
 Readmes.CONVERSATIONS = [[
 Conversations with agents: start one, send it texts, and read what it answers and does.
 
@@ -94,11 +115,10 @@ Conversations with agents: start one, send it texts, and read what it answers an
     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `waiting` is how
                  many texts wait for their turn. `why` is there if the last answer failed or was `stopped`
     ID/body      the transcript, as Markdown. The time stands before each text for the agent and before each answer
-]] .. FILES:format("the last text") .. REST:format(" that has a value",
-  "who answers. `claude/opus` is the model `opus` of the service `claude`, and `echo` is the\n" ..
-    "                    service `echo`. Set it before the first text. Another model of the same service can take its\n" ..
-    "                    place later", "computer that serves these files",
-  "\nAn `end` that this service writes itself, because the agent has the conversation no more, has no `line` and no `turn`.\n",
+]] .. FILES:format("the last text") .. REST:format(", or go to a model that works: see below", " that has a value",
+  "who answers, such as `opus` or `claude/opus`: see below. Set it before the first text", "computer that serves these files",
+  "\nAn `end` that this service writes itself, because the agent has the conversation no more, has no `line` and no `turn`.\n" ..
+    MODELS,
   "model claude/opus")
 
 Readmes.SERVICE = [[
@@ -120,7 +140,7 @@ An agent that answers texts: each conversation with it is a folder.
                  object on each line, the requests in what it reads, and its answers in what it writes. A read waits.
                  A second program that opens the file takes its place, and the first one then reads the end. Without
                  such a program, a call fails, and says why
-]] .. FILES:format("the last text that came by `cons` since the service started") .. REST:format(", with no VALUE if it has none",
+]] .. FILES:format("the last text that came by `cons` since the service started") .. REST:format("", ", with no VALUE if it has none",
   "the model that answers, in the agent's own words. The agent chooses if it is empty", "program that has `ID/mcp` open", "", "effort high")
 
 return Readmes
