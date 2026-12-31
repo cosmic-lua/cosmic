@@ -444,6 +444,10 @@ the image. The image holds the programs' memory, with any key that is
 there, so it is sealed with XChaCha20-Poly1305 by a key that the app
 keeps ([`core/native/seal.c`]).
 
+Both hosts keep programs and pipes in code of their own. One kernel in C
+is to take its place ([`core/kernel/kernel.h`]), compiled to wasm for a
+page and into an app. So far only its tests use it. Each boot runs them.
+
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
 forwards each request to its listening port. Files under `/data` are
@@ -2569,6 +2573,7 @@ with the status `proposed`.
 [`core/fields.wuffs`]: ../core/fields.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/jsontape.wuffs`]: ../core/jsontape.wuffs
+[`core/kernel/kernel.h`]: ../core/kernel/kernel.h
 [`core/lexer.c`]: ../core/lexer.c
 [`core/native/host.h`]: ../core/native/host.h
 [`core/native/host_check.tl`]: ../core/native/host_check.tl

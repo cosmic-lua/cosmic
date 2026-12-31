@@ -653,6 +653,19 @@ pub fn build(b: *std.Build) void {
     own.add(cache_owner_check.root_module, &.{ "core/cache_owner.c", "core/cache_owner_test.c", "core/read.c" }, &own_c);
     boot.dependOn(&b.addRunArtifact(cache_owner_check).step);
 
+    // The kernel of a machine (core/kernel/kernel.h), with threads for its
+    // programs. No host runs on it yet.
+    const kernel_check = b.addExecutable(.{
+        .name = "kernel-check",
+        .root_module = b.createModule(.{
+            .target = baselineHostTarget(b),
+            .optimize = .safe,
+            .link_libc = true,
+        }),
+    });
+    own.add(kernel_check.root_module, &.{ "core/kernel/kernel.c", "core/kernel/kernel_test.c", "core/kernel/threads.c", "core/kernel/wait.c" }, &own_c);
+    boot.dependOn(&b.addRunArtifact(kernel_check).step);
+
     // Every core but the test fixtures observes its own C: a table from
     // each core's first link, carried by its second ([`observedCore`]).
     // Debug, which keeps every safety check ReleaseSafe does: it reads a
@@ -1124,6 +1137,8 @@ const closure_checked = [_][]const u8{
     "test/portable/launcher_payload.c", "test/portable/launcher_socket_fd.c",
     "core/unzstd.c",                    "core/shortest.c",
     "core/database_record.c",
+    "core/kernel/kernel.c",             "core/kernel/kernel_test.c",
+    "core/kernel/threads.c",            "core/kernel/wait.c",
 };
 
 /// What a copy of a C file holds ([`Own`]) against what the compiler
