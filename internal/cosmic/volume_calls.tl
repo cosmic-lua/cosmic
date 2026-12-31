@@ -1623,6 +1623,11 @@ local function lies_within(cwd?: string): boolean
   return at ~= nil and at.files ~= nil
 end
 
+--- Whether the files are ones that another program can open.
+local function lasts(files: Files): boolean
+  return files.source ~= nil or files.served ~= nil
+end
+
 local function handed(cwd?: string): Mounts.Handed
   local directory: string? = nil
   local system: string? = nil
@@ -1633,7 +1638,7 @@ local function handed(cwd?: string): Mounts.Handed
     -- The system may have another directory of that name beneath the volume.
     if at == nil then return { text = "", refused = why } end
     if at.files ~= nil then
-      directory, lasting = at.whole, at.files!.source ~= nil
+      directory, lasting = at.whole, lasts(at.files!)
     else
       system = at.path
     end
@@ -1641,7 +1646,7 @@ local function handed(cwd?: string): Mounts.Handed
     local current, _, _ = here()
     directory = current
     local at, _, _ = place(".", "follow")
-    lasting = at ~= nil and at.files ~= nil and at.files!.source ~= nil
+    lasting = at ~= nil and at.files ~= nil and lasts(at.files!)
   end
   -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
   -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
@@ -1845,17 +1850,22 @@ function VolumeCalls.adopt(files: Files, directory: string, direct: string)
   Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, rename_both = rename_both }
 end
 
---- Puts the root of `files` at `directory`, an absolute path whose parent is there. It takes the place of a volume there
---- that is locked, and of a directory of [`VolumeCalls.lead`].
-function VolumeCalls.mount(files: Files, directory: string): (true) | (nil, string, integer)
+--- Puts the root of `files` at `directory`, an absolute path whose parent is there, but where it `leads`: then no part of
+--- the path need be there. It takes the place of a volume there that is locked, and of a directory of [`VolumeCalls.lead`].
+function VolumeCalls.mount(files: Files, directory: string, leads?: boolean): (true) | (nil, string, integer)
   local clean = tidy(directory)
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
-  local there, why, errno = sys.stat(parent(clean))
+  local base = parent(clean)
+  local there, why, errno = sys.stat(base)
+  while there == nil and errno == sys.ENOENT and leads == true and base ~= "/" do
+    base = parent(base)
+    there, why, errno = sys.stat(base)
+  end
   if there == nil then return nil, why, errno end
   if there.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
-  local above, above_why, above_errno = sys.realpath(parent(clean))
+  local above, above_why, above_errno = sys.realpath(base)
   if above == nil then return nil, above_why, above_errno end
-  local whole = (if above == "/" then "" else above end) .. clean:match("/[^/]*$")!
+  local whole = (if above == "/" then "" else above end) .. "/" .. clean:sub(if base == "/" then 2 else #base + 2 end)
   local before = mounts
   local locked: Files? = nil
   for _, mount in ipairs(before) do
