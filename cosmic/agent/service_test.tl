@@ -154,6 +154,30 @@ local function test_clear_forgets_what_the_ending_answer_remembers(tmp: string)
   end)
 end
 
+local function test_a_clear_that_cannot_be_kept_forgets_nothing(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))
+    local function fails()
+      assert(db:exec("CREATE TRIGGER full BEFORE UPDATE OF state ON entries BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"))
+      local cleared, why = Fs.append(talk .. "/ctl", "clear\n")
+      assert(cleared == nil and tostring(why):find("the disk is full", 1, true) ~= nil, tostring(why))
+      assert(db:exec("DROP TRIGGER full"))
+    end
+    assert(Fs.append(talk .. "/cons", "count"))
+    assert(Fs.read(talk .. "/cons") == "0")
+    fails()
+    assert(Fs.append(talk .. "/cons", "count"))
+    assert(Fs.read(talk .. "/cons") == "1")
+    -- Nor what the answer that it stops still remembers.
+    assert(Fs.append(talk .. "/cons", "linger"))
+    has(tmp, talk, "so far")
+    fails()
+    assert(Fs.append(talk .. "/cons", "count"))
+    assert(Fs.read(talk .. "/cons") == "4")
+  end)
+end
+
 local function test_a_killed_service_leaves_the_texts_that_waited(tmp: string)
   local id = ""
   served(tmp, function(at: string)
