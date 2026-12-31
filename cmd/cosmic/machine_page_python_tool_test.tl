@@ -8,21 +8,20 @@ local Cases = require("cmd.cosmic.machine_page_fixture")
 
 Test.policy{
   profiles = { "cosmic", "system" },
-  grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/machine_page/", letters = "r" }, { path = "doc/guides/host.py", letters = "r" }, { path = "/usr/bin/python3", letters = "r" } },
+  env = { "PATH" },
+  grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/machine_page/", letters = "r" }, { path = "doc/guides/host.py", letters = "r" } },
   loopback = { "127.0.0.1" },
-  requires = { "path:/usr/bin/python3" },
+  requires = { "program:python3" },
 }
 
---- The one of the system, by its path: on the macOS of GitHub, PATH finds that of Homebrew first, which a test may not run.
-local PYTHON = "/usr/bin/python3"
-
 local function start(words: {string}, options: Child.Options): Child.Handle
+  local python = assert(Proc.find("python3"))
   -- The host starts the `sh` of its PATH. This one starts `cosmic sh` as a child and not with `exec`, so a host must end
   -- the whole group. The PATH is for the start of cosmic, which needs programs such as `uname`.
   local bin = assert(options.cwd) .. "/bin"
   assert(Fs.mkdirs(bin))
   assert(Fs.write(bin .. "/sh", '#!/bin/sh\nPATH=/usr/bin:/bin "' .. assert(Proc.executable()) .. '" sh "$@"\nexit $?\n', 0x1ed))
-  return assert(Child.start({ PYTHON, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, options))
+  return assert(Child.start({ python, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, options))
 end
 
 --- A key signs in with the code first, and then without it. Only a page that is signed in has the sockets.
