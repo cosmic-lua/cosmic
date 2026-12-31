@@ -68,7 +68,7 @@
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
---- Its log is in `logs`, in pieces with the offset of each (at).
+--- Its log is in `logs`, in pieces with the offset of each (at), and its images are in `files`.
 ---
 --- A database of another version is refused: move it away or delete it, and the next run makes a new one.
 ---
@@ -279,7 +279,7 @@ local record Sessions
 end
 
 --- The version of the schema. Raise it with each change of [`SCHEMA`].
-local VERSION <const> = 15
+local VERSION <const> = 16
 
 --- The schema of a new database. There are no steps from an older one ([`outdated`]).
 local SCHEMA <const> = [[
@@ -318,6 +318,7 @@ CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES s
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
   read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
   settings TEXT NOT NULL, machine INTEGER NOT NULL);
+CREATE TABLE files (session TEXT NOT NULL REFERENCES sessions (id), name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, name));
 CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
 
@@ -565,6 +566,26 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
   return out
 end
 
+--- Keeps `bytes` as the file `name` of session `id`, in place of what it had.
+function Sessions.write_file(db: Sqlite.Handle, id: string, name: string, bytes: string): (true) | (nil, Failure)
+  return db:run("INSERT OR REPLACE INTO files (session, name, bytes) VALUES (?1, ?2, ?3)", { { text = id }, { text = name }, Sqlite.blob(bytes) })
+end
+
+--- Returns the bytes of the file `name` of session `id`, or false if there is none.
+function Sessions.read_file(db: Sqlite.Handle, id: string, name: string): (string | false) | (nil, Failure)
+  local row, why = db:one("SELECT bytes FROM files WHERE session = ?1 AND name = ?2", { { text = id }, { text = name } })
+  if row ~= nil then return row:bytes(1) end
+  if why ~= nil then return nil, why end
+  return false
+end
+
+--- Returns the names of the files of session `id`, sorted.
+function Sessions.files(db: Sqlite.Handle, id: string): ({string}) | (nil, Failure)
+  return db:map("SELECT name FROM files WHERE session = ?1 ORDER BY name", { { text = id } }, function(row: Sqlite.Row): string
+    return row:text(1)
+  end)
+end
+
 --- Adds `bytes` to the log of session `id`, whose size is `at` before that.
 function Sessions.log(db: Sqlite.Handle, id: string, at: integer, bytes: string): (true) | (nil, Failure)
   return db:run("INSERT INTO logs (session, at, bytes) VALUES (?1, ?2, ?3)", { { text = id }, { integer = at }, Sqlite.blob(bytes) })
@@ -604,7 +625,7 @@ function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
         "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
-        "DELETE FROM logs WHERE session = ?1",
+        "DELETE FROM logs WHERE session = ?1", "DELETE FROM files WHERE session = ?1",
         "DELETE FROM sessions WHERE id = ?1" }) do
       local done, why = db:run(sql, { { text = id } })
       if done == nil then return nil, why end

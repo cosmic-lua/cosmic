@@ -1,6 +1,6 @@
 --- @public
 --- A folder of entries that a service keeps, in one SQLite database: conversations, notes, jobs. An entry has an id, a
---- state and a log that only grows. The service says which files an entry has. This module has the rest: `new/`, the
+--- state, a log that only grows, and files that programs write. The service says which files an entry has. This module has the rest: `new/`, the
 --- listing, the ids, the archive, and what is there after the service starts again.
 ---
 ---     local notes = assert(Collection.open(path, { "text" }, function(entry: Collection.Entry): {string: Service.At}
@@ -39,7 +39,9 @@ CREATE TABLE entries (id TEXT PRIMARY KEY, made INTEGER NOT NULL, used INTEGER N
 CREATE INDEX entries_listed ON entries (archived, made);
 CREATE TABLE pieces (entry TEXT NOT NULL REFERENCES entries (id), at INTEGER NOT NULL, bytes BLOB NOT NULL,
   PRIMARY KEY (entry, at));
-]], "ALTER TABLE pieces ADD COLUMN made INTEGER NOT NULL DEFAULT 0;" }
+]], "ALTER TABLE pieces ADD COLUMN made INTEGER NOT NULL DEFAULT 0;", [[
+CREATE TABLE files (entry TEXT NOT NULL REFERENCES entries (id), name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (entry, name));
+]] }
 
 --- One entry.
 local class Entry
@@ -176,6 +178,37 @@ local class Entry
     end)
   end
 
+  --- Returns the bytes of the file `name` of the entry, or false if there is none.
+  function read_file(self, name: string): (string | false) | (nil, Failure)
+    local row, why = self.db:one("SELECT bytes FROM files WHERE entry = ?1 AND name = ?2", { self.id, name })
+    if row ~= nil then return row:bytes(1) end
+    if why ~= nil then return nil, why end
+    return false
+  end
+
+  --- Keeps `bytes` as the file `name` of the entry, in place of what it had.
+  function write_file(self, name: string, bytes: string): (true) | (nil, Failure)
+    local there, absent = self:keep()
+    if there == nil then return nil, absent end
+    return self.db:run("INSERT OR REPLACE INTO files (entry, name, bytes) VALUES (?1, ?2, ?3)", { self.id, name, Sqlite.blob(bytes) })
+  end
+
+  --- Returns a folder with the files of the entry, which takes more ([`Service.files`]).
+  function files(self): Service.At
+    return Service.files({
+      names = function(): ({string}) | (nil, Failure)
+        return self.db:map("SELECT name FROM files WHERE entry = ?1 ORDER BY name", { self.id },
+          function(row: Sqlite.Row): string return row:text(1) end)
+      end,
+      read = function(name: string): (string | false) | (nil, Failure)
+        return self:read_file(name)
+      end,
+      write = function(name: string, bytes: string): (true) | (nil, Failure)
+        return self:write_file(name, bytes)
+      end,
+    })
+  end
+
   --- Takes the entry out of the listing, and puts it in `archive/`. Nothing of it is deleted.
   function archive(self): (true) | (nil, Failure)
     local there, absent = self:keep()
@@ -194,13 +227,15 @@ local class Entry
     return true
   end
 
-  --- Deletes the entry, with its state and its log. Its paths are gone, a reader of `event` finds the end, and nothing can
+  --- Deletes the entry, with its state, its log and its files. Its paths are gone, a reader of `event` finds the end, and nothing can
   --- be added. It cannot be undone.
   function delete(self): (true) | (nil, Failure)
     if self.deleted then return true end
     local gone, why = self.db:transact(function(): (true) | (nil, Failure)
       local cut, uncut = self.db:run("DELETE FROM pieces WHERE entry = ?1", { self.id })
       if cut == nil then return nil, uncut end
+      local emptied, unemptied = self.db:run("DELETE FROM files WHERE entry = ?1", { self.id })
+      if emptied == nil then return nil, unemptied end
       return self.db:run("DELETE FROM entries WHERE id = ?1", { self.id })
     end)
     if gone == nil then return nil, why end

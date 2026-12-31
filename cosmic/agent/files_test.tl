@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Files = require("cosmic.agent.files")
 local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -949,4 +950,36 @@ local function test_a_call_is_kept_as_it_was(tmp: string)
     local db <close> = assert(Sqlite.open(tmp .. "/agents.db"))
     assert(assert(db:one("SELECT group_concat(text) FROM outputs")):text(1) == "all of it,all of it,all of it")
   end, tools_that({}))
+end
+
+--- An image goes to the agent with the text that links it, and one of the agent's tool comes to the machine.
+local function test_images_go_both_ways(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local images = 0
+    local content, why = turn:content()
+    if content == nil then return nil, why end
+    for _, block in ipairs(content) do
+      if assert(Json.object_of(block))["type"] == "image" then images = images + 1 end
+    end
+    assert(turn:call("c", "look", NOTHING))
+    local source: Json.Value = { type = "base64", media_type = "image/png", data = "UE5H" }
+    assert(turn:result("c", "seen\n" .. assert(turn:image({ type = "image", source = source })), false))
+    return turn:reply(tostring(images))
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    local shot = assert(Image.encode({ width = 1, height = 1, rgba = "\1\2\3\255" }))
+    -- Before the first text, and after it.
+    assert(Fs.write(talk .. "/files/one.png", shot))
+    assert(Fs.read(talk .. "/files/one.png") == shot and table.concat(assert(Fs.list(talk .. "/files"))) == "one.png")
+    assert(ask(talk, "see ![](files/one.png)") == "1")
+    assert(Fs.write(talk .. "/files/two.png", shot))
+    assert(ask(talk, "![](files/one.png)![](files/two.png)![](files/none.png)![](files/..%2Fstatus)") == "2")
+    local body = assert(Fs.read(talk .. "/body"))
+    local name = body:match("seen\n!%[%]%(files/(%w+%.png)%)\n```\n\n!%[%]%(files/%1%)\n")!
+    -- The machine has them all without the service, and after a new start.
+    m.forget()
+    m.again(function() end)
+    assert(Fs.read(talk .. "/files/" .. name) == "PNG" and Fs.read(talk .. "/files/one.png") == shot)
+    assert(#assert(Fs.list(talk .. "/files")) == 4)
+  end)
 end
