@@ -210,6 +210,8 @@ local record Agent
   record ToolEvent
     --- "tool".
     kind: ToolKind
+    --- The id of the call, which its result has too.
+    id: string
     --- The tool's name.
     name: string
     --- What the model gave it.
@@ -220,6 +222,8 @@ local record Agent
   record ResultEvent
     --- "result".
     kind: ResultKind
+    --- The id of the call.
+    id: string
     --- The tool's name.
     name: string
     --- What it gave.
@@ -2013,13 +2017,13 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
               (if cut_off then "The reply ran past max_tokens, which cut the call off: send it again, smaller " ..
                   "(split the work into several calls)." else "Send it again, with its input as one JSON object." end),
             is_error = true }
-          tell(s, { kind = "result", name = called, result = result })
+          tell(s, { kind = "result", id = call_id, name = called, result = result })
           results[#results + 1] = { type = "tool_result", tool_use_id = call_id, content = result.text, is_error = true }
         else
           local called = if name is string then name else "?" end
           local input, _ = Json.to_object(block["input"])
           local given = input or {}
-          tell(s, { kind = "tool", name = called, input = given })
+          tell(s, { kind = "tool", id = call_id, name = called, input = given })
           -- A tool that runs past the turn's time is stopped as the user stops one.
           local asking = function(): boolean return stopped(s) or spent_why(s, spent) ~= nil end
           -- Tools restricted to code cannot be called by the model: they are not offered, so treat them as not found.
@@ -2076,7 +2080,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           if result.answer ~= nil then reply_given = result.answer end
           local shown, record_why = record(s, call_id, called, given, result)
           if shown == nil then failed = record_why end
-          tell(s, { kind = "result", name = called, result = result })
+          tell(s, { kind = "result", id = call_id, name = called, result = result })
           -- The API accepts only text in an error result, so attach its images after the results.
           results[#results + 1] = { type = "tool_result", tool_use_id = call_id, is_error = result.is_error,
             content = with_images(shown or result.text, if result.is_error then nil else result.images end) }

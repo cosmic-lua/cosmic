@@ -1,5 +1,8 @@
---- The tool `run` for an agent that answers outside of this program ([`cosmic.agent.tools_server`]), in a real worker.
+--- The tool `run` for the conversations of [`cosmic.agent.files`], in a real worker: for an agent that answers outside of this
+--- program ([`cosmic.agent.tools_server`]), and for the API of a model.
 
+local type Agent = require("cosmic.agent")
+local agent_fixture = require("internal.build.agent_fixture")
 local AgentService = require("cosmic.agent.service")
 local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
 local Directory = require("cosmic.directory")
@@ -44,5 +47,26 @@ local function test_an_agent_outside_runs_a_snippet(tmp: string)
     assert(not served.closed and not service.closed)
     agents:close()
     talks.close()
+  end)
+end
+
+local function test_the_api_of_a_model_runs_a_snippet(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local api = agent_fixture.api({
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code = "print(1 + 1)" } } }, stop_reason = "tool_use" }, agent_fixture.text_reply("Two."),
+  })
+  Poll.run(function()
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
+      api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
+        return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = tmp, send = api.send }
+      end,
+      service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
+    local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
+    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/new/ctl")):match("^id (%w+)")!
+    assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
+    assert(Fs.write(talk .. "/cons", "add"))
+    assert(Fs.read(talk .. "/cons") == "Two.")
+    assert(assert(Fs.read(talk .. "/log")):find('"kind":"result","id":"t1","text":"2\\n","is_error":false', 1, true) ~= nil, assert(Fs.read(talk .. "/log")))
+    assert(not served.closed)
   end)
 end
