@@ -113,9 +113,9 @@ continuation lines go to the shell. `set -o nowords` or
 ## commands served as files
 
 `os` runs a command through the files of [`cosmic.service.commands`],
-as in Inferno. It uses the commands of the machine that you are on, at
-`/cmd`. `-m` names the place of another computer's commands, once they
-are mounted there ([`Directory.mount`]):
+as in Inferno. A program must serve them at `/cmd`, or at the directory
+that `-m` names. They can be those of another computer
+([`Directory.mount`]).
 
 ```text
 os uname -a
@@ -125,7 +125,11 @@ os -m /n/pi/cmd uptime
 
 Input, output and errors go through, and the status is that of the
 command, or 128 and the number of the signal that ended it. If the
-command cannot start, the status is 126, or 127 if it is not there. Ctrl-C ends the command.
+command cannot start, the status is 126, or 127 if the program or the
+directory of `-d` is not there. Ctrl-C ends the command.
+
+The command has the environment of the program that serves it, and
+starts in the directory of that program unless `-d` names another one.
 
 The words go as they are, with no shell there: write
 `os sh -c 'ls | wc -l'` for one. `os cosmic` runs the cosmic of the

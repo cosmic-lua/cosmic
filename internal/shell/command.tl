@@ -171,7 +171,12 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
     return open_fifo(path, if op == "<" then sys.O_RDONLY else sys.O_WRONLY end, there)
   end
   local fd, why, errno = sys.open(path, flags, 0x1b6)
-  if fd == nil then return nil, Failure.of_errno(errno, why) end
+  if fd == nil then
+    local refused = Failure.of_errno(errno, why)
+    -- The command was stopped while the program that serves the file had not answered.
+    if errno == sys.EINTR then Flow.give_up(refused) end
+    return nil, refused
+  end
   local found, _ = sys.fstat(fd)
   if found ~= nil and found.kind == "dir" then
     local _, _ = sys.close(fd)

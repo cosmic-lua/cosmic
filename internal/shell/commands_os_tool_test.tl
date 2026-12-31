@@ -84,10 +84,20 @@ local function test_one_side_ends_with_the_other(tmp: string)
   end)
 end
 
+--- A command that is stopped at any moment says nothing, and ends the loop that it is in.
+local function test_a_stop_at_any_moment(tmp: string)
+  served(tmp, function(prints: function(line: string, wanted: string))
+    for ms = 1, 40, 3 do
+      prints(("timeout %.3f sh -c 'while true; do os -n -m c cosmic sh -c true; done'; echo $?"):format(ms / 1000), "124\n0")
+    end
+  end)
+end
+
 local function test_what_it_refuses(tmp: string)
   served(tmp, function(prints: function(line: string, wanted: string))
     prints("os -m c no-such-program-here; echo $?", "os: no-such-program-here: No such file or directory\n127\n0")
     prints("os -m c -d /no/such/place cosmic sh -c true; echo $?", "os: cosmic in /no/such/place: No such file or directory\n127\n0")
+    prints("mkdir plain; os -m plain true; ls plain", "os: no commands at plain; -m DIR says where they are\n0")
     prints("os -m elsewhere true", "os: no commands at elsewhere; -m DIR says where they are\n126")
     prints("os -m c cosmic $(printf '\\377')", "os: a word is not UTF-8, which the commands do not take\n126")
     prints("os -m c", "os: give a command\nusage: os [-n] [-m DIR] [-d DIR] COMMAND [WORD]...\n2")

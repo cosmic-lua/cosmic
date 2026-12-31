@@ -3,14 +3,15 @@
 local Commands = require("internal.shell.command")
 local Defer = require("cosmic.defer")
 local Flow = require("internal.shell.flow")
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 
 local type Command = Commands.Command
 
---- The status when the command did not start, or when nobody can say how it ended.
-local NOT_STARTED <const> = 126
+--- The status if the command could not be started, or if what the files say is not understood.
+local FAILED <const> = 126
 
 local function os_command(command: Command): integer
   local options = command:options("m:d:n", nil, true)
@@ -22,35 +23,40 @@ local function os_command(command: Command): integer
     local path = command:join(at, name)
     local opened, why = Commands.open_file(command.host, path, command:path(path), op)
     if opened == nil then
-      if name == "clone" and why.errno == sys.ENOENT then
-        command:stop("no commands at " .. at .. "; -m DIR says where they are", NOT_STARTED)
-      end
-      command:stop(path .. ": " .. why.message, NOT_STARTED)
+      command:stop(path .. ": " .. why.message, FAILED)
     end
     command.opened[#command.opened + 1] = opened
     return opened
   end
 
+  -- To open `clone` to read and write would make that file in a directory that has none.
+  local clone = command:join(at, "clone")
+  local there, missing = Fs.stat(command:path(clone))
+  if there == nil then
+    if missing.errno == sys.EINTR then Flow.give_up(missing) end
+    command:stop(if missing.errno == sys.ENOENT then "no commands at " .. at .. "; -m DIR says where they are"
+      else clone .. ": " .. missing.message end, FAILED)
+  end
   -- The remote command ends when these files are closed, which the shell does however this one ends.
   local ctl = open("clone", "<>")
-  local function tell(line: string)
+  --- Writes a line to `ctl`. If that is refused, it ends this command, and says that `what` failed.
+  local function tell(line: string, what: string)
     local told, why = ctl.output!.put(line .. "\n")
-    if told == nil then command:stop(why.message, NOT_STARTED) end
+    if told ~= nil then return end
+    if why.errno == sys.EINTR then Flow.give_up(why) end
+    command:stop(what .. ": " .. why.message, if why.errno == sys.ENOENT then 127 else FAILED end)
   end
   local id = ctl.input!:line()
-  if id == false then command:stop(at .. "/clone gives no id", NOT_STARTED) end
+  if id == false then command:stop(at .. "/clone gives no id", FAILED) end
   local stderr = open(id .. "/stderr", "<")
   local dir = options.values["d"]
-  if dir ~= nil then tell("dir " .. dir) end
+  if dir ~= nil then tell("dir " .. dir, dir) end
   local words, _ = Json.encode(options.words)
   if words == nil then
-    command:stop("a word is not UTF-8, which the commands do not take", NOT_STARTED)
+    command:stop("a word is not UTF-8, which the commands do not take", FAILED)
   end
-  local started, unstarted = ctl.output!.put("exec " .. words .. "\n")
-  if started == nil then
-    command:stop(options.words[1]! .. (if dir ~= nil then " in " .. dir else "" end) .. ": " .. unstarted.message,
-      if unstarted.errno == sys.ENOENT then 127 else NOT_STARTED end)
-  end
+  -- TODO: start a command with more than about 1 MB of words, once `ctl` takes a line that comes in several writes.
+  tell("exec " .. words, options.words[1]! .. (if dir ~= nil then " in " .. dir else "" end))
   local stdin = open(id .. "/data", ">")
   local stdout = open(id .. "/data", "<")
 
@@ -92,11 +98,11 @@ local function os_command(command: Command): integer
   local ended = open(id .. "/wait", "<").input!:all()
   if quit ~= nil then error(quit, 0) end
   local how, unread = Json.decode_object(ended)
-  if how == nil then command:stop(unread.message, NOT_STARTED) end
+  if how == nil then command:stop(unread.message, FAILED) end
   local code, signal = how["code"], how["signal"]
   if code is integer then return code end
   if signal is integer then return 128 + signal end
-  command:stop("cannot tell how the command ended: " .. ended, NOT_STARTED)
+  command:stop("cannot tell how the command ended: " .. ended, FAILED)
 end
 
 local Os: Commands.Applets = {
