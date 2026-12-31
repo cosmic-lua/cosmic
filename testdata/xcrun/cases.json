@@ -1,0 +1,125 @@
+{
+  "cases": {
+    "Command Line Tools chosen, Xcode installed": {
+      "developer": "/Library/Developer/CommandLineTools",
+      "real": {
+        "/Applications/Xcode.app/Contents/Developer": "/Applications/Xcode_16.4.app/Contents/Developer",
+        "/Applications/Xcode.app/Contents/Developer/usr/lib/libxcrun.dylib": "/Applications/Xcode_16.4.app/Contents/Developer/usr/lib/libxcrun.dylib",
+        "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk": "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/cc": "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/python3": "/Applications/Xcode_16.4.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools": "/Library/Developer/CommandLineTools",
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+        "/Library/Developer/CommandLineTools/usr/bin/cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "/Library/Developer/CommandLineTools/usr/bin/git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "/Library/Developer/CommandLineTools/usr/bin/python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib": "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib",
+        "/var/db/xcode_select_link": "/Library/Developer/CommandLineTools",
+        "/var/db/xcode_select_link/usr/lib/libxcrun.dylib": "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib"
+      },
+      "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+      "tools": {
+        "cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9"
+      }
+    },
+    "Xcode chosen by xcode-select": {
+      "developer": "/Applications/Xcode_16.4.app/Contents/Developer",
+      "real": {
+        "/Applications/Xcode.app/Contents/Developer": "/Applications/Xcode_16.4.app/Contents/Developer",
+        "/Applications/Xcode.app/Contents/Developer/usr/lib/libxcrun.dylib": "/Applications/Xcode_16.4.app/Contents/Developer/usr/lib/libxcrun.dylib",
+        "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk": "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/cc": "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/python3": "/Applications/Xcode_16.4.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools": "/Library/Developer/CommandLineTools",
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+        "/Library/Developer/CommandLineTools/usr/bin/cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "/Library/Developer/CommandLineTools/usr/bin/git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "/Library/Developer/CommandLineTools/usr/bin/python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib": "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib",
+        "/var/db/xcode_select_link": "/Applications/Xcode_16.4.app/Contents/Developer",
+        "/var/db/xcode_select_link/usr/lib/libxcrun.dylib": "/Applications/Xcode_16.4.app/Contents/Developer/usr/lib/libxcrun.dylib"
+      },
+      "sdk": "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "tools": {
+        "cc": "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "git": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git",
+        "make": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make",
+        "python3": "/Applications/Xcode_16.4.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9"
+      }
+    },
+    "nothing chosen, Command Line Tools installed": {
+      "developer": "/Library/Developer/CommandLineTools",
+      "real": {
+        "/Library/Developer/CommandLineTools": "/Library/Developer/CommandLineTools",
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+        "/Library/Developer/CommandLineTools/usr/bin/cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "/Library/Developer/CommandLineTools/usr/bin/git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "/Library/Developer/CommandLineTools/usr/bin/python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib": "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib"
+      },
+      "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+      "tools": {
+        "cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9"
+      }
+    },
+    "nothing chosen, Xcode and Command Line Tools installed": {
+      "developer": "/Applications/Xcode_16.4.app/Contents/Developer",
+      "real": {
+        "/Applications/Xcode.app/Contents/Developer": "/Applications/Xcode_16.4.app/Contents/Developer",
+        "/Applications/Xcode.app/Contents/Developer/usr/lib/libxcrun.dylib": "/Applications/Xcode_16.4.app/Contents/Developer/usr/lib/libxcrun.dylib",
+        "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk": "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+        "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/cc": "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make",
+        "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/python3": "/Applications/Xcode_16.4.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools": "/Library/Developer/CommandLineTools",
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+        "/Library/Developer/CommandLineTools/usr/bin/cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "/Library/Developer/CommandLineTools/usr/bin/git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "/Library/Developer/CommandLineTools/usr/bin/python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib": "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib"
+      },
+      "sdk": "/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+      "tools": {
+        "cc": "/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "git": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/git",
+        "make": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/make",
+        "python3": "/Applications/Xcode_16.4.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9"
+      }
+    },
+    "nothing chosen, an Xcode.app with no tools and Command Line Tools installed": {
+      "developer": "/Library/Developer/CommandLineTools",
+      "real": {
+        "/Applications/Xcode.app/Contents/Developer": "/Applications/Xcode.app/Contents/Developer",
+        "/Library/Developer/CommandLineTools": "/Library/Developer/CommandLineTools",
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+        "/Library/Developer/CommandLineTools/usr/bin/cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "/Library/Developer/CommandLineTools/usr/bin/git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "/Library/Developer/CommandLineTools/usr/bin/python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+        "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib": "/Library/Developer/CommandLineTools/usr/lib/libxcrun.dylib"
+      },
+      "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+      "tools": {
+        "cc": "/Library/Developer/CommandLineTools/usr/bin/clang",
+        "git": "/Library/Developer/CommandLineTools/usr/bin/git",
+        "make": "/Library/Developer/CommandLineTools/usr/bin/make",
+        "python3": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9"
+      }
+    }
+  }
+}
