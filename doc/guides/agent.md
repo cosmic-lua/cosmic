@@ -110,9 +110,6 @@ signed in to and no key, write `claude/` before the name of the model:
 cosmic agent ask --model claude/opus 'hi'
 ```
 
-In the same way, `antigravity/helium` is a model of Antigravity (its
-command `agy`). `cosmic docs cosmic.agent.antigravity` tells more.
-
 If Claude Code answers at a Unix socket of its own
 ([host.md](host.md)), name the path in `COSMIC_CLAUDE_SOCKET`. A socket
 `claude.sock` in `COSMIC_SOCKETS` needs no other name.
@@ -122,7 +119,7 @@ the session. The session itself then runs without a sandbox, because
 Claude Code needs its own files; the tools keep theirs.
 
 The model's name selects the provider: any other name with a slash uses
-OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude|antigravity` or
+OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude` or
 `COSMIC_AGENT_PROVIDER` sets the provider directly. If you name no
 model, the agent uses the first of Anthropic, OpenAI, Google and
 OpenRouter that has a key set, and prints a line saying which. Each key
