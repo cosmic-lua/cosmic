@@ -18,6 +18,8 @@ local record Look
   --- Whether an open file changes only by the writes of who has it open. Any other can hold more at each read, and a read
   --- of it can wait.
   steady: boolean
+  --- When it changed last, in nanoseconds since 1970; nil for now.
+  modified?: integer
 end
 
 local enum Kind

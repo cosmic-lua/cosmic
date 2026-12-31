@@ -172,6 +172,84 @@ local function test_a_refusal_at_the_close_reaches_the_writer(tmp: string)
   end)
 end
 
+--- A text that is written over a mount is whole only if the program closes the file.
+local function test_a_mount_that_closes_first_sends_no_part(tmp: string)
+  local address = Net.unix(tmp .. "/s.sock")
+  Poll.run(function()
+    local held = new_held()
+    local server <close> = assert(Directory.listen(address, files(held)))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    assert(Fs.write(tmp .. "/m/1/mail", "whole"))
+    assert(held.body == "whole")
+    local mail = assert(sys.open(tmp .. "/m/1/mail", sys.O_WRONLY))
+    assert(sys.write(mail, "remove all in ") ~= nil)
+    local body = assert(sys.open(tmp .. "/m/1/body", sys.O_WRONLY | sys.O_TRUNC))
+    assert(sys.write(body, "a part") ~= nil)
+    mount:close()
+    server:close()
+    local _, _ = sys.close(mail)
+    local _, _ = sys.close(body)
+    assert(held.body == "whole", held.body)
+  end)
+end
+
+local function test_an_open_that_is_given_up_leaves_the_text(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local closes: mut {boolean} = {}
+    local server <close> = assert(Directory.listen(address, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "slow" } end } end
+      return {
+        open = function(_: Directory.How): Directory.Open
+          Poll.shielded(function() assert(Clock.sleep(Clock.ms(60))) end)
+          return {
+            write = function(_: string): true return true end,
+            close = function(whole: boolean): true
+              closes[#closes + 1] = whole
+              return true
+            end,
+          }
+        end,
+      }
+    end))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    local task = Poll.spawn(function()
+      local fd = sys.open(tmp .. "/m/slow", sys.O_WRONLY | sys.O_TRUNC)
+      assert(fd == nil)
+    end)
+    assert(Clock.sleep(Clock.ms(20)))
+    task:cancel()
+    local _, _ = task:join()
+    for _ = 1, 200 do
+      if #closes > 0 then break end
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(#closes == 1 and closes[1] == false, "it counts as whole")
+    mount:close()
+    server:close()
+  end)
+end
+
+local function test_a_size_that_raises_ends_no_server(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local server <close> = assert(Directory.listen(address, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "bad", "good" } end } end
+      if path == "good" then return { read = function(): string return "yes" end } end
+      return {
+        size = function(): integer error("no size today", 0) end,
+        open = function(_: Directory.How): Directory.Open return {} end,
+      }
+    end))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    local stat, why = Fs.stat(tmp .. "/m/bad")
+    assert(stat == nil and tostring(why):find("no size today", 1, true) ~= nil, tostring(why))
+    assert(Fs.read(tmp .. "/m/good") == "yes")
+    mount:close()
+    server:close()
+  end)
+end
+
 local function test_the_program_itself_sees_the_files(tmp: string)
   served(tmp, function(at: string, held: Held)
     assert(table.concat(assert(Fs.list(at)), " ") == "1")
@@ -343,6 +421,33 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
   end)
 end
 
+--- A mount of a part has nothing else, also in a program that is started there.
+local function test_a_part_is_mounted(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  local address = Net.unix(tmp .. "/s.sock")
+  Poll.run(function()
+    local server <close> = assert(Directory.listen(address, files(new_held())))
+    local mount <close> = assert(Directory.mount(tmp .. "/one", address, { part = "1" }))
+    assert(Fs.read(tmp .. "/one/body") == "first\n")
+    assert(Fs.stat(tmp .. "/one/1") == nil and Fs.stat(tmp .. "/one/../one/1") == nil)
+    local ran = assert(Child.run({ program, "read", tmp .. "/one/body" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(ran.stdout == "first\n\n", ran.stdout)
+    local none <close> = assert(Directory.mount(tmp .. "/none", address, { part = "3" }))
+    assert(Fs.read(tmp .. "/none/body") == nil)
+    Test.raises(function()
+      local _, _ = Directory.mount(tmp .. "/up", address, { part = "1/.." })
+    end, "is no name")
+    for _, part in ipairs({ "", "/" }) do
+      Test.raises(function()
+        local _, _ = Directory.mount(tmp .. "/up", address, { part = part })
+      end, "is empty")
+    end
+    none:close()
+    mount:close()
+    server:close()
+  end)
+end
+
 --- Files at a socket with a name: two programs mount them, and they are back once another server listens there.
 local function test_files_at_a_socket_are_mounted(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
@@ -352,7 +457,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
     local at = tmp .. "/n/w"
     local mount <close> = assert(Directory.mount(at, address))
     local _, nobody = Fs.read(at .. "/1/body")
-    assert(tostring(nobody):find("has ended", 1, true) ~= nil, tostring(nobody))
+    assert(nobody!.errno == sys.ECONNREFUSED, tostring(nobody))
     for _, body in ipairs({ "first\n", "of the second server\n" }) do
       held.body = body
       local server = assert(Directory.listen(address, files(held)))
@@ -363,7 +468,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
       has_readers(held, 1)
       local lost = Poll.spawn(function()
         local got, why = event:read(100)
-        assert(got == nil and why!.message:find("has ended", 1, true) ~= nil, tostring(why))
+        assert(got == nil and why!.errno == sys.ECONNRESET, tostring(why))
       end)
       assert(Clock.sleep(Clock.ms(5)))
       server:close()
@@ -521,7 +626,36 @@ local function test_a_child_outlives_the_directory(tmp: string)
     directory:close()
     directory:close()
     local ended = assert(child:wait())
-    assert(ended.stdout == "the program that serves these files has ended\n", ended.stdout)
+    -- It can have been about to ask.
+    assert(ended.stdout!:find("^the program that serves these files ") ~= nil and ended.stdout!:find("ended", 1, true) ~= nil, ended.stdout)
     assert(Fs.stat(at) == nil)
+  end)
+end
+
+--- A program that starts in a served directory asks nothing of it before it runs, also where a volume is within it. One
+--- that is not there or a file is refused.
+local function test_a_program_starts_there(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local asked = 0
+    local at = tmp .. "/w"
+    local _ <close> = assert(Directory.serve(at, function(path: string): Directory.File?
+      asked = asked + 1
+      if path == "body" then return { read = function(): string return "text" end } end
+      return if path == "" then { names = function(): {string} return { "body" } end } else nil end
+    end))
+    local volume <close> = assert(Volume.open(tmp .. "/volume.db"))
+    assert(volume:mount(at .. "/sub"))
+    local where: Child.Options = { cwd = at, stdout = "capture", timeout_ns = LONG }
+    local read = assert(Child.run({ program, "read", "body" }, where))
+    assert(read.stdout == "text\n", read.stdout)
+    asked = 0
+    local ran = assert(Child.run({ program, "upper" }, { ...where, stdin = "null" }))
+    assert(ran.ok)
+    assert(asked == 1, "the starter alone looks, but there were " .. tostring(asked) .. " questions")
+    for _, name in ipairs({ "none", "body" }) do
+      local none, _ = Child.run({ program, "upper" }, { ...where, cwd = at .. "/" .. name })
+      assert(none == nil, name)
+    end
   end)
 end
