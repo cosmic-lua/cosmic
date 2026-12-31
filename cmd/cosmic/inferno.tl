@@ -1,6 +1,7 @@
 --- `cosmic inferno`: Inferno's shell, by [`internal.shell.inferno.run`], from a command line.
 
 local Array = require("cosmic.array")
+local Page = require("internal.shell.inferno.page")
 local Run = require("internal.shell.inferno.run")
 local bare = require("internal.build.bare")
 local type verb_spec = require("cmd.cosmic.verb_spec")
@@ -39,6 +40,7 @@ verb.spec = {
   name = "inferno",
   run = run,
   bare = true,
+  page = Page.text,
   program_slot = program_slot,
   exits = "`inferno` exits with 0 where the status of the last command is empty, with that status where it is a number, and with 1 for any other.",
   passthrough = "its status is that of the commands it runs",

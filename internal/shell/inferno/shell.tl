@@ -111,6 +111,9 @@ local function glob_of(word: string): string
   return table.concat(out)
 end
 
+--- Where the language is described, said after a line that is not of it.
+local PAGE <const> = "`cosmic inferno --help` describes the language"
+
 --- What to write for a command that other shells have and this one does not.
 local INSTEAD <const>: {string: string} = {
   ["else"] = "write the last block with no word before it: if {condition} {commands} {others}",
@@ -206,7 +209,8 @@ local class Inferno
   end
 
   function usage(self, text: string): never
-    self:fail("usage", "usage: " .. text)
+    self.base:say("usage: " .. text)
+    self:fail("usage", PAGE)
   end
 
   --- The variable `name` of the innermost block that has it, and whether it is one that programs get.
@@ -796,26 +800,48 @@ local class Inferno
     return status
   end
 
-  --- Runs the commands of `text`, which the file `name` holds, line by line, with the arguments `args`.
+  --- Every variable that is set.
+  function variables(self): mut {string: boolean}
+    local out: mut {string: boolean} = { status = true }
+    local scope: Scope? = self.scope
+    while scope ~= nil do
+      for name in pairs(scope.vars) do
+        out[name] = true
+      end
+      scope = scope.parent
+    end
+    return out
+  end
+
+  --- Says why the text that `name` holds cannot be read, and raises.
+  function unread(self, name: string, line: integer, why: string): never
+    self.base:say(name .. ":" .. tostring(line) .. ": syntax error: " .. why)
+    self:fail("parse error", PAGE)
+  end
+
+  --- Runs the commands of `text`, which `name` holds, line by line.
+  function commands_of(self, text: string, name: string): string
+    local status = ""
+    local at, line = 1, 1
+    while at <= #text do
+      local read = Syntax.read(text, at, line)
+      if read.why ~= nil then self:unread(name, read.line, read.why) end
+      at, line = read.next, read.line
+      if read.tree ~= nil then
+        status = self:walk(read.tree)
+        self.status = status
+        if status ~= "" and self.scope.options["e"] == true then break end
+      end
+    end
+    return status
+  end
+
+  --- The same with variables of its own and the arguments `args`.
   function source(self, text: string, name: string, args: {Value}): string
     return self:apart(function(): string
       self:own("0", { name })
       self:own("*", args)
-      local status = ""
-      local at, line = 1, 1
-      while at <= #text do
-        local read = Syntax.read(text, at, line)
-        if read.why ~= nil then
-          self:fail("parse error", name .. ":" .. tostring(read.line) .. ": syntax error: " .. read.why)
-        end
-        at, line = read.next, read.line
-        if read.tree ~= nil then
-          status = self:walk(read.tree)
-          self.status = status
-          if status ~= "" and self.scope.options["e"] == true then break end
-        end
-      end
-      return status
+      return self:commands_of(text, name)
     end)
   end
 end
