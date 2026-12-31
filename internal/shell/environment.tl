@@ -126,11 +126,11 @@ local class Environments is FileTree.Tree
     return opened
   end
 
-  function make(_: Environments, _: string): (true) | (false, string, integer)
+  function make(self, _: string): (true) | (false, string, integer)
     return false, refused(sys.EPERM)
   end
 
-  function rename(_: Environments, _: string, _: string): (true) | (false, string, integer)
+  function rename(self, _: string, _: string): (true) | (false, string, integer)
     return false, refused(sys.EXDEV)
   end
 
