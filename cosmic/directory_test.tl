@@ -448,6 +448,66 @@ local function test_a_part_is_mounted(tmp: string)
   end)
 end
 
+--- All services of a folder at one directory: those that start later are there too, also for a program that started before.
+local function test_the_services_of_a_folder_are_mounted(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  assert(Fs.mkdirs(tmp .. "/srv"))
+  Poll.run(function()
+    local n = tmp .. "/n"
+    local mount <close> = assert(Directory.mount_services(n, tmp .. "/srv"))
+    assert(#assert(Fs.list(n)) == 0)
+    local one, other = new_held(), new_held()
+    other.body = "other\n"
+    local first = assert(Directory.listen(Net.unix(tmp .. "/srv/one.sock"), files(one)))
+    local second = assert(Directory.listen(Net.unix(tmp .. "/srv/other"), files(other)))
+    assert(table.concat(assert(Fs.list(n)), " ") == "one other")
+    assert(assert(Fs.read(n .. "/one/1/body")) == "first\n" and assert(Fs.read(n .. "/other/1/body")) == "other\n")
+    assert(table.concat(assert(Fs.list(n .. "/one")), " ") == table.concat(assert(Fs.list(n .. "/other")), " "))
+    assert(Fs.write(n .. "/one/1/body", "written\n"))
+    assert(one.body == "written\n")
+    local ran = assert(Child.run({ program, "read", n .. "/other/1/body" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(ran.stdout == "other\n\n", ran.stdout)
+    local _, none = Fs.read(n .. "/third/1/body")
+    assert(none!.errno == sys.ENOENT, tostring(none))
+    local names: mut {string: boolean} = {}
+    local third = assert(Directory.listen(Net.unix(tmp .. "/srv/third.sock"), function(path: string): Directory.File?
+      if path ~= "" and names[path] == nil then return nil end
+      return {
+        names = function(): {string} return {} end,
+        make = function(name: string): true
+          names[name] = true
+          return true
+        end,
+        remove = function(name: string): true
+          names[name] = nil
+          return true
+        end,
+        move = function(from: string, name: string): true
+          names[from] = nil
+          names[name] = true
+          return true
+        end,
+      }
+    end))
+    assert(sys.mkdir(n .. "/third/a"))
+    assert(sys.rename(n .. "/third/a", n .. "/third/b"))
+    assert(names["a"] == nil and names["b"] == true)
+    local _, _, apart = sys.rename(n .. "/third/b", n .. "/one/b")
+    assert(apart == sys.EXDEV, tostring(apart))
+    assert(sys.rmdir(n .. "/third/b"))
+    assert(names["b"] == nil)
+    local _, _, no_service = sys.mkdir(n .. "/fourth")
+    assert(no_service == sys.EPERM, tostring(no_service))
+    third:close()
+    first:close()
+    assert(table.concat(assert(Fs.list(n)), " ") == "other")
+    local _, gone = Fs.read(n .. "/one/1/body")
+    assert(gone!.errno == sys.ENOENT, tostring(gone))
+    second:close()
+    mount:close()
+  end)
+end
+
 --- Files at a socket with a name: two programs mount them, and they are back once another server listens there.
 local function test_files_at_a_socket_are_mounted(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
