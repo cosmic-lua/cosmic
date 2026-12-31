@@ -169,6 +169,9 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     has(m.at .. "/" .. id .. "/status", IDLE)
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
     local readme = assert(Fs.read(m.at .. "/README"))
+    for _, name in ipairs({ "index", "new/ctl", "archive/", "confirm" }) do
+      assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
+    end
     for _, name in ipairs(assert(Fs.list(talk))) do
       assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
     end

@@ -13,9 +13,7 @@
 ---       assert(Child.run({ "cosmic", "sh", "-c", "cat /tmp/tailnet/status" }, { timeout_ns = Clock.seconds(10) }))
 ---     end)
 ---
---- `status` has a [`Files.State`]
---- as JSON, `peers/NAME` a [`Files.Machine`] and `services/NAME` a [`Files.Service`]. There are no services for tailscaled, whose
---- status does not name them.
+--- `status` has a [`Files.State`] as JSON, `peers/NAME` a [`Files.Machine`] and `services/NAME` a [`Files.Service`].
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -37,15 +35,17 @@ The tailnet of this computer: its state, its machines and services, and the comm
     ctl              takes one command on each line. The write fails with the reason if a command does, and the lines
                      after it are not run
     peers/NAME       a JSON object with what is known of another machine
-    services/NAME    a JSON object with a service of the tailnet
+    services/NAME    a JSON object with a service of the tailnet. There are none if the node is tailscaled, whose status
+                     does not name them
     event            a read waits, and gives {"file":"peers/mack","now":{"online":true, ...}} on a line for each other file
                      that has changed since `event` was opened. `now` is what the file has now, or null if it is gone
 
 NAME is the first label of the machine's name, the whole name for a machine of another tailnet, and the ID for one that
 has no name in the DNS.
 
-To miss nothing, open `event` first and then read the files. It looks for changes twice in a second, and what changes and
-changes back between two looks is not in it. While the state cannot be read, `status` has only `health`, with the reason.
+To miss nothing, open `event` first and then read the files. `event` looks for changes twice in a second, and leaves out
+what changes and changes back between two looks. While the state cannot be read, a read of `status` fails with the reason,
+and `event` gives a line for `status` whose `now` has only `health`, with the reason.
 
 Connections are not files: a program dials a machine by its name, as any other.
 
@@ -56,7 +56,8 @@ Connections are not files: a program dials a machine by its name, as any other.
                      name=NAME        the name that the node asks for
                      authkey=KEY      joins without a person
                      server=URL       another control server
-                     serverkey=KEY    the public key of that server
+                     serverkey=KEY    the public key of that server. tailscaled refuses it, because it asks the
+                                      server itself
                    A node that is in a tailnet needs `logout` before it joins at another server
     down           leaves, and keeps the keys of the node, so the next `up` is the same machine
     logout         leaves, and deletes the keys

@@ -420,6 +420,9 @@ local function test_the_log_ends_and_only_ctl_begins(tmp: string)
     assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
     assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl event files log mcp status")
     local readme = assert(Fs.read(at .. "/README"))
+    for _, name in ipairs({ "new/ctl", "archive/", "confirm" }) do
+      assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
+    end
     for _, name in ipairs(assert(Fs.list(talk))) do
       assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
     end

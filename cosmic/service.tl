@@ -234,8 +234,8 @@ function Service.file(file: Directory.File): Service.At
 end
 
 --- Returns the file `README` for the top of a service, with `text`. Each service has one, for people and agents, so that it
---- explains itself wherever it is mounted. The first line says in one sentence what the service is for: `head -n 1
---- /mnt/*/README` then lists what a program has. The rest says what each file is, which lines `ctl` takes, and has
+--- explains itself wherever it is mounted. The first line says in one sentence what the service is for, so
+--- `head -n 1 /mnt/*/README` lists what a program has. The rest says what each file is, which lines `ctl` takes, and has
 --- two or three examples. Its paths begin at the top of the service, because the text does not know where that is mounted.
 function Service.readme(text: string): Service.At
   return Service.file({ mode = 0x124, size = function(): integer return #text end, open = function(_: Directory.How): Directory.Open
