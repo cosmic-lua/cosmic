@@ -595,8 +595,9 @@ local class Talk
       end
       if errno == sys.EINTR then return nil, Failure.cancelled() end
       if not self:owed() then return true end
-      -- With an errno, the service answered: it has the conversation no more. Without one, it is not there now.
-      if errno ~= 0 and self:reached() then
+      -- With an errno of a file, the service answered: it has the conversation no more. With none, or with one of a lost
+      -- connection, it is not there now.
+      if errno ~= 0 and errno ~= sys.ECONNREFUSED and errno ~= sys.ECONNRESET and self:reached() then
         -- In words alone: with its errno, a reader of cons would lose what it is about.
         return nil, Failure.new(("the conversation at %s: %s"):format(self.kept!.service, trouble!))
       end
