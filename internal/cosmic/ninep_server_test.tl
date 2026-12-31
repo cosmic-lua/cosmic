@@ -175,6 +175,26 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
   end)
 end
 
+--- A long file comes in two reads, though the first bytes of it come with the open: the rest is not asked for in pieces.
+local function test_a_long_file_is_read_in_two(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    held.body = ("0123456789abcdef"):rep(1 << 16)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local far <close> = assert(Directory.mount(tmp .. "/far", counted(address, count)))
+    for _ = 1, 2 do
+      count.types = {}
+      assert(Fs.read(tmp .. "/far/body") == held.body)
+    end
+    local reads = 0
+    for _, kind in ipairs(count.types) do
+      if kind == ninep.Tread then reads = reads + 1 end
+    end
+    assert(reads == 2, tostring(reads) .. " reads")
+    far:close()
+    count.passes!:cancel()
+  end)
+end
+
 --- A wait for a file parks the task that asks, and not its program.
 local function test_a_clock_goes_on_beside_a_slow_read(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)
@@ -294,8 +314,12 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)
     is_refused(ask(ninep.encode(ninep.Twrite, 1, { 1, 0, "x" })), 9)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 7, 0, 100 })), 9)
-    -- A Tmkdir on a fid that is there.
-    is_refused(ask(string.pack("<I4BI2I4s2I4I4", 7 + 4 + 3 + 8, 72, 1, 1, "d", 0, 0)), 95)
+    -- A name is made in a directory, and only by a server that lets it. One that would lead out of it is none.
+    is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "d", 0, 0 })), 20)
+    is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "..", 0, 0 })), 22)
+    is_refused(ask(ninep.encode(ninep.Trenameat, 1, { 1, "a", 7, "b" })), 9)
+    -- A Tlink on a fid that is there.
+    is_refused(ask(string.pack("<I4BI2I4I4s2", 7 + 8 + 3, 70, 1, 1, 1, "d")), 95)
     assert(ask(ninep.encode(ninep.Tflush, 2, { 1 })).type == ninep.Rflush)
     assert(ask(ninep.encode(ninep.Tclunk, 1, { 1 })).type == ninep.Rclunk)
     -- Linux truncates a file with its times.
@@ -310,6 +334,8 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     assert(other:write("GET / HTTP/1.1\r\n\r\n"))
     assert(other:read() == false)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
+    -- A client can ask for a name without a look first.
+    is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "body", 0, 0 })), 17)
   end)
 end
 

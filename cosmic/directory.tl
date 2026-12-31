@@ -41,7 +41,8 @@
 ---   does not. Any other can have a file of it as a standard stream. One that it reads is read to its end first, so a file
 ---   of events is of no use there.
 ---   TODO: hand on what comes as it comes, once a program that serves a terminal's files needs it.
---- - No file is made, removed or renamed there, and none is locked. The function decides which there are.
+--- - No file is made there, and none is locked. The function decides which there are. A directory can take `mkdir`, `rm` and
+---   `mv` by the functions `make`, `remove` and `move` of its [`Directory.File`], and refuses them without these.
 --- - A size is 0 until the file is open, and for one with `open` it is what `size` says. A time is now unless `modified`
 ---   says another.
 ---
@@ -111,6 +112,14 @@ local record Directory
   record File
     --- The names in a directory. Each is asked for by its path too, to say what it is, and one that is nothing is left out.
     names?: function(): ({string}) | (nil, Failure)
+    --- Makes the directory `name` in this one, as `mkdir` does. It is asked only for a name that is not there.
+    make?: function(name: string): (true) | (nil, Failure)
+    --- Takes away what has the name `name` in this directory, as `rmdir` and `rm` do. `rm -r` calls this once, for the whole.
+    remove?: function(name: string): (true) | (nil, Failure)
+    --- Takes what is at `from`, a path of these files such as "work/2", into this directory with the name `name`, as `mv` does.
+    --- `from` can be in this directory too: that is a new name. There can be something with the name `name` already, which
+    --- this takes the place of, or refuses. Without `move`, `mv` finds another file system here, and copies.
+    move?: function(from: string, name: string): (true) | (nil, Failure)
     --- What the file holds now.
     read?: function(): (string) | (nil, Failure)
     --- Takes a new content whole. Where there is only `append`, that is given it.
@@ -437,6 +446,46 @@ local class Functions is FileTree.Tree
       end
     end
     return kinds
+  end
+
+  --- Has the directory of `path` change what has its name there. `lacks` is the errno where it takes no such change.
+  function change(self, path: string, lacks: integer, does: function(directory: Directory.File, name: string): (function(): (true) | (nil, Failure))?): (true) |
+      (false, string, integer)
+    local parent, name = FileTree.parent_of(path), FileTree.name_of(path)
+    local directory, why, errno = self:found(parent)
+    if directory == nil then return false, why, errno end
+    if directory.names == nil then return false, refused(sys.ENOTDIR) end
+    local change = does(directory, name)
+    if change == nil then return false, refused(lacks) end
+    local done, change_why, change_errno = to_its_end(change)
+    if done == nil then return false, change_why, change_errno end
+    return true
+  end
+
+  function make(self, path: string): (true) | (false, string, integer)
+    local there, _, _ = self:look(path)
+    if there ~= nil then return false, refused(sys.EEXIST) end
+    return self:change(path, sys.EPERM, function(directory: Directory.File, name: string): (function(): (true) | (nil, Failure))?
+      local make = directory.make
+      if make == nil then return nil end
+      return function(): (true) | (nil, Failure) return make(name) end
+    end)
+  end
+
+  function remove(self, path: string): (true) | (false, string, integer)
+    return self:change(path, sys.EPERM, function(directory: Directory.File, name: string): (function(): (true) | (nil, Failure))?
+      local remove = directory.remove
+      if remove == nil then return nil end
+      return function(): (true) | (nil, Failure) return remove(name) end
+    end)
+  end
+
+  function rename(self, from: string, to: string): (true) | (false, string, integer)
+    return self:change(to, sys.EXDEV, function(directory: Directory.File, name: string): (function(): (true) | (nil, Failure))?
+      local move = directory.move
+      if move == nil then return nil end
+      return function(): (true) | (nil, Failure) return move(from:sub(2), name) end
+    end)
   end
 
   function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)

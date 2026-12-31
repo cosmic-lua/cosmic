@@ -472,6 +472,34 @@ local function files(): integer
   return 0
 end
 
+--- A listener at a path, which its file leads to until it closes, and which a file that was left behind does not hold up.
+local function socket_file()
+  local at = Net.unix("/tmp/s.sock")
+  local first = assert(Net.listen(at, { backlog = 1 }))
+  local bytes = assert(Fs.read("/tmp/s.sock"))
+  local near = assert(Net.connect(at))
+  assert(near:write("by its name"))
+  -- It lives, with no room for another connection.
+  local _, taken = Net.listen(at, { stale = "replace" })
+  local far = assert(first:accept())
+  print("socket file " .. tostring(far:read(100)!) .. ", taken " .. named(taken!.errno))
+  assert(near:close())
+  assert(far:close())
+  assert(first:close())
+  local _, gone = Net.connect(at)
+  assert(Fs.write("/tmp/s.sock", bytes))
+  local _, left = Net.connect(at)
+  local _, stale = Net.listen(at)
+  local second = assert(Net.listen(at, { stale = "replace" }))
+  local replaced = Net.connect(at) ~= nil
+  assert(second:close())
+  assert(Fs.write("/tmp/s.sock", "a file"))
+  local _, other = Net.listen(at, { stale = "replace" })
+  print("closed " .. named(gone!.errno) .. ", left " .. named(left!.errno) .. " " .. named(stale!.errno) .. ", replaced " ..
+      tostring(replaced) .. ", a file " .. named(other!.errno))
+  assert(Fs.remove("/tmp/s.sock"))
+end
+
 --- A web server, asked by a child, by this program and by the page itself.
 local function serve(): integer
   local big = string.rep("z", 3000000)
@@ -480,8 +508,8 @@ local function serve(): integer
   local held = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local _, taken = Net.listen(held.address)
   local _, far = Net.listen(Net.tcp("192.0.2.1", 80))
-  local _, unix = Net.listen(Net.unix("/tmp/s.sock"))
-  print("taken " .. named(taken!.errno) .. ", elsewhere " .. named(far!.errno) .. ", unix " .. named(unix!.errno))
+  print("taken " .. named(taken!.errno) .. ", elsewhere " .. named(far!.errno))
+  socket_file()
   local _, late = held:accept(Clock.ms(10))
   print("nobody came " .. late!.kind)
   assert(held:close())
@@ -531,6 +559,7 @@ local function saved(): integer
   local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local near = assert(Net.connect(listener.address))
   local other = assert(listener:accept())
+  local by_name <close> = assert(Net.listen(Net.unix("/tmp/kept.sock")))
   assert(near:write("sent before"))
   local file = assert(sys.open("/tmp/nameless", sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.unlink("/tmp/nameless"))
@@ -575,6 +604,7 @@ local function saved(): integer
   print(tostring(said:next()!))
   print("computed " .. tostring(Child.shell_status(assert(busy:wait()))))
   print("within " .. tostring(other:read(100)!) .. " " .. tostring(near:close()!))
+  print("by name " .. tostring(Net.connect(by_name.address) ~= nil and by_name:accept() ~= nil))
   local got, lost = far:read(100)
   print("out " .. tostring(got) .. " " .. named(lost!.errno))
   assert(sys.lseek(file, 0, sys.SEEK_SET))
@@ -1046,6 +1076,36 @@ local function keeps()
   print(locked!.message)
 end
 
+--- How many files hold numbers, and how often each has its number.
+local FILES <const> = 5
+local TIMES <const> = 4000
+
+--- Writes files in a volume that has the disk of core/wasm/disk.mjs for itself, until it is stopped or has written `times`. At its start it
+--- holds what an earlier run left to what that one can have written.
+local function has_a_disk(times: integer): integer
+  local volume <close> = assert(Volume.open("/disk/disk.db", { key = string.rep("k", 32), exclusive = true }))
+  for _, row in ipairs(assert(volume.files.db:rows("PRAGMA integrity_check"))) do
+    assert(row:text(1) == "ok", row:text(1))
+  end
+  assert(volume:mount("/files"))
+  local had = if assert(Fs.status("/files/n")).exists then assert(math.tointeger(tonumber(assert(Fs.read("/files/n"))))) else 0 end
+  -- The file of a number is written before the number is, so the one of the next may be there.
+  for n = math.max(1, had - FILES + 1), had do
+    local held = assert(Fs.read("/files/" .. tostring(n % FILES)))
+    local may = if n == had - FILES + 1 then had + 1 else n end
+    assert(held == tostring(n):rep(TIMES) or held == tostring(may):rep(TIMES), "the file of " .. tostring(n) .. " holds something else")
+  end
+  print("had " .. tostring(had))
+  for n = had + 1, had + times do
+    assert(Fs.write("/files/" .. tostring(n % FILES), tostring(n):rep(TIMES)))
+    assert(Fs.write("/files/n", tostring(n)))
+    -- As the program waits, the disk keeps what it wrote.
+    assert(Clock.sleep(1))
+    print("did " .. tostring(n))
+  end
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "works" or word == "keeps" then
@@ -1074,6 +1134,7 @@ local function main(words: {string}): integer
   if word == "readers" then return reads_and_counts() end
   if word == "log" then return has_a_log() end
   if word == "logs" then return logs() end
+  if word == "disk" then return has_a_disk(assert(math.tointeger(tonumber(words[2])))) end
   if word == "halves" then return reads_after_halves() end
   if word == "halfway" then return stops_halfway() end
   if word == "counts" then return counts() end

@@ -607,7 +607,7 @@ static struct open *takes_open (struct resumed *all, size_t i) {
   const char *path = host_takes_text(in), *asks = host_takes_text(in);
   size_t size;
   const char *kept = takes_bytes(in, &size);
-  if (is < IS_FILE || is > IS_ASKS || stream < 0 || stream > 3 || (path == NULL && is == IS_FOLDER) || (is == IS_LISTENER && (port < 1 || port > 65535))) in->cut = true;
+  if (is < IS_FILE || is > IS_ASKS || stream < 0 || stream > 3 || (path == NULL && is == IS_FOLDER) || (is == IS_LISTENER && (port < 1))) in->cut = true;
   if (in->cut) return host_opened(IS_STREAM, -1, true);
   struct open *open = NULL;
   uint32_t trouble = 0;

@@ -55,6 +55,12 @@ local interface Tree
   --- The names in the directory at `path`, and what each is.
   list: function(Tree, path: string): ({string: Kind}) | (nil, string, integer)
   open: function(Tree, path: string, how: How): (Open) | (nil, string, integer)
+  --- Makes a directory.
+  make: function(Tree, path: string): (true) | (false, string, integer)
+  --- Takes away the file or the directory at `path`.
+  remove: function(Tree, path: string): (true) | (false, string, integer)
+  --- Gives what is at `from` the path `to`. EXDEV where no file moves to that directory.
+  rename: function(Tree, from: string, to: string): (true) | (false, string, integer)
 end
 
 --- Its number on each system.
@@ -123,6 +129,17 @@ end
 --- Whether `name` can be the name of a file in a directory.
 function FileTree.is_name(name: string): boolean
   return name ~= "" and name ~= "." and name ~= ".." and #name <= 255 and name:find("[/\0]") == nil
+end
+
+--- The directory that has `path`.
+function FileTree.parent_of(path: string): string
+  local parent = path:match("^(.*)/[^/]*$") or ""
+  return if parent == "" then "/" else parent end
+end
+
+--- The name of `path` in its directory, "" for the root.
+function FileTree.name_of(path: string): string
+  return path:match("([^/]*)$") or ""
 end
 
 --- A number for the file at `path`, the same in every program.
