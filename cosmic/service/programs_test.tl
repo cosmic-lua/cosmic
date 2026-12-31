@@ -76,3 +76,20 @@ local function test_the_mounts_of_an_environment()
   end
   assert(table.concat(said, "; ") == "/n/a /srv/a.sock nil b; /n /srv/ nil nil; /v /v.db 3 nil", table.concat(said, "; "))
 end
+
+--- What macOS alone answers; the other systems have files for it or a host.
+local function test_the_calls_of_macos()
+  local own = sys.getpid()
+  local pids, _, unlisted = sys.processes()
+  local about, _, unknown = sys.process_about(own)
+  local memory, _, unread = sys.process_memory(own)
+  if assert(sys.uname()).sysname ~= "Darwin" then
+    assert(unlisted == sys.ENOSYS and unknown == sys.ENOSYS and unread == sys.ENOSYS)
+    return
+  end
+  local found = false
+  for _, pid in ipairs(assert(pids)) do
+    found = found or pid == own
+  end
+  assert(found and assert(about).parent == sys.getppid() and #programs.of_macos(assert(memory)).words > 0)
+end
