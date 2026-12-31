@@ -6,6 +6,7 @@
 
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -47,8 +48,13 @@ local function main(words: {string}): integer
         end
       end)
       for _ = 1, rounds do
-        assert(Clock.sleep(0))
-        coroutine.wrap(function() assert(Fs.read(path)) end)()
+        local text, why: string?, Failure? = nil, nil
+        repeat
+          assert(Clock.sleep(0))
+          coroutine.wrap(function() text, why = Fs.read(path) end)()
+          -- Beside a task that sends, the read is refused at once.
+        until text ~= nil or tostring(why):find("while a task sends", 1, true) == nil
+        assert(text ~= nil, tostring(why))
       end
       assert(task:join())
     end)
