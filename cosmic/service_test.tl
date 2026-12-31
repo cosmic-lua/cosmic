@@ -8,6 +8,9 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local READS <const>: Directory.How = { reads = true, writes = false, appends = false, empties = false }
 
