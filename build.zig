@@ -665,6 +665,9 @@ pub fn build(b: *std.Build) void {
     });
     own.add(kernel_check.root_module, &.{ "core/kernel/kernel.c", "core/kernel/kernel_test.c", "core/kernel/threads.c", "core/kernel/wait.c" }, &(own_c ++ [_][]const u8{"-DPART_MS=1e9"}));
     boot.dependOn(&b.addRunArtifact(kernel_check).step);
+    // For the workers of a page, which core/kernel/kernel_check.mjs runs.
+    b.step("kernel", "build the kernel of a machine for a page, kernel/kernel.wasm")
+        .dependOn(&b.addInstallFile(kernelWasm(b, own).getEmittedBin(), "kernel/kernel.wasm").step);
 
     // Every core but the test fixtures observes its own C: a table from
     // each core's first link, carried by its second ([`observedCore`]).
@@ -1631,6 +1634,37 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     mod.export_symbol_names = &.{
         "cosmic_wasm_program", "cosmic_wasm_start", "cosmic_wasm_resume", "cosmic_wasm_waiting",
         "cosmic_wasm_sealed",  "cosmic_wasm_seal",  "cosmic_wasm_open",
+    };
+    return exe;
+}
+
+/// The kernel of a machine for the workers of a page (core/kernel/kernel.mjs), each
+/// of which has an instance of it in one shared memory.
+fn kernelWasm(b: *std.Build, own: *Own) *std.Build.Step.Compile {
+    const mod = b.createModule(.{
+        .target = b.resolveTargetQuery(.{
+            .cpu_arch = .wasm32,
+            .cpu_model = .{ .explicit = &std.Target.wasm.cpu.generic },
+            .cpu_features_add = std.Target.wasm.featureSet(&.{ .atomics, .bulk_memory, .sign_ext }),
+            .os_tag = .freestanding,
+        }),
+        .optimize = .fast,
+        .strip = true,
+        .sanitize_c = .off,
+        .stack_protector = false,
+    });
+    // The instances would share one stack, so no function may use it.
+    own.add(mod, &.{"core/kernel/kernel.c"}, &(own_c ++ .{"-Wframe-larger-than=0"}));
+    const exe = b.addExecutable(.{ .name = "kernel", .root_module = mod });
+    exe.entry = .disabled;
+    exe.import_memory = true;
+    exe.shared_memory = true;
+    // As many as `memoryOf` of kernel.mjs makes.
+    exe.initial_memory = 320 << 16;
+    exe.max_memory = 320 << 16;
+    mod.export_symbol_names = &.{
+        "kernel_start", "kernel_end",   "kernel_pipe", "kernel_hold",  "kernel_drop",  "kernel_take", "kernel_place",
+        "kernel_row",   "kernel_first", "kernel_done", "kernel_ready", "kernel_stamp", "kernel_rest",
     };
     return exe;
 }
