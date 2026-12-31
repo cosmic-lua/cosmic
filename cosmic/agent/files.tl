@@ -349,7 +349,11 @@ local class Talk
       if id == nil then return nil, unmade end
       return self:keep(made)
     end)
-    if not started then return nil, why end
+    if not started then
+      -- The end of the transaction itself can have failed, after `keep`.
+      self.kept = nil
+      return nil, why
+    end
     begun = true
     return made
   end
