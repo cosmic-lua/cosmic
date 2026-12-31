@@ -49,7 +49,7 @@ local function test_the_tool_records_the_public_library()
     "cosmic.http.meter cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire " ..
     "cosmic.mcp.wire cosmic.netstack.rack cosmic.netstack.rate cosmic.netstack.tcp cosmic.relay.address " ..
     "cosmic.relay.grant cosmic.sandbox.page cosmic.sandbox.policy cosmic.sandbox.seatbelt " ..
-    "cosmic.sandbox.tailnet cosmic.sandbox.term_filter cosmic.sandbox.term_relay cosmic.tailnet.exchange cosmic.tailnet.exit " ..
+    "cosmic.sandbox.tailnet cosmic.sandbox.term_filter cosmic.sandbox.term_relay cosmic.sandbox.xcrun cosmic.tailnet.exchange cosmic.tailnet.exit " ..
     "cosmic.tailnet.ingress cosmic.tailnet.tsmp " ..
     "cosmic.template.codegen cosmic.template.context cosmic.template.dialect.html cosmic.template.lex " ..
     "cosmic.template.markup cosmic.template.parse cosmic.template.types cosmic.web.app cosmic.web.builtin " ..
