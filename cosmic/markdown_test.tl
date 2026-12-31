@@ -469,3 +469,14 @@ local function bench_read_a_line_more_of_170_kb(b: Bench.B)
     local _ = Markdown.read(more, before)
   end
 end
+
+local function bench_read_a_letter_more_in_the_middle_of_170_kb(b: Bench.B)
+  local text = BENCH_PAGE:rep(10)
+  local before = Markdown.read(text)
+  local at = assert(text:find("on to a", #text // 2, true))
+  local more = text:sub(1, at) .. "x" .. text:sub(at + 1)
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Markdown.read(more, before)
+  end
+end

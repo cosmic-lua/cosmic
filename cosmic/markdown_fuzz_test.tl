@@ -160,6 +160,9 @@ local function fuzz_a_text_read_on_is_as_one_read_whole(): Fuzz.Target
     local before = Markdown.read(old)
     local on, whole = Markdown.read(new, before), Markdown.read(new)
     if on.text ~= new or dump(on) ~= dump(whole) then return false, "a different document" end
+    if dump(Markdown.read(old, on)) ~= dump(before) then
+      return false, "a different document on the way back"
+    end
     Fuzz.label(if #on.blocks > 1 and #before.blocks > 1 and on.blocks[1]!.node == before.blocks[1]!.node then "kept" else "read again" end)
     return true, ""
   end, requires = { "kept", "read again" } })
