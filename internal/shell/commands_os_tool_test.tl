@@ -84,10 +84,10 @@ local function test_one_side_ends_with_the_other(tmp: string)
   end)
 end
 
---- A command that is stopped at any moment says nothing, and ends the loop that it is in.
+--- A command that is stopped at one of many moments says nothing, and ends the loop that it is in.
 local function test_a_stop_at_any_moment(tmp: string)
   served(tmp, function(prints: function(line: string, wanted: string))
-    for ms = 1, 40, 3 do
+    for _, ms in ipairs({ 1, 3, 6, 10, 14, 18, 23, 28, 35, 60, 100, 200 }) do
       prints(("timeout %.3f sh -c 'while true; do os -n -m c cosmic sh -c true; done'; echo $?"):format(ms / 1000), "124\n0")
     end
   end)
