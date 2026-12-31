@@ -22,7 +22,7 @@ const [dir, browser, driver] = process.argv.slice(2), MOST_MS = 120_000;
 assert.ok(driver, 'usage: node core/wasm/page_check.mjs DIR BROWSER DRIVER');
 
 const page = `<!DOCTYPE html><title>loads</title><script type=module>
-import {askPasskey, makePasskey} from './passkey.mjs';
+import {askPasskey, createPasskey} from './passkey.mjs';
 import {checkPatch} from './patch_check.mjs';
 const worker = new Worker('worker.js', {type: 'module'}), over = said => { window.said = said; document.title = 'over'; };
 worker.onmessage = async ({data}) => {
@@ -32,7 +32,8 @@ worker.onmessage = async ({data}) => {
 worker.onerror = event => over({error: event.message || 'the worker did not start'});
 const key = async () => {
   if (location.search !== '?passkey') return new Uint8Array(32).fill(9);
-  const {key} = await (localStorage.made ? askPasskey() : makePasskey('page_check'));
+  const made = localStorage.made ? null : await createPasskey('page_check'), {key} = await askPasskey({id: made?.id});
+  if (made && String(made.key) !== String(key)) throw new Error('the key that came with the new passkey is another one');
   localStorage.made = 'yes';
   return key;
 };

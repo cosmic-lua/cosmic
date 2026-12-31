@@ -1,14 +1,11 @@
 // Gets a key of 32 bytes from a passkey, for a page: the key of an encrypted `cosmic.volume` or SQLite database, say, which knows nothing of
 // passkeys. The page hands it to the program that opens the volume, on its standard input for one. Nothing here keeps it.
 //
-//   const {id, key} = await makePasskey('notes');   // once
-//   const {id, key} = await askPasskey();           // later, also on another device that has the passkey
+//   const {id, key} = await createPasskey('notes');   // once; `key` only if the browser gives it with the new passkey
+//   const {id, key} = await askPasskey();             // later, also on another device that has the passkey
 //
-// A password manager can take a while to store a new passkey, and an ask before that fails. A page for a person creates it in one step, keeps the id at
-// once, and asks at the next press. A second try is then for the same passkey, and does not make another one:
-//
-//   const {id, key} = await createPasskey('notes');   // `key` only where the browser gives it with the new passkey
-//   const {key} = await askPasskey({id});
+// A password manager can take a while to store a new passkey, and an ask before that fails. So keep the id at once, and ask with `askPasskey({id})` when the
+// person presses again. A second try is then for the same passkey, and does not make another one.
 //
 // The same passkey gives the same key at each ask, for all that the page locks with it, from its PRF extension, and nothing else gives it: who loses the passkey loses what the key
 // opens. Both need a window, as a web worker has no `navigator.credentials`.
@@ -61,11 +58,4 @@ export async function createPasskey(title, {site = location.hostname, signal} = 
   if (!id) throw new Error("the new passkey's name has a form that this page does not know");
   // The passkey is there, so an answer that cannot be read only means that the page asks.
   return {id, key: await keyOf(made).catch(() => undefined)};
-}
-
-/** Makes a passkey as `createPasskey` does, and asks for it at once. Where that ask fails, the passkey is there, for `askPasskey`. */
-export async function makePasskey(title, how = {}) {
-  const {id} = await createPasskey(title, how);
-  // Asked the way a later page will ask, not taken from the answer above: what is locked with it can then be opened.
-  return askPasskey({id, signal: how.signal});
 }
