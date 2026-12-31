@@ -1429,7 +1429,12 @@ local class Shell is Environment.Variables
     for _, fd in ipairs({ 1, 2 }) do
       self:writes(fd):flush()
     end
-    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
+    local typed: mut {string} = Commands.after(argv, 0)
+    -- The system has no `/env` that the path of a program could go through.
+    if name:find("/", 1, true) ~= nil and self:whole(name):find("/env", 1, true) ~= nil then
+      typed[1] = self:place(name)
+    end
+    local status = self.session.launch({ argv = typed, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
       last = ends == true and next(self.session.jobs) == nil })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
