@@ -299,7 +299,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
   local address = Net.unix(tmp .. "/s.sock")
   Poll.run(function()
     local held = new_held()
-    local at = tmp .. "/w"
+    local at = tmp .. "/n/w"
     local mount <close> = assert(Directory.mount(at, address))
     local _, nobody = Fs.read(at .. "/1/body")
     assert(tostring(nobody):find("has ended", 1, true) ~= nil, tostring(nobody))
@@ -339,6 +339,21 @@ local function test_a_mount_connects_again(tmp: string)
     local second <close> = assert(Directory.listen(address, files(held)))
     assert(Fs.read(tmp .. "/w/1/body") == "first\n")
     assert(not mount.closed and not second.closed)
+  end)
+end
+
+--- A program serves at a path of Plan 9, such as /mnt/acme, which no other system has.
+local function test_no_directory_above_the_files_is_needed(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local held = new_held()
+    local at = tmp .. "/no/such/w"
+    local directory <close> = assert(Directory.serve(at, files(held)))
+    assert(Fs.read(at .. "/1/body") == "first\n")
+    assert(Fs.stat(tmp .. "/no") == nil)
+    local ran = assert(Child.run({ program, "read", at .. "/1/body" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(ran.ok and ran.stdout == "first\n\n", tostring(ran.stderr))
+    assert(directory.closed == false)
   end)
 end
 
