@@ -108,7 +108,7 @@ local function has(path: string, want: string)
 end
 
 --- What `status` says of a conversation that has no answer to give.
-local IDLE <const> = "state idle\nwaiting 0\n"
+local IDLE <const> = '{"state":"idle","waiting":0}\n'
 
 local function ask(talk: string, text: string): string
   assert(Fs.write(talk .. "/cons", text))
@@ -182,7 +182,7 @@ local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
       assert(goes_on[1]!:send(true))
       assert(Clock.sleep(Clock.ms(20)))
     end)
-    assert(assert(Fs.read(talk .. "/status")):find("state busy", 1, true) ~= nil)
+    assert(assert(Fs.read(talk .. "/status")):find('"state":"busy"', 1, true) ~= nil)
     assert(goes_on[1]!:send(true))
     while Fs.read(talk .. "/status") ~= IDLE do
       assert(Clock.sleep(Clock.ms(1)))
@@ -213,7 +213,7 @@ local function test_a_failure_has_its_reason(tmp: string)
     assert(Fs.write(talk .. "/cons", "hello"))
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("no more words", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", IDLE .. "why no more words\n")
+    has(talk .. "/status", '{"state":"idle","waiting":0,"why":"no more words"}\n')
     has(talk .. "/body", "> hello\n\nso far\n")
     -- A service that has the conversation no more.
     assert(Fs.write(talk .. "/cons", "wait"))
@@ -235,7 +235,7 @@ local function comes(path: string, want: string)
   end
 end
 
-local ASKS <const> = "state asking\nwaiting 0\n"
+local ASKS <const> = '{"state":"asking","waiting":0}\n'
 
 local function test_a_question_and_a_stop(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
@@ -263,7 +263,7 @@ local function test_a_question_and_a_stop(tmp: string)
     -- A stop ends the answer and the texts that wait, but not one that comes right after it.
     assert(Fs.write(talk .. "/cons", "two"))
     assert(Fs.write(talk .. "/cons", "three"))
-    comes(talk .. "/status", "state asking\nwaiting 1\n")
+    comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     assert(sys.read(confirm, 1000) == line)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     assert(Fs.write(talk .. "/cons", "four"))
@@ -282,7 +282,7 @@ local function test_a_question_and_a_stop(tmp: string)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     local _, stopped = Fs.read(talk .. "/cons")
     assert(tostring(stopped):find("stopped", 1, true) ~= nil, tostring(stopped))
-    comes(talk .. "/status", IDLE .. "why stopped\n")
+    comes(talk .. "/status", '{"state":"idle","waiting":0,"why":"stopped"}\n')
     -- What is no UTF-8 leaves the other files whole.
     assert(Fs.write(m.at .. "/" .. begin(m.at, "echo"):sub(-8) .. "/ctl", "dir /a\xff\n"))
     assert(assert(Fs.read(m.at .. "/index")):find("/a\u{FFFD}", 1, true) ~= nil)
@@ -304,16 +304,16 @@ local function test_a_service_that_starts_again_drops_what_waits(tmp: string)
     m.restart()
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("the service ended", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", IDLE .. "why the service ended\n")
+    has(talk .. "/status", '{"state":"idle","waiting":0,"why":"the service ended"}\n')
     -- A text that is no UTF-8 has its answer too.
     assert(ask(talk, "a\xffb") == "said a\u{FFFD}b")
     -- The same text again, over a start of the machine.
     assert(Fs.write(talk .. "/cons", "slow"))
     assert(Fs.write(talk .. "/cons", "yes"))
     m.again(function() end)
-    comes(talk .. "/status", "state busy\nwaiting 1\n")
+    comes(talk .. "/status", '{"state":"busy","waiting":1}\n')
     assert(Fs.write(talk .. "/ctl", "stop\n"))
-    comes(talk .. "/status", IDLE .. "why stopped\n")
+    comes(talk .. "/status", '{"state":"idle","waiting":0,"why":"stopped"}\n')
     assert(ask(talk, "yes") == "said yes")
   end)
 end
@@ -404,7 +404,7 @@ local function test_a_question_again_and_one_decided_elsewhere(tmp: string)
     has(talk .. "/status", ASKS)
     local _, why = Fs.write(m.at .. "/confirm", "allow " .. talk:sub(-8) .. " c1\n")
     assert(tostring(why):find("no call waits", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", "state busy\nwaiting 0\n")
+    has(talk .. "/status", '{"state":"busy","waiting":0}\n')
     assert(Fs.write(talk .. "/ctl", "stop\n"))
   end)
 end
@@ -423,7 +423,7 @@ local function test_a_text_that_was_never_sent(tmp: string)
       end)
     end
     lose()
-    has(talk .. "/status", "state busy\nwaiting 1\n")
+    has(talk .. "/status", '{"state":"busy","waiting":1}\n')
     -- Who reads its answer is told, once another text has its turn.
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
     local reads = Poll.spawn(function()
@@ -453,7 +453,7 @@ local function test_a_conversation_is_deleted(tmp: string)
     comes(other .. "/status", ASKS)
     assert(Fs.write(talk .. "/cons", "one"))
     assert(Fs.write(talk .. "/cons", "two"))
-    comes(talk .. "/status", "state asking\nwaiting 1\n")
+    comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
     local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
     assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
