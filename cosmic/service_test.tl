@@ -71,6 +71,55 @@ local function test_a_log_gives_the_bytes_from_an_offset_and_waits_at_its_end()
   end)
 end
 
+local function test_event_waits_until_the_log_has_grown()
+  Poll.run(function()
+    local log = Service.log()
+    log:append("one")
+    local at = Service.file(log:event("log"))
+    local open = opened(at, "")
+    local read = assert(open.read)
+    local late: string? = nil
+    local reader = Poll.spawn(function() late = assert(read(0, 100)) end)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(late == nil, "what was there at the open is no event")
+    log:append("two")
+    assert(reader:join())
+    assert(late == '{"file":"log","size":6}\n', late)
+    -- What came between two reads is one line, also if the reads are small.
+    log:append("three")
+    log:append("four")
+    local line = ""
+    while #line < 25 do
+      line = line .. assert(read(24 + #line, 10))
+    end
+    assert(line == '{"file":"log","size":15}\n', line)
+    -- Two reads that wait on one open do not mix their lines.
+    local parts: mut {string} = {}
+    local two: mut {Poll.Task} = {}
+    for i = 1, 2 do
+      two[i] = Poll.spawn(function()
+        local part = assert(read(49, 10))
+        parts[#parts + 1] = part
+      end)
+    end
+    assert(Clock.sleep(Clock.ms(5)))
+    log:append("!")
+    for _, task in ipairs(two) do
+      assert(task:join())
+    end
+    local last = assert(read(69, 100))
+    parts[#parts + 1] = last
+    assert(table.concat(parts) == '{"file":"log","size":16}\n', table.concat(parts))
+    log:finish()
+    assert(read(74, 100) == "")
+    local failed = Service.log()
+    local fails = assert(opened(Service.file(failed:event("log")), "").read)
+    failed:finish(Failure.new("no more"))
+    local none, why = fails(0, 100)
+    assert(none == nil and tostring(why) == "no more")
+  end)
+end
+
 local function test_a_control_file_takes_lines_and_says_what_is_now()
   local took: mut {string} = {}
   local at = Service.control(function(): string return "took " .. tostring(#took) .. "\n" end,

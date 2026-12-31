@@ -1,0 +1,48 @@
+--- The tool `run` for an agent that answers outside of this program ([`cosmic.agent.tools_server`]), in a real worker.
+
+local AgentService = require("cosmic.agent.service")
+local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Files = require("cosmic.agent.files")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local Sessions = require("cosmic.agent.sessions")
+local Test = require("cosmic.test")
+local unix_socket = require("internal.build.unix_socket")
+--- What `cosmic agent worker` loads, which the store of this module's run must hold.
+local type _ = require("cmd.cosmic.agent")
+local type _ = require("cmd.cosmic.verb_list")
+
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, timeout = 30 }
+
+local function test_an_agent_outside_runs_a_snippet(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  Poll.run(function()
+    local talks = assert(AgentService.new({ tools = { "machine" }, answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+      local got, why = turn:mcp({ jsonrpc = "2.0", id = "c", method = "tools/call", params = { name = "run", arguments = { code = turn.text } } })
+      if got == nil then return nil, why end
+      return turn:reply(assert(Json.encode(got["result"]!)))
+    end }, tmp .. "/kept.db"))
+    local service <close> = assert(Directory.serve(tmp .. "/n", talks.at))
+    local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
+      service = function(_: string): string return tmp .. "/n" end }))
+    local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
+    local talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/new/ctl")):match("^id (%w+)")!
+    assert(Fs.write(talk .. "/ctl", "model echo\ntools machine\n"))
+    assert(Fs.write(talk .. "/cons", 'local Fs = require("cosmic.fs") assert(Fs.write("here", "x")) print(1 + 1)'))
+    local said = assert(Fs.read(talk .. "/cons"))
+    assert(said == '{"content":[{"text":"2\\n","type":"text"}],"isError":false}', said)
+    assert(Fs.read(tmp .. "/here") == "x")
+    -- The whole of a long output is there for the next snippet.
+    assert(Fs.write(talk .. "/cons", "print(('x'):rep(9000))"))
+    local output = assert(Fs.read(talk .. "/cons")):match("kept as output (%w+)")!
+    assert(Fs.write(talk .. "/cons", 'print(#Host.output("' .. output .. '"))'))
+    said = assert(Fs.read(talk .. "/cons"))
+    assert(said:find('"900[01]\\n"') ~= nil, said)
+    assert(not served.closed and not service.closed)
+    agents:close()
+    talks.close()
+  end)
+end
