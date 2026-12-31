@@ -208,8 +208,8 @@ local function read_fd(fd: integer, named: string, limit?: integer): (string) | 
   local left = limit or math.maxinteger
   local parts: mut {string} = {}
   while left > 0 do
-    local chunk, _, errno = sys.read(fd, math.min(ask, left))
-    if chunk == nil then return nil, Failure.system(errno, named) end
+    local chunk, why, errno = sys.read(fd, math.min(ask, left))
+    if chunk == nil then return nil, Failure.of_errno(errno, why, named) end
     if #chunk == 0 then break end
     parts[#parts + 1] = chunk
     left = left - #chunk

@@ -243,12 +243,16 @@ from an environment variable before its main module runs.
 
 A program can also serve the files of a directory itself
 ([`cosmic.directory`]). They are mounted as a volume's are
-([`internal/cosmic/mounted_files.tl`]). Each call asks the serving
-program on a connection of its own
-([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a
-loopback port. A stream is that connection's own descriptor, so waiting
-on it is a wait of the system, and its server notices when a reader
-ends.
+([`internal/cosmic/mounted_files.tl`]). In that program the calls run
+its functions. Another program asks them over 9P2000.L, on one
+connection for all its tasks: a unix socket, or in a page a loopback
+port ([`internal/cosmic/ninep_client.tl`],
+[`internal/cosmic/ninep_server.tl`]). The requests that a call needs go
+together, so a small read is one trip of four messages. A task that
+waits for a reply is parked, and a read can wait for as long as the
+server has nothing to say. A client and a server that agree on the
+version `9P2000.L.cosmic` differ from the standard in one thing: a
+refusal carries the words of the function that refused.
 
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
@@ -2674,7 +2678,8 @@ with the status `proposed`.
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
-[`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
+[`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl
+[`internal/cosmic/ninep_server.tl`]: ../internal/cosmic/ninep_server.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

@@ -1,8 +1,10 @@
 --- The child of cosmic/directory_test.tl, a main for [`Fake.build`]: "read", "write", "append", "cancelled" (a task that is
---- cancelled as it holds the file open), "both" (an append to a file that is read too), "many" (as many reads at once) or
---- "follow", and the file; or "upper" or "lower", which copies its input in such letters.
+--- cancelled as it holds the file open), "both" (an append to a file that is read too), "many" (as many reads at once),
+--- "ask" (a question and its answer) or "follow", and the file; "serve", which has files of its own at the second path until
+--- its input ends, with one that reads the file "echo" of the first; or "upper" or "lower", which copies its input in such letters.
 
 local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -40,6 +42,25 @@ local function main(words: {string}): integer
     assert(assert(sys.write(fd, data)) == #data)
     print(assert(sys.pread(fd, 100, 0)))
     assert(sys.close(fd))
+  elseif verb == "ask" then
+    local fd = assert(sys.open(path, sys.O_RDWR))
+    assert(assert(sys.write(fd, data)) == #data)
+    print(assert(sys.pread(fd, 100, 0)))
+    assert(sys.close(fd))
+  elseif verb == "serve" then
+    Poll.run(function()
+      local directory <close> = assert(Directory.serve(data, function(name: string): Directory.File?
+        if name == "body" then return { read = function(): string return "of the child" end } end
+        if name == "echo" then
+          return { read = function(): string
+            return "child(" .. assert(Fs.read(path .. "/echo")) .. ")"
+          end }
+        end
+        return if name == "" then { names = function(): {string} return {} end } else nil end
+      end))
+      print(directory.server.listener.address.path)
+      assert(Poll.readable(0, Clock.seconds(30)))
+    end)
   elseif verb == "many" then
     local got = 0
     Poll.run(function()
@@ -57,7 +78,14 @@ local function main(words: {string}): integer
     assert(Fs.stdout:write(assert(Stream.read_all(Stream.from_fd(0))):upper()))
   else
     local file <close> = assert(Fs.open_read(path))
-    for line in Stream.lines(Stream.from_fd(file.fd)):each() do
+    local lines = Stream.lines(Stream.from_fd(file.fd))
+    while true do
+      local line, why = lines:next()
+      if line == false then break end
+      if line == nil then
+        print(why.message)
+        break
+      end
       print(line)
       if line == data then break end
     end
