@@ -54,8 +54,12 @@ local function text_of(turn: AgentService.Turn, content?: Json.Value): string
   local out: mut {string} = {}
   for _, item in ipairs(Json.array_of(content) or {}) do
     local part = object(item)
-    local link = if part["type"] == "image" then (turn:image(part)) else nil end
-    out[#out + 1] = Json.string_of(part["text"]) or link or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+    local words = Json.string_of(part["text"]) or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+    if part["type"] == "image" then
+      local link, why = turn:keep_image(part)
+      words = if link ~= nil then link else "[image: " .. tostring(why) .. "]" end
+    end
+    out[#out + 1] = words
   end
   return table.concat(out, "\n")
 end

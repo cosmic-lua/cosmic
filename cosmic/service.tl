@@ -207,7 +207,7 @@ local record Service
   end
 
   --- Where the files of [`Service.files`] are kept.
-  record Kept
+  record FileStore
     --- Returns their names, for a listing.
     names: function(): ({string}) | (nil, Failure)
     --- Returns the bytes of the file `name`, or false if there is none.
@@ -255,7 +255,7 @@ end
 
 --- Returns a folder that takes a file with any name, whole once the writer closes it. [`Directory`] makes no files, so a
 --- name that nobody wrote is there for a program that asks for it, but not in the listing, and a read of it fails.
-function Service.files(kept: Service.Kept): Service.At
+function Service.files(kept: Service.FileStore): Service.At
   return Service.folder({}, {
     names = kept.names,
     find = function(name: string): Service.At

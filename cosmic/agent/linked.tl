@@ -16,9 +16,12 @@ end
 
 --- Calls `each` for each image link of `text`, with the name of the file and the offset of the last byte of the link.
 local function walk(text: string, each: function(name: string, ends: integer))
-  for written, after in text:gmatch("!%[[^%]\n]*%]%(files/([^%s()/]+)%)()") do
-    local name, _ = Url.unescape(written)
-    -- The name of one file, and no way to another folder.
+  for written, after in text:gmatch("!%[[^%]\n]*%](%b())()") do
+    -- `(files/a.png)`, `(files/a.png "a title")` or `(<files/a b.png>)`.
+    local inner = if written is string then written:sub(2, -2) else "" end
+    local path = inner:match("^<files/([^>\n]+)>") or inner:match("^files/(%S+)")
+    local name = if path ~= nil then (Url.unescape(path)) else nil end
+    -- The name becomes a part of a path at the service.
     if name ~= nil and after is integer and name ~= ".." and name ~= "." and name:find("[/%z]") == nil then
       each(name, after - 1)
     end
@@ -37,7 +40,7 @@ function Linked.names(text: string): {string}
 end
 
 --- Returns `text` as content blocks of the Messages API, with each image right after its link. `read` returns the bytes
---- of a file, or false if there is none: the link is then only text. Returns nil and a Failure if a file is no image.
+--- of a file, or false if it does not exist: the link then stays text. Returns nil and a Failure if a file is not an image.
 function Linked.content(text: string, read: function(name: string): (string | false) | (nil, Failure)): ({Json.Value}) | (nil, Failure)
   local out: mut {Json.Value} = {}
   local from = 1

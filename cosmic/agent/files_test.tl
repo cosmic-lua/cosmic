@@ -952,7 +952,7 @@ local function test_a_call_is_kept_as_it_was(tmp: string)
   end, tools_that({}))
 end
 
---- An image goes to the agent with the text that links it, and one of the agent's tool comes to the machine.
+--- An image goes to the agent with the text that links it, and the images of the agent come to the machine.
 local function test_images_go_both_ways(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     local images = 0
@@ -963,7 +963,13 @@ local function test_images_go_both_ways(tmp: string)
     end
     assert(turn:call("c", "look", NOTHING))
     local source: Json.Value = { type = "base64", media_type = "image/png", data = "UE5H" }
-    assert(turn:result("c", "seen\n" .. assert(turn:image({ type = "image", source = source })), false))
+    assert(turn:result("c", "![](files/..%2Fstatus) seen\n" .. assert(turn:keep_image({ type = "image", source = source })), false))
+    if turn.text == "draw" then
+      -- A link can come in pieces.
+      local link = assert(turn:keep_image({ type = "image", source = source }))
+      assert(turn:reply(link:sub(1, 9)))
+      return turn:reply(link:sub(10))
+    end
     return turn:reply(tostring(images))
   end, function(m: Machine)
     local talk = begin(m.at, "echo")
@@ -973,13 +979,32 @@ local function test_images_go_both_ways(tmp: string)
     assert(Fs.read(talk .. "/files/one.png") == shot and table.concat(assert(Fs.list(talk .. "/files"))) == "one.png")
     assert(ask(talk, "see ![](files/one.png)") == "1")
     assert(Fs.write(talk .. "/files/two.png", shot))
+    assert(Fs.write(talk .. "/files/three (1).png", shot))
+    assert(ask(talk, '![a](files/three%20(1).png "x") ![](<files/three (1).png>)') == "2")
     assert(ask(talk, "![](files/one.png)![](files/two.png)![](files/none.png)![](files/..%2Fstatus)") == "2")
+    local drawn = ask(talk, "draw"):match("^!%[%]%(files/(%w+%.png)%)$")!
+    -- Another program gives the service an image itself.
+    local theirs = ""
+    for _, one in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if Fs.stat(tmp .. "/n/" .. one .. "/files") ~= nil then theirs = tmp .. "/n/" .. one end
+    end
+    assert(Fs.write(theirs .. "/files/other.png", shot))
+    assert(ask(theirs, "![](files/other.png)") == "1")
+    while assert(Fs.read(talk .. "/body")):find("other.png", 1, true) == nil do
+      assert(ask(talk, "go on") == "0")
+    end
+    comes(talk .. "/status", IDLE)
     local body = assert(Fs.read(talk .. "/body"))
+    assert(body:find("\n![](files/..%2Fstatus)\n", 1, true) == nil, body)
     local name = body:match("seen\n!%[%]%(files/(%w+%.png)%)\n```\n\n!%[%]%(files/%1%)\n")!
     -- The machine has them all without the service, and after a new start.
     m.forget()
     m.again(function() end)
     assert(Fs.read(talk .. "/files/" .. name) == "PNG" and Fs.read(talk .. "/files/one.png") == shot)
-    assert(#assert(Fs.list(talk .. "/files")) == 4)
+    local there = " " .. table.concat(assert(Fs.list(talk .. "/files")), " ") .. " "
+    for _, one in ipairs({ drawn, "one.png", "two.png", "three (1).png", "other.png" }) do
+      assert(there:find(" " .. one .. " ", 1, true) ~= nil, there)
+    end
+    assert(there:find("status", 1, true) == nil, there)
   end)
 end

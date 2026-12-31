@@ -410,7 +410,7 @@ function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: 
 end
 
 --- Creates a new session in `cwd` with `model` at `seconds` (Unix time), copying session `from` atomically in one
---- transaction. Copies its messages, tool outputs (so an unfinished turn settles the same way), pushed branches, and
+--- transaction. Copies its messages, their images, tool outputs (so an unfinished turn settles the same way), pushed branches, and
 --- whether its last turn ended. Returns the new id, or nil and a failure.
 function Sessions.fork(db: Sqlite.Handle, from: string, cwd: string, model: string, seconds: integer): (string) | (nil, Failure)
   local made: string? = nil
@@ -427,6 +427,7 @@ function Sessions.fork(db: Sqlite.Handle, from: string, cwd: string, model: stri
     made = id
     for _, copy in ipairs({
         "INSERT INTO messages (session, seq, message, at, model) SELECT ?2, seq, message, at, model FROM messages WHERE session = ?1",
+        "INSERT INTO files (session, name, bytes) SELECT ?2, name, bytes FROM files WHERE session = ?1",
         "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1",
         "INSERT INTO allowed (session, does, given, times) SELECT ?2, does, given, times FROM allowed WHERE session = ?1 ORDER BY id" }) do
       local copied, copy_why = db:run(copy, { { text = from }, { text = id } })

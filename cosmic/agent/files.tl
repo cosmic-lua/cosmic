@@ -12,7 +12,7 @@
 ---
 ---     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`
 ---     new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
----                  from the first setting or text on, and is kept from the first text on
+---                  from the first setting, file or text on, and is kept from the first text on
 ---     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
 ---                  line. Takes `allow ID CALL` and `deny ID CALL WORDS`. A read waits for the next call
 ---     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
@@ -22,7 +22,8 @@
 ---     ID/body      the transcript, as Markdown. A line with the time stands before each text for the agent, and before each
 ---                  answer
 ---     ID/files/    the images of the conversation. It takes a file with any name, and the text `![](files/shot.png)` in `cons`
----                  then gives the agent that image. `body` and `log` link the images of the agent's tools in the same way
+---                  then gives the agent that image. `body` and `log` link the images of the agent's tools in the same way.
+---                  The agent gets what the file has when its turn comes to the text, so give each image a new name
 ---     ID/log       all that happened, a JSON object on each line, as in the `log` of an agent service. It ends as any file
 ---                  does
 ---     ID/event     a read waits until `log` has grown, and gives {"file":"log","size":N} on a line. So open it, read `log` to its
@@ -180,7 +181,8 @@ local function messages_of(kept: {Sessions.Kept}): {Json.Value}
 end
 
 --- The transcript `kept` as Markdown: what the person said is quoted, and the time is before that and before each answer.
-local function markdown(kept: {Sessions.Kept}): string
+--- `files` has the names of the images that are there.
+local function markdown(kept: {Sessions.Kept}, files: {string: boolean}): string
   local out: mut {string} = {}
   -- Whether the next words of the agent begin its answer.
   local begins = false
@@ -201,7 +203,10 @@ local function markdown(kept: {Sessions.Kept}): string
         out[#out + 1] = fenced(if part.is_error == true then "error" else "result" end, part.text)
         -- A block of code shows no image.
         for _, name in ipairs(Linked.names(part.text)) do
-          out[#out + 1] = Linked.link(name)
+          if files[name] ~= nil then
+            local link = Linked.link(name)
+            out[#out + 1] = link
+          end
         end
       end
     end
@@ -428,7 +433,8 @@ local class Talk
     return made
   end
 
-  --- Returns the bytes of the file `name`, or false if there is none. One that only the service has is kept here too.
+  --- Returns the bytes of the file `name`, or false if there is none. A file that only the service has is then kept
+  --- here too.
   function read_file(self, name: string): (string | false) | (nil, Failure)
     local kept = self.kept
     if kept == nil then
@@ -436,20 +442,28 @@ local class Talk
       if draft == nil then return false end
       return draft
     end
-    local bytes, unread = Sessions.read_file(self.options.db, self.id, name)
-    if bytes ~= false then
-      if bytes == nil then return nil, unread end
-      return bytes
+    local db = self.options.db
+    local mine, unread = Sessions.read_file(db, self.id, name)
+    if mine == nil then return nil, unread end
+    if mine ~= false then return mine end
+    local there, unknown = self:there(kept)
+    if there == nil then return nil, unknown end
+    local theirs, why = Fs.read(there .. "/files/" .. name)
+    if theirs == nil then
+      if why.errno == sys.ENOENT then return false end
+      return nil, why
     end
-    local there, _ = self:there(kept)
-    if there == nil then return false end
-    local theirs, _ = Fs.read(there .. "/files/" .. name)
-    if theirs == nil or self.deleted then return false end
-    local put, unput = Sessions.write_file(self.options.db, self.id, name, theirs)
+    if self.deleted then return false end
+    -- A program can have written the file meanwhile.
+    local newer, newer_unread = Sessions.read_file(db, self.id, name)
+    if newer == nil then return nil, newer_unread end
+    if newer ~= false then return newer end
+    local put, unput = Sessions.write_file(db, self.id, name, theirs)
     if put == nil then return nil, unput end
     return theirs
   end
 
+  --- Keeps `bytes` as the file `name`. Before the first text, only this program has it.
   function write_file(self, name: string, bytes: string): (true) | (nil, Failure)
     if self.deleted then return nil, Failure.new(DELETED) end
     self.used = true
@@ -458,6 +472,25 @@ local class Talk
       return true
     end
     return Sessions.write_file(self.options.db, self.id, name, bytes)
+  end
+
+  --- Copies the images that `content` links from the service, because the service can lose the conversation. Fails only if
+  --- the task is cancelled. A file that cannot be read now is asked for again when a program reads it here.
+  function take_files(self, content?: Json.Value): (true) | (nil, Failure)
+    if content is string then
+      for _, name in ipairs(Linked.names(content)) do
+        local got, why = self:read_file(name)
+        if got == nil and why.kind == "cancelled" then return nil, why end
+      end
+      return true
+    end
+    for _, value in ipairs(Json.array_of(content) or {}) do
+      local block = Json.object_of(value) or {}
+      local taken, untaken = self:take_files(block["text"])
+      if taken ~= nil then taken, untaken = self:take_files(block["content"]) end
+      if taken == nil then return nil, untaken! end
+    end
+    return true
   end
 
   --- Gives the service, whose folder of the conversation is `there`, the images that `text` links.
@@ -589,6 +622,11 @@ local class Talk
   --- service wrote, and goes at the end of the log.
   function commit(self, at: integer, message?: Json.Value, output?: Sessions.Output, line?: string): (true) | (nil, Failure)
     self:settle()
+    local taken, untaken = self:take_files(Json.array(self.blocks))
+    if taken ~= nil then
+      taken, untaken = self:take_files((Json.object_of(message) or {})["content"])
+    end
+    if taken == nil then return nil, untaken! end
     local last = if line ~= nil then line .. "\n" else "" end
     local blocks = self.blocks
     local db, row = self.options.db, self:row({ ...self.kept!, read = self.at, settled = self.taken + #last, questions = { table.unpack(self.questions) } })
@@ -697,10 +735,6 @@ local class Talk
       return self:commit(at)
     elseif kind == "result" then
       self:answered(id)
-      -- While the service has them. One that cannot be read now is asked for again at its first use.
-      for _, name in ipairs(Linked.names(words)) do
-        local _, _ = self:read_file(name)
-      end
       local is_error = line["is_error"] == true
       local call = self:called(id)
       return self:commit(at, { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = id, content = words, is_error = is_error } }) },
@@ -961,6 +995,7 @@ local class Talk
   --- Ends all that goes on in it, once it is deleted. Those who read an answer are told.
   function gone(self)
     self.deleted = true
+    self.drafts = {}
     Poll.shielded(function() self:close() end)
     self:fail(DELETED)
     self.grown:notify_all()
@@ -1035,7 +1070,13 @@ local class Talk
     if self.kept == nil then return "" end
     local kept, why = Sessions.since(self.options.db, self.id, 0)
     if kept == nil then return nil, why end
-    return markdown(self:with_blocks(kept))
+    local names, unlisted = Sessions.files(self.options.db, self.id)
+    if names == nil then return nil, unlisted end
+    local files: mut {string: boolean} = {}
+    for _, name in ipairs(names) do
+      files[name] = true
+    end
+    return markdown(self:with_blocks(kept), files)
   end
 end
 
