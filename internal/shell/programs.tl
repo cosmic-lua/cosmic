@@ -90,6 +90,7 @@ local STANDS_IN <const>: {string: boolean} = { git = true }
 --- Where `path`, a value of `PATH`, has the program `name` for one that starts in `cwd`, or nil. One of the system that `cosmic`
 --- stands in for is passed over in a directory of a volume, whose files it does not see.
 local function on_path(name: string, path: string, cwd: string): string?
+  if name == "" then return nil end
   local at, _ = Proc.find(name, whole_path(path, cwd))
   local mounted = Mounts.now
   if at ~= nil and STANDS_IN[name] == true and mounted ~= nil and mounted.within(cwd) and not mounted.within(at) then

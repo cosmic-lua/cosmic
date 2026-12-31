@@ -5,8 +5,9 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run a shell, with its commands in it",
-  usage = "[-i] [-e] [-u] [-x] [-o <option>] [-c <commands> | -s | <file>|-] [args]",
+  usage = "[--inferno] [-i] [-e] [-u] [-x] [-o <option>] [-c <commands> | -s | <file>|-] [args]",
   spec = {
+    ["--inferno"] = { about = "be the shell of Inferno, with its options `-e`, `-x` and `-c`; stands first" },
     ["-c"] = { value = "commands", about = "run these commands; the words after are `$0`, `$1` and on" },
     ["-i"] = { about = "print the prompt even when input is not a terminal" },
     ["-s"] = { about = "read the commands from the input; every word after is an argument" },

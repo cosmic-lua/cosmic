@@ -642,11 +642,14 @@ static void *life (void *given) {
       struct request *next = p->becomes;
       p->becomes = NULL;
       free(p->program);
+      p->program = next->program;
+      /* Another program can ask for them (`about`). */
+      pthread_mutex_lock(&host->lock);
       free_words(p->args);
       free_words(p->env);
-      p->program = next->program;
       p->args = next->args;
       p->env = next->env;
+      pthread_mutex_unlock(&host->lock);
       free(next);
       /* As every descriptor of cosmic's is closed on exec, the standard
        * streams stay, what the process was given, and what `dup2` made. */
@@ -977,6 +980,43 @@ static uint32_t kills (program *p, int pid, int signal) {
   return !found ? W_SRCH : !allowed ? W_PERM : 0;
 }
 
+/* The numbers of the programs that this one may signal. */
+static struct open *says_programs (program *p) {
+  struct bytes text = {0};
+  char number[16];
+  pthread_mutex_lock(&p->host->lock);
+  for (const struct process *one = p->host->processes; one != NULL; one = one->next)
+    if (may_signal(p, one)) host_puts(&text, number, (size_t)snprintf(number, sizeof number, "%d ", one->pid));
+  pthread_mutex_unlock(&p->host->lock);
+  struct open *open = says(text.length == 0 ? "" : text.data, text.length);
+  free(text.data);
+  return open;
+}
+
+/* What the program `pid` is: its parent, its group, whether it has ended, how
+ * many words it has, then these and its environment, with a zero after each. */
+static uint32_t says_program (program *p, int pid, struct open **out) {
+  struct bytes text = {0};
+  char numbers[64];
+  pthread_mutex_lock(&p->host->lock);
+  const struct process *one = p->host->processes;
+  while (one != NULL && one->pid != pid) one = one->next;
+  if (one != NULL && !may_signal(p, one)) one = NULL;
+  if (one != NULL) {
+    char *none = NULL, **args = one->runs != NULL ? one->runs->args : &none, **env = one->runs != NULL ? one->runs->env : &none;
+    int count = 0;
+    while (args[count] != NULL) count++;
+    host_puts(&text, numbers, (size_t)snprintf(numbers, sizeof numbers, "%d%c%d%c%d%c%d", one->parent, 0, one->group, 0, one->ended, 0, count) + 1);
+    for (; *args != NULL; args++) host_puts(&text, *args, strlen(*args) + 1);
+    for (; *env != NULL; env++) host_puts(&text, *env, strlen(*env) + 1);
+  }
+  pthread_mutex_unlock(&p->host->lock);
+  if (one == NULL) return W_SRCH;
+  *out = says(text.data, text.length);
+  free(text.data);
+  return 0;
+}
+
 /* Opens a file of /dev/process/, by which core/wasm/process.c asks for
  * processes. The host does what is asked when the file is opened, or, if the
  * program hands something over, when it reads the answer ([`host_asked`]). */
@@ -1028,6 +1068,8 @@ uint32_t host_process (program *p, const char *what, struct open **out) {
     strcpy((*out)->asks, what);
   } else if (IS("status")) return says_status(p, (int)first, out);
   else if (IS("exit")) return watches_exit(p, (int)first, out);
+  else if (IS("list")) *out = says_programs(p);
+  else if (IS("about")) return says_program(p, (int)first, out);
   else if (IS("kill")) {
     char *end;
     long long signal = *after == ':' ? strtoll(after + 1, &end, 10) : -1;
