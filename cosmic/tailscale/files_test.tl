@@ -168,9 +168,9 @@ local function test_the_log_tells_what_changed(tmp: string)
     end
     node.now = status_of("NeedsLogin", { peer("mack", "100.64.0.2", { offline = true }) }, nil, "https://login.example/a/1")
     for _, wanted in ipairs({
-      '{"file":"login","now":"https://login.example/a/1"}',
-      '{"file":"peers/mack","now":{"addresses":["100.64.0.2"],"name":"mack.tail1.ts.net","online":false,"system":"linux","tags":[],"user":"will@example.com"}}',
-      '{"file":"status","now":{"addresses":["100.64.0.1","fd7a::1"],"health":[],"name":"desk.tail1.ts.net","state":"NeedsLogin","suffix":"tail1.ts.net","tailnet":"example.com"}}',
+        '{"file":"login","now":"https://login.example/a/1"}',
+        '{"file":"peers/mack","now":{"addresses":["100.64.0.2"],"name":"mack.tail1.ts.net","online":false,"system":"linux","tags":[],"user":"will@example.com"}}',
+        '{"file":"status","now":{"addresses":["100.64.0.1","fd7a::1"],"health":[],"name":"desk.tail1.ts.net","state":"NeedsLogin","suffix":"tail1.ts.net","tailnet":"example.com"}}',
     }) do
       tells(wanted)
     end

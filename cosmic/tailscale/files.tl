@@ -364,7 +364,9 @@ function Files.tree(control: Files.Control): Service.At
       return true
     end),
     log = Service.file({ open = follow }),
-    login = shown(function(now: View): string return if now.login ~= "" then now.login .. "\n" else "" end end),
+    login = shown(function(now: View): string
+      return if now.login ~= "" then now.login .. "\n" else "" end
+    end),
     peers = several(function(now: View): {string: Files.Machine} return now.peers end),
     services = several(function(now: View): {string: Files.Service} return now.services end),
     status = shown(function(now: View): string return text_of(now.status) end),
