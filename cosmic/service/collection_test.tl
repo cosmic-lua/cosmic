@@ -14,7 +14,7 @@ local Test = require("cosmic.test")
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Runs `body` with a collection at the path that it is given. In an entry, `ctl` has the id and takes `add TEXT`,
---- `state TEXT`, `use` and `archive`, and `log` is the log. `made` has the ids whose files were asked for.
+--- `state TEXT`, `use`, `archive` and `delete`, and `log` is the log. `made` has the ids whose files were asked for.
 local function served(tmp: string, body: function(string, {string: boolean}))
   Poll.run(function()
     local made: mut {string: boolean} = {}
@@ -28,6 +28,7 @@ local function served(tmp: string, body: function(string, {string: boolean}))
             if name == "add" then return entry:append(value) end
             if name == "state" then return entry:save(value) end
             if name == "use" then return entry:use() end
+            if name == "delete" then return entry:delete() end
             return entry:archive()
           end),
       }
@@ -89,6 +90,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
   served(tmp, function(at: string, _: {string: boolean})
     for _ = 1, 3 do
       local id = begun(at)
+      assert(Fs.append(at .. "/" .. id .. "/ctl", "state s\n"))
       ids[#ids + 1] = id
     end
   end)
@@ -96,8 +98,61 @@ local function test_a_listing_reads_no_entry(tmp: string)
     assert(#assert(Fs.list(at)) == 5, "the entries, new and archive")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
-    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl log", "follow is there, and not listed")
+    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl follow log")
   end)
+end
+
+local function test_an_entry_is_kept_from_its_first_change_on(tmp: string)
+  local read, changed = "", ""
+  served(tmp, function(at: string, _: {string: boolean})
+    read, changed = begun(at), begun(at)
+    assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
+    assert(#assert(Fs.list(at)) == 2, "one that nobody changed is not listed")
+    assert(Fs.read(at .. "/" .. read .. "/ctl") == read .. " ", "but it is there")
+    assert(Fs.stat(at .. "/archive/" .. read) == nil)
+    local before = Clock.now_ns() // 1000000000
+    assert(Fs.append(at .. "/" .. changed .. "/ctl", "add x\nuse\n"))
+    assert(#assert(Fs.list(at)) == 3)
+    local folder = assert(Fs.stat(at .. "/" .. changed))
+    assert(folder.mtime >= before and folder.mtime <= before + 60, tostring(folder.mtime))
+    assert((assert(Fs.stat(at .. "/" .. changed .. "/log")).mode & 0x1ff) == 0x124)
+    assert((assert(Fs.stat(at .. "/" .. changed .. "/ctl")).mode & 0x1ff) == 0x180)
+  end)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db", { writable = true }))
+    assert(db:exec("UPDATE entries SET used = 1000000000000000000"))
+  end
+  served(tmp, function(at: string, _: {string: boolean})
+    assert(Fs.stat(at .. "/" .. read) == nil)
+    assert(assert(Fs.stat(at .. "/" .. changed)).mtime == 1000000000, "the time of its last use")
+  end)
+end
+
+local function test_a_deleted_entry_is_gone(tmp: string)
+  served(tmp, function(at: string, _: {string: boolean})
+    local id, other = begun(at), begun(at)
+    local entry = at .. "/" .. id
+    assert(Fs.append(entry .. "/ctl", "add one\n"))
+    assert(Fs.append(at .. "/" .. other .. "/ctl", "add two\n"))
+    local all = ""
+    local reader = Poll.spawn(function() all = assert(Fs.read(entry .. "/follow")) end)
+    local ctl = assert(sys.open(entry .. "/ctl", sys.O_WRONLY))
+    assert(Clock.sleep(Clock.ms(10)))
+    assert(not reader:has_ended())
+    assert(Fs.append(entry .. "/ctl", "delete\n"))
+    assert(reader:join())
+    assert(all == "one" or all == "", all)
+    assert(Fs.stat(entry) == nil)
+    local wrote, why = sys.write(ctl, "add more\n")
+    local _, _ = sys.close(ctl)
+    assert(wrote == nil and tostring(why):find("was deleted", 1, true) ~= nil, tostring(why))
+    assert(Fs.read(at .. "/" .. other .. "/log") == "two")
+  end)
+  local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db"))
+  local left = assert(db:map("SELECT count(*) FROM entries UNION ALL SELECT count(*) FROM pieces", {}, function(row: Sqlite.Row): string
+    return tostring(row:integer(1))
+  end))
+  assert(table.concat(left, " ") == "1 1", table.concat(left, " "))
 end
 
 local function test_the_archive_keeps_an_entry_out_of_the_listing(tmp: string)

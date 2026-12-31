@@ -814,7 +814,7 @@ end
 --- Serves a directory to a child, and to one that a signal ends as it waits for an event.
 local function serves_directory(): integer
   Poll.run(function()
-    local body, readers = "first", 0
+    local body, readers, waits = "first", 0, 0
     local asked = Poll.notifier()
     local _ <close> = assert(Directory.serve("/windows", function(path: string): Directory.File?
       if path == "" then
@@ -841,7 +841,9 @@ local function serves_directory(): integer
             readers = readers + 1
             return {
               read = function(_: integer, _: integer): (string) | (nil, Failure)
+                waits = waits + 1
                 local came, why = asked:wait()
+                waits = waits - 1
                 if came == nil then return nil, why end
                 return "an event\n"
               end,
@@ -863,7 +865,7 @@ local function serves_directory(): integer
         print(tostring(line))
         if line == "follows" then break end
       end
-      while readers == 0 do assert(Clock.sleep(Clock.ms(1))) end
+      while waits == 0 do assert(Clock.sleep(Clock.ms(1))) end
       if ends == "event" then
         asked:notify_all()
         print(tostring(said:next()!))

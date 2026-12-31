@@ -301,13 +301,35 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
   end)
 end
 
+--- A mount of a part has nothing else, also in a program that is started there.
+local function test_a_part_is_mounted(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  local address = Net.unix(tmp .. "/s.sock")
+  Poll.run(function()
+    local server <close> = assert(Directory.listen(address, files(new_held())))
+    local mount <close> = assert(Directory.mount(tmp .. "/one", address, { part = "1" }))
+    assert(Fs.read(tmp .. "/one/body") == "first\n")
+    assert(Fs.stat(tmp .. "/one/1") == nil and Fs.stat(tmp .. "/one/../one/1") == nil)
+    local ran = assert(Child.run({ program, "read", tmp .. "/one/body" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(ran.stdout == "first\n\n", ran.stdout)
+    local none <close> = assert(Directory.mount(tmp .. "/none", address, { part = "3" }))
+    assert(Fs.read(tmp .. "/none/body") == nil)
+    Test.raises(function()
+      local _, _ = Directory.mount(tmp .. "/up", address, { part = "1/.." })
+    end, "is no name")
+    none:close()
+    mount:close()
+    server:close()
+  end)
+end
+
 --- Files at a socket with a name: two programs mount them, and they are back once another server listens there.
 local function test_files_at_a_socket_are_mounted(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
   local address = Net.unix(tmp .. "/s.sock")
   Poll.run(function()
     local held = new_held()
-    local at = tmp .. "/w"
+    local at = tmp .. "/n/w"
     local mount <close> = assert(Directory.mount(at, address))
     local _, nobody = Fs.read(at .. "/1/body")
     assert(tostring(nobody):find("has ended", 1, true) ~= nil, tostring(nobody))
@@ -362,6 +384,14 @@ local function test_no_directory_above_the_files_is_needed(tmp: string)
     local ran = assert(Child.run({ program, "read", at .. "/1/body" }, { stdout = "capture", timeout_ns = LONG }))
     assert(ran.ok and ran.stdout == "first\n\n", tostring(ran.stderr))
     assert(directory.closed == false)
+  end)
+end
+
+local function test_a_program_starts_in_the_served_directory(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  served(tmp, function(at: string, _: Held)
+    local ran = assert(Child.run({ program, "read", "body" }, { cwd = at .. "/1", stdout = "capture", timeout_ns = LONG }))
+    assert(ran.ok and ran.stdout == "first\n\n", tostring(ran.stderr))
   end)
 end
 

@@ -94,18 +94,16 @@ local function served(tmp: string, body: function(string, {Fake}))
       return fake
     end), tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
-    local approvals <close> = assert(Directory.serve(tmp .. "/allow", made.approvals))
     local id = assert(Fs.read(tmp .. "/n/new/ctl")):match("^id (%w+)")!
     body(tmp .. "/n/" .. id, fakes)
     made.close()
     files:close()
-    approvals:close()
   end)
 end
 
 --- Allows the call `call` of `talk`, once it waits.
 local function allow(tmp: string, talk: string, call: string)
-  while Fs.append(tmp .. "/allow/" .. talk:match("[^/]+$")!, "allow " .. call .. "\n") == nil do
+  while Fs.append(tmp .. "/n/confirm", "allow " .. talk:match("[^/]+$")! .. " " .. call .. "\n") == nil do
     assert(Clock.sleep(Clock.ms(1)))
   end
 end
