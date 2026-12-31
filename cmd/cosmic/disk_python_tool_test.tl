@@ -19,7 +19,7 @@ local _ = require("internal.build.disk_child_fake")
 Test.policy{
   profiles = { "system" },
   env = { "PATH" },
-  grants = { { path = "doc/guides/disk.py", letters = "r" } },
+  grants = { { path = "doc/guides/disk.py", letters = "r" }, { path = "doc/guides/tree.py", letters = "r" } },
   requires = { "program:python3" },
 }
 

@@ -8,7 +8,8 @@
 --offer, a host or `cosmic machine --to` gives it to the app of
 use.cosmic.as, which has it at /n/NAME too. doc/guides/disk.md is the
 protocol. This server has only the standard library of Python 3.9 or
-later, and none of the extensions of cosmic.
+later, and none of the extensions of cosmic. Its messages of 9P, and the
+way to offer it, are those of tree.py, next to this file.
 
 Locks are kept here, for the clients of this server: a whole-file
 Tlock (start 0, length 0) is a flock, and any other is a POSIX lock of
@@ -16,27 +17,17 @@ a range. So two clients of SQLite agree, but a program of this
 computer that opens the files itself does not see them.
 """
 
-import errno
-import json
 import os
-import socket
 import stat
 import struct
 import sys
 import threading
 
-VERSION = "9P2000.L"
-NOFID = 0xFFFFFFFF
-MOST = 1 << 24
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
-# Linux's numbers of the errnos, which 9P2000.L sends; EIO for any other.
-LINUX = {
-    "EPERM": 1, "ENOENT": 2, "EINTR": 4, "EIO": 5, "EBADF": 9, "EAGAIN": 11, "ENOMEM": 12,
-    "EACCES": 13, "EBUSY": 16, "EEXIST": 17, "EXDEV": 18, "ENOTDIR": 20, "EISDIR": 21,
-    "EINVAL": 22, "EFBIG": 27, "ENOSPC": 28, "EROFS": 30, "ENAMETOOLONG": 36, "ENOSYS": 38,
-    "ENOTEMPTY": 39, "ELOOP": 40, "ENODATA": 61, "EPROTO": 71, "EOPNOTSUPP": 95,
-}
-ENOENT, EIO, EBADF, ENOTDIR, EINVAL, ELOOP, ENODATA, EOPNOTSUPP = 2, 5, 9, 20, 22, 40, 61, 95
+from tree import (  # noqa: E402
+    EBADF, EINVAL, ELOOP, ENODATA, ENOTDIR, EOPNOTSUPP, Refused, Server, linux, listen, offer, serve,
+)
 
 # Linux's flags of an open.
 O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, O_APPEND = 0o3, 0o100, 0o200, 0o1000, 0o2000
@@ -46,64 +37,6 @@ SET_MODE, SET_SIZE, SET_ATIME, SET_MTIME, SET_ATIME_SET, SET_MTIME_SET = 0x1, 0x
 # Tlock's types and answers.
 RDLCK, WRLCK, UNLCK = 0, 1, 2
 LOCK_SUCCESS, LOCK_BLOCKED = 0, 1
-
-# The format of each message after its head, by its type. Twalk and Rwalk
-# have lists, and are made by hand.
-FORMATS = {
-    7: "I", 8: "I", 9: "IIQQQQQQI", 12: "II", 13: "BIQI", 14: "IsIII", 15: "BIQI",
-    16: "IssI", 17: "BIQ", 18: "IsIII", 19: "BIQ", 20: "IIs", 21: "", 22: "I", 23: "s",
-    24: "IQ", 25: "QBIQIIIQQQQQQQQQQQQQQQ", 26: "IIIIIQQQQQ", 27: "", 30: "IIs", 31: "Q",
-    40: "IQI", 41: "S", 50: "I", 51: "", 52: "IBIQQIs", 53: "B", 54: "IBQQIs", 55: "BQQIs",
-    72: "IsII", 73: "BIQ", 74: "IsIs", 75: "", 76: "IsI", 77: "", 100: "Is", 101: "Is",
-    102: "IssI", 103: "BIQ", 104: "IIssI", 105: "BIQ", 108: "H", 109: "", 116: "IQI",
-    117: "S", 118: "IQS", 119: "I", 120: "I", 121: "", 122: "I", 123: "",
-}
-
-
-def pack(fmt, values):
-    """Returns `values` packed as `fmt` says: s is a string of 2 bytes' length, S of 4."""
-    out = []
-    for code, value in zip(fmt, values):
-        if code in "sS":
-            data = value.encode() if isinstance(value, str) else value
-            out.append(struct.pack("<H" if code == "s" else "<I", len(data)) + data)
-        else:
-            out.append(struct.pack("<" + code, value))
-    return b"".join(out)
-
-
-def unpack(fmt, body):
-    """Returns the values in `body` as `fmt` says, and the bytes after them."""
-    values, at = [], 0
-    for code in fmt:
-        if code in "sS":
-            size = 2 if code == "s" else 4
-            (length,) = struct.unpack_from("<H" if size == 2 else "<I", body, at)
-            data = body[at + size:at + size + length]
-            if len(data) != length:
-                raise ValueError("cut")
-            values.append(data.decode("utf-8", "surrogateescape") if code == "s" else data)
-            at += size + length
-        else:
-            values.append(struct.unpack_from("<" + code, body, at)[0])
-            at += struct.calcsize("<" + code)
-    return values, body[at:]
-
-
-def frame(kind, tag, body):
-    return struct.pack("<IBH", len(body) + 7, kind, tag) + body
-
-
-class Refused(Exception):
-    """A request that is answered with Rlerror of Linux's errno `ecode`."""
-
-    def __init__(self, ecode):
-        self.ecode = ecode
-
-
-def linux(error):
-    """Returns Linux's errno for the OSError `error`."""
-    return LINUX.get(errno.errorcode.get(error.errno or 0, ""), EIO)
 
 
 def qid(st):
@@ -189,14 +122,18 @@ class Locks:
 LOCKS = Locks()
 
 
-class Session:
+class Session(Server):
     """One connection: its fids, and the answer to each message."""
 
     def __init__(self, root, conn):
+        super().__init__(conn)
         self.root = root
-        self.conn = conn
         self.fids = {}
-        self.msize = 8192
+
+    def end(self):
+        for number in list(self.fids):
+            self.clunk(number)
+        LOCKS.release(id(self))
 
     def path_of(self, fid_number):
         fid = self.fids.get(fid_number)
@@ -395,123 +332,15 @@ class Session:
         fid.appends = bool(flags & O_APPEND)
         return qid(os.fstat(fid.fd))
 
-    def reply(self, kind, tag, values):
-        if kind == 111:
-            body = struct.pack("<H", len(values)) + b"".join(struct.pack("<BIQ", *q) for q in values)
-        else:
-            body = pack(FORMATS[kind], values)
-        self.conn.sendall(frame(kind, tag, body))
-
-    def serve(self):
-        """Answers each message on the connection, one after another, until it ends."""
-        agreed = False
-        try:
-            while True:
-                head = receive(self.conn, 4)
-                if head is None:
-                    return
-                (size,) = struct.unpack("<I", head)
-                if size < 7 or size > MOST:
-                    return
-                rest = receive(self.conn, size - 4)
-                if rest is None:
-                    return
-                kind, tag = struct.unpack_from("<BH", rest)
-                body = rest[3:]
-                if kind == 100:  # Tversion: a new version starts the session again.
-                    msize, version = unpack("Is", body)[0]
-                    for number in list(self.fids):
-                        self.clunk(number)
-                    LOCKS.release(id(self))
-                    # The answer is at most what the client asked for; a message too small for a walk is refused.
-                    self.msize = min(msize, MOST)
-                    agreed = version.startswith(VERSION) and self.msize >= 4096
-                    self.reply(101, tag, [self.msize, VERSION if agreed else "unknown"])
-                    continue
-                try:
-                    if not agreed:
-                        raise Refused(71)
-                    if kind == 110:
-                        fid, newfid, count = struct.unpack_from("<IIH", body)
-                        names, at = [], 10
-                        for _ in range(count):
-                            (length,) = struct.unpack_from("<H", body, at)
-                            names.append(body[at + 2:at + 2 + length].decode("utf-8", "surrogateescape"))
-                            at += 2 + length
-                        values, extra = [fid, newfid], names
-                    elif kind in FORMATS and kind % 2 == 0:
-                        values, extra = unpack(FORMATS[kind], body)
-                    else:
-                        raise Refused(EOPNOTSUPP)
-                    answers, answer = self.answer(kind, values, extra)
-                    self.reply(answers, tag, answer)
-                except Refused as refused:
-                    self.reply(7, tag, [refused.ecode])
-                except OSError as error:
-                    self.reply(7, tag, [linux(error)])
-                except (ValueError, struct.error):
-                    self.reply(7, tag, [EINVAL])
-        except OSError:
-            return
-        finally:
-            for number in list(self.fids):
-                self.clunk(number)
-            LOCKS.release(id(self))
-            self.conn.close()
-
-
-def receive(conn, count):
-    """Returns `count` bytes of `conn`, or None at its end."""
-    parts = []
-    while count > 0:
-        part = conn.recv(min(count, 1 << 20))
-        if not part:
-            return None
-        parts.append(part)
-        count -= len(part)
-    return b"".join(parts)
-
-
-def serve(root, conn):
-    threading.Thread(target=Session(root, conn).serve, daemon=True).start()
-
-
-def listen(root, path):
-    if os.path.exists(path):
-        os.unlink(path)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(path)
-    os.chmod(path, 0o600)
-    listener.listen()
-    print(path, flush=True)
-    while True:
-        conn, _ = listener.accept()
-        serve(root, conn)
-
-
-def offer(root, name):
-    """Offers the disk as NAME.disk at host.sock, and serves each connection that the host opens."""
-    path = os.path.expanduser("~/.local/state/cosmic-host/host.sock")
-    control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    control.connect(path)
-    control.sendall((json.dumps({"offers": [name + ".disk"]}) + "\n").encode())
-    print(name + ".disk", flush=True)
-    for line in control.makefile("rb"):
-        asked = json.loads(line)
-        if "open" not in asked:
-            continue
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.connect(path)
-        conn.sendall((json.dumps({"opened": asked["open"]}) + "\n").encode())
-        serve(root, conn)
-
 
 def main():
     words = sys.argv[1:]
     if len(words) == 2 and not words[1].startswith("--"):
-        listen(os.path.abspath(words[0]), words[1])
+        root = os.path.abspath(words[0])
+        listen(lambda conn: Session(root, conn), words[1])
     elif len(words) == 3 and words[1] == "--offer":
-        offer(os.path.abspath(words[0]), words[2])
+        root = os.path.abspath(words[0])
+        offer({words[2] + ".disk": lambda conn: serve(Session(root, conn))})
     else:
         sys.exit("usage: disk.py FOLDER SOCKET | disk.py FOLDER --offer NAME")
 

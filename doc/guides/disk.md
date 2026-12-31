@@ -190,6 +190,32 @@ its clients. So two machines that run SQLite on one database of the
 folder agree, but a program of this computer that opens the database
 directly does not see their locks.
 
+## a tree in Python
+
+[tree.py](tree.py) serves files that are not a folder of this computer,
+such as the records of a service. A program gives it a tree: an object
+with `lookup`, `entries`, `stat`, `read`, `save`, `create`, `mkdir`,
+`remove` and `rename`, as the head of tree.py says. Each file is read and
+written whole, and the disk says `whole` and `error`. So a save that the
+tree refuses with `Failed(words)` fails in the machine with those words.
+
+```text
+python3 tree.py SOCKET
+python3 tree.py --offer NAME
+```
+
+These serve a tree in memory, in which a file named `*.json` holds only
+JSON. A program of its own imports tree.py and offers its tree with the
+other names that it offers:
+
+```text
+import tree
+tree.offer({"notes.disk": tree.serving(Notes()), "agent-notes": serve_agent})
+```
+
+`offer` offers the names again when the host starts again. disk.py uses
+the messages of tree.py, its `listen` and its `offer`.
+
 [`cosmic.directory`]: ../../cosmic/directory.tl
 [`cosmic.disk`]: ../../cosmic/disk.tl
 [`cosmic.volume`]: ../../cosmic/volume.tl

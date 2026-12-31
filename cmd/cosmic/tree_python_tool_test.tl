@@ -1,0 +1,69 @@
+--- The tree in Python, doc/guides/tree.py: files that are no folder of this computer, here a tree in memory, served
+--- in 9P2000.L and written whole. Children of this program use it as a disk at /n.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fake = require("cosmic.fake")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Proc = require("cosmic.proc")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local remote_files = require("internal.cosmic.remote_files")
+local sys = require("cosmic.sys")
+local unix_socket = require("internal.build.unix_socket")
+local volume_calls = require("internal.cosmic.volume_calls")
+local _ = require("internal.build.disk_child_fake")
+
+Test.policy{
+  profiles = { "system" },
+  env = { "PATH" },
+  grants = { { path = "doc/guides/tree.py", letters = "r" } },
+  requires = { "program:python3" },
+}
+
+local LONG <const> = Clock.seconds(60)
+
+--- Serves a tree in memory with tree.py, mounts it at `tmp`/n for children, and runs `body` with the folder of the disk.
+local function serving(tmp: string, body: function(disk: string))
+  unix_socket.skip_if_refused(tmp)
+  local folder = assert(Fs.mkdtemp("cosmic-tree-py-"))
+  assert(Fs.mkdirs(tmp .. "/n"))
+  local python = assert(Proc.find("python3"))
+  -- The server binds the socket in its own folder, by its name alone, which a path too long for a socket's needs.
+  local server <close> = assert(Child.start({ python, "-I", assert(Fs.absolute("doc/guides/tree.py")), "tree.sock" }, {
+    cwd = folder, stdout = "stream", stderr = "capture", ends_with_parent = true, timeout_ns = LONG,
+  }))
+  local said, unsaid = Stream.lines(assert(server.stdout_stream)):next()
+  assert(said == "tree.sock", tostring(said) .. " " .. tostring(unsaid))
+  local remote = remote_files.at(remote_files.served(Net.unix(folder .. "/tree.sock")))
+  assert(volume_calls.mount(remote, tmp .. "/n"))
+  body(tmp .. "/n")
+  local _ = volume_calls.unmount(remote)
+  assert(server:stop(sys.SIGTERM))
+  local _, _ = server:wait()
+  assert(Fs.remove_tree(folder))
+end
+
+local function test_a_child_makes_moves_and_writes_at_an_offset(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(disk: string)
+    local ran = assert(Child.run({ program, "files", disk }, { stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    assert(ran.ok, tostring(ran.stderr))
+    assert(ran.stdout == "b: hello WORLD\n", tostring(ran.stdout))
+  end)
+end
+
+--- The tree keeps only JSON in a file named .json: a write of other bytes fails, and the file keeps what it had.
+local function test_a_save_that_the_tree_refuses_fails(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(disk: string)
+    local options: Child.Options = { stdout = "capture", stderr = "capture", timeout_ns = LONG }
+    local good = assert(Child.run({ program, "write", disk .. "/a.json", "[1]" }, options))
+    assert(good.ok, tostring(good.stderr))
+    local bad = assert(Child.run({ program, "write", disk .. "/a.json", "not json" }, options))
+    assert(not bad.ok, "a save of words that are not JSON did not fail")
+    local kept = Fs.read(disk .. "/a.json")!
+    assert(kept == "[1]", kept)
+  end)
+end
