@@ -4,8 +4,8 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "run Inferno's shell, whose values are lists and blocks",
-  usage = "[-e] [-x] [-c <commands> | <file>] [args]",
+  about = "run Inferno's shell, of lists and blocks",
+  usage = "[-e] [-x] [-c <commands> | <file>|-] [args]",
   spec = {
     ["-c"] = { value = "commands", about = "run these commands; the words after are `$*`" },
     ["-e"] = { about = "end at the first command that fails" },

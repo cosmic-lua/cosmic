@@ -81,7 +81,11 @@ script ends with 1 at an exception that nothing rescues.
 
 Each variable goes to the programs that the script starts, unless `:=`
 made it. A list goes as its words with quotes, so another
-`cosmic inferno` reads the same list, and a function goes along too.
+`cosmic inferno` reads the same list. A function goes along too, under a
+name such as `fn-twice`. A `/bin/sh` that is `dash`, as on Debian, drops
+such names, so a function does not arrive through one. The file `cosmic`
+begins as a script of `/bin/sh`: start it by its bare name, and not by
+its path, to pass functions on.
 `$path` is the list in `PATH`, and `$home` is `HOME`.
 
 ## what differs from Inferno
@@ -94,5 +98,6 @@ made it. A list goes as its words with quotes, so another
 - `!` and `not` of `expr` give 1 for 0 and 0 for the rest.
 - An empty command beside `&&`, `||` or `|`, and `$(`, are errors.
 - `*` leaves out names that begin with `.`.
+- `>{cmd}` waits for the end of its block.
 - `pctl`, `${pipe}`, `unload`, `mount` and `bind` are not there.
 - An exception that nothing rescues prints a message.

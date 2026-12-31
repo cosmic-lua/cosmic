@@ -97,13 +97,13 @@ Strings.givers = {
     local text, class = words[1] or "", words[2] or ""
     return two(text, until_last(text, class))
   end },
-  drop = { usage = "drop class word", count = 2, give = function(words: {string}): {string}?
-    local text = words[2] or ""
-    return { text:sub(run_of(text, words[1] or "", true) + 1) }
+  drop = { usage = "drop word class", count = 2, give = function(words: {string}): {string}?
+    local text = words[1] or ""
+    return { text:sub(run_of(text, words[2] or "", true) + 1) }
   end },
-  take = { usage = "take class word", count = 2, give = function(words: {string}): {string}?
-    local text = words[2] or ""
-    return { text:sub(1, run_of(text, words[1] or "", true)) }
+  take = { usage = "take word class", count = 2, give = function(words: {string}): {string}?
+    local text = words[1] or ""
+    return { text:sub(1, run_of(text, words[2] or "", true)) }
   end },
   splitstrl = { usage = "splitstrl word text", count = 2, give = function(words: {string}): {string}?
     local text, mark = words[1] or "", words[2] or ""

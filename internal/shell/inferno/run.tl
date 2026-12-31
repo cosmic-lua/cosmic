@@ -62,7 +62,7 @@ function Run.line(words: {string}): (Run.Line) | (nil, string)
   end
   if words[at] ~= nil then line.slot = at end
   if line.text == nil and words[at] ~= nil then
-    line.file = words[at]
+    if words[at] ~= "-" then line.file = words[at] end
     at = at + 1
   end
   line.args = Syntax.from(words, at)
