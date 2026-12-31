@@ -82,6 +82,19 @@ local function test_a_position_without_a_letter_is_beside_one()
   assert(empty:source({ block = 1, offset = 1 }, { block = 1, offset = 2 }) == nil and empty:shown(1, 1) == nil)
 end
 
+local function test_what_a_program_draws_stands_as_a_whole()
+  -- The picture and its source have three bytes each, and stand beside letters.
+  local page = Page.read("`x`b", nil, function(node: Markdown.Node): {Markdown.Piece}?
+    return if node.kind == "code" then { { html = Html.trust("<img>"), node = node } } else nil end
+  end)
+  assert(page:source_at({ block = 1, offset = 2 }) == 1)
+  local from, size = page:source({ block = 1, offset = 2 }, { block = 1, offset = 5 })
+  assert(from == 1 and size == 4)
+  local first, past = page:shown(2, 1)
+  assert(first!.offset == 1 and past!.offset == 4)
+  assert(page:source({ block = 1, offset = 2 }, { block = 1, offset = 2 }) == nil, "a cursor holds nothing")
+end
+
 local function test_a_stale_block_is_drawn_again()
   local n = 0
   local function draw(node: Markdown.Node): {Markdown.Piece}?
@@ -110,6 +123,7 @@ end
 --- Adds the text of `nodes` to `out`, as `textContent` has it.
 local function content(out: mut {string}, nodes: {HtmlTree.Node})
   for _, node in ipairs(nodes) do
+    if node.kind == "element" and node.name == "img" then out[#out + 1] = "\u{FFFC}" end
     if node.kind == "text" then
       out[#out + 1] = node.text
     elseif node.kind == "element" then
@@ -118,9 +132,16 @@ local function content(out: mut {string}, nodes: {HtmlTree.Node})
   end
 end
 
+--- Draws code as a picture and the text of a link as other letters, which can have the length of their source.
+local function pictures(node: Markdown.Node): {Markdown.Piece}?
+  if node.kind == "code" then return { { html = Html.trust("<img>"), node = node } } end
+  if node.kind == "link" then return { { html = Html.escape("<link>"), node = node } } end
+  return nil
+end
+
 --- Why a position of the page of `text` is wrong, or nil. It looks at each letter by itself, without the search.
-local function wrong(text: string): string?
-  local page = Page.read(text)
+local function wrong(text: string, draw?: Markdown.Draw): string?
+  local page = Page.read(text, nil, draw)
   local last = 0
   for n, block in ipairs(page.blocks) do
     local out: mut {string} = {}
@@ -130,7 +151,7 @@ local function wrong(text: string): string?
     end
     local base, placed = page.document.blocks[n]!.offset - 1, 1
     for _, run in ipairs(block.runs) do
-      Fuzz.label(if run.long == run.taken then "letters" else "whole" end)
+      Fuzz.label(if not run.whole then "letters" else "whole" end)
       if run.at < placed or base + run.from <= last or run.long < 1 or run.taken < 1 then
         return "the runs do not rise"
       end
@@ -140,20 +161,20 @@ local function wrong(text: string): string?
       placed, last = run.at + run.long, base + run.from + run.taken - 1
       for i = 0, run.long - 1 do
         local spot: Page.Spot = { block = n, offset = run.at + i }
-        local wanted = base + run.from + (if run.long == run.taken then i else 0 end)
+        local wanted = base + run.from + (if not run.whole then i else 0 end)
         local letter, there_ = block.shown:sub(spot.offset, spot.offset), text:sub(wanted, wanted)
-        if run.long == run.taken and letter ~= there_ and not (letter:find("%s") ~= nil and there_:find("%s") ~= nil) then
+        if not run.whole and letter ~= there_ and not (letter:find("%s") ~= nil and there_:find("%s") ~= nil) then
           return ("%q is %q in the text"):format(letter, there_)
         end
         if page:source_at(spot) ~= wanted then
           return ("letter %d of block %d is not at %d"):format(spot.offset, n, wanted)
         end
         local from, size = page:source(spot, { block = n, offset = spot.offset + 1 })
-        if from ~= wanted or size ~= (if run.long == run.taken then 1 else run.taken end) then
+        if from ~= wanted or size ~= (if not run.whole then 1 else run.taken end) then
           return ("the range of letter %d of block %d"):format(spot.offset, n)
         end
         local first, past = page:shown(from!, size!)
-        local whole = run.long ~= run.taken
+        local whole = run.whole
         if first == nil or past == nil or first.block ~= n or past.block ~= n or first.offset ~= (if whole then run.at else spot.offset end) or
             past.offset ~= (if whole then run.at + run.long else spot.offset + 1 end) then
           return ("letter %d of block %d does not come back"):format(spot.offset, n)
@@ -173,7 +194,7 @@ end
 
 local function fuzz_each_letter_has_its_place(): Fuzz.Target
   return Fuzz.target({ name = "markdown page letters", gen = gen_text, check = function(input: string): boolean, string
-    local why = wrong(input)
+    local why = wrong(input) or wrong(input, pictures)
     return why == nil, why or ""
   end, requires = { "letters", "whole" } })
 end
