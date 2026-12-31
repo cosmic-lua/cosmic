@@ -663,7 +663,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    own.add(kernel_check.root_module, &.{ "core/kernel/kernel.c", "core/kernel/kernel_test.c", "core/kernel/threads.c", "core/kernel/wait.c" }, &own_c);
+    own.add(kernel_check.root_module, &.{ "core/kernel/kernel.c", "core/kernel/kernel_test.c", "core/kernel/threads.c", "core/kernel/wait.c" }, &(own_c ++ [_][]const u8{"-DPART_MS=1e9"}));
     boot.dependOn(&b.addRunArtifact(kernel_check).step);
 
     // Every core but the test fixtures observes its own C: a table from
@@ -1136,9 +1136,9 @@ const closure_checked = [_][]const u8{
     "core/cache_owner_test.c",          "test/portable/startup_hook.c",
     "test/portable/launcher_payload.c", "test/portable/launcher_socket_fd.c",
     "core/unzstd.c",                    "core/shortest.c",
-    "core/database_record.c",
-    "core/kernel/kernel.c",             "core/kernel/kernel_test.c",
-    "core/kernel/threads.c",            "core/kernel/wait.c",
+    "core/database_record.c",           "core/kernel/kernel.c",
+    "core/kernel/kernel_test.c",        "core/kernel/threads.c",
+    "core/kernel/wait.c",
 };
 
 /// What a copy of a C file holds ([`Own`]) against what the compiler
@@ -1629,8 +1629,8 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     // Where the writer of a program says where in memory its database is,
     // and what a host in a page starts and resumes it by.
     mod.export_symbol_names = &.{
-        "cosmic_wasm_program", "cosmic_wasm_start",  "cosmic_wasm_resume", "cosmic_wasm_waiting",
-        "cosmic_wasm_sealed",  "cosmic_wasm_seal",   "cosmic_wasm_open",
+        "cosmic_wasm_program", "cosmic_wasm_start", "cosmic_wasm_resume", "cosmic_wasm_waiting",
+        "cosmic_wasm_sealed",  "cosmic_wasm_seal",  "cosmic_wasm_open",
     };
     return exe;
 }

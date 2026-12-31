@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define EXPECT(what) expect(what, #what, __LINE__)
 static void expect (bool holds, const char *what, int line) {
@@ -296,7 +297,74 @@ static void test_records_stay_whole (void) {
   ends(p.reader);
 }
 
+static void *reads_bytes (void *with) {
+  const struct writer *r = with;
+  uint8_t bytes[50];
+  long had = 0;
+  int n;
+  /* It asks all the time, as what goes wrong is between two looks. */
+  while ((n = copy(r->program, r->end, bytes, sizeof bytes)) > 0 || n == KERNEL_AGAIN) had += n > 0 ? n : 0;
+  EXPECT(n == 0);
+  return (void *)had;
+}
+
+/* While others read and write, one that reads never takes what they do for an
+ * end or a fault, and each byte goes to one of them. */
+static void test_three_readers (void) {
+  enum { TIMES = 1000000 };
+  struct pair p = pair();
+  struct writer readers[3];
+  pthread_t threads[3];
+  for (int i = 0; i < 3; i++) {
+    readers[i] = (struct writer){ i == 0 ? p.reader : kernel_start(), KERNEL_READS(p.pipe), 0 };
+    EXPECT(kernel_hold(readers[i].program, readers[i].end) == 0);
+  }
+  for (int i = 0; i < 3; i++) threads[i] = run(reads_bytes, &readers[i]);
+  uint8_t bytes[50] = {0};
+  for (int i = 0; i < TIMES;) {
+    int n = copy(p.writer, KERNEL_WRITES(p.pipe), bytes, sizeof bytes);
+    EXPECT(n == KERNEL_AGAIN || n == sizeof bytes);
+    i += n > 0;
+  }
+  ends(p.writer);
+  long had = 0;
+  for (int i = 0; i < 3; i++) {
+    void *one;
+    pthread_join(threads[i], &one);
+    had += (long)one;
+    ends(readers[i].program);
+  }
+  EXPECT(had == (long)TIMES * (long)sizeof bytes);
+}
+
+static void *waits_at_a_lost_end (void *with) {
+  const struct pair *p = with;
+  int reads = KERNEL_READS(p->pipe);
+  atomic_store(&step, 1);
+  EXPECT(kernel_wait(p->reader, &reads, 1, -1) == 0);
+  EXPECT(kernel_take(p->reader, reads, 1) == KERNEL_BAD_END);
+  return NULL;
+}
+
+/* One that waits at an end is told that it lost it, though another has it too. */
+static void test_a_wait_ends_with_its_end (void) {
+  struct pair p = pair();
+  int second = kernel_start();
+  EXPECT(kernel_hold(second, KERNEL_READS(p.pipe)) == 0);
+  atomic_store(&step, 0);
+  pthread_t thread = run(waits_at_a_lost_end, &p);
+  while (atomic_load(&step) != 1) {}
+  kernel_wait(p.writer, NULL, 0, 5);
+  EXPECT(kernel_drop(p.reader, KERNEL_READS(p.pipe)) == 0);
+  pthread_join(thread, NULL);
+  ends(p.reader);
+  ends(second);
+  ends(p.writer);
+}
+
 int main (void) {
+  /* A wake that is lost is a wait for good here, as PART_MS is longer. */
+  alarm(120);
   test_ends_of_a_pipe();
   test_all_places_come_back();
   test_an_ended_program_gets_in_no_more();
@@ -305,7 +373,9 @@ int main (void) {
   test_the_last_byte();
   test_a_wait_has_one_limit();
   test_a_wait_ends_with_its_program();
+  test_a_wait_ends_with_its_end();
   test_records_stay_whole();
-  puts("kernel: PASS (ends, places, the gate, turns, the last byte, waits, whole records)");
+  test_three_readers();
+  puts("kernel: PASS (ends, places, the gate, turns, the last byte, waits, whole records, three readers)");
   return 0;
 }

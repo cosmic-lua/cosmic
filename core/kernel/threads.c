@@ -9,7 +9,9 @@
 
 /* A condition of macOS waits by no clock but the one that people set, so a
  * wait is cut into parts, and kernel_wait() looks at its own clock after each. */
+#ifndef PART_MS
 #define PART_MS 1000.0
+#endif
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;

@@ -47,7 +47,8 @@ enum {
 /* For the owner alone. */
 
 /* Returns the number of a new program, which holds no end, or KERNEL_AGAIN if
- * there are KERNEL_PROGRAMS already. No earlier program had that number. */
+ * there are KERNEL_PROGRAMS already. None of the last 16 million at its
+ * place had that number. */
 int kernel_start (void);
 /* Ends a program and drops its ends. Returns KERNEL_AGAIN if it is copying
  * now: then it gets in no more, and the owner asks again. Returns 0 once it
