@@ -18,6 +18,9 @@
 --- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons. The path of a folder gives all files in it
 --- whose names end with `.sock`, also those that come there later.
 ---
+--- The programs have the tailnet of this computer as files at `/net/tailnet` ([`cosmic.tailscale.files`]): `cat
+--- /net/tailnet/status` tells its state. In a page it is the tailnet of the page.
+---
 --- `--listen <path>` creates a Unix socket and serves a machine to each client that connects, in place of standard input
 --- and output, until a signal arrives. A client can start any program with the rights of this user. To limit a client, run
 --- this command in `cosmic sandbox` or in a container. The socket file has mode 0600.

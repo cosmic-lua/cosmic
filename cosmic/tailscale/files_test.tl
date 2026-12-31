@@ -1,0 +1,216 @@
+--- [`cosmic.tailscale.files`]: the files of a node that a test controls, and those of a stand-in tailscaled.
+
+local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Files = require("cosmic.tailscale.files")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
+local Tailscale = require("cosmic.tailscale")
+local Test = require("cosmic.test")
+local Types = require("cosmic.tailscale.node")
+
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
+
+--- What a test says of a machine; the rest is as [`peer`] has it.
+local record About
+  dns_name?: string
+  os?: string
+  user_id?: integer
+  tags?: {string}
+  offline?: boolean
+  exit?: boolean
+  direct?: string
+  last_seen?: string
+end
+
+local function peer(name: string, address: string, about: About): Types.Peer
+  local exit = about.exit == true
+  return {
+    id = "n" .. name, host_name = name, dns_name = about.dns_name or (name .. ".tail1.ts.net"), os = about.os or "linux", user_id = about.user_id or 1,
+    addresses = { address }, tags = about.tags or {}, online = about.offline ~= true, active = false, exit_node = exit, exit_node_option = exit, relay = "",
+    direct = about.direct or "", last_seen = about.last_seen,
+  }
+end
+
+--- A node with no network. It writes down what it is asked for.
+local class Node is Files.Control
+  mut now?: Types.Status
+  asked: mut {string}
+  mut looks: integer
+
+  function status(self): (Types.Status) | (nil, Failure)
+    self.looks = self.looks + 1
+    local now = self.now
+    if now == nil then return nil, Failure.new("no node runs") end
+    return now
+  end
+
+  function up(self, how: Files.Up): (true) | (nil, Failure)
+    self.asked[#self.asked + 1] = table.concat({ "up", how.name or "-", how.authkey or "-", how.server or "-", how.serverkey or "-" }, " ")
+    return true
+  end
+
+  function down(self): (true) | (nil, Failure)
+    self.asked[#self.asked + 1] = "down"
+    return true
+  end
+
+  function logout(self): (true) | (nil, Failure)
+    self.asked[#self.asked + 1] = "logout"
+    return true
+  end
+
+  function exit(self, name: string): (true) | (nil, Failure)
+    if name == "none" then return nil, Failure.new("no machine is named none") end
+    self.asked[#self.asked + 1] = "exit " .. name
+    return true
+  end
+
+  function services(self): {Files.Service}
+    return { { name = "hub", address = "100.64.0.50" } }
+  end
+end
+
+local function status_of(state: string, peers: {Types.Peer}, health?: {string}, login?: string): Types.Status
+  return {
+    version = "1", backend_state = state, self = peer("desk", "100.64.0.1", {}), addresses = { "100.64.0.1", "fd7a::1" },
+    health = health or {}, auth_url = login,
+    tailnet = "example.com", magic_dns_suffix = "tail1.ts.net", magic_dns = true, cert_domains = {}, peers = peers,
+    users = { [1] = { id = 1, login_name = "will@example.com", display_name = "Will" } },
+  }
+end
+
+local function same(got: string?, wanted: string)
+  if got ~= wanted then error("it is:\n" .. (got or "nil") .. "\nwanted:\n" .. wanted, 2) end
+end
+
+--- Serves the files of `node` at a path that `body` gets.
+local function served(tmp: string, node: Files.Control, body: function(string))
+  Poll.run(function()
+    local at = tmp .. "/tailnet"
+    local directory <close> = assert(Directory.serve(at, Files.tree(node)))
+    assert(not directory.closed)
+    body(at)
+  end)
+end
+
+local function test_the_state_and_the_machines(tmp: string)
+  local mack = peer("mack", "100.64.0.2", { exit = true, direct = "192.0.2.1:41641", tags = { "tag:server" } })
+  local far = peer("mack", "100.64.0.3", { dns_name = "mack.other.ts.net", offline = true, user_id = 9, last_seen = "2026-12-01T00:00:00Z", os = "a\nstate Fake" })
+  local now = status_of("Running", { mack, far }, { "no home DERP region yet" })
+  local node: Node = { now = now, asked = {}, looks = 0 }
+  served(tmp, node, function(at: string)
+    same(table.concat(assert(Fs.list(at)), " "), "ctl log login peers services status")
+    same(Fs.read(at .. "/status"), "state Running\nname desk.tail1.ts.net\naddress 100.64.0.1\naddress fd7a::1\ntailnet example.com\n" ..
+        "suffix tail1.ts.net\nexit mack\nhealth no home DERP region yet\n")
+    same(Fs.read(at .. "/login"), "")
+    same(table.concat(assert(Fs.list(at .. "/peers")), " "), "mack mack.other.ts.net")
+    same(Fs.read(at .. "/peers/mack"), "name mack.tail1.ts.net\naddress 100.64.0.2\nsystem linux\nuser will@example.com\ntag tag:server\n" ..
+        "online yes\nexit used\npath direct 192.0.2.1:41641\n")
+    -- What a machine says of itself stays in its line.
+    same(Fs.read(at .. "/peers/mack.other.ts.net"), "name mack.other.ts.net\naddress 100.64.0.3\nsystem a state Fake\nonline no\nseen 2026-12-01T00:00:00Z\n")
+    same(Fs.read(at .. "/services/hub"), "name hub\naddress 100.64.0.50\n")
+    assert(Fs.read(at .. "/peers/none") == nil)
+    assert(node.looks <= 2, tostring(node.looks) .. " questions to the node")
+    assert(Clock.sleep(Clock.ms(250)))
+    node.now = nil
+    local _, why = Fs.read(at .. "/status")
+    assert(tostring(why):find("no node runs", 1, true) ~= nil, tostring(why))
+    _, why = Fs.read(at .. "/peers/mack")
+    assert(tostring(why):find("no node runs", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+local function test_commands(tmp: string)
+  local node: Node = { now = status_of("Stopped", {}), asked = {}, looks = 0 }
+  served(tmp, node, function(at: string)
+    assert(Fs.write(at .. "/ctl", "up name=desk authkey=tskey-1 server=http://127.0.0.1:8080 serverkey=mkey:00\n"))
+    assert(Fs.append(at .. "/ctl", "exit mack\nexit\n\ndown\nlogout"))
+    same(table.concat(node.asked, "\n"), "up desk tskey-1 http://127.0.0.1:8080 mkey:00\nexit mack\nexit \ndown\nlogout")
+    for line, wanted in pairs({ ["exit none\ndown"] = "no machine is named none", ["down now"] = "not down now", ["up desk"] = "not desk",
+        ["up authkye=secret"] = "not authkye", ["reboot"] = "ctl takes up" }) do
+      local done, why = Fs.write(at .. "/ctl", line)
+      assert(done == nil and tostring(why):find(wanted, 1, true) ~= nil, tostring(why))
+      assert(tostring(why):find("secret", 1, true) == nil)
+    end
+    assert(#node.asked == 5)
+  end)
+end
+
+local function test_the_log_tells_what_changed(tmp: string)
+  local node: Node = { now = status_of("Running", { peer("mack", "100.64.0.2", {}) }), asked = {}, looks = 0 }
+  served(tmp, node, function(at: string)
+    local file <close> = assert(Fs.open_read(at .. "/log"))
+    local lines = Stream.lines(Stream.from_fd(file.fd))
+    node.now = status_of("NeedsLogin", { peer("mack", "100.64.0.2", { offline = true }) }, nil, "https://login.example/a/1")
+    for _, wanted in ipairs({ "- peers/mack online yes", "- status state Running", "+ login https://login.example/a/1", "+ peers/mack online no",
+        "+ status state NeedsLogin" }) do
+      local line, why = lines:next()
+      same(if line == nil then tostring(why) elseif line == false then "the end" else line end, wanted)
+    end
+    same(Fs.read(at .. "/login"), "https://login.example/a/1\n")
+    node.now = nil
+    while lines:next() ~= "+ status health no node runs" do end
+  end)
+end
+
+--- What the control of a tailscaled asks it for.
+local function test_the_tailscaled_of_this_computer(tmp: string)
+  local asked: mut {string} = {}
+  local state, login = "NeedsLogin", ""
+  local socket, at = tmp .. "/s.sock", tmp .. "/tailnet"
+  local function client()
+    local directory <close> = assert(Directory.serve(at, Files.tree(Files.daemon(function(): (Tailscale.Client) | (nil, Failure)
+      return Tailscale.connect({ socket = socket })
+    end))))
+    assert(not directory.closed)
+    same(table.concat(assert(Fs.list(at)), " "), "ctl log login peers services status")
+    assert(Fs.write(at .. "/ctl", "up name=desk"))
+    same(Fs.read(at .. "/login"), "https://login.example/a/2\n")
+    state = "Running"
+    assert(Fs.write(at .. "/ctl", "exit mack\nexit\ndown"))
+    local _, why = Fs.write(at .. "/ctl", "logout")
+    assert(tostring(why):find("tailscaled refused (403): access denied", 1, true) ~= nil, tostring(why))
+    local _, unnamed = Fs.write(at .. "/ctl", "exit other")
+    assert(tostring(unnamed):find("no machine of the tailnet is named other", 1, true) ~= nil, tostring(unnamed))
+  end
+  assert(Server.serve{
+    listeners = { Net.unix(socket) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local _ <close> = Defer.new(function() server:stop() end)
+        client()
+      end)
+    end,
+    handle = function(request: Server.Request): Server.Reply
+      local what = request.path:gsub("^/localapi/v0/", "")
+      if what == "status" then
+        local mack: Json.Value = { ID = "nMACK", HostName = "mack", DNSName = "mack.tail1.ts.net.", OS = "linux", UserID = 1,
+          TailscaleIPs = Json.array({ "100.64.0.2" }), Online = true, Active = false, ExitNode = false, ExitNodeOption = true, Relay = "", CurAddr = "" }
+        return { status = 200, body = assert(Json.encode({ Version = "1.106.6", BackendState = state, AuthURL = login, TailscaleIPs = Json.array({}),
+          Health = Json.null, MagicDNSSuffix = "tail1.ts.net", Peer = { a = mack } })) }
+      end
+      local body = assert(Stream.read_all(request.body))
+      local line = request.method .. " " .. what .. " " .. (if body == "" then "{}" else assert(Json.canonical(body)) end)
+      asked[#asked + 1] = line
+      if what == "login-interactive" then login = "https://login.example/a/2" end
+      if what == "logout" then return { status = 403, body = "access denied\n" } end
+      return { status = 200, body = "{}" }
+    end,
+  })
+  same(table.concat(asked, "\n"), table.concat({
+    'PATCH prefs {"Hostname":"desk","HostnameSet":true,"WantRunning":true,"WantRunningSet":true}',
+    'POST start {"AuthKey":""}',
+    "POST login-interactive {}",
+    'PATCH prefs {"ExitNodeID":"nMACK","ExitNodeIDSet":true,"ExitNodeIP":"","ExitNodeIPSet":true}',
+    'PATCH prefs {"ExitNodeID":"","ExitNodeIDSet":true,"ExitNodeIP":"","ExitNodeIPSet":true}',
+    'PATCH prefs {"WantRunning":false,"WantRunningSet":true}',
+    "POST logout {}",
+  }, "\n"))
+end

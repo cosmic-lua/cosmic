@@ -246,6 +246,11 @@ local class Page
 end
 
 local record machine_page
+  --- What the server calls as it starts and ends ([`Server.ServeSpec`]).
+  record Hooks
+    on_start: function(): true
+    on_end: function()
+  end
 end
 
 --- Returns the file with the keys that can sign in, or nil if `env` has no home folder.
@@ -257,8 +262,8 @@ function machine_page.keys(env: function(string): string?): string?
 end
 
 --- Serves the page of `site` and the sockets of this process at `port` until a signal arrives. `keys` is the file with
---- the keys that can sign in. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
-function machine_page.serve(port: integer, site: string, keys: string): (true) | (nil, Failure)
+--- the keys that can sign in. `hooks` are called as the server starts and ends. Prints where to sign in once it listens. Returns nil and a Failure if it cannot listen.
+function machine_page.serve(port: integer, site: string, keys: string, hooks: machine_page.Hooks): (true) | (nil, Failure)
   -- A browser leaves out port 80.
   local origin <const> = "http://localhost" .. (if port == 80 then "" else ":" .. tostring(port) end)
   local page: Page = {
@@ -269,6 +274,8 @@ function machine_page.serve(port: integer, site: string, keys: string): (true) |
     listeners = { Net.tcp("127.0.0.1", port) },
     -- For a client that does not read what its programs write.
     grace_ns = Clock.seconds(5),
+    on_start = hooks.on_start,
+    on_end = hooks.on_end,
     on_ready = function(_: {Net.Address}, _: Net.Server)
       local sign_in <const> = origin .. "/sign-in"
       local _, _ = Fs.stdout:write(sign_in .. (if Fs.stat(keys) == nil then "#" .. page.code else "" end) ..
