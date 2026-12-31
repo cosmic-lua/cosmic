@@ -41,8 +41,9 @@ local class Requests is Stream.Reader
   function close(self): (true) | (nil, Failure) return self.input:close() end
 end
 
---- The most bytes that a pipe with room takes with no wait, on every system (PIPE_BUF).
-local PIECE <const> = 512
+--- The most bytes that a write takes with no wait once there is room: what a pipe does on every system (PIPE_BUF), or any
+--- size where descriptors never block, as in a page, which gets its long texts much sooner then.
+local PIECE <const> = if Wasm.here then 64 << 10 else 512 end
 
 --- Standard output, written only when a write does not wait, so a slow client stops no request.
 local class Events is Stream.Writer
