@@ -651,7 +651,7 @@ end
 function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
   return db:transact(function(): (true) | (nil, Failure)
     for _, sql in ipairs({
-        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', id, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
+        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
         "DELETE FROM sessions WHERE id = ?1" }) do
