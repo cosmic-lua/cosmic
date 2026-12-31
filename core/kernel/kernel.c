@@ -14,9 +14,15 @@ _Static_assert(KERNEL_PROGRAMS == 1 << PLACE_BITS, "a place has PLACE_BITS bits"
 /* The gate: these two bits, and above them which program has the place. */
 enum { INSIDE = 1, ENDING = 2, GATE_BITS = 2 };
 
+/* The gate and the stamp of each program have a cache line of their own, of
+ * 128 bytes on Apple's processors. An ARM processor without atomic
+ * instructions begins a change again if the line was changed meanwhile: with
+ * one line for all, programs that asked all the time let nobody go on. */
+enum { LINE = 128 };
+
 struct program {
-  _Atomic uint32_t gate;
-  _Atomic uint32_t stamp;
+  _Alignas(LINE) _Atomic uint32_t gate;
+  _Alignas(LINE) _Atomic uint32_t stamp;
   _Atomic uint32_t rests;
   /* The owner's: whether a program has the place, and how many had it. */
   bool used;
