@@ -3,6 +3,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -20,7 +21,11 @@ local unix_socket = require("internal.build.unix_socket")
 local record Cases
   --- Starts a host with these words after its name.
   type Start = function(words: {string}, options: Child.Options): Child.Handle
+  --- The file of what a page says to the socket `computer`, and of the answers.
+  GOLDEN: string
 end
+
+Cases.GOLDEN = "testdata/machine_page/computer.txt"
 
 --- A page with a home folder of its own.
 local record Page
@@ -49,10 +54,11 @@ local record Options
   socket?: string
 end
 
---- Starts a host in `tmp` and runs `does` with it.
+--- Starts a host in `tmp` and runs `does` with it. The `sh` of a page is `cosmic sh`, and a script uses only the
+--- commands that `cosmic sh` has: programs of the system differ, as `wc` does on macOS. So PATH is `tmp`/bin alone.
 local function with(host: Cases.Start, tmp: string, options: Options, does: function(page: Page))
   local env = Test.environment()
-  env["HOME"], env["XDG_CONFIG_HOME"], env["PATH"] = tmp, nil, "/usr/bin:/bin"
+  env["HOME"], env["XDG_CONFIG_HOME"], env["PATH"] = tmp, nil, tmp .. "/bin"
   local taken = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local port = assert(taken.address.port)
   assert(taken:close())
@@ -133,8 +139,9 @@ function Cases.signs_in(host: Cases.Start, tmp: string)
   end)
 end
 
---- Sends `lines` to the socket `computer`, and returns what it says until `last` is there, or a program has ended: `eof`, `error`, `exit` and
---- the status, or the number of an output and its bytes in base64.
+--- Sends `lines` to the socket `computer`, and returns what it says until `last` is there, or a program has ended. Each
+--- line is `eof`, `error`, `exit` and the status, or the number of an output and its bytes. The outputs have no order
+--- between them, so they come by number, each whole.
 local function told(socket: WebSocket.Socket, lines: string, last?: string): string
   if lines ~= "" then assert(socket:send(lines, "binary")) end
   local bytes = ""
@@ -142,28 +149,83 @@ local function told(socket: WebSocket.Socket, lines: string, last?: string): str
     bytes = bytes .. assert(socket:receive(Clock.seconds(30))).data
   end
   local all: mut {string} = {}
+  local outputs: mut {integer: string} = {}
+  local function flush()
+    for fd = 1, 2 do
+      local output = outputs[fd]
+      if output ~= nil then
+        local line = tostring(fd) .. " " .. assert(Json.encode(output))
+        all[#all + 1] = line
+      end
+      outputs[fd] = nil
+    end
+  end
   for line in bytes:gmatch("[^\n]+") do
     local event = assert(Json.decode_object(line))
-    all[#all + 1] = if event["eof"] == true then "eof" elseif event["error"] ~= nil then "error" elseif event["exit"] ~= nil then "exit " .. tostring(event["exit"])
-      else tostring(event["fd"]) .. " " .. (Json.string_of(event["output"]) or "") end
+    local output = Json.string_of(event["output"])
+    if output ~= nil then
+      local fd = assert(Json.integer_of(event["fd"]))
+      assert(fd == 1 or fd == 2, line)
+      outputs[fd] = (outputs[fd] or "") .. assert(Codec.unbase64(output))
+    else
+      flush()
+      local said = if event["eof"] == true then "eof" elseif event["error"] ~= nil then "error" else "exit " .. tostring(event["exit"]) end
+      all[#all + 1] = said
+    end
   end
-  return table.concat(all, ", ")
+  flush()
+  return table.concat(all, "\n")
 end
 
---- The socket `computer` starts programs of this computer and ends them.
-function Cases.serves_a_machine(host: Cases.Start, tmp: string)
+--- Returns `golden` with the answers that `host` gives now. Lines that begin with `> ` go to the socket together, and
+--- the answers stand under them. Lines that begin with `#` say what follows.
+function Cases.answers(host: Cases.Start, tmp: string, golden: string): string
+  local out: mut {string} = {}
   with(host, tmp, {}, function(page)
     local headers = sign_in(page)
     Poll.run(function()
       local socket = assert(open(page, "computer", headers))
-      local all = told(socket, '{"id":"1","start":{"words":["sh","-c","echo $A; wc -c >&2; exit 3"],"env":{"A":"here"}}}\n{"id":"1","input":"aGVs"}\n{"id":"1","eof":true}\n')
-      -- "here" and "3", each with a line end. The two outputs have no order.
-      assert(all == "1 aGVyZQo=, 2 Mwo=, exit 3" or all == "2 Mwo=, 1 aGVyZQo=, exit 3", all)
-      all = told(socket, '{"id":"1","start":{"words":["sh","-c","sleep 30; true"]}}\n{"id":"1","signal":15}\n')
-      assert(all == "exit 143", all)
-      all = told(socket, '{"id":"1","start":{"words":["sh"],"cwd":"/none"}}\n')
-      assert(all == "error, exit 126", all)
-      assert(socket:send('{"id":"1","input":"aGVs"}\n{"id":"2","start":{"words":["sh","-c","sleep 30"]}}\n', "binary"))
+      local sent = ""
+      local function finish()
+        if sent == "" then return end
+        local answers = told(socket, sent)
+        out[#out + 1] = answers
+        sent = ""
+      end
+      for line in golden:gmatch("([^\n]*)\n") do
+        local words = line:match("^> (.*)$")
+        if words ~= nil then
+          sent = sent .. words .. "\n"
+          out[#out + 1] = line
+        elseif line == "" or line:sub(1, 1) == "#" then
+          finish()
+          out[#out + 1] = line
+        end
+      end
+      finish()
+      assert(socket:close())
+    end)
+  end)
+  return table.concat(out, "\n") .. "\n"
+end
+
+--- The socket `computer` starts programs of this computer and ends them, with the answers of the golden file.
+function Cases.serves_a_machine(host: Cases.Start, tmp: string)
+  local golden = assert(Fs.read(Cases.GOLDEN))
+  assert(golden:find("\nexit 3\n", 1, true) ~= nil, "the golden file has no answers")
+  local now = Cases.answers(host, tmp, golden)
+  assert(now == golden, "the answers are not those of " .. Cases.GOLDEN ..
+      ". Write them again with `bin/cosmic cmd/cosmic/machine_page_golden.tl`, and read the diff. Now:\n" .. now)
+end
+
+--- A program ends before the socket that started it.
+function Cases.ends_its_program_first(host: Cases.Start, tmp: string)
+  with(host, tmp, {}, function(page)
+    local headers = sign_in(page)
+    Poll.run(function()
+      local socket = assert(open(page, "computer", headers))
+      local start = assert(Json.encode({ id = "2", start = { words = { "sh", "-c", "sleep 30" } } }))
+      assert(socket:send('{"id":"1","input":"aGVs"}\n' .. start .. "\n", "binary"))
       assert(socket:send("", "binary"))
       assert(heard(socket):find('"exit"', 1, true) ~= nil, "the program ends before the socket does")
       assert(socket:close())
@@ -178,9 +240,9 @@ function Cases.no_program_outlives_its_page(host: Cases.Start, tmp: string)
     local headers = sign_in(page)
     -- Starts a program that adds to the file `name` all the time.
     local function start(socket: WebSocket.Socket, name: string)
-      local script = "trap '' TERM; : > " .. name .. "; while :; do echo; sleep 0.05; done > " .. name .. " & trap - TERM; echo up; wait"
+      local script = "trap '' TERM; echo > " .. name .. "; echo up; while :; do echo; sleep 0.05; done >> " .. name
       local line = assert(Json.encode({ id = "1", start = { words = { "sh", "-c", script } } }))
-      assert(told(socket, line .. "\n", '"output".*\n') == "1 dXAK")
+      assert(told(socket, line .. "\n", '"output".*\n') == '1 "up\\n"')
     end
     -- An ended program can keep its number until its parent looks, so its number does not show whether it runs.
     local function ends(name: string)
@@ -259,7 +321,7 @@ function Cases.connects(host: Cases.Start, tmp: string)
       end)
       local start = assert(Json.encode({ id = "c", connect = path }))
       local all = told(socket, start .. '\n{"id":"c","input":"aGVs"}\n{"id":"c","eof":true}\n')
-      assert(all == "1 aGk=, eof, exit 0", all)
+      assert(all == '1 "hi"\neof\nexit 0', all)
       assert(socket:send(start .. "\n", "binary"))
       -- macOS does not give a listener a connection that closed before.
       local conn = assert(listener:accept(Clock.seconds(30)))
@@ -268,7 +330,7 @@ function Cases.connects(host: Cases.Start, tmp: string)
       assert(conn:read() == false)
       assert(conn:close())
       all = told(socket, assert(Json.encode({ id = "c", connect = path .. ".none" })) .. "\n")
-      assert(all == "error, exit 126", all)
+      assert(all == "error\nexit 126", all)
       assert(socket:close())
     end)
   end)
