@@ -34,7 +34,7 @@
 --- `ask --json` and `rpc` print events instead, one JSON object per line, each emitted after its state is saved
 --- (except deltas):
 ---
----     {"type":"session","id":"k3x9a"}      the session (rpc adds
+---     {"type":"session","id":"k3x9a7bq"}      the session (rpc adds
 ---                                          "unfinished", true or false,
 ---                                          and "model", which answers)
 ---     {"type":"message","message":{...},"at":"...","model":"..."}
