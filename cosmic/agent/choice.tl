@@ -25,12 +25,16 @@ local Anthropic = require("cosmic.agent.anthropic")
 local Antigravity = require("cosmic.agent.antigravity")
 local type Auth = require("cosmic.agent.auth")
 local ClaudeCode = require("cosmic.agent.claude_code")
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
+local Http = require("cosmic.http")
+local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
 local Machine = require("cosmic.machine")
 local Models = require("cosmic.agent.models")
+local Net = require("cosmic.net")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
 local type Program = require("cosmic.agent.program")
@@ -101,6 +105,30 @@ function Choice.agents(): {string: string}
   for name, path in pairs(Machine.sockets()) do
     if String.starts_with(name, AGENT) and #name > #AGENT then out[name:sub(#AGENT + 1)] = path end
   end
+  return out
+end
+
+--- Returns the models of the socket `agent-NAME` as `NAME/MODEL`, in the order that its `GET /v1/models` gives them
+--- (the Messages API's list), or nil and a failure if there is no such socket or it gives no list.
+---
+---     local names = Choice.models("team") or { "team/default" }
+function Choice.models(name: string): ({string}) | (nil, Failure)
+  local path = Choice.agents()[name]
+  if path == nil then return nil, Failure.new("there is no socket " .. AGENT .. name) end
+  local url = (Anthropic.provider.base_url:gsub("^https:", "http:")) .. "/v1/models"
+  local got, why = Http.get(url, { timeout_ns = Clock.seconds(10), via = Net.unix(path), max_bytes = 1 << 20 })
+  if got == nil then return nil, why end
+  if got.status ~= 200 then
+    return nil, Failure.new(AGENT .. name .. ": /v1/models gave " .. tostring(got.status))
+  end
+  local list, bad = Json.decode_object(got.body)
+  if list == nil then return nil, bad end
+  local out: mut {string} = {}
+  for _, item in ipairs(Json.array_of(list["data"]) or {}) do
+    local id = (Json.object_of(item) or {})["id"]
+    if id is string and id ~= "" then out[#out + 1] = name .. "/" .. id end
+  end
+  if #out == 0 then return nil, Failure.new(AGENT .. name .. ": /v1/models lists no model") end
   return out
 end
 
