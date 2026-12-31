@@ -271,6 +271,8 @@ local function test_each_library_module_named_by_a_string_is_known()
     ["internal.cosmic.ninep cosmic.env"] = "an attach name",
     ["internal.cosmic.ninep cosmic.stream"] = "an attach name",
     ["internal.cosmic.remote_files cosmic.stream"] = "an attach name",
+    ["internal.cosmic.disk_server cosmic.disk"] = "an extended attribute",
+    ["internal.cosmic.remote_files cosmic.disk"] = "an extended attribute",
     -- Written into the module a template becomes, whose own `imports` rows name them.
     ["cosmic.template.codegen cosmic.html"] = "written",
     ["cosmic.template.codegen cosmic.template.slots"] = "written",

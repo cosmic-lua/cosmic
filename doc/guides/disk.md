@@ -29,6 +29,16 @@ cosmic machine --disk notes.sock
 `cosmic disk FILE.db [SOCKET]` serves a volume until its standard input
 ends. It prints where it listens. The socket has mode 0600.
 
+## serve or mount a disk in a program
+
+A Teal program does the same with [`cosmic.disk`]:
+
+- `Disk.serve(SOCKET, volume)` serves a volume that it opened;
+- `Directory.listen(SOCKET, at)` serves files that its functions say, as
+  [`cosmic.directory`] has them;
+- `Disk.mount(SOCKET, DIRECTORY)` mounts any disk, for the program and
+  the programs that it starts.
+
 ## give the app a disk
 
 The app of use.cosmic.as on a Mac has two folders of disks:
@@ -133,7 +143,7 @@ cannot carry that. So `PRAGMA journal_mode=WAL` works only after
 All of them use messages of 9P2000.L, and all are optional. A server
 without them is a disk all the same.
 
-- The extended attribute `cosmic.disk` of the root holds lines that say
+- The extended attribute `"cosmic.disk"` of the root holds lines that say
   what the server does. `error`: it has `cosmic.error`. `whole`: each
   file is read and written whole, as the files of [`cosmic.directory`].
   `env NAME`: the server wants the variable NAME of each session.
@@ -181,4 +191,5 @@ folder agree, but a program of this computer that opens the database
 directly does not see their locks.
 
 [`cosmic.directory`]: ../../cosmic/directory.tl
+[`cosmic.disk`]: ../../cosmic/disk.tl
 [`cosmic.volume`]: ../../cosmic/volume.tl

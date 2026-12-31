@@ -7,16 +7,18 @@
 --- - "hold FILE" holds an exclusive flock on FILE, prints "held", and waits until it is killed;
 --- - "watch FILE COUNT" prints "watching", then a line for each of COUNT changes of FILE;
 --- - "write FILE TEXT" writes TEXT to FILE;
---- - "try FILE" prints "held" if it gets an exclusive flock on FILE at once, or the errno name if not.
+--- - "try FILE" prints "held" if it gets an exclusive flock on FILE at once, or the errno name if not;
+--- - "serve DB SOCKET" serves the volume DB at SOCKET with [`Disk.serve`], prints "serving", and waits until it is killed;
+--- - "cat SOCKET DIR FILE" mounts the disk at SOCKET at DIR with [`Disk.mount`], and prints what DIR/FILE holds.
 
 local Clock = require("cosmic.clock")
+local Disk = require("cosmic.disk")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Volume = require("cosmic.volume")
 local Watch = require("cosmic.watch")
--- A program must load this module to have its parent's disks.
-local _ = require("cosmic.volume")
 
 local function files(dir: string)
   assert(Fs.mkdirs(dir .. "/d"))
@@ -100,6 +102,18 @@ local function main(words: {string}): integer
         assert(Fs.stdout:write("changed " .. table.concat(changed, " ") .. "\n"))
       end
     end)
+  elseif verb == "serve" then
+    Poll.run(function()
+      local volume <close> = assert(Volume.open(path))
+      local _ <close> = assert(Disk.serve(data, volume))
+      assert(Fs.stdout:write("serving\n"))
+      while true do
+        local _, _ = Clock.sleep(Clock.seconds(1))
+      end
+    end)
+  elseif verb == "cat" then
+    local _ <close> = assert(Disk.mount(path, data))
+    assert(Fs.stdout:write(assert(Fs.read(data .. "/" .. (words[4] or "")))))
   elseif verb == "hold" or verb == "try" then
     local fd = assert(sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4))
     local held, _, errno = sys.flock(fd, "exclusive", if verb == "try" then 0 else nil end)

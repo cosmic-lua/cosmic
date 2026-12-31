@@ -43,6 +43,7 @@
 --- - A size is 0 until the file is open, and every time is now.
 ---
 --- The files are a disk at a socket (doc/guides/disk.md): the programs that this one starts are each a session of it.
+--- [`Directory.listen`] serves them at a socket that it is given, for other programs to mount ([`cosmic.disk`]).
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -66,6 +67,8 @@ local class Served
   server: disk_server.Served
   --- The directory of the socket; nil in a page.
   folder: string?
+  --- The socket that [`Directory.listen`] was given, which goes with it.
+  socket: string?
   --- Whether it is closed.
   mut closed: boolean
 
@@ -79,6 +82,8 @@ local class Served
     self.server:close()
     local folder = self.folder
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    local socket = self.socket
+    if socket ~= nil then local _, _ = Fs.remove(socket) end
   end
 
   function __close(self)
@@ -273,6 +278,45 @@ local function opens(address: Net.Address, path: string): (integer) | (nil, stri
   return fd
 end
 
+--- Serves what `at` says to each connection of `listener`, and mounts it at `directory` for this program when there is
+--- one. `folder` or `socket` goes at `close`.
+local function started(listener: Net.Listener, at: At, options: Directory.Options?, directory: string?, folder: string?,
+                       socket: string?): (Directory.Served) | (nil, Failure)
+  local variables = (options or {}).env or {}
+  -- This program asks with the values that it has at each call, read when it asks.
+  local own: {string: string} = {}
+  local served = remote_files.served(listener.address)
+  local files = function_files.new(function(verb: string, path: string, data: string, asker: function_files.Asker): ({string}, function(Stream.Writer)?)
+    if asker == own then
+      local now: mut {string: string} = {}
+      for _, name in ipairs(variables) do
+        now[name] = Env.get(name) or ""
+      end
+      asker = now
+    end
+    return answer(at, verb, path, data, asker)
+  end, own, remote_files.device_of(served), served)
+  local bound = listener.address
+  files.opens = function(path: string): (integer) | (nil, string, integer)
+    return opens(bound, path)
+  end
+  if directory ~= nil then
+    local mounted, mount_why, errno = volume_calls.mount(files, directory)
+    if not mounted then return nil, Failure.of_errno(errno, mount_why, directory) end
+  end
+  local server = disk_server.serve(files, listener, {
+    variables = variables,
+    whole = true,
+    for_asker = function(asker: {string: string}): function_files.FunctionFiles
+      return files:for_asker(asker)
+    end,
+    stream = function(path: string, asker: {string: string}, reader: Stream.Writer): (true) | (nil, string, integer)
+      return files:for_asker(asker):stream(path, reader)
+    end,
+  })
+  return { files = files, server = server, folder = folder, socket = socket, closed = false }
+end
+
 --- Serves a directory at `directory`, an absolute path whose parent is there, in a task of [`Poll.run`]. What is there
 --- already is hidden meanwhile. `at` says what is at a path within it, such as "today" or "2/body", and "" for the
 --- directory itself; nil where there is nothing. It is asked at each call, and `asker` holds what [`Directory.Options`]'s
@@ -294,41 +338,24 @@ function Directory.serve(directory: string, at: function(path: string, asker: Di
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, why
   end
-  local variables = (options or {}).env or {}
-  -- This program asks with the values that it has at each call, read when it asks.
-  local own: {string: string} = {}
-  local served = remote_files.served(listener.address)
-  local files = function_files.new(function(verb: string, path: string, data: string, asker: function_files.Asker): ({string}, function(Stream.Writer)?)
-    if asker == own then
-      local now: mut {string: string} = {}
-      for _, name in ipairs(variables) do
-        now[name] = Env.get(name) or ""
-      end
-      asker = now
-    end
-    return answer(at, verb, path, data, asker)
-  end, own, remote_files.device_of(served), served)
-  local bound = listener.address
-  files.opens = function(path: string): (integer) | (nil, string, integer)
-    return opens(bound, path)
-  end
-  local mounted, mount_why, errno = volume_calls.mount(files, directory)
-  if not mounted then
+  local served, unserved = started(listener, at, options, directory, folder, nil)
+  if served == nil then
     local _, _ = listener:close()
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
-    return nil, Failure.of_errno(errno, mount_why, directory)
+    return nil, unserved
   end
-  local server = disk_server.serve(files, listener, {
-    variables = variables,
-    whole = true,
-    for_asker = function(asker: {string: string}): function_files.FunctionFiles
-      return files:for_asker(asker)
-    end,
-    stream = function(path: string, asker: {string: string}, reader: Stream.Writer): (true) | (nil, string, integer)
-      return files:for_asker(asker):stream(path, reader)
-    end,
-  })
-  return { files = files, server = server, folder = folder, closed = false }
+  return served
+end
+
+--- Serves the same files as a disk at the Unix socket `socket`, in a task of [`Poll.run`], and mounts them nowhere. Other
+--- programs mount the disk, as `cosmic machine --disk SOCKET` and [`Disk.mount`] do (doc/guides/disk.md). The socket has
+--- mode 0600, takes the place of a socket that nobody serves, and is removed at `close`. A page has no Unix socket.
+function Directory.listen(socket: string, at: function(path: string, asker: Directory.Asker): Directory.File?,
+                          options?: Directory.Options): (Directory.Served) | (nil, Failure)
+  if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
+  local listener, why = Net.listen(Net.unix(socket), { mode = 0x180, stale = "replace" })
+  if listener == nil then return nil, why end
+  return started(listener, at, options, nil, nil, socket)
 end
 
 return Directory

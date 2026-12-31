@@ -219,9 +219,9 @@ local class RemoteFiles is Files
   --- The nodes whose locks went with a session that ended. They are not read or written until they close, as
   --- another program may have the locks now.
   lost: mut {integer: boolean}
-  --- The variables whose values the server wants, as its `cosmic.disk` said.
+  --- The variables whose values the server wants, as its `"cosmic.disk"` said.
   mut variables: mut {string}
-  --- Whether the server tells why a write, fsync, clunk or rename failed, as its `cosmic.disk` said.
+  --- Whether the server tells why a write, fsync, clunk or rename failed, as its `"cosmic.disk"` said.
   mut explains: boolean
 
   function close_session(self)
