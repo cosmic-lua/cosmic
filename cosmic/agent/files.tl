@@ -1183,7 +1183,7 @@ local class Talk
     if self.current ~= nil then self.halted = self.halted or STOPPED end
     if not clears then return true end
     -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
-    self.clears = self.answering
+    self.clears = self.current ~= nil
     return ApiAnswers.clear(self.options.db, self.id)
   end
 
