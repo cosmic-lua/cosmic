@@ -36,7 +36,7 @@
 ---     print(Volume.open("safe.db"))  -- nil, and that it is encrypted
 ---
 --- A file in a volume can be a SQLite database. [`cosmic.sqlite`] opens it by path from several programs at a time,
---- including in write-ahead mode (except for an in-memory volume). Close the database before unmounting the volume.
+--- including in write-ahead mode (except for an in-memory or exclusive volume). Close the database before unmounting the volume.
 --- If a database is open when the volume restores a snapshot, it still reads as it was. Reopen it to read the
 --- restored state.
 ---
@@ -190,7 +190,8 @@ local record Volume
     key?: string
     --- Keeps the volume for this process alone, until it is closed. No other program can open it, and one that this
     --- process starts does not see it, as with an in-memory volume. In a web page or an app of cosmic, its changes then
-    --- go to a write-ahead log, as they always do elsewhere.
+    --- go to a write-ahead log, as they always do elsewhere, and from then on the volume opens there only with this
+    --- option.
     exclusive?: boolean
   end
   --- A single file change returned by [`Volume.Open.changes`].

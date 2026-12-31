@@ -160,6 +160,20 @@ local function test_a_full_volume_removes_files(tmp: string)
   assert(pieces(volume) == 2, tostring(pieces(volume)) .. " pieces are left")
 end
 
+--- So it is where the volume is exclusive, whose files go as they lose their name.
+local function test_a_full_exclusive_volume_removes_files(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+  local db = volume.files.db
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/large", ("x"):rep(8 << 20)))
+  assert(db:exec("CREATE TABLE more (b BLOB); CREATE TRIGGER grows AFTER DELETE ON piece BEGIN INSERT INTO more VALUES (zeroblob(20000)); END"))
+  assert(db:exec("PRAGMA max_page_count = " .. tostring(assert(db:one("PRAGMA page_count"))!:integer(1) + 40)))
+  assert(Fs.remove(tmp .. "/v/large"))
+  assert(Fs.read(tmp .. "/v/large") == nil)
+  local left = pieces(volume)
+  assert(left > 400 and left < 512, tostring(left) .. " pieces are left")
+end
+
 --- A file that is deleted in part, as by a program that ended, is gone for who has it open, and goes with the next change.
 local function test_a_file_deleted_in_part_is_gone(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))

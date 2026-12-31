@@ -100,7 +100,7 @@ export class Disk {
     const disk = Object.assign(new Disk(), {files: new Map(), named: new Set()}), until = performance.now() + wait;
     const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle(name, {create: true});
     try {
-      // The order in which they are kept: no byte of the database before the journal that can undo it.
+      // The order in which `commit` keeps them. SQLite itself has a log or a journal kept before it writes the database.
       for (const [file, Bytes] of [['disk.db-journal', DiskBytes], ['disk.db-wal', LogBytes], ['disk.db', DiskBytes]]) {
         const held = await directory.getFileHandle(file, {create: true});
         let handle;
