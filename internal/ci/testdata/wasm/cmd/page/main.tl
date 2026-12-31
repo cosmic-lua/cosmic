@@ -797,6 +797,31 @@ local function watches(): integer
   return 0
 end
 
+--- Files of a program that a WebSocket of the browser leads to. The page's test joins it to the port that the files are
+--- served at.
+local function mounts_a_websocket(): integer
+  Poll.run(function()
+    local body = "hello"
+    local served <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 564), function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "body" } end } end
+      if path ~= "body" then return nil end
+      return {
+        read = function(): string return body end,
+        write = function(data: string): true
+          body = data
+          return true
+        end,
+      }
+    end))
+    local mount <close> = assert(Directory.mount("/far", "wss://far.example/files"))
+    assert(Fs.write("/far/body", ("x"):rep(300000)))
+    print("mounted " .. table.concat(assert(Fs.list("/far")), " ") .. " " .. tostring(#assert(Fs.read("/far/body"))))
+    mount:close()
+    served:close()
+  end)
+  return 0
+end
+
 --- What a child does with the files that its parent serves.
 local function uses_directory(): integer
   print("has " .. table.concat(assert(Fs.list("/windows")), " ") .. ", " .. assert(Fs.read("/windows/body")))
@@ -995,6 +1020,7 @@ local function main(words: {string}): integer
   if word == "pipes" then return pipes() end
   if word == "watches" then return watches() end
   if word == "directories" then return serves_directory() end
+  if word == "websocket" then return mounts_a_websocket() end
   if word == "directory" then return uses_directory() end
   if word == "readers" then return reads_and_counts() end
   if word == "halves" then return reads_after_halves() end

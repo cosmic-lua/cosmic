@@ -993,6 +993,9 @@ local record Connection
 
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
+
+  --- Returns the descriptor to wait on for `stream`, or nil if `stream` is no connection of this module, or has none.
+  descriptor: function(stream: Stream.Duplex): integer?
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
@@ -1043,6 +1046,11 @@ end
 
 function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
   return waited(fd, writable, timeout_ns)
+end
+
+function Connection.descriptor(stream: Stream.Duplex): integer?
+  if not (stream is SocketConn) or stream.fd < 0 then return nil end
+  return stream.fd
 end
 
 return Connection

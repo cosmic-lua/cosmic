@@ -280,9 +280,11 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
---- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known.
-function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer): ServedFiles
-  local served = Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server) })
+--- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. A string is the URL
+--- of a WebSocket.
+function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer): ServedFiles
+  local served = if address is string then Packed.pack({ "url", address, "0", tostring(server) })
+    else Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server) }) end
   return {
     tree = tree,
     served = served,
@@ -303,14 +305,15 @@ function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer):
 end
 
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known.
-function Module.away(address: Net.Address, server: integer): ServedFiles
+function Module.away(address: Net.Address | string, server: integer): ServedFiles
   return Module.new(ninep_client.new(address, server), address, server)
 end
 
 --- The files that `served` of another process's names.
 function Module.at(served: string): ServedFiles
   local fields = Packed.unpack(served)
-  local address: Net.Address = if fields[1] == "unix" then { kind = "unix", path = fields[2] }
+  local address: Net.Address | string = if fields[1] == "url" then fields[2]!
+    elseif fields[1] == "unix" then { kind = "unix", path = fields[2] }
     else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
   return Module.away(address, math.tointeger(tonumber(fields[4])) or 0)
 end
