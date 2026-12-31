@@ -41,6 +41,9 @@ function Lines.read(words: {string}): (Lines.Line) | (nil, string)
     if word == nil or word == "-" or word:find("^[-+].") == nil then break end
     at = at + 1
     if word == "--" then break end
+    if word == "--inferno" then
+      return nil, "--inferno stands first, as in `sh --inferno -e file`"
+    end
     local on = word:sub(1, 1) == "-"
     for letter in word:sub(2):gmatch(".") do
       if letter == "c" then

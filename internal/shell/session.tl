@@ -48,6 +48,10 @@ local record Session
     options: {string: boolean}
     --- What a shell apart from the process has in place of the process's own: its directory, variables and streams.
     apart?: Apart
+    --- The commands of the shell itself, where they are not those of `cosmic sh`.
+    builtins?: {string: Shells.Builtin}
+    --- What runs in the shell in place of its own language: the status it ends with.
+    body?: function(Shell): integer
   end
 end
 
@@ -142,7 +146,7 @@ function Session.new(request: Session.Request): Shell
   local mask = Machine.umask()
   return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
     began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
-      builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
+      builtins = request.builtins or builtins, commands = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
     })
 end
@@ -479,16 +483,17 @@ function Session.run(request: Session.Request): integer
     end
     status = shell:finish(function(): integer
       local text = request.text
-      if text == nil and request.file ~= nil then
+      local body = request.body
+      if body == nil and text == nil and request.file ~= nil then
         local found, why = Fs.read(shell:place(request.file))
         if found == nil then Flow.leave(127, request.file .. ": " .. why.message) end
         text = found
       end
-      if text == nil then return converse(shell, shell:reads()) end
-      local whole <const> = text
+      if body == nil and text == nil then return converse(shell, shell:reads()) end
+      local whole <const> = text or ""
       local result = 0
       local stopped, quit = attended(shell, function()
-        result = shell:source(whole, not request.interactive)
+        result = if body ~= nil then body(shell) else shell:source(whole, not request.interactive) end
       end)
       if quit ~= nil then
         if quit.why ~= nil then shell:say(quit.why) end

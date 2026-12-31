@@ -3,6 +3,7 @@
 --- what it refuses.
 --- @computes
 
+local Array = require("cosmic.array")
 local String = require("cosmic.string")
 
 local record Syntax
@@ -604,6 +605,15 @@ function Syntax.unquoted(text: string): {string}
     end
     out[#out + 1] = table.concat(word)
   end
+end
+
+--- The parts of `list` from the one at `first`.
+function Syntax.from<T>(list: {T}, first: integer): mut {T}
+  local out: mut {T} = {}
+  for i = first, #list do
+    out[#out + 1] = Array.at(list, i)
+  end
+  return out
 end
 
 return Syntax

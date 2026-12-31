@@ -175,3 +175,19 @@ local function test_what_is_read_in_secret_is_not_shown()
   assert(ended(on).code == 7)
   assert(shown:find("hidre", 1, true) == nil and shown:find("wrong", 1, true) == nil, ("%q"):format(shown))
 end
+
+--- With `--inferno` the shell is Inferno's, from the command line and from `sh` in either shell.
+local function test_inferno_is_a_shell_of_sh()
+  local dir = Fs.temp_dir()
+  local on = start(dir)
+  typed(on.master, {
+    { after = "% ", keys = "cosmic sh --inferno -c 'x=(a b); echo $#x $*' q r\r" },
+    { after = "\n\27[?2004l2 q r\r\n", keys = "" },
+    { after = "% ", keys = "sh --inferno -c 'x=(a b); sh --inferno -c {echo $#x}'\r" },
+    { after = "\n\27[?2004l2\r\n", keys = "" },
+    { after = "% ", keys = "sh -e --inferno\r" },
+    { after = "--inferno stands first", keys = "" },
+    { after = "% ", keys = "exit 7\r" },
+  })
+  assert(ended(on).code == 7)
+end
