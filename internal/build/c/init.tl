@@ -184,7 +184,8 @@ c.own_warnings = {
 --- core's own C, excluding its tests and vendored libraries (whose findings belong to them). Nothing else runs the
 --- analyzer. No build runs it.
 function c.analyzed(path: string): boolean
-  local own = path:match("^core/[^/]+%.c$") or path:match("^core/wasm/[^/]+%.c$") or path:match("^core/native/[^/]+%.c$")
+  local own = path:match("^core/[^/]+%.c$") or path:match("^core/wasm/[^/]+%.c$") or path:match("^core/native/[^/]+%.c$") or
+    path:match("^core/kernel/[^/]+%.c$")
   return own ~= nil and not String.ends_with(path, "_test.c")
 end
 
