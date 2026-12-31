@@ -590,6 +590,15 @@ COSMIC_SYSCALL(getenv, 1);
 COSMIC_SYSCALL(setenv, 2);
 
 /*
+ * --- Unsets one variable of this process's environment, as `setenv` does, but leaves its old bytes, so another program can still read what this one was started with.
+ * ---@param name string the variable to unset
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(unsetenv, 1);
+
+/*
  * --- Reads the whole environment as a name-to-value map.
  * ---@return {string:string} environment every variable the process has
  */
@@ -653,6 +662,45 @@ COSMIC_SYSCALL(getppid, 0);
  * ---@return integer errno the error number, when path is nil: ESRCH or ENOENT for no such process
  */
 COSMIC_SYSCALL(process_path, 1);
+
+/*
+ * --- Returns the process ids of all programs that run. On macOS only: on
+ * --- Linux /proc has them.
+ * ---@return {integer}|nil pids the process ids, in no order, or nil on failure
+ * ---@return string error what went wrong, when pids is nil
+ * ---@return integer errno the error number, when pids is nil: ENOSYS where it is not macOS
+ */
+COSMIC_SYSCALL(processes, 0);
+
+/*
+ * --- Returns the bytes that macOS keeps of a process's start, its
+ * --- KERN_PROCARGS2: the count of its words, its program, its words and its
+ * --- environment. On macOS only, as `processes`.
+ * ---@param pid integer the process id; one that is not positive raises
+ * ---@return string|nil bytes the bytes, or nil on failure
+ * ---@return string error what went wrong, when bytes is nil
+ * ---@return integer errno the error number, when bytes is nil: ENOSYS where it is not macOS
+ */
+COSMIC_SYSCALL(process_memory, 1);
+
+/*
+ * --- What macOS knows of a process.
+ * ---@class ProcessAbout
+ * ---@field parent integer the process id of its parent
+ * ---@field group integer the number of its process group
+ * ---@field ended boolean whether it has ended and its parent has not asked how
+ * ---@field dir string|nil its directory, where this user may know it
+ */
+
+/*
+ * --- Returns what the system knows of a process. On macOS only, as
+ * --- `processes`.
+ * ---@param pid integer the process id; one that is not positive raises
+ * ---@return ProcessAbout|nil about what is known, or nil on failure
+ * ---@return string error what went wrong, when about is nil
+ * ---@return integer errno the error number, when about is nil: ESRCH for no such process, EPERM for one that this user may not ask about, ENOSYS where it is not macOS
+ */
+COSMIC_SYSCALL(process_about, 1);
 
 /*
  * --- Starts a session with this process as its leader, and a process group
