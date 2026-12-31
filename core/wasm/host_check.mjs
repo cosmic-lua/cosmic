@@ -895,6 +895,15 @@ async function sockets() {
   } finally { [globalThis.WebSocket, globalThis.location] = before; }
 }
 
+/** A program mounts files at a `wss:` address, for which it uses a WebSocket of the browser. Here that leads to a port of the page. */
+async function websocket() {
+  const said = [], opened = [];
+  const host = new Host({workers, args: ['page', 'websocket'], out: (_, bytes) => said.push(bytes), schemes: {wss: (url, stream) => { opened.push(url); const to = host.connect(564, stream); stream.opened(); return to; }}});
+  assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
+  assert.equal(Buffer.concat(said).toString(), 'mounted body 300000\n');
+  assert.deepEqual(opened, ['wss://far.example/files']);
+}
+
 /** A program that computes ends by a signal, where it has a worker, and the host tells how long it took. */
 async function computes() {
   const said = [], took = [], host = new Host({workers: inWorker, args: ['page', 'computes'], measure: what => { took.push(what); }, out: (_, bytes) => { said.push(bytes); setTimeout(() => host.stop(2), 20); }});
@@ -1392,6 +1401,7 @@ if (program) {
     pools.delete('program');
     await programs();
     await parts();
+    await websocket();
     if (Host.PAUSES || workers) await offered(), await sockets(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
