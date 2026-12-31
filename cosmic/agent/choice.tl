@@ -20,6 +20,13 @@
 --- takes the Messages API, and its models are `NAME/MODEL`, such as `team/default`. It can be an agent that runs its
 --- tools on its own server, and sends its calls as blocks that the agent shows and does not run
 --- ([`cosmic.agent.stream`]).
+---
+--- Such a server keeps the conversation itself, so the agent never sums it up. A reply can end with the server's own
+--- state, as `reasoning_details` = `{NAME: STATE}` in the `delta` of its `message_delta`: the agent keeps it with the
+--- message. Each request then has the whole conversation and `resume` = `{state = STATE, after = N}`, the state of the
+--- last reply that has one and the number of messages after that reply. A request without `resume` starts a
+--- conversation. Each request of a session that the agent keeps also has `conversation`, the same id for each of them
+--- (as OpenRouter's `session_id`), so that the first requests of two conversations are not taken for one.
 
 local Anthropic = require("cosmic.agent.anthropic")
 local Antigravity = require("cosmic.agent.antigravity")
@@ -39,6 +46,7 @@ local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
 local type Program = require("cosmic.agent.program")
 local Provider = require("cosmic.agent.provider")
+local Retold = require("cosmic.agent.retold")
 local String = require("cosmic.string")
 
 local record Choice
@@ -106,6 +114,21 @@ function Choice.agents(): {string: string}
     if String.starts_with(name, AGENT) and #name > #AGENT then out[name:sub(#AGENT + 1)] = path end
   end
   return out
+end
+
+--- Returns the provider of the socket agent `name` at `path`, as the head of this module says.
+local function remote(name: string, path: string): Provider
+  -- What listens there keeps the conversation: it warms no cache, reports no miss, and sums up nothing.
+  local there = Provider.at({ ...Anthropic.provider, name = name, warms = false, diagnoses = false,
+    context = function(_: string): Provider.Context? return {} end, compact_at = math.maxinteger }, path)
+  local body = there.body
+  return { ...there, body = function(input: Provider.Input): {string: Json.Value}
+    local out = Retold.copy(body(input))
+    local kept, after = Retold.since(input.messages, name)
+    if kept ~= nil then out["resume"] = { state = kept, after = #after } end
+    if input.session ~= nil then out["conversation"] = input.session end
+    return out
+  end }
 end
 
 --- Returns the models of the socket `agent-NAME` as `NAME/MODEL`, in the order that its `GET /v1/models` gives them
@@ -233,8 +256,7 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
     if Choice.provider(model) ~= chosen or model == chosen .. "/" then
       return refused(model .. " is not a model of " .. chosen .. ": use " .. chosen .. "/MODEL, such as " .. chosen .. "/default")
     end
-    -- What listens there keeps the conversation: it warms no cache, and reports no miss.
-    local there = Provider.at({ ...Anthropic.provider, name = chosen, warms = false, diagnoses = false }, agent)
+    local there = remote(chosen, agent)
     return { provider = there, model = model:sub(#chosen + 2), sign = function(): {string: string}
       return {}
     end, base_url = there.base_url }

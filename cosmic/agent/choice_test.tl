@@ -3,6 +3,7 @@ local Choice = require("cosmic.agent.choice")
 local Models = require("cosmic.agent.models")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -129,4 +130,29 @@ local function test_a_socket_agent_name_is_a_provider(tmp: string)
     assert(none == nil and tostring(why):find("use team/MODEL", 1, true) ~= nil, tostring(why))
   end))
   assert(Choice.agents()["team"] == nil)
+end
+
+--- A socket agent keeps the conversation: a request says the state of the last reply that kept one, and how many
+--- messages came after it. The agent never sums its conversation up.
+local function test_a_socket_agent_resumes_from_its_state(tmp: string)
+  local env = reading({})
+  assert(Env.with("COSMIC_SOCKETS", tmp .. "/agent-team.sock", function()
+    local on = assert(Choice.backend(env, { model = "team/default" }))
+    assert(on.provider.compact_at == math.maxinteger)
+    local function body(messages: {Json.Value}): {string: Json.Value}
+      return on.provider.body({ model = "default", effort = "medium", system = "S", where = "", tools = Json.array({}),
+        messages = messages, max_tokens = 100, stream = true, session = "k1" })
+    end
+    local first = body({ { role = "user", content = "hi" } })
+    assert(first["resume"] == nil and first["conversation"] == "k1")
+    local later = body({ { role = "user", content = "hi" },
+      { role = "assistant", content = "a", reasoning_details = { team = { session = "s1", cursor = "c1" } } },
+      { role = "user", content = "more" }, { role = "assistant", content = "b" }, { role = "user", content = "again" } })
+    local resume = assert(Json.object_of(later["resume"]))
+    local state = assert(Json.object_of(resume["state"]))
+    assert(state["session"] == "s1" and state["cursor"] == "c1" and resume["after"] == 3, assert(Json.encode(resume)))
+    -- The messages go whole, without the state.
+    local sent = assert(Json.array_of(later["messages"]))
+    assert(#sent == 5 and (Json.object_of(sent[2]) or {})["reasoning_details"] == nil)
+  end))
 end
