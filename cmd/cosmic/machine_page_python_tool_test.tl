@@ -7,23 +7,30 @@ local Test = require("cosmic.test")
 local Cases = require("cmd.cosmic.machine_page_fixture")
 
 Test.policy{
-  profiles = { "system" },
+  profiles = { "cosmic", "system" },
   env = { "PATH" },
-  grants = { { path = "doc/guides/host.py", letters = "r" } },
+  grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/machine_page/", letters = "r" }, { path = "doc/guides/host.py", letters = "r" } },
   loopback = { "127.0.0.1" },
   requires = { "program:python3" },
 }
 
 local function start(words: {string}, options: Child.Options): Child.Handle
   local python = assert(Proc.find("python3"))
+  -- The host starts the `sh` of its PATH. The first start of cosmic needs programs such as `uname`.
+  local bin = assert(options.cwd) .. "/bin"
+  assert(Fs.mkdirs(bin))
+  assert(Fs.write(bin .. "/sh", '#!/bin/sh\nPATH=/usr/bin:/bin exec "' .. assert(Proc.executable()) .. '" sh "$@"\n', 0x1ed))
   return assert(Child.start({ python, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, options))
 end
 
 --- A key signs in with the code first, and then without it. Only a page that is signed in has the sockets.
 local function test_signs_in(tmp: string) Cases.signs_in(start, tmp) end
 
---- The socket `computer` starts programs of this computer and ends them.
+--- The socket `computer` starts programs of this computer and ends them, with the answers of the golden file.
 local function test_serves_a_machine(tmp: string) Cases.serves_a_machine(start, tmp) end
+
+--- A program ends before the socket that started it.
+local function test_ends_its_program_first(tmp: string) Cases.ends_its_program_first(start, tmp) end
 
 --- The programs of a page end when it goes away without a word, and when the host ends, also one that a shell started and
 --- that takes no SIGTERM.
