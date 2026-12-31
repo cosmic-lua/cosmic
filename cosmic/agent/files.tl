@@ -785,19 +785,6 @@ local function files_of(one: Talk): {string: Service.At}
   }
 end
 
---- Returns 8 letters and digits: a letter first, and at least one digit, so that it is not a word.
-local function new_id(): (string) | (nil, Failure)
-  while true do
-    local bytes, dry = Rand.entropy(8)
-    if bytes == nil then return nil, dry end
-    local id = bytes:gsub(".", function(one: string): string
-      local n = one:byte()! % 36 + 1
-      return ("abcdefghijklmnopqrstuvwxyz0123456789"):sub(n, n)
-    end)
-    if id:find("^%l.*%d") ~= nil then return id end
-  end
-end
-
 --- Returns the conversations of `options.db`, in a task of [`Poll.run`], and reads on where an agent still works.
 function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local served, why = Sessions.served(options.db)
@@ -827,7 +814,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   --- The `ctl` of a new conversation, for each open.
   local function fresh(): Service.At
     return Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-      local id, dry = new_id()
+      local id, dry = Rand.id()
       if id == nil then return nil, dry end
       return files_of(add(id))["ctl"]!("")!.open!(how)
     end })

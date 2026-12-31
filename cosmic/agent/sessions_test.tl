@@ -38,7 +38,7 @@ end
 
 --- A database of version 1 to 8 is made version 12, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
-local function test_an_older_database_is_made_version_11(tmp: string)
+local function test_an_older_database_is_made_version_12(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
   -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
