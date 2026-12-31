@@ -53,7 +53,8 @@
 --- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer.
 ---
 --- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
---- a socket that has a name, and a program there puts them at a path with [`Directory.mount`].
+--- a socket that has a name, and a program there puts them at a path with [`Directory.mount`]. For a program on another
+--- computer, [`Directory.accept`] serves them over a WebSocket of a web server.
 
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -63,10 +64,12 @@ local Net = require("cosmic.net")
 local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
+local type Server = require("cosmic.http.server")
 local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local Wasm = require("internal.cosmic.wasm")
+local type WebSocket = require("cosmic.http.websocket")
 
 --- A directory that is served or mounted. Hold it in a `<close>` variable, or close it with `close`.
 local class Served
@@ -568,14 +571,40 @@ function Directory.listen(address: Net.Address, at: function(path: string): Dire
   return { files = nil, server = ninep_server.serve(tree, listener), folder = nil, closed = false }
 end
 
+--- Accepts the WebSocket that `request` asks for, and serves the files of `at` there, as [`Directory.serve`] has it. Return
+--- the reply from the handler of [`cosmic.http.server`]. The server decides who can connect: what `at` gives, each client
+--- has. If a client takes less than 64 KiB in `timeout_ns` of `options` while more wait for it, it is cut off.
+---
+---     assert(Server.serve({ listeners = { Net.tcp("127.0.0.1", 8080) }, handle = function(request: Server.Request): Server.Reply
+---       return Directory.accept(request, at)
+---     end }))
+---
+--- A client is a program with [`Directory.mount`], or any other that sends 9P2000.L in binary messages. A 9P message can
+--- begin and end anywhere in those. The connection ends with the server, or if the client closes it.
+---
+--- A page of another address or port than the server's is refused with 403, unless `origins` of `options` names it, as in
+--- `{ origins = { "http://localhost:8100" } }`. The page cannot see the status, only that the connection failed.
+function Directory.accept(request: Server.Request, at: function(path: string): Directory.File?, options?: WebSocket.AcceptOptions): Server.Reply
+  local tree: Functions = { at = at }
+  -- Loaded here, because most programs that serve files need no web server.
+  local ninep_websocket = require("internal.cosmic.ninep_websocket")
+  return ninep_websocket.accept(request, function(bytes: ninep_server.Both)
+    ninep_server.answer(tree, bytes)
+  end, options)
+end
+
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
---- program and those that it starts. What is there already is hidden meanwhile, and the directories above it need not be
---- there. Each program connects at its first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
+--- program and those that it starts. For the files of [`Directory.accept`], `address` is a `ws://` or `wss://` URL, which
+--- [`WebSocket.connect`] opens, or in a web page the browser. The programs that this one starts can read the URL.
+---
+--- What is there already is hidden meanwhile, and the directories above it need not be there. Each program connects at its
+--- first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
 --- files are back. What was open before stays lost.
 ---
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
-function Directory.mount(directory: string, address: Net.Address, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
+---     local far <close> = assert(Directory.mount("/tmp/far", "wss://notes.example.com/files"))
+function Directory.mount(directory: string, address: Net.Address | string, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
   local part = if options ~= nil then options.part else nil end
   -- A part that is empty by mistake must not be the whole.
   if part ~= nil and part:find("[^/]") == nil then
@@ -588,10 +617,18 @@ function Directory.mount(directory: string, address: Net.Address, options?: Dire
   end
   -- TODO: keep the name of a service and look its address up at each connection, once services have names (/srv/NAME): on
   -- another computer the address means something else.
-  local path = address.path
-  -- A program that this one starts can have another directory.
-  local named: Net.Address = if path == nil or path:sub(1, 1) == "/" then address
-    else { ...address, path = assert(sys.getcwd()) .. "/" .. path } end
+  local named = address
+  if address is string then
+    if address:lower():match("^wss?://") == nil then
+      error("directory: the address of a mount is a Net.Address, or a URL with ws:// or wss://", 2)
+    end
+  else
+    local path = address.path
+    -- A program that this one starts can have another directory.
+    if path ~= nil and path:sub(1, 1) ~= "/" then
+      named = { ...address, path = assert(sys.getcwd()) .. "/" .. path }
+    end
+  end
   local files = served_files.away(named, 0, part)
   local mounted, why, errno = volume_calls.mount(files, directory, true)
   if not mounted then return nil, Failure.of_errno(errno, why, directory) end

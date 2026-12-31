@@ -12,6 +12,7 @@
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
+local type Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
@@ -21,6 +22,7 @@ local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 
 local type Message = ninep.Message
+local type Wire = ninep.Wire
 
 --- The words of a question that did not reach the server, as it has ended, and of one that it may have done: the connection
 --- ended before the answer. Their errnos are ECONNREFUSED and ECONNRESET, so that a caller can tell them apart. A server
@@ -64,13 +66,56 @@ local function is_busy(server: integer): boolean
   return alive or errno ~= sys.ESRCH
 end
 
+--- The bytes of a socket, or of a WebSocket that a browser has.
+local class Plain is Wire
+  conn: Net.Conn
+  fd: integer
+
+  function take(self): string | false
+    local data, _, errno = sys.read(self.fd, CHUNK)
+    if data ~= nil then return if data == "" then false else data end end
+    return if errno == sys.EAGAIN or errno == sys.EINTR then "" else false end
+  end
+
+  function write(self, data: string): (true) | (nil, Failure)
+    return self.conn:write(data)
+  end
+
+  function close(self)
+    local _, _ = self.conn:close()
+  end
+end
+
+local function plain(conn: Net.Conn): Wire
+  local wire: Plain = { conn = conn, fd = conn.fd }
+  return wire
+end
+
 --- Connects to the process `server`, and waits while more programs ask than its queue holds.
-local function connected(address: Net.Address, server: integer): (Net.Conn) | (nil, string, integer)
+local function connected(address: Net.Address | string, server: integer): (Wire) | (nil, string, integer)
+  if address is string then
+    local wire: Wire? = nil
+    local failed: Failure? = nil
+    -- Loaded here, as below.
+    local Pages = require("internal.cosmic.page_stream")
+    if Pages.browser then
+      local conn, why = Pages.connect(address, Clock.seconds(30))
+      if conn ~= nil then wire = plain(conn) else failed = why end
+    else
+      local client, why = require("internal.cosmic.ninep_websocket").connect(address)
+      if client ~= nil then wire = client else failed = why end
+    end
+    if wire ~= nil then return wire end
+    local why = failed!
+    if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
+    -- With an errno the words would be lost, such as the status that a server answered with.
+    return nil, why.message, if why.errno == sys.EMFILE then why.errno else 0 end
+  end
   -- Loaded at the first question: a program that starts another may never ask one.
   local Connects = require("cosmic.net")
   while true do
     local conn, why = Connects.connect(address)
-    if conn ~= nil then return conn end
+    if conn ~= nil then return plain(conn) end
     if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
     if why.errno == sys.EMFILE then return nil, why.message, why.errno end
     if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
@@ -110,7 +155,7 @@ end
 
 --- A connection to the server.
 local class Session
-  conn: Net.Conn
+  wire: Wire
   pid: integer
   frames: ninep.Frames
   mut msize: integer
@@ -147,12 +192,12 @@ local class Session
     if self.gone then return end
     self.gone = true
     -- Who reads is still parked on the descriptor, where another task or this one found the end.
-    if self.reading then Poll.answer(self.conn.fd, sys.POLLIN) end
+    if self.reading then Poll.answer(self.wire.fd, sys.POLLIN) end
     for _, slot in pairs(self.slots) do
       local waiting = slot.waiting
       if waiting ~= nil then waiting:notify_all() end
     end
-    if self.pid == sys.getpid() then local _, _ = self.conn:close() end
+    if self.pid == sys.getpid() then self.wire:close() end
   end
 
   --- Gives `slot` a tag, under which its reply comes.
@@ -220,7 +265,7 @@ local class Session
         self:place(slot)
         frames[#frames + 1] = make(slot.tag)
       end
-      whole = self.conn:write(table.concat(frames)) ~= nil
+      whole = self.wire:write(table.concat(frames)) ~= nil
     end)
     if self.overdue and self.sending == 0 then local _ = self:send() end
     return slots
@@ -247,21 +292,20 @@ local class Session
 
   --- Reads once, after a wait where there is nothing. Returns false if the calling task is cancelled.
   function receive(self): boolean
-    local data, _, errno = sys.read(self.conn.fd, CHUNK)
-    if data ~= nil and data ~= "" then
-      self:deliver(data)
-      return true
-    end
-    if data == nil and errno == sys.EINTR then return true end
-    if data == "" or errno ~= sys.EAGAIN then
+    local data = self.wire:take()
+    if data == false then
       self:drop()
       return true
     end
-    if not parks() then
-      local _, _ = sys.poll({ self.conn.fd }, { sys.POLLIN }, -1)
+    if data ~= "" then
+      self:deliver(data)
       return true
     end
-    local ready, _ = assert(Waits.owned)(self.conn.fd, sys.POLLIN, nil)
+    if not parks() then
+      local _, _ = sys.poll({ self.wire.fd }, { sys.POLLIN }, -1)
+      return true
+    end
+    local ready, _ = assert(Waits.owned)(self.wire.fd, sys.POLLIN, nil)
     return ready
   end
 
@@ -288,7 +332,7 @@ local class Session
       if not parks() then
         local _ = self:receive()
         -- The task that reads may have its reply now, and still waits for the descriptor.
-        if self.reading and not self.gone then Poll.answer(self.conn.fd, sys.POLLIN) end
+        if self.reading and not self.gone then Poll.answer(self.wire.fd, sys.POLLIN) end
       elseif self.reading and not its_turn then
         local waiting = slot.waiting or Poll.notifier()
         slot.waiting = waiting
@@ -540,7 +584,8 @@ local function ahead_of(session: Session): integer
 end
 
 local class Client is FileTree.Tree
-  address: Net.Address
+  --- A `ws://` or `wss://` URL, if it is a string.
+  address: Net.Address | string
   --- The process that serves; 0 for one that is not known.
   server: integer
   --- The path there that is the root here; "" for the whole.
@@ -554,10 +599,10 @@ local class Client is FileTree.Tree
 
   --- Connects, and agrees on the version and the root.
   function begun(self): (Session) | (nil, string, integer)
-    local conn, why, errno = connected(self.address, self.server)
-    if conn == nil then return nil, why, errno end
+    local wire, why, errno = connected(self.address, self.server)
+    if wire == nil then return nil, why, errno end
     local session: Session = {
-      conn = conn, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, slots = {}, free_tags = {}, last_tag = 0,
+      wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, slots = {}, free_tags = {}, last_tag = 0,
       free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
       turn = Poll.lock(BUSY), sending = 0, overdue = false,
     }
@@ -830,7 +875,7 @@ ninep_client.wholly = wholly
 
 --- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. `part` is the path there
 --- that is the root here, "" for the whole. Nothing is asked before the first call.
-function ninep_client.new(address: Net.Address, server: integer, part?: string): FileTree.Tree
+function ninep_client.new(address: Net.Address | string, server: integer, part?: string): FileTree.Tree
   local made: Client = {
     address = address, server = server, part = part or "", session = nil, steady = {},
     making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"),
