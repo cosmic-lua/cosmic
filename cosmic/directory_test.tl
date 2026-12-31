@@ -457,7 +457,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
     local at = tmp .. "/n/w"
     local mount <close> = assert(Directory.mount(at, address))
     local _, nobody = Fs.read(at .. "/1/body")
-    assert(tostring(nobody):find("has ended", 1, true) ~= nil, tostring(nobody))
+    assert(nobody!.errno == sys.ECONNREFUSED, tostring(nobody))
     for _, body in ipairs({ "first\n", "of the second server\n" }) do
       held.body = body
       local server = assert(Directory.listen(address, files(held)))
@@ -468,7 +468,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
       has_readers(held, 1)
       local lost = Poll.spawn(function()
         local got, why = event:read(100)
-        assert(got == nil and why!.message:find("has ended", 1, true) ~= nil, tostring(why))
+        assert(got == nil and why!.errno == sys.ECONNRESET, tostring(why))
       end)
       assert(Clock.sleep(Clock.ms(5)))
       server:close()
@@ -560,7 +560,36 @@ local function test_a_child_outlives_the_directory(tmp: string)
     directory:close()
     directory:close()
     local ended = assert(child:wait())
-    assert(ended.stdout == "the program that serves these files has ended\n", ended.stdout)
+    -- It can have been about to ask.
+    assert(ended.stdout!:find("^the program that serves these files ") ~= nil and ended.stdout!:find("ended", 1, true) ~= nil, ended.stdout)
     assert(Fs.stat(at) == nil)
+  end)
+end
+
+--- A program that starts in a served directory asks nothing of it before it runs, also where a volume is within it. One
+--- that is not there or a file is refused.
+local function test_a_program_starts_there(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local asked = 0
+    local at = tmp .. "/w"
+    local _ <close> = assert(Directory.serve(at, function(path: string): Directory.File?
+      asked = asked + 1
+      if path == "body" then return { read = function(): string return "text" end } end
+      return if path == "" then { names = function(): {string} return { "body" } end } else nil end
+    end))
+    local volume <close> = assert(Volume.open(tmp .. "/volume.db"))
+    assert(volume:mount(at .. "/sub"))
+    local where: Child.Options = { cwd = at, stdout = "capture", timeout_ns = LONG }
+    local read = assert(Child.run({ program, "read", "body" }, where))
+    assert(read.stdout == "text\n", read.stdout)
+    asked = 0
+    local ran = assert(Child.run({ program, "upper" }, { ...where, stdin = "null" }))
+    assert(ran.ok)
+    assert(asked == 1, "the starter alone looks, but there were " .. tostring(asked) .. " questions")
+    for _, name in ipairs({ "none", "body" }) do
+      local none, _ = Child.run({ program, "upper" }, { ...where, cwd = at .. "/" .. name })
+      assert(none == nil, name)
+    end
   end)
 end

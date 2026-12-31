@@ -93,6 +93,14 @@ local function has(tmp: string, talk: string, words: string)
   end
 end
 
+--- The `state`, `turn` and `waiting` of a conversation.
+local function status_of(talk: string): string
+  local text = assert(Fs.read(talk .. "/status"))
+  assert(text:find("^[^\n]+\n$") ~= nil, "it is one line")
+  local status = assert(Json.decode_object(text))
+  return ("%s %d %d"):format(tostring(status["state"]), assert(math.tointeger(status["turn"])), assert(math.tointeger(status["waiting"])))
+end
+
 local function test_a_text_has_an_answer_and_a_log(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
@@ -226,7 +234,7 @@ local function test_a_text_that_cannot_be_kept_is_refused(tmp: string)
     local written, why = Fs.append(talk .. "/cons", "hello")
     assert(written == nil and tostring(why):find("the disk is full", 1, true) ~= nil, tostring(why))
     assert(log_of(tmp, talk) == "")
-    assert(assert(Fs.read(talk .. "/status")):find("waiting 0", 1, true) ~= nil, "it does not wait either")
+    assert(status_of(talk):find(" 0$") ~= nil, "it does not wait either")
     assert(Fs.append(talk .. "/ctl", "model b\n") == nil)
     assert(assert(Fs.read(talk .. "/ctl")):find("model b", 1, true) == nil, "a setting that was refused is not there")
     assert(db:exec("DROP TRIGGER full"))
@@ -285,7 +293,7 @@ local function test_confirm_has_the_questions_of_all_and_decides(tmp: string)
     assert(Fs.append(two .. "/cons", "tool"))
     assert(reader:join())
     assert(got == line(first) .. line(second), got)
-    assert(Fs.read(one .. "/status") == "state asking\nturn 1\nwaiting 0\n", assert(Fs.read(one .. "/status")))
+    assert(status_of(one) == "asking 1 0", status_of(one))
     -- One that opens later has what waits still.
     local function now(): string
       local late <close> = assert(Fs.open_read(at .. "/confirm"))
@@ -310,7 +318,7 @@ local function test_confirm_has_the_questions_of_all_and_decides(tmp: string)
     assert(again == nil and tostring(why):find("no call waits", 1, true) ~= nil)
     -- A stop takes its question back.
     assert(Fs.append(one .. "/cons", "tool"))
-    while assert(Fs.read(one .. "/status")):find("asking", 1, true) == nil do
+    while status_of(one):find("asking", 1, true) == nil do
       assert(Clock.sleep(Clock.ms(1)))
     end
     assert(Fs.append(one .. "/ctl", "stop\n"))
@@ -354,15 +362,15 @@ end
 local function test_status_says_what_goes_on(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
-    assert(Fs.read(talk .. "/status") == "state idle\nturn 0\nwaiting 0\n")
+    assert(status_of(talk) == "idle 0 0")
     assert(Fs.append(talk .. "/cons", "wait"))
     has(tmp, talk, "so far")
     assert(Fs.append(talk .. "/cons", "second"))
-    assert(Fs.read(talk .. "/status") == "state busy\nturn 1\nwaiting 1\n")
+    assert(status_of(talk) == "busy 1 1")
     assert(Fs.append(talk .. "/ctl", "stop\n"))
     assert(Fs.read(talk .. "/cons") == nil)
     assert(Clock.sleep(Clock.ms(5)))
-    assert(Fs.read(talk .. "/status") == "state idle\nturn 2\nwaiting 0\n")
+    assert(status_of(talk) == "idle 2 0")
   end)
 end
 

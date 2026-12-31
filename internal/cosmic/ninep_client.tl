@@ -22,8 +22,10 @@ local Wasm = require("internal.cosmic.wasm")
 
 local type Message = ninep.Message
 
---- The words of a question to a server that is not there any more.
-local GONE <const> = "the program that serves these files has ended"
+--- The words of a question that did not reach the server, as it has ended, and of one that it may have done: the connection
+--- ended before the answer. Their errnos are ECONNREFUSED and ECONNRESET, so that a caller can tell them apart. A server
+--- that ended since the last question is only found by the next one, which so has the second.
+local GONE <const>, LOST <const> = "the program that serves these files has ended", "the program that serves these files ended before it answered"
 
 --- The words of a question that must wait for the one before it, from code that cannot wait as a task does.
 local BUSY <const> = "a file that another program serves cannot be used here while a task sends to it"
@@ -72,7 +74,7 @@ local function connected(address: Net.Address, server: integer): (Net.Conn) | (n
     if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
     if why.errno == sys.EMFILE then return nil, why.message, why.errno end
     if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
-      return nil, GONE, 0
+      return nil, GONE, sys.ECONNREFUSED
     end
     if Clock.sleep(Clock.ms(10)) == nil then return nil, refused(sys.EINTR) end
   end
@@ -185,6 +187,13 @@ local class Session
       self.sending = self.sending + 1
       local _ <close> = Defer.new(function() self.sending = self.sending - 1 end)
       if self.turn:acquire() == nil then return end
+      if self.gone then
+        self.turn:release()
+        for _, slot in ipairs(slots) do
+          slot.unsent = GONE
+        end
+        return
+      end
       local whole = false
       local _ <close> = Defer.new(function()
         -- After a part of a message, nothing more can be said. A kill ends the task there.
@@ -211,7 +220,7 @@ local class Session
         self:place(slot)
         frames[#frames + 1] = make(slot.tag)
       end
-      whole = self.gone or self.conn:write(table.concat(frames)) ~= nil
+      whole = self.conn:write(table.concat(frames)) ~= nil
     end)
     if self.overdue and self.sending == 0 then local _ = self:send() end
     return slots
@@ -339,7 +348,9 @@ local class Session
       local reply = slot.reply
       if reply == nil then
         over = true
-        return nil, slot.unsent or GONE, 0
+        local unsent = slot.unsent
+        if unsent == nil then return nil, LOST, sys.ECONNRESET end
+        return nil, unsent, if unsent == GONE then sys.ECONNREFUSED else 0 end
       end
       if reply.type == ninep.Rerror then
         over = true
@@ -392,7 +403,7 @@ local class Remote is FileTree.Open
   mut wrote: boolean
 
   function ask(self, make: function(tag: integer): string): (Message) | (nil, string, integer)
-    if self.session.gone then return nil, GONE, 0 end
+    if self.session.gone then return nil, GONE, sys.ECONNREFUSED end
     return self.session:all(self.session:send(make))
   end
 
@@ -455,6 +466,7 @@ local class Remote is FileTree.Open
   end
 
   function write(self, at: integer, data: string): (true) | (false, string, integer)
+    local before = self.wrote
     self.wrote = true
     local most = self.session.msize - ninep.HEAD
     local from = 1
@@ -463,7 +475,13 @@ local class Remote is FileTree.Open
       local done, why, errno = self:change(function(tag: integer): string
         return ninep.encode(ninep.Twrite, tag, { self.fid, at + from - 1, piece })
       end)
-      if not done then return false, why, errno end
+      if not done then
+        -- What was written before this piece is done.
+        if (before or from > 1) and self.session.gone then
+          return false, LOST, sys.ECONNRESET
+        end
+        return false, why, errno
+      end
       from = from + #piece
     until from > #data
     return true
@@ -492,7 +510,8 @@ local class Remote is FileTree.Open
       end
       return true
     end
-    if self.session.gone then return false, GONE, 0 end
+    -- What was written may be done, also if this question is not sent.
+    if self.session.gone then return false, LOST, sys.ECONNRESET end
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
     wholly(function()
       local function clunk(tag: integer): string
@@ -508,7 +527,10 @@ local class Remote is FileTree.Open
         self.session:free_fid(self.fid)
       end
     end)
-    if reply == nil then return false, why!, errno! end
+    if reply == nil then
+      if self.session.gone then return false, LOST, sys.ECONNRESET end
+      return false, why!, errno!
+    end
     return true
   end
 end
@@ -546,7 +568,10 @@ local class Client is FileTree.Tree
         return ninep.encode(ninep.Tversion, tag, { ninep.MSIZE, version })
       end))
       if reply == nil then
+        local lost = session.gone
         session:drop()
+        -- What this is for is not sent yet.
+        if lost then return nil, GONE, sys.ECONNREFUSED end
         return nil, ask_why, ask_errno
       end
       agreed = reply:str(2) == version or reply:str(2) == ninep.VERSION
@@ -560,7 +585,9 @@ local class Client is FileTree.Tree
       return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", self.part, sys.geteuid() })
     end))
     if attached == nil then
+      local lost = session.gone
       session:drop()
+      if lost then return nil, GONE, sys.ECONNREFUSED end
       return nil, attach_why, attach_errno
     end
     return session
@@ -705,7 +732,11 @@ local class Client is FileTree.Tree
       if mode == nil or fid == sys.EINTR then return nil, session, fid end
       -- What is there now may be no such file any more.
       self.steady[path] = nil
-      return self:open(path, how)
+      local again, why, errno = self:open(path, how)
+      if again ~= nil then return again end
+      -- The server that has ended may have done the first of the two.
+      if fid == sys.ECONNRESET and errno == sys.ECONNREFUSED then return nil, session, fid end
+      return nil, why, errno
     end
     local opened = replies[1]!
     local open: Remote = {

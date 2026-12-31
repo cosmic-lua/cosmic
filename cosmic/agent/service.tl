@@ -15,8 +15,8 @@
 ---   `stop` ends the answer, and the texts that wait get none. `clear` does this too, and the agent forgets the
 ---   conversation. The log keeps it. `delete` does this too, and removes the conversation with its log, which cannot be
 ---   undone. What the agent itself keeps elsewhere stays. None of the four takes words.
---- - `ID/status` has a `name value` on each line: `state` is `idle`, `busy`, or `asking` while a call waits for a yes, `turn`
----   is the number of the last text in the log, and `waiting` is how many texts wait for their turn.
+--- - `ID/status` is a JSON object {state, turn, waiting} on one line: `state` is `idle`, `busy`, or `asking` while a call
+---   waits for a yes, `turn` is the number of the last text in the log, and `waiting` is how many texts wait for their turn.
 --- - `archive/` has the conversations that `archive` took out of the listing. `ID/` still has their files, and the next text
 ---   brings one back.
 --- - `ID/cons` takes a text for the agent, which is whole when the writer closes the file or reads from it. A read gives
@@ -680,7 +680,8 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
         end),
       status = Service.file({ read = function(): string
         local state = if talk.worker == nil then "idle" elseif next(talk.questions) ~= nil then "asking" else "busy" end
-        return ("state %s\nturn %d\nwaiting %d\n"):format(state, talk.turn, #talk.waiting)
+        local status: Object = { state = state, turn = talk.turn, waiting = #talk.waiting }
+        return assert(Json.encode(status)) .. "\n"
       end }),
       cons = cons_of(talk, ""),
       as = Service.folder({}, {
