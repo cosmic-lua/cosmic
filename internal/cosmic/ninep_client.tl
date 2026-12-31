@@ -770,7 +770,7 @@ local class Client is FileTree.Tree
         why, errno = session, fid
         return
       end
-      session:clunk_later(fid)
+      session:clunk_later(fid, true)
       done = true
     end)
     if done then return true end
@@ -805,7 +805,7 @@ local class Client is FileTree.Tree
         local its = if self.session == session then fid else ninep.NOFID end
         return ninep.encode(ninep.Trenameat, tag, { from_fid, old, its, name })
       end)
-      session:clunk_later(fid)
+      session:clunk_later(fid, true)
       if moved then
         done = true
       else
