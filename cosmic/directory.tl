@@ -128,7 +128,7 @@ local record Directory
   --- What [`Directory.mount`] takes.
   record MountOptions
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
-    --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil.
+    --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil. An empty one is an error.
     part?: string
   end
 
@@ -520,6 +520,10 @@ end
 ---     print(assert(Fs.read("/tmp/notes/today")))
 function Directory.mount(directory: string, address: Net.Address, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
   local part = if options ~= nil then options.part else nil end
+  -- A part that is empty by mistake must not be the whole.
+  if part ~= nil and part:find("[^/]") == nil then
+    error("directory: the part of a mount is empty", 2)
+  end
   for name in (part or ""):gmatch("[^/]+") do
     if not FileTree.is_name(name) then
       error("directory: '" .. name .. "' is no name in a part", 2)

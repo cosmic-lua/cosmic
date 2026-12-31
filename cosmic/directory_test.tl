@@ -317,6 +317,11 @@ local function test_a_part_is_mounted(tmp: string)
     Test.raises(function()
       local _, _ = Directory.mount(tmp .. "/up", address, { part = "1/.." })
     end, "is no name")
+    for _, part in ipairs({ "", "/" }) do
+      Test.raises(function()
+        local _, _ = Directory.mount(tmp .. "/up", address, { part = part })
+      end, "is empty")
+    end
     none:close()
     mount:close()
     server:close()

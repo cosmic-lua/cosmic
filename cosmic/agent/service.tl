@@ -14,7 +14,7 @@
 ---   lines, and the commands `stop`, `clear`, `archive` and `delete`.
 ---   `stop` ends the answer, and the texts that wait get none. `clear` does this too, and the agent forgets the
 ---   conversation. The log keeps it. `delete` does this too, and removes the conversation with its log, which cannot be
----   undone. What the agent itself keeps elsewhere stays.
+---   undone. What the agent itself keeps elsewhere stays. None of the four takes words.
 --- - `ID/status` has a `name value` on each line: `state` is `idle`, `busy`, or `asking` while a call waits for a yes, `turn`
 ---   is the number of the last text in the log, and `waiting` is how many texts wait for their turn.
 --- - `archive/` has the conversations that `archive` took out of the listing. `ID/` still has their files, and the next text
@@ -29,7 +29,7 @@
 --- - `ID/follow` has the same bytes at the same offsets, and a read at the end waits for more.
 --- - `confirm` has the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on a line for
 ---   each, where `talk` is the conversation. A program that opens it reads those that wait now, and then each new one as it
----   comes. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
+---   comes. After a write it reads those that still wait again. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
 ---
 --- A read of `follow` or `confirm` waits, so a `grep -r` over them does not end.
 ---
@@ -123,27 +123,39 @@ local class Confirms
     end
   end
 
-  --- Returns a function that gives the questions in turn, each once, at most `count` bytes at a time. It waits for the next.
-  function reader(self): function(at: integer, count: integer): (string) | (nil, Failure)
+  --- Opens `confirm` for one program. It gives the questions that wait, and then each new one. After a write it starts
+  --- again with those that still wait. `takes` takes what is written.
+  function open(self, takes: function(data: string): (true) | (nil, Failure)): Directory.Open
     local seen = 0
-    local left = ""
-    return function(_: integer, count: integer): (string) | (nil, Failure)
-      while left == "" do
-        for _, question in ipairs(self.waiting) do
-          if question.number > seen then
-            seen = question.number
-            left = left .. question.line
+    -- What is still to be given, and what the last read gave, at which offset.
+    local left, gave = "", ""
+    local gave_at = -1
+    return {
+      read = function(at: integer, count: integer): (string) | (nil, Failure)
+        -- A read that was cancelled as the reply came did not get it, and its offset did not move.
+        if at == gave_at then left = gave .. left end
+        gave, gave_at = "", -1
+        while left == "" do
+          for _, question in ipairs(self.waiting) do
+            if question.number > seen then
+              seen = question.number
+              left = left .. question.line
+            end
+          end
+          if left == "" then
+            local woken, why = self.grown:wait()
+            if woken == nil then return nil, why end
           end
         end
-        if left == "" then
-          local woken, why = self.grown:wait()
-          if woken == nil then return nil, why end
-        end
-      end
-      local part = left:sub(1, count)
-      left = left:sub(count + 1)
-      return part
-    end
+        gave, gave_at = left:sub(1, count), at
+        left = left:sub(count + 1)
+        return gave
+      end,
+      write = function(data: string): (true) | (nil, Failure)
+        seen, left, gave, gave_at = 0, "", "", -1
+        return takes(data)
+      end,
+    }
   end
 end
 
@@ -157,6 +169,23 @@ local record Waiting
   answer: Service.Log
   --- Why it gets no answer, if it was stopped before its turn.
   mut dropped?: string
+end
+
+--- Returns the line `number` of the log, about the text `turn`. `fields` has a name and a value in turn, in the order
+--- that the line has them.
+local function line_of(number: integer, turn: integer, kind: string, fields: {{Json.Value}}): (string) | (nil, Failure)
+  -- Milliseconds are enough, and each line has all three digits of them.
+  local now = Clock.now_ns()
+  local at = Time.format_rfc3339((now // 1000000000) * 1000000000):gsub("Z$", (".%03dZ"):format((now // 1000000) % 1000))
+  local parts: mut {string} = { ('{"line":%d,"turn":%d,"at":"%s","kind":"%s"'):format(number, turn, at, kind) }
+  for _, field in ipairs(fields) do
+    local name, why = Json.encode(field[1]!)
+    if name == nil then return nil, why end
+    local value, unsaid = Json.encode(field[2]!)
+    if value == nil then return nil, unsaid end
+    parts[#parts + 1] = name .. ":" .. value
+  end
+  return table.concat(parts, ",") .. "}\n"
 end
 
 --- One conversation.
@@ -190,29 +219,54 @@ local class Talk
   --- Whether it is being deleted, and takes no text.
   mut closing: boolean
 
-  --- Adds a line to the log. `fields` has a name and a value in turn, in the order that the line has them.
+  --- Adds a line to the log ([`line_of`]). With `saves`, it keeps the state in the same step.
   function put(self, kind: string, fields: {{Json.Value}}, saves?: boolean): (true) | (nil, Failure)
     local turn = if kind == "ask" then self.turn + 1 else self.turn end
-    -- Milliseconds are enough, and each line has all three digits of them.
-    local now = Clock.now_ns()
-    local at = Time.format_rfc3339((now // 1000000000) * 1000000000):gsub("Z$", (".%03dZ"):format((now // 1000000) % 1000))
-    local parts: mut {string} = { ('{"line":%d,"turn":%d,"at":"%s","kind":"%s"'):format(self.lines + 1, turn, at, kind) }
-    for _, field in ipairs(fields) do
-      local name, why = Json.encode(field[1]!)
-      if name == nil then return nil, why end
-      local value, unsaid = Json.encode(field[2]!)
-      if value == nil then return nil, unsaid end
-      parts[#parts + 1] = name .. ":" .. value
-    end
+    local line, unmade = line_of(self.lines + 1, turn, kind, fields)
+    if line == nil then return nil, unmade end
     local state: string? = nil
     if saves == true then
       local text, unsaid = self:state()
       if text == nil then return nil, unsaid end
       state = text
     end
-    local added, unadded = self.entry:append(table.concat(parts, ",") .. "}\n", state)
+    local added, unadded = self.entry:append(line, state)
     if added == nil then return nil, unadded end
     self.lines, self.turn = self.lines + 1, turn
+    return true
+  end
+
+  --- Ends what a service that was killed left: the answer in the middle, and the texts `waited`. All of it is in the log
+  --- then, or nothing is and the next use of the conversation does it.
+  function recover(self, ended: boolean, waited: {Json.Value}): (true) | (nil, Failure)
+    if ended and #waited == 0 then return true end
+    local lines: mut {string} = {}
+    local turn = self.turn
+    local function add(kind: string, fields: {{Json.Value}}): (true) | (nil, Failure)
+      local line, why = line_of(self.lines + #lines + 1, turn, kind, fields)
+      if line == nil then return nil, why end
+      lines[#lines + 1] = line
+      return true
+    end
+    if not ended then
+      local put, unput = add("end", { { "why", ENDED } })
+      if put == nil then return nil, unput end
+    end
+    for _, value in ipairs(waited) do
+      local one = object(value)
+      local from = Json.string_of(one["from"]) or ""
+      local fields: mut {{Json.Value}} = { { "text", Json.string_of(one["text"]) or "" } }
+      if from ~= "" then fields[#fields + 1] = { "from", from } end
+      turn = turn + 1
+      local put, unput = add("ask", fields)
+      if put ~= nil then put, unput = add("end", { { "why", ENDED } }) end
+      if put == nil then return nil, unput end
+    end
+    local state, unsaid = self:state()
+    if state == nil then return nil, unsaid end
+    local added, unadded = self.entry:extend(lines, state)
+    if added == nil then return nil, unadded end
+    self.lines, self.turn = self.lines + #lines, turn
     return true
   end
 
@@ -525,14 +579,23 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   end
 
   local function takes(talk: Talk, name: string, value: string): (true) | (nil, Failure)
+    if value ~= "" and (name == "stop" or name == "clear" or name == "archive" or name == "delete") then
+      return nil, Failure.new(name .. " takes no words, and nothing was done. A text for the agent goes to cons")
+    end
     if name == "stop" then
       halt(talk, STOPPED)
       return true
     elseif name == "clear" then
       halt(talk, STOPPED)
       -- The answer that ends now can still try to remember something.
+      local memory = talk.memory
       talk.clears, talk.memory = talk.clears + 1, ""
-      return talk:save()
+      local saved, unsaved = talk:save()
+      if saved == nil then
+        talk.memory = memory
+        return nil, unsaved
+      end
+      return true
     elseif name == "archive" then
       return talk.entry:archive()
     elseif name == "delete" then
@@ -566,8 +629,14 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     elseif name == "dir" and value ~= "" and value:sub(1, 1) ~= "/" then
       return nil, Failure.new("dir: '" .. value .. "' is not an absolute path")
     end
+    local before = talk.settings[name] or ""
     talk.settings[name] = String.as_utf8(setting)
-    return talk:save()
+    local saved, unsaved = talk:save()
+    if saved == nil then
+      talk.settings[name] = before
+      return nil, unsaved
+    end
+    return true
   end
 
   local function says(talk: Talk): string
@@ -591,18 +660,8 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     local last = decoded(assert(entry:last()))
     local talk: Talk = { entry = entry, settings = settings, memory = Json.string_of(kept["memory"]) or "", lines = Json.integer_of(last["line"]) or 0, turn = Json.integer_of(last["turn"]) or 0,
       waiting = {}, worker = nil, task = nil, halted = nil, last = {}, clears = 0, questions = {}, confirms = confirms, closing = false }
+    assert(talk:recover(talk.lines == 0 or last["kind"] == "end", Json.array_of(kept["waiting"]) or {}))
     talks[entry.id] = talk
-    -- The service ended in the middle of an answer.
-    if talk.lines > 0 and last["kind"] ~= "end" then
-      local _, _ = talk:put("end", { { "why", ENDED } })
-    end
-    -- These texts were still waiting then.
-    local waited = Json.array_of(kept["waiting"]) or {}
-    for i, value in ipairs(waited) do
-      local one = object(value)
-      assert(talk:put_ask(Json.string_of(one["text"]) or "", Json.string_of(one["from"]) or "", false))
-      assert(talk:put("end", { { "why", ENDED } }, i == #waited))
-    end
     return talk
   end
 
@@ -645,7 +704,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   end, { confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
     local ctl, why = assert(Service.control(function(): string return "" end, decides)("")).open!(how)
     if ctl == nil then return nil, why end
-    return { read = confirms:reader(), write = ctl.write }
+    return confirms:open(assert(ctl.write))
   end }) })
   if kept == nil then return nil, why end
 
