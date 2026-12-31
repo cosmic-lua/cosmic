@@ -309,11 +309,11 @@ local function test_confirm_has_the_questions_of_all_and_decides(tmp: string)
     end
     assert(Fs.append(at .. "/confirm", "allow " .. first .. " c1\n"))
     assert(Fs.read(one .. "/cons") == "")
-    assert(told(tmp, one) == "ask:tool call:c1 question:c1 result:a b end", told(tmp, one))
+    assert(told(tmp, one) == "ask:tool call:c1 question:c1 decision:c1 result:a b end", told(tmp, one))
     assert(now() == line(second))
     assert(Fs.append(at .. "/confirm", "deny " .. second .. " c1 not now\n"))
     assert(Fs.read(two .. "/cons") == "")
-    assert(told(tmp, two) == "ask:tool call:c1 question:c1 result:not now end", told(tmp, two))
+    assert(told(tmp, two) == "ask:tool call:c1 question:c1 decision:c1 result:not now end", told(tmp, two))
     local again, why = Fs.append(at .. "/confirm", "allow " .. first .. " c1\n")
     assert(again == nil and tostring(why):find("no call waits", 1, true) ~= nil)
     -- A stop takes its question back.

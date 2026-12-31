@@ -69,6 +69,7 @@
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
+--- Its log is in `logs`, in pieces with the offset of each (at).
 ---
 --- An older database upgrades when opened. Upgrades are one-way: an older cosmic refuses a newer database.
 ---
@@ -335,6 +336,11 @@ CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id),
   read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL, settings TEXT NOT NULL);
 ]]
 
+--- What version 13 adds: the logs of these conversations.
+local LOGS <const> = [[
+CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
+]]
+
 --- The schema, one step per version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -459,7 +465,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- Runs in one IMMEDIATE transaction, so another run that opened the database at the same time waits for the lock
   -- and finds the schema ready.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text, OUTPUT_IDS, SERVED })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text, OUTPUT_IDS, SERVED, LOGS })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) run alongside a writer once the file is known to be ours. A database
   -- busy past the wait may refuse the switch, which is not an error.
@@ -647,6 +653,26 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
   return out
 end
 
+--- Adds `bytes` to the log of session `id`, whose size is `at` before that.
+function Sessions.log(db: Sqlite.Handle, id: string, at: integer, bytes: string): (true) | (nil, Failure)
+  return db:run("INSERT INTO logs (session, at, bytes) VALUES (?1, ?2, ?3)", { { text = id }, { integer = at }, Sqlite.blob(bytes) })
+end
+
+--- Returns the number of bytes in the log of session `id`.
+function Sessions.logged(db: Sqlite.Handle, id: string): (integer) | (nil, Failure)
+  local row, why = db:one("SELECT at + length(bytes) FROM logs WHERE session = ?1 ORDER BY at DESC LIMIT 1", { { text = id } })
+  if row == nil and why ~= nil then return nil, why end
+  return if row ~= nil then row:integer(1) else 0 end
+end
+
+--- Returns at most `count` bytes of the log of session `id` from the offset `at`, and "" only at its end.
+function Sessions.log_part(db: Sqlite.Handle, id: string, at: integer, count: integer): (string) | (nil, Failure)
+  local row, why = db:one("SELECT substr(bytes, ?2 - at + 1, ?3) FROM logs WHERE session = ?1 AND at <= ?2 ORDER BY at DESC LIMIT 1",
+    { { text = id }, { integer = at }, { integer = count } })
+  if row == nil and why ~= nil then return nil, why end
+  return if row ~= nil then row:bytes(1) else "" end
+end
+
 --- Deletes session `id` with all that was kept for it. It cannot be undone.
 function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
   return db:transact(function(): (true) | (nil, Failure)
@@ -654,6 +680,7 @@ function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
         "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
+        "DELETE FROM logs WHERE session = ?1",
         "DELETE FROM sessions WHERE id = ?1" }) do
       local done, why = db:run(sql, { { text = id } })
       if done == nil then return nil, why end

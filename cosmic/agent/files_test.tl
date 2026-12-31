@@ -107,6 +107,13 @@ local function has(path: string, want: string)
   assert(said == want, path .. " says:\n" .. said)
 end
 
+--- Waits until the file at `path` says `want`.
+local function comes(path: string, want: string)
+  while Fs.read(path) ~= want do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
 --- What `status` says of a conversation that has no answer to give.
 local IDLE <const> = '{"state":"idle","waiting":0}\n'
 
@@ -157,6 +164,73 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     end
     assert(ask(talk, "Back?") == "Let me look.Two files, says large")
     assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 5)
+  end)
+end
+
+--- The log is that of the service, byte for byte, over a start of the machine in the middle of an answer. `follow` waits for
+--- more also while the agent is idle, so a program that only reads has what another one asks.
+local function test_all_who_follow_have_the_same_lines(tmp: string)
+  local goes_on: mut {Channel.Queue<boolean>} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("one "))
+    assert(turn:reply("two "))
+    assert(turn:call("c1", "run", turn.text))
+    assert(turn:reply("three "))
+    assert(goes_on[1]!:receive() == true)
+    assert(turn:result("c1", "ok", false))
+    return turn:reply("four")
+  end, function(m: Machine)
+    goes_on[1] = Channel.new({ capacity = 2 })
+    local talk = begin(m.at, "echo")
+    has(talk .. "/log", "")
+    local follow = assert(sys.open(talk .. "/follow", sys.O_RDONLY))
+    local got = ""
+    --- Reads on until there is `want`.
+    local function follows(want: string)
+      while got:find(want, 1, true) == nil do
+        local more = assert(sys.read(follow, 100))
+        assert(more ~= "", got)
+        got = got .. more
+      end
+    end
+    for _, text in ipairs({ "first", "second" }) do
+      local asks = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(5)))
+        assert(goes_on[1]!:send(true))
+        assert(ask(talk, text) == "one two three four")
+      end)
+      follows('"text":"' .. text .. '"')
+      follows('"kind":"end"}\n')
+      got = got:gsub('"kind":"end"', '"kind":"over"')
+      assert(asks:join())
+    end
+    got = got:gsub('"kind":"over"', '"kind":"end"')
+    has(talk .. "/log", got)
+    assert(sys.close(follow))
+    local theirs: mut {string} = {}
+    for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if name:find("%d") ~= nil then theirs[#theirs + 1] = name end
+    end
+    assert(#theirs == 1)
+    -- Now with a start of the machine, when a part of the lines is not kept yet.
+    assert(Fs.write(talk .. "/cons", "third"))
+    while assert(Fs.read(talk .. "/log")):find("three ", #got + 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local part = assert(Fs.read(talk .. "/log"))
+    m.again(function() end)
+    follow = assert(sys.open(talk .. "/follow", sys.O_RDONLY))
+    local lets = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(goes_on[1]!:send(true))
+    end)
+    -- A reader goes on where it stopped.
+    assert(assert(sys.pread(follow, 100, #part)):find('^{"line":%d+,"turn":3,') ~= nil)
+    assert(lets:join())
+    assert(sys.close(follow))
+    assert(Fs.read(talk .. "/cons") == "one two three four")
+    comes(talk .. "/status", IDLE)
+    has(talk .. "/log", assert(Fs.read(tmp .. "/n/" .. theirs[1]! .. "/log")))
   end)
 end
 
@@ -223,16 +297,11 @@ local function test_a_failure_has_its_reason(tmp: string)
     local _, lost = cons:read(100)
     assert(tostring(lost):find("the conversation at echo", 1, true) ~= nil, tostring(lost))
     assert(cons:close())
+    local last = assert(assert(Fs.read(talk .. "/log")):match("([^\n]*)\n$"))
+    assert(last:find('"kind":"end","why":"the conversation at echo', 1, true) ~= nil, last)
     local body = assert(Fs.read(talk .. "/body"))
     assert(body:sub(-#"> wait\n\nso far\n") == "> wait\n\nso far\n", body)
   end)
-end
-
---- Waits until the file at `path` says `want`.
-local function comes(path: string, want: string)
-  while Fs.read(path) ~= want do
-    assert(Clock.sleep(Clock.ms(1)))
-  end
 end
 
 local ASKS <const> = '{"state":"asking","waiting":0}\n'
@@ -380,7 +449,7 @@ local function test_a_service_that_was_killed(tmp: string)
 end
 
 --- An agent that asks again with the same id has each question in `confirm`, and one that was decided at the service itself
---- goes from there with the next answer to it.
+--- goes from there too.
 local function test_a_question_again_and_one_decided_elsewhere(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     for _ = 1, 4 do
@@ -401,10 +470,7 @@ local function test_a_question_again_and_one_decided_elsewhere(tmp: string)
     local id = assert(assert(sys.read(there, 1000)):match('"talk":"(%w+)"'))
     assert(sys.write(there, "allow " .. id .. " c1\n"))
     assert(sys.close(there))
-    has(talk .. "/status", ASKS)
-    local _, why = Fs.write(m.at .. "/confirm", "allow " .. talk:sub(-8) .. " c1\n")
-    assert(tostring(why):find("no call waits", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", '{"state":"busy","waiting":0}\n')
+    comes(talk .. "/status", '{"state":"busy","waiting":0}\n')
     assert(Fs.write(talk .. "/ctl", "stop\n"))
   end)
 end
@@ -455,11 +521,23 @@ local function test_a_conversation_is_deleted(tmp: string)
     assert(Fs.write(talk .. "/cons", "two"))
     comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
+    local follow <close> = assert(Fs.open_read(talk .. "/follow"))
     local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
     assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
     assert(Fs.write(talk .. "/ctl", "delete\n"))
     local _, why = cons:read(100)
     assert(tostring(why):find("the conversation was deleted", 1, true) ~= nil, tostring(why))
+    -- Who follows it finds the end.
+    local all = ""
+    while true do
+      local more = follow:read(100000)
+      if not (more is string) then
+        assert(more == false)
+        break
+      end
+      all = all .. more
+    end
+    assert(all:find('"kind":"question"', 1, true) ~= nil, all)
     for _ = 1, 2 do
       assert(Fs.read(talk .. "/body") == nil)
       assert(table.concat(assert(Fs.list(m.at)), " "):find(talk:sub(-8), 1, true) == nil)
