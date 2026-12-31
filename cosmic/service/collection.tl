@@ -232,20 +232,6 @@ local record Collection
   end
 end
 
---- Returns a new id.
-local function new_id(): (string) | (nil, Failure)
-  local letters = "abcdefghijklmnopqrstuvwxyz0123456789"
-  while true do
-    local bytes, why = Rand.entropy(8)
-    if bytes == nil then return nil, why end
-    local id = tostring(bytes):gsub(".", function(byte: string): string
-      local i = byte:byte()! % #letters + 1
-      return letters:sub(i, i)
-    end)
-    if id:find("^%l") ~= nil and id:find("%d") ~= nil then return id end
-  end
-end
-
 --- Opens the collection in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are
 --- missing. `files` says which files an entry has, and `fresh` has the names of those that `new/` has. `beside` are
 --- parts of the service itself, by names that are no ids: with no digit, say. Each file of `fresh` must have the function `open` ([`Directory.File`]). Returns nil and a Failure if the database cannot be opened, or if it is not one of this
@@ -281,7 +267,7 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files,
 
   local function begin(): (Entry) | (nil, Failure)
     while true do
-      local id, undrawn = new_id()
+      local id, undrawn = Rand.id()
       if id == nil then return nil, undrawn end
       -- Another entry can have the id already.
       if used[id] == nil and entry_of(id) == nil then
