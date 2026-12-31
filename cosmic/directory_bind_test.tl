@@ -1,0 +1,137 @@
+--- What a program finds after [`Directory.bind`] and [`Directory.unmount`]: itself, and those that it starts.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fake = require("cosmic.fake")
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local _ = require("internal.build.directory_bind_fake")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+--- Runs the steps in `words`, where `@` is `tmp`, and compares what each prints with the lines of `wanted`.
+local function says(tmp: string, words: {string}, wanted: {string}, from?: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_bind_fake"))
+  local argv: mut {string} = { program }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = (word:gsub("@", (tmp:gsub("%%", "%%%%"))))
+  end
+  local ran = assert(Child.run(argv, { cwd = from, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) }))
+  assert(ran.ok, tostring(ran.stderr))
+  local want = (table.concat(wanted, "\n"):gsub("@", (tmp:gsub("%%", "%%%%")))) .. "\n"
+  assert(ran.stdout == want, "got:\n" .. ran.stdout! .. "want:\n" .. want .. tostring(ran.stderr))
+end
+
+--- As `says`, in the program itself and in one that it starts after the steps of `before`.
+local function both(tmp: string, before: {string}, after: {string}, wanted: {string}, from?: string)
+  local here: mut {string} = {}
+  local child: mut {string} = {}
+  for _, word in ipairs(before) do
+    here[#here + 1] = word
+    child[#child + 1] = word
+  end
+  child[#child + 1] = "run"
+  for _, word in ipairs(after) do
+    here[#here + 1] = word
+    child[#child + 1] = word
+  end
+  says(tmp, here, wanted, from)
+  says(tmp, child, wanted, from)
+end
+
+--- The directory `tmp` by its name with no link, with some files.
+local function prepared(tmp: string): string
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(real .. "/a/in"))
+  assert(Fs.mkdirs(real .. "/b"))
+  assert(Fs.mkdirs(real .. "/ns"))
+  assert(Fs.write(real .. "/a/f", "of a"))
+  assert(Fs.write(real .. "/a/in/g", "in a"))
+  assert(Fs.write(real .. "/b/f", "of b"))
+  assert(Fs.symlink(real .. "/b", real .. "/a/far"))
+  assert(Fs.symlink("in/g", real .. "/a/near"))
+  return real
+end
+
+local function test_a_directory_of_the_system_is_at_two_names(tmp: string)
+  local at = prepared(tmp)
+  both(at, { "bind", "@/a", "@/b", "bind", "@/a", "@/x/y" },
+    { "cat", "@/b/f", "cat", "@/x/y/near", "cat", "@/x/y/far/f", "ls", "@/x", "real", "@/x/y/in/../near", "put", "@/x/y/new", "text",
+      "cat", "@/a/new", "cd", "@/x/y/in", "cwd", "cat", "g", "cat", "../f" },
+    { "of a", "in a", "of a", "y", "@/x/y/in/g", "text", "@/x/y/in", "in a", "of a" })
+end
+
+local function test_an_unmount_brings_back_what_was_there(tmp: string)
+  local at = prepared(tmp)
+  both(at, { "serve", "@/b", "bind", "@/b/sub", "@/x", "cat", "@/b/f", "unmount", "@/b" }, { "cat", "@/b/f", "cat", "@/x/deep" },
+    { "@/b/f: No such file or directory", "of b", "served sub/deep" })
+  says(at, { "unmount", "@/b", "unmount", "/", "bind", "@/none", "@/b", "bind", "@/a/f", "@/b", "bind", "a", "@/b", "bind", "@/a", "@/x/y",
+    "unmount", "@/x", "unmount", "@/x/y", "ls", "@/x" },
+    { "@/b: nothing is mounted there", "/: the root stays", "bind @/none @/b: No such file or directory",
+      "bind @/a/f @/b: Not a directory", "bind a @/b: Invalid argument", "@/x: nothing is mounted there", "@/x: No such file or directory" })
+end
+
+--- What is mounted in a directory is in it at its other name too, and goes with that name.
+local function test_mounts_in_a_directory_go_with_it(tmp: string)
+  local at = prepared(tmp)
+  both(at, { "serve", "@/m/one", "mkdir", "@/m", "volume", "@/v.db", "@/m/two", "put", "@/m/two/f", "kept", "bind", "@/m", "@/x" },
+    { "ls", "@/x", "cat", "@/x/one/body", "cat", "@/x/two/f", "unmount", "@/x", "ls", "@/m", "ls", "@/x" },
+    { "one two", "served body", "kept", "one two", "@/x: No such file or directory" })
+end
+
+--- Runs the way of Inferno's `runrstyx`: only what was bound into the folder is left.
+local function test_a_new_root_has_only_what_is_in_it(tmp: string)
+  local at = prepared(tmp)
+  assert(Fs.write(at .. "/ns/new", ""))
+  both(at, { "serve", "@/m/one", "serve", "@/m/other", "mkdir", "@/m", "volume", "@/v.db", "@/m/two", "mkdir", "@/m/two/d", "put", "@/m/two/d/f", "kept",
+    "bind", "@/m/one", "@/ns/mnt/one", "bind", "@/m/two/d", "@/ns/mnt/two", "bind", "@/a", "@/ns/home", "bind", "@/ns", "/" },
+    { "ls", "/", "ls", "/mnt", "cat", "/mnt/one/sub/deep", "cat", "/mnt/two/f", "cat", "/home/near", "cat", "/home/far/f", "ls", "@/m",
+      "cat", "@/a/f", "ls", "/..", "cwd", "put", "/new", "text", "ls", "/", "start", "/bin/sh", "real", "/home/../mnt/two/f", "unmount", "/" },
+    { "home mnt new", "one two", "served sub/deep", "kept", "in a", "/home/far/f: No such file or directory", "@/m: No such file or directory",
+      "@/a/f: No such file or directory", "home mnt new", "/", "home mnt new", "child: start: /bin/sh: No such file or directory",
+      "/mnt/two/f", "/: the root stays" })
+  assert(Fs.read(at .. "/ns/new") == "text")
+end
+
+--- The current directory has the name that it had, if the new root has it.
+local function test_the_current_directory_of_a_new_root(tmp: string)
+  local at = prepared(tmp)
+  both(at, { "cd", "@/a/in", "bind", "@/a", "@/ns@/a", "bind", "@/ns", "/" }, { "cwd", "cat", "g", "cat", "../f", "cd", "/", "cat", "@/b/f" },
+    { "@/a/in", "in a", "of a", "@/b/f: No such file or directory" })
+end
+
+--- A root of files that no other program can have is empty in one that is started, and does not show the system's.
+local function test_a_root_in_memory_is_empty_in_another_program(tmp: string)
+  local at = prepared(tmp)
+  says(at, { "memory", "@/m", "put", "@/m/f", "mine", "bind", "@/a", "@/m/a", "bind", "@/m", "/", "ls", "/", "cat", "/f", "run", "ls", "/", "cwd",
+    "cat", "/a/f", "cat", "@/a/f", "put", "/f", "" },
+    { "a f", "mine", "a", "/", "of a", "@/a/f: No such file or directory", "/f: Read-only file system" })
+  says(at, { "serve", "@/m/one", "bind", "@/m", "/", "ls", "/", "run", "ls", "/", "cat", "/one/body" }, { "one", "one", "served body" })
+end
+
+--- The names of the databases that are open, and of those of the volumes, stay as they were for SQLite and the volumes.
+local function test_databases_outlive_their_names(tmp: string)
+  local at = prepared(tmp)
+  says(at, { "keep", "@/b/one.db", "bind", "@/a", "@/ns/a", "bind", "@/ns", "/", "row", "row" }, { "2", "3" })
+  says(at, { "volume", "@/v.db", "@/v", "keep", "@/v/two.db", "bind", "@/v", "@/ns/b", "bind", "@/ns", "/", "row", "ls", "/b", "row", "run",
+    "keep", "/b/two.db", "row", "bind", "/b", "/", "row", "ls", "/" },
+    { "2", "two.db two.db-journal", "3", "5", "6", "two.db two.db-journal" })
+  -- One that lies in another volume, which the new root does not have.
+  both(at, { "volume", "@/v.db", "@/v", "volume", "@/v/w.db", "@/w", "put", "@/w/f", "deep", "bind", "@/w", "@/ns/w", "bind", "@/ns", "/" },
+    { "cat", "/w/f", "ls", "/", "put", "/w/f", "deeper", "cat", "/w/f", "run", "cat", "/w/f" }, { "deep", "w", "deeper", "deeper" })
+end
+
+--- What is mounted after a new root is there too, and is told on.
+local function test_mounts_under_a_new_root(tmp: string)
+  local at = prepared(tmp)
+  both(at, { "bind", "@/a", "@/ns/a", "bind", "@/b", "@/ns/tmp", "bind", "@/ns", "/", "serve", "/srv/one", "volume", "/a/v.db", "/v", "put", "/v/f", "new",
+    "volume", "/v/w.db", "/w", "put", "/w/f", "newer", "bind", "/a", "/ns/a", "bind", "/w", "/ns/w", "bind", "/srv", "/ns/srv", "bind", "/ns", "/" },
+    { "ls", "/", "cat", "/a/f", "cat", "/w/f", "cat", "/srv/one/body" }, { "a srv w", "of a", "newer", "served body" })
+end
+
+--- A program that another takes the place of hands on its names too.
+local function test_what_a_program_becomes_has_its_names(tmp: string)
+  local at = prepared(tmp)
+  says(at, { "bind", "@/a", "@/ns/a", "bind", "@/ns", "/", "cd", "/a/in", "become", "cwd", "cat", "g", "ls", "/" }, { "/a/in", "in a", "a" })
+end

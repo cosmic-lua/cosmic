@@ -243,6 +243,14 @@ a volume, with SQLite's locks taken on a system file beside the volume's
 own. A program started by [`cosmic.child`] mounts its parent's volumes
 from an environment variable before its main module runs.
 
+A mount is a name for the files of a volume, those that a program
+serves, or a directory of the system. [`Directory.bind`] and
+[`Directory.unmount`] ([`cosmic.directory`]) change the names of a program
+and of those that it starts, and a bind on `/` leaves only what is in
+one directory. The databases that are open keep the names from before
+the first such change: SQLite and the volumes look theirs up in that
+older list.
+
 A program can also serve the files of a directory itself
 ([`cosmic.directory`]). They are mounted as a volume's are
 ([`internal/cosmic/mounted_files.tl`]). In that program the calls run
@@ -2676,6 +2684,8 @@ with the status `proposed`.
 [`cosmic/signal.tl`]: ../cosmic/signal.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
+[`Directory.bind`]: ../cosmic/directory.tl
+[`Directory.unmount`]: ../cosmic/directory.tl
 [`doc/c.md`]: c.md
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md

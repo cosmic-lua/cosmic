@@ -2265,7 +2265,7 @@ local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean, si
 end
 
 local function null(wiring: Wiring, flags: integer): integer?, string
-  local fd, trouble = sys.open("/dev/null", flags)
+  local fd, trouble = sys.open(Mounts.first("/dev/null"), flags)
   if fd == nil then return nil, trouble end
   wiring.child_ends[#wiring.child_ends + 1] = fd
   return fd, ""
