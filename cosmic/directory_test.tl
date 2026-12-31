@@ -403,6 +403,72 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
   end)
 end
 
+--- What a program can do with the names, here and over a connection.
+local function test_a_directory_takes_names(tmp: string)
+  Poll.run(function()
+    local names: mut {string} = { "notes" }
+    local function index_of(name: string): integer?
+      for i, one in ipairs(names) do
+        if one == name then return i end
+      end
+      return nil
+    end
+    local function columns(path: string): Directory.File?
+      if path == "" then
+        return {
+          names = function(): {string} return names end,
+          make = function(name: string): (true) | (nil, Failure)
+            if name == "bad" then return nil, Failure.new("bad: write another name") end
+            names[#names + 1] = name
+            return true
+          end,
+          remove = function(name: string): (true) | (nil, Failure)
+            local at = index_of(name)
+            if at == nil then return nil, Failure.of_errno(sys.ENOENT, "remove", name) end
+            table.remove(names, at)
+            return true
+          end,
+          move = function(from: string, name: string): (true) | (nil, Failure)
+            table.remove(names, assert(index_of(from)))
+            names[#names + 1] = name
+            return true
+          end,
+        }
+      end
+      return if index_of(path) ~= nil then { names = function(): {string} return {} end } else nil end
+    end
+    local here <close> = assert(Directory.serve(tmp .. "/w", columns))
+    local socket = Net.unix(tmp .. "/s")
+    local there <close> = assert(Directory.listen(socket, columns))
+    local mounted <close> = assert(Directory.mount(tmp .. "/m", socket))
+    for _, at in ipairs({ tmp .. "/w", tmp .. "/m" }) do
+      names = { "notes" }
+      assert(sys.mkdir(at .. "/work"))
+      assert(names[2] == "work" and assert(Fs.list(at))[2] == "work")
+      local again, _, exists = sys.mkdir(at .. "/work")
+      assert(not again and exists == sys.EEXIST)
+      local bad, why = sys.mkdir(at .. "/bad")
+      assert(not bad and why == "bad: write another name", tostring(why))
+      assert(sys.rename(at .. "/work", at .. "/play"))
+      assert(names[2] == "play")
+      -- A directory without the functions has none of this, and `mv` then copies.
+      local deep, _, not_there = sys.mkdir(at .. "/play/deep")
+      assert(not deep and not_there == sys.EPERM)
+      local moved, _, crosses = sys.rename(at .. "/play", at .. "/notes/play")
+      assert(not moved and crosses == sys.EXDEV)
+      assert(sys.rmdir(at .. "/play"))
+      assert(#names == 1)
+      local gone, _, missing = sys.rmdir(at .. "/play")
+      assert(not gone and missing == sys.ENOENT)
+      assert(Fs.remove_tree(at .. "/notes"))
+      assert(#names == 0)
+    end
+    mounted:close()
+    there:close()
+    here:close()
+  end)
+end
+
 --- A server that ends while nobody asks is not missed: the next call connects again.
 local function test_a_mount_connects_again(tmp: string)
   Poll.run(function()

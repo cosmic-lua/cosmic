@@ -690,6 +690,64 @@ local class Client is FileTree.Tree
     return names
   end
 
+  --- Asks for a change of a name in the directory of `path`, which goes on where the calling task is cancelled.
+  function change(self, path: string, make: function(tag: integer, fid: integer, name: string): string): (true) | (false, string, integer)
+    local parent, name = FileTree.parent_of(path), FileTree.name_of(path)
+    local done, why, errno = false, "", 0
+    wholly(function()
+      local replies, session, fid = self:walked(parent, false, function(tag: integer, fid: integer): string
+        return make(tag, fid, name)
+      end)
+      if replies == nil then
+        why, errno = session, fid
+        return
+      end
+      session:clunk_later(fid)
+      done = true
+    end)
+    if done then return true end
+    return false, why, errno
+  end
+
+  function make(self, path: string): (true) | (false, string, integer)
+    return self:change(path, function(tag: integer, fid: integer, name: string): string
+      return ninep.encode(ninep.Tmkdir, tag, { fid, name, 0x1ed, sys.getegid() })
+    end)
+  end
+
+  function remove(self, path: string): (true) | (false, string, integer)
+    -- What was open there can come back as another file.
+    self.steady[path] = nil
+    return self:change(path, function(tag: integer, fid: integer, name: string): string
+      return ninep.encode(ninep.Tunlinkat, tag, { fid, name, 0 })
+    end)
+  end
+
+  function rename(self, from: string, to: string): (true) | (false, string, integer)
+    local parent, name = FileTree.parent_of(to), FileTree.name_of(to)
+    local done, why, errno = false, "", 0
+    wholly(function()
+      local found, session, fid = self:walked(parent, false)
+      if found == nil then
+        why, errno = session, fid
+        return
+      end
+      local moved, move_why, move_errno = self:change(from, function(tag: integer, from_fid: integer, old: string): string
+        -- After a lost connection the fid would be another file there, or none: no file has this one.
+        local its = if self.session == session then fid else ninep.NOFID end
+        return ninep.encode(ninep.Trenameat, tag, { from_fid, old, its, name })
+      end)
+      session:clunk_later(fid)
+      if moved then
+        done = true
+      else
+        why, errno = move_why, move_errno
+      end
+    end)
+    if done then return true end
+    return false, why, errno
+  end
+
   function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
     local flags = (if not how.writes then 0 elseif how.reads then ninep.O_RDWR else ninep.O_WRONLY end) |
       (if how.appends then ninep.O_APPEND else 0 end) | (if how.empties then ninep.O_TRUNC else 0 end)

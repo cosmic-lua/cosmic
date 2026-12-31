@@ -294,8 +294,12 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)
     is_refused(ask(ninep.encode(ninep.Twrite, 1, { 1, 0, "x" })), 9)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 7, 0, 100 })), 9)
-    -- A Tmkdir on a fid that is there.
-    is_refused(ask(string.pack("<I4BI2I4s2I4I4", 7 + 4 + 3 + 8, 72, 1, 1, "d", 0, 0)), 95)
+    -- A name is made in a directory, and only by a server that lets it. One that would lead out of it is none.
+    is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "d", 0, 0 })), 20)
+    is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "..", 0, 0 })), 22)
+    is_refused(ask(ninep.encode(ninep.Trenameat, 1, { 1, "a", 7, "b" })), 9)
+    -- A Tlink on a fid that is there.
+    is_refused(ask(string.pack("<I4BI2I4I4s2", 7 + 8 + 3, 70, 1, 1, 1, "d")), 95)
     assert(ask(ninep.encode(ninep.Tflush, 2, { 1 })).type == ninep.Rflush)
     assert(ask(ninep.encode(ninep.Tclunk, 1, { 1 })).type == ninep.Rclunk)
     -- Linux truncates a file with its times.
