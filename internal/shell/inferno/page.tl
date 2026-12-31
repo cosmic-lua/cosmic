@@ -1,4 +1,4 @@
---- The page on the language of Inferno's shell, for `cosmic inferno --help` and `help` at its prompt.
+--- The page on the language of Inferno's shell, for `cosmic sh --inferno --help` and `help` at its prompt.
 --- @tree
 
 local record Page
@@ -6,6 +6,10 @@ local record Page
 end
 
 Page.text = [==[
+cosmic sh --inferno [-i] [-e] [-x] [-c <commands> | <file>|-] [args]
+  -c  run these commands          -e  end at the first that fails
+  -i  print the prompt anyway     -x  print each before it runs
+
 The language is that of sh in Inferno. It is near rc of Plan 9, but its
 control flow is commands that take blocks. The commands are those of
 `cosmic sh`: ls, grep, sed and the rest.

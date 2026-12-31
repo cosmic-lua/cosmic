@@ -1,4 +1,4 @@
---- `cosmic inferno`: a run of Inferno's shell, from its line to the status it ends with.
+--- `cosmic sh --inferno`: a run of Inferno's shell, from its line to the status it ends with.
 --- @tree
 
 local Builtins = require("internal.shell.builtins")
@@ -36,7 +36,7 @@ end
 --- The commands that act on the shell itself, of those that `cosmic sh` has, which mean the same here.
 local SHARED <const> = "echo printf cd pwd test [ true false umask ulimit jobs wait fg kill time read"
 
---- Reads the words after `inferno`; nil and why they are refused.
+--- Reads the words after `--inferno`; nil and why they are refused.
 function Run.line(words: {string}): (Run.Line) | (nil, string)
   local line: Run.Line = { args = {}, ends = false, prints = false, prompts = false }
   local at = 1
@@ -62,8 +62,7 @@ function Run.line(words: {string}): (Run.Line) | (nil, string)
         line.prints = true
       elseif letter == "i" then
         line.prompts = true
-      elseif letter ~= "v" and letter ~= "n" then
-        -- Faults are always said, and no namespace is shared with another program: `v` and `n` change nothing.
+      else
         return nil, "no option -" .. letter
       end
     end

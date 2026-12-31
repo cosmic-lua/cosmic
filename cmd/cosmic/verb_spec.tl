@@ -49,8 +49,8 @@ local record verb_spec
     --- value ... and exits 0 when it ..."). It starts with the verb's name in backticks, and help wraps it. Nil for
     --- non-bare verbs, which `cosmic help exit` covers.
     exits?: string
-    --- A page that `cosmic help <verb>` prints as it stands, after the options.
-    page?: string
+    --- Returns what `--help` prints in place of the verb's help, for the words of `argv` that are the verb's, or nil.
+    page?: function(argv: {string}): string?
     --- Why cmd/cosmic/verb_cases.tl requires no pass, fail or refusal cases for the verb, when it has none.
     passthrough?: string
     --- For a verb that runs another program, returns that program's slot in `argv` (nil when `argv` names none).
