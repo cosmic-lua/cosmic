@@ -581,6 +581,9 @@ end
 ---
 --- A client is a program with [`Directory.mount`], or any other that sends 9P2000.L in binary messages. A 9P message can
 --- begin and end anywhere in those. The connection ends with the server, or if the client closes it.
+---
+--- A page of another address or port than the server's is refused with 403, unless `origins` of `options` names it, as in
+--- `{ origins = { "http://localhost:8100" } }`. The page cannot see the status, only that the connection failed.
 function Directory.accept(request: Server.Request, at: function(path: string): Directory.File?, options?: WebSocket.AcceptOptions): Server.Reply
   local tree: Functions = { at = at }
   -- Loaded here, because most programs that serve files need no web server.
