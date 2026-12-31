@@ -70,7 +70,8 @@
 ---   header, and `Signer` replaces it with the key for HOST. The program cannot read the key. `Signer` also signs the
 ---   person in to services, by [`cosmic.machine`]. It needs a page of cosmic itself, which has `cosmic machine`.
 --- - `passkey.mjs`: `makePasskey(title)` and `askPasskey()` return `{id, key}` to a page: 32 bytes that only that
----   passkey produces, as the key of an encrypted [`cosmic.volume`].
+---   passkey produces, as the key of an encrypted [`cosmic.volume`]. `createPasskey(title)` does not ask for the new
+---   passkey, which a password manager can take a while to store.
 --- - `sockets.mjs`: `offerSockets(host, names)` gives the program the sockets of `cosmic machine --page`: the socket NAME
 ---   is the Unix socket `/run/NAME.sock`, and `/run/computer/PATH` is the one at `/PATH` of the computer.
 --- - `worker_http.mjs`: `fetched` sends the program's HTTPS requests through the browser's `fetch`
