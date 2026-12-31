@@ -127,7 +127,9 @@ end
 
 --- A text and what it was before one change, as one string with a mark between.
 local function gen_change(src: Fuzz.Source): string
-  local whole, from, to = gen_text(src), 0, 0
+  -- Blank lines ahead, and blocks behind the change that can stay as they were.
+  local ahead, behind = if src:int(0, 3) == 0 then "\n\n" else "" end, if src:int(0, 1) == 0 then "\n\nx\n\ny\n\nz\n" else "" end
+  local whole, from, to = ahead .. gen_text(src) .. behind, 0, 0
   if src:int(0, 2) > 0 then return whole .. "\1" .. whole .. gen_text(src) end
   from = src:int(0, #whole)
   to = src:int(from, #whole)

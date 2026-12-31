@@ -1628,13 +1628,14 @@ end
 --- is read than is used.
 local function around(text: string, before: Document, old_marks: {Mark}, keep: integer, padding: integer): {Block}?, {Mark}?, integer
   local was, old = before.text, before.blocks
-  local first = old[keep + 1]
-  local start, final = old_marks[keep + 1], old_marks[#old]
+  local first, final = old[keep + 1], old_marks[#old]
+  -- The change can be in the blank lines ahead of the first block.
+  local start = if keep == 0 then START else old_marks[keep + 1] end
   -- An open folded part can end anywhere behind the change.
-  if first == nil or start == nil or start.opened ~= nil or final == nil or final.opened ~= nil then
+  if keep + 2 >= #old or first == nil or start == nil or start.opened ~= nil or final == nil or final.opened ~= nil then
     return nil, nil, 0
   end
-  local from = first.offset
+  local from = if keep == 0 then 1 else first.offset end
   local same = math.min(alike(was, text), #was, #text)
   local tail = alike_end(was, text, math.min(#was, #text) - same)
   local shift = #text - #was
@@ -1655,7 +1656,9 @@ local function around(text: string, before: Document, old_marks: {Mark}, keep: i
     local read, read_marks = blocks_of(r, lines, starts, marks, ends)
     local last = #read
     local block, mark, old_mark = read[last], read_marks[last], old_marks[k]
-    if block ~= nil and mark ~= nil and old_mark ~= nil and block.offset == sync.offset + shift and mark.padding == old_mark.padding and
+    -- The block itself can use up what is left, so what is left ahead of it counts.
+    local left = if last > 1 then read_marks[last - 1]!.padding else padding end
+    if block ~= nil and mark ~= nil and old_mark ~= nil and block.offset == sync.offset + shift and left == (old_marks[k - 1] or START).padding and
         mark.item == old_mark.item and mark.fence == nil and old_mark.fence == nil and mark.opened == nil then
       table.remove(read)
       table.remove(read_marks)
@@ -1669,8 +1672,9 @@ end
 ---
 --- If `before` is a document read from an earlier `text`, each unchanged block reuses the same [`Markdown.Node`]
 --- table from `before`, so a caller that caches output by node redraws only the changed blocks. Text before the first
---- change is not read again, so a line at the end of a long text costs only as much as the last block. The result is
---- the same as without `before`.
+--- change is not read again, and the text behind it mostly is not either, so a change of a long text costs about as much
+--- as the blocks around it. All behind the change is read again if there is a `<details>` without its end, or if a
+--- change opens a code block or a list that takes in what follows. The result is the same as without `before`.
 function Markdown.read(text: string, before?: Document): Document
   if before ~= nil and before.text == text then return before end
   local old: {Block} = if before ~= nil then before.blocks else {} end
@@ -1684,9 +1688,16 @@ function Markdown.read(text: string, before?: Document): Document
     if before ~= nil then was, delta = before.text, #text - #before.text end
     local blocks: mut {Block} = {}
     local block_marks: mut {Mark} = {}
-    for k = 1, keep do
-      blocks[#blocks + 1] = old[k]!
-      block_marks[#block_marks + 1] = old_marks[k]!
+    if #old - keep < keep then
+      -- A copy of all is faster than one block after the other.
+      blocks, block_marks = table.move(old, 1, #old, 1, {}), table.move(old_marks, 1, #old_marks, 1, {})
+      while #blocks > keep do table.remove(blocks) end
+      while #block_marks > keep do table.remove(block_marks) end
+    else
+      for k = 1, keep do
+        blocks[#blocks + 1] = old[k]!
+        block_marks[#block_marks + 1] = old_marks[k]!
+      end
     end
     -- Re-read blocks that are unchanged keep their old nodes: blocks before the change, or matching from the end after
     -- it.
