@@ -134,7 +134,7 @@ function Run.language(base: Shells.Shell, line: Run.Line): Session.Language
       if home == nil then return end
       local name = Shell.text(home) .. "/lib/profile"
       local text, _ = Fs.read(name)
-      if text ~= nil then run(function(): string return shell:source(text, name, {}) end) end
+      if text ~= nil then run(function(): string return shell:commands_of(text, name) end) end
     end,
     prompt = function(more: boolean): string
       local signs = Shell.texts(shell:get("prompt"))

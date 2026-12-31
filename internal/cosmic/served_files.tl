@@ -344,11 +344,16 @@ local function made(tree: FileTree.Tree, served: string?): ServedFiles
   }
 end
 
---- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. A string is the URL
---- of a WebSocket. `part` is the path there that is the root here, "" for the whole.
+--- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. An address that is
+--- a string is the URL of a WebSocket. `part` is the path there that is the root here, "" for the whole.
 function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer, part?: string): ServedFiles
-  return made(tree, if address is string then Packed.pack({ "url", address, "0", tostring(server), part or "" })
-    else Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server), part or "" }) end)
+  local kind, place, port = "url", "", 0
+  if address is string then
+    place = address
+  else
+    kind, place, port = address.kind, address.path or address.host or "", address.port or 0
+  end
+  return made(tree, Packed.pack({ kind, place, tostring(port), tostring(server), part or "" }))
 end
 
 --- The files of `tree`, which this process keeps to itself: no program that it starts has them.

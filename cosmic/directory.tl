@@ -585,7 +585,7 @@ end
 --- A page of another address or port than the server's is refused with 403, unless `origins` of `options` names it, as in
 --- `{ origins = { "http://localhost:8100" } }`. The page cannot see the status, only that the connection failed.
 function Directory.accept(request: Server.Request, at: function(path: string): Directory.File?, options?: WebSocket.AcceptOptions): Server.Reply
-  local tree: Functions = { at = at }
+  local tree: Functions = { at = at, remove = nil }
   -- Loaded here, because most programs that serve files need no web server.
   local ninep_websocket = require("internal.cosmic.ninep_websocket")
   return ninep_websocket.accept(request, function(bytes: ninep_server.Both)

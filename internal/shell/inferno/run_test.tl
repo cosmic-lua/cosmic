@@ -58,6 +58,8 @@ local function test_the_profile_runs_first_and_a_block_goes_on()
   local out, status = typed("hey you\nif {~ a a} {\necho in\n}\n", home_of("prompt=('% ' '> ')\nfn hey {echo hey $1}\n"))
   assert(status == 0)
   assert(out:find("% hey you\n% > > in\n% ", 1, true) == 1, out)
+  local _, ended = typed("status bad\necho here\n", home_of("flag e +\n"))
+  assert(ended == 1)
 end
 
 --- What `line` goes on with.
