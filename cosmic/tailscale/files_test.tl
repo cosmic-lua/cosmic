@@ -148,7 +148,7 @@ local function test_commands(tmp: string)
     assert(Fs.append(at .. "/ctl", "exit mack\nexit\n\ndown\nlogout"))
     same(table.concat(node.asked, "\n"), "up desk tskey-1 http://127.0.0.1:8080 mkey:00\nexit mack\nexit \ndown\nlogout")
     for line, wanted in pairs({ ["exit none\ndown"] = "no machine is named none", ["down now"] = "down takes nothing", ["up secret"] = "not a word without =",
-        ["up authkye=secret"] = "not authkye", ["join authkey=secret"] = "not join" }) do
+        ["up authkye=secret"] = "not authkye", ["join authkey=secret"] = "not join", ["authkey=secret"] = "NAME, not that" }) do
       local done, why = Fs.write(at .. "/ctl", line)
       assert(done == nil and tostring(why):find(wanted, 1, true) ~= nil, tostring(why))
       assert(tostring(why):find("secret", 1, true) == nil)
@@ -186,6 +186,7 @@ end
 local function test_the_tailscaled_of_this_computer(tmp: string)
   local asked: mut {string} = {}
   local state, login, exit, control = "NeedsLogin", "", "", ""
+  local trouble = ""
   local socket, at = tmp .. "/s.sock", tmp .. "/tailnet"
   local function client()
     local directory <close> = assert(Directory.serve(at, Files.tree(Files.daemon(function(): (Tailscale.Client) | (nil, Failure)
@@ -198,7 +199,14 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     state, login = "Running", ""
     assert(Fs.write(at .. "/ctl", "up server=https://controlplane.tailscale.com"))
     control = "https://controlplane.tailscale.com"
-    assert(Fs.write(at .. "/ctl", "up server=http://127.0.0.1:8080 authkey=tskey-1"))
+    assert(Fs.write(at .. "/ctl", "up server=https://login.tailscale.com/"))
+    local moved, unmoved = Fs.write(at .. "/ctl", "up server=http://127.0.0.1:8080")
+    assert(moved == nil and tostring(unmoved):find("a machine of https://controlplane.tailscale.com: `logout` first", 1, true) ~= nil, tostring(unmoved))
+    -- A key that the server refuses.
+    state, trouble = "NeedsLogin", "the key is not valid"
+    local joined, unjoined = Fs.write(at .. "/ctl", "up authkey=tskey-1")
+    assert(joined == nil and tostring(unjoined):find("tailscaled: the key is not valid", 1, true) ~= nil, tostring(unjoined))
+    state = "Running"
     assert(Fs.write(at .. "/ctl", "exit mack\nexit\ndown"))
     -- The chosen machine is shown after it is gone.
     exit = "nGONE"
@@ -225,6 +233,10 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
         return { status = 200, body = assert(Json.encode({ Version = "1.106.6", BackendState = state, AuthURL = login, Self = mack, TailscaleIPs = Json.array({}),
           Health = Json.null, MagicDNSSuffix = "tail1.ts.net", Peer = { a = mack } })) }
       end
+      if what == "watch-ipn-bus" then
+        local said = if trouble ~= "" then { ErrMessage = trouble } else { Version = "1.106.6" } end
+        return { status = 200, body = assert(Json.encode_any(said)) .. "\n" }
+      end
       if request.method == "GET" then
         return { status = 200, body = assert(Json.encode({ ControlURL = control, ExitNodeID = exit, RouteAll = false, CorpDNS = true, RunSSH = false,
           WantRunning = true, ShieldsUp = false, Hostname = "desk" })) }
@@ -232,7 +244,7 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
       local body = assert(Stream.read_all(request.body))
       local line = request.method .. " " .. what .. " " .. (if body == "" then "{}" else assert(Json.canonical(body)) end)
       asked[#asked + 1] = line
-      if what == "login-interactive" then login = "https://login.example/a/2" end
+      if what == "login-interactive" and trouble == "" then login = "https://login.example/a/2" end
       if what == "logout" then return { status = 403, body = '{"Error":"access denied"}\n' } end
       return { status = 200, body = "{}" }
     end,
@@ -242,8 +254,8 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     'POST start {"AuthKey":""}',
     "POST login-interactive {}",
     'PATCH prefs {"ControlURL":"https://controlplane.tailscale.com","ControlURLSet":true,"WantRunning":true,"WantRunningSet":true}',
-    "PUT profiles/ {}",
-    'PATCH prefs {"ControlURL":"http://127.0.0.1:8080","ControlURLSet":true,"WantRunning":true,"WantRunningSet":true}',
+    'PATCH prefs {"ControlURL":"https://login.tailscale.com/","ControlURLSet":true,"WantRunning":true,"WantRunningSet":true}',
+    'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
     'POST start {"AuthKey":"tskey-1"}',
     "POST login-interactive {}",
     'PATCH prefs {"ExitNodeID":"nMACK","ExitNodeIDSet":true,"ExitNodeIP":"","ExitNodeIPSet":true}',

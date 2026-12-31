@@ -25,14 +25,16 @@
 ---
 --- - `up` joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an admin of the
 ---   tailnet needs to approve the machine. It can have `name=NAME`, `authkey=KEY` (joins without a person, where the node
----   needs one), `server=URL` and `serverkey=KEY` (another control server, and its public key).
+---   needs one), `server=URL` and `serverkey=KEY` (another control server, and its public key). A node
+---   that is in a tailnet needs `logout` before it joins at another server.
 --- - `down` leaves, and keeps the keys of the node, so the next `up` is the same machine.
 --- - `logout` leaves, and deletes the keys.
 --- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
 ---
 --- **log** has a JSON object in a line for each other file that changes after the log was opened, with what the file has now:
 --- `{"file":"peers/mack","now":{"online":true, ...}}`. `now` is null for a file that is gone. So open the log first and then read the
---- files, to miss nothing. It looks for changes twice in a second, and what changes and changes back between two looks is not in it.
+--- files, to miss nothing. It looks for changes twice in a second, and what changes and changes back between two looks is not in it. While the
+--- state cannot be read, `status` has only `health`, with the reason.
 ---
 --- Connections are not files: a program dials a machine by its name, as any other.
 --- @public
@@ -49,7 +51,7 @@ local Types = require("cosmic.tailscale.node")
 local FRESH <const> = Clock.ms(200)
 --- The time between two looks for a change, while a program reads the log.
 local LOOKS <const> = Clock.ms(500)
---- The control server of a tailscaled that names none.
+--- The control server of Tailscale.
 local CONTROL <const> = "https://controlplane.tailscale.com"
 
 local record Files
@@ -128,8 +130,8 @@ local record Files
     logout: function(Control): (true) | (nil, Failure)
     --- Sends what goes to the internet through the machine `name`, or no longer does for "".
     exit: function(Control, name: string): (true) | (nil, Failure)
-    --- Returns the machine that [`Files.Control.exit`] chose, by its name below `peers`, or "" if there is none. The machine
-    --- can be gone. `now` is the present status.
+    --- Returns the machine that [`Files.Control.exit`] chose, or "" if there is none. It is asked while no machine of `now`,
+    --- the present status, is the exit node, such as when the chosen one is gone.
     chosen: function(Control, now: Types.Status): (string) | (nil, Failure)
     --- Returns the Services of the tailnet.
     services: function(Control): {Service}
@@ -265,7 +267,8 @@ local function command(control: Files.Control, verb: string, rest: string): (tru
   elseif verb == "exit" then
     return control:exit(rest)
   elseif verb ~= "down" and verb ~= "logout" then
-    return nil, Failure.new("ctl takes up, down, logout and exit NAME, not " .. verb)
+    -- A word that is no command can be a key, which nobody else should read.
+    return nil, Failure.new("ctl takes up, down, logout and exit NAME, not " .. (verb:match("^%l+$") or "that"))
   elseif rest ~= "" then
     return nil, Failure.new(verb .. " takes nothing after it")
   end
@@ -288,8 +291,15 @@ function Files.tree(control: Files.Control): Service.At
     local mine = turns
     local status, why = control:status()
     if status == nil then return nil, why end
-    local exit, unknown = control:chosen(status)
-    if exit == nil then return nil, unknown end
+    local exit = ""
+    for _, peer in ipairs(status.peers) do
+      if peer.exit_node then exit = short(peer, status.magic_dns_suffix) end
+    end
+    if exit == "" then
+      local chosen, unknown = control:chosen(status)
+      if chosen == nil then return nil, unknown end
+      exit = chosen
+    end
     local made = view_of(status, exit, control:services())
     -- After a command or a later read, this can be an old state.
     if mine == turns then last, read_at = made, now end
@@ -373,6 +383,12 @@ function Files.tree(control: Files.Control): Service.At
   })
 end
 
+--- Returns the address of a control server as one text. "" is Tailscale's own, which has two names.
+local function server_of(address: string): string
+  local server = address:gsub("/+$", "")
+  return if server == "" or server == "https://login.tailscale.com" then CONTROL else server end
+end
+
 --- The tailscaled of this computer. It is looked for at each call, as it can start and end while the files are there.
 local class Daemon is Files.Control
   connect: function(): (Tailscale.Client) | (nil, Failure)
@@ -409,33 +425,39 @@ local class Daemon is Files.Control
     local prefs, unknown = ts:prefs()
     if prefs == nil then return nil, unknown end
     local signs_in = before.self == nil or before.backend_state == "NeedsLogin" or before.backend_state == "NoState"
-    local done: true? = nil
-    if not signs_in and how.server ~= nil and how.server ~= (if prefs.control_url ~= "" then prefs.control_url else CONTROL end) then
-      -- The keys of this node are good only at its own server. A new profile keeps them, as `tailscale login` does.
-      done, why = self:send("PUT", "profiles/")
-      if done == nil then return nil, why end
-      signs_in = true
+    if not signs_in and how.server ~= nil and server_of(how.server) ~= server_of(prefs.control_url) then
+      -- The keys of this node are good only at its own server.
+      return nil, Failure.new("this computer is a machine of " .. server_of(prefs.control_url) .. ": `logout` first")
     end
+    -- It tells of an error that comes from now on.
+    local heard, unheard = ts:watch({ initial_state = false })
+    if heard == nil then return nil, unheard end
+    local events <close> = heard
     local wanted: mut {string: Json.Value} = { WantRunning = true, WantRunningSet = true }
     if how.name ~= nil then wanted["Hostname"], wanted["HostnameSet"] = how.name, true end
     if how.server ~= nil then wanted["ControlURL"], wanted["ControlURLSet"] = how.server, true end
-    done, why = self:send("PATCH", "prefs", wanted)
-    if done == nil then return nil, why end
+    local done, unset = self:send("PATCH", "prefs", wanted)
+    if done == nil then return nil, unset end
     if signs_in then
       -- It asks another server only once it starts again.
-      done, why = self:send("POST", "start", { AuthKey = how.authkey or "" })
-      if done == nil then return nil, why end
-      done, why = self:send("POST", "login-interactive")
-      if done == nil then return nil, why end
+      done, unset = self:send("POST", "start", { AuthKey = how.authkey or "" })
+      if done == nil then return nil, unset end
+      done, unset = self:send("POST", "login-interactive")
+      if done == nil then return nil, unset end
     end
     while true do
-      local now, lost = self:status()
+      local now, lost = ts:status()
       if now == nil then return nil, lost end
       if now.backend_state == "Running" or now.backend_state == "NeedsMachineAuth" or now.auth_url ~= nil then
         return true
       end
-      local slept, cancelled = Clock.sleep(Clock.ms(100))
-      if slept == nil then return nil, cancelled end
+      prefs, unknown = ts:prefs()
+      if prefs == nil then return nil, unknown end
+      if not prefs.want_running then return nil, Failure.new("another command ended this join") end
+      local event, ended = events:next()
+      if event == nil then return nil, ended end
+      if event == false then return nil, Failure.new("tailscaled ended") end
+      if event.error ~= nil then return nil, Failure.new("tailscaled: " .. event.error) end
     end
   end
 
@@ -470,9 +492,6 @@ local class Daemon is Files.Control
   end
 
   function chosen(self, now: Types.Status): (string) | (nil, Failure)
-    for _, peer in ipairs(now.peers) do
-      if peer.exit_node then return short(peer, now.magic_dns_suffix) end
-    end
     local ts, why = self.connect()
     if ts == nil then return nil, why end
     local prefs, unread = ts:prefs()
