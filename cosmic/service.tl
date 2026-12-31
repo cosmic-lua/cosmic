@@ -284,11 +284,9 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
         if data ~= "" then pieces[#pieces + 1] = data end
         return true
       end,
-      close = function(whole: boolean)
-        if not whole then return end
-        local asked, unasked = ask()
-        -- The close of the writer fails with this.
-        if asked == nil then error(tostring(unasked), 0) end
+      close = function(whole: boolean): (true) | (nil, Failure)
+        if not whole then return true end
+        return ask()
       end,
     }
   end })

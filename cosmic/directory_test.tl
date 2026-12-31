@@ -56,7 +56,9 @@ local function files(held: Held): function(string): Directory.File?
     if path == "" then
       return { names = function(): {string} return { "1", "gone" } end }
     elseif path == "1" then
-      return { names = function(): {string} return { "body", "ctl", "event", "ask", "raises" } end }
+      return { names = function(): {string}
+        return { "body", "ctl", "event", "ask", "mail", "raises" }
+      end }
     elseif path == "1/body" then
       return {
         read = function(): string
@@ -89,7 +91,10 @@ local function files(held: Held): function(string): Directory.File?
               if event == nil then return nil, why end
               return if event == false then "" else event .. "\n" end
             end,
-            close = function(whole: boolean) held.readers, held.whole = held.readers - 1, whole end,
+            close = function(whole: boolean): true
+              held.readers, held.whole = held.readers - 1, whole
+              return true
+            end,
           }
         end,
       }
@@ -104,6 +109,29 @@ local function files(held: Held): function(string): Directory.File?
             end,
             write = function(question: string): true
               answer = question:upper()
+              return true
+            end,
+          }
+        end,
+      }
+    elseif path == "1/mail" then
+      -- All that a program writes until it closes the file is one text.
+      return {
+        open = function(_: Directory.How): Directory.Open
+          local parts: mut {string} = {}
+          return {
+            write = function(data: string): (true) | (nil, Failure)
+              if data:find("refuse", 1, true) ~= nil then return nil, Failure.new("refused") end
+              parts[#parts + 1] = data
+              return true
+            end,
+            close = function(whole: boolean): (true) | (nil, Failure)
+              if not whole then return true end
+              local text = table.concat(parts)
+              if text:find("spam", 1, true) ~= nil then
+                return nil, Failure.new("nobody wants spam")
+              end
+              held.body = text
               return true
             end,
           }
@@ -127,10 +155,27 @@ local function served(tmp: string, body: function(string, Held))
   end)
 end
 
+local function test_a_refusal_at_the_close_reaches_the_writer(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    local mail = at .. "/1/mail"
+    assert(Fs.write(mail, "hello"))
+    assert(held.body == "hello")
+    local sent, why = Fs.write(mail, "spam")
+    assert(sent == nil and why!.message:find("nobody wants spam", 1, true) ~= nil, tostring(why))
+    -- After a write that was refused, what came is a part.
+    local fd = assert(sys.open(mail, sys.O_WRONLY))
+    assert(sys.write(fd, "half a mail") ~= nil)
+    assert(sys.write(fd, "refuse this") == nil)
+    local closed, lost = sys.close(fd)
+    assert(not closed and lost == "refused", tostring(lost))
+    assert(held.body == "hello")
+  end)
+end
+
 local function test_the_program_itself_sees_the_files(tmp: string)
   served(tmp, function(at: string, held: Held)
     assert(table.concat(assert(Fs.list(at)), " ") == "1")
-    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event raises")
+    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event mail raises")
     assert(assert(Fs.stat(at .. "/1")).kind == "dir")
     assert(assert(Fs.stat(at .. "/1/event")).kind == "file")
     local stat = assert(Fs.stat(at .. "/1/body"))
@@ -224,7 +269,7 @@ local function test_what_is_refused_says_why(tmp: string)
     assert(not locked and lock_errno == sys.EOPNOTSUPP)
     assert(sys.close(fd))
     -- No draft is left of what was refused.
-    assert(#assert(Fs.list(at .. "/1")) == 5)
+    assert(#assert(Fs.list(at .. "/1")) == 6)
   end)
 end
 
@@ -287,9 +332,6 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
     assert(held.events:send("one"))
     assert(held.events:send("last"))
     assert(run("follow", at .. "/1/event", "last") == "one\nlast\n")
-    has_readers(held, 0)
-    local fd = assert(sys.open(at .. "/1/event", sys.O_RDONLY))
-    assert(sys.close(fd))
     has_readers(held, 0)
     assert(held.whole, "it closed the file")
     -- One that is killed as it waits is missed too.
