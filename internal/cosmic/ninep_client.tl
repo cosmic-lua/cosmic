@@ -781,7 +781,7 @@ local class Client is FileTree.Tree
     local parent, name = FileTree.parent_of(path), FileTree.name_of(path)
     local done, why, errno = false, "", 0
     wholly(function()
-      local replies, session, fid = self:walked(parent, false, function(tag: integer, fid: integer): string
+      local replies, session, fid = self:walked(parent, false, false, function(tag: integer, fid: integer): string
         return make(tag, fid, name)
       end)
       if replies == nil then
@@ -813,7 +813,7 @@ local class Client is FileTree.Tree
     local parent, name = FileTree.parent_of(to), FileTree.name_of(to)
     local done, why, errno = false, "", 0
     wholly(function()
-      local found, session, fid = self:walked(parent, false)
+      local found, session, fid = self:walked(parent, true, false)
       if found == nil then
         why, errno = session, fid
         return
