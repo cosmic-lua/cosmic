@@ -278,6 +278,29 @@ local function test_two_programs_share_a_volume(tmp: string)
   assert(right:close())
 end
 
+--- One that a process has for itself is no other handle's, nor a child's, and holds its locks in memory.
+local function test_an_exclusive_volume_is_this_process_s_alone(tmp: string)
+  local path = tmp .. "/v.db"
+  do
+    local alone <close> = assert(Volume.open(path, { exclusive = true }))
+    assert(alone:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/f", "a"))
+    local file <close> = assert(Fs.open_read(tmp .. "/v/f"))
+    assert(sys.flock(file.fd, "exclusive", 0))
+    -- There is no `-shm`, and no file for a lock.
+    assert(names(tmp) == "v v.db v.db-wal", names(tmp))
+    local id = assert(alone:snapshot()).id
+    local back, why = alone:at(id)
+    assert(back == nil and why.message:find("restore the snapshot", 1, true) ~= nil, tostring(why))
+    local other <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
+    local row, busy = other:one("SELECT count(*) FROM file")
+    assert(row == nil and busy!.code == Sqlite.BUSY, tostring(busy))
+  end
+  local shared <close> = assert(Volume.open(path))
+  assert(shared:mount(tmp .. "/v"))
+  assert(read(tmp .. "/v/f") == "a")
+end
+
 local function test_a_lock_in_memory_is_held_by_an_open_file(tmp: string)
   local _volume <close> = mounted(tmp .. "/v")
   assert(Fs.write(tmp .. "/v/f", ""))

@@ -135,11 +135,11 @@ local class Open
 
   --- Returns the volume as it was at snapshot `id`, which you can mount beside the current volume to read. Any write
   --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. Fails on an in-memory
-  --- volume.
+  --- volume and on one opened with [`OpenOptions.exclusive`].
   function at(self, id: integer): (Volume.Open) | (nil, Failure)
     local source = self.files.source
     if source == nil then
-      return nil, Failure.new("a volume in memory is not shown as it was: restore the snapshot")
+      return nil, Failure.new("a volume in memory, or opened with `exclusive`, is not shown as it was: restore the snapshot")
     end
     local key = self.files.key
     local db, why = Sqlite.open(source, { writable = true, schema = volume_files.Files, key = key })
@@ -188,6 +188,10 @@ local record Volume
   record OpenOptions
     --- The 32 random bytes that encrypt the volume. Raises for any other length.
     key?: string
+    --- Keeps the volume for this process alone, until it is closed. No other program can open it, and one that this
+    --- process starts does not see it, as with an in-memory volume. In a web page or an app of cosmic, its changes then
+    --- go to a write-ahead log, as they always do elsewhere.
+    exclusive?: boolean
   end
   --- A single file change returned by [`Volume.Open.changes`].
   type Change = volume_history.Change
@@ -210,7 +214,8 @@ end
 --- fails with [`Sqlite.NOTADB`] without its key or with another key. So does a key for a volume that is not encrypted.
 function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (nil, Failure)
   local key = if opts ~= nil then opts.key else nil end
-  local opened, why = Sqlite.open(path, { writable = true, schema = volume_files.Files, key = key })
+  local alone = opts ~= nil and opts.exclusive == true
+  local opened, why = Sqlite.open(path, { writable = true, exclusive = alone, schema = volume_files.Files, key = key })
   if opened == nil then return nil, why end
   local db = opened
   local function refused(trouble: Failure): (nil, Failure)
@@ -223,7 +228,7 @@ function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (
   if st == nil then return refused(Failure.of_errno(stat_errno, stat_why, path)) end
   -- Commits stay whole if the program stops, and `sync` on a file in the volume flushes it to disk.
   local log = real
-  if Wasm.here then
+  if Wasm.here and not alone then
     -- A page has no shared memory for a write-ahead log. Storage updates all at once when the program waits or syncs,
     -- so the journal only guards against stopping mid-transaction. It is empty between changes, so reads do not open it.
     local set, set_why = db:exec("PRAGMA journal_mode = TRUNCATE; PRAGMA synchronous = OFF")
@@ -235,7 +240,8 @@ function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (
     local eased, eased_why = db:exec("PRAGMA synchronous = NORMAL")
     if not eased then return refused(eased_why) end
   end
-  return volume_of(db, real, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff), key)
+  -- A program that could not open it is not told of its file, and no file beside it holds a lock.
+  return volume_of(db, if alone then nil else real end, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff), key)
 end
 
 --- Returns a new in-memory volume that is discarded when closed.
