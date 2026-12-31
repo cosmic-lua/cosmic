@@ -9,6 +9,9 @@ local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Runs `body` with a collection at the path that it is given. In an entry, `ctl` has the id and takes `add TEXT`,
 --- `state TEXT`, `use`, `archive` and `delete`, and `log` is the log. `made` has the ids whose files were asked for.
