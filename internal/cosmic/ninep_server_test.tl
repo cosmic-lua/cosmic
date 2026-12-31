@@ -311,6 +311,23 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
   end)
 end
 
+local function test_a_question_that_was_not_sent_differs_from_one_without_an_answer()
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local address = listener.address
+    local _ = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert(conn:read() ~= nil)
+      assert(listener:close())
+    end)
+    local tree = ninep_client.new(address, sys.getpid())
+    local none, _, errno = tree:look("/body")
+    assert(none == nil and errno == sys.ECONNRESET, tostring(errno))
+    local still, why, refused = tree:look("/body")
+    assert(still == nil and refused == sys.ECONNREFUSED and why == "the program that serves these files has ended", tostring(refused))
+  end)
+end
+
 local function test_a_write_far_out_is_refused(tmp: string)
   served(tmp, function(address: Net.Address, _: Held)
     local tree = ninep_client.new(address, sys.getpid())

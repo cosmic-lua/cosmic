@@ -22,8 +22,9 @@ local Wasm = require("internal.cosmic.wasm")
 
 local type Message = ninep.Message
 
---- The words of a question to a server that is not there any more.
-local GONE <const> = "the program that serves these files has ended"
+--- The words of a question to a server that is not there any more, so nothing was done, and of one that has no answer: the
+--- server may have done it. Their errnos are ECONNREFUSED and ECONNRESET, so that a caller can tell them apart.
+local GONE <const>, LOST <const> = "the program that serves these files has ended", "the program that serves these files ended before it answered"
 
 --- The words of a question that must wait for the one before it, from code that cannot wait as a task does.
 local BUSY <const> = "a file that another program serves cannot be used here while a task sends to it"
@@ -72,7 +73,7 @@ local function connected(address: Net.Address, server: integer): (Net.Conn) | (n
     if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
     if why.errno == sys.EMFILE then return nil, why.message, why.errno end
     if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
-      return nil, GONE, 0
+      return nil, GONE, sys.ECONNREFUSED
     end
     if Clock.sleep(Clock.ms(10)) == nil then return nil, refused(sys.EINTR) end
   end
@@ -318,7 +319,7 @@ local class Session
       local reply = slot.reply
       if reply == nil then
         over = true
-        return nil, slot.unsent or GONE, 0
+        return nil, slot.unsent or LOST, if slot.unsent ~= nil then 0 else sys.ECONNRESET end
       end
       if reply.type == ninep.Rerror then
         over = true
@@ -370,7 +371,7 @@ local class Remote is FileTree.Open
   mut wrote: boolean
 
   function ask(self, make: function(tag: integer): string): (Message) | (nil, string, integer)
-    if self.session.gone then return nil, GONE, 0 end
+    if self.session.gone then return nil, GONE, sys.ECONNREFUSED end
     return self.session:all(self.session:send(make))
   end
 
@@ -470,7 +471,7 @@ local class Remote is FileTree.Open
       end
       return true
     end
-    if self.session.gone then return false, GONE, 0 end
+    if self.session.gone then return false, GONE, sys.ECONNREFUSED end
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
     wholly(function()
       local slots = self.session:send(function(tag: integer): string

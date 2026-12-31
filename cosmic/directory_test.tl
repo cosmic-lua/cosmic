@@ -405,7 +405,7 @@ local function test_a_child_outlives_the_directory(tmp: string)
     directory:close()
     directory:close()
     local ended = assert(child:wait())
-    assert(ended.stdout == "the program that serves these files has ended\n", ended.stdout)
+    assert(ended.stdout == "the program that serves these files ended before it answered\n", ended.stdout)
     assert(Fs.stat(at) == nil)
   end)
 end
