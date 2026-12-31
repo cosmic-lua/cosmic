@@ -120,7 +120,7 @@ local function test_the_state_and_the_machines(tmp: string)
   local now = status_of("Running", { mack, far, own }, { "no home DERP region yet" })
   local node: Node = { now = now, asked = {}, looks = 0 }
   served(tmp, node, function(at: string)
-    same(table.concat(assert(Fs.list(at)), " "), "ctl log login peers services status")
+    same(table.concat(assert(Fs.list(at)), " "), "ctl events login peers services status")
     same(compact(at .. "/status"), '{"addresses":["100.64.0.1","fd7a::1"],"exit":"mack","health":["no home DERP region yet"],' ..
         '"name":"desk.tail1.ts.net","state":"Running","suffix":"tail1.ts.net","tailnet":"example.com"}')
     same(Fs.read(at .. "/login"), "")
@@ -157,10 +157,10 @@ local function test_commands(tmp: string)
   end)
 end
 
-local function test_the_log_tells_what_changed(tmp: string)
+local function test_the_events_tell_what_changed(tmp: string)
   local node: Node = { now = status_of("Running", { peer("mack", "100.64.0.2", {}) }), asked = {}, looks = 0 }
   served(tmp, node, function(at: string)
-    local file <close> = assert(Fs.open_read(at .. "/log"))
+    local file <close> = assert(Fs.open_read(at .. "/events"))
     local lines = Stream.lines(Stream.from_fd(file.fd))
     local function tells(wanted: string)
       local line, why = lines:next()
@@ -193,7 +193,7 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
       return Tailscale.connect({ socket = socket })
     end))))
     assert(not directory.closed)
-    same(table.concat(assert(Fs.list(at)), " "), "ctl log login peers services status")
+    same(table.concat(assert(Fs.list(at)), " "), "ctl events login peers services status")
     assert(Fs.write(at .. "/ctl", "up name=desk"))
     same(Fs.read(at .. "/login"), "https://login.example/a/2\n")
     state, login = "Running", ""

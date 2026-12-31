@@ -443,6 +443,6 @@ local function test_the_tailnet_as_files(tmp: string)
   local client <close> = machine(tmp)
   client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /net/tailnet; echo reboot > /net/tailnet/ctl" } } })
   assert(client:status("sh") ~= 0)
-  assert(client.said["sh:1"] == "ctl\nlog\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
+  assert(client.said["sh:1"] == "ctl\nevents\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
   assert(client.said["sh:2"]!:find("ctl takes up, down, logout and exit NAME, not reboot", 1, true) ~= nil, client.said["sh:2"])
 end
