@@ -21,15 +21,16 @@
 ---     end)
 ---
 --- One function says what is at a path, and what is there says by its functions what it can do ([`Directory.File`]). A
---- call that it has no function for is refused, as the file's permission bits say.
+--- call that it has no function for is refused, and the file's permission bits say so, but for one with `open`.
 ---
 --- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it.
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
 ---   that ends before that has written nothing.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
 --- - A task that is cancelled still writes what it wrote so far, as its `<close>` runs.
---- - `follow` makes the file a stream, which shows as a named pipe. It runs for each reader, whose reads wait for what
----   comes, and is cancelled when the reader closes it or ends.
+--- - `open` is called once for each time that a program opens the file, in place of `read`, `write` and `append`, and returns what
+---   that program then reads and writes ([`Directory.Open`]). A read there can wait: so a file can tell of each event as
+---   it comes, or hold a question and then its answer.
 ---
 --- What a function fails with reaches the program that made the call: its words, or the errno where it has one. A refused
 --- `write` or `append` fails the close, which [`Fs.write`] and the shell tell of.
@@ -37,17 +38,27 @@
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see it, those that hold [`cosmic.volume`], as the `cosmic` tool does; one that a policy holds
----   does not. Any other can have a file of it as a standard stream.
+---   does not. Any other can have a file of it as a standard stream. One that it reads is read to its end first, so a file
+---   of events is of no use there.
+---   TODO: hand on what comes as it comes, once a program that serves a terminal's files needs it.
 --- - No file is made, removed or renamed there, and none is locked. The function decides which there are.
---- - A size is 0 until the file is open, and every time is now.
+--- - A size is 0 until the file is open, and for one with `open` it stays 0. Every time is now.
+---
+--- Two programs can each serve files that the other reads. A call that waits for the other program lets the other tasks
+--- run, and those that answer are among them. Outside [`Poll.run`] such a call holds the program, as a call of the system
+--- does.
+---
+--- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer.
 
-local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
+local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local ninep_client = require("internal.cosmic.ninep_client")
+local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
-local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local Wasm = require("internal.cosmic.wasm")
@@ -56,29 +67,21 @@ local Wasm = require("internal.cosmic.wasm")
 local class Served
   --- The files. Leave them to the calls of this class.
   files: served_files.ServedFiles
-  --- Where the questions come. Leave it to `close`.
-  listener: Net.Listener
-  --- What takes the questions.
-  serving: Poll.Task
-  --- What answers each connection. A stream's lasts as long as its reader.
-  answering: mut {Poll.Task: boolean}
+  --- What answers the programs that have the files. Leave it to `close`.
+  server: ninep_server.Served
   --- The directory of the socket; nil in a page.
   folder: string?
   --- Whether it is closed.
   mut closed: boolean
 
-  --- Takes the directory away, and ends each stream. A program that still has it finds that the files cannot be read. A second close does
-  --- nothing.
+  --- Takes the directory away, and ends each read that waits. A program that still has it finds that the files cannot be
+  --- read. A second close does nothing.
   function close(self)
     if self.closed then return end
     self.closed = true
     volume_calls.close(self.files)
     local _ = volume_calls.unmount(self.files)
-    self.serving:cancel()
-    for task in pairs(self.answering) do
-      task:cancel()
-    end
-    local _, _ = self.listener:close()
+    self.server:close()
     local folder = self.folder
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
   end
@@ -92,8 +95,8 @@ local record Directory
   --- A directory that is served, as [`Directory.serve`] gives it.
   type Served = Served
 
-  --- What is at a path: a directory with `names`, a stream with `follow`, or else a file with those of the others that it
-  --- can do.
+  --- What is at a path: a directory with `names`, a file with `open`, or else a file with those of the others that it can
+  --- do.
   record File
     --- The names in a directory. Each is asked for by its path too, to say what it is, and one that is nothing is left out.
     names?: function(): ({string}) | (nil, Failure)
@@ -103,128 +106,344 @@ local record Directory
     write?: function(data: string): (true) | (nil, Failure)
     --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
     append?: function(data: string): (true) | (nil, Failure)
-    --- Writes to one reader what comes, until there is no more. It is a task, and its waits fail once the reader has gone.
-    follow?: function(reader: Stream.Writer)
+    --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
+    --- the function for it.
+    open?: function(how: How): (Open) | (nil, Failure)
   end
 
-  record Options
-    --- Variables of the environment whose values the program that asks tells with each call, "" for one that it does not
-    --- have: so that a file can be another one for each.
-    env?: {string}
+  --- What a program opens a file for.
+  record How
+    --- Whether it reads the file.
+    reads: boolean
+    --- Whether it writes the file.
+    writes: boolean
+    --- Whether what it writes goes after what is there, as `>>` has it.
+    appends: boolean
+    --- Whether the file is emptied first, as `>` has it.
+    empties: boolean
   end
 
-  --- Who asks: the value of each variable of [`Options.env`].
-  type Asker = {string: string}
+  --- A file as one program has it open. Its functions run in tasks: while one waits, the program can use this file and
+  --- others. A wait in `read` fails once the program closes the file, gives up the read or ends.
+  record Open
+    --- Returns at most `count` bytes for a read at `at`, "" at the end. A file of events ignores `at`, and waits until it
+    --- has one.
+    read?: function(at: integer, count: integer): (string) | (nil, Failure)
+    --- Takes the bytes of one write.
+    write?: function(data: string): (true) | (nil, Failure)
+    --- Called once, after the program closed the file or ended, and after each `read` that waited then.
+    close?: function()
+  end
 end
 
---- What `file` is, as a program sees it: its kind, its permission bits, and whether it takes each write that appends.
-local function shape_of(file: Directory.File): string, integer, string
-  if file.names ~= nil then return "dir", 0x16d, "" end
-  if file.follow ~= nil then return "fifo", 0x124, "" end
+--- What is at a path; nil where there is nothing.
+local type At = function(path: string): Directory.File?
+
+local function refused(errno: integer): string, integer
+  return sys.errno_message(errno), errno
+end
+
+--- A failure as [`cosmic.sys`] has one: the words count where the errno is 0.
+local function broken(why: Failure): string, integer
+  if why.kind == "cancelled" then return refused(sys.EINTR) end
+  return why.message, why.errno
+end
+
+--- Calls `does`, a function of the program that serves. What it raises is a failure for the one who asked, and ends no
+--- server.
+local function guarded<T is Some>(does: function(): (T) | (nil, Failure)): (T) | (nil, string, integer)
+  local got: T? = nil
+  local why, errno = "", 0
+  local ran, raised = pcall(function()
+    local value, failure = does()
+    if value ~= nil then
+      got = value
+    else
+      why, errno = broken(failure)
+    end
+  end)
+  if not ran then return nil, tostring(raised), 0 end
+  local value = got
+  if value == nil then return nil, why, errno end
+  return value
+end
+
+--- Calls `does` as [`guarded`] does, to its end even if the calling task is cancelled.
+local function to_its_end(does: function(): (true) | (nil, Failure)): (true) | (nil, string, integer)
+  local done, why, errno: true?, string?, integer? = nil, nil, nil
+  ninep_client.wholly(function() done, why, errno = guarded(does) end)
+  if done == nil then return nil, why!, errno! end
+  return true
+end
+
+--- What `file` is, as a program sees it.
+local function look_of(file: Directory.File): FileTree.Look
+  if file.names ~= nil then return { kind = "dir", mode = 0x16d, size = 0, steady = false } end
+  if file.open ~= nil then return { kind = "file", mode = 0x1a4, size = 0, steady = false } end
   local reads = if file.read ~= nil then 0x124 else 0 end
   local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
-  return "file", reads | writes, if file.append ~= nil then "live" else "" end
+  return { kind = "file", mode = reads | writes, size = 0, steady = true }
 end
 
---- What is sent for a question, and the function of the stream that follows it.
-local record Reply
-  fields: {string}
-  follow?: function(reader: Stream.Writer)
-end
+--- An open directory, which only says what it is.
+local class OpenDirectory is FileTree.Open
+  is_dir: boolean
+  its_look: FileTree.Look
 
-local function no(errno: integer): Reply
-  return { fields = { "no", sys.errno_message(errno), tostring(errno) } }
-end
-
-local function failed(why: Failure): Reply
-  return { fields = { "no", why.message, tostring(why.errno) } }
-end
-
---- What is at a path, for who asks.
-local type At = function(path: string, asker: Directory.Asker): Directory.File?
-
---- Does what `request` asks, but for a stream, which waits for the reply to be sent.
-local function answered(at: At, request: {string}): Reply
-  local verb, path, data = request[1], (request[2] or "/"):sub(2), request[3] or ""
-  local asker: mut {string: string} = {}
-  for i = 4, #request - 1, 2 do
-    asker[request[i]!] = request[i + 1]!
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return self.its_look
   end
-  local file = at(path, asker)
-  if file == nil then return no(sys.ENOENT) end
-  local kind, mode, live = shape_of(file)
-  if verb == "find" then return { fields = { "ok", kind, tostring(mode), live } } end
-  if verb == "list" then
+
+  function read(self, _: integer, _: integer): (string) | (nil, string, integer)
+    return nil, refused(sys.EISDIR)
+  end
+
+  function write(self, _: integer, _: string): (true) | (false, string, integer)
+    return false, refused(sys.EISDIR)
+  end
+
+  function resize(self, _: integer): (true) | (false, string, integer)
+    return false, refused(sys.EISDIR)
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    return true
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    return true
+  end
+end
+
+--- A file that the program has open by a [`Directory.Open`].
+local class OpenByProgram is FileTree.Open
+  is_dir: boolean
+  its_look: FileTree.Look
+  its: Directory.Open
+  --- The tasks that read it. A read can wait for as long as it likes, and the close must end it.
+  mut reads: mut {Poll.Task: boolean}
+  mut closed: boolean
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return self.its_look
+  end
+
+  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local read = self.its.read
+    if read == nil then return nil, refused(sys.EACCES) end
+    if self.closed then return nil, refused(sys.EBADF) end
+    local got, why, errno: string?, string?, integer? = nil, nil, nil
+    local function reads()
+      got, why, errno = guarded(function(): (string) | (nil, Failure) return read(at, count) end)
+    end
+    if ninep_client.parks() then
+      local task = Poll.spawn(reads)
+      self.reads[task] = true
+      local _ <close> = Defer.new(function()
+        self.reads[task] = nil
+        task:cancel()
+      end)
+      local _, _ = task:join()
+    else
+      reads()
+    end
+    local data = got
+    if data == nil then
+      if self.closed then return nil, refused(sys.EBADF) end
+      if why == nil then return nil, refused(sys.EINTR) end
+      return nil, why!, errno!
+    end
+    if #data > count then
+      return nil, ("the program that serves the file gave %d bytes to a read of %d"):format(#data, count), 0
+    end
+    return data
+  end
+
+  function write(self, _: integer, data: string): (true) | (false, string, integer)
+    local write = self.its.write
+    if write == nil then return false, refused(sys.EACCES) end
+    local done, why, errno = guarded(function(): (true) | (nil, Failure) return write(data) end)
+    if done == nil then return false, why, errno end
+    return true
+  end
+
+  function resize(self, _: integer): (true) | (false, string, integer)
+    return false, refused(sys.EINVAL)
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    return true
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    self.closed = true
+    local reads = self.reads
+    self.reads = {}
+    for task in pairs(reads) do
+      task:cancel()
+    end
+    if ninep_client.parks() then
+      -- What the reads use goes after them.
+      Poll.shielded(function()
+        for task in pairs(reads) do
+          -- A read that closes its own file cannot be waited for, which raises.
+          local _, _ = pcall(function() local _, _ = task:join() end)
+        end
+      end)
+    end
+    local close = self.its.close
+    if close == nil then return true end
+    local ran, raised = pcall(close)
+    if not ran then return false, tostring(raised), 0 end
+    return true
+  end
+end
+
+--- A file of one moment: its text was read as it was opened, and what is written goes to the program as it is closed. A
+--- file that takes each append has it at once.
+local class OpenWhole is FileTree.Open
+  is_dir: boolean
+  file: Directory.File
+  mode: integer
+  reads: boolean
+  appends: boolean
+  --- Whether each write goes to `append` at once.
+  live: boolean
+  bytes: FileTree.Bytes
+  --- Whether the program is still to have what was written.
+  mut unsent: boolean
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true }
+  end
+
+  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    return self.bytes:read(at, count)
+  end
+
+  function write(self, at: integer, data: string): (true) | (false, string, integer)
+    local append = self.file.append
+    if self.live and append ~= nil then
+      local done, why, errno = to_its_end(function(): (true) | (nil, Failure)
+        return append(data)
+      end)
+      if done == nil then return false, why, errno end
+      -- What nobody reads here is only counted.
+      if self.reads then return self.bytes:write(self.bytes.size, data) end
+      self.bytes.size = self.bytes.size + #data
+      return true
+    end
+    self.unsent = true
+    return self.bytes:write(if self.appends then self.bytes.size else at end, data)
+  end
+
+  function resize(self, size: integer): (true) | (false, string, integer)
+    if self.live then return false, refused(sys.EINVAL) end
+    self.unsent = true
+    return self.bytes:resize(size)
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    if not self.unsent then return true end
+    self.unsent = false
+    local takes = self.file.write or self.file.append
+    if takes == nil then return false, refused(sys.EACCES) end
+    local text = self.bytes:whole()
+    local done, why, errno = to_its_end(function(): (true) | (nil, Failure) return takes(text) end)
+    if done == nil then return false, why, errno end
+    return true
+  end
+
+  function close(self, keeps: boolean): (true) | (false, string, integer)
+    if not keeps then return true end
+    return self:sync()
+  end
+end
+
+--- The files that a function says.
+local class Functions is FileTree.Tree
+  at: At
+
+  function found(self, path: string): (Directory.File) | (nil, string, integer)
+    local file: Directory.File? = nil
+    local ran, raised = pcall(function() file = self.at(path:sub(2)) end)
+    if not ran then return nil, tostring(raised), 0 end
+    local there = file
+    if there == nil then return nil, refused(sys.ENOENT) end
+    return there
+  end
+
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
+    local file, why, errno = self:found(path)
+    if file == nil then return nil, why, errno end
+    return look_of(file)
+  end
+
+  function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
+    local file, why, errno = self:found(path)
+    if file == nil then return nil, why, errno end
     local names = file.names
-    if names == nil then return no(sys.ENOTDIR) end
-    local listed, why = names()
-    if listed == nil then return failed(why) end
-    local reply: mut {string} = { "ok" }
+    if names == nil then return nil, refused(sys.ENOTDIR) end
+    local listed, list_why, list_errno = guarded(names)
+    if listed == nil then return nil, list_why, list_errno end
+    local kinds: mut {string: FileTree.Kind} = {}
     for _, name in ipairs(listed) do
-      local one = at(if path == "" then name else path .. "/" .. name end, asker)
-      if one ~= nil then
-        local its_kind = shape_of(one)
-        reply[#reply + 1] = name
-        reply[#reply + 1] = its_kind
+      if FileTree.is_name(name) then
+        local found, _, _ = self:look((if path == "/" then "" else path end) .. "/" .. name)
+        if found ~= nil then kinds[name] = found.kind end
       end
     end
-    return { fields = reply }
+    return kinds
   end
-  if verb == "follow" then
-    local follow = file.follow
-    if follow == nil then return no(sys.EACCES) end
-    return { fields = { "ok" }, follow = follow }
-  end
-  if kind == "dir" then return no(sys.EISDIR) end
-  if verb == "read" then
+
+  function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
+    local file, why, errno = self:found(path)
+    if file == nil then return nil, why, errno end
+    local look = look_of(file)
+    if look.kind == "dir" then
+      if how.writes then return nil, refused(sys.EISDIR) end
+      local directory: OpenDirectory = { is_dir = true, its_look = look }
+      return directory
+    end
+    local open = file.open
+    if open ~= nil then
+      local asked: Directory.How =
+        { reads = how.reads, writes = how.writes, appends = how.appends, empties = how.empties }
+      local its, open_why, open_errno = guarded(function(): (Directory.Open) | (nil, Failure)
+        return open(asked)
+      end)
+      if its == nil then return nil, open_why, open_errno end
+      local opened: OpenByProgram = { is_dir = false, its_look = look, its = its, reads = {}, closed = false }
+      if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
+        local _, _ = opened:close(false)
+        return nil, refused(sys.EACCES)
+      end
+      return opened
+    end
     local read = file.read
-    if read == nil then return no(sys.EACCES) end
-    local text, why = read()
-    if text == nil then return failed(why) end
-    return { fields = { "ok", text } }
+    if (how.reads and read == nil) or (how.writes and file.write == nil and file.append == nil) then
+      return nil, refused(sys.EACCES)
+    end
+    local live = file.append ~= nil and how.writes and how.appends and not how.empties
+    local text = ""
+    if read ~= nil and not how.empties and (how.reads or (how.writes and not live)) then
+      local got, read_why, read_errno = guarded(read)
+      if got == nil then return nil, read_why, read_errno end
+      text = got
+    end
+    local whole: OpenWhole = {
+      is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
+      bytes = FileTree.bytes(text), unsent = how.empties and how.writes,
+    }
+    return whole
   end
-  local takes = if verb == "append" then file.append else file.write or file.append end
-  if takes == nil then return no(sys.EACCES) end
-  local done, why = takes(data)
-  if done == nil then return failed(why) end
-  return { fields = { "ok" } }
-end
-
---- The same, with what a function raises as a failure for the one who asked: it ends no server.
-local function answer(at: At, request: {string}): Reply
-  local reply: Reply = { fields = {} }
-  local ran, raised = pcall(function() reply = answered(at, request) end)
-  return if ran then reply else { fields = { "no", tostring(raised), "0" } } end
-end
-
---- Answers the one question of a connection.
-local function converse(at: At, conn: Net.Conn)
-  local request = served_files.receive(conn)
-  if request == nil then return end
-  local reply = answer(at, request)
-  local follow = reply.follow
-  local sent = served_files.send(conn, reply.fields)
-  if follow == nil or sent == nil then return end
-  local telling = Poll.spawn(function()
-    -- A reader that goes ends the writes, whatever the function makes of that.
-    local _, _ = pcall(follow, conn)
-    local _, _ = conn:close()
-  end)
-  -- A reader sends nothing: this ends as it goes, or with the stream.
-  while true do
-    local more = conn:read()
-    if more == nil or more == false then break end
-  end
-  telling:cancel()
 end
 
 --- Serves a directory at `directory`, an absolute path whose parent is there, in a task of [`Poll.run`]. What is there
 --- already is hidden meanwhile. `at` says what is at a path within it, such as "today" or "2/body", and "" for the
---- directory itself; nil where there is nothing. It is asked at each call, and `asker` holds what [`Directory.Options`]'s
---- `env` asked for. This program sees the files too, but opens a stream of its own only with [`sys.O_NONBLOCK`], as it cannot
---- write what it stands still to read.
-function Directory.serve(directory: string, at: function(path: string, asker: Directory.Asker): Directory.File?,
-                         options?: Directory.Options): (Directory.Served) | (nil, Failure)
+--- directory itself; nil where there is nothing. It is asked at each call. This program sees the files too, by its own
+--- functions.
+function Directory.serve(directory: string, at: function(path: string): Directory.File?): (Directory.Served) | (nil, Failure)
   if not Poll.in_task() then error("directory: Directory.serve outside a task of Poll.run", 2) end
   local folder: string? = nil
   local address = Net.tcp("127.0.0.1", 0)
@@ -239,36 +458,15 @@ function Directory.serve(directory: string, at: function(path: string, asker: Di
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, why
   end
-  local files = served_files.new(listener.address, sys.getpid(), (options or {}).env or {}, function(request: {string}): {string}
-    return answer(at, request).fields
-  end)
+  local tree: Functions = { at = at }
+  local files = served_files.new(tree, listener.address, sys.getpid())
   local mounted, mount_why, errno = volume_calls.mount(files, directory)
   if not mounted then
     local _, _ = listener:close()
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  local answering: mut {Poll.Task: boolean} = {}
-  local serving = Poll.spawn(function()
-    while true do
-      local conn, trouble = listener:accept()
-      if conn ~= nil then
-        local task: Poll.Task? = nil
-        local one = Poll.spawn(function()
-          converse(at, conn)
-          local _, _ = conn:close()
-          local mine = task
-          if mine ~= nil then answering[mine] = nil end
-        end)
-        task = one
-        if not one:has_ended() then answering[one] = true end
-      elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
-        -- Any other trouble, such as no descriptor left, may pass.
-        break
-      end
-    end
-  end)
-  return { files = files, listener = listener, serving = serving, answering = answering, folder = folder, closed = false }
+  return { files = files, server = ninep_server.serve(tree, listener), folder = folder, closed = false }
 end
 
 return Directory

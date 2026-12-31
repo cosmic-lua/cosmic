@@ -4,7 +4,6 @@ local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
-local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
@@ -34,7 +33,7 @@ local function new_held(): Held
   return { body = "first\n", done = {}, events = Channel.new({ capacity = 8 }), readers = 0, computes = 0 }
 end
 
---- Waits until `count` readers have the stream.
+--- Waits until `count` programs have the events open.
 local function has_readers(held: Held, count: integer)
   while held.readers ~= count do
     assert(Clock.sleep(Clock.ms(1)))
@@ -42,7 +41,7 @@ local function has_readers(held: Held, count: integer)
 end
 
 --- A window as files, in the directory 1.
-local function files(held: Held): function(string, {string: string}): Directory.File?
+local function files(held: Held): function(string): Directory.File?
   local function wrote(verb: string): function(string): (true) | (nil, Failure)
     return function(data: string): (true) | (nil, Failure)
       held.done[#held.done + 1] = verb .. " " .. data
@@ -50,11 +49,11 @@ local function files(held: Held): function(string, {string: string}): Directory.
       return true
     end
   end
-  return function(path: string, asker: {string: string}): Directory.File?
+  return function(path: string): Directory.File?
     if path == "" then
       return { names = function(): {string} return { "1", "gone" } end }
     elseif path == "1" then
-      return { names = function(): {string} return { "body", "ctl", "event", "who", "raises" } end }
+      return { names = function(): {string} return { "body", "ctl", "event", "ask", "raises" } end }
     elseif path == "1/body" then
       return {
         read = function(): string
@@ -79,17 +78,34 @@ local function files(held: Held): function(string, {string: string}): Directory.
       return { write = wrote("ctl"), append = wrote("more") }
     elseif path == "1/event" then
       return {
-        follow = function(reader: Stream.Writer)
+        open = function(_: Directory.How): Directory.Open
           held.readers = held.readers + 1
-          while true do
-            local event = held.events:receive()
-            if event == nil or event == false or reader:write(event .. "\n") == nil then break end
-          end
-          held.readers = held.readers - 1
+          return {
+            read = function(_: integer, _: integer): (string) | (nil, Failure)
+              local event, why = held.events:receive()
+              if event == nil then return nil, why end
+              return if event == false then "" else event .. "\n" end
+            end,
+            close = function() held.readers = held.readers - 1 end,
+          }
         end,
       }
-    elseif path == "1/who" then
-      return { read = function(): string return asker["WINDOWID"] or "nil" end }
+    elseif path == "1/ask" then
+      -- Each program that has it open has an answer of its own.
+      return {
+        open = function(_: Directory.How): Directory.Open
+          local answer = ""
+          return {
+            read = function(at: integer, count: integer): string
+              return answer:sub(at + 1, at + count)
+            end,
+            write = function(question: string): true
+              answer = question:upper()
+              return true
+            end,
+          }
+        end,
+      }
     elseif path == "1/raises" then
       return { read = function(): string error("a fault of the server") end }
     end
@@ -102,7 +118,7 @@ local function served(tmp: string, body: function(string, Held))
   Poll.run(function()
     local held = new_held()
     local at = tmp .. "/w"
-    local directory <close> = assert(Directory.serve(at, files(held), { env = { "WINDOWID" } }))
+    local directory <close> = assert(Directory.serve(at, files(held)))
     assert(not directory.closed)
     body(at, held)
   end)
@@ -111,9 +127,9 @@ end
 local function test_the_program_itself_sees_the_files(tmp: string)
   served(tmp, function(at: string, held: Held)
     assert(table.concat(assert(Fs.list(at)), " ") == "1")
-    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "body ctl event raises who")
+    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event raises")
     assert(assert(Fs.stat(at .. "/1")).kind == "dir")
-    assert(assert(Fs.stat(at .. "/1/event")).kind == "fifo")
+    assert(assert(Fs.stat(at .. "/1/event")).kind == "file")
     local stat = assert(Fs.stat(at .. "/1/body"))
     assert(stat.kind == "file" and (stat.mode & 0x1ff) == 0x1a4)
     assert(#held.done == 0, "a look at a file reads nothing")
@@ -151,6 +167,11 @@ local function test_a_file_is_written_whole_at_its_close(tmp: string)
     assert(assert(sys.fstat(fd)).size == 7)
     assert(sys.close(fd))
     assert(held.body == "one TWO", held.body)
+    -- What is appended leaves the descriptor at the end.
+    local more = assert(sys.open(at .. "/1/body", sys.O_RDWR | sys.O_APPEND))
+    assert(sys.write(more, "45") == 2)
+    assert(sys.read(more, 10) == "")
+    assert(sys.close(more))
   end)
 end
 
@@ -162,6 +183,20 @@ local function test_a_directory_is_served_in_a_run(tmp: string)
   assert(Fs.stat(tmp .. "/w") == nil)
 end
 
+--- A file with `open` has a state for each program that has it open.
+local function test_an_open_file_keeps_a_state(tmp: string)
+  served(tmp, function(at: string, _: Held)
+    local one, two = assert(sys.open(at .. "/1/ask", sys.O_RDWR)), assert(sys.open(at .. "/1/ask", sys.O_RDWR))
+    assert(sys.write(one, "one"))
+    assert(sys.write(two, "two"))
+    assert(sys.pread(one, 100, 0) == "ONE")
+    assert(sys.pread(two, 100, 0) == "TWO")
+    assert(sys.pread(two, 100, 1) == "WO")
+    assert(sys.close(one))
+    assert(sys.close(two))
+  end)
+end
+
 local function test_what_is_refused_says_why(tmp: string)
   served(tmp, function(at: string, held: Held)
     local ok, why = Fs.write(at .. "/1/ctl", "bad\n")
@@ -171,7 +206,7 @@ local function test_what_is_refused_says_why(tmp: string)
     assert(table.concat(held.done) == "ctl bad\nmore bad\n")
     local _, no_read = Fs.read(at .. "/1/ctl")
     assert(no_read!.errno == sys.EACCES)
-    local _, no_write = Fs.write(at .. "/1/who", "x")
+    local _, no_write = Fs.append(at .. "/1/event", "x")
     assert(no_write!.errno == sys.EACCES)
     local _, not_there = Fs.write(at .. "/1/new", "x")
     assert(not_there!.errno == sys.ENOENT)
@@ -190,14 +225,9 @@ local function test_what_is_refused_says_why(tmp: string)
   end)
 end
 
-local function test_a_reader_waits_for_a_stream_and_is_missed(tmp: string)
+local function test_a_reader_waits_for_an_event_and_is_missed(tmp: string)
   served(tmp, function(at: string, held: Held)
-    local _, still = Fs.open_read(at .. "/1/event")
-    assert(tostring(still):find("cannot stand still", 1, true) ~= nil, tostring(still))
-    local function opened(): Fs.File
-      return Fs.from_fd((assert(sys.open(at .. "/1/event", sys.O_RDONLY | sys.O_NONBLOCK))))
-    end
-    local first, second = opened(), opened()
+    local first, second = assert(Fs.open_read(at .. "/1/event")), assert(Fs.open_read(at .. "/1/event"))
     local lines = Stream.lines(Stream.from_fd(first.fd))
     local late = Poll.spawn(function()
       assert(Clock.sleep(Clock.ms(5)))
@@ -217,14 +247,12 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
   served(tmp, function(at: string, held: Held)
     local function run(...: string): string
-      local env: mut {string: string} = Env.all()
-      env["WINDOWID"] = "k7f2a"
-      local ran = assert(Child.run({ program, ... }, { env = env, stdout = "capture", timeout_ns = LONG }))
+      local ran = assert(Child.run({ program, ... }, { stdout = "capture", timeout_ns = LONG }))
       assert(ran.ok, tostring(ran.stderr))
       return ran.stdout!
     end
     assert(run("read", at .. "/1/body") == "first\n\n")
-    assert(run("read", at .. "/1/who") == "k7f2a\n")
+    assert(run("ask", at .. "/1/ask", "who is there") == "WHO IS THERE\n")
     assert(run("write", at .. "/1/body", "by the child") == "")
     assert(run("append", at .. "/1/body", " and more") == "")
     assert(held.body == "by the child and more", held.body)
@@ -300,10 +328,11 @@ local function test_a_child_outlives_the_directory(tmp: string)
     local directory = assert(Directory.serve(at, files(held)))
     local child <close> = assert(Child.start({ program, "follow", at .. "/1/event" }, { stdout = "capture", timeout_ns = LONG }))
     has_readers(held, 1)
-    -- The run ends too, though the stream had more to come.
+    -- The run ends too, though a read waits for an event.
     directory:close()
     directory:close()
-    assert(assert(child:wait()).ok)
+    local ended = assert(child:wait())
+    assert(ended.stdout == "the program that serves these files has ended\n", ended.stdout)
     assert(Fs.stat(at) == nil)
   end)
 end

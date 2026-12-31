@@ -1,0 +1,724 @@
+--- Internal: a tree of files ([`./internal/cosmic/file_tree.tl`]) that another program serves at a socket in 9P2000.L
+--- ([`./internal/cosmic/ninep.tl`], [`./internal/cosmic/ninep_server.tl`]).
+---
+--- Each process has one connection, made at its first question. Many tasks can ask at the same time: each request has a
+--- tag, and one of the tasks that wait reads for all of them. A task that waits lets the others run. Outside a task, the
+--- call holds the thread, as a system call does.
+---
+--- The requests that a call needs are sent together. The server must begin the requests on one fid in their order, as
+--- [`./internal/cosmic/ninep_server.tl`] does.
+--- TODO: send one request at a time to a server that may begin them in another order, once a disk or a computer is
+--- mounted that another program than cosmic serves.
+
+local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local FileTree = require("internal.cosmic.file_tree")
+local type Net = require("cosmic.net")
+local ninep = require("internal.cosmic.ninep")
+local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
+local Waits = require("internal.cosmic.waits")
+local Wasm = require("internal.cosmic.wasm")
+
+local type Message = ninep.Message
+
+--- The words of a question to a server that is not there any more.
+local GONE <const> = "the program that serves these files has ended"
+
+--- The words of a question that must wait for the one before it, from code that cannot wait as a task does.
+local BUSY <const> = "a file that another program serves cannot be used here while a task sends to it"
+
+--- The most of a file that is asked for with its open.
+local AHEAD <const> = 64 * 1024
+
+--- The most that one read takes from the connection.
+local CHUNK <const> = 256 * 1024
+
+local function refused(errno: integer): string, integer
+  return sys.errno_message(errno), errno
+end
+
+--- Whether a wait parks the calling task. It does not in a coroutine that a task made, in a task that is killed, or
+--- outside a run.
+local function parks(): boolean
+  local asked = Waits.parks
+  return asked ~= nil and asked()
+end
+
+--- Runs `does`, which a cancel of the calling task does not end: a change goes to the server as one to a disk does.
+local function wholly(does: function())
+  if parks() then
+    Poll.shielded(does)
+  else
+    does()
+  end
+end
+
+--- Whether a refused connect says only that the queue of the process `server` is full, as macOS has it. Elsewhere it says
+--- that nobody listens.
+local function is_busy(server: integer): boolean
+  if Wasm.here or not require("cosmic.sandbox").on_macos() then return false end
+  local alive, _, errno = sys.kill(server, 0)
+  return alive or errno ~= sys.ESRCH
+end
+
+--- Connects to the process `server`, and waits while more programs ask than its queue holds.
+local function connected(address: Net.Address, server: integer): (Net.Conn) | (nil, string, integer)
+  -- Loaded at the first question: a program that starts another may never ask one.
+  local Connects = require("cosmic.net")
+  while true do
+    local conn, why = Connects.connect(address)
+    if conn ~= nil then return conn end
+    if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
+    if why.errno == sys.EMFILE then return nil, why.message, why.errno end
+    if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
+      return nil, GONE, 0
+    end
+    if Clock.sleep(Clock.ms(10)) == nil then return nil, refused(sys.EINTR) end
+  end
+end
+
+--- A request that was sent.
+local record Slot
+  mut tag: integer
+  mut reply?: Message
+  --- Why it is not sent.
+  mut unsent?: string
+  --- Where the task that needs the reply waits, while another reads.
+  mut waiting?: Poll.Notifier
+  --- What to do as the reply comes, where nobody waits for it.
+  mut after?: function()
+end
+
+local function new_slot(): Slot
+  return { tag = ninep.NOTAG, reply = nil, unsent = BUSY, waiting = nil, after = nil }
+end
+
+--- A connection to the server.
+local class Session
+  conn: Net.Conn
+  pid: integer
+  frames: ninep.Frames
+  mut msize: integer
+  slots: mut {integer: Slot}
+  --- The tags and fids that were given back, and the last new ones.
+  free_tags: mut {integer}
+  mut last_tag: integer
+  free_fids: mut {integer}
+  mut last_fid: integer
+  --- The fids that the next request closes. The server has nothing to do for these, so no message is sent for them alone.
+  mut late: mut {integer}
+  --- Whether one of the tasks that wait is reading.
+  mut reading: boolean
+  --- The right to write, and how many tasks have it or wait for it.
+  turn: Poll.Lock
+  mut sending: integer
+  --- Whether a fid of `late` must be closed as soon as that is over: the server waits for it.
+  mut overdue: boolean
+  mut gone: boolean
+
+  function new_fid(self): integer
+    local fid = table.remove(self.free_fids)
+    if fid ~= nil then return fid end
+    self.last_fid = self.last_fid + 1
+    return self.last_fid
+  end
+
+  function free_fid(self, fid: integer)
+    self.free_fids[#self.free_fids + 1] = fid
+  end
+
+  --- Ends the connection, and each wait for a reply.
+  function drop(self)
+    if self.gone then return end
+    self.gone = true
+    -- Who reads is still parked on the descriptor, where another task or this one found the end.
+    if self.reading then Poll.answer(self.conn.fd, sys.POLLIN) end
+    for _, slot in pairs(self.slots) do
+      local waiting = slot.waiting
+      if waiting ~= nil then waiting:notify_all() end
+    end
+    if self.pid == sys.getpid() then local _, _ = self.conn:close() end
+  end
+
+  --- Gives `slot` a tag, under which its reply comes.
+  function place(self, slot: Slot)
+    local tag = table.remove(self.free_tags)
+    if tag == nil then
+      self.last_tag = self.last_tag + 1
+      tag = self.last_tag
+    end
+    slot.tag, slot.unsent = tag, nil
+    self.slots[tag] = slot
+  end
+
+  --- Lets go of the tag of `slot`.
+  function forget(self, slot: Slot)
+    if self.slots[slot.tag] ~= slot then return end
+    self.slots[slot.tag] = nil
+    self.free_tags[#self.free_tags + 1] = slot.tag
+  end
+
+  --- Sends the messages that `makes` make for new tags, together, and returns where their replies come.
+  function send(self, ...: function(tag: integer): string): {Slot}
+    local makes = { ... }
+    local slots: mut {Slot} = {}
+    for _ = 1, #makes do
+      local slot = new_slot()
+      slots[#slots + 1] = slot
+    end
+    wholly(function()
+      -- A task that is killed closes its files too, and may not wait.
+      if self.sending > 0 and not parks() then return end
+      self.sending = self.sending + 1
+      local _ <close> = Defer.new(function() self.sending = self.sending - 1 end)
+      if self.turn:acquire() == nil then return end
+      local whole = false
+      local _ <close> = Defer.new(function()
+        -- After a part of a message, nothing more can be said. A kill ends the task there.
+        if not whole then self:drop() end
+        self.turn:release()
+      end)
+      local frames: mut {string} = {}
+      local late = self.late
+      self.late, self.overdue = {}, false
+      for _, fid in ipairs(late) do
+        local slot = new_slot()
+        self:place(slot)
+        slot.after = function() self:free_fid(fid) end
+        frames[#frames + 1] = ninep.encode(ninep.Tclunk, slot.tag, { fid })
+      end
+      for i, make in ipairs(makes) do
+        local slot = slots[i]!
+        self:place(slot)
+        frames[#frames + 1] = make(slot.tag)
+      end
+      whole = self.gone or self.conn:write(table.concat(frames)) ~= nil
+    end)
+    if self.overdue and self.sending == 0 then local _ = self:send() end
+    return slots
+  end
+
+  --- Gives each message in `data` to who waits for it.
+  function deliver(self, data: string)
+    self.frames:feed(data)
+    while true do
+      local message = self.frames:next(ninep.MSIZE)
+      if message == false then return end
+      local slot = if message ~= nil then self.slots[message.tag] else nil end
+      if message == nil or slot == nil then
+        self:drop()
+        return
+      end
+      self:forget(slot)
+      slot.reply = message
+      local waiting, after = slot.waiting, slot.after
+      if waiting ~= nil then waiting:notify_all() end
+      if after ~= nil then after() end
+    end
+  end
+
+  --- Reads once, after a wait where there is nothing. Returns false if the calling task is cancelled.
+  function receive(self): boolean
+    local data, _, errno = sys.read(self.conn.fd, CHUNK)
+    if data ~= nil and data ~= "" then
+      self:deliver(data)
+      return true
+    end
+    if data == nil and errno == sys.EINTR then return true end
+    if data == "" or errno ~= sys.EAGAIN then
+      self:drop()
+      return true
+    end
+    if not parks() then
+      local _, _ = sys.poll({ self.conn.fd }, { sys.POLLIN }, -1)
+      return true
+    end
+    local ready, _ = assert(Waits.owned)(self.conn.fd, sys.POLLIN, nil)
+    return ready
+  end
+
+  --- Has another task that waits read in place of this one.
+  function hand_on(self)
+    for _, slot in pairs(self.slots) do
+      local waiting = slot.waiting
+      if waiting ~= nil and waiting:waiting() > 0 then
+        waiting:notify_all()
+        return
+      end
+    end
+  end
+
+  --- Waits for the reply in `slot`. Returns false if the calling task is cancelled first.
+  function wait(self, slot: Slot): boolean
+    if slot.reply ~= nil or slot.unsent ~= nil or self.gone then return true end
+    local its_turn = false
+    local _ <close> = Defer.new(function()
+      if its_turn then self.reading = false end
+      if not self.reading then self:hand_on() end
+    end)
+    while slot.reply == nil and not self.gone do
+      if not parks() then
+        local _ = self:receive()
+        -- The task that reads may have its reply now, and still waits for the descriptor.
+        if self.reading and not self.gone then Poll.answer(self.conn.fd, sys.POLLIN) end
+      elseif self.reading and not its_turn then
+        local waiting = slot.waiting or Poll.notifier()
+        slot.waiting = waiting
+        if waiting:wait() == nil then return false end
+      else
+        self.reading, its_turn = true, true
+        if not self:receive() then return false end
+      end
+    end
+    return true
+  end
+
+  --- Gives up on the replies to `slots` that did not come yet.
+  function abandon(self, slots: {Slot})
+    for _, slot in ipairs(slots) do
+      if slot.reply == nil and slot.unsent == nil and not self.gone then
+        slot.waiting = nil
+        local flush = self:send(function(tag: integer): string
+          return ninep.encode(ninep.Tflush, tag, { slot.tag })
+        end)[1]!
+        flush.after = function() self:forget(slot) end
+      end
+    end
+  end
+
+  --- Closes `fid`, and waits for nothing.
+  function clunk(self, fid: integer)
+    if self.gone then return end
+    local slot = self:send(function(tag: integer): string
+      return ninep.encode(ninep.Tclunk, tag, { fid })
+    end)[1]!
+    if slot.unsent ~= nil then
+      self.overdue = true
+      self:clunk_later(fid)
+    else
+      slot.after = function() self:free_fid(fid) end
+    end
+  end
+
+  --- Closes `fid`, which no function of the server waits for, with the next request.
+  function clunk_later(self, fid: integer)
+    self.late[#self.late + 1] = fid
+  end
+
+  --- Waits for the replies to all of `slots`. Returns the last one, or the first refusal.
+  function all(self, slots: {Slot}): (Message) | (nil, string, integer)
+    local over = false
+    -- A cancel ends the wait, and a kill ends the task.
+    local _ <close> = Defer.new(function()
+      if not over then self:abandon(slots) end
+    end)
+    for _, slot in ipairs(slots) do
+      if not self:wait(slot) then return nil, refused(sys.EINTR) end
+      local reply = slot.reply
+      if reply == nil then
+        over = true
+        return nil, slot.unsent or GONE, 0
+      end
+      if reply.type == ninep.Rerror then
+        over = true
+        local errno = reply:int(2)
+        return nil, reply:str(1), if errno == 0 then 0 else ninep.from_linux(errno) end
+      elseif reply.type == ninep.Rlerror then
+        over = true
+        return nil, refused(ninep.from_linux(reply:int(1)))
+      end
+    end
+    over = true
+    return slots[#slots]!.reply!
+  end
+end
+
+--- Where the names of `path` begin and end in walks of [`ninep.WALKS`] names; one of no name for the root.
+local function walks_of(path: string): {{string}}
+  local walks: mut {mut {string}} = { {} }
+  for name in path:gmatch("[^/]+") do
+    if #walks[#walks]! == ninep.WALKS then walks[#walks + 1] = {} end
+    local last = walks[#walks]!
+    last[#last + 1] = name
+  end
+  return walks
+end
+
+local function look_of(attr: Message): FileTree.Look
+  local mode = attr:int(5)
+  return {
+    kind = if (mode & 0xf000) == ninep.S_IFDIR then "dir" else "file" end,
+    mode = mode & 0xfff,
+    size = attr:int(10),
+    steady = attr:int(3) ~= 0,
+  }
+end
+
+--- An open file of a session.
+local class Remote is FileTree.Open
+  is_dir: boolean
+  session: Session
+  fid: integer
+  mut known?: FileTree.Look
+  --- The first bytes of the file, which came with its open; nil once they may have changed.
+  mut ahead?: string
+  --- Of a file that is not steady: where the reply comes to a read that went with the open, and what of it is not read.
+  mut first?: Slot
+  mut rest?: string
+  --- Whether something was written, whose refusal the close can still tell.
+  mut wrote: boolean
+
+  function ask(self, make: function(tag: integer): string): (Message) | (nil, string, integer)
+    if self.session.gone then return nil, GONE, 0 end
+    return self.session:all(self.session:send(make))
+  end
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    local known = self.known
+    if known ~= nil and known.steady then return known end
+    local attr, why, errno = self:ask(function(tag: integer): string
+      return ninep.encode(ninep.Tgetattr, tag, { self.fid, ninep.GETATTR_BASIC })
+    end)
+    if attr == nil then return nil, why, errno end
+    self.known = look_of(attr)
+    return self.known!
+  end
+
+  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local first = self.first
+    if first ~= nil then
+      self.first = nil
+      local reply, why, errno = self.session:all({ first })
+      if reply == nil then return nil, why, errno end
+      self.rest = reply:str(1)
+    end
+    local rest = self.rest
+    if rest ~= nil then
+      self.rest = if #rest > count then rest:sub(count + 1) else nil end
+      return rest:sub(1, count)
+    end
+    local known, ahead = self.known, self.ahead
+    if ahead ~= nil and at < #ahead then return ahead:sub(at + 1, at + count) end
+    local left = count
+    if known ~= nil and known.steady then left = math.min(left, known.size - at) end
+    if left <= 0 then return "" end
+    local parts: mut {string} = {}
+    local from = at
+    while left > 0 do
+      local reply, why, errno = self:ask(function(tag: integer): string
+        return ninep.encode(ninep.Tread, tag, { self.fid, from, math.min(left, self.session.msize - ninep.HEAD) })
+      end)
+      if reply == nil then
+        -- What came is not lost: the next read fails.
+        if #parts > 0 then break end
+        return nil, why, errno
+      end
+      local got = reply:str(1)
+      parts[#parts + 1] = got
+      from, left = from + #got, left - #got
+      -- One that is not steady gives what it has, and a read for the rest could wait.
+      if got == "" or known == nil or not known.steady then break end
+    end
+    return if #parts == 1 then parts[1]! else table.concat(parts) end
+  end
+
+  --- Asks for a change, which goes on where the calling task is cancelled.
+  function change(self, make: function(tag: integer): string): (true) | (false, string, integer)
+    self.known, self.ahead = nil, nil
+    local reply, why, errno: Message?, string?, integer? = nil, nil, nil
+    wholly(function() reply, why, errno = self:ask(make) end)
+    if reply == nil then return false, why!, errno! end
+    return true
+  end
+
+  function write(self, at: integer, data: string): (true) | (false, string, integer)
+    self.wrote = true
+    local most = self.session.msize - ninep.HEAD
+    local from = 1
+    repeat
+      local piece = if from == 1 and #data <= most then data else data:sub(from, from + most - 1) end
+      local done, why, errno = self:change(function(tag: integer): string
+        return ninep.encode(ninep.Twrite, tag, { self.fid, at + from - 1, piece })
+      end)
+      if not done then return false, why, errno end
+      from = from + #piece
+    until from > #data
+    return true
+  end
+
+  function resize(self, size: integer): (true) | (false, string, integer)
+    self.wrote = true
+    return self:change(function(tag: integer): string
+      return ninep.encode(ninep.Tsetattr, tag, { self.fid, ninep.SET_SIZE, 0, 0, 0, size, 0, 0, 0, 0 })
+    end)
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    return self:change(function(tag: integer): string
+      return ninep.encode(ninep.Tfsync, tag, { self.fid })
+    end)
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    if not self.wrote then
+      local known = self.known
+      if known ~= nil and known.steady then
+        self.session:clunk_later(self.fid)
+      else
+        self.session:clunk(self.fid)
+      end
+      return true
+    end
+    if self.session.gone then return false, GONE, 0 end
+    local reply, why, errno: Message?, string?, integer? = nil, nil, nil
+    wholly(function()
+      local slots = self.session:send(function(tag: integer): string
+        return ninep.encode(ninep.Tclunk, tag, { self.fid })
+      end)
+      reply, why, errno = self.session:all(slots)
+      if slots[1]!.unsent ~= nil then
+        self.session.overdue = true
+        self.session:clunk_later(self.fid)
+      else
+        self.session:free_fid(self.fid)
+      end
+    end)
+    if reply == nil then return false, why!, errno! end
+    return true
+  end
+end
+
+local function ahead_of(session: Session): integer
+  return math.min(AHEAD, session.msize - ninep.HEAD)
+end
+
+local class Client is FileTree.Tree
+  address: Net.Address
+  --- The process that serves.
+  server: integer
+  mut session?: Session
+  --- The permission bits of the steady files that were read. The next open asks for such a file's bytes at once, and not
+  --- for its attributes: that is one trip there and back in place of two.
+  mut steady: mut {string: integer}
+  --- One task makes the connection that others then use too.
+  making: Poll.Flight
+
+  --- Connects, and agrees on the version and the root.
+  function begun(self): (Session) | (nil, string, integer)
+    local conn, why, errno = connected(self.address, self.server)
+    if conn == nil then return nil, why, errno end
+    local session: Session = {
+      conn = conn, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, slots = {}, free_tags = {}, last_tag = 0,
+      free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
+      turn = Poll.lock(BUSY), sending = 0, overdue = false,
+    }
+    local agreed = false
+    for _, version in ipairs({ ninep.WORDED, ninep.VERSION }) do
+      if agreed then break end
+      local reply, ask_why, ask_errno = session:all(session:send(function(tag: integer): string
+        return ninep.encode(ninep.Tversion, tag, { ninep.MSIZE, version })
+      end))
+      if reply == nil then
+        session:drop()
+        return nil, ask_why, ask_errno
+      end
+      agreed = reply:str(2) == version or reply:str(2) == ninep.VERSION
+      session.msize = math.min(math.max(reply:int(1), ninep.LEAST), ninep.MSIZE)
+    end
+    if not agreed then
+      session:drop()
+      return nil, "the program that serves these files does not speak " .. ninep.VERSION, 0
+    end
+    local attached, attach_why, attach_errno = session:all(session:send(function(tag: integer): string
+      return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", "", sys.geteuid() })
+    end))
+    if attached == nil then
+      session:drop()
+      return nil, attach_why, attach_errno
+    end
+    return session
+  end
+
+  --- The connection of this process.
+  function connection(self): (Session) | (nil, string, integer)
+    while true do
+      local session = self.session
+      if session ~= nil and not session.gone and session.pid == sys.getpid() then return session end
+      if parks() and self.making:under_way() then
+        if self.making:wait_out() == nil then return nil, refused(sys.EINTR) end
+      else
+        local _ <close> = self.making:begin()
+        local begun, why, errno = self:begun()
+        if begun == nil then return nil, why, errno end
+        self.session = begun
+        return begun
+      end
+    end
+  end
+
+  --- Walks a new fid to `path` and sends what `makes` make with it, together. Returns the replies to those, the session
+  --- and the fid, which the caller must close. It is closed here where any of that is refused. With `guesses`, the last
+  --- two are an open and a read of a file that was steady. If it is not any more, which can hold the read up, the last
+  --- value is where the reply to that comes.
+  function walked(self, path: string, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
+      (nil, string, integer)
+    local session, no_session, session_errno = self:connection()
+    if session == nil then return nil, no_session, session_errno end
+    local fid = session:new_fid()
+    local makes: mut {function(tag: integer): string} = {}
+    local walks = walks_of(path)
+    for i, names in ipairs(walks) do
+      makes[i] = function(tag: integer): string
+        return ninep.walk(tag, if i == 1 then 0 else fid end, fid, names)
+      end
+    end
+    for _, make in ipairs({ ... }) do
+      makes[#makes + 1] = function(tag: integer): string return make(tag, fid) end
+    end
+    local settled = false
+    -- A kill ends the task as it waits, and the file may be open by then.
+    local _ <close> = Defer.new(function()
+      if not settled then session:clunk(fid) end
+    end)
+    local slots = session:send(table.unpack(makes))
+    local later: Slot? = nil
+    local last, why, errno = session:all(if guesses then { table.unpack(slots, 1, #slots - 1) } else slots end)
+    if guesses and last ~= nil then
+      if last:int(2) ~= 0 then
+        last, why, errno = session:all(slots)
+      else
+        later = slots[#slots]!
+      end
+    end
+    -- A walk that ends early is answered with the names that are there.
+    local first = slots[1]!.reply
+    local whole = true
+    for i, names in ipairs(walks) do
+      local reply = slots[i]!.reply
+      if reply ~= nil and reply.type == ninep.Rwalk and #reply.qids < #names then whole = false end
+    end
+    if last ~= nil and whole then
+      local replies: mut {Message} = {}
+      for i = #walks + 1, #slots do
+        local reply = slots[i]!.reply
+        if reply ~= nil and slots[i] ~= later then replies[#replies + 1] = reply end
+      end
+      settled = true
+      return replies, session, fid, later
+    end
+    if errno == sys.EINTR or (first ~= nil and first.type == ninep.Rwalk and #first.qids == #walks[1]!) then
+      session:clunk(fid)
+    elseif not session.gone then
+      session:free_fid(fid)
+    end
+    settled = true
+    if not whole then return nil, refused(sys.ENOENT) end
+    return nil, why!, errno!
+  end
+
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
+    local replies, session, fid = self:walked(path, false, function(tag: integer, fid: integer): string
+      return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
+    end)
+    if replies == nil then return nil, session, fid end
+    session:clunk_later(fid)
+    return look_of(replies[1]!)
+  end
+
+  function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
+    local offset = 0
+    local function entries_at(tag: integer, fid: integer): string
+      local session = self.session
+      return ninep.encode(ninep.Treaddir, tag, { fid, offset, (if session ~= nil then session.msize else ninep.LEAST end) - ninep.HEAD })
+    end
+    local replies, session, fid = self:walked(path, false, function(tag: integer, fid: integer): string
+      return ninep.encode(ninep.Tlopen, tag, { fid, 0 })
+    end, entries_at)
+    if replies == nil then return nil, session, fid end
+    local reply = replies[2]!
+    local names: mut {string: FileTree.Kind} = {}
+    while true do
+      local entries = ninep.entries(reply:str(1))
+      if entries == nil or #entries == 0 then break end
+      for _, entry in ipairs(entries) do
+        if entry.name ~= "." and entry.name ~= ".." then
+          names[entry.name] = if entry.type == ninep.DT_DIR then "dir" else "file" end
+        end
+        offset = entry.offset
+      end
+      local more, why, errno = session:all(session:send(function(tag: integer): string
+        return entries_at(tag, fid)
+      end))
+      if more == nil then
+        session:clunk(fid)
+        return nil, why, errno
+      end
+      reply = more
+    end
+    session:clunk(fid)
+    return names
+  end
+
+  function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
+    local flags = (if not how.writes then 0 elseif how.reads then ninep.O_RDWR else ninep.O_WRONLY end) |
+      (if how.appends then ninep.O_APPEND else 0 end) | (if how.empties then ninep.O_TRUNC else 0 end)
+    local function opens(tag: integer, fid: integer): string
+      return ninep.encode(ninep.Tlopen, tag, { fid, flags })
+    end
+    local mode = if how.reads and not how.writes then self.steady[path] else nil end
+    local function reads(tag: integer, fid: integer): string
+      if mode == nil then return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC }) end
+      return ninep.encode(ninep.Tread, tag, { fid, 0, ahead_of(self.session!) })
+    end
+    local makes: mut {function(tag: integer, fid: integer): string} = { opens }
+    if how.reads then makes[#makes + 1] = reads end
+    local replies, session, fid, later = self:walked(path, mode ~= nil, table.unpack(makes))
+    if replies == nil then
+      if mode == nil or fid == sys.EINTR then return nil, session, fid end
+      -- What is there now may be no such file any more.
+      self.steady[path] = nil
+      return self:open(path, how)
+    end
+    local opened = replies[1]!
+    local open: Remote = {
+      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = nil, ahead = nil, first = later, rest = nil,
+      wrote = how.empties,
+    }
+    local steady = opened:int(2) ~= 0
+    local second = replies[2]
+    if second ~= nil and mode == nil then
+      local look = look_of(second)
+      open.known = look
+      if steady and look.kind == "file" then self.steady[path] = look.mode end
+    elseif second ~= nil and mode ~= nil then
+      local ahead = second:str(1)
+      open.ahead = ahead
+      if #ahead < ahead_of(session) then
+        open.known = { kind = "file", mode = mode, size = #ahead, steady = true }
+      end
+    elseif not steady then
+      self.steady[path] = nil
+    end
+    return open
+  end
+end
+
+local record ninep_client
+  parks: function(): boolean
+  wholly: function(does: function())
+end
+
+ninep_client.parks = parks
+ninep_client.wholly = wholly
+
+--- Returns the tree that the process `server` serves at `address`. Nothing is asked before the first call.
+function ninep_client.new(address: Net.Address, server: integer): FileTree.Tree
+  local made: Client = {
+    address = address, server = server, session = nil, steady = {},
+    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"),
+  }
+  return made
+end
+
+return ninep_client

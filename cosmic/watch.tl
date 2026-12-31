@@ -31,8 +31,8 @@
 ---   one open or as its current directory.
 --- - On macOS, a write to a file in a watched directory that this user may not read.
 ---
---- [`Watch.open`] fails for the files of a [`cosmic.directory`], whose program tells of a change by a stream of its own; in a
---- sandbox without `isolate` file, which shows more names than it grants (ENOSYS): a test on Linux declares the grant
+--- [`Watch.open`] fails for the files of a [`cosmic.directory`], whose program can tell of a change by a
+--- file of its own; in a sandbox without `isolate` file, which shows more names than it grants (ENOSYS): a test on Linux declares the grant
 --- `{ calls = "nest" }`; and where the system can watch no more: Linux has a limit for
 --- each user (ENOSPC, EMFILE), and macOS takes a descriptor for each file.
 

@@ -419,9 +419,13 @@ end
 
 local function attach(open: Open): (integer) | (nil, string, integer)
   local fd, why, errno = reserve()
-  if fd == nil then return nil, why, errno end
-  opened[fd] = open
   local _, _ = open.files:count(open.id, 1)
+  if fd == nil then
+    -- What was opened for it is closed again.
+    local _, _ = open.files:count(open.id, -1)
+    return nil, why, errno
+  end
+  opened[fd] = open
   return fd
 end
 
@@ -469,9 +473,7 @@ local function open_node(files: Files, path: string, node: Node?, flags: integer
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
     empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
-    waits = (flags & sys.O_NONBLOCK) == 0,
   }
-  if there.kind == "fifo" then return files:connect(there, how) end
   if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
     return nil, refused(sys.EISDIR)
   end
@@ -589,9 +591,49 @@ local function synced(open: Open, flush: function(integer): (true) | (false, str
   return true
 end
 
+--- The files that have no links and hold `path`, and its place in them; nil where the path must be followed or refused by
+--- [`place`].
+local function straight_to(path: string): (Files, string) | (nil)
+  local whole = path
+  if path:byte(1) ~= 47 then
+    local current, _, _ = here()
+    if current == nil then return nil end
+    whole = current .. "/" .. path
+  end
+  local mount = mount_of(whole)
+  if mount == nil or mount.files.open_path == nil then return nil end
+  if not is_tidy(whole) or too_long(path) or path:find("\0", 1, true) ~= nil then return nil end
+  return mount.files, within(mount, whole)
+end
+
+--- Opens `path` in `files` with the one call that asks the least of the program that serves them.
+local function open_straight(files: Files, path: string, flags: integer): (integer) | (nil, string, integer)
+  local access = flags & (sys.O_WRONLY | sys.O_RDWR)
+  local writes = access ~= sys.O_RDONLY
+  local how: MountedFiles.Opening = {
+    reads = access ~= sys.O_WRONLY,
+    writes = writes,
+    appends = (flags & sys.O_APPEND) ~= 0,
+    empties = (flags & sys.O_TRUNC) ~= 0 and writes,
+  }
+  if files.open_path == nil then error("volume_calls: files that have no open_path") end
+  local id, is_dir, errno = files:open_path(path, how)
+  if id == nil then return nil, is_dir, errno end
+  local fd, why, attach_errno = attach({
+    files = files, id = id, directory = is_dir, reads = how.reads, writes = writes, appends = how.appends, at = 0, users = 1,
+    holder = { lock = -1 },
+  })
+  if fd == nil then return nil, why, attach_errno end
+  return fd
+end
+
 local function calls_open(path: string, flags: integer, mode?: integer): (integer) | (nil, string, integer)
   local exclusive = (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0
   local makes_directory = (flags & sys.O_CREAT) ~= 0 and path:sub(-1) == "/"
+  if not exclusive then
+    local direct, inner = straight_to(path)
+    if direct ~= nil then return open_straight(direct, inner, flags) end
+  end
   local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end)
   if at == nil then return nil, why, errno end
   local files = at.files
@@ -796,7 +838,7 @@ local function calls_open_dir_at(dir: integer, name: string): (integer) | (nil, 
   if path == nil then return nil, why, errno end
   local node, find_why, find_errno = open.files:find(path)
   if node == nil then return nil, find_why, find_errno end
-  if node.kind == "file" or node.kind == "fifo" then return nil, refused(sys.ENOTDIR) end
+  if node.kind == "file" then return nil, refused(sys.ENOTDIR) end
   return open_node(open.files, path, node, sys.O_RDONLY, nil, true)
 end
 
@@ -993,7 +1035,7 @@ local function calls_chdir(path: string): (true) | (false, string, integer)
   if node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
   local mount = mount_of(at.whole)
   if mount == nil then return false, refused(sys.ENOENT) end
-  local id, open_why, open_errno = at.files:open(node, { reads = false, writes = false, appends = false, empties = false, waits = true })
+  local id, open_why, open_errno = at.files:open(node, { reads = false, writes = false, appends = false, empties = false })
   if id == nil then return false, open_why, open_errno end
   enter({ mount = mount, id = id })
   return true

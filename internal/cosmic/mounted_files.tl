@@ -5,6 +5,7 @@
 --- A path here is one within them: absolute, `/` for their root, with no empty part, `.`, `..` or slash at its end, and no
 --- link above its last part. A refusal is one of [`cosmic.sys`]: why, and an errno.
 
+local FileTree = require("internal.cosmic.file_tree")
 local sys = require("cosmic.sys")
 
 --- What is at a path.
@@ -12,31 +13,18 @@ local record Node
   id: integer
   --- Nil for a file that lost its name and is still open.
   path: string?
-  --- A "fifo" is a stream, which an open connects to.
   kind: sys.Kind
   mode: integer
   size: integer
   modified: integer
   changed: integer
   target: string
-  --- Whether what is appended goes to the file at each write. Set for served files alone.
-  live?: boolean
 end
 
 --- An open file, as the owner of a lock.
 local record Holder
   --- The file beside the database whose lock is this one's; -1 where it took none yet.
   mut lock: integer
-end
-
---- How a file is opened.
-local record Opening
-  reads: boolean
-  writes: boolean
-  appends: boolean
-  empties: boolean
-  --- Whether a read of a stream waits for what comes, rather than fail with EAGAIN.
-  waits: boolean
 end
 
 --- What a file was at one moment, for a watch to compare.
@@ -94,9 +82,10 @@ local interface Files
   --- Makes a file that takes the place of another once it is written, by a rename.
   make_temporary: function(Files, path: string, mode: integer): (Node) | (nil, string, integer)
   --- The number that `node` has while it is open, for each call that takes an `id`.
-  open: function(Files, node: Node, how: Opening): (integer) | (nil, string, integer)
-  --- A descriptor of the system for the stream `node`.
-  connect: function(Files, node: Node, how: Opening): (integer) | (nil, string, integer)
+  open: function(Files, node: Node, how: FileTree.How): (integer) | (nil, string, integer)
+  --- Opens what is at `path`, a file or a directory, as `open` does what `find` found: with no question before it. Nil
+  --- where a path can have links, which must be followed first.
+  open_path?: function(Files, path: string, how: FileTree.How): (integer, boolean) | (nil, string, integer)
   --- Counts a descriptor of the open file `id` more, or less where `by` is -1.
   count: function(Files, id: integer, by: integer): (true) | (false, string, integer)
   --- Hands on what was written to the open file `id`, where that waits for its close.
@@ -127,7 +116,7 @@ local record MountedFiles
   type Node = Node
   type Mark = Mark
   type Holder = Holder
-  type Opening = Opening
+  type Opening = FileTree.How
   type Move = Move
   type Files = Files
 end

@@ -1,0 +1,622 @@
+--- Files over 9P2000.L: how many messages a call takes, what goes on while one waits, and what another client than
+--- cosmic's gets.
+
+local Channel = require("cosmic.channel")
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Fake = require("cosmic.fake")
+local FileTree = require("internal.cosmic.file_tree")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local ninep = require("internal.cosmic.ninep")
+local ninep_client = require("internal.cosmic.ninep_client")
+local Poll = require("cosmic.poll")
+local served_files = require("internal.cosmic.served_files")
+local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local _ = require("internal.build.directory_child_fake")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+local LONG <const> = Clock.seconds(30)
+
+--- The types of the requests that passed, and in how many parts they came: one for each time that the client waited.
+local record Count
+  mut types: mut {integer}
+  mut trips: integer
+  --- What passes them on.
+  mut passes?: Poll.Task
+end
+
+local record Held
+  events: Channel.Queue<string>
+  written: mut {string}
+  mut open: integer
+  --- How many read `slow` now, and the most that did at once.
+  mut slow: integer
+  mut most: integer
+  --- How long each takes.
+  mut wait: integer
+  --- What `body` holds.
+  mut body: string
+end
+
+--- Serves `body` (text), `log` (what is appended), `event` (a stream, which also takes writes) and `slow` (computed by a
+--- wait), and runs `does` with the address of their server.
+local function served(tmp: string, does: function(Net.Address, Held))
+  Poll.run(function()
+    local held: Held = { events = Channel.new({ capacity = 8 }), written = {}, open = 0, slow = 0, most = 0, wait = Clock.ms(40), body = "hello\n" }
+    local directory <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "body", "event", "log", "slow" } end }
+      elseif path == "body" then
+        return {
+          read = function(): string return held.body end,
+          write = function(data: string): true
+            held.written[#held.written + 1] = data
+            held.body = data
+            return true
+          end,
+        }
+      elseif path == "slow" then
+        return {
+          read = function(): string
+            held.slow = held.slow + 1
+            held.most = math.max(held.most, held.slow)
+            local _ <close> = Defer.new(function() held.slow = held.slow - 1 end)
+            assert(Clock.sleep(held.wait))
+            return "late\n"
+          end,
+        }
+      elseif path == "event" then
+        return {
+          open = function(_: Directory.How): Directory.Open
+            held.open = held.open + 1
+            return {
+              read = function(_: integer, _: integer): (string) | (nil, Failure)
+                local event, why = held.events:receive()
+                if event == nil then return nil, why end
+                return if event == false then "" else event end
+              end,
+              write = function(data: string): true
+                held.written[#held.written + 1] = data
+                return true
+              end,
+              close = function() held.open = held.open - 1 end,
+            }
+          end,
+        }
+      end
+      return nil
+    end))
+    does(directory.server.listener.address, held)
+  end)
+end
+
+--- Passes one connection on to `address`, and counts what goes there.
+local function counted(address: Net.Address, count: Count): Net.Address
+  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  count.passes = Poll.spawn(function()
+    local near <close> = assert(listener:accept())
+    assert(listener:close())
+    local far <close> = assert(Net.connect(address))
+    local _ = Poll.spawn(function()
+      while true do
+        local data = far:read()
+        if data == nil or data == false or near:write(data) == nil then return end
+      end
+    end)
+    local frames = ninep.frames()
+    while true do
+      local data = near:read()
+      if data == nil or data == false then break end
+      count.trips = count.trips + 1
+      frames:feed(data)
+      local message = frames:next(ninep.MSIZE)
+      while message ~= nil and message ~= false do
+        count.types[#count.types + 1] = message.type
+        message = frames:next(ninep.MSIZE)
+      end
+      assert(far:write(data))
+    end
+  end)
+  return listener.address
+end
+
+local function read_whole(tree: FileTree.Tree, path: string): string
+  local open <const> = assert(tree:open(path, { reads = true, writes = false, appends = false, empties = false }))
+  local parts: mut {string} = {}
+  local at = 0
+  while true do
+    local got = assert(open:read(at, 65536))
+    if got == "" then break end
+    parts[#parts + 1], at = got, at + #got
+  end
+  assert(open:close(true))
+  return table.concat(parts)
+end
+
+local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local tree = ninep_client.new(counted(address, count), sys.getpid())
+    --- What `does` sent.
+    local function sent(does: function()): string
+      count.types, count.trips = {}, 0
+      does()
+      return table.concat(count.types, " ") .. " in " .. tostring(count.trips)
+    end
+    local function read()
+      assert(read_whole(tree, "/body") == "hello\n")
+    end
+    local first = sent(read)
+    -- A version, an attach, and then a walk, an open, the attributes and a read.
+    assert(first == "100 104 110 12 24 116 in 4", first)
+    -- The close of the one before, a walk, an open and a read.
+    local again = sent(read)
+    assert(again == "120 110 12 116 in 1", again)
+    local look = sent(function() assert(assert(tree:look("/body")).size == 0) end)
+    assert(look == "120 110 24 in 1", look)
+    local write = sent(function()
+      local open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = true }))
+      assert(open:write(0, "new"))
+      assert(open:close(true))
+    end)
+    assert(write == "120 110 12 118 120 in 3", write)
+    assert(held.written[1] == "new")
+    count.passes!:cancel()
+  end)
+end
+
+--- A wait for a file parks the task that asks, and not its program.
+local function test_a_clock_goes_on_beside_a_slow_read(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local done = false
+    local ticks = 0
+    local clock = Poll.spawn(function()
+      while not done do
+        assert(Clock.sleep(Clock.ms(1)))
+        ticks = ticks + 1
+      end
+    end)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 10 do
+      tasks[i] = Poll.spawn(function() assert(read_whole(tree, "/slow") == "late\n") end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    done = true
+    assert(clock:join())
+    assert(held.most == 10, "all ask at once, but " .. tostring(held.most) .. " did")
+    assert(ticks >= 3, tostring(ticks))
+  end)
+end
+
+--- A read that waits holds up neither a write to the same open file nor another file, and gives its event to nobody once
+--- it is cancelled.
+local function test_a_read_that_waits_is_cancelled_alone(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local open = assert(tree:open("/event", { reads = true, writes = true, appends = false, empties = false }))
+    local got = ""
+    local waits = Poll.spawn(function()
+      local text, _, _ = open:read(0, 100)
+      got = text or ""
+    end)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(open:write(0, "act"))
+    assert(held.written[1] == "act")
+    assert(read_whole(tree, "/body") == "hello\n")
+    waits:cancel()
+    local _, _ = waits:join()
+    assert(got == "")
+    -- The flush is on its way before this.
+    assert(read_whole(tree, "/body") == "hello\n")
+    assert(held.events:send("one"))
+    assert(open:read(0, 100) == "one")
+    local again = Poll.spawn(function() local _, _ = open:read(0, 100) end)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(open:close(true))
+    assert(again:join())
+    while held.open > 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+  end)
+end
+
+--- Two programs read each other's files, one read within another.
+local function test_two_programs_read_each_other(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local child_tree: FileTree.Tree? = nil
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "body" then
+        return { read = function(): string return "of the parent" end }
+      elseif path == "echo" then
+        return { read = function(): string
+          return "parent(" .. read_whole(child_tree!, "/body") .. ")"
+        end }
+      end
+      return if path == "" then { names = function(): {string} return {} end } else nil end
+    end))
+    local child <close> = assert(Child.start({ program, "serve", tmp .. "/w", tmp .. "/c" },
+      { stdin = "stream", stdout = "stream", timeout_ns = LONG }))
+    local line, unread = Stream.lines(assert(child.stdout_stream)):next()
+    assert(line ~= nil, tostring(unread))
+    child_tree = ninep_client.new(Net.unix(tostring(line)), child.pid)
+    -- The child reads `echo` of this program, which reads `body` of the child.
+    assert(read_whole(child_tree!, "/echo") == "child(parent(of the child))")
+    assert(assert(child.stdin_stream):close())
+    assert(assert(child:wait()).ok)
+  end)
+end
+
+--- Another client of 9P2000.L gets Linux's errnos, and an end that sends no 9P loses its connection alone.
+local function test_a_client_of_the_plain_protocol(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local conn <close> = assert(Net.connect(address))
+    local frames = ninep.frames()
+    local function ask(frame: string): ninep.Message
+      assert(conn:write(frame))
+      while true do
+        local message = frames:next(ninep.MSIZE)
+        assert(message ~= nil)
+        if message ~= false then return message end
+        local data, why = conn:read()
+        assert(data ~= nil, tostring(why))
+        assert(data ~= false, "the server ended the connection")
+        frames:feed(data)
+      end
+    end
+    local function is_refused(reply: ninep.Message, errno: integer)
+      assert(reply.type == ninep.Rlerror and reply:int(1) == errno, ("%d %d"):format(reply.type, reply:int(1)))
+    end
+    is_refused(ask(ninep.encode(ninep.Tclunk, 1, { 1 })), 71)
+    assert(ask(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, "9P2000" })):str(2) == "unknown")
+    local version = ask(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, "9P2000.L" }))
+    assert(version:int(1) == 8192 and version:str(2) == "9P2000.L")
+    -- The attach name says which part of the tree is the root.
+    is_refused(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/none", 0 })), 2)
+    assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/body", 0 })).type == ninep.Rattach)
+    assert(ask(ninep.encode(ninep.Tlopen, 1, { 1, 0 })).type == ninep.Rlopen)
+    assert(ask(ninep.encode(ninep.Tread, 1, { 1, 1, 100 })):str(1) == "ello\n")
+    is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)
+    is_refused(ask(ninep.encode(ninep.Twrite, 1, { 1, 0, "x" })), 9)
+    is_refused(ask(ninep.encode(ninep.Tread, 1, { 7, 0, 100 })), 9)
+    -- A Tmkdir on a fid that is there.
+    is_refused(ask(string.pack("<I4BI2I4s2I4I4", 7 + 4 + 3 + 8, 72, 1, 1, "d", 0, 0)), 95)
+    assert(ask(ninep.encode(ninep.Tflush, 2, { 1 })).type == ninep.Rflush)
+    assert(ask(ninep.encode(ninep.Tclunk, 1, { 1 })).type == ninep.Rclunk)
+    -- Linux truncates a file with its times.
+    assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/body", 0 })).type == ninep.Rattach)
+    is_refused(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/body", 0 })), 9)
+    assert(ask(ninep.encode(ninep.Tlopen, 1, { 1, ninep.O_WRONLY })).type == ninep.Rlopen)
+    assert(ask(ninep.encode(ninep.Tsetattr, 1, { 1, 0x68, 0, 0, 0, 2, 0, 0, 0, 0 })).type == ninep.Rsetattr)
+    is_refused(ask(ninep.encode(ninep.Tsetattr, 1, { 1, 0x8, 0, 0, 0, -2, 0, 0, 0, 0 })), 22)
+    assert(ask(ninep.encode(ninep.Tclunk, 1, { 1 })).type == ninep.Rclunk)
+    assert(held.body == "he")
+    local other <close> = assert(Net.connect(address))
+    assert(other:write("GET / HTTP/1.1\r\n\r\n"))
+    assert(other:read() == false)
+    assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
+  end)
+end
+
+local function test_a_write_far_out_is_refused(tmp: string)
+  served(tmp, function(address: Net.Address, _: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = false }))
+    local done, why = open:write(1 << 50, "x")
+    assert(not done and why == "File too large", tostring(why))
+    local resized, _, _ = open:resize(1 << 50)
+    assert(not resized)
+    assert(open:write(6, "more"))
+    assert(open:close(true))
+    assert(read_whole(tree, "/body") == "hello\nmore")
+  end)
+end
+
+local function test_a_directory_of_many_names_is_listed_whole(tmp: string)
+  local names: mut {string} = {}
+  for i = 1, 3000 do
+    names[#names + 1] = ("name-%d-"):format(i) .. ("n"):rep(200)
+  end
+  Poll.run(function()
+    local directory <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return names end } end
+      return { read = function(): string return ("x"):rep(3000000) end }
+    end))
+    local tree = ninep_client.new(directory.server.listener.address, sys.getpid())
+    local listed = assert(tree:list("/"))
+    local count = 0
+    for _ in pairs(listed) do
+      count = count + 1
+    end
+    assert(count == 3000, tostring(count))
+    -- A file of more than one message, at its first read and at the next.
+    assert(#read_whole(tree, "/" .. names[1]!) == 3000000)
+    assert(#read_whole(tree, "/" .. names[1]!) == 3000000)
+    assert(#assert(Fs.list(tmp .. "/w")) == 3000)
+  end)
+end
+
+--- A function that waits is cancelled once nobody can have its answer: after a flush, and as the directory closes.
+local function test_a_slow_function_is_cancelled(tmp: string)
+  local seen: Held? = nil
+  served(tmp, function(address: Net.Address, held: Held)
+    seen = held
+    held.wait = LONG
+    local tree = ninep_client.new(address, sys.getpid())
+    local reads = Poll.spawn(function()
+      local _, _ = tree:open("/slow", { reads = true, writes = false, appends = false, empties = false })
+    end)
+    while held.slow == 0 do assert(Clock.sleep(Clock.ms(1))) end
+    reads:cancel()
+    while held.slow > 0 do assert(Clock.sleep(Clock.ms(1))) end
+    assert(read_whole(tree, "/body") == "hello\n")
+    local _ = Poll.spawn(function()
+      local _, _ = tree:open("/slow", { reads = true, writes = false, appends = false, empties = false })
+    end)
+    while held.slow == 0 do assert(Clock.sleep(Clock.ms(1))) end
+  end)
+  assert(seen!.slow == 0)
+end
+
+--- In the program that serves the files, a close ends a read that waits, too.
+local function test_a_close_ends_a_read_of_the_program_itself(tmp: string)
+  served(tmp, function(_: Net.Address, held: Held)
+    local fd = assert(sys.open(tmp .. "/w/event", sys.O_RDONLY))
+    local ended = false
+    local task = Poll.spawn(function()
+      local _, _ = sys.read(fd, 10)
+      ended = true
+    end)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(sys.close(fd))
+    assert(task:join())
+    assert(ended and held.open == 0)
+    -- The end of the directory ends this one.
+    local other = assert(sys.open(tmp .. "/w/event", sys.O_RDONLY))
+    local _ = Poll.spawn(function() local _, _ = sys.read(other, 10) end)
+    assert(Clock.sleep(Clock.ms(5)))
+  end)
+end
+
+--- A cancel leaves a file as it was or as it was to be, and never empty between them.
+local function test_a_replaced_file_is_never_left_empty(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local files = served_files.new(ninep_client.new(address, sys.getpid()), address, sys.getpid())
+    for turns = 0, 12 do
+      held.body = "precious"
+      local _, _ = files:unlink("/draft")
+      assert(files:make_temporary("/draft", 0x1a4))
+      local id = assert(files:open_path("/draft", { reads = false, writes = true, appends = false, empties = false }))
+      assert(files:count(id, 1))
+      assert(files:write(id, 0, "new"))
+      assert(files:count(id, -1))
+      local task = Poll.spawn(function() local _, _ = files:rename("/draft", "/body", false) end)
+      for _ = 1, turns do
+        assert(Clock.sleep(0))
+      end
+      task:cancel()
+      local _, _ = task:join()
+      assert(held.body == "precious" or held.body == "new", ("after %d turns: %q"):format(turns, held.body))
+    end
+  end)
+end
+
+--- A task that is killed while it sends breaks the connection, and the next call makes another. One that cannot wait for
+--- its turn to send is told so.
+local function test_a_message_that_is_cut_short_holds_up_nobody(tmp: string)
+  served(tmp, function(address: Net.Address, _: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = false }))
+    local writes = Poll.spawn(function() local _, _ = open:write(0, ("x"):rep(1 << 23)) end)
+    assert(Clock.sleep(0))
+    local refusal: string? = nil
+    coroutine.wrap(function()
+      local _, why = tree:look("/body")
+      refusal = tostring(why)
+    end)()
+    assert(refusal!:find("while a task sends to it", 1, true) ~= nil, tostring(refusal))
+    writes:kill()
+    assert(read_whole(tree, "/body") == "hello\n")
+  end)
+end
+
+local function test_what_a_file_cannot_give_is_refused_alone(tmp: string)
+  local kind = "file"
+  Poll.run(function()
+    local directory <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { ("n"):rep(70000), "a/b", "", "big" } end }
+      elseif path == "big" then
+        return {
+          open = function(_: Directory.How): Directory.Open
+            return { read = function(_: integer, _: integer): string return ("x"):rep(2000000) end }
+          end,
+        }
+      elseif path == "lost" then
+        return { read = function(): nil, Failure
+          return nil, Failure.system(sys.ECONNRESET, "backend")
+        end }
+      elseif path == "turns" then
+        if kind == "stream" then
+          return {
+            open = function(_: Directory.How): Directory.Open
+              local count = 0
+              return {
+                read = function(_: integer, _: integer): string
+                  assert(Clock.sleep(Clock.ms(5)))
+                  count = count + 1
+                  return "event " .. tostring(count)
+                end,
+              }
+            end,
+          }
+        end
+        if kind == "dir" then return { names = function(): {string} return {} end } end
+        return { read = function(): string return "text" end }
+      elseif path == "raises/below" then
+        error("a fault of the server")
+      elseif path == "raises" then
+        return { names = function(): {string} return {} end }
+      end
+      return nil
+    end))
+    local tree = ninep_client.new(directory.server.listener.address, sys.getpid())
+    local names = assert(tree:list("/"))
+    assert(names["big"] == "file" and next(names, "big") == nil and next(names) == "big")
+    local reads: FileTree.How = { reads = true, writes = false, appends = false, empties = false }
+    local big = assert(tree:open("/big", reads))
+    local none, why = big:read(0, 65536)
+    assert(none == nil and why == "the program that serves the file gave 2000000 bytes to a read of 65536", tostring(why))
+    local _, lost, errno = tree:open("/lost", reads)
+    assert(errno == sys.ECONNRESET, tostring(lost))
+    local _, below = tree:look("/raises/below/this")
+    assert(tostring(below):find("a fault of the server", 1, true) ~= nil, tostring(below))
+    -- A path that was read as a file, and is a directory now.
+    assert(read_whole(tree, "/turns") == "text")
+    kind = "dir"
+    assert(assert(tree:open("/turns", reads)).is_dir)
+    kind = "file"
+    assert(read_whole(tree, "/turns") == "text")
+    -- A read that waits holds up the first read, and not the open, and what it gives is not lost.
+    kind = "stream"
+    local stream = assert(tree:open("/turns", reads))
+    assert(stream:read(0, 5) == "event")
+    assert(stream:read(0, 5) == " 1")
+    assert(stream:read(0, 9) == "event 2")
+    assert(stream:close(true))
+    assert(big:close(true))
+  end)
+end
+
+--- What a killed task has open is closed, though it may not wait: at once, or once another task has sent its message.
+local function test_a_killed_task_closes_its_files(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local body = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = false }))
+    for _, sends in ipairs({ false, true }) do
+      local holds = Poll.spawn(function()
+        local open = assert(tree:open("/event", { reads = true, writes = false, appends = false, empties = false }))
+        local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
+        local _, _ = Clock.sleep(LONG)
+      end)
+      while held.open == 0 do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      local writes = Poll.spawn(function()
+        if sends then assert(body:write(0, ("x"):rep(1 << 20))) end
+      end)
+      assert(Clock.sleep(0))
+      holds:kill()
+      assert(writes:join())
+      while held.open > 0 do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+    end
+    -- The turn to send goes from one to the next as others are killed.
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 40 do
+      tasks[#tasks + 1] = Poll.spawn(function()
+        if i % 2 == 0 then
+          assert(body:write(0, ("x"):rep(200000)))
+        else
+          local open = assert(tree:open("/event", { reads = true, writes = false, appends = false, empties = false }))
+          local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
+          local _, _ = open:read(0, 10)
+        end
+      end)
+    end
+    for i = 1, 40, 2 do
+      assert(Clock.sleep(0))
+      tasks[i]!:kill()
+    end
+    for i = 2, 40, 2 do
+      assert(tasks[i]!:join())
+    end
+    assert(body:close(true))
+    while held.open > 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- None of the reads that were killed is left to take this.
+    local open = assert(tree:open("/event", { reads = true, writes = false, appends = false, empties = false }))
+    assert(held.events:send("one"))
+    assert(open:read(0, 10) == "one")
+    assert(open:close(true))
+  end)
+end
+
+--- In the program that serves the file: an event goes to who reads it, whatever ended the read before.
+local function test_no_event_is_lost_with_its_reader(tmp: string)
+  served(tmp, function(_: Net.Address, held: Held)
+    local fd = assert(sys.open(tmp .. "/w/event", sys.O_RDONLY))
+    local waits = Poll.spawn(function() local _, _ = sys.read(fd, 10) end)
+    assert(Clock.sleep(Clock.ms(2)))
+    waits:kill()
+    assert(held.events:send("one"))
+    assert(sys.read(fd, 10) == "one")
+    assert(held.events:send("two"))
+    local got = ""
+    -- A coroutine that a task made reads as well, where there is nothing to wait for.
+    coroutine.wrap(function() got = assert(sys.read(fd, 10)) end)()
+    assert(got == "two")
+    assert(sys.close(fd))
+  end)
+end
+
+--- A cancelled task writes what it wrote, in the program that serves the file too.
+local function test_a_cancelled_task_writes_what_it_wrote(tmp: string)
+  Poll.run(function()
+    local body = "old"
+    local directory <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return {} end } end
+      return {
+        write = function(data: string): (true) | (nil, Failure)
+          local slept, why = Clock.sleep(Clock.ms(5))
+          if slept == nil then return nil, why end
+          body = data
+          return true
+        end,
+      }
+    end))
+    assert(not directory.closed)
+    local task = Poll.spawn(function()
+      local file <close> = assert(Fs.open_write(tmp .. "/w/body"))
+      assert(file:write("new"))
+      local _, _ = Clock.sleep(LONG)
+    end)
+    assert(Clock.sleep(Clock.ms(5)))
+    task:cancel()
+    local _, _ = task:join()
+    assert(body == "new", body)
+  end)
+end
+
+local function test_a_read_can_close_its_directory(tmp: string)
+  Poll.run(function()
+    local directory: Directory.Served? = nil
+    directory = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return {} end } end
+      return {
+        open = function(_: Directory.How): Directory.Open
+          return {
+            read = function(_: integer, _: integer): string
+              directory!:close()
+              return "bye"
+            end,
+          }
+        end,
+      }
+    end))
+    local _, _ = Fs.read(tmp .. "/w/quit")
+    assert(directory!.closed and Fs.stat(tmp .. "/w") == nil)
+  end)
+end

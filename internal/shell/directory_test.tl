@@ -5,7 +5,6 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Poll = require("cosmic.poll")
 local Session = require("internal.shell.session")
-local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -55,8 +54,15 @@ local function test_a_shell_uses_the_files(tmp: string)
         return { names = function(): nil, Failure return nil, Failure.new("no list today") end }
       elseif path == "event" or path == "over" then
         return {
-          follow = function(reader: Stream.Writer)
-            if path == "event" then local _, _ = reader:write("one\ntwo\n") end
+          open = function(_: Directory.How): Directory.Open
+            local events: {string} = if path == "event" then { "one\n", "two\n" } else {} end
+            local read = 0
+            return {
+              read = function(_: integer, _: integer): string
+                read = read + 1
+                return events[read] or ""
+              end,
+            }
           end,
         }
       end
