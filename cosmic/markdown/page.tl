@@ -30,8 +30,7 @@ local Markdown = require("cosmic.markdown")
 local IMAGE <const> = "\u{FFFC}"
 
 local record Shapes
-  --- A part of the shown text that is from the source. If `long` is `taken`, each byte is the byte at the same distance
-  --- in the source. Otherwise the part stands as a whole for its source. The runs of a block rise in both texts.
+  --- A part of the shown text that is from the source. The runs of a block rise in both texts.
   record Run
     --- The first byte in the shown text of the block.
     at: integer
@@ -41,6 +40,9 @@ local record Shapes
     from: integer
     --- The number of bytes in the source.
     taken: integer
+    --- Whether the part stands as a whole for its source. Otherwise `long` is `taken`, and each byte is the byte at the
+    --- same distance in the source.
+    whole: boolean
   end
 
   --- A block of the page. The number of the block and its offset in the text are not here, because an edit ahead of it
@@ -111,11 +113,11 @@ local function drawn(node: Markdown.Node, draw?: Markdown.Draw): Block
     if from ~= nil and its ~= "" and from.length > 0 and from.offset >= past then
       local whole = from.kind ~= "text" or #its ~= from.length or its ~= from.text
       local last = runs[#runs]
-      if not whole and last ~= nil and last.long == last.taken and last.at + last.long == at and last.from + last.taken == from.offset then
+      if not whole and last ~= nil and not last.whole and last.at + last.long == at and last.from + last.taken == from.offset then
         table.remove(runs)
-        runs[#runs + 1] = { at = last.at, long = last.long + #its, from = last.from, taken = last.taken + #its }
+        runs[#runs + 1] = { at = last.at, long = last.long + #its, from = last.from, taken = last.taken + #its, whole = false }
       else
-        runs[#runs + 1] = { at = at, long = #its, from = from.offset, taken = from.length }
+        runs[#runs + 1] = { at = at, long = #its, from = from.offset, taken = from.length, whole = whole }
       end
       past = from.offset + from.length
     end
@@ -150,6 +152,7 @@ local class Page
   --- nil if nothing there is from the text.
   function source(self, first: Spot, past: Spot): integer?, integer?
     local all = self.document.blocks
+    if past.block == first.block and past.offset <= first.offset then return nil, nil end
     local from, stop: integer?, integer?
     for n = math.max(first.block, 1), math.min(past.block, #all) do
       local runs = self.blocks[n]!.runs
@@ -157,7 +160,7 @@ local class Page
       local run = runs[i]
       if run == nil then continue end
       if n == past.block and run.at >= past.offset then break end
-      from = all[n]!.offset - 1 + run.from + (if n == first.block and run.long == run.taken then math.max(first.offset - run.at, 0) else 0 end)
+      from = all[n]!.offset - 1 + run.from + (if n == first.block and not run.whole then math.max(first.offset - run.at, 0) else 0 end)
       break
     end
     if from == nil then return nil, nil end
@@ -166,7 +169,7 @@ local class Page
       local i = if n == past.block then first_of(runs, function(run: Run): boolean return run.at >= past.offset end) - 1 else #runs end
       local run = runs[i]
       if run == nil then continue end
-      stop = all[n]!.offset - 1 + run.from + (if n == past.block and run.long == run.taken then math.min(past.offset - run.at, run.long) else run.taken end)
+      stop = all[n]!.offset - 1 + run.from + (if n == past.block and not run.whole then math.min(past.offset - run.at, run.long) else run.taken end)
       break
     end
     if stop == nil or stop <= from then return nil, nil end
@@ -189,7 +192,7 @@ local class Page
       end)]
       if run == nil then continue end
       if base + run.from >= past then break end
-      first = { block = n, offset = run.at + (if run.long == run.taken then math.max(offset - base - run.from, 0) else 0 end) }
+      first = { block = n, offset = run.at + (if not run.whole then math.max(offset - base - run.from, 0) else 0 end) }
       break
     end
     if first == nil then return nil, nil end
@@ -198,7 +201,7 @@ local class Page
       local runs = self.blocks[n]!.runs
       local run = runs[first_of(runs, function(its: Run): boolean return base + its.from >= past end) - 1]
       if run == nil then continue end
-      last = { block = n, offset = run.at + (if run.long == run.taken then math.min(past - base - run.from, run.long) else run.long end) }
+      last = { block = n, offset = run.at + (if not run.whole then math.min(past - base - run.from, run.long) else run.long end) }
       break
     end
     return first, last
@@ -218,7 +221,7 @@ local class Page
     local base, into = block.offset - 1 + run.from, spot.offset - run.at
     if into <= 0 then return base end
     if into >= run.long then return base + run.taken end
-    return if run.long == run.taken then base + into else base end
+    return if not run.whole then base + into else base end
   end
 
   --- Returns the position on the page for the byte `offset` of the text. For a letter that the page shows, that is its
@@ -236,7 +239,7 @@ local class Page
     local into = at - run.from
     if into <= 0 then return { block = n, offset = run.at } end
     if into >= run.taken then return { block = n, offset = run.at + run.long } end
-    return { block = n, offset = run.at + (if run.long == run.taken then into else 0 end) }
+    return { block = n, offset = run.at + (if not run.whole then into else 0 end) }
   end
 end
 
@@ -249,7 +252,9 @@ end
 
 --- Reads `text` as a page. If `before` is the page of an earlier text, each block that did not change is the same table as
 --- there. `draw` shows a node in another way, as in [`Markdown.write`]. It must give the same pieces for the same node,
---- unless `stale` returns true for the block, which is then drawn again.
+--- unless `stale` returns true for the block, which is then drawn again. HTML that it makes itself must escape `<` and
+--- `>` also in attributes, and may name only the characters that [`Html.escape`] names, or give their numbers: the shown
+--- text is found from it. HTML that shows neither text nor an `<img>` has no place.
 function Module.read(text: string, before?: Page, draw?: Markdown.Draw, stale?: function(block: Block): boolean): Page
   local known: mut {Markdown.Node: Block} = {}
   if before ~= nil then
