@@ -872,7 +872,10 @@ local function serves_directory(): integer
                 if came == nil then return nil, why end
                 return "an event\n"
               end,
-              close = function() readers = readers - 1 end,
+              close = function(_: boolean): true
+                readers = readers - 1
+                return true
+              end,
             }
           end,
         }

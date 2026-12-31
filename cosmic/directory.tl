@@ -33,7 +33,7 @@
 ---   it comes, or hold a question and then its answer.
 ---
 --- What a function fails with reaches the program that made the call: its words, or the errno where it has one. A refused
---- `write` or `append` fails the close, which [`Fs.write`] and the shell tell of.
+--- `write` or `append` fails the close, which [`Fs.write`] and the shell tell of. So does a refused `close` of a [`Directory.Open`].
 ---
 --- What differs from a disk:
 ---
@@ -87,6 +87,7 @@ local class Served
     self.closed = true
     local files, server = self.files, self.server
     if files ~= nil then
+      files.ended = true
       volume_calls.close(files)
       local _ = volume_calls.unmount(files)
     end
@@ -140,8 +141,10 @@ local record Directory
     read?: function(at: integer, count: integer): (string) | (nil, Failure)
     --- Takes the bytes of one write.
     write?: function(data: string): (true) | (nil, Failure)
-    --- Called once, after the program closed the file or ended, and after each `read` that waited then.
-    close?: function()
+    --- Called once, after the program closed the file or ended, and after each `read` that waited then. `whole` is false
+    --- if the program ended or was cut off before it closed the file, if a write was refused, or if the directory closes
+    --- first: then what the program wrote can be a part. What this fails with fails the close of a program that wrote.
+    close?: function(whole: boolean): (true) | (nil, Failure)
   end
 end
 
@@ -232,6 +235,8 @@ local class OpenByProgram is FileTree.Open
   --- The tasks that read it. A read can wait for as long as it likes, and the close must end it.
   mut reads: mut {Poll.Task: boolean}
   mut closed: boolean
+  --- Whether a write was refused, so that not all is there.
+  mut lacks: boolean
 
   function look(self): (FileTree.Look) | (nil, string, integer)
     return self.its_look
@@ -272,7 +277,10 @@ local class OpenByProgram is FileTree.Open
     local write = self.its.write
     if write == nil then return false, refused(sys.EACCES) end
     local done, why, errno = guarded(function(): (true) | (nil, Failure) return write(data) end)
-    if done == nil then return false, why, errno end
+    if done == nil then
+      self.lacks = true
+      return false, why, errno
+    end
     return true
   end
 
@@ -284,7 +292,7 @@ local class OpenByProgram is FileTree.Open
     return true
   end
 
-  function close(self, _: boolean): (true) | (false, string, integer)
+  function close(self, keeps: boolean): (true) | (false, string, integer)
     self.closed = true
     local reads = self.reads
     self.reads = {}
@@ -302,8 +310,10 @@ local class OpenByProgram is FileTree.Open
     end
     local close = self.its.close
     if close == nil then return true end
-    local ran, raised = pcall(close)
-    if not ran then return false, tostring(raised), 0 end
+    local done, why, errno = to_its_end(function(): (true) | (nil, Failure)
+      return close(keeps and not self.lacks)
+    end)
+    if done == nil then return false, why, errno end
     return true
   end
 end
@@ -422,7 +432,7 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, its_look = look, its = its, reads = {}, closed = false }
+      local opened: OpenByProgram = { is_dir = false, its_look = look, its = its, reads = {}, closed = false, lacks = false }
       if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)

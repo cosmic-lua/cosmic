@@ -153,7 +153,13 @@ local class Session
       local task = request.reading
       if task ~= nil then tasks[#tasks + 1] = task end
     end
-    for _, lane in pairs(lanes) do
+    --- The files that the program closed before the connection ended, though no task has come to it yet.
+    local closed: mut {integer: boolean} = {}
+    for number, lane in pairs(lanes) do
+      local first, now = lane.queue[1], lane.request
+      if first ~= nil and first.message.type == ninep.Tclunk and (now == nil or now.message.type ~= ninep.Twrite) then
+        closed[number] = true
+      end
       lane.queue = {}
       local worker = lane.worker
       local task = if worker ~= nil then worker.task else nil end
@@ -162,8 +168,8 @@ local class Session
     for _, task in ipairs(tasks) do
       task:cancel()
     end
-    for _, lane in pairs(lanes) do
-      local _, _ = self:shut(lane, false)
+    for number, lane in pairs(lanes) do
+      local _, _ = self:shut(lane, closed[number] == true)
     end
     return tasks
   end

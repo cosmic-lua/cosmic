@@ -68,6 +68,8 @@ local class ServedFiles is MountedFiles.Files
   drafts: mut {string: Draft}
   handles: mut {integer: Handle}
   mut last: integer
+  --- Whether the directory closes, before the programs closed its files.
+  mut ended: boolean
 
   function node_of(self, path: string, look: FileTree.Look): Node
     local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
@@ -171,9 +173,9 @@ local class ServedFiles is MountedFiles.Files
     handle.users = handle.users + by
     if handle.users > 0 then return true end
     self.handles[id] = nil
-    local done, why, errno = handle.open:close(true)
-    if not done then return false, why, errno end
     local lost = handle.lost
+    local done, why, errno = handle.open:close(lost == nil and not self.ended)
+    if not done then return false, why, errno end
     if lost ~= nil then return false, lost.why, lost.errno end
     return true
   end
@@ -300,6 +302,7 @@ function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: 
     database_locks = {},
     drafts = {},
     handles = {},
+    ended = false,
     last = 0,
   }
 end

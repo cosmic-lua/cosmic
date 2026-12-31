@@ -86,7 +86,10 @@ local function served(tmp: string, does: function(Net.Address, Held))
                 held.written[#held.written + 1] = data
                 return true
               end,
-              close = function() held.open = held.open - 1 end,
+              close = function(_: boolean): true
+                held.open = held.open - 1
+                return true
+              end,
             }
           end,
         }
