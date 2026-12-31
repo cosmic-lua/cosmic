@@ -11,7 +11,7 @@ local INFERNO <const>: Transcript.Language = {
   name = "inferno",
   builtins = Run.builtins(),
   run = function(base: Shells.Shell, text: string): integer
-    return Run.start(base, { text = text, args = { "A", "B C" }, ends = false, prints = false })
+    return Run.start(base, { text = text, args = { "A", "B C" }, ends = false, prints = false, prompts = false })
   end,
 }
 
@@ -276,34 +276,43 @@ inferno: expr: division by zero
 [1]
 $ echo a=b
 inferno: -c:1: syntax error: a word with `=` in it needs quotes: write 'a=b'; an assignment is a command of its own
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ if (~ a b) echo c
 inferno: usage: if {condition} {commands} [{condition} {commands}]... [{others}]; `~` is no block
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ if {~ a b} {echo a} else {echo b}
 inferno: usage: if {condition} {commands} [{condition} {commands}]... [{others}]; `else` is no block
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ for x in a b; do echo $x; done
 inferno: usage: for name in [word...] {commands}
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ echo "hi there"
 inferno: -c:1: syntax error: only ' quotes text, as in 'two words'; `"` stands before a block, as in "{date}
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ echo $(ls)
 inferno: -c:1: syntax error: `$(` is not a form of this shell: write `{command} for the words that a command prints
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ echo {a
 > b
 inferno: -c:1: syntax error: the `{` that opens here is not closed
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ echo 'a
 inferno: -c:1: syntax error: the quote ' that opens here is not closed
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ export x
 inferno: export: this shell has no `export`; every program gets the variables: write name=value
 [127]
 $ [ a = a ] && echo yes; [ 'a = b' ]
 inferno: -c:1: syntax error: a word with `=` in it needs quotes: write '='; an assignment is a command of its own
+inferno: `cosmic sh --inferno --help` describes the language
 [1]
 $ run nosuch.sh; echo $status
 inferno: nosuch.sh: No such file or directory
