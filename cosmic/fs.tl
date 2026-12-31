@@ -73,11 +73,17 @@ local class Scratch
   end
 end
 
---- Flushes `fd` to storage. When fsync returns EINVAL or EOPNOTSUPP (for a device, a FIFO, or a filesystem without
---- sync), this succeeds because there is nothing to flush.
+--- Whether `errno` says that the file or its filesystem has no such call. macOS has ENOTSUP for that, a number of its own:
+--- its fsync of a pipe without a name gives it, such as the output of a program that another reads.
+local function is_unsupported(errno: integer): boolean
+  return errno == sys.EOPNOTSUPP or sys.errno_name(errno) == "ENOTSUP"
+end
+
+--- Flushes `fd` to storage. When fsync returns EINVAL or that it is not supported (for a device, a FIFO, or a filesystem
+--- without sync), this succeeds because there is nothing to flush.
 local function flush(fd: integer): (true) | (false, string, integer)
   local ok, why, errno = sys.fsync(fd)
-  if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
+  if ok or errno == sys.EINVAL or is_unsupported(errno) then return true end
   return false, why, errno
 end
 
@@ -989,7 +995,7 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
     local moved, move_why, move_errno = sys.rename_new(temporary, path)
     if moved then return keep_new(path) end
     why, errno = move_why, move_errno
-    if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
+    if errno == sys.EPERM or is_unsupported(errno) or errno == sys.EXDEV then
       local _, _ = sys.unlink(temporary)
       return exclusive_write(path, data, mode)
     end
