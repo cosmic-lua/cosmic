@@ -1046,6 +1046,36 @@ local function keeps()
   print(locked!.message)
 end
 
+--- How many files hold numbers, and how often each has its number.
+local FILES <const> = 5
+local TIMES <const> = 4000
+
+--- Writes files in a volume that has the disk of core/wasm/disk.mjs for itself, until it is stopped or has written `times`. At its start it
+--- holds what an earlier run left to what that one can have written.
+local function has_a_disk(times: integer): integer
+  local volume <close> = assert(Volume.open("/disk/disk.db", { key = string.rep("k", 32), exclusive = true }))
+  for _, row in ipairs(assert(volume.files.db:rows("PRAGMA integrity_check"))) do
+    assert(row:text(1) == "ok", row:text(1))
+  end
+  assert(volume:mount("/files"))
+  local had = if assert(Fs.status("/files/n")).exists then assert(math.tointeger(tonumber(assert(Fs.read("/files/n"))))) else 0 end
+  -- The file of a number is written before the number is, so the one of the next may be there.
+  for n = math.max(1, had - FILES + 1), had do
+    local held = assert(Fs.read("/files/" .. tostring(n % FILES)))
+    local may = if n == had - FILES + 1 then had + 1 else n end
+    assert(held == tostring(n):rep(TIMES) or held == tostring(may):rep(TIMES), "the file of " .. tostring(n) .. " holds something else")
+  end
+  print("had " .. tostring(had))
+  for n = had + 1, had + times do
+    assert(Fs.write("/files/" .. tostring(n % FILES), tostring(n):rep(TIMES)))
+    assert(Fs.write("/files/n", tostring(n)))
+    -- As the program waits, the disk keeps what it wrote.
+    assert(Clock.sleep(1))
+    print("did " .. tostring(n))
+  end
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "works" or word == "keeps" then
@@ -1074,6 +1104,7 @@ local function main(words: {string}): integer
   if word == "readers" then return reads_and_counts() end
   if word == "log" then return has_a_log() end
   if word == "logs" then return logs() end
+  if word == "disk" then return has_a_disk(assert(math.tointeger(tonumber(words[2])))) end
   if word == "halves" then return reads_after_halves() end
   if word == "halfway" then return stops_halfway() end
   if word == "counts" then return counts() end

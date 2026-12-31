@@ -18,6 +18,7 @@ import {tmpdir} from 'node:os';
 import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
+import {Disk} from './disk.mjs';
 import {Keys, Signer} from './keys.mjs';
 import {offerSockets} from './sockets.mjs';
 import {fetching} from './worker_http.mjs';
@@ -37,7 +38,8 @@ const random = below => {
 // what the disk still takes. As in Chrome, an open file takes twice what it had when it needs more, or is
 // refused, and gives that back only as it is closed; with `exact` it takes what it is long.
 const pools = new Map(), storage = {stopped: false, calls: Infinity, room: Infinity, exact: false};
-class Stop extends Error {}
+// As the browser's own errors are, one that a program is told of as an error of the disk.
+class Stop extends DOMException {}
 const resized = (bytes, size) => {
   const copy = new Uint8Array(size);
   copy.set(bytes.subarray(0, size));
@@ -920,6 +922,34 @@ async function crashes() {
   assert.deepEqual(took.map(({kind, code, signal}) => [kind, code, signal]), [['program', -1, 6]]);
 }
 
+/** A program that has a disk goes on after a stop at any call of the storage, or after the storage was full, with all that it had written as it
+ *  last waited. */
+async function disks() {
+  const compiled = await WebAssembly.compile(readFileSync(program)), stops = 40;
+  let last = 0, rounds = 0;
+  pools.delete('disk');
+  state = 7;
+  for (let i = 0; i < stops; i++) {
+    const disk = await Disk.open('disk'), said = [];
+    const full = i % 4 === 3;
+    if (full) storage.room = random(1_500_000); else storage.calls = random(90);
+    let kept = last;
+    const host = new Host({workers: inWorker, args: ['page', 'disk', '60'], out: (fd, bytes) => { said.push(bytes); if (fd === 1 && !storage.stopped) kept = Math.max(kept, ...Array.from(Buffer.from(bytes).toString().matchAll(/did (\d+)\n/g), ([, n]) => Number(n))); }});
+    host.mount('/disk', disk);
+    host.stdin.opened(); host.stdin.end();
+    const code = await host.run(compiled).catch(error => { if (!storage.stopped) throw error; }), text = Buffer.concat(said).toString(), had = text.match(/^had (\d+)$/m)?.[1];
+    if (!storage.stopped && !full) assert.equal(code, 0, text);
+    assert(had !== undefined || storage.stopped || full, `stop ${i}: ${text}`);
+    if (had !== undefined) { rounds++; assert(Number(had) >= last, `stop ${i}: ${last} was written, and ${had} is there`); }
+    last = kept;
+    if (storage.stopped || full) afterStop(i % 2 === 1); else { storage.calls = Infinity; disk.close(); }
+  }
+  assert(rounds > stops / 3 && last > 2 * stops, `${rounds} starts, ${last} written`);
+  await assert.rejects((async () => { const one = await Disk.open('disk'); try { await Disk.open('disk'); } finally { one.close(); } })(), /open in another tab/);
+  console.log(`host_check: a disk had ${last} writes over ${stops} stops`);
+  pools.delete('disk');
+}
+
 /** A machine that one page saves goes on in the next, where that has the same program, files and policy and wants it, and once. `compiled` is the bare core, and `database` the program. */
 async function saves(compiled, database) {
   const said = [];
@@ -1376,6 +1406,7 @@ if (program) {
   }
   await computes();
   await crashes();
+  await disks();
   assert(again > 0, 'no worker ran a second program');
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
