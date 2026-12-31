@@ -851,28 +851,29 @@ end
 local OUTPUT_PART <const> = 64 * 1024
 
 --- Returns the stored text for output `id` from sessions.db (referenced by notes on truncated output, such as "kept
---- as output 17"). Holds the full tool output except for run outputs over 64KB, where only the first 16KB and last
+--- as output k3x9a7bq"). Holds the full tool output except for run outputs over 64KB, where only the first 16KB and last
 --- 48KB are kept; non-UTF-8 bytes are replaced. Reads outputs from any session, as Host.history does, so a forked
 --- session can read outputs from its source session. Raises on failure as "host: output: ...".
 --- @entry an agent's snippet calls it by name
-function Host.output(id: integer): string
+function Host.output(id: string): string
+  local named = " FROM outputs WHERE id = " .. Sqlite.literal(id)
   local function rows_of(query: string): {Host.Row}
     local rows, why = objects("history", { query = query })
     if rows == nil then error("host: output: " .. tostring(why):gsub("^host: history: ", ""), 3) end
     return rows
   end
-  local sized = rows_of("SELECT length(text) AS n FROM outputs WHERE id = " .. tostring(id))[1]
+  local sized = rows_of("SELECT length(text) AS n" .. named)[1]
   local n = if sized ~= nil then sized["n"] else nil end
   if not (n is integer) then
-    error("host: output: no output " .. tostring(id) .. " in sessions.db", 2)
+    error("host: output: no output " .. id .. " in sessions.db", 2)
   end
   local parts: mut {string} = {}
   for start = 1, n, OUTPUT_PART do
     local row = rows_of("SELECT substr(text, " .. tostring(start) .. ", " .. tostring(OUTPUT_PART) ..
-        ") AS part FROM outputs WHERE id = " .. tostring(id))[1]
+        ") AS part" .. named)[1]
     local part = if row ~= nil then row["part"] else nil end
     if not (part is string) then
-      error("host: output: output " .. tostring(id) .. " changed as it was read", 2)
+      error("host: output: output " .. id .. " changed as it was read", 2)
     end
     parts[#parts + 1] = part
   end

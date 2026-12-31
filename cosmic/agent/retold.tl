@@ -1,5 +1,5 @@
 --- The conversation of an agent, for a program that keeps its own one and is told only what is new, such as the Claude
---- Code of [`cosmic.agent.claude_code`] and the Antigravity of [`cosmic.agent.antigravity`].
+--- Code of [`cosmic.agent.claude_code`].
 
 local Compaction = require("cosmic.agent.compaction")
 local Json = require("cosmic.json")

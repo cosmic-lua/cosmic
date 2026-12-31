@@ -846,8 +846,8 @@ end
 
 --- What sessions.db holds, as Host.history tells the model.
 local KEPT_TABLES <const> = "Tables: sessions (id, cwd, started (Unix time), model); messages (session, seq, " ..
-  "message: the API's JSON); outputs (id, session, tool, input (JSON), text, is_error); outputs_fts, trigram " ..
-  "FTS5 over outputs.text (rowid = outputs.id): outputs_fts MATCH '\"some text\"' (3 characters or more), " ..
+  "message: the API's JSON); outputs (number (their order), id, session, tool, input (JSON), text, is_error); outputs_fts, trigram " ..
+  "FTS5 over outputs.text (rowid = outputs.number): outputs_fts MATCH '\"some text\"' (3 characters or more), " ..
   "snippet(outputs_fts, 0, '>>', '<<', '...', 64), ORDER BY rank. ?1 is this session's id."
 
 --- Returns the run tool's description rendered from its template, with or without `commands`.

@@ -564,3 +564,31 @@ local function test_a_child_outlives_the_directory(tmp: string)
     assert(Fs.stat(at) == nil)
   end)
 end
+
+--- A program that starts in a served directory asks nothing of it before it runs, also where a volume is within it. One
+--- that is not there or a file is refused.
+local function test_a_program_starts_there(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local asked = 0
+    local at = tmp .. "/w"
+    local _ <close> = assert(Directory.serve(at, function(path: string): Directory.File?
+      asked = asked + 1
+      if path == "body" then return { read = function(): string return "text" end } end
+      return if path == "" then { names = function(): {string} return { "body" } end } else nil end
+    end))
+    local volume <close> = assert(Volume.open(tmp .. "/volume.db"))
+    assert(volume:mount(at .. "/sub"))
+    local where: Child.Options = { cwd = at, stdout = "capture", timeout_ns = LONG }
+    local read = assert(Child.run({ program, "read", "body" }, where))
+    assert(read.stdout == "text\n", read.stdout)
+    asked = 0
+    local ran = assert(Child.run({ program, "upper" }, { ...where, stdin = "null" }))
+    assert(ran.ok)
+    assert(asked == 1, "the starter alone looks, but there were " .. tostring(asked) .. " questions")
+    for _, name in ipairs({ "none", "body" }) do
+      local none, _ = Child.run({ program, "upper" }, { ...where, cwd = at .. "/" .. name })
+      assert(none == nil, name)
+    end
+  end)
+end
