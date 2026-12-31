@@ -112,6 +112,36 @@ local class Bytes
   end
 end
 
+--- An open directory, which only says what it is.
+local class OpenDirectory is Open
+  is_dir: boolean
+  its_look: Look
+
+  function look(self): (Look) | (nil, string, integer)
+    return self.its_look
+  end
+
+  function read(self, _: integer, _: integer): (string) | (nil, string, integer)
+    return nil, sys.errno_message(sys.EISDIR), sys.EISDIR
+  end
+
+  function write(self, _: integer, _: string): (true) | (false, string, integer)
+    return false, sys.errno_message(sys.EISDIR), sys.EISDIR
+  end
+
+  function resize(self, _: integer): (true) | (false, string, integer)
+    return false, sys.errno_message(sys.EISDIR), sys.EISDIR
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    return true
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    return true
+  end
+end
+
 local record FileTree
   type Bytes = Bytes
   type Kind = Kind
@@ -119,6 +149,12 @@ local record FileTree
   type How = How
   type Open = Open
   type Tree = Tree
+end
+
+--- An open directory, of which `look` is known.
+function FileTree.directory(look: Look): Open
+  local open: OpenDirectory = { is_dir = true, its_look = look }
+  return open
 end
 
 --- The bytes `text`, for a file that starts with them.

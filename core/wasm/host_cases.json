@@ -96,6 +96,13 @@
     "the child's turn true 0",
     "stopped 130"
   ],
+  "programs": [
+    "listed 2",
+    "child true running /data idle",
+    "ns {\"from\":\"127.0.0.1:PORT\",\"path\":\"/prog\"}",
+    "ended by 15",
+    "then ENOENT"
+  ],
   "serve": [
     "taken EADDRINUSE, elsewhere EADDRNOTAVAIL",
     "socket file by its name, taken EADDRINUSE",

@@ -26,7 +26,7 @@ local type Wire = ninep.Wire
 
 --- The words of a question that did not reach the server, as it has ended, and of one that it may have done: the connection
 --- ended before the answer. Their errnos are ECONNREFUSED and ECONNRESET, so that a caller can tell them apart. A server
---- that ended since the last question is only found by the next one. [`Client.walked`] asks that one again if it changes
+--- that ended since the last question is only found by the next one. [`Client.walked_again`] asks that one again if it changes
 --- nothing; any other has the second.
 local GONE <const>, LOST <const> = "the program that serves these files has ended", "the program that serves these files ended before it answered"
 
@@ -660,7 +660,7 @@ local class Client is FileTree.Tree
   --- and the fid, which the caller must close. It is closed here where any of that is refused. With `guesses`, the last
   --- two are an open and a read of a file that was steady. If it is not any more, which can hold the read up, the last
   --- value is where the reply to that comes.
-  function walk(self, path: string, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
+  function walked(self, path: string, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
       (nil, string, integer)
     local session, no_session, session_errno = self:connection()
     if session == nil then return nil, no_session, session_errno end
@@ -717,24 +717,24 @@ local class Client is FileTree.Tree
     return nil, why!, errno!
   end
 
-  --- As [`Client.walk`]. With `again`, for questions that change nothing: if the connection was there before and has
+  --- As [`Client.walked`]. With `again`, for questions that change nothing: if the connection was there before and has
   --- ended, as where the server was started again, it connects and asks once more. An open to read counts as one, also of a
   --- file that a service makes something new for, such as `new/ctl`: where the connection ended and not the service, an
   --- unused one can stay.
-  function walked(self, path: string, again: boolean, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
+  function walked_again(self, path: string, again: boolean, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
       (nil, string, integer)
     local had = self.session
     local lived = had ~= nil and not had.gone
-    local replies, session, fid, later = self:walk(path, guesses, ...)
+    local replies, session, fid, later = self:walked(path, guesses, ...)
     if replies ~= nil then return replies, session, fid, later end
     if again and lived and had!.gone and fid ~= sys.EINTR then
-      return self:walk(path, guesses, ...)
+      return self:walked(path, guesses, ...)
     end
     return nil, session, fid
   end
 
   function look(self, path: string): (FileTree.Look) | (nil, string, integer)
-    local replies, session, fid = self:walked(path, true, false, function(tag: integer, fid: integer): string
+    local replies, session, fid = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
       return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
     end)
     if replies == nil then return nil, session, fid end
@@ -748,7 +748,7 @@ local class Client is FileTree.Tree
       local session = self.session
       return ninep.encode(ninep.Treaddir, tag, { fid, offset, (if session ~= nil then session.msize else ninep.LEAST end) - ninep.HEAD })
     end
-    local replies, session, fid = self:walked(path, true, false, function(tag: integer, fid: integer): string
+    local replies, session, fid = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
       return ninep.encode(ninep.Tlopen, tag, { fid, 0 })
     end, entries_at)
     if replies == nil then return nil, session, fid end
@@ -849,7 +849,7 @@ local class Client is FileTree.Tree
     if how.reads then makes[#makes + 1] = reads end
     -- A guess that fails is followed by a whole open below. An open to write may have been done.
     local harmless = mode == nil and not how.writes
-    local replies, session, fid, later = self:walked(path, harmless, mode ~= nil, table.unpack(makes))
+    local replies, session, fid, later = self:walked_again(path, harmless, mode ~= nil, table.unpack(makes))
     if replies == nil then
       if mode == nil or fid == sys.EINTR then return nil, session, fid end
       -- What is there now may be no such file any more.

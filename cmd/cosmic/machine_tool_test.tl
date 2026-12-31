@@ -5,13 +5,15 @@ local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local type Failure = require("cosmic.failure")
+local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Service = require("cosmic.service")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -446,4 +448,28 @@ local function test_the_tailnet_as_files(tmp: string)
   assert(client:status("sh") ~= 0)
   assert(client.said["sh:1"] == "ctl\nevent\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
   assert(client.said["sh:2"]!:find("ctl takes up, down, logout and exit NAME, not reboot", 1, true) ~= nil, client.said["sh:2"])
+end
+
+--- The programs of a machine see each other, start commands, and have the services of this computer, also if the machine has
+--- a home of its own on a disk.
+local function test_programs_commands_and_services_as_files(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Env.all()
+  env["HOME"] = tmp .. "/home"
+  env["XDG_STATE_HOME"] = nil
+  assert(Fs.mkdirs(tmp .. "/home/.local/state/cosmic/srv"))
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/home/.local/state/cosmic/srv/notes.sock"),
+      Service.folder({ today = Service.file({ read = function(): string return "a note\n" end }) })))
+    for _, words in ipairs({ { "machine" }, { "machine", "disk.db" } }) do
+      local started = Test.cosmic(words, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+      local child = assert(Child.start(started.argv, started.options))
+      local client <close>: Client = { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
+      client:ask({ id = "sh", start = { words = { "sh", "-c",
+        "ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; " ..
+          "grep -c /prog /prog/$$/ns; cat /n/notes/today" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      assert(client.said["sh:1"] == "ctl\nns\nstatus\n1\n1\na note\n", client.said["sh:1"])
+    end
+  end)
 end

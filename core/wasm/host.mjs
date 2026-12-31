@@ -2181,6 +2181,8 @@ export class Host {
 
   /** What is ready to be read once the process `one` has ended. */
   exit(one) { return {kind: 'stream', holders: 0, exits: one, chunk: new Uint8Array(), readable: () => one.status !== null, writable: () => false, close() {}, read: () => 0, write: () => refuse(E.BADF)}; }
+  /** Whether this program may signal another, and so know of it. One that is held signals what is held as it is: itself, and what it started. */
+  signals_to({parent, host}) { return this.policies.every(one => host ? host.policies.includes(one) : parent === this.pid); }
   /** The files of /dev/process/, by which core/wasm/process.c asks for processes: what is asked is done as the file is
    *  opened, or, where a program is handed over, as the answer is read. */
   process(what) {
@@ -2247,12 +2249,20 @@ export class Host {
         const one = shared.of(this.pid, number(0))[0] ?? refuse(E.SRCH);
         return this.exit(one);
       }
+      // Those that this program may signal, by number, and what one is: its parent, its group, whether it has ended, and its words
+      // and its environment, a list each.
+      case 'list': return says([...shared.table.values()].filter(one => this.signals_to(one)).map(one => one.pid).join(' '));
+      case 'about': {
+        const one = shared.table.get(number(0));
+        if (!one || !this.signals_to(one)) refuse(E.SRCH);
+        const {args = [], env = {}} = (one.status === null && one.host) || {}, list = Object.entries(env).map(entry => entry.join('='));
+        return says([one.parent, one.group, Number(one.status !== null), args.length, ...args, ...list].map(word => word + '\0').join(''));
+      }
       case 'kill': {
         const pid = number(0), signal = number(1), named = [...shared.table.values()].filter(one => pid > 0 ? one.pid === pid : one.group === -pid);
         if (!(Number.isInteger(signal) && signal >= 0 && signal <= 64)) refuse(E.INVAL);
         if (named.length === 0) refuse(E.SRCH);
-        // One that is held signals what is held as it is: itself, and what it started.
-        const all = named.filter(({parent, host}) => this.policies.every(one => host ? host.policies.includes(one) : parent === this.pid));
+        const all = named.filter(one => this.signals_to(one));
         if (all.length === 0) refuse(E.PERM);
         // Those a program ignores unless it asks for them: SIGCHLD, SIGCONT, SIGURG and SIGWINCH.
         if (signal !== 0 && ![17, 18, 23, 28].includes(signal)) for (const {host} of all) {

@@ -23,6 +23,7 @@
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
+--- - [`cosmic.service.programs`] has the programs that run here as files.
 --- - [`cosmic.service.commands`] has the commands of this computer as files.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
 
@@ -374,20 +375,27 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
   end })
 end
 
---- Returns the path of the socket for the service `name`: `srv/NAME.sock` in the folder `cosmic` of [`Fs.state_dir`],
---- which is `~/.local/state/cosmic`, and `/srv/NAME` in a web page or its app. Makes the folders. Returns nil and a Failure
---- if they cannot be made.
-function Service.socket(name: string): (string) | (nil, Failure)
-  if Wasm.here then
-    local made, unmade = Fs.mkdirs("/srv")
-    if made == nil then return nil, unmade end
-    return "/srv/" .. name
+--- Returns the folder with the sockets of the services: `srv` in the folder `cosmic` of [`Fs.state_dir`], which is
+--- `~/.local/state/cosmic`, and `/srv` in a web page or its app. Makes the folder. Returns nil and a Failure if it cannot be
+--- made.
+function Service.sockets(): (string) | (nil, Failure)
+  local folder = "/srv"
+  if not Wasm.here then
+    local state, why = Fs.state_dir("cosmic")
+    if state == nil then return nil, why end
+    folder = state .. "/srv"
   end
-  local state, why = Fs.state_dir("cosmic")
-  if state == nil then return nil, why end
-  local made, unmade = Fs.mkdirs(state .. "/srv", 0x1c0)
+  local made, unmade = Fs.mkdirs(folder, 0x1c0)
   if made == nil then return nil, unmade end
-  return state .. "/srv/" .. name .. ".sock"
+  return folder
+end
+
+--- Returns the path of the socket for the service `name` in [`Service.sockets`]: `NAME.sock`, or `NAME` in a web page or its
+--- app.
+function Service.socket(name: string): (string) | (nil, Failure)
+  local folder, why = Service.sockets()
+  if folder == nil then return nil, why end
+  return folder .. "/" .. name .. (if Wasm.here then "" else ".sock" end)
 end
 
 --- Listens at `address`, or else at [`Service.socket`] of `name`, and serves what `make` returns until SIGHUP, SIGINT or
