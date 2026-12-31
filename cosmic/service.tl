@@ -18,7 +18,7 @@
 ---
 --- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
 --- - [`Service.log`] is a text that only grows. It has two files: one that ends as any file does, for `cat` and `grep`,
----   and one that waits at its end for more, which a listing leaves out.
+---   and one that waits at its end for more.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
@@ -101,16 +101,15 @@ local class Log
 
   --- Returns the log as a file that ends where the log ends now.
   function file(self): Directory.File
-    return { size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
+    return { mode = 0x124, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): string return self:part(at, count) end }
     end }
   end
 
   --- Returns the log as a file that waits at its end for more, until the log has ended. It has the bytes of [`Log.file`]
-  --- at the same offsets, so a reader that was away goes on where it stopped. A listing leaves it out
-  --- ([`Directory.File`]).
+  --- at the same offsets, so a reader that was away goes on where it stopped.
   function follow(self): Directory.File
-    return { unlisted = true, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
+    return { mode = 0x124, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
         return self:read(at, count)
       end }
@@ -180,7 +179,7 @@ end
 --- with its first word and with the rest of the line. The write fails with the first Failure of `takes`, and the lines
 --- after that one are not taken. Each write has whole lines, as `echo model opus > ctl` writes them.
 function Service.control(says: function(): string, takes: function(name: string, value: string): (true) | (nil, Failure)): Service.At
-  return Service.file({ open = function(_: Directory.How): Directory.Open
+  return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
     -- A program that writes and then reads has an offset after its own words, so the file counts for it.
     local text: string? = nil
     local given = 0
@@ -212,7 +211,7 @@ end
 --- The program reads that log to its end, and can then write the next text. A program that has written nothing reads
 --- the log that `last` returns, or nothing if there is none.
 function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Failure), last: function(): Service.Log?): Service.At
-  return Service.file({ open = function(_: Directory.How): Directory.Open
+  return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
     local pieces: mut {string} = {}
     local answer: Service.Log? = nil
     local given = 0

@@ -42,7 +42,8 @@
 ---   of events is of no use there.
 ---   TODO: hand on what comes as it comes, once a program that serves a terminal's files needs it.
 --- - No file is made, removed or renamed there, and none is locked. The function decides which there are.
---- - A size is 0 until the file is open, and for one with `open` it stays 0. Every time is now.
+--- - A size is 0 until the file is open, and for one with `open` it is what `size` says. A time is now unless `modified`
+---   says another.
 ---
 --- Two programs can each serve files that the other reads. A call that waits for the other program lets the other tasks
 --- run, and those that answer are among them. Outside [`Poll.run`] such a call holds the program, as a call of the system
@@ -117,9 +118,18 @@ local record Directory
     open?: function(how: How): (Open) | (nil, Failure)
     --- The number of bytes that a file with `open` has now, for `ls` and for a program that reads from the end. 0 if nil.
     size?: function(): integer
-    --- Whether a listing leaves the file out. Its path works. This is for a file that waits, or that does something when it
-    --- is opened, so that a program that reads a whole tree, such as `grep -r`, does not open it.
-    unlisted?: boolean
+    --- The permission bits of a file with `open`, for `ls`: 0x1a4 (rw-r--r--) if nil. They only tell: what the file can do
+    --- is what its [`Open`] has.
+    mode?: integer
+    --- When it changed last, in nanoseconds since 1970 ([`cosmic.clock`]). Now if nil.
+    modified?: function(): integer
+  end
+
+  --- What [`Directory.mount`] takes.
+  record MountOptions
+    --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
+    --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil.
+    part?: string
   end
 
   --- What a program opens a file for.
@@ -191,14 +201,18 @@ end
 
 --- What `file` is, as a program sees it.
 local function look_of(file: Directory.File): FileTree.Look
-  if file.names ~= nil then return { kind = "dir", mode = 0x16d, size = 0, steady = false } end
+  local changed = file.modified
+  local modified = if changed ~= nil then changed() else nil end
+  if file.names ~= nil then
+    return { kind = "dir", mode = 0x16d, size = 0, steady = false, modified = modified }
+  end
   if file.open ~= nil then
     local size = file.size
-    return { kind = "file", mode = 0x1a4, size = if size ~= nil then size() else 0 end, steady = false }
+    return { kind = "file", mode = file.mode or 0x1a4, size = if size ~= nil then size() else 0 end, steady = false, modified = modified }
   end
   local reads = if file.read ~= nil then 0x124 else 0 end
   local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
-  return { kind = "file", mode = reads | writes, size = 0, steady = true }
+  return { kind = "file", mode = reads | writes, size = 0, steady = true, modified = modified }
 end
 
 --- An open directory, which only says what it is.
@@ -405,8 +419,8 @@ local class Functions is FileTree.Tree
     local kinds: mut {string: FileTree.Kind} = {}
     for _, name in ipairs(listed) do
       if FileTree.is_name(name) then
-        local found, _, _ = self:found((if path == "/" then "" else path end) .. "/" .. name)
-        if found ~= nil and found.unlisted ~= true then kinds[name] = look_of(found).kind end
+        local found, _, _ = self:look((if path == "/" then "" else path end) .. "/" .. name)
+        if found ~= nil then kinds[name] = found.kind end
       end
     end
     return kinds
@@ -504,14 +518,20 @@ end
 ---
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
-function Directory.mount(directory: string, address: Net.Address): (Directory.Served) | (nil, Failure)
+function Directory.mount(directory: string, address: Net.Address, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
+  local part = if options ~= nil then options.part else nil end
+  for name in (part or ""):gmatch("[^/]+") do
+    if not FileTree.is_name(name) then
+      error("directory: '" .. name .. "' is no name in a part", 2)
+    end
+  end
   -- TODO: keep the name of a service and look its address up at each connection, once services have names (/srv/NAME): on
   -- another computer the address means something else.
   local path = address.path
   -- A program that this one starts can have another directory.
   local named: Net.Address = if path == nil or path:sub(1, 1) == "/" then address
     else { ...address, path = assert(sys.getcwd()) .. "/" .. path } end
-  local files = served_files.away(named, 0)
+  local files = served_files.away(named, 0, part)
   local mounted, why, errno = volume_calls.mount(files, directory, true)
   if not mounted then return nil, Failure.of_errno(errno, why, directory) end
   return { files = files, server = nil, folder = nil, closed = false }

@@ -47,11 +47,9 @@ local function served(tmp: string, body: function(string))
   Poll.run(function()
     local made = assert(AgentService.new({ answers = answers, tools = { "own" }, settings = { tools = "own" } }, tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
-    local approvals <close> = assert(Directory.serve(tmp .. "/allow", made.approvals))
     body(tmp .. "/n")
     made.close()
     files:close()
-    approvals:close()
   end)
 end
 
@@ -197,13 +195,13 @@ local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
     local talk = begun(at)
     local id = talk:match("[^/]+$")!
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "archive new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "archive confirm new")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
     assert(assert(Fs.read(talk .. "/ctl")):find("id " .. id, 1, true) ~= nil)
     assert(Fs.append(talk .. "/cons", "hello"))
     assert(Fs.read(talk .. "/cons") == "You said: hello")
     assert(#assert(Fs.list(at .. "/archive")) == 0)
-    assert(#assert(Fs.list(at)) == 3)
+    assert(#assert(Fs.list(at)) == 4)
   end)
 end
 
@@ -219,25 +217,93 @@ local function test_a_failed_answer_fails_the_read_and_says_why(tmp: string)
   end)
 end
 
-local function test_a_question_waits_for_the_approvals(tmp: string)
+local function test_confirm_has_the_questions_of_all_and_decides(tmp: string)
+  served(tmp, function(at: string)
+    local one, two = begun(at), begun(at)
+    local first, second = one:match("[^/]+$")!, two:match("[^/]+$")!
+    local function line(id: string): string
+      return '{"talk":"' .. id .. '","id":"c1","name":"run","input":{"line":"ls"}}\n'
+    end
+    local file <close> = assert(Fs.open_read(at .. "/confirm"))
+    local got = ""
+    local reader = Poll.spawn(function()
+      while #got < 2 * #line(first) do
+        local part = file:read(1000)
+        if not (part is string) then error("confirm ended") end
+        got = got .. part
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(10)))
+    assert(got == "", "nothing waits")
+    assert(Fs.append(one .. "/cons", "tool"))
+    has(tmp, one, "question:c1")
+    assert(Fs.append(two .. "/cons", "tool"))
+    assert(reader:join())
+    assert(got == line(first) .. line(second), got)
+    assert(Fs.read(one .. "/status") == "state asking\nturn 1\nwaiting 0\n", assert(Fs.read(one .. "/status")))
+    -- One that opens later has what waits still.
+    local function now(): string
+      local late <close> = assert(Fs.open_read(at .. "/confirm"))
+      local part = late:read(1000)
+      return if part is string then part else "" end
+    end
+    assert(now() == got)
+    local here, unheard = Fs.append(one .. "/ctl", "allow c1\n")
+    assert(here == nil and tostring(unheard):find("no such command", 1, true) ~= nil, "ctl does not decide")
+    for _, words in ipairs({ "allow c1", "allow " .. first .. " c2", "allow none1 c1", "allow " .. first }) do
+      local other, unknown = Fs.append(at .. "/confirm", words .. "\n")
+      assert(other == nil and tostring(unknown):find("no call waits", 1, true) ~= nil, words)
+    end
+    assert(Fs.append(at .. "/confirm", "allow " .. first .. " c1\n"))
+    assert(Fs.read(one .. "/cons") == "")
+    assert(told(tmp, one) == "ask:tool call:c1 question:c1 result:a b end", told(tmp, one))
+    assert(now() == line(second))
+    assert(Fs.append(at .. "/confirm", "deny " .. second .. " c1 not now\n"))
+    assert(Fs.read(two .. "/cons") == "")
+    assert(told(tmp, two) == "ask:tool call:c1 question:c1 result:not now end", told(tmp, two))
+    local again, why = Fs.append(at .. "/confirm", "allow " .. first .. " c1\n")
+    assert(again == nil and tostring(why):find("no call waits", 1, true) ~= nil)
+    -- A stop takes its question back.
+    assert(Fs.append(one .. "/cons", "tool"))
+    while assert(Fs.read(one .. "/status")):find("asking", 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.append(one .. "/ctl", "stop\n"))
+    local none = Fs.read(one .. "/cons")
+    assert(none == nil)
+    assert(Fs.append(at .. "/confirm", "allow " .. first .. " c1\n") == nil)
+  end)
+end
+
+local function test_status_says_what_goes_on(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
-    for words, result in pairs({ ["allow c1"] = "a b", ["deny c1 not now"] = "not now" }) do
-      assert(Fs.append(talk .. "/cons", "tool"))
-      has(tmp, talk, "question:c1")
-      local allow = tmp .. "/allow/" .. talk:match("[^/]+$")!
-      assert(table.concat(assert(Fs.list(tmp .. "/allow")), " ") == talk:match("[^/]+$"))
-      assert(Fs.read(allow) == '{"id":"c1","input":{"line":"ls"},"name":"run"}\n')
-      local here, unheard = Fs.append(talk .. "/ctl", words .. "\n")
-      assert(here == nil and tostring(unheard):find("no such command", 1, true) ~= nil, "ctl does not decide")
-      local other, unknown = Fs.append(allow, "allow c2\n")
-      assert(other == nil and tostring(unknown):find("no call waits", 1, true) ~= nil)
-      assert(Fs.append(allow, words .. "\n"))
-      assert(Fs.read(talk .. "/cons") == "")
-      assert(told(tmp, talk) == "ask:tool call:c1 question:c1 result:" .. result .. " end", told(tmp, talk))
-      assert(#assert(Fs.list(tmp .. "/allow")) == 0, "nothing waits")
-      talk = begun(at)
+    assert(Fs.read(talk .. "/status") == "state idle\nturn 0\nwaiting 0\n")
+    assert(Fs.append(talk .. "/cons", "wait"))
+    has(tmp, talk, "so far")
+    assert(Fs.append(talk .. "/cons", "second"))
+    assert(Fs.read(talk .. "/status") == "state busy\nturn 1\nwaiting 1\n")
+    assert(Fs.append(talk .. "/ctl", "stop\n"))
+    assert(Fs.read(talk .. "/cons") == nil)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(Fs.read(talk .. "/status") == "state idle\nturn 2\nwaiting 0\n")
+  end)
+end
+
+local function test_delete_ends_the_answer_and_removes_all(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    assert(Fs.append(talk .. "/cons", "linger"))
+    has(tmp, talk, "so far")
+    local file <close> = assert(Fs.open_read(talk .. "/cons"))
+    assert(Fs.append(talk .. "/ctl", "delete\n"))
+    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 3)
+    assert(log_of(tmp, talk) == "")
+    local part, why = file:read(100)
+    while part is string do
+      part, why = file:read(100)
     end
+    assert(part == nil and tostring(why):find("was deleted", 1, true) ~= nil, tostring(why))
   end)
 end
 
@@ -267,10 +333,10 @@ local function test_the_log_ends_and_only_ctl_begins(tmp: string)
     assert(Fs.read(talk .. "/cons") == "You said: hello")
     local log = assert(Fs.read(talk .. "/log"))
     assert(log == log_of(tmp, talk) and assert(Fs.stat(talk .. "/log")).size == #log)
-    assert(#assert(Fs.list(at .. "/new")) == 0 and assert(Fs.stat(at .. "/new/ctl")).kind == "file")
-    assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl log")
+    assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
+    assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl follow log status")
     local none = Fs.append(at .. "/new/log", "x")
-    assert(none == nil and #assert(Fs.list(at)) == 3)
+    assert(none == nil and #assert(Fs.list(at)) == 4)
   end)
 end
 
