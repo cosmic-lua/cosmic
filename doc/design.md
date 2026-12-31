@@ -222,8 +222,10 @@ of one host. Programs reach it with `tcp:` and a loopback address, and
 the page reaches it through the host's `connect`, so a web server runs
 unchanged. Its connections do not report the peer's port or user, and
 they close both directions together.
-A Unix socket opens `unix:<path>`, and the path may be a link to it. The
-page puts one at a path (`offer_socket`), where a program finds it as a
+The socket file of a program that listens at a path is a plain file that
+names a port of this loopback, past those of an address. Any other Unix
+socket opens `unix:<path>`, and the path may be a link to it. The page
+puts one at a path (`offer_socket`), where a program finds it as a
 file too. [`core/wasm/sockets.mjs`] does that in `/run` with the sockets
 of `cosmic machine --page`.
 
@@ -399,12 +401,24 @@ commit. Each block is sealed with XChaCha20-Poly1305 and bound to its
 pool, file, and offset. This does
 not hide or detect file counts, file lengths, rollback to an older copy
 of a file or block, or file truncation. Other code in the same origin is
-trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
-random points and verifies the remaining state.
+trusted.
+
+`Disk` ([`core/wasm/disk.mjs`]) is a second store, for one database that
+one program has for itself ([`Volume.open`] with `exclusive`). The program
+that will own a page's storage is to use it, and nothing does yet.
+SQLite keeps a write-ahead log there, which needs no shared memory with
+one owner. That log says which commits are whole, so the store has none
+of its own, and no cipher either: the volume's key seals the pages. It
+gathers the pages of a commit into one write of
+the log. In Chromium, a small file is written in 1.8 ms, against 3.6 ms in
+`PrivateFiles`, and one of 256 kB in 7 ms, against 14.
+
+[`core/wasm/host_check.mjs`] interrupts both stores at random points and
+verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
-persist across a reload, and where the app starts with its server
-stopped.
+persist across a reload, where a worker that writes to a `Disk` is ended
+at random moments, and where the app starts with its server stopped.
 
 A reload ends every worker of a page. `Host.save` writes the whole
 machine into the pool first, and `Host.resume` goes on from there in the
@@ -2583,6 +2597,7 @@ with the status `proposed`.
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
 [`core/wasm/app/offline.js`]: ../core/wasm/app/offline.js
+[`core/wasm/disk.mjs`]: ../core/wasm/disk.mjs
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_cases.json`]: ../core/wasm/host_cases.json
@@ -2699,4 +2714,5 @@ with the status `proposed`.
 [`Store.holds`]: ../cosmic/store.tl
 [`Store.host_program`]: ../cosmic/store.tl
 [`Store.own_database`]: ../cosmic/store.tl
+[`Volume.open`]: ../cosmic/volume.tl
 [`X509.decode`]: ../cosmic/x509.tl

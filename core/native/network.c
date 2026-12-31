@@ -8,6 +8,7 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -280,7 +281,8 @@ static bool loopback (const char *host) {
 }
 
 /* Listens at the port that `words`, `<host>:<port>:<most>`, names, 0 for a
- * free one. */
+ * free one. One past 65535 is that of a socket file
+ * (internal/cosmic/page_stream.tl). */
 static uint32_t listening (cosmic_host *host, const char *words, struct open **out) {
   char name[64], *end;
   const char *last = strrchr(words, ':'), *middle = last;
@@ -290,7 +292,7 @@ static uint32_t listening (cosmic_host *host, const char *words, struct open **o
   name[middle - words] = '\0';
   long port = strtol(middle + 1, &end, 10), most = strtol(last + 1, NULL, 10);
   unsigned char bytes[4];
-  if (end != last || port < 0 || port > 65535 || most < 1 || (name[0] != '[' && inet_pton(AF_INET, name, bytes) != 1)) return W_INVAL;
+  if (end != last || port < 0 || port > INT_MAX || most < 1 || (name[0] != '[' && inet_pton(AF_INET, name, bytes) != 1)) return W_INVAL;
   if (!loopback(name) && strcmp(name, "0.0.0.0") != 0 && strcmp(name, "[::]") != 0) return W_ADDRNOTAVAIL;
   return host_listens(host, (int)port, (size_t)most, out);
 }
@@ -366,7 +368,7 @@ uint32_t host_open_url (program *p, const char *url, struct open **out) {
     if (colon == NULL || colon == url + 4 || (size_t)(colon - url - 4) >= sizeof name) return W_INVAL;
     memcpy(name, url + 4, (size_t)(colon - url - 4));
     port = atoi(colon + 1);
-    if (port < 1 || port > 65535) return W_INVAL;
+    if (port < 1) return W_INVAL;
     size_t length = strlen(name);
     if (name[0] == '[' && (length < 3 || name[length - 1] != ']')) return W_INVAL;
   }
@@ -377,6 +379,8 @@ uint32_t host_open_url (program *p, const char *url, struct open **out) {
     (*out)->pair = number;
     return 0;
   }
+  /* The port of a socket file, which no system has. */
+  if (tcp && port > 65535) return host_errno(ECONNREFUSED);
   int fd = host->open_url == NULL ? -ENOENT : host->open_url(host->data, url, held, named);
   if (fd >= 0) {
     *out = host_opened(IS_SOCKET, host_owns(fd), true);

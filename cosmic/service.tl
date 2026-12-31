@@ -32,6 +32,7 @@ local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
+local Wasm = require("internal.cosmic.wasm")
 
 --- The file of [`Service.event`].
 local function growth(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
@@ -343,8 +344,14 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
 end
 
 --- Returns the path of the socket for the service `name`: `srv/NAME.sock` in the folder `cosmic` of [`Fs.state_dir`],
---- which is `~/.local/state/cosmic`. Makes the folders. Returns nil and a Failure if they cannot be made.
+--- which is `~/.local/state/cosmic`, and `/srv/NAME` in a web page or its app. Makes the folders. Returns nil and a Failure
+--- if they cannot be made.
 function Service.socket(name: string): (string) | (nil, Failure)
+  if Wasm.here then
+    local made, unmade = Fs.mkdirs("/srv")
+    if made == nil then return nil, unmade end
+    return "/srv/" .. name
+  end
   local state, why = Fs.state_dir("cosmic")
   if state == nil then return nil, why end
   local made, unmade = Fs.mkdirs(state .. "/srv", 0x1c0)
