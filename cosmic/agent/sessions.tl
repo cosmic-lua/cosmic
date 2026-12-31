@@ -639,6 +639,21 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
   return out
 end
 
+--- Deletes session `id` with all that was kept for it. It cannot be undone.
+function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
+  return db:transact(function(): (true) | (nil, Failure)
+    for _, sql in ipairs({
+        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', id, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
+        "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
+        "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
+        "DELETE FROM sessions WHERE id = ?1" }) do
+      local done, why = db:run(sql, { { text = id } })
+      if done == nil then return nil, why end
+    end
+    return true
+  end)
+end
+
 --- Returns the number of messages in session `id`.
 function Sessions.count(db: Sqlite.Handle, id: string): (integer) | (nil, Failure)
   local rows, why = db:rows("SELECT count(*) FROM messages WHERE session = ?1", { { text = id } })

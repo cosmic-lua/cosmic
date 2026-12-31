@@ -301,6 +301,11 @@ local class Talk
 end
 
 local record AgentService
+  --- The questions that a `confirm` has. [`cosmic.agent.files`] has one of its own.
+  type Confirms = Confirms
+  --- One of them, from [`Confirms.add`].
+  type Question = Question
+
   --- The answer to a question about a call.
   record Verdict
     --- Whether the call may go on.
@@ -455,6 +460,12 @@ local class Turn is AgentService.Turn
   end
 end
 
+--- Returns the questions of a new `confirm`, with none in them.
+function AgentService.confirms(): AgentService.Confirms
+  local confirms: Confirms = { waiting = {}, last = 0, grown = Poll.notifier() }
+  return confirms
+end
+
 --- Refuses a text that comes while the service ends.
 local function refused_at_end(): (nil, Failure)
   return nil, Failure.new("the service ended")
@@ -466,7 +477,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   --- The conversations that were used since the service began.
   local talks: mut {string: Talk} = {}
   local closed = false
-  local confirms: Confirms = { waiting = {}, last = 0, grown = Poll.notifier() }
+  local confirms = AgentService.confirms()
 
   local function answered(talk: Talk, one: Waiting)
     talk.halted = nil

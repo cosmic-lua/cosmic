@@ -268,3 +268,24 @@ local function test_a_session_is_found_by_the_mark_of_its_first_prompt()
   assert(Sessions.fork(db, first, "/c", "m", 1))
   assert(Sessions.marked(db, "mark-1") == first and Sessions.marked(db, "mark-2") == false)
 end
+
+local function test_a_session_is_deleted_with_all_it_has(tmp: string)
+  local db <close> = assert(Sessions.open(tmp .. "/a.db"))
+  for _, id in ipairs({ "gone1", "kept1" }) do
+    assert(Sessions.start(db, "/", "m", 1, id))
+    assert(Sessions.add(db, id, { role = "user", content = "hello" }, "m"))
+    assert(Sessions.output(db, id, { tool = "run", input = "{}", text = "needle " .. id, is_error = false, call = "c1" }))
+    assert(Sessions.keep_allowed(db, id, "push", "x"))
+    assert(Sessions.keep_push(db, id, "o/r", "b", "c"))
+    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }))
+  end
+  assert(Sessions.delete(db, "gone1"))
+  assert(Sessions.began(db, "gone1") == false and Sessions.began(db, "kept1") == 1)
+  for _, name in ipairs({ "messages", "outputs", "pushed", "allowed", "served" }) do
+    local row = assert(db:one("SELECT count(*), min(session) FROM " .. name))
+    assert(row:integer(1) == 1 and row:text(2) == "kept1", name)
+  end
+  -- The index of the outputs has the other one alone.
+  assert(assert(db:one("SELECT count(*) FROM outputs_fts WHERE outputs_fts MATCH 'needle'")):integer(1) == 1)
+  assert(db:exec("INSERT INTO outputs_fts (outputs_fts) VALUES ('integrity-check')"))
+end

@@ -37,7 +37,7 @@ local function main(words: {string}): integer
       end
     else
       local id = assert(assert(Fs.read(at .. "/index")):match('"id":"(%w+)"'))
-      while Fs.read(at .. "/" .. id .. "/status") ~= '{"status":"done"}\n' do
+      while Fs.read(at .. "/" .. id .. "/status") ~= "state idle\nwaiting 0\n" do
         assert(Clock.sleep(Clock.ms(5)))
       end
       print(id)

@@ -95,7 +95,7 @@ end
 --- Begins a conversation with `model`, and returns its directory.
 local function begin(at: string, model: string): string
   local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
-  assert(sys.write(ctl, if model ~= "" then "model " .. model .. "\n" else "\n" end))
+  assert(sys.write(ctl, if model ~= "" then "model " .. model .. "\n" else "dir /\n" end))
   local said = assert(sys.read(ctl, 100))
   assert(sys.close(ctl))
   return at .. "/" .. assert(said:match("^id (%w+)\n"))
@@ -106,6 +106,9 @@ local function has(path: string, want: string)
   local said = assert(Fs.read(path))
   assert(said == want, path .. " says:\n" .. said)
 end
+
+--- What `status` says of a conversation that has no answer to give.
+local IDLE <const> = "state idle\nwaiting 0\n"
 
 local function ask(talk: string, text: string): string
   assert(Fs.write(talk .. "/cons", text))
@@ -121,14 +124,14 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     return turn:reply("Two files, says " .. (turn.settings["model"] or "nobody"))
   end, function(m: Machine)
     local talk = begin(m.at, "echo/tiny")
-    assert(Fs.read(talk .. "/status") == '{"status":"waits"}\n')
+    has(talk .. "/status", IDLE)
     assert(Fs.read(talk .. "/body") == "")
     assert(ask(talk, "What is\nhere?") == "Let me look.Two files, says tiny")
     local body = "> What is\n> here?\n\nLet me look.\n\n```call\nrun {\"code\":\"What is\\nhere?\"}\n```\n\n```result\ntwo\nfiles\n```\n\nTwo files, says tiny\n"
     for _ = 1, 2 do
       has(talk .. "/body", body)
-      assert(Fs.read(talk .. "/status") == '{"status":"done"}\n')
-      has(m.at .. "/index", '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","status":"done"}\n')
+      has(talk .. "/status", IDLE)
+      has(m.at .. "/index", '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","state":"idle"}\n')
       assert(Fs.read(talk .. "/cons") == "Let me look.Two files, says tiny")
       m.again(function() end)
     end
@@ -136,23 +139,24 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     assert(ask(talk, "And now?") == "Let me look.Two files, says large")
     local _, why = Fs.write(talk .. "/ctl", "model claude/opus\n")
     assert(tostring(why):find("begin a new one for claude/opus", 1, true) ~= nil, tostring(why))
-    local names: mut {string} = { talk:sub(-8), "index", "new" }
+    local names: mut {string} = { talk:sub(-8), "confirm", "index", "new" }
     names[#names + 1] = "archive"
     table.sort(names)
-    -- To read in new/ begins nothing.
-    has(m.at .. "/new/ctl", "")
+    -- To read in new/ leaves nothing in the listing, but the id is good.
+    local id = assert(assert(Fs.read(m.at .. "/new/ctl")):match("^id (%w+)\n$"))
+    has(m.at .. "/" .. id .. "/status", IDLE)
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
     -- What is archived is out of the listing, and its files are still there.
     assert(Fs.write(talk .. "/ctl", "archive\n"))
     for _ = 1, 2 do
-      assert(table.concat(assert(Fs.list(m.at)), " ") == "archive index new")
+      assert(table.concat(assert(Fs.list(m.at)), " ") == "archive confirm index new")
       has(m.at .. "/index", "")
-      has(m.at .. "/archive/" .. talk:sub(-8) .. "/status", '{"status":"done"}\n')
-      has(talk .. "/status", '{"status":"done"}\n')
+      has(m.at .. "/archive/" .. talk:sub(-8) .. "/status", IDLE)
+      has(talk .. "/status", IDLE)
       m.again(function() end)
     end
     assert(ask(talk, "Back?") == "Let me look.Two files, says large")
-    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 4)
+    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 5)
   end)
 end
 
@@ -178,9 +182,9 @@ local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
       assert(goes_on[1]!:send(true))
       assert(Clock.sleep(Clock.ms(20)))
     end)
-    has(talk .. "/status", '{"status":"works"}\n')
+    assert(assert(Fs.read(talk .. "/status")):find("state busy", 1, true) ~= nil)
     assert(goes_on[1]!:send(true))
-    while Fs.read(talk .. "/status") ~= '{"status":"done"}\n' do
+    while Fs.read(talk .. "/status") ~= IDLE do
       assert(Clock.sleep(Clock.ms(1)))
     end
     local answer = "one \n\n```call\nrun \"%s\"\n```\n\n```result\nok\n```\n\ntwo three"
@@ -209,7 +213,7 @@ local function test_a_failure_has_its_reason(tmp: string)
     assert(Fs.write(talk .. "/cons", "hello"))
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("no more words", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", '{"status":"failed","why":"no more words"}\n')
+    has(talk .. "/status", IDLE .. "why no more words\n")
     has(talk .. "/body", "> hello\n\nso far\n")
     -- A service that has the conversation no more.
     assert(Fs.write(talk .. "/cons", "wait"))
@@ -231,7 +235,7 @@ local function comes(path: string, want: string)
   end
 end
 
-local ASKS <const> = '{"questions":[{"id":"c1","input":{"line":"ls"},"name":"run"}],"status":"asks"}\n'
+local ASKS <const> = "state asking\nwaiting 0\n"
 
 local function test_a_question_and_a_stop(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
@@ -245,28 +249,40 @@ local function test_a_question_and_a_stop(tmp: string)
     -- The question is there again after a start.
     m.again(function() end)
     comes(talk .. "/status", ASKS)
-    assert(Fs.write(talk .. "/ctl", "deny c1 not now\n"))
+    local id = talk:sub(-8)
+    -- Only `confirm` says yes, and it has the conversation's id here.
+    local _, refused = Fs.write(talk .. "/ctl", "allow c1\n")
+    assert(tostring(refused):find("no such command: allow", 1, true) ~= nil, tostring(refused))
+    local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDWR))
+    local line = '{"id":"c1","input":{"line":"ls"},"name":"run","talk":"' .. id .. '"}\n'
+    assert(sys.read(confirm, 1000) == line)
+    assert(sys.write(confirm, "deny " .. id .. " c1 not now\n"))
     has(talk .. "/cons", "no, not now")
+    local _, none = Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n")
+    assert(tostring(none):find("no call waits at", 1, true) ~= nil, tostring(none))
     -- A stop ends the answer and the texts that wait, but not one that comes right after it.
     assert(Fs.write(talk .. "/cons", "two"))
     assert(Fs.write(talk .. "/cons", "three"))
-    comes(talk .. "/status", ASKS)
+    comes(talk .. "/status", "state asking\nwaiting 1\n")
+    assert(sys.read(confirm, 1000) == line)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     assert(Fs.write(talk .. "/cons", "four"))
     while assert(Fs.read(talk .. "/body")):find("> four", 1, true) == nil do
       assert(Clock.sleep(Clock.ms(1)))
     end
     comes(talk .. "/status", ASKS)
-    assert(Fs.write(talk .. "/ctl", "allow c1\n"))
+    assert(sys.read(confirm, 1000) == line)
+    assert(sys.close(confirm))
+    assert(Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n"))
     has(talk .. "/cons", "yes")
-    comes(talk .. "/status", '{"status":"done"}\n')
+    comes(talk .. "/status", IDLE)
     has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> three\n\n> four\n\nyes\n")
     assert(Fs.write(talk .. "/cons", "five"))
     comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     local _, stopped = Fs.read(talk .. "/cons")
     assert(tostring(stopped):find("stopped", 1, true) ~= nil, tostring(stopped))
-    comes(talk .. "/status", '{"status":"stopped"}\n')
+    comes(talk .. "/status", IDLE .. "why stopped\n")
     -- What is no UTF-8 leaves the other files whole.
     assert(Fs.write(m.at .. "/" .. begin(m.at, "echo"):sub(-8) .. "/ctl", "dir /a\xff\n"))
     assert(assert(Fs.read(m.at .. "/index")):find("/a\u{FFFD}", 1, true) ~= nil)
@@ -288,16 +304,16 @@ local function test_a_service_that_starts_again_drops_what_waits(tmp: string)
     m.restart()
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("the service ended", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", '{"status":"failed","why":"the service ended"}\n')
+    has(talk .. "/status", IDLE .. "why the service ended\n")
     -- A text that is no UTF-8 has its answer too.
     assert(ask(talk, "a\xffb") == "said a\u{FFFD}b")
     -- The same text again, over a start of the machine.
     assert(Fs.write(talk .. "/cons", "slow"))
     assert(Fs.write(talk .. "/cons", "yes"))
     m.again(function() end)
-    comes(talk .. "/status", '{"status":"works"}\n')
+    comes(talk .. "/status", "state busy\nwaiting 1\n")
     assert(Fs.write(talk .. "/ctl", "stop\n"))
-    comes(talk .. "/status", '{"status":"stopped"}\n')
+    comes(talk .. "/status", IDLE .. "why stopped\n")
     assert(ask(talk, "yes") == "said yes")
   end)
 end
@@ -318,9 +334,11 @@ local function test_two_questions(tmp: string)
     local function waits_for(ids: string)
       while true do
         local got: mut {string} = {}
-        for id in assert(Fs.read(talk .. "/status")):gmatch('"id":"(%w+)"') do
+        local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDONLY))
+        for id in assert(sys.read(confirm, 1000)):gmatch('"id":"(%w+)"') do
           got[#got + 1] = id
         end
+        assert(sys.close(confirm))
         table.sort(got)
         if table.concat(got, " ") == ids then return end
         assert(Clock.sleep(Clock.ms(1)))
@@ -328,13 +346,14 @@ local function test_two_questions(tmp: string)
     end
     assert(Fs.write(talk .. "/cons", "go"))
     waits_for("a1 b1")
-    assert(Fs.write(talk .. "/ctl", "allow a1\n"))
+    local allow = "allow " .. talk:sub(-8)
+    assert(Fs.write(m.at .. "/confirm", allow .. " a1\n"))
     waits_for("a2 b1")
-    assert(Fs.write(talk .. "/ctl", "allow b1\n"))
+    assert(Fs.write(m.at .. "/confirm", allow .. " b1\n"))
     waits_for("a2")
     m.again(function() end)
     waits_for("a2")
-    assert(Fs.write(talk .. "/ctl", "allow a2\n"))
+    assert(Fs.write(m.at .. "/confirm", allow .. " a2\n"))
     has(talk .. "/cons", "over")
   end)
 end
@@ -371,10 +390,45 @@ local function test_a_text_that_was_never_sent(tmp: string)
       local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
       assert(Sessions.serve(db, { ...assert(Sessions.served(db))[1]!, asked = { "lost" } }))
     end)
-    has(talk .. "/status", '{"status":"works"}\n')
+    has(talk .. "/status", "state busy\nwaiting 1\n")
     assert(Fs.write(talk .. "/ctl", "stop\n"))
-    has(talk .. "/status", '{"status":"done"}\n')
+    has(talk .. "/status", IDLE)
     assert(ask(talk, "two") == "said two")
+  end)
+end
+
+--- A conversation that is deleted is gone here and at the service, also in the middle of an answer.
+local function test_a_conversation_is_deleted(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("so far"))
+    local verdict, why = turn:question("c1", "run", turn.text)
+    if verdict == nil then return nil, why end
+    return true
+  end, function(m: Machine)
+    local talk, other = begin(m.at, "echo"), begin(m.at, "echo")
+    assert(Fs.write(other .. "/cons", "one"))
+    comes(other .. "/status", ASKS)
+    assert(Fs.write(talk .. "/cons", "one"))
+    assert(Fs.write(talk .. "/cons", "two"))
+    comes(talk .. "/status", "state asking\nwaiting 1\n")
+    local cons <close> = assert(Fs.open_read(talk .. "/cons"))
+    local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
+    assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
+    assert(Fs.write(talk .. "/ctl", "delete\n"))
+    local _, why = cons:read(100)
+    assert(tostring(why):find("deleted", 1, true) ~= nil, tostring(why))
+    for _ = 1, 2 do
+      assert(Fs.read(talk .. "/body") == nil)
+      assert(table.concat(assert(Fs.list(m.at)), " "):find(talk:sub(-8), 1, true) == nil)
+      local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDONLY))
+      local waits = assert(sys.read(confirm, 1000))
+      assert(waits:find(other:sub(-8), 1, true) ~= nil and waits:find(talk:sub(-8), 1, true) == nil, waits)
+      assert(sys.close(confirm))
+      m.again(function() end)
+    end
+    local there = assert(Fs.list(tmp .. "/n"))
+    assert(#there == 4, table.concat(there, " "))
+    assert(Fs.write(other .. "/ctl", "stop\n"))
   end)
 end
 
@@ -392,7 +446,7 @@ local function test_a_close_while_a_text_is_sent(tmp: string)
       m.again(function() end)
       assert(writing:join())
     end
-    comes(talk .. "/status", '{"status":"done"}\n')
+    comes(talk .. "/status", IDLE)
     local body = assert(Fs.read(talk .. "/body"))
     for i = 0, 5 do
       local _, count = body:gsub("> text " .. tostring(i) .. "\n", "")
