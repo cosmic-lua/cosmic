@@ -25,11 +25,13 @@ at 127.0.0.1, and sends a request with another `Host` to that origin.
 - `GET /sockets/NAME` opens a WebSocket that carries the bytes of the
   socket. The answer is 404 if there is no such socket, and 403 for a
   page of another origin. An app can leave out `Origin`.
+- `GET /services` and `GET /services/NAME` do the same for
+  [the services](#the-services).
 - Every other GET is for a file of the page. The host gets it from
   `https://use.cosmic.as` and returns it with its status and headers,
   also where that is a redirect.
 
-The requests for sockets need the cookie. Without it, the answer is 401,
+The requests for sockets and services need the cookie. Without it, the answer is 401,
 and its text says where to sign in: `Sign in at URL`.
 
 ## the page
@@ -87,6 +89,20 @@ longer one.
 
 For `/sockets/NAME`, the host makes a new connection to a Unix socket
 and carries the bytes as they are.
+
+## the services
+
+A service speaks 9P2000.L, and the page has its files at `/n/NAME`.
+`GET /services` returns the names as `{"services": ["notes"]}`: only
+those that the person named at the start of the host. `/services/NAME`
+opens a WebSocket whose binary messages carry the bytes of 9P, cut
+anywhere. The end of either connection ends the other one.
+
+The host puts a name of its own in each Tattach and Tauth, in place of
+the name of the user (`uname`), and `0xffffffff` in place of the number
+(`n_uname`). `cosmic machine --page` uses `page-` and 8 digits of the
+SHA-256 of the session. So a service knows who calls, whatever the page
+says.
 
 ## the socket computer
 
@@ -173,6 +189,8 @@ serves the socket: `--socket claude.sock`.
 - `computer`, if the page needs no program of the computer. `/sockets`
   then does not name it.
 - All other sockets.
+- The services. `/services` must then answer `{"services": []}`, and not
+  with a file of the page.
 - The fields and lines of [`cosmic.machine`] that are not on this page:
   `terminal`, `key`, `service` and `sign`. The page does not send them.
 - The code and the passkey, if something in front of the host already
@@ -182,7 +200,7 @@ serves the socket: `--socket claude.sock`.
 
 [host.py](host.py) is one file with all that a host needs. It needs
 Python 3.9 or later, no package, and no cosmic on your computer. It
-takes the options of `cosmic machine --page`:
+takes the options of `cosmic machine --page`, but for `--service`:
 
 ```text
 python3 host.py --page 2676 --socket cert.sock
@@ -202,8 +220,9 @@ If the page does not load because of `CERTIFICATE_VERIFY_FAILED`, your
 Python has no root certificates. On a Mac with the Python of python.org,
 run `Install Certificates.command` from its folder in Applications.
 
-This host is simpler than the reference in three ways:
+This host is simpler than the reference in four ways:
 
+- It has no services.
 - While the program at a Unix socket takes no bytes, the host does not
   see that the page is gone. The connection then stays open until that
   program goes on or ends.

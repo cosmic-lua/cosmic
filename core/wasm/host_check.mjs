@@ -20,6 +20,7 @@ import {deflateSync} from 'node:zlib';
 import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
 import {Disk} from './disk.mjs';
 import {Keys, Signer} from './keys.mjs';
+import {offerServices} from './services.mjs';
 import {offerSockets} from './sockets.mjs';
 import {fetching} from './worker_http.mjs';
 
@@ -900,6 +901,32 @@ async function sockets() {
   } finally { [globalThis.WebSocket, globalThis.location] = before; }
 }
 
+/** A program has the services of the page's host in /srv, and so at /n. Here each leads to a port of the page. */
+async function services() {
+  const said = [], opened = [];
+  class Host_ {
+    static OPEN = 1;
+    bufferedAmount = 0;
+    constructor(url) {
+      Object.assign(this, {url, readyState: 0}); opened.push(url);
+      const stream = {opened() {}, push: bytes => this.onmessage({data: bytes.slice().buffer}), finish() {}, end: () => this.close(), fail: () => this.close()};
+      setTimeout(() => { this.readyState = 1; this.to = host.connect(564, stream); this.onopen(); }, 5);
+    }
+    send(bytes) { this.to.write(bytes); }
+    close() { if (this.readyState === 3) return; this.readyState = 3; this.to?.close(); setTimeout(() => this.onclose({wasClean: true}), 5); }
+  }
+  const host = new Host({workers, args: ['page', 'services'], out: (_, bytes) => said.push(bytes)});
+  const before = [globalThis.WebSocket, globalThis.location];
+  Object.assign(globalThis, {WebSocket: Host_, location: {href: 'http://localhost:8100/worker.js'}});
+  try {
+    offerServices(host, ['old']);
+    offerServices(host, ['my notes', 'other']);
+    assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(said).toString());
+    assert.equal(Buffer.concat(said).toString(), 'services my notes, other\nread body 300000\n');
+    assert.deepEqual(opened, ['ws://localhost:8100/services/my%20notes']);
+  } finally { [globalThis.WebSocket, globalThis.location] = before; }
+}
+
 /** A program mounts files at a `wss:` address, for which it uses a WebSocket of the browser. Here that leads to a port of the page. */
 async function websocket() {
   const said = [], opened = [];
@@ -1407,6 +1434,7 @@ if (program) {
     await programs();
     await parts();
     await websocket();
+    await services();
     if (Host.PAUSES || workers) await offered(), await sockets(); else console.log('host_check: files that the page answers, and a wait in C for another program, were not tried in one worker: this Node cannot pause a program');
   }
   await computes();
