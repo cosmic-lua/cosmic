@@ -26,6 +26,10 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
     -- Not every sandbox of a test lets it have a Unix socket.
     local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
     local mounted <close> = assert(Directory.mount(prog, files.server!.listener.address))
+    local readme = assert(Fs.read(prog .. "/README"))
+    for _, name in ipairs(assert(Fs.list(prog .. "/" .. tostring(sys.getpid())))) do
+      assert(readme:find("\n    PID/" .. name .. " ", 1, true) ~= nil, name)
+    end
     local own = status(prog .. "/" .. tostring(sys.getpid()))
     assert(own["parent"] == sys.getppid() and own["state"] == "running" and #assert(Json.array_of(own["words"])) > 0)
     local argv, env, fds = Proc.relaunch_command({ "sh", "-c", "sleep 600" })

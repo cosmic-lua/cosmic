@@ -4,19 +4,9 @@
 ---
 ---     local files <close> = assert(Directory.serve("/prog", Programs.open()))
 ---
---- There is a directory for each program, with its number (the process id) as its name:
----
---- - `PID/status`: one JSON object on a line: `pid`, `parent`, `group` (its process group), `state` ("running", or "ended" while the
----   program that started it has not asked how), `dir`, its directory, and `words`, what it was started with. `dir` is missing
----   and `words` is empty where the system does not tell them, as for another user's program. `dir` is the directory that the
----   program began in, if that is in a volume or in served files, or if it runs in a page or app: the system knows no later
----   one. A byte that is no UTF-8 is U+FFFD here and in `ns`.
---- - `PID/ns`: the directories that it was given at its start by programs of cosmic, one JSON object on each line, in the order
----   in which they were put there: `path`, and `from`, which is the database of a [`cosmic.volume`], or for served files the
----   socket, the address or the URL. A `from` with a slash at its end is a folder of sockets ([`Directory.mount_services`]).
----   A volume can have `snapshot`, and served files `part`. What the program has mounted since is not there.
---- - `PID/ctl`: a read gives the number. A write takes commands, one on each line: `kill` ends the program at once, `killgrp`
----   all of its process group, and `signal NUMBER` sends it a signal.
+--- `README` there says what each file is ([`Service.readme`]). What `ns` calls `from` is the database of a [`cosmic.volume`], or
+--- for served files the socket, the address or the URL. One with a slash at its end is a folder of sockets
+--- ([`Directory.mount_services`]).
 ---
 --- To start a program and wait for its end, see [`cosmic.service.commands`].
 
@@ -27,6 +17,40 @@ local Service = require("cosmic.service")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
+
+--- The file `README`.
+local README <const> = [[
+The programs that run here: see what each one is, and end it.
+
+# Files
+
+    PID/status    a JSON object: `pid`, `parent`, `group` (its process group), `state`, `dir` (its directory) and
+                  `words` (what it was started with). `state` is "running", or "ended" while the program that started
+                  it has not asked how it ended
+    PID/ns        the directories that programs of cosmic gave it at its start, in the order in which they were put
+                  there: a JSON object on each line, with `path` and `from`. `from` is a database, or the socket, the address or the URL of a
+                  service, and one with a slash at its end is a folder of sockets. A database can have `snapshot`, and
+                  a service `part`. What the program has mounted since is not there
+    PID/ctl       a read gives the number. A write takes the lines below
+
+PID is the number of the program (its process id).
+
+`dir` is missing and `words` is empty if the system does not tell them, as for another user's program. For a program that
+began in a volume or in served files, or that runs in a page or app, `dir` is the directory where it began: the system
+knows no later one. A byte that is no UTF-8 is U+FFFD in `status` and `ns`.
+
+# The lines of PID/ctl
+
+    kill             ends the program at once
+    killgrp          ends all programs of its process group at once
+    signal NUMBER    sends a signal to the program
+
+# Examples
+
+    cat */status
+    grep make */status
+    echo signal 15 > 4711/ctl
+]]
 
 --- What `PID/status` gives.
 local record Status
@@ -98,7 +122,7 @@ end
 --- Returns what is at each path, for [`Directory.serve`], [`Directory.listen`] or [`Service.run`]. The files say what is true
 --- as they are opened.
 function Programs.open(): Service.At
-  return Service.folder({}, {
+  return Service.folder({ README = Service.readme(README) }, {
     names = function(): ({string}) | (nil, Failure)
       local names: mut {string} = {}
       local pids, why = programs.list()
