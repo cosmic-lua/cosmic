@@ -7,6 +7,7 @@ local MountedFiles = require("internal.cosmic.mounted_files")
 local type Net = require("cosmic.net")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Packed = require("internal.cosmic.packed")
+local service_tree = require("internal.cosmic.service_tree")
 local sys = require("cosmic.sys")
 
 local type Node = MountedFiles.Node
@@ -323,6 +324,7 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
+--- The files of `tree`, which the text `served` names for another process.
 local function made(tree: FileTree.Tree, served: string?): ServedFiles
   return {
     tree = tree,
@@ -361,6 +363,11 @@ function Module.own(tree: FileTree.Tree): ServedFiles
   return made(tree, nil)
 end
 
+--- The files of all services whose sockets are in `folder`, each in a directory with the name of its service.
+function Module.services(folder: string): ServedFiles
+  return made(service_tree.new(folder), Packed.pack({ "services", folder }))
+end
+
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
 --- `part` of them.
 function Module.away(address: Net.Address | string, server: integer, part?: string): ServedFiles
@@ -370,6 +377,7 @@ end
 --- The files that `served` of another process's names.
 function Module.at(served: string): ServedFiles
   local fields = Packed.unpack(served)
+  if fields[1] == "services" then return Module.services(fields[2]!) end
   local address: Net.Address | string = if fields[1] == "url" then fields[2]!
     elseif fields[1] == "unix" then { kind = "unix", path = fields[2] }
     else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
