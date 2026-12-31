@@ -270,7 +270,7 @@ notes the resumed session on standard error.
 cosmic agent ask --continue 'fix the broken links. for the #undo link, add a short Undo section to usage.md that says what the FAQ already says.'
 ```
 
-> cosmic: agent: continuing session k3x9a (6 messages, claude-haiku-5-5)
+> cosmic: agent: continuing session k3x9a7bq (6 messages, claude-haiku-5-5)
 > ```teal
 > for _, h in ipairs(Shell.grep("%]%(", { "README.md", "docs/install.md", "docs/usage.md", "docs/configuration.md", "do...
 >   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
@@ -340,7 +340,7 @@ refusal goes back to the model as an error:
 cosmic agent ask --continue 'now check every relative link in every .md file, including #anchors, and list any that are still broken'
 ```
 
-> cosmic: agent: continuing session k3x9a (12 messages, claude-haiku-5-5)
+> cosmic: agent: continuing session k3x9a7bq (12 messages, claude-haiku-5-5)
 > ```teal
 > local function slug(h: string): string
 >   local s = h:lower():gsub("[^%w%s%-_]", ""):gsub("%s", "-")
@@ -624,7 +624,7 @@ With `--continue --network`, the same session goes on:
 cosmic agent ask --continue --network 'ok, try again'
 ```
 
-> cosmic: agent: continuing session m07qd (10 messages, claude-haiku-5-5)
+> cosmic: agent: continuing session m07qd4xe (10 messages, claude-haiku-5-5)
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
 > local res, err = Http.fetch(url, { fail_status = false })
@@ -680,7 +680,7 @@ cosmic agent ask --budget turns=2 'document the [ignore] table in docs/configura
 > -----
 > ... 1 more line
 > ```
-> cosmic: agent: ask: the turn's budget is spent: 2 requests, of 2; continue with `cosmic agent ask --session b4t1z 'go on'` and a larger --budget
+> cosmic: agent: ask: the turn's budget is spent: 2 requests, of 2; continue with `cosmic agent ask --session b4t1zk8w 'go on'` and a larger --budget
 
 A summary of the conversation can reach the limit. One more request then
 runs so its reply keeps the summary. If the summary or that request
@@ -693,7 +693,7 @@ larger budget:
 cosmic agent ask --continue --budget turns=6 'go on'
 ```
 
-> cosmic: agent: continuing session b4t1z (5 messages, claude-haiku-5-5)
+> cosmic: agent: continuing session b4t1zk8w (5 messages, claude-haiku-5-5)
 > ...
 > ```teal
 > local all = Shell.find(".")!
@@ -742,10 +742,10 @@ newest sessions in the working directory. A later recording of the
 `tidy` prompts left these, so its counts differ:
 
 ```text
-id     started              model              msgs  context     cost  first prompt
-m07qd  2026-12-23 05:47:57  claude-haiku-5-5     10     8.1k   $0.002  do the external (http) links in the docs still work?
-b4t1z  2026-12-23 05:47:49  claude-haiku-5-5      8     8.5k   $0.001  document the [ignore] table in docs/configuration.md: it lists file names tid...
-k3x9a  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what does this repository do? keep it short
+id        started              model              msgs  context     cost  first prompt
+m07qd4xe  2026-12-23 05:47:57  claude-haiku-5-5     10     8.1k   $0.002  do the external (http) links in the docs still work?
+b4t1zk8w  2026-12-23 05:47:49  claude-haiku-5-5      8     8.5k   $0.001  document the [ignore] table in docs/configuration.md: it lists file names tid...
+k3x9a7bq  2026-12-23 05:47:26  claude-haiku-5-5     24    13.7k   $0.004  what does this repository do? keep it short
 ```
 
 - `ask`, `chat` and `rpc` start a fresh session. `--continue`

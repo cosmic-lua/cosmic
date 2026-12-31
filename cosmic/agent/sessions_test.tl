@@ -68,13 +68,23 @@ end
 
 --- The ids of a database of version 9 are numbers. They stay as text, and all that a session holds stays with it, in its order.
 local function test_ids_that_are_numbers_become_text(tmp: string)
+  local OLD_OUTPUTS <const> = [[
+CREATE TABLE outputs (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id),
+  tool TEXT NOT NULL, input TEXT NOT NULL, text TEXT NOT NULL, is_error INTEGER NOT NULL, call TEXT, shown TEXT);
+CREATE INDEX outputs_by_call ON outputs (session, call);
+CREATE VIRTUAL TABLE outputs_fts USING fts5(text, content = 'outputs', content_rowid = 'id', tokenize = 'trigram');
+CREATE TRIGGER outputs_indexed AFTER INSERT ON outputs WHEN new.tool <> 'sql' BEGIN
+  INSERT INTO outputs_fts (rowid, text) VALUES (new.id, new.text);
+END;
+]]
   local shape <close> = assert(Sessions.open(":memory:"))
   local path = tmp .. "/numbers.db"
   local old = assert(Sqlite.open(path, { writable = true, create = true }))
-  for _, row in ipairs(assert(shape:rows("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'outputs\\_fts\\_%' ESCAPE '\\' ORDER BY type <> 'table'"))) do
+  for _, row in ipairs(assert(shape:rows("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'outputs%' ORDER BY type <> 'table'"))) do
     local sql = row:text(1):gsub("session TEXT", "session INTEGER"):gsub("id TEXT PRIMARY KEY NOT NULL", "id INTEGER PRIMARY KEY")
     assert(old:exec(sql))
   end
+  assert(old:exec(OLD_OUTPUTS))
   assert(old:exec("INSERT INTO sessions (id, cwd, started, model) VALUES (9, '/', 5, 'm'), (10, '/', 6, 'm'); " ..
       "INSERT INTO messages (session, seq, message) VALUES (10, 1, '{\"content\":\"mark\"}'), (9, 1, '{\"content\":\"mark\"}'), (9, 2, '{}'); " ..
       "INSERT INTO outputs (id, session, tool, input, text, is_error, call) VALUES (7, 9, 'run', '{}', 'words', 0, 'c'); " ..
@@ -92,8 +102,10 @@ local function test_ids_that_are_numbers_become_text(tmp: string)
   assert(answer ~= nil and answer ~= false and answer.text == "words")
   assert(assert(assert(Sessions.pushed(db, "9"))["o/r"])["b"] ~= nil and #assert(Sessions.allowed(db, "9")) == 1)
   -- The index of the outputs still finds the old one, and takes new ones.
-  assert(Sessions.output(db, "9", { tool = "run", input = "{}", text = "more words", is_error = false }) == 8)
-  assert(#assert(db:rows("SELECT rowid FROM outputs_fts WHERE outputs_fts MATCH 'words'")) == 2)
+  local new = assert(Sessions.output(db, "9", { tool = "run", input = "{}", text = "more words", is_error = false }))
+  local found = assert(db:rows("SELECT id FROM outputs JOIN outputs_fts ON outputs_fts.rowid = number WHERE outputs_fts MATCH 'words' ORDER BY number"))
+  assert(#found == 2 and found[1]!:text(1) == "7" and found[2]!:text(1) == new)
+  assert(Sessions.shown(db, "7", "short") and assert(db:rows("SELECT shown FROM outputs WHERE number = 7"))[1]!:text(1) == "short")
   assert(#assert(db:rows("SELECT typeof(session) FROM requests WHERE typeof(session) = 'text'")) == 1)
   -- What the steps make is what a new database has.
   local function schema(one: Sqlite.Handle): string
@@ -105,14 +117,14 @@ end
 --- A program can choose the id of a session. An id that a session has, or that is no name for a file, is refused.
 local function test_a_session_has_the_id_that_it_is_given()
   local db <close> = assert(Sessions.open(":memory:"))
-  assert(Sessions.start(db, "/", "m", 0, "k3x9a") == "k3x9a")
-  assert(Sessions.start(db, "/", "m", 0, "k3x9a") == nil)
+  assert(Sessions.start(db, "/", "m", 0, "k3x9a7bq") == "k3x9a7bq")
+  assert(Sessions.start(db, "/", "m", 0, "k3x9a7bq") == nil)
   for _, id in ipairs({ "", "../x", "a b", "-x" }) do
     local none, why = Sessions.start(db, "/", "m", 0, id)
     assert(none == nil and tostring(why):find("not a session's id", 1, true) ~= nil, id)
   end
   local own = assert(Sessions.start(db, "/", "m", 0))
-  assert(own:find("^%l%w%w%w%w$") ~= nil and own:find("%d") ~= nil, own)
+  assert(own:find("^%l%w%w%w%w%w%w%w$") ~= nil, own)
 end
 
 --- A fork holds its session's messages, its tools' outputs, the branches it pushed, what auto mode let by, and whether its last turn ended.
@@ -139,6 +151,8 @@ local function test_a_fork_holds_its_sessions_messages_and_outputs()
   local loaded = assert(Sessions.load(db, b))
   assert(#loaded.messages == 1 and loaded.model == "n" and not loaded.ended)
   local answer = Sessions.answer(db, b, "c1")
+  local ids = assert(db:rows("SELECT count(DISTINCT id) FROM outputs WHERE call = 'c1'"))
+  assert(ids[1]!:integer(1) == 2, "the output of the fork has an id of its own")
   assert(answer ~= nil and answer ~= false)
   assert(answer.text == "out" and not answer.is_error)
   local none, none_why = Sessions.fork(db, "999", "/c", "m", 2)
