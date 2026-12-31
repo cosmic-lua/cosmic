@@ -14,7 +14,7 @@ local GROUPS <const>: {{string}} = {
   { "Files", "ls", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "ln", "chmod", "chown", "chgrp", "stat", "du", "tree", "find", "mktemp", "install", "truncate", "basename", "dirname", "realpath", "readlink", "file", "cmp", "diff", "patch", "dd", "split", "mkfifo", "unlink" },
   { "Text", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "sed", "awk", "sort", "uniq", "cut", "tr", "wc", "tee", "paste", "join", "comm", "nl", "fold", "expand", "unexpand", "column", "tac", "rev", "shuf", "seq", "yes", "strings", "od", "hexdump", "hd", "xxd", "base64", "base32" },
   { "Archives and digests", "tar", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat", "zstd", "unzstd", "zstdcat", "zip", "unzip", "cksum", "md5sum", "sha1sum", "sha256sum", "sha384sum", "sha512sum", "sha3sum" },
-  { "Running", "xargs", "env", "timeout", "watch", "sleep", "usleep", "nohup", "sh", "expr", "printenv", "date", "cal", "wget" },
+  { "Running", "xargs", "env", "timeout", "watch", "sleep", "usleep", "nohup", "sh", "os", "expr", "printenv", "date", "cal", "wget" },
   { "The machine", "uname", "hostname", "whoami", "id", "groups", "arch", "nproc", "uptime", "free", "ps", "tty", "sync", "clear", "reset", "help" },
 }
 

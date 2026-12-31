@@ -33,7 +33,8 @@ end
 
 --- A wait or a system call that failed ends the command: with nothing said where it was stopped, or its reader has gone.
 local function give_up(why: Failure): never
-  if why.kind == "cancelled" then leave(130) end
+  -- A wait for a program that serves the file says EINTR when it is cancelled.
+  if why.kind == "cancelled" or why.errno == sys.EINTR then leave(130) end
   if why.kind == "closed" or why.errno == sys.EPIPE then quit(141) end
   quit(1, why.message)
 end
