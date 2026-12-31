@@ -250,6 +250,8 @@ end
 local function test_the_transcript_has_the_times(tmp: string)
   local goes_on: mut {Channel.Queue<boolean>} = {}
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:usage({ model = "m" }))
+    assert(Clock.sleep(Clock.ms(1100)))
     assert(turn:reply("one "))
     assert(goes_on[1]!:receive() == true)
     assert(turn:call("c1", "run", turn.text))
@@ -267,7 +269,7 @@ local function test_the_transcript_has_the_times(tmp: string)
     for at in assert(Fs.read(talk .. "/log")):gmatch('"at":"([^".]*)') do
       times[#times + 1] = at .. "Z\n\n"
     end
-    assert(early == times[1]! .. "> count\n\n" .. times[2]! .. "one \n", early)
+    assert(early == times[1]! .. "> count\n\n" .. times[3]! .. "one \n", early)
     -- The seconds of the rest are others.
     m.again(function() assert(Clock.sleep(Clock.ms(1100))) end)
     assert(goes_on[1]!:send(true))
