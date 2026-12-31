@@ -7,14 +7,12 @@
 
 local Attachment = require("cosmic.agent.attachment")
 local Defer = require("cosmic.defer")
-local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Retold = require("cosmic.agent.retold")
 local Sessions = require("cosmic.agent.sessions")
 local String = require("cosmic.string")
 local type Sqlite = require("cosmic.sqlite")
-local sys = require("cosmic.sys")
 local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
 
@@ -41,8 +39,13 @@ local record ToolsServer
     --- The database and the id of the conversation. The whole output of a call is kept there.
     db: Sqlite.Handle
     session: string
-    --- Called when the other end is gone, before the calls that still run are stopped.
-    gone: function()
+  end
+
+  --- The two ways of the messages, each as the text of a JSON object.
+  record Link
+    --- Returns the next message, or nil at the end or if the task is cancelled.
+    receive: function(): string?
+    send: function(text: string)
   end
 end
 
@@ -55,17 +58,14 @@ local function given(text: string, result: Tools.Result): Object
   return Retold.result_of({ type = "tool_result", content = Json.array(content), is_error = result.is_error })
 end
 
---- Serves MCP at `fd`, a file that is open to read and to write, until the other end is gone. Returns true at the end of
---- the file, and nil and a Failure if it fails or the task is cancelled. Calls run one after another, and those that
---- still run at the end are stopped. Leaves `fd` open.
-function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | (nil, Failure)
+--- Serves MCP over `link` until its end. Calls run one after another, and those that still run at the end are stopped.
+function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
   local running: mut {Poll.Task: boolean} = {}
   --- The functions that stop the calls, by the ids of their requests.
   local stops: mut {string: function()} = {}
   local over = false
   local _ended <close> = Defer.new(function()
     over = true
-    options.gone()
     Poll.shielded(function()
       local tasks: mut {Poll.Task} = {}
       for task in pairs(running) do
@@ -78,21 +78,10 @@ function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | 
       Worker.close(options.worker)
     end)
   end)
-  local writing, calling = Poll.lock("tools_server: a write outside a task"), Poll.lock("tools_server: a call outside a task")
+  local calling = Poll.lock("tools_server: a call outside a task")
 
   local function answer(id: Json.Value, field: string, value: Json.Value)
-    local text = assert(Json.encode({ jsonrpc = "2.0", id = id, [field] = value })) .. "\n"
-    local held, _ = writing:acquire()
-    if held == nil then return end
-    local _released <close> = Defer.new(function() writing:release() end)
-    -- If the other end is gone, the next read says so. A line that is cut off would spoil the next one.
-    Poll.shielded(function()
-      while text ~= "" do
-        local wrote, _ = sys.write(fd, text)
-        if wrote == nil then return end
-        text = text:sub(wrote + 1)
-      end
-    end)
+    link.send(assert(Json.encode({ jsonrpc = "2.0", id = id, [field] = value })))
   end
 
   --- Runs the call that `params` describe.
@@ -156,32 +145,20 @@ function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | 
     end
   end
 
-  local rest = ""
   while true do
-    local more, why, errno = sys.read(fd, 65536)
-    if more == nil then
-      return nil, if errno == sys.EINTR then Failure.cancelled() else Failure.new(why) end
-    end
-    if more == "" then return true end
-    local text = rest .. more
-    local from = 1
-    while true do
-      local ends = text:find("\n", from, true)
-      if ends == nil then break end
-      local message = Json.decode_object(text:sub(from, ends - 1), { null_value = Json.null })
-      from = ends + 1
-      if message == nil then continue end
-      -- In a task of its own: a call can take long, and others come meanwhile.
-      local mine: Poll.Task? = nil
-      local task = Poll.spawn(function()
-        take(message)
-        local ended = mine
-        if ended ~= nil then running[ended] = nil end
-      end)
-      mine = task
-      running[task] = true
-    end
-    rest = text:sub(from)
+    local text = link.receive()
+    if text == nil then return end
+    local message = Json.decode_object(text, { null_value = Json.null })
+    if message == nil then continue end
+    -- In a task of its own: a call can take long, and others come meanwhile.
+    local mine: Poll.Task? = nil
+    local task = Poll.spawn(function()
+      take(message)
+      local ended = mine
+      if ended ~= nil then running[ended] = nil end
+    end)
+    mine = task
+    running[task] = true
   end
 end
 

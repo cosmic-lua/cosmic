@@ -28,6 +28,7 @@
 ---                  does
 ---     ID/event     a read waits until `log` has grown, and gives {"file":"log","size":N} on a line. So open it, read `log` to its
 ---                  end, and read on from there after each line. It ends if the conversation is deleted
+---     ID/loop      for the program that runs the agent and its tools, such as the window that shows it ([`cosmic.agent.loop`])
 ---     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `waiting` is how
 ---                  many texts wait for their turn. `why` is there if the last answer failed, or was `stopped`
 ---
@@ -37,12 +38,13 @@
 ---
 --- - `claude/opus` is the model `opus` of the agent service `claude`, and `echo` is the service `echo`. Another model of the
 ---   same service can take its place later.
---- - `opus`, `gpt-6-luna` and the other names of [`cosmic.agent.models`] are models with an API, which this program asks
----   itself ([`Files.Options.api`]). So is `openrouter/VENDOR/NAME`, a model of OpenRouter. Any other model with an API can take
+--- - `opus`, `gpt-6-luna` and the other names of [`cosmic.agent.models`] are models with an API, which the loop of the
+---   conversation asks. So is `openrouter/VENDOR/NAME`, a model of OpenRouter. Any other model with an API can take
 ---   its place later.
 ---
---- With `tools machine`, the agent gets the tools of this machine ([`Files.Options.tools`]). A model with an API has no
---- other tools, and works in `dir`. An agent service can run on another computer: this program opens `ID/mcp` at the service, and runs the calls. They work in [`Files.Options.cwd`], and `dir`
+--- With `tools machine`, the agent gets the tools of this machine ([`Loop.Options.tools`]). A model with an API has no
+--- other tools, and works in `dir`. An agent service can run on another computer: this program opens `ID/mcp` at the service, and the loop
+--- runs the calls. They work in [`Loop.Options.cwd`], and `dir`
 --- stays the folder of the agent on its own computer. While this program is gone, the calls fail.
 ---
 --- An agent service ([`cosmic.agent.service`]) works on while this program is gone. The transcript is here:
@@ -57,8 +59,8 @@
 --- answers, because it has the conversation no more, there is an `end` {at, kind, why} from this module, with no `line`
 --- and no `turn`. A text that the service never took is not there.
 ---
---- With a model that has an API, this program writes the log, with the same kinds of lines. The answer ends with this program:
---- the next start puts its `end` in the log, and that of each text that waited. A text that the model never got, because it
+--- With a model that has an API, this program writes the log, with the same kinds of lines. The answer ends with the program
+--- that has the loop, and with this one: the next start puts its `end` in the log, and that of each text that waited. A text that the model never got, because it
 --- was stopped before, say, is in `log` and not in `body`. A text that comes while the agent works does not wait for the whole
 --- answer, unless it links an image or stands behind one that does. The model gets it after the call that runs, and the calls after that one are left out: the
 --- answer to the text before it ends there, and what the agent says from then on is the answer to the new text.
@@ -66,6 +68,7 @@
 local type Agent = require("cosmic.agent")
 local AgentService = require("cosmic.agent.service")
 local ApiAnswers = require("cosmic.agent.api_answers")
+local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local type Directory = require("cosmic.directory")
@@ -73,6 +76,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Linked = require("cosmic.agent.linked")
+local Loop = require("cosmic.agent.loop")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sessions = require("cosmic.agent.sessions")
@@ -81,9 +85,8 @@ local String = require("cosmic.string")
 local type Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
-local Tools = require("cosmic.agent.tools")
-local ToolsServer = require("cosmic.agent.tools_server")
-local Worker = require("cosmic.agent.worker")
+local type Tools = require("cosmic.agent.tools")
+local type Worker = require("cosmic.agent.worker")
 
 --- The conversations of a program, as [`Files.open`] gives them.
 local class Set
@@ -111,14 +114,14 @@ local record Files
     cwd: string
     --- Returns the directory with the files of an agent service, such as `/n/claude` for `claude`.
     service: function(name: string): (string) | (nil, Failure)
-    --- Returns what [`Agent.new`] takes for the model `model` of the conversation `id`, which works in the folder `dir`: the
-    --- key and the instructions, say. This is asked for each text, and a Failure refuses the text. Its `tools` are what
-    --- `tools machine` gives this agent, in place of [`Files.Options.tools`]. If nil, the key is that of the environment
-    --- ([`Choice.backend`]).
+    --- Runs a program that has the loop of the conversation `id` ([`Loop.hold`]), and returns when it has ended. This is called if
+    --- a text comes and no other program has the file `loop`. If nil, the loop runs in this program.
+    loop?: function(id: string): (true) | (nil, Failure)
+    --- What the loop of this program has ([`Loop.Options.api`]).
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
-    --- What an agent with `tools machine` can use here: [`Tools.all`] if nil. They can do all that this program can.
+    --- As [`Loop.Options.tools`].
     tools?: {Tools.Tool}
-    --- Returns a new worker that runs the snippets of one conversation, which closes it: [`Worker.new`] if nil.
+    --- As [`Loop.Options.worker`].
     worker?: function(): Worker.Set
   end
 
@@ -234,6 +237,29 @@ local function markdown(kept: {Sessions.Kept}, files: {string: boolean}): string
   return if #out == 0 then "" else table.concat(out, "\n\n") .. "\n" end
 end
 
+--- A program that has the loop of a conversation.
+local record Held
+  link: Loop.Link
+  close: function()
+  --- Whether this program started it, and ends it when it has nothing to do.
+  mut started: boolean
+  --- Whether it has calls of an agent that answers elsewhere.
+  mut calls: boolean
+  --- Why each answer ended, or "".
+  ended: Channel.Queue<string>
+end
+
+--- Returns the end of a link that reads from `from` and writes to `to`.
+local function ends_of(from: Channel.Queue<string>, to: Channel.Queue<string>): Loop.Link
+  return {
+    receive = function(): string?
+      local text, _ = from:receive()
+      return if text is string then text else nil end
+    end,
+    send = function(text: string) local _, _ = to:send(text) end,
+  }
+end
+
 local class Talk
   id: string
   options: Files.Options
@@ -280,12 +306,14 @@ local class Talk
   --- Whether it had a setting or a text, or is only an id so far.
   mut used: boolean
   --- For an answer of an API: whether a task gives the answers, why the present one must end, whether the model is to forget
-  --- the conversation after it, what the answers learned of the model, and what runs the snippets of the tool `run`.
+  --- the conversation after it.
   mut answering: boolean
   mut halted?: string
   mut clears: boolean
-  learned: ApiAnswers.Learned
-  mut worker?: Worker.Set
+  --- The program that has the loop, what tells that one came, and the lock of the task that starts one.
+  mut held?: Held
+  came: Poll.Notifier
+  starting: Poll.Lock
   --- The number of the last line in the log that this program wrote for an API, and of its last text.
   mut lines: integer
   mut turns: integer
@@ -317,7 +345,7 @@ local class Talk
       local _, _ = task:join()
     end
     self:close_tools()
-    self:close_worker()
+    self:drop_loop()
   end
 
   --- How it is, and why the last answer has no normal end, as `status` and `index` have it.
@@ -421,9 +449,10 @@ local class Talk
       return nil, Failure.new("nobody answers yet: write `model NAME` to ctl, such as `model opus` or `model claude/opus`")
     end
     if ApiAnswers.model(model) ~= nil then
-      -- A conversation that nobody can answer yet does not begin: it can still get any model.
-      local ready, unready = self:agent_options()
-      if ready == nil then return nil, unready end
+      for name, value in pairs(self.settings) do
+        local fits, unfit = self:fits(name, value)
+        if fits == nil then return nil, unfit end
+      end
       return self:start(model, "", "")
     end
     local service, its_model = parts_of(model)
@@ -858,15 +887,28 @@ local class Talk
     return true
   end
 
-  --- Answers the calls at `fd`, the file `mcp`, until the service or the conversation is gone or another program has the
-  --- file.
+  --- Gives the calls at `fd`, the file `mcp`, to the loop, until the service or the conversation is gone or another program has
+  --- the file.
   function serve_tools(self, fd: integer)
-    local makes = self.options.worker
-    local worker = if makes ~= nil then makes() else Worker.new() end
-    local ended, why = ToolsServer.serve(fd, { tools = self.options.tools or Tools.all(), worker = worker, cwd = self.options.cwd,
-      db = self.options.db, session = self.id, gone = function() self.tools = nil end })
+    local link = Loop.link(fd)
+    while true do
+      local line = link.receive()
+      if line == nil then break end
+      local held, _ = self:loop()
+      -- Without a loop, the service is told that the tools are gone.
+      if held == nil then break end
+      held.link.send(assert(Json.encode({ mcp = line })))
+      held.calls = true
+    end
+    local cancelled = Clock.sleep(0) == nil
+    local held = self.held
+    if held ~= nil and held.calls then
+      held.calls = false
+      held.link.send(assert(Json.encode({ mcp_end = true })))
+    end
+    if self.tools == fd then self.tools = nil end
     local _, _ = sys.close(fd)
-    if ended == nil and why.kind ~= "cancelled" then self:reopen_tools() end
+    if not cancelled then self:reopen_tools() end
   end
 
   --- Opens the file `mcp` once the service is there again, while an answer that can have the tools is still to come.
@@ -887,12 +929,13 @@ local class Talk
     end
   end
 
-  --- Closes the file `mcp`, and ends the worker, if the agent has no use for them any more.
+  --- Closes the file `mcp`, and ends the loop that this program started, if the agent has no use for them any more.
   function rest_tools(self)
     local function needed(): boolean
       return self.closed or self:owed() or (has_machine(self.settings["tools"]) and not self.archived)
     end
-    if not needed() then self:close_worker() end
+    local runs = self.held
+    if runs ~= nil and runs.started and not self:owed() then self:drop_loop() end
     if self.tools == nil or needed() then return end
     self:spawn(function()
       local held, _ = self.opening:acquire()
@@ -913,11 +956,149 @@ local class Talk
     if fd ~= nil then local _, _ = sys.close(fd) end
   end
 
-  --- Ends what runs the snippets for the model of an API.
-  function close_worker(self)
-    local worker = self.worker
-    self.worker = nil
-    if worker ~= nil then Worker.close(worker) end
+  --- Takes the loop from the program that has it.
+  function drop_loop(self)
+    local held = self.held
+    self.held = nil
+    if held ~= nil then held.close() end
+  end
+
+  --- Returns the loop. Starts one if no program has it.
+  function loop(self): (Held) | (nil, Failure)
+    local locked, cancelled = self.starting:acquire()
+    if locked == nil then return nil, cancelled end
+    local _released <close> = Defer.new(function() self.starting:release() end)
+    if self.held ~= nil then return self.held! end
+    if self.closed then return nil, Failure.cancelled() end
+    local options = self.options
+    local starts = options.loop
+    if starts == nil then
+      local there: Channel.Queue<string> = Channel.new()
+      local back: Channel.Queue<string> = Channel.new()
+      self:spawn(function()
+        Loop.serve(ends_of(there, back), {
+          read = function(name: string): (string | false) | (nil, Failure)
+            return self:read_file(name)
+          end,
+          write = function(name: string, bytes: string): (true) | (nil, Failure)
+            return self:write_file(name, bytes)
+          end,
+        }, { id = self.id, db = options.db, cwd = options.cwd, api = options.api, tools = options.tools, worker = options.worker })
+        back:close()
+      end)
+      return self:holds(ends_of(back, there), function() there:close() end, true)
+    end
+    local over, why: boolean, Failure? = false, nil
+    self:spawn(function()
+      local ran, failed = starts(self.id)
+      if ran == nil then why = failed end
+      over = true
+      self.came:notify_all()
+    end)
+    while self.held == nil and not over do
+      local woken, unwoken = self.came:wait()
+      if woken == nil then return nil, unwoken end
+    end
+    local held = self.held
+    if held == nil then
+      return nil, Failure.new("the program of the agent ended" .. (if why ~= nil then ": " .. tostring(why) else "" end))
+    end
+    held.started = true
+    return held
+  end
+
+  --- Has the program at `link` run the loop. `close` ends the link.
+  function holds(self, link: Loop.Link, close: function(), started: boolean): Held
+    local held: Held = { link = link, close = close, started = started, calls = false, ended = Channel.new() }
+    self.held = held
+    self.came:notify_all()
+    self:spawn(function()
+      while true do
+        local text = link.receive()
+        if text == nil then break end
+        -- What is no message ends the loop.
+        local message, _ = Json.decode_object(text, { null_value = Json.null })
+        if message == nil then break end
+        self:hears(held, message)
+      end
+      held.ended:close()
+      if self.held ~= held then return end
+      self.held = nil
+      -- The calls that it was at have no answer. The service is told so by the end of the file.
+      local server = self.server
+      if held.calls and server ~= nil then
+        server:cancel()
+        local _, _ = server:join()
+        self:reopen_tools()
+      end
+    end)
+    return held
+  end
+
+  --- Opens the file `loop` for a program. One that has it already keeps it.
+  function open_loop(self, how: Directory.How): (Directory.Open) | (nil, Failure)
+    if not (how.reads and how.writes) then
+      return nil, Failure.new("loop is for a program that runs the agent, which opens it to read and to write")
+    elseif self.held ~= nil then
+      return nil, Failure.new("another program has the loop of this conversation")
+    elseif self.closed then
+      return nil, Failure.new("the conversations are closed")
+    end
+    local there: Channel.Queue<string> = Channel.new()
+    local back: Channel.Queue<string> = Channel.new()
+    local held = self:holds(ends_of(back, there), function() there:close() end, false)
+    local unread, unsent = "", ""
+    return {
+      read = function(_: integer, count: integer): (string) | (nil, Failure)
+        if unread == "" then
+          local text, why = there:receive()
+          if text == nil then return nil, why end
+          if text == false then return "" end
+          unread = text .. "\n"
+        end
+        local part = unread:sub(1, count)
+        unread = unread:sub(count + 1)
+        return part
+      end,
+      write = function(data: string): (true) | (nil, Failure)
+        if self.held ~= held then
+          return nil, Failure.new("this conversation needs the loop no more")
+        end
+        unsent = unsent .. data
+        while true do
+          local line, after = unsent:match("^([^\n]*)\n(.*)$")
+          if line == nil then return true end
+          unsent = after or ""
+          local sent, why = back:send(line)
+          if sent == nil then return nil, why end
+        end
+      end,
+      close = function(_: boolean): true
+        back:close()
+        return true
+      end,
+    }
+  end
+
+  --- Takes a message of the loop.
+  function hears(self, held: Held, message: {string: Json.Value})
+    local kind, line = Json.string_of(message["log"]), Json.string_of(message["mcp"])
+    if kind ~= nil then
+      local fields: mut {{Json.Value}} = {}
+      for i, field in ipairs(Json.array_of(message["fields"]) or {}) do
+        fields[i] = Json.array_of(field) or {}
+      end
+      self:says(kind, fields)
+    elseif line ~= nil then
+      local fd = self.tools
+      if fd ~= nil then Loop.link(fd).send(line) end
+    elseif message["stored"] == true then
+      self.words, self.began = {}, nil
+    elseif message["steers"] == true then
+      held.link.send(assert(Json.encode({ steer = Json.array(self:steers()) })))
+    elseif message["ended"] == true then
+      local _, _ = held.ended:try_send(Json.string_of(message["why"]) or "")
+    end
   end
 
   --- Whether the service itself is there, and not only the directory where it is mounted at other times.
@@ -1017,38 +1198,8 @@ local class Talk
     end
   end
 
-  --- Returns what the agent takes for the next text, if an API answers.
-  function agent_options(self): (Agent.Options) | (nil, Failure)
-    local settings, options = self.settings, self.options
-    for name, value in pairs(settings) do
-      local fits, unfit = self:fits(name, value)
-      if fits == nil then return nil, unfit end
-    end
-    local name, cwd = ApiAnswers.model(settings["model"] or "") or "", settings["dir"] or options.cwd
-    local api = options.api
-    local made, why: Agent.Options?, Failure? = nil, nil
-    if api ~= nil then
-      made, why = api(self.id, name, cwd)
-    else
-      made, why = ApiAnswers.options(name, cwd)
-    end
-    if made == nil then return nil, why! end
-    local tools: {Tools.Tool} = {}
-    if has_machine(settings["tools"]) then
-      tools = made.tools or options.tools or Tools.all()
-      if self.worker == nil then
-        local makes = options.worker
-        self.worker = if makes ~= nil then makes() else Worker.new() end
-      end
-    end
-    return { ...made, cwd = cwd, effort = settings["effort"] or made.effort, tools = tools, worker = self.worker }
-  end
-
   --- Has the API answer `asked` once its turn comes.
   function queue(self, asked: Asked): (true) | (nil, Failure)
-    -- Without a key, the program that writes the text is told.
-    local options, why = self:agent_options()
-    if options == nil then return nil, why end
     asked.sent, self.archived = true, false
     local noted, unnoted = self:keep(self.kept!)
     if noted == nil then return nil, unnoted end
@@ -1056,7 +1207,7 @@ local class Talk
     self.answering = true
     self:spawn(function()
       do
-        -- Before the worker ends, which takes time: a text that comes then begins another task.
+        -- Before the loop ends: a text that comes then begins another task.
         local _ <close> = Defer.new(function() self.answering = false end)
         while not self.closed and #self.asked > 0 and self.asked[1]!.sent do
           self:answer()
@@ -1112,15 +1263,26 @@ local class Talk
     local begun, unbegun = self:begin_answer()
     local why: string? = if begun == nil then tostring(unbegun) else self.halted end
     if why == nil then
-      local options, unready = self:agent_options()
-      if options == nil then
+      local held, unready = self:loop()
+      if held == nil then
         why = tostring(unready)
       else
-        local ran, raised = pcall(function()
-          local done, failed = ApiAnswers.answer(self:turn_of(one.text, options))
-          if done == nil then why = tostring(failed) end
-        end)
-        if not ran then why = tostring(raised) end
+        local asked: mut {string: Json.Value} = { text = one.text, machine = has_machine(self.settings["tools"]) }
+        for _, name in ipairs({ "model", "dir", "effort" }) do
+          local value = self.settings[name]
+          if value ~= nil then asked[name] = value end
+        end
+        held.link.send(assert(Json.encode({ answer = asked })))
+        -- It can have been stopped before the loop had it.
+        if self.halted ~= nil then self:tell_stop() end
+        local ended, cancelled = held.ended:receive()
+        if ended == false then
+          why = "the program of the agent ended before the end of the answer"
+        elseif ended == nil then
+          why = tostring(cancelled)
+        elseif ended ~= "" then
+          why = ended
+        end
       end
     end
     if self.clears then
@@ -1133,46 +1295,43 @@ local class Talk
     local _, _ = self:end_answer(self.halted or why)
   end
 
-  --- Returns what the agent has for the answer to `text`.
-  function turn_of(self, text: string, options: Agent.Options): ApiAnswers.Turn
-    return {
-      text = text, db = self.options.db, id = self.id, options = options,
-      says = function(kind: string, fields: {{Json.Value}})
-        local words = if kind == "reply" then Json.string_of(fields[1]![2]) else nil end
-        if words ~= nil then
-          self.words[#self.words + 1] = words
-          self.began = self.began or Clock.now_ns()
-          local current = self.current
-          if current ~= nil then current:append(words) end
-        end
-        local put, unput = self:put(kind, fields)
-        if put == nil then self.halted = self.halted or tostring(unput) end
-      end,
-      stored = function() self.words, self.began = {}, nil end,
-      steers = function(): {string}
-        local out: mut {string} = {}
-        while self.halted == nil do
-          local next_one = self.asked[1]
-          -- One with an image waits: the model gets images only with a text of their own.
-          if next_one == nil or not next_one.sent or next_one.dropped ~= nil or not next_one.text:find("%S") or #Linked.names(next_one.text) > 0 then
-            break
-          end
-          local done, why = self:end_answer()
-          if done ~= nil then done, why = self:begin_answer() end
-          if done == nil then self.halted = tostring(why) end
-          out[#out + 1] = next_one.text
-        end
-        return out
-      end,
-      stopped = function(): boolean return self.closed or self.halted ~= nil end,
-      learned = self.learned,
-      read = function(name: string): (string | false) | (nil, Failure)
-        return self:read_file(name)
-      end,
-      write = function(name: string, bytes: string): (true) | (nil, Failure)
-        return self:write_file(name, bytes)
-      end,
-    }
+  --- Puts what the agent does in the log, and gives its words to those who read the answer.
+  function says(self, kind: string, fields: {{Json.Value}})
+    local words = if kind == "reply" then Json.string_of(fields[1]![2]) else nil end
+    if words ~= nil then
+      self.words[#self.words + 1] = words
+      self.began = self.began or Clock.now_ns()
+      local current = self.current
+      if current ~= nil then current:append(words) end
+    end
+    local put, unput = self:put(kind, fields)
+    if put == nil then
+      self.halted = self.halted or tostring(unput)
+      self:tell_stop()
+    end
+  end
+
+  --- Begins the answers to the texts that came meanwhile, and returns them.
+  function steers(self): {string}
+    local out: mut {string} = {}
+    while self.halted == nil do
+      local next_one = self.asked[1]
+      -- One with an image waits: the model gets images only with a text of their own.
+      if next_one == nil or not next_one.sent or next_one.dropped ~= nil or not next_one.text:find("%S") or #Linked.names(next_one.text) > 0 then
+        break
+      end
+      local done, why = self:end_answer()
+      if done ~= nil then done, why = self:begin_answer() end
+      if done == nil then self.halted = tostring(why) end
+      out[#out + 1] = next_one.text
+    end
+    return out
+  end
+
+  --- Has the loop end its answer.
+  function tell_stop(self)
+    local held = self.held
+    if held ~= nil then held.link.send(assert(Json.encode({ stop = true }))) end
   end
 
   --- Ends the answer of an API, and has the texts that wait get none. With `clears`, the model forgets the conversation.
@@ -1180,7 +1339,10 @@ local class Talk
     for _, one in ipairs(self.asked) do
       one.dropped = one.dropped or STOPPED
     end
-    if self.current ~= nil then self.halted = self.halted or STOPPED end
+    if self.current ~= nil then
+      self.halted = self.halted or STOPPED
+      self:tell_stop()
+    end
     if not clears then return true end
     -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
     self.clears = self.current ~= nil
@@ -1412,6 +1574,9 @@ local function files_of(one: Talk): {string: Service.At}
         end
         return one:set(name, value)
       end),
+    loop = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+      return one:open_loop(how)
+    end }),
     cons = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
       return one:ask(text)
     end, function(): Service.Log?
@@ -1466,7 +1631,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      drafts = {}, answering = false, halted = nil, clears = false, learned = {}, worker = nil, lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, answering = false, halted = nil, clears = false, held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
     ids[#ids + 1] = id
