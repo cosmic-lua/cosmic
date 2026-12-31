@@ -35,6 +35,11 @@ $ export A=1; cp /env/A /env/B; echo $B; mv /env/B /env/C; echo "[$B]" $C; echo 
 [] 1
 two
 9
+$ export A=1; cat /env/./A /env/x/../A; ln -s /usr/bin up; cat up/../env/A; cd /env; [ -d .. ] && ls -d ../usr /env/../usr; ls -d ../usr/
+11cat: up/../env/A: No such file or directory
+../usr
+/env/../usr
+../usr/
 $ export A=old; cd /env; pwd; pwd -P; cat A; echo; echo -n new > A; echo $A; cat ../env/A; echo; echo [AB]; realpath A; cd -P /env; pwd
 /env
 /env

@@ -141,19 +141,40 @@ local record Environment
   type Variables = Variables
 end
 
+--- Whether `path`, as far as it goes, is the root of the system: "" is.
+local function is_root(path: string): boolean
+  if path:find("%.%.") == nil then return path:find("[^/.]") == nil end
+  local at, _ = sys.realpath(path)
+  return at == "/"
+end
+
 --- Returns the path that the system's calls take for the absolute `path`, as `shell` sees it: another one if it is in
---- `/env`.
+--- `/env`, or goes through it, as `/env/../etc` does.
 function Environment.place(shell: Variables, path: string): string
   if path:find("/env", 1, true) == nil then return path end
-  local steps: mut {string} = {}
+  local before = ""
+  local passed = false
+  local steps: (mut {string})? = nil
   for step in path:gmatch("[^/]+") do
-    if step == ".." then
-      steps[#steps] = nil
+    if steps == nil then
+      if step == "env" and is_root(before) then
+        steps, passed = {}, true
+      else
+        before = before .. "/" .. step
+      end
+    elseif step == ".." then
+      if #steps > 0 then
+        steps[#steps] = nil
+      else
+        steps, before = nil, ""
+      end
     elseif step ~= "." then
       steps[#steps + 1] = step
     end
   end
-  if steps[1] ~= "env" then return path end
+  if steps == nil then
+    return if passed then before .. (if before == "" or path:sub(-1) == "/" then "/" else "" end) else path end
+  end
   local number = numbers[shell]
   if number == nil then
     if files == nil then
@@ -168,7 +189,7 @@ function Environment.place(shell: Variables, path: string): string
     number = last
     numbers[shell], shells[number] = number, shell
   end
-  return HIDDEN .. "/" .. tostring(number) .. (if #steps > 1 then "/" .. table.concat(steps, "/", 2) else "" end)
+  return HIDDEN .. "/" .. tostring(number) .. (if #steps > 0 then "/" .. table.concat(steps, "/") else "" end)
 end
 
 --- Returns `path`, which a call of the system gave, as the shell shows it.
