@@ -56,9 +56,11 @@ const step = () => {
     throw new Stop();
   }
 };
+// What the browser says of a file that is open: Safari has a name of its own for it.
+let held_name = 'NoModificationAllowedError';
 class Handle {
   constructor(file) {
-    if (file.held) throw new DOMException('held', 'NoModificationAllowedError');
+    if (file.held) throw new DOMException('held', held_name);
     this.file = file;
     this.taken = file.bytes.length;
     file.held = true;
@@ -451,13 +453,15 @@ async function refusals() {
   (await PrivateFiles.open('unmarked', sealed)).close();
   pools.get('unmarked').get('pool').bytes = new Uint8Array();
   await refused('unmarked', sealed, 'no mark of a key');
-  const pool = await PrivateFiles.open('sealed', sealed);
-  await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
-  await assert.rejects(PrivateFiles.open('sealed', {...sealed, wait: 60}), /open in another tab/);
-  // One that is let go in time is waited for.
-  const next = PrivateFiles.open('sealed', {...sealed, wait: 60_000});
-  setTimeout(() => pool.close(), 60);
-  (await next).close();
+  for (held_name of ['InvalidStateError', 'NoModificationAllowedError']) {
+    const pool = await PrivateFiles.open('sealed', sealed);
+    await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
+    await assert.rejects(PrivateFiles.open('sealed', {...sealed, wait: 60}), /open in another tab/);
+    // One that is let go in time is waited for.
+    const next = PrivateFiles.open('sealed', {...sealed, wait: 60_000});
+    setTimeout(() => pool.close(), 60);
+    (await next).close();
+  }
 }
 
 /** A changed byte, and a block put in another's place, is an I/O error. */
