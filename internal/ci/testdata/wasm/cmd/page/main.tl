@@ -802,7 +802,10 @@ local function uses_directory(): integer
   local body = assert(Fs.read("/windows/body"))
   print("has " .. table.concat(assert(Fs.list("/windows")), " ") .. ", " .. body)
   -- The second one starts there.
-  assert(body == "first" or (sys.getcwd() == "/windows" and Fs.read("body") == body))
+  if body ~= "first" then
+    assert(sys.getcwd()! == "/windows")
+    assert(assert(Fs.read("body")) == body)
+  end
   assert(Fs.write("/windows/body", "by a child"))
   assert(Fs.append("/windows/body", ", twice"))
   local _, why = Fs.write("/windows/ctl", "bad")
