@@ -9,6 +9,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Sessions = require("cosmic.agent.sessions")
+local sys = require("cosmic.sys")
 local _ = require("cosmic.volume")
 
 local function main(words: {string}): integer
@@ -21,9 +22,11 @@ local function main(words: {string}): integer
     local served <close> = assert(Directory.serve(at, agents.at))
     assert(not mount.closed and not served.closed)
     if verb == "ask" then
-      local id = assert(assert(Fs.read(at .. "/new/ctl")):match("^id (%w+)"))
+      local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+      assert(sys.write(ctl, "model echo\n"))
+      local id = assert(assert(sys.read(ctl, 100)):match("^id (%w+)"))
+      assert(sys.close(ctl))
       print(id)
-      assert(Fs.write(at .. "/" .. id .. "/ctl", "model echo\n"))
       assert(Fs.write(at .. "/" .. id .. "/cons", "tell me"))
       local cons <close> = assert(Fs.open_read(at .. "/" .. id .. "/cons"))
       while true do

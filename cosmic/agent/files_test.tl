@@ -12,6 +12,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local AgentService = require("cosmic.agent.service")
 local Sessions = require("cosmic.agent.sessions")
+local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -29,6 +30,8 @@ local record Machine
   again: function(meanwhile: function())
   --- Ends the service, and starts it again.
   restart: function()
+  --- The same, but what the first one did at its end is not kept, as when it is killed.
+  kill: function()
   --- The same, but the new one knows no conversation.
   forget: function()
 end
@@ -37,8 +40,9 @@ end
 local function machine(tmp: string, answer: Answers, body: function(Machine))
   Poll.run(function()
     local socket = Net.unix(tmp .. "/s.sock")
+    local kept = tmp .. "/kept.db"
     local function serve(): AgentService.Conversations, Directory.Served
-      local talks = assert(AgentService.new({ answers = answer }, tmp .. "/kept.db"))
+      local talks = assert(AgentService.new({ answers = answer }, kept))
       return talks, assert(Directory.listen(socket, talks.at))
     end
     local talks, service = serve()
@@ -63,6 +67,14 @@ local function machine(tmp: string, answer: Answers, body: function(Machine))
         talks.close()
         talks, service = serve()
       end,
+      kill = function()
+        service:close()
+        local db <close> = assert(Sqlite.open(kept))
+        assert(db:run("VACUUM INTO ?1", { tmp .. "/killed.db" }))
+        kept = tmp .. "/killed.db"
+        talks.close()
+        talks, service = serve()
+      end,
       forget = function()
         service:close()
         talks.close()
@@ -82,9 +94,11 @@ end
 
 --- Begins a conversation with `model`, and returns its directory.
 local function begin(at: string, model: string): string
-  local talk = at .. "/" .. assert(assert(Fs.read(at .. "/new/ctl")):match("^id (%w+)\n$"))
-  assert(Fs.write(talk .. "/ctl", "model " .. model .. "\n"))
-  return talk
+  local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+  assert(sys.write(ctl, if model ~= "" then "model " .. model .. "\n" else "\n" end))
+  local said = assert(sys.read(ctl, 100))
+  assert(sys.close(ctl))
+  return at .. "/" .. assert(said:match("^id (%w+)\n"))
 end
 
 --- Checks that the file at `path` says `want`.
@@ -123,8 +137,22 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     local _, why = Fs.write(talk .. "/ctl", "model claude/opus\n")
     assert(tostring(why):find("begin a new one for claude/opus", 1, true) ~= nil, tostring(why))
     local names: mut {string} = { talk:sub(-8), "index", "new" }
+    names[#names + 1] = "archive"
     table.sort(names)
+    -- To read in new/ begins nothing.
+    has(m.at .. "/new/ctl", "")
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
+    -- What is archived is out of the listing, and its files are still there.
+    assert(Fs.write(talk .. "/ctl", "archive\n"))
+    for _ = 1, 2 do
+      assert(table.concat(assert(Fs.list(m.at)), " ") == "archive index new")
+      has(m.at .. "/index", "")
+      has(m.at .. "/archive/" .. talk:sub(-8) .. "/status", '{"status":"done"}\n')
+      has(talk .. "/status", '{"status":"done"}\n')
+      m.again(function() end)
+    end
+    assert(ask(talk, "Back?") == "Let me look.Two files, says large")
+    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 4)
   end)
 end
 
@@ -172,8 +200,9 @@ local function test_a_failure_has_its_reason(tmp: string)
     return nil, Failure.new("no more words")
   end, function(m: Machine)
     -- Nobody answers without a model.
-    local talk = m.at .. "/" .. assert(assert(Fs.read(m.at .. "/new/ctl")):match("^id (%w+)"))
-    assert(Fs.write(talk .. "/cons", "hello"))
+    local talk = begin(m.at, "")
+    local asked, unasked = Fs.write(talk .. "/cons", "hello")
+    assert(asked == nil and tostring(unasked):find("write `model NAME` to ctl", 1, true) ~= nil, tostring(unasked))
     local _, nobody = Fs.read(talk .. "/cons")
     assert(tostring(nobody):find("write `model NAME` to ctl", 1, true) ~= nil, tostring(nobody))
     assert(Fs.write(talk .. "/ctl", "model echo\n"))
@@ -307,6 +336,27 @@ local function test_two_questions(tmp: string)
     waits_for("a2")
     assert(Fs.write(talk .. "/ctl", "allow a2\n"))
     has(talk .. "/cons", "over")
+  end)
+end
+
+--- A service that was killed ends its open answer when it next looks at the conversation. That is not the end of a text that
+--- comes then.
+local function test_a_service_that_was_killed(tmp: string)
+  local function slow(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "slow" then
+      local slept, why = Clock.sleep(Clock.seconds(30))
+      if slept == nil then return nil, why end
+    end
+    return turn:reply("said " .. turn.text)
+  end
+  machine(tmp, slow, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "slow"))
+    while assert(Fs.read(talk .. "/body")) == "" do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    m.kill()
+    assert(ask(talk, "new") == "said new")
   end)
 end
 

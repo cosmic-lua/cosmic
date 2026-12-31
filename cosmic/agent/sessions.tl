@@ -68,7 +68,7 @@
 --- A conversation that an agent service answers ([`cosmic.agent.files`]) has a row in `served` too: the service, its name for
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
---- failed (ending), and the settings. The last ones are JSON.
+--- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
 ---
 --- An older database upgrades when opened. Upgrades are one-way: an older cosmic refuses a newer database.
 ---
@@ -174,6 +174,8 @@ local record Sessions
     questions: {{string: Json.Value}}
     --- Why the last answer failed or was stopped; nil for one that is whole.
     ending?: string
+    --- Whether the listing leaves it out.
+    archived: boolean
     --- The settings, by name.
     settings: {string: string}
   end
@@ -330,7 +332,7 @@ ALTER TABLE requests ADD COLUMN judge INTEGER NOT NULL DEFAULT 0;
 --- What version 11 adds: the conversations that an agent service answers.
 local SERVED <const> = [[
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
-  read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, settings TEXT NOT NULL);
+  read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL, settings TEXT NOT NULL);
 ]]
 
 --- The schema, one step per version ([`Sqlite.Handle.migrate`]).
@@ -603,17 +605,18 @@ end
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
   local ending = served.ending
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9]],
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10]],
     { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
       { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
-      if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) } })
+      if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
+      { integer = if served.archived then 1 else 0 end } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
@@ -631,7 +634,7 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if value is string then settings[name] = value end
     end
     out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), open = row:integer(5) == 1,
-      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, settings = settings }
+      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings }
   end
   return out
 end
