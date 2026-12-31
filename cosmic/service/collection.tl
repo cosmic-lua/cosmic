@@ -312,13 +312,13 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files,
   --- Returns the folder of the entry `id`, which was used at `last`. It reads nothing of the entry until a path in it is
   --- used.
   local function folder_of(id: string, last: integer): Service.At
-    return function(inner: string): Directory.File?
+    return function(inner: string, user: string): Directory.File?
       if inner == "" then
         return { names = function(): ({string}) | (nil, Failure)
-          return assert(Service.folder(files(assert(entry_of(id))))("")).names!()
+          return assert(Service.folder(files(assert(entry_of(id))))("", user)).names!()
         end, modified = function(): integer return last end }
       end
-      return Service.folder(files(assert(entry_of(id))))(inner)
+      return Service.folder(files(assert(entry_of(id))))(inner, user)
     end
   end
 
@@ -344,12 +344,15 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files,
 
   local new: mut {string: Service.At} = {}
   for _, name in ipairs(fresh) do
-    new[name] = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-      local entry, unbegun = begin()
-      if entry == nil then return nil, unbegun end
-      local file = assert(assert(files(entry)[name], "collection: an entry has no file " .. name)(""))
-      return assert(file.open, "collection: the file " .. name .. " has no `open`")(how)
-    end })
+    new[name] = function(inner: string, user: string): Directory.File?
+      if inner ~= "" then return nil end
+      return { mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+        local entry, unbegun = begin()
+        if entry == nil then return nil, unbegun end
+        local file = assert(assert(files(entry)[name], "collection: an entry has no file " .. name)("", user))
+        return assert(file.open, "collection: the file " .. name .. " has no `open`")(how)
+      end }
+    end
   end
   local parts: mut {string: Service.At} = {
     new = Service.folder(new),

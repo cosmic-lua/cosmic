@@ -107,6 +107,13 @@ local record Directory
   --- A directory that is served or mounted, as each function here gives it.
   type Served = Served
 
+  --- Says what is at a path within the directory, such as "today" or "2/body", and "" for the directory itself; nil where
+  --- there is nothing. It is asked at each call.
+  ---
+  --- `user` is the name that the program gave as it connected: "" from [`Directory.mount`]. Nothing checks the name, so it
+  --- tells one caller from another only where they all come through a program that sets it.
+  type At = function(path: string, user: string): Directory.File?
+
   --- What is at a path: a directory with `names`, a file with `open`, or else a file with those of the others that it can
   --- do.
   record File
@@ -171,9 +178,6 @@ local record Directory
     close?: function(whole: boolean): (true) | (nil, Failure)
   end
 end
-
---- What is at a path; nil where there is nothing.
-local type At = function(path: string): Directory.File?
 
 local function refused(errno: integer): string, integer
   return sys.errno_message(errno), errno
@@ -384,11 +388,12 @@ end
 
 --- The files that a function says.
 local class Functions is FileTree.Tree
-  at: At
+  at: Directory.At
+  user: string
 
   function found(self, path: string): (Directory.File) | (nil, string, integer)
     local file: Directory.File? = nil
-    local ran, raised = pcall(function() file = self.at(path:sub(2)) end)
+    local ran, raised = pcall(function() file = self.at(path:sub(2), self.user) end)
     if not ran then return nil, tostring(raised), 0 end
     local there = file
     if there == nil then return nil, refused(sys.ENOENT) end
@@ -502,11 +507,18 @@ local class Functions is FileTree.Tree
   end
 end
 
+--- Returns what gives the files of `at` to each user.
+local function by_user(at: Directory.At): ninep_server.TreeOf
+  return function(user: string): FileTree.Tree
+    local tree: Functions = { at = at, user = user }
+    return tree
+  end
+end
+
 --- Serves a directory at `directory`, an absolute path, in a task of [`Poll.run`]. What is there already is hidden
 --- meanwhile. The directories above it need not be there: programs that this one starts find them. `at` says what is at a
---- path within it, such as "today" or "2/body", and "" for the directory itself; nil where there is nothing. It is asked
---- at each call. This program sees the files too, by its own functions.
-function Directory.serve(directory: string, at: function(path: string): Directory.File?): (Directory.Served) | (nil, Failure)
+--- path within it. This program sees the files too, by its own functions.
+function Directory.serve(directory: string, at: Directory.At): (Directory.Served) | (nil, Failure)
   if not Poll.in_task() then error("directory: Directory.serve outside a task of Poll.run", 2) end
   local folder: string? = nil
   local address = Net.tcp("127.0.0.1", 0)
@@ -521,7 +533,7 @@ function Directory.serve(directory: string, at: function(path: string): Director
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, why
   end
-  local tree: Functions = { at = at }
+  local tree: Functions = { at = at, user = "" }
   local files = served_files.new(tree, listener.address, sys.getpid())
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then
@@ -529,19 +541,18 @@ function Directory.serve(directory: string, at: function(path: string): Director
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  return { files = files, server = ninep_server.serve(tree, listener), folder = folder, closed = false }
+  return { files = files, server = ninep_server.serve(by_user(at), listener), folder = folder, closed = false }
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
 --- connect there has them, with [`Directory.mount`] or another client of 9P2000.L. They are at no path of this program.
 ---
 ---     local files <close> = assert(Directory.listen(Net.unix("/tmp/notes.sock"), at, { stale = "replace" }))
-function Directory.listen(address: Net.Address, at: function(path: string): Directory.File?, options?: Net.ListenOptions): (Directory.Served) | (nil, Failure)
+function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.ListenOptions): (Directory.Served) | (nil, Failure)
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  local tree: Functions = { at = at }
-  return { files = nil, server = ninep_server.serve(tree, listener), folder = nil, closed = false }
+  return { files = nil, server = ninep_server.serve(by_user(at), listener), folder = nil, closed = false }
 end
 
 --- Accepts the WebSocket that `request` asks for, and serves the files of `at` there, as [`Directory.serve`] has it. Return
@@ -557,12 +568,11 @@ end
 ---
 --- A page of another address or port than the server's is refused with 403, unless `origins` of `options` names it, as in
 --- `{ origins = { "http://localhost:8100" } }`. The page cannot see the status, only that the connection failed.
-function Directory.accept(request: Server.Request, at: function(path: string): Directory.File?, options?: WebSocket.AcceptOptions): Server.Reply
-  local tree: Functions = { at = at }
+function Directory.accept(request: Server.Request, at: Directory.At, options?: WebSocket.AcceptOptions): Server.Reply
   -- Loaded here, because most programs that serve files need no web server.
   local ninep_websocket = require("internal.cosmic.ninep_websocket")
   return ninep_websocket.accept(request, function(bytes: ninep_server.Both)
-    ninep_server.answer(tree, bytes)
+    ninep_server.answer(by_user(at), bytes)
   end, options)
 end
 
