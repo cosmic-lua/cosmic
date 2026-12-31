@@ -352,7 +352,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
     local at = tmp .. "/n/w"
     local mount <close> = assert(Directory.mount(at, address))
     local _, nobody = Fs.read(at .. "/1/body")
-    assert(tostring(nobody):find("has ended", 1, true) ~= nil, tostring(nobody))
+    assert(nobody!.errno == sys.ECONNREFUSED, tostring(nobody))
     for _, body in ipairs({ "first\n", "of the second server\n" }) do
       held.body = body
       local server = assert(Directory.listen(address, files(held)))
@@ -363,7 +363,7 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
       has_readers(held, 1)
       local lost = Poll.spawn(function()
         local got, why = event:read(100)
-        assert(got == nil and why!.message:find("has ended", 1, true) ~= nil, tostring(why))
+        assert(got == nil and why!.errno == sys.ECONNRESET, tostring(why))
       end)
       assert(Clock.sleep(Clock.ms(5)))
       server:close()
