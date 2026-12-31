@@ -31,14 +31,15 @@ local Rand = require("cosmic.rand")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 
---- The schema, one step for each version ([`Sqlite.Handle.migrate`]). `at` is the offset of a piece in its log.
+--- The schema, one step for each version ([`Sqlite.Handle.migrate`]). `at` is the offset of a piece in its log, and
+--- `made` is when it came.
 local STEPS <const>: {Sqlite.Migration} = { [[
 CREATE TABLE entries (id TEXT PRIMARY KEY, made INTEGER NOT NULL, used INTEGER NOT NULL,
   archived INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '');
 CREATE INDEX entries_listed ON entries (archived, made);
 CREATE TABLE pieces (entry TEXT NOT NULL REFERENCES entries (id), at INTEGER NOT NULL, bytes BLOB NOT NULL,
   PRIMARY KEY (entry, at));
-]] }
+]], "ALTER TABLE pieces ADD COLUMN made INTEGER NOT NULL DEFAULT 0;" }
 
 --- One entry.
 local class Entry
@@ -50,6 +51,8 @@ local class Entry
   mut size: integer
   --- When [`Entry.use`] was called last, in nanoseconds since 1970, or when the entry began.
   mut used: integer
+  --- When its log grew last, in nanoseconds since 1970, or `used` if it never did.
+  mut changed: integer
   --- Whether the database has it. Leave it to the functions here.
   mut kept: boolean
   --- Whether it was deleted.
@@ -82,24 +85,36 @@ local class Entry
   --- Adds the piece `text` to the log, and wakes the readers that wait. With `state`, it also keeps that as `save` does:
   --- after the service is killed, both are there or none is.
   function append(self, text: string, state?: string): (true) | (nil, Failure)
-    if text == "" then
-      if state ~= nil then return self:save(state) end
-      return true
-    end
+    return self:extend({ text }, state)
+  end
+
+  --- Adds each of `pieces` to the log, and keeps `state`, as `append` does: all of it or nothing.
+  function extend(self, pieces: {string}, state?: string): (true) | (nil, Failure)
     local there, absent = self:keep()
     if there == nil then return nil, absent end
+    local now = Clock.now_ns()
+    local size = self.size
     local added, why = self.db:transact(function(): (true) | (nil, Failure)
       if state ~= nil then
         local kept, unkept = self.db:run("UPDATE entries SET state = ?2 WHERE id = ?1", { self.id, state })
         if kept == nil then return nil, unkept end
       end
-      return self.db:run("INSERT INTO pieces (entry, at, bytes) VALUES (?1, ?2, ?3)",
-        { self.id, { integer = self.size }, Sqlite.blob(text) })
+      for _, piece in ipairs(pieces) do
+        if piece ~= "" then
+          local put, unput = self.db:run("INSERT INTO pieces (entry, at, bytes, made) VALUES (?1, ?2, ?3, ?4)",
+            { self.id, { integer = size }, Sqlite.blob(piece), { integer = now } })
+          if put == nil then return nil, unput end
+          size = size + #piece
+        end
+      end
+      return true
     end)
     if added == nil then return nil, why end
     if state ~= nil then self.state = state end
-    self.size = self.size + #text
-    self.grown:notify_all()
+    if size > self.size then
+      self.size, self.changed = size, now
+      self.grown:notify_all()
+    end
     return true
   end
 
@@ -146,7 +161,7 @@ local class Entry
   --- Returns the log as a file that ends where the log ends now. An offset has the same bytes after the service starts
   --- again.
   function file(self): Directory.File
-    return { mode = 0x124, modified = function(): integer return self.used end, size = function(): integer
+    return { mode = 0x124, modified = function(): integer return self.changed end, size = function(): integer
       return self.size
     end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
@@ -157,7 +172,7 @@ local class Entry
 
   --- Returns the log as a file that waits at its end for more. It has the bytes of [`Entry.file`] at the same offsets.
   function follow(self): Directory.File
-    return { mode = 0x124, modified = function(): integer return self.used end, size = function(): integer
+    return { mode = 0x124, modified = function(): integer return self.changed end, size = function(): integer
       return self.size
     end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
@@ -255,11 +270,11 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files,
   local function entry_of(id: string): Entry?
     local known = used[id]
     if known ~= nil then return if known.deleted then nil else known end end
-    local row, unread = db:one([[SELECT state, coalesce((SELECT at + length(bytes) FROM pieces WHERE entry = id ORDER BY at DESC LIMIT 1), 0), used
-      FROM entries WHERE id = ?1]], { id })
+    local row, unread = db:one([[SELECT state, coalesce((SELECT at + length(bytes) FROM pieces WHERE entry = id ORDER BY at DESC LIMIT 1), 0), used,
+      coalesce((SELECT made FROM pieces WHERE entry = id ORDER BY at DESC LIMIT 1), 0) FROM entries WHERE id = ?1]], { id })
     if row == nil and unread ~= nil then error(tostring(unread), 0) end
     if row == nil then return nil end
-    local entry: Entry = { id = id, state = row:text(1), size = row:integer(2), used = row:integer(3), kept = true, deleted = false, db = db, grown = Poll.notifier() }
+    local entry: Entry = { id = id, state = row:text(1), size = row:integer(2), used = row:integer(3), changed = if row:integer(4) > 0 then row:integer(4) else row:integer(3) end, kept = true, deleted = false, db = db, grown = Poll.notifier() }
     used[id] = entry
     return entry
   end
@@ -270,7 +285,8 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files,
       if id == nil then return nil, undrawn end
       -- Another entry can have the id already.
       if used[id] == nil and entry_of(id) == nil then
-        local entry: Entry = { id = id, state = "", size = 0, used = Clock.now_ns(), kept = false, deleted = false, db = db, grown = Poll.notifier() }
+        local now = Clock.now_ns()
+        local entry: Entry = { id = id, state = "", size = 0, used = now, changed = now, kept = false, deleted = false, db = db, grown = Poll.notifier() }
         used[id] = entry
         return entry
       end

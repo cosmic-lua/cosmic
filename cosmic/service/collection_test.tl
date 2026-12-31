@@ -121,10 +121,15 @@ local function test_an_entry_is_kept_from_its_first_change_on(tmp: string)
   do
     local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db", { writable = true }))
     assert(db:exec("UPDATE entries SET used = 1000000000000000000"))
+    assert(db:exec("UPDATE pieces SET made = 1100000000000000000"))
   end
   served(tmp, function(at: string, _: {string: boolean})
     assert(Fs.stat(at .. "/" .. read) == nil)
     assert(assert(Fs.stat(at .. "/" .. changed)).mtime == 1000000000, "the time of its last use")
+    local log = at .. "/" .. changed .. "/log"
+    assert(assert(Fs.stat(log)).mtime == 1100000000, "the time that the log grew")
+    assert(Fs.append(at .. "/" .. changed .. "/ctl", "add more\n"))
+    assert(assert(Fs.stat(log)).mtime > 1100000000)
   end)
 end
 
@@ -153,6 +158,25 @@ local function test_a_deleted_entry_is_gone(tmp: string)
     return tostring(row:integer(1))
   end))
   assert(table.concat(left, " ") == "1 1", table.concat(left, " "))
+end
+
+local function test_a_database_of_the_first_schema_is_opened(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/deep"))
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db", { writable = true }))
+    assert(db:exec([[CREATE TABLE entries (id TEXT PRIMARY KEY, made INTEGER NOT NULL, used INTEGER NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '');
+      CREATE INDEX entries_listed ON entries (archived, made);
+      CREATE TABLE pieces (entry TEXT NOT NULL REFERENCES entries (id), at INTEGER NOT NULL, bytes BLOB NOT NULL,
+        PRIMARY KEY (entry, at));
+      INSERT INTO entries (id, made, used) VALUES ('abc1defg', 5, 1000000000000000000);
+      INSERT INTO pieces VALUES ('abc1defg', 0, 'old');
+      PRAGMA user_version = 1;]]))
+  end
+  served(tmp, function(at: string, _: {string: boolean})
+    assert(Fs.read(at .. "/abc1defg/log") == "old")
+    assert(assert(Fs.stat(at .. "/abc1defg/log")).mtime == 1000000000)
+  end)
 end
 
 local function test_the_archive_keeps_an_entry_out_of_the_listing(tmp: string)
