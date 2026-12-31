@@ -735,6 +735,15 @@ function Sessions.output(db: Sqlite.Handle, id: string, o: Sessions.Output): (st
   return own
 end
 
+--- Returns the line that says to the model where the whole of a result is that it reads a part of: the output `id`. It
+--- goes before the part, so a model that reads only the top does not fetch it again. Printing it whole truncates it
+--- again, so the line tells the model to inspect it in the snippet.
+function Sessions.pointer(id: string): string
+  return "[The whole output is kept as output " .. id .. ": in run, Host.output(\"" .. id ..
+    "\") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
+    "it is cut again.]\n"
+end
+
 --- Stores `text` as the portion of output `id` that the model read, when less than the full output was shown.
 function Sessions.shown(db: Sqlite.Handle, id: string, text: string): (true) | (nil, Failure)
   local answered, answer_why = db:run("UPDATE outputs SET shown = ?2 WHERE id = ?1", { { text = id }, { text = text } })

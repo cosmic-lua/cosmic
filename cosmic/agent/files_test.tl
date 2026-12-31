@@ -8,6 +8,7 @@ local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Files = require("cosmic.agent.files")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local AgentService = require("cosmic.agent.service")
@@ -16,6 +17,7 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Tools = require("cosmic.agent.tools")
 local _ = require("internal.build.agent_files_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -37,18 +39,18 @@ local record Machine
 end
 
 --- Runs `body` with a machine whose agent `echo` answers with `answer`.
-local function machine(tmp: string, answer: Answers, body: function(Machine))
+local function machine(tmp: string, answer: Answers, body: function(Machine), tools?: {Tools.Tool})
   Poll.run(function()
     local socket = Net.unix(tmp .. "/s.sock")
     local kept = tmp .. "/kept.db"
     local function serve(): AgentService.Conversations, Directory.Served
-      local talks = assert(AgentService.new({ answers = answer }, kept))
+      local talks = assert(AgentService.new({ answers = answer, tools = { "machine" } }, kept))
       return talks, assert(Directory.listen(socket, talks.at))
     end
     local talks, service = serve()
     local mount <close> = assert(Directory.mount(tmp .. "/n", socket))
     local function start(): Files.Set, Directory.Served
-      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", service = function(_: string): string
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", tools = tools, service = function(_: string): string
         return tmp .. "/n"
       end }))
       return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
@@ -526,4 +528,90 @@ local function test_a_machine_that_is_killed(tmp: string)
     service:close()
     talks.close()
   end)
+end
+
+--- Asks the machine by MCP, as an agent does, and returns the text of what the tool gave.
+local function called(turn: AgentService.Turn, id: string, name: string, input: Json.Value): (string) | (nil, Failure)
+  local got, why = turn:mcp({ jsonrpc = "2.0", id = id, method = "tools/call",
+    params = { name = name, arguments = input, _meta = { ["claudecode/toolUseId"] = id } } })
+  if got == nil then return nil, why end
+  assert(got["id"] == id)
+  local result = assert(Json.object_of(got["result"]))
+  return assert(Json.string_of(assert(Json.object_of(assert(Json.array_of(result["content"]))[1]))["text"]))
+end
+
+--- A tool that says its word, and one that waits until it is stopped.
+local function tools_that(log: mut {string}): {Tools.Tool}
+  local function tool(name: string, run: function(input: Tools.Object, context: Tools.Context): Tools.Result): Tools.Tool
+    return { name = name, snippet = "", guidelines = {}, description = "It is " .. name, schema = { type = "object" }, run = run }
+  end
+  return {
+    tool("say", function(input: Tools.Object, context: Tools.Context): Tools.Result
+      return { text = (Json.string_of(input["word"]) or "") .. " in " .. context.cwd, raw = "all of it", is_error = false }
+    end),
+    tool("wait", function(_: Tools.Object, context: Tools.Context): Tools.Result
+      log[#log + 1] = "waits"
+      while not context.stopped!() do
+        if Clock.sleep(Clock.ms(1)) == nil then break end
+      end
+      log[#log + 1] = "stopped"
+      return { text = "", is_error = true }
+    end),
+  }
+end
+
+local function test_an_agent_uses_the_tools_of_the_machine(tmp: string)
+  local log: mut {string} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "wait" then
+      local _, why = called(turn, "c2", "wait", { word = "" })
+      return nil, why or Failure.new("it did not wait")
+    end
+    local begun = assert(turn:mcp({ jsonrpc = "2.0", id = 0, method = "initialize", params = { protocolVersion = "2025-06-18" } }))
+    assert(assert(Json.object_of(begun["result"]))["protocolVersion"] == "2025-06-18" and begun["id"] == 0)
+    assert(turn:mcp({ jsonrpc = "2.0", method = "notifications/initialized" }))
+    local listed = assert(Json.encode(assert(turn:mcp({ jsonrpc = "2.0", id = "l", method = "tools/list" }))))
+    assert(listed:find('"It is say"', 1, true) ~= nil and listed:find('"inputSchema":{"type":"object"}', 1, true) ~= nil, listed)
+    -- Longer than one message of the file protocol.
+    local long = ("x"):rep(300000)
+    assert(turn:call("c1", "say", { word = "long" }))
+    local said, why = called(turn, "c1", "say", { word = long })
+    if said == nil then return nil, why end
+    assert(turn:result("c1", "it said", false))
+    local output = said:match('^%[The whole output is kept as output (%w+)')
+    assert(output ~= nil and said:sub(-#long - 9) == long .. " in /home", said:sub(1, 300))
+    return turn:reply("done")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    assert(ask(talk, "go") == "done")
+    assert(ask(talk, "go") == "done")
+    -- The whole output is there once, and not also what the agent said of it.
+    local db <close> = assert(Sqlite.open(tmp .. "/agents.db"))
+    assert(assert(db:one("SELECT group_concat(text) FROM outputs")):text(1) == "all of it,all of it")
+    -- A service that starts again gets the tools again.
+    m.restart()
+    assert(ask(talk, "go") == "done")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while #log == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("stopped", 1, true) ~= nil, tostring(why))
+    while #log < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- The next call does not wait for the one that was stopped.
+    assert(ask(talk, "go") == "done")
+    -- The machine goes away in the middle of a call.
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while #log < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    m.again(function() end)
+    local lost, why_lost = Fs.read(talk .. "/cons")
+    assert(lost == nil and tostring(why_lost):find("the machine with the tools is gone", 1, true) ~= nil, tostring(why_lost))
+    assert(ask(talk, "go") == "done")
+  end, tools_that(log))
 end

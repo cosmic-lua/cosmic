@@ -28,6 +28,10 @@
 --- The setting `model` says who answers. `claude/opus` is the model `opus` of the service `claude`, and `echo` is the
 --- service `echo`. It is set before the first text. Another model of the same service can take its place later.
 ---
+--- With `tools machine`, the agent gets the tools of this machine ([`Files.Options.tools`]), also if it runs on another
+--- computer: this program opens `ID/mcp` at the service, and runs the calls. They work in [`Files.Options.cwd`], and `dir`
+--- stays the folder of the agent on its own computer. While this program is gone, the calls fail.
+---
 --- An agent service ([`cosmic.agent.service`]) answers, and works on while this program is gone. The transcript is here:
 --- each message goes to the database ([`cosmic.agent.sessions`]) once it is whole, with how far the service's log was
 --- read. When this program starts again, it reads the log from there, so it has what the service did meanwhile. While the
@@ -51,6 +55,9 @@ local String = require("cosmic.string")
 local type Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
+local Tools = require("cosmic.agent.tools")
+local ToolsServer = require("cosmic.agent.tools_server")
+local Worker = require("cosmic.agent.worker")
 
 --- The conversations of a program, as [`Files.open`] gives them.
 local class Set
@@ -78,6 +85,10 @@ local record Files
     cwd: string
     --- Returns the directory with the files of an agent service, such as `/n/claude` for `claude`.
     service: function(name: string): (string) | (nil, Failure)
+    --- What an agent with `tools machine` can use here: [`Tools.all`] if nil. They can do all that this program can.
+    tools?: {Tools.Tool}
+    --- Returns a worker that runs the snippets of one conversation: [`Worker.new`] if nil.
+    worker?: function(): Worker.Set
   end
 
   type Set = Set
@@ -182,6 +193,12 @@ local class Talk
   --- What of that is in no message of the database yet: the blocks of the agent's message, and the words after them.
   mut blocks: mut {Json.Value}
   mut words: mut {string}
+  --- The file `mcp` at the service while a task answers the calls there, and whether there is such a task.
+  mut tools?: integer
+  mut serving: boolean
+  opening: Poll.Lock
+  --- The calls whose whole output the database has.
+  outputs: mut {string: boolean}
   --- Whether a task reads the log, and whether none may any more.
   mut following: boolean
   mut closed: boolean
@@ -217,6 +234,10 @@ local class Talk
       task:cancel()
       local _, _ = task:join()
     end
+    -- A task that was to serve it did not begin.
+    local fd = self.tools
+    self.tools = nil
+    if fd ~= nil then local _, _ = sys.close(fd) end
   end
 
   --- How it is, and why the last answer has no normal end, as `status` and `index` have it.
@@ -367,6 +388,11 @@ local class Talk
     end
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
+    if self:wants_tools() then
+      local opened, unopened = self:open_tools()
+      if opened == nil then return nil, unopened end
+      self:serve_tools()
+    end
     -- Before the text goes: if this program ends now, the next one looks for the answer.
     asked.sent, self.archived = true, false
     local noted, unnoted = self:keep(self.kept!)
@@ -448,7 +474,7 @@ local class Talk
         local added, unadded = Sessions.add(db, self.id, message, model, at)
         if added == nil then return nil, unadded end
       end
-      if output ~= nil then
+      if output ~= nil and self.outputs[output.call or ""] == nil then
         local stored, unstored = Sessions.output(db, self.id, output)
         if stored == nil then return nil, unstored end
       end
@@ -546,6 +572,55 @@ local class Talk
       self.blocks[#self.blocks + 1] = block
     end
     return true
+  end
+
+  --- Whether the agent is to have the tools of this machine.
+  function wants_tools(self): boolean
+    return (" " .. (self.settings["tools"] or "") .. " "):find(" machine ", 1, true) ~= nil
+  end
+
+  --- Opens the file `mcp` at the service, if it is not open.
+  function open_tools(self): (true) | (nil, Failure)
+    -- One at a time: a second open would take the file from the first.
+    local held, unheld = self.opening:acquire()
+    if held == nil then return nil, unheld end
+    local _released <close> = Defer.new(function() self.opening:release() end)
+    if self.tools ~= nil then return true end
+    local there, unknown = self:there(self.kept!)
+    if there == nil then return nil, unknown end
+    local fd, why = sys.open(there .. "/mcp", sys.O_RDWR)
+    if fd == nil then return nil, Failure.new("the tools of this machine: " .. why) end
+    self.tools = fd
+    return true
+  end
+
+  --- Has a task answer the agent's calls of the tools of this machine. If the service goes away, it opens the file again
+  --- while an answer is still to come.
+  function serve_tools(self)
+    if self.serving or self.closed or not self:wants_tools() then return end
+    self.serving = true
+    self:spawn(function()
+      local _ <close> = Defer.new(function() self.serving = false end)
+      while true do
+        local fd = self.tools
+        if fd == nil then
+          if not self:owed() then return end
+          local _, _ = self:open_tools()
+          if self.tools == nil and Clock.sleep(AGAIN) == nil then return end
+          continue
+        end
+        local makes = self.options.worker
+        local worker = if makes ~= nil then makes() else Worker.new() end
+        local ended, why = ToolsServer.serve(fd, { tools = self.options.tools or Tools.all(), worker = worker, cwd = self.options.cwd,
+          db = self.options.db, session = self.id, kept = function(call: string)
+            self.outputs[call] = true
+          end })
+        self.tools = nil
+        local _, _ = sys.close(fd)
+        -- Another program has the file now, or the conversation is deleted.
+        if ended ~= nil or why.kind == "cancelled" then return end
+      end
+    end)
   end
 
   --- Whether the service itself is there, and not only the directory where it is mounted at other times.
@@ -799,6 +874,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, questions = {}, confirms = confirms, confirming = {}, tasks = {},
+      tools = nil, serving = false, opening = Poll.lock("a conversation is used outside a task"), outputs = {},
     }
     talks[id] = made
     ids[#ids + 1] = id
@@ -809,6 +885,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     if kept.open or #kept.asked > 0 then
       talk:recall()
       talk:follow()
+      talk:serve_tools()
     end
   end
   --- The `ctl` of a new conversation, for each open.
