@@ -49,6 +49,9 @@
 --- does.
 ---
 --- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer.
+---
+--- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
+--- a socket that has a name, and a program there puts them at a path with [`Directory.mount`].
 
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -63,26 +66,29 @@ local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local Wasm = require("internal.cosmic.wasm")
 
---- A directory that is served. Hold it in a `<close>` variable, or close it with `close`.
+--- A directory that is served or mounted. Hold it in a `<close>` variable, or close it with `close`.
 local class Served
-  --- The files. Leave them to the calls of this class.
-  files: served_files.ServedFiles
-  --- What answers the programs that have the files. Leave it to `close`.
-  server: ninep_server.Served
-  --- The directory of the socket; nil in a page.
+  --- The files at a path of this program; nil for those of [`Directory.listen`]. Leave them to the calls of this class.
+  files?: served_files.ServedFiles
+  --- What answers the programs that have the files; nil for a mount. Leave it to `close`.
+  server?: ninep_server.Served
+  --- The directory of the socket, where [`Directory.serve`] made one.
   folder: string?
   --- Whether it is closed.
   mut closed: boolean
 
   --- Takes the directory away, and ends each read that waits. A program that still has it finds that the files cannot be
-  --- read. A second close does nothing.
+  --- read. The files of a mount stay with the program that serves them. A second close does nothing.
   function close(self)
     if self.closed then return end
     self.closed = true
-    self.files.ended = true
-    volume_calls.close(self.files)
-    local _ = volume_calls.unmount(self.files)
-    self.server:close()
+    local files, server = self.files, self.server
+    if files ~= nil then
+      files.ended = true
+      volume_calls.close(files)
+      local _ = volume_calls.unmount(files)
+    end
+    if server ~= nil then server:close() end
     local folder = self.folder
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
   end
@@ -93,7 +99,7 @@ local class Served
 end
 
 local record Directory
-  --- A directory that is served, as [`Directory.serve`] gives it.
+  --- A directory that is served or mounted, as each function here gives it.
   type Served = Served
 
   --- What is at a path: a directory with `names`, a file with `open`, or else a file with those of the others that it can
@@ -477,6 +483,38 @@ function Directory.serve(directory: string, at: function(path: string): Director
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
   return { files = files, server = ninep_server.serve(tree, listener), folder = folder, closed = false }
+end
+
+--- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
+--- connect there has them, with [`Directory.mount`] or another client of 9P2000.L. They are at no path of this program.
+---
+---     local files <close> = assert(Directory.listen(Net.unix("/tmp/notes.sock"), at, { stale = "replace" }))
+function Directory.listen(address: Net.Address, at: function(path: string): Directory.File?, options?: Net.ListenOptions): (Directory.Served) | (nil, Failure)
+  if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
+  local listener, why = Net.listen(address, options)
+  if listener == nil then return nil, why end
+  local tree: Functions = { at = at }
+  return { files = nil, server = ninep_server.serve(tree, listener), folder = nil, closed = false }
+end
+
+--- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
+--- program and those that it starts. What is there already is hidden meanwhile, and the directories above it need not be
+--- there. Each program connects at its first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
+--- files are back. What was open before stays lost.
+---
+---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
+---     print(assert(Fs.read("/tmp/notes/today")))
+function Directory.mount(directory: string, address: Net.Address): (Directory.Served) | (nil, Failure)
+  -- TODO: keep the name of a service and look its address up at each connection, once services have names (/srv/NAME): on
+  -- another computer the address means something else.
+  local path = address.path
+  -- A program that this one starts can have another directory.
+  local named: Net.Address = if path == nil or path:sub(1, 1) == "/" then address
+    else { ...address, path = assert(sys.getcwd()) .. "/" .. path } end
+  local files = served_files.away(named, 0)
+  local mounted, why, errno = volume_calls.mount(files, directory, true)
+  if not mounted then return nil, Failure.of_errno(errno, why, directory) end
+  return { files = files, server = nil, folder = nil, closed = false }
 end
 
 return Directory
