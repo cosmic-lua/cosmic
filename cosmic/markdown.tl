@@ -109,6 +109,9 @@ local record Markdown
     dest?: string
     --- The title of a `link`.
     title?: string
+    --- For a `link` written as an image, `![alt](dest)`: the words in its brackets, or "". Its kids show the target if
+    --- there are none.
+    alt?: string
     --- The starting number of a numbered `list`.
     start?: integer
     --- The alignment of a `cell`: "left", "center" or "right".
@@ -696,6 +699,15 @@ local function nested(pieces: {Segment}, j: Joined, base: integer): {Node}
   return kids
 end
 
+--- Returns the text that `kids` show.
+local function words_of(kids: {Node}): string
+  local out: mut {string} = {}
+  for i, kid in ipairs(kids) do
+    out[i] = kid.text or words_of(kid.kids)
+  end
+  return table.concat(out)
+end
+
 --- Returns the nodes parsed from bytes `first` to `last` of `j`'s text, one run of inline text with no block
 --- structure. `in_link` is true inside a link's text, where another link cannot open and an image is only its text.
 --- `depth` is the number of enclosing link texts. At `MAX_DEPTH`, a `[` is text.
@@ -817,6 +829,7 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
               add(hit, pos - 1, kid)
             end
           else
+            local alt = if c == "!" then words_of(kids) else nil end
             if #kids == 0 and link.dest ~= "" then
               -- The displayed target without escape backslashes.
               local shows: mut {Node} = {}
@@ -839,6 +852,7 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
               kids = kids,
               dest = link.dest,
               title = if link.title ~= "" then link.title else nil end,
+              alt = alt,
             })
           end
         end
@@ -1522,15 +1536,15 @@ function Walk.block(r: Reading, lines: Lines, ends: {integer: integer}, first: i
   return { kind = "paragraph", offset = offset, length = length, kids = kids }, i
 end
 
---- Returns the lines of `text` starting at byte `from`, split on `\n`, `\r\n` or `\r`, with leading tabs expanded to
+--- Returns the lines of `text` from byte `from` to `last`, which ends a line, split on `\n`, `\r\n` or `\r`, with leading tabs expanded to
 --- spaces, and the starting byte offset of each line.
-local function lines_of(text: string, from: integer): Lines, {integer}
+local function lines_of(text: string, from: integer, last: integer): Lines, {integer}
   local lines: mut {string} = {}
   local stops: mut {integer} = {}
   local starts: mut {integer} = {}
   local breaks = if text:find("\r", from, true) ~= nil then "[\r\n]" else "\n" end
   local pos = from
-  while pos <= #text do
+  while pos <= last do
     local hit = text:find(breaks, pos) or (#text + 1)
     local line = detab(text:sub(pos, hit - 1))
     lines[#lines + 1] = line
@@ -1539,6 +1553,20 @@ local function lines_of(text: string, from: integer): Lines, {integer}
     pos = if text:find("^\r\n", hit) ~= nil then hit + 2 else hit + 1 end
   end
   return { text = lines, stop = stops }, starts
+end
+
+--- Returns the length of the common suffix of `a` and `b` in bytes, up to `most`.
+local function alike_end(a: string, b: string, most: integer): integer
+  local lo, hi = 0, most
+  while lo < hi do
+    local mid = (lo + hi + 1) // 2
+    if a:sub(#a - mid + 1, #a - lo) == b:sub(#b - mid + 1, #b - lo) then
+      lo = mid
+    else
+      hi = mid - 1
+    end
+  end
+  return lo
 end
 
 --- Returns the length of the common prefix of `a` and `b` in bytes.
@@ -1585,44 +1613,8 @@ local function padded(marks: {Mark}, i: integer, first: integer): integer
   return (if ahead ~= nil then ahead.padding else first end) - (if mark ~= nil then mark.padding else 0 end)
 end
 
---- Reads `text` into blocks, each with its position in `text`, for writing one by one with [`Markdown.write`].
----
---- If `before` is a document read from an earlier `text`, each unchanged block reuses the same [`Markdown.Node`]
---- table from `before`, so a caller that caches output by node redraws only the changed blocks. Text before the first
---- change is not read again, so a line at the end of a long text costs only as much as the last block. The result is
---- the same as without `before`.
-function Markdown.read(text: string, before?: Document): Document
-  if before ~= nil and before.text == text then return before end
-  local old: {Block} = if before ~= nil then before.blocks else {} end
-  local old_marks: {Mark} = if before ~= nil then MARKS[before] or {} else {} end
-  local keep = if before ~= nil then kept(before, text) else 0 end
-  local from, mark = 1, START
-  local lines, starts, marks, ends: Lines, {integer}, mut {Mark}, {integer: integer}
-  while true do
-    local next_block = if keep > 0 then old[keep + 1] else nil end
-    if next_block ~= nil then
-      from, mark = next_block.offset, old_marks[keep + 1] or START
-    else
-      from, mark = 1, START
-    end
-    lines, starts = lines_of(text, from)
-    marks = {}
-    local ended: Opened?
-    ends, ended = folded(lines, mark, marks)
-    if ended == nil then break end
-    -- A previously open folded part (which was read as plain text) now closes, so re-read from the block containing
-    -- its first line.
-    while keep > 0 and ended.stop < (old[keep + 1]!).offset do keep = keep - 1 end
-  end
-
-  local last_kept = if keep > 0 then old_marks[keep] else nil end
-  local r: Reading = {
-    source = text,
-    tabs = text:find("\t", from, true) ~= nil,
-    base = 0,
-    padding = if last_kept ~= nil then last_kept.padding else MAX_PADDING end,
-  }
-  local padding = r.padding
+--- Reads the `lines` of `r.source`, whose first bytes are `starts`, into blocks with the mark of each.
+local function blocks_of(r: Reading, lines: Lines, starts: {integer}, marks: {Mark}, ends: {integer: integer}): mut {Block}, mut {Mark}
   local read: mut {Block} = {}
   local read_marks: mut {Mark} = {}
   local i = 1
@@ -1638,32 +1630,145 @@ function Markdown.read(text: string, before?: Document): Document
       read_marks[#read_marks + 1] = { item = here.item, fence = here.fence, opened = here.opened, padding = r.padding }
     end
   end
-  local blocks: mut {Block} = table.move(old, 1, #old, 1, {})
-  while #blocks > keep do table.remove(blocks) end
-  local block_marks: mut {Mark} = table.move(old_marks, 1, #old_marks, 1, {})
-  while #block_marks > keep do table.remove(block_marks) end
-  -- Re-read blocks that are unchanged keep their old nodes: blocks before the change, or matching from the end after
-  -- it.
-  local was = if before ~= nil then before.text else "" end
-  local first, last = 1, #read
-  local function same(k: integer, of: integer): boolean
-    local block, other = read[k], old[of]
-    return block ~= nil and other ~= nil and is_same(text, block, was, other) and
-      padded(read_marks, k, padding) == padded(old_marks, of, MAX_PADDING)
+  return read, read_marks
+end
+
+--- Reads only the blocks around a change: `text` from the block after the first `keep` blocks of `before` to a block
+--- that is as before. Returns the new blocks, their marks, and the number of that block in `before`. Returns nil if
+--- there is no such block nearby.
+---
+--- The text from there on is as before, and what stands ahead of a block changes how it is read only by its [`Mark`]
+--- and the empty cells that are left. A block ends no later than with the first line of the next one, so one block more
+--- is read than is used.
+local function around(text: string, before: Document, old_marks: {Mark}, keep: integer, padding: integer): {Block}?, {Mark}?, integer
+  local was, old = before.text, before.blocks
+  local first, final = old[keep + 1], old_marks[#old]
+  -- The change can be in the blank lines ahead of the first block.
+  local start = if keep == 0 then START else old_marks[keep + 1] end
+  -- An open folded part can end anywhere behind the change.
+  if keep + 2 >= #old or first == nil or start == nil or start.opened ~= nil or final == nil or final.opened ~= nil then
+    return nil, nil, 0
   end
-  while first <= last and same(first, keep + first) do first = first + 1 end
-  local shift = #old - #read
-  while last >= first and last + shift >= keep + first and same(last, last + shift) do
-    last = last - 1
+  local from = if keep == 0 then 1 else first.offset end
+  local same = math.min(alike(was, text), #was, #text)
+  local tail = alike_end(was, text, math.min(#was, #text) - same)
+  local shift = #text - #was
+  -- The first block whose first line, and the line break ahead of it, are behind the change.
+  local low, high = keep + 2, #old
+  while low < high do
+    local mid = (low + high) // 2
+    if old[mid]!.offset - 1 > #was - tail then high = mid else low = mid + 1 end
   end
-  for k, block in ipairs(read) do
-    local other = if k < first then old[keep + k] elseif k > last then old[k + shift] else nil end
-    block_marks[#block_marks + 1] = read_marks[k] or START
-    blocks[#blocks + 1] = if other == nil then block else { offset = block.offset, node = other.node } end
+  for _, more in ipairs({ 0, 2, 16 }) do
+    local k = low + more
+    local sync, after = old[k], old[k + 1]
+    if sync == nil or after == nil or sync.offset - 1 <= #was - tail then return nil, nil, 0 end
+    local lines, starts = lines_of(text, from, after.offset + shift - 1)
+    local marks: mut {Mark} = {}
+    local ends = folded(lines, start, marks)
+    local r: Reading = { source = text, tabs = text:find("\t", from, true) ~= nil, base = 0, padding = padding }
+    local read, read_marks = blocks_of(r, lines, starts, marks, ends)
+    local last = #read
+    local block, mark, old_mark = read[last], read_marks[last], old_marks[k]
+    -- The block itself can use up what is left, so what is left ahead of it counts.
+    local left = if last > 1 then read_marks[last - 1]!.padding else padding end
+    if block ~= nil and mark ~= nil and old_mark ~= nil and block.offset == sync.offset + shift and left == (old_marks[k - 1] or START).padding and
+        mark.item == old_mark.item and mark.fence == nil and old_mark.fence == nil and mark.opened == nil then
+      table.remove(read)
+      table.remove(read_marks)
+      return read, read_marks, k
+    end
   end
-  local document: Document = { text = text, blocks = blocks }
-  MARKS[document] = block_marks
-  return document
+  return nil, nil, 0
+end
+
+--- Reads `text` into blocks, each with its position in `text`, for writing one by one with [`Markdown.write`].
+---
+--- If `before` is a document read from an earlier `text`, each unchanged block reuses the same [`Markdown.Node`]
+--- table from `before`, so a caller that caches output by node redraws only the changed blocks. Text before the first
+--- change is not read again, and the text behind it mostly is not either, so a change of a long text costs about as much
+--- as the blocks around it. All behind the change is read again if there is a `<details>` without its end, or if a
+--- change opens a code block or a list that takes in what follows. The result is the same as without `before`.
+function Markdown.read(text: string, before?: Document): Document
+  -- A document that a program made says nothing about how a text is read.
+  if before ~= nil and MARKS[before] == nil then return Markdown.read(text) end
+  if before ~= nil and before.text == text then return before end
+  local old: {Block} = if before ~= nil then before.blocks else {} end
+  local old_marks: {Mark} = if before ~= nil then MARKS[before] or {} else {} end
+  local keep = if before ~= nil then kept(before, text) else 0 end
+  local last_kept = if keep > 0 then old_marks[keep] else nil end
+  local padding = if last_kept ~= nil then last_kept.padding else MAX_PADDING end
+  --- Returns the document of the first `keep` old blocks, the blocks `read`, and the old blocks from number `rest` on.
+  local function whole(read: {Block}, read_marks: {Mark}, rest: integer): Document
+    local was, delta = "", 0
+    if before ~= nil then was, delta = before.text, #text - #before.text end
+    local blocks: mut {Block} = {}
+    local block_marks: mut {Mark} = {}
+    if #old - keep < keep then
+      -- A copy of all is faster than one block after the other.
+      blocks, block_marks = table.move(old, 1, #old, 1, {}), table.move(old_marks, 1, #old_marks, 1, {})
+      while #blocks > keep do table.remove(blocks) end
+      while #block_marks > keep do table.remove(block_marks) end
+    else
+      for k = 1, keep do
+        blocks[#blocks + 1] = old[k]!
+        block_marks[#block_marks + 1] = old_marks[k]!
+      end
+    end
+    -- Re-read blocks that are unchanged keep their old nodes: blocks before the change, or matching from the end after
+    -- it.
+    local first, last = 1, #read
+    local shift = rest - 1 - #read
+    local function same(k: integer, of: integer): boolean
+      local block, other = read[k], old[of]
+      return block ~= nil and other ~= nil and of < rest and is_same(text, block, was, other) and
+        padded(read_marks, k, padding) == padded(old_marks, of, MAX_PADDING)
+    end
+    while first <= last and same(first, keep + first) do first = first + 1 end
+    while last >= first and last + shift >= keep + first and same(last, last + shift) do
+      last = last - 1
+    end
+    for k, block in ipairs(read) do
+      local other = if k < first then old[keep + k] elseif k > last then old[k + shift] else nil end
+      block_marks[#block_marks + 1] = read_marks[k] or START
+      blocks[#blocks + 1] = if other == nil then block else { offset = block.offset, node = other.node } end
+    end
+    for k = rest, #old do
+      blocks[#blocks + 1] = { offset = old[k]!.offset + delta, node = old[k]!.node }
+      block_marks[#block_marks + 1] = old_marks[k] or START
+    end
+    local document: Document = { text = text, blocks = blocks }
+    MARKS[document] = block_marks
+    return document
+  end
+  if before ~= nil and #old_marks == #old then
+    local near, near_marks, rest = around(text, before, old_marks, keep, padding)
+    if near ~= nil and near_marks ~= nil then return whole(near, near_marks, rest) end
+  end
+  local from, mark = 1, START
+  local lines, starts, marks, ends: Lines, {integer}, mut {Mark}, {integer: integer}
+  while true do
+    local next_block = if keep > 0 then old[keep + 1] else nil end
+    if next_block ~= nil then
+      from, mark = next_block.offset, old_marks[keep + 1] or START
+    else
+      from, mark = 1, START
+    end
+    lines, starts = lines_of(text, from, #text)
+    marks = {}
+    local ended: Opened?
+    ends, ended = folded(lines, mark, marks)
+    if ended == nil then break end
+    -- A previously open folded part (which was read as plain text) now closes, so re-read from the block containing
+    -- its first line.
+    while keep > 0 and ended.stop < (old[keep + 1]!).offset do keep = keep - 1 end
+  end
+
+  last_kept = if keep > 0 then old_marks[keep] else nil end
+  padding = if last_kept ~= nil then last_kept.padding else MAX_PADDING end
+  local r: Reading = { source = text, tabs = text:find("\t", from, true) ~= nil, base = 0, padding = padding }
+  local read, read_marks = blocks_of(r, lines, starts, marks, ends)
+  return whole(read, read_marks, #old + 1)
 end
 
 --- HTML under construction: its parts in order, and the node that a part shows, by the number of the part.

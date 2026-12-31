@@ -1623,6 +1623,11 @@ local function lies_within(cwd?: string): boolean
   return at ~= nil and at.files ~= nil
 end
 
+--- Whether the files are ones that another program can open.
+local function lasts(files: Files): boolean
+  return files.source ~= nil or files.served ~= nil
+end
+
 local function handed(cwd?: string): Mounts.Handed
   local directory: string? = nil
   local system: string? = nil
@@ -1633,7 +1638,7 @@ local function handed(cwd?: string): Mounts.Handed
     -- The system may have another directory of that name beneath the volume.
     if at == nil then return { text = "", refused = why } end
     if at.files ~= nil then
-      directory, lasting = at.whole, at.files!.source ~= nil
+      directory, lasting = at.whole, lasts(at.files!)
     else
       system = at.path
     end
@@ -1641,7 +1646,7 @@ local function handed(cwd?: string): Mounts.Handed
     local current, _, _ = here()
     directory = current
     local at, _, _ = place(".", "follow")
-    lasting = at ~= nil and at.files ~= nil and at.files!.source ~= nil
+    lasting = at ~= nil and at.files ~= nil and lasts(at.files!)
   end
   -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
   -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
