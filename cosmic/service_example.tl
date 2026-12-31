@@ -22,7 +22,8 @@ function Example.folder()
           local more = math.tointeger(tonumber(value))
           if name ~= "add" or more == nil then return nil, Failure.new("use: add NUMBER") end
           count = count + more
-          return log:append(("%d\n"):format(count))
+          log:append(("%d\n"):format(count))
+          return true
         end),
       log = Service.file(log:file()),
     })))

@@ -47,7 +47,7 @@ local function test_a_log_gives_the_bytes_from_an_offset_and_waits_at_its_end()
   Poll.run(function()
     local log = Service.log()
     for _, piece in ipairs({ "one", "", "two", "three" }) do
-      assert(log:append(piece))
+      log:append(piece)
     end
     assert(log:read(0, 100) == "onetwothree")
     assert(log:read(2, 3) == "etw")
@@ -56,7 +56,7 @@ local function test_a_log_gives_the_bytes_from_an_offset_and_waits_at_its_end()
     local reader = Poll.spawn(function() late = assert(log:read(11, 100)) end)
     assert(Clock.sleep(Clock.ms(5)))
     assert(late == nil, "a read at the end waits")
-    assert(log:append("four"))
+    log:append("four")
     assert(reader:join())
     assert(late == "four", late)
     log:finish()
@@ -65,18 +65,6 @@ local function test_a_log_gives_the_bytes_from_an_offset_and_waits_at_its_end()
     failed:finish(Failure.new("no more"))
     local none, why = failed:read(0, 1)
     assert(none == nil and tostring(why) == "no more")
-  end)
-end
-
-local function test_a_kept_log_has_the_same_bytes_again(tmp: string)
-  Poll.run(function()
-    local log = assert(Service.kept_log(tmp .. "/log"))
-    assert(log:append("a\n"))
-    assert(log:append("b\n"))
-    local again = assert(Service.kept_log(tmp .. "/log"))
-    assert(again:append("c\n"))
-    assert(again:read(2, 100) == "b\nc\n")
-    assert(Fs.read(tmp .. "/log") == "a\nb\nc\n")
   end)
 end
 
@@ -105,7 +93,7 @@ local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
     local last: Service.Log? = nil
     local at = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
       local log = Service.log()
-      assert(log:append(text:upper()))
+      log:append(text:upper())
       log:finish()
       last = log
       return log

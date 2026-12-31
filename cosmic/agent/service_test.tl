@@ -7,6 +7,8 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
+local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 
 --- Answers by the first word of the text: "wait" until it is stopped, "fail" with a Failure, "raise" with an error, "tool" with
 --- a call that it asks about, "count" with how often it was asked, and all else with the text.
@@ -21,9 +23,11 @@ local function answers(turn: AgentService.Turn): (true) | (nil, Failure)
     error("a fault", 0)
   elseif turn.text == "tool" then
     assert(turn:call("c1", "run", { line = "ls" }))
-    local allowed, words = turn:question("c1", "run", { line = "ls" })
-    if allowed == nil then return nil, Failure.new("cancelled") end
-    return turn:result("c1", if allowed then "a b" else words end, not allowed)
+    local verdict = turn:question("c1", "run", { line = "ls" })
+    if verdict == nil then return nil, Failure.new("cancelled") end
+    return turn:result("c1", if verdict.allowed then "a b" else verdict.words end, not verdict.allowed)
+  elseif turn.text == "used" then
+    return turn:usage({ model = "m", input = 2, cost_usd = 0.5 })
   elseif turn.text == "count" then
     assert(turn:remember(turn.memory .. "|"))
     return turn:reply(tostring(#turn.memory))
@@ -32,10 +36,10 @@ local function answers(turn: AgentService.Turn): (true) | (nil, Failure)
   return turn:reply(turn.text .. (turn.settings["model"] or ""))
 end
 
---- Runs `body` with the conversations served at `tmp`/n, and kept in `tmp`/kept.
+--- Runs `body` with the conversations served at `tmp`/n, and kept in `tmp`/kept.db.
 local function served(tmp: string, body: function(string))
   Poll.run(function()
-    local made = AgentService.new({ answers = answers, tools = { "own" }, settings = { tools = "own" } }, tmp .. "/kept")
+    local made = assert(AgentService.new({ answers = answers, tools = { "own" }, settings = { tools = "own" } }, tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
     body(tmp .. "/n")
     made.close()
@@ -50,13 +54,19 @@ local function begun(at: string): string
   return at .. "/" .. id
 end
 
+--- Returns the log as the database has it. A read of the file `log` would wait at its end.
+local function log_of(tmp: string, talk: string): string
+  local db <close> = assert(Sqlite.open(tmp .. "/kept.db"))
+  local pieces = assert(db:map("SELECT bytes FROM pieces WHERE entry = ?1 ORDER BY at", { talk:match("[^/]+$")! },
+    function(row: Sqlite.Row): string return row:bytes(1) end))
+  return table.concat(pieces)
+end
+
 --- Returns the kinds in the log, with the text or the reason of each.
 local function told(tmp: string, talk: string): string
   local out: mut {string} = {}
   local number = 0
-  -- A conversation that nobody has written to has no log yet.
-  local whole = Fs.read(tmp .. "/kept/" .. talk:match("[^/]+$")! .. "/log") or ""
-  for text in whole:gmatch("([^\n]*)\n") do
+  for text in log_of(tmp, talk):gmatch("([^\n]*)\n") do
     local line = assert(Json.decode_object(text))
     number = number + 1
     assert(line["line"] == number, text)
@@ -82,23 +92,54 @@ local function test_a_text_has_an_answer_and_a_log(tmp: string)
     assert(Fs.append(talk .. "/cons", "hello"))
     assert(Fs.read(talk .. "/cons") == "You said: hello!")
     assert(told(tmp, talk) == "ask:hello reply:You said:  reply:hello! end", told(tmp, talk))
-    assert(#assert(Fs.list(at)) == 2)
   end)
 end
 
-local function test_texts_wait_for_their_turn_and_stop_drops_them(tmp: string)
+local function test_stop_ends_the_answer_and_the_texts_that_wait(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
     assert(Fs.append(talk .. "/cons", "one"))
     assert(Fs.append(talk .. "/cons", "wait"))
-    assert(Fs.append(talk .. "/cons", "never"))
     has(tmp, talk, "so far")
+    -- Each writer reads the answer to its own text.
+    local function writer(text: string): function(): string
+      local fd = assert(sys.open(talk .. "/cons", sys.O_RDWR))
+      assert(sys.write(fd, text))
+      local said = ""
+      local task = Poll.spawn(function()
+        local got, why = sys.read(fd, 100)
+        said = got or why!
+        local _, _ = sys.close(fd)
+      end)
+      return function(): string
+        assert(task:join())
+        return said
+      end
+    end
+    local second, third = writer("second"), writer("third")
+    assert(Clock.sleep(Clock.ms(20)))
     assert(Fs.append(talk .. "/ctl", "stop\n"))
-    assert(Fs.read(talk .. "/cons") == "")
-    has(tmp, talk, "end:stopped")
-    assert(told(tmp, talk) == "ask:one reply:You said:  reply:one end ask:wait reply:so far end:stopped", told(tmp, talk))
+    assert(second():find("stopped", 1, true) ~= nil, second())
+    assert(third():find("stopped", 1, true) ~= nil, third())
+    local log = told(tmp, talk)
+    assert(log == "ask:one reply:You said:  reply:one end ask:wait reply:so far end:stopped ask:second end:stopped ask:third end:stopped", log)
     assert(Fs.append(talk .. "/cons", "two"))
     assert(Fs.read(talk .. "/cons") == "You said: two")
+  end)
+end
+
+local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    local id = talk:match("[^/]+$")!
+    assert(Fs.append(talk .. "/ctl", "archive\n"))
+    assert(table.concat(assert(Fs.list(at)), " ") == "archive new")
+    assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
+    assert(assert(Fs.read(talk .. "/ctl")):find("id " .. id, 1, true) ~= nil)
+    assert(Fs.append(talk .. "/cons", "hello"))
+    assert(Fs.read(talk .. "/cons") == "You said: hello")
+    assert(#assert(Fs.list(at .. "/archive")) == 0)
+    assert(#assert(Fs.list(at)) == 3)
   end)
 end
 
@@ -130,6 +171,16 @@ local function test_a_question_waits_for_ctl(tmp: string)
   end)
 end
 
+local function test_usage_has_only_what_the_agent_knows(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    assert(Fs.append(talk .. "/cons", "used"))
+    assert(Fs.read(talk .. "/cons") == "")
+    local log = log_of(tmp, talk)
+    assert(log:find('"kind":"usage","model":"m","input":2,"cost_usd":0.5}\n', 1, true) ~= nil, log)
+  end)
+end
+
 local function test_ctl_refuses_what_it_does_not_know(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
@@ -155,14 +206,16 @@ local function test_a_conversation_goes_on_in_another_service(tmp: string)
   end)
   assert(told(tmp, id):find("end:the service ended$") ~= nil, told(tmp, id))
   -- As a service that is killed leaves it.
-  local log = tmp .. "/kept/" .. id .. "/log"
-  local before = assert(Fs.read(log)):gsub("[^\n]*\n$", "")
-  assert(Fs.write(log, before))
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))
+    assert(db:exec("DELETE FROM pieces WHERE at = (SELECT max(at) FROM pieces)"))
+  end
+  local before = log_of(tmp, id)
   served(tmp, function(at: string)
     local talk = at .. "/" .. id
     assert(assert(Fs.read(talk .. "/ctl")):find("model m\n", 1, true) ~= nil)
     assert(told(tmp, id):find("end:the service ended$") ~= nil, told(tmp, id))
-    assert(assert(Fs.read(log)):sub(1, #before) == before)
+    assert(log_of(tmp, id):sub(1, #before) == before)
     assert(Fs.append(talk .. "/cons", "count"))
     assert(Fs.read(talk .. "/cons") == "1")
     assert(Fs.append(talk .. "/ctl", "clear\n"))
