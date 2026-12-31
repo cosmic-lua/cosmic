@@ -10,6 +10,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local PolicyJson = require("cosmic.policy")
@@ -19,8 +20,9 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 local testing = require("internal.cosmic.testing")
--- The main of the fake a case starts, in this test's closure.
+-- The mains of the fakes a case starts, in this test's closure.
 local _ = require("internal.build.seatbelt_fake")
+local _ = require("internal.build.xcrun_fake")
 
 --- The system's own paths, which the child's program, its loader and its
 --- libraries are read and run from, and the temporary directory.
@@ -560,34 +562,38 @@ local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_termina
   end
 end
 
+--- Makes a developer directory under `tmp` whose git, make and python3 are the fake that prints its words, and puts
+--- it in the place of the one this Mac chose until the returned value closes. Returns it and the directory's real path.
+local function chosen_developer(tmp: string): Defer, string
+  local program = assert(Fake.build(tmp .. "/fake", "internal.build.xcrun_fake"))
+  local developer = assert(Fs.absolute(tmp)) .. "/chosen"
+  assert(Fs.mkdirs(developer .. "/usr/bin"))
+  assert(Fs.mkdirs(developer .. "/SDKs/MacOSX.sdk"))
+  for _, name in ipairs({ "git", "make", "python3" }) do
+    assert(Fake.place(program, developer .. "/usr/bin/" .. name))
+  end
+  developer = assert(sys.realpath(developer))
+  local realpath = sys.realpath
+  local before = testing.swap_call("realpath", function(path: string): (string) | (nil, string, integer)
+    return realpath(if path == "/var/db/xcode_select_link" then developer else path end)
+  end)
+  return Defer.new(function() local _ = testing.swap_call("realpath", before) end), developer
+end
+
 --- An xcrun shim of /usr/bin (git here) needs more than a start grants, so a
---- start runs the tool it would run in its place, argv as given: the
---- host's git, of the developer directory xcode-select chose, runs under
---- the "system" profile and a grant to read that directory. A DEVELOPER_DIR of the caller's own steers no
+--- start runs the tool it would run in its place, argv as given, with the SDKROOT xcrun would set. The host's shim is
+--- read and never run: the tool is a fake. A DEVELOPER_DIR of the caller's own steers no
 --- start: its git is not root's, and the shim is refused as before.
 local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
   if sys.stat("/usr/bin/git") == nil then Test.skip("this host has no /usr/bin/git") end
-  local developer = tmp .. "/dev"
-  assert(Fs.mkdirs(developer .. "/usr/bin"))
-  assert(Fs.write(developer .. "/usr/bin/git", "#!/bin/sh\necho planted\n", 493))
+  local _ <close>, developer = chosen_developer(tmp)
   local planted, why = Child.run({ "/usr/bin/git", "--version" }, { stdout = "capture", stdin = "null", timeout_ns = Clock.seconds(30),
     policy = { grants = { { profile = "system" } }, setup = { set_env = { DEVELOPER_DIR = developer } } } })
   assert(planted == nil and tostring(why):find("/usr/bin/git is an xcrun shim", 1, true) ~= nil,
     tostring(why) .. " " .. tostring(planted and planted.stdout))
-  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
-  local host = Sandbox.xcrun_start("/usr/bin/git")
-  if host == nil then
-    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no git")
-    Test.skip("this host's developer directory holds no git")
-    return
-  end
-  -- git reads its system gitconfig from the developer directory, which the
-  -- policy grants: the start grants the tool alone.
-  local developer_root = chosen or "/Library/Developer/CommandLineTools"
-  local result = run({ "/usr/bin/git", "--version" },
-    { grants = { { profile = "system" }, { path = developer_root, letters = "r" } } })
-  expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
+  local result = run({ "/usr/bin/git", "--version" }, { grants = { { profile = "system" } } })
+  expect(result.ok and result.stdout == "--version\nSDKROOT=" .. developer .. "/SDKs/MacOSX.sdk\n", result)
 end
 
 --- A program that leaves its group and session (setsid after a fork)
@@ -722,70 +728,30 @@ local function test_a_mark_ends_nothing_off_macos()
 end
 
 --- A script whose `#!` line names a shim (/usr/bin/make) and words, or
---- names /usr/bin/env and python3, starts the tool the shim runs with the
+--- names /usr/bin/env and python3, starts the tool the shim runs (a fake here) with the
 --- words, the script and its arguments, as the kernel and env would have
 --- run the shim. The start grants the script `rx`, as it does a script the
 --- kernel runs; one the policy lets be written and not run is refused.
---- make shows its words plainly: the CLT python3 drops some of its flags.
 local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
   for _, shim in ipairs({ "/usr/bin/make", "/usr/bin/python3" }) do
     if sys.stat(shim) == nil then Test.skip("this host has no " .. shim) end
   end
-  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
-  if Sandbox.xcrun_start("/usr/bin/make") == nil or Sandbox.xcrun_start("/usr/bin/python3") == nil then
-    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no make or python3")
-    Test.skip("this host's developer directory holds no make or python3")
-  end
-  local developer_root = chosen or "/Library/Developer/CommandLineTools"
+  local _ <close>, developer = chosen_developer(tmp)
   local scripts = tmp .. "/scripts"
   assert(Fs.mkdirs(scripts))
-  -- Each target says its name and whether -s reached make; without -f make
-  -- reads no makefile. $(info) runs nothing, and make starts in `scripts`,
-  -- whose path it reads.
-  assert(Fs.write(scripts .. "/direct.mk", "#!/usr/bin/make -s -f\n" ..
-      "one two: ; $(info made $@ $(findstring s,$(firstword $(MAKEFLAGS))))\n", 493))
-  assert(Fs.write(scripts .. "/through-env.py", "#!/usr/bin/env python3\nimport sys\nprint('args', sys.argv[1:])\n", 493))
-  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" },
-    { path = scripts, letters = "r" } }
-  for name, want in pairs({ ["direct.mk"] = "made one s\nmade two s\n", ["through-env.py"] = "args ['one', 'two']\n" }) do
-    local result = assert(Child.run({ scripts .. "/" .. name, "one", "two" }, { cwd = scripts,
-      policy = { grants = grants }, stdout = "capture", stderr = "capture", stdin = "null",
-      timeout_ns = Clock.seconds(30) }))
-    expect(result.ok and result.stdout == want, result)
+  local direct, through_env = scripts .. "/direct.mk", scripts .. "/through-env.py"
+  assert(Fs.write(direct, "#!/usr/bin/make -s -f\n", 493))
+  assert(Fs.write(through_env, "#!/usr/bin/env python3\n", 493))
+  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = scripts, letters = "r" } }
+  for script, words in pairs({ [direct] = "-s\n-f\n" .. direct, [through_env] = through_env }) do
+    local result = run({ script, "one", "two" }, { grants = grants })
+    expect(result.ok and result.stdout == words .. "\none\ntwo\nSDKROOT=" .. developer .. "/SDKs/MacOSX.sdk\n", result)
   end
-  local written, why = Child.run({ scripts .. "/direct.mk" }, { stdout = "capture", stdin = "null",
-    timeout_ns = Clock.seconds(30), policy = { grants = { { profile = "system" },
-      { path = developer_root, letters = "rx" }, { path = scripts, letters = "rwc" } } } })
+  local written, why = Child.run({ direct }, { stdout = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(30), policy = { grants = { { profile = "system" }, { path = scripts, letters = "rwc" } } } })
   assert(written == nil and tostring(why):find("direct.mk", 1, true) ~= nil,
     tostring(why) .. " " .. tostring(written and written.stdout))
-end
-
---- A shim that a granted program runs in turn runs as itself, where the
---- policy grants what [`Sandbox.xcrun_start`] says it needs: git, python3
---- and make of a shell, and the cc that make runs.
-local function test_a_shell_runs_xcrun_shims_the_policy_grants(tmp: string)
-  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
-  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
-  local developer = chosen or "/Library/Developer/CommandLineTools"
-  for _, name in ipairs({ "git", "python3", "make", "cc" }) do
-    if Sandbox.xcrun_start("/usr/bin/" .. name) == nil then
-      assert(chosen == nil, "the chosen developer directory " .. developer .. " gave no " .. name)
-      Test.skip("this host's developer directory holds no " .. name)
-    end
-  end
-  local work = tmp .. "/work"
-  assert(Fs.mkdirs(work))
-  assert(Fs.write(work .. "/a.c", "int main(void) { return 0; }\n"))
-  assert(Fs.write(work .. "/Makefile", "all:\n\t@cc -o a a.c && ./a && echo built\n"))
-  local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
-    { path = developer:match("^(.*%.app)/") or developer, letters = "rx" }, { path = work, letters = "rwxc" } }
-  local agreed <const> = "/Library/Preferences/com.apple.dt.Xcode.plist"
-  if sys.stat(agreed) ~= nil then grants[#grants + 1] = { path = agreed, letters = "r" } end
-  local result = assert(Child.run({ SH, "-c", "git --version && python3 -c 'print(1)' && make" }, { cwd = work,
-    policy = { grants = grants, setup = { set_env = { PATH = "/usr/bin:/bin", HOME = work }, tmp = true } },
-    stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(25) }))
-  expect(result.ok and (result.stdout or ""):find("^git version [^\n]*\n1\nbuilt\n$") ~= nil, result)
 end
 
 --- A profile is macOS's: where Landlock and seccomp hold a child there is

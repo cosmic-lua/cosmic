@@ -111,12 +111,12 @@ local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
     assert(write("again"))
     assert(all_of(open) == "AGAIN")
     assert(write("closed"))
-    close(true)
+    assert(close(true))
     assert(all_of(opened(at, "")) == "CLOSED")
     -- A writer that was cut off asks nothing.
     local cut = opened(at, "")
     assert(assert(cut.write)("remove all in"))
-    assert(cut.close)(false)
+    assert(assert(cut.close)(false))
     assert(all_of(opened(at, "")) == "CLOSED")
   end)
 end
@@ -142,6 +142,76 @@ local function test_a_read_whose_reply_was_lost_has_it_again()
       return true
     end), "").read)
     assert(ctl(0, 2) == "a " and ctl(0, 2) == "a " and ctl(2, 9) == "b\n" and ctl(4, 9) == "")
+  end)
+end
+
+local function test_a_refused_text_does_not_bring_the_old_answer_back()
+  Poll.run(function()
+    local at = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
+      if text == "no" then return nil, Failure.new("refused") end
+      local log = Service.log()
+      log:append("old")
+      log:finish()
+      return log
+    end, function(): Service.Log?
+      local log = Service.log()
+      log:append("of another")
+      log:finish()
+      return log
+    end)
+    local open = opened(at, "")
+    local read, write = assert(open.read), assert(open.write)
+    assert(write("hi"))
+    assert(read(2, 9) == "old")
+    assert(write("no"))
+    assert(read(2, 9) == nil)
+    assert(read(2, 9) == "", "the answer to the text before")
+    -- Nor the rest of one that was read in part, nor the last answer to somebody else.
+    assert(write("hi"))
+    assert(read(2, 1) == "o")
+    assert(write("no"))
+    assert(read(3, 9) == nil and read(3, 9) == "")
+    local other = opened(at, "")
+    assert(assert(other.write)("no"))
+    assert(assert(other.read)(0, 9) == nil and assert(other.read)(0, 9) == "")
+  end)
+end
+
+local function test_reads_at_once_lose_nothing()
+  Poll.run(function()
+    local log = Service.log()
+    local at = Service.exchange(function(_: string): (Service.Log) | (nil, Failure)
+      log = Service.log()
+      return log
+    end, function(): Service.Log? return log end)
+    local open = opened(at, "")
+    local read = assert(open.read)
+    local got: mut {string} = {}
+    local function reads(offset: integer): Poll.Task
+      return Poll.spawn(function()
+        local part = read(offset, 9) or "failed"
+        got[#got + 1] = part
+      end)
+    end
+    local one, two = reads(0), reads(0)
+    assert(Clock.sleep(Clock.ms(2)))
+    log:append("abc")
+    assert(one:join() and two:join())
+    log:append("def")
+    assert(table.concat(got, " ") == "abc abc" and read(3, 9) == "def", table.concat(got, " "))
+    -- A read of the answer before moves nothing in the next.
+    local before = log
+    local late = reads(6)
+    assert(Clock.sleep(Clock.ms(2)))
+    assert(assert(open.write)("next"))
+    local first = reads(10)
+    assert(Clock.sleep(Clock.ms(2)))
+    before:append("12345")
+    assert(late:join())
+    log:append("xyz")
+    assert(first:join())
+    log:append("uvw")
+    assert(got[4] == "xyz" and read(13, 9) == "uvw", table.concat(got, " "))
   end)
 end
 

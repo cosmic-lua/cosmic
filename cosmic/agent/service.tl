@@ -123,8 +123,8 @@ local class Confirms
     end
   end
 
-  --- Opens `confirm` for one program. It gives the questions that wait, and then each new one. After a write it starts
-  --- again with those that still wait. `takes` takes what is written.
+  --- Opens `confirm` for one program. It gives the questions that wait, and then each new one. A read at the offset of
+  --- the last one gives the same again. After a write it starts again with those that still wait. `takes` takes what is written.
   function open(self, takes: function(data: string): (true) | (nil, Failure)): Directory.Open
     local seen = 0
     -- What is still to be given, and what the last read gave, at which offset.
@@ -597,15 +597,15 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       halt(talk, STOPPED)
       return true
     elseif name == "clear" then
-      halt(talk, STOPPED)
       -- The answer that ends now can still try to remember something.
       local memory = talk.memory
       talk.clears, talk.memory = talk.clears + 1, ""
       local saved, unsaved = talk:save()
       if saved == nil then
-        talk.memory = memory
+        talk.clears, talk.memory = talk.clears - 1, memory
         return nil, unsaved
       end
+      halt(talk, STOPPED)
       return true
     elseif name == "archive" then
       return talk.entry:archive()
