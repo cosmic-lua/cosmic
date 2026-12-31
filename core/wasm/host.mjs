@@ -1132,8 +1132,7 @@ export class PrivateFiles {
       await files.refill();
     } catch (error) {
       files.close();
-      if (!FILE_IS_HELD.has(error.name)) throw error;
-      throw new Error(`the files "${name}" are open in another tab or worker: close it, then load this page again`);
+      throw error;
     }
     return files;
   }
@@ -1141,7 +1140,8 @@ export class PrivateFiles {
     const file = await this.directory.getFileHandle(String(name), {create: true});
     let handle;
     while (!handle) try { handle = await file.createSyncAccessHandle(); } catch (error) {
-      if (!FILE_IS_HELD.has(error.name) || performance.now() > this.until) throw error;
+      if (!FILE_IS_HELD.has(error.name)) throw error;
+      if (performance.now() > this.until) throw new Error(`the files "${this.title}" are open in another tab or worker: close it, then load this page again`, {cause: error});
       await new Promise(done => setTimeout(done, 20));
     }
     if (this.closed) {
