@@ -292,6 +292,21 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
   end)
 end
 
+--- A program serves at a path of Plan 9, such as /mnt/acme, which no other system has.
+local function test_no_directory_above_the_files_is_needed(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local held = new_held()
+    local at = tmp .. "/no/such/w"
+    local directory <close> = assert(Directory.serve(at, files(held)))
+    assert(Fs.read(at .. "/1/body") == "first\n")
+    assert(Fs.stat(tmp .. "/no") == nil)
+    local ran = assert(Child.run({ program, "read", at .. "/1/body" }, { stdout = "capture", timeout_ns = LONG }))
+    assert(ran.ok and ran.stdout == "first\n\n", tostring(ran.stderr))
+    assert(directory.closed == false)
+  end)
+end
+
 --- The mounts of both kinds reach a child together, in the order that they were made in.
 local function test_a_child_has_served_files_beside_an_encrypted_volume(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
