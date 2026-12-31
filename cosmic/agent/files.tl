@@ -671,41 +671,41 @@ local class Talk
     if caught == nil then return nil, uncaught end
     while true do
       local there, _ = self:there(self.kept!)
-      local event, fd, trouble, errno: integer?, integer?, string?, integer? = nil, nil, nil, 0
-      local _ <close> = Defer.new(function()
-        for _, open in pairs({ event = event, log = fd }) do
-          local _, _ = sys.close(open)
-        end
-      end)
+      local event, trouble, errno: integer?, string?, integer? = nil, nil, 0
       -- `event` first: it then tells of all that comes after the log was read.
       if there ~= nil then event, trouble, errno = sys.open(there .. "/event", sys.O_RDONLY) end
-      if event ~= nil then fd, trouble, errno = sys.open(there! .. "/log", sys.O_RDONLY) end
-      if event ~= nil and fd ~= nil then
-        -- What was read after the last whole line.
-        local rest = ""
-        while true do
-          local more, unread, read_errno = sys.pread(fd, 65536, self.at + #rest)
-          if more == "" then
-            local grown, unheard, event_errno = sys.read(event, 4096)
-            if grown == "" then
-              return nil, Failure.new("the agent service deleted the conversation")
+      if event ~= nil then
+        local _ <close> = Defer.new(function() local _, _ = sys.close(event) end)
+        local log, unopened, log_errno = sys.open(there! .. "/log", sys.O_RDONLY)
+        trouble, errno = unopened, log_errno
+        if log ~= nil then
+          local _ <close> = Defer.new(function() local _, _ = sys.close(log) end)
+          -- What was read after the last whole line.
+          local rest = ""
+          while true do
+            local more, unread, read_errno = sys.pread(log, 65536, self.at + #rest)
+            if more == "" then
+              local grown, unheard, event_errno = sys.read(event, 4096)
+              if grown == "" then
+                return nil, Failure.new("the agent service deleted the conversation")
+              end
+              if grown ~= nil then continue end
+              more, unread, read_errno = nil, unheard, event_errno
             end
-            if grown ~= nil then continue end
-            more, unread, read_errno = nil, unheard, event_errno
+            if more == nil then
+              trouble, errno = unread, read_errno
+              break
+            end
+            local text = rest .. more
+            local lines = text:match("^.*\n")
+            if lines ~= nil then
+              local logged, unlogged = self:log(lines)
+              if logged == nil then return nil, unlogged end
+            end
+            local after, untaken = self:take_all(text)
+            if after == nil then return nil, untaken end
+            rest = after
           end
-          if more == nil then
-            trouble, errno = unread, read_errno
-            break
-          end
-          local text = rest .. more
-          local lines = text:match("^.*\n")
-          if lines ~= nil then
-            local logged, unlogged = self:log(lines)
-            if logged == nil then return nil, unlogged end
-          end
-          local after, untaken = self:take_all(text)
-          if after == nil then return nil, untaken end
-          rest = after
         end
       end
       if errno == sys.EINTR then return nil, Failure.cancelled() end

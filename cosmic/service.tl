@@ -35,8 +35,7 @@ local Signal = require("cosmic.signal")
 
 --- The file of [`Service.event`].
 local function growth(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
-  return { mode = 0x124, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-    if how.writes then return nil, Failure.new("event is only read") end
+  return { mode = 0x124, open = function(_: Directory.How): Directory.Open
     -- The size that this reader knows, and what is left of the line that says so.
     local known, rest = size(), ""
     return { read = function(_: integer, count: integer): (string) | (nil, Failure)
@@ -44,8 +43,11 @@ local function growth(file: string, size: function(): integer, more: function(at
         local grown, why = more(known)
         if grown == nil then return nil, why end
         if not grown then return "" end
-        known = size()
-        rest = assert(Json.encode({ file = file, size = known })) .. "\n"
+        -- Another read of the same open can have left a part of its line.
+        if rest == "" then
+          known = size()
+          rest = assert(Json.encode({ file = file, size = known })) .. "\n"
+        end
       end
       local given = rest:sub(1, count)
       rest = rest:sub(count + 1)
@@ -247,7 +249,8 @@ end
 --- Returns the file `event` that says when the file `file` beside it has grown. That file only grows, and never waits. A
 --- read of `event` waits until the file is larger than it was when `event` was opened, or than the line before said. It then
 --- gives a JSON object {file, size} on a line. So a reader opens `event`, reads the file to its end, and reads it on from there
---- after each line of `event`. It misses nothing, and a line can be about bytes that it has.
+--- after each line of `event`. It misses nothing, and a line can be about bytes that it has. A read of `event` that was
+--- cancelled can lose its line, so read the file to its end again after that.
 ---
 --- `size` returns the number of bytes now. `more` waits until there are more than `at`, and returns true, or false if no
 --- more will come, where `event` ends.
