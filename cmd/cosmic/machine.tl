@@ -139,6 +139,8 @@ end
 --- What the programs of this machine have as files.
 local class Offered
   mut served: mut {Directory.Served}
+  --- The folder with the sockets of the services of this computer.
+  sockets?: string
 
   --- Puts what `make` returns at `path`, or says why it cannot.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
@@ -160,11 +162,12 @@ local class Offered
     self:put("/prog", function(): (Directory.Served) | (nil, Failure)
       return Directory.serve("/prog", Programs.open())
     end)
-    self:put("/n", function(): (Directory.Served) | (nil, Failure)
-      local folder, why = Service.sockets()
-      if folder == nil then return nil, why end
-      return Directory.mount_services("/n", folder)
-    end)
+    local sockets = self.sockets
+    if sockets ~= nil then
+      self:put("/n", function(): (Directory.Served) | (nil, Failure)
+        return Directory.mount_services("/n", sockets)
+      end)
+    end
     -- The host of a page puts the tailnet of the page there.
     if Wasm.here then return end
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
@@ -242,6 +245,12 @@ local function run(read: verb_spec.Read): integer
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
+  -- Before the home changes to that of the disk.
+  local sockets, nowhere = Service.sockets()
+  if sockets == nil then
+    bare.err("cosmic: machine: no /n: " .. bare.escape(nowhere.message, { strict_utf8 = true }))
+  end
+  local shares: Offered = { served = {}, sockets = sockets }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
     local key: string? = nil
@@ -255,7 +264,6 @@ local function run(read: verb_spec.Read): integer
     local home, homeless = live_in(file, key)
     if home == nil then return undone(homeless) end
   end
-  local shares: Offered = { served = {} }
   if at ~= nil then
     local served, unserved = listen(at, shares)
     return if served ~= nil then bare.ok else undone(unserved) end

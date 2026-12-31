@@ -18,7 +18,7 @@
 --- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons. The path of a folder gives all files in it
 --- whose names end with `.sock`, also those that come there later.
 ---
---- The programs have these files:
+--- The programs have these files, unless this computer has something at the path itself:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.service.programs`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.service.commands`]).
