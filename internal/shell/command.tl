@@ -121,9 +121,7 @@ local function open_fifo(path: string, flags: integer, there: sys.Stat): (Flow.O
       -- With no writer it is at its end, and nothing says so but that a read returns at once.
       local first: string? = nil
       local pause = 1000000
-      -- A stream that a program serves (cosmic.directory) has its writer from the start.
-      local opened, _ = sys.fstat(fd)
-      while first == nil and opened ~= nil and opened.kind == "fifo" do
+      while first == nil do
         local data, _, refused = sys.read(fd, 65536)
         if data == nil and refused == sys.EAGAIN then break end
         if data ~= nil and data ~= "" then first = data end
@@ -185,7 +183,10 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
   local file = Fs.from_fd(fd)
   local output, release = writing(file)
   if op == ">" or op == ">>" or op == ">!" then return Flow.writer(output, fd, release) end
+  -- A read of a file that says no size, as one of events that a program serves, can wait.
+  local waits = found ~= nil and found.size == 0
   local open = Flow.read_file(function(count: integer): (string | false) | (nil, Failure)
+    if waits then Flow.rest() end
     return file:read(count)
   end, fd, release)
   if op == "<" then return open end

@@ -419,9 +419,13 @@ end
 
 local function attach(open: Open): (integer) | (nil, string, integer)
   local fd, why, errno = reserve()
-  if fd == nil then return nil, why, errno end
-  opened[fd] = open
   local _, _ = open.files:count(open.id, 1)
+  if fd == nil then
+    -- What was opened for it is closed again.
+    local _, _ = open.files:count(open.id, -1)
+    return nil, why, errno
+  end
+  opened[fd] = open
   return fd
 end
 
@@ -469,9 +473,7 @@ local function open_node(files: Files, path: string, node: Node?, flags: integer
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
     empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
-    waits = (flags & sys.O_NONBLOCK) == 0,
   }
-  if there.kind == "fifo" then return files:connect(there, how) end
   if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
     return nil, refused(sys.EISDIR)
   end
@@ -589,9 +591,49 @@ local function synced(open: Open, flush: function(integer): (true) | (false, str
   return true
 end
 
+--- The files that have no links and hold `path`, and its place in them; nil where the path must be followed or refused by
+--- [`place`].
+local function straight_to(path: string): (Files, string) | (nil)
+  local whole = path
+  if path:byte(1) ~= 47 then
+    local current, _, _ = here()
+    if current == nil then return nil end
+    whole = current .. "/" .. path
+  end
+  local mount = mount_of(whole)
+  if mount == nil or mount.files.open_path == nil then return nil end
+  if not is_tidy(whole) or too_long(path) or path:find("\0", 1, true) ~= nil then return nil end
+  return mount.files, within(mount, whole)
+end
+
+--- Opens `path` in `files` with the one call that asks the least of the program that serves them.
+local function open_straight(files: Files, path: string, flags: integer): (integer) | (nil, string, integer)
+  local access = flags & (sys.O_WRONLY | sys.O_RDWR)
+  local writes = access ~= sys.O_RDONLY
+  local how: MountedFiles.Opening = {
+    reads = access ~= sys.O_WRONLY,
+    writes = writes,
+    appends = (flags & sys.O_APPEND) ~= 0,
+    empties = (flags & sys.O_TRUNC) ~= 0 and writes,
+  }
+  if files.open_path == nil then error("volume_calls: files that have no open_path") end
+  local id, is_dir, errno = files:open_path(path, how)
+  if id == nil then return nil, is_dir, errno end
+  local fd, why, attach_errno = attach({
+    files = files, id = id, directory = is_dir, reads = how.reads, writes = writes, appends = how.appends, at = 0, users = 1,
+    holder = { lock = -1 },
+  })
+  if fd == nil then return nil, why, attach_errno end
+  return fd
+end
+
 local function calls_open(path: string, flags: integer, mode?: integer): (integer) | (nil, string, integer)
   local exclusive = (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0
   local makes_directory = (flags & sys.O_CREAT) ~= 0 and path:sub(-1) == "/"
+  if not exclusive then
+    local direct, inner = straight_to(path)
+    if direct ~= nil then return open_straight(direct, inner, flags) end
+  end
   local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end)
   if at == nil then return nil, why, errno end
   local files = at.files
@@ -796,7 +838,7 @@ local function calls_open_dir_at(dir: integer, name: string): (integer) | (nil, 
   if path == nil then return nil, why, errno end
   local node, find_why, find_errno = open.files:find(path)
   if node == nil then return nil, find_why, find_errno end
-  if node.kind == "file" or node.kind == "fifo" then return nil, refused(sys.ENOTDIR) end
+  if node.kind == "file" then return nil, refused(sys.ENOTDIR) end
   return open_node(open.files, path, node, sys.O_RDONLY, nil, true)
 end
 
@@ -993,7 +1035,7 @@ local function calls_chdir(path: string): (true) | (false, string, integer)
   if node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
   local mount = mount_of(at.whole)
   if mount == nil then return false, refused(sys.ENOENT) end
-  local id, open_why, open_errno = at.files:open(node, { reads = false, writes = false, appends = false, empties = false, waits = true })
+  local id, open_why, open_errno = at.files:open(node, { reads = false, writes = false, appends = false, empties = false })
   if id == nil then return false, open_why, open_errno end
   enter({ mount = mount, id = id })
   return true
@@ -1581,6 +1623,11 @@ local function lies_within(cwd?: string): boolean
   return at ~= nil and at.files ~= nil
 end
 
+--- Whether the files are ones that another program can open.
+local function lasts(files: Files): boolean
+  return files.source ~= nil or files.served ~= nil
+end
+
 local function handed(cwd?: string): Mounts.Handed
   local directory: string? = nil
   local system: string? = nil
@@ -1591,7 +1638,7 @@ local function handed(cwd?: string): Mounts.Handed
     -- The system may have another directory of that name beneath the volume.
     if at == nil then return { text = "", refused = why } end
     if at.files ~= nil then
-      directory, lasting = at.whole, at.files!.source ~= nil
+      directory, lasting = at.whole, lasts(at.files!)
     else
       system = at.path
     end
@@ -1599,7 +1646,7 @@ local function handed(cwd?: string): Mounts.Handed
     local current, _, _ = here()
     directory = current
     local at, _, _ = place(".", "follow")
-    lasting = at ~= nil and at.files ~= nil and at.files!.source ~= nil
+    lasting = at ~= nil and at.files ~= nil and lasts(at.files!)
   end
   -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
   -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
@@ -1803,17 +1850,22 @@ function VolumeCalls.adopt(files: Files, directory: string, direct: string)
   Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, rename_both = rename_both }
 end
 
---- Puts the root of `files` at `directory`, an absolute path whose parent is there. It takes the place of a volume there
---- that is locked, and of a directory of [`VolumeCalls.lead`].
-function VolumeCalls.mount(files: Files, directory: string): (true) | (nil, string, integer)
+--- Puts the root of `files` at `directory`, an absolute path whose parent is there, but where it `leads`: then no part of
+--- the path need be there. It takes the place of a volume there that is locked, and of a directory of [`VolumeCalls.lead`].
+function VolumeCalls.mount(files: Files, directory: string, leads?: boolean): (true) | (nil, string, integer)
   local clean = tidy(directory)
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
-  local there, why, errno = sys.stat(parent(clean))
+  local base = parent(clean)
+  local there, why, errno = sys.stat(base)
+  while there == nil and errno == sys.ENOENT and leads == true and base ~= "/" do
+    base = parent(base)
+    there, why, errno = sys.stat(base)
+  end
   if there == nil then return nil, why, errno end
   if there.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
-  local above, above_why, above_errno = sys.realpath(parent(clean))
+  local above, above_why, above_errno = sys.realpath(base)
   if above == nil then return nil, above_why, above_errno end
-  local whole = (if above == "/" then "" else above end) .. clean:match("/[^/]*$")!
+  local whole = (if above == "/" then "" else above end) .. "/" .. clean:sub(if base == "/" then 2 else #base + 2 end)
   local before = mounts
   local locked: Files? = nil
   for _, mount in ipairs(before) do

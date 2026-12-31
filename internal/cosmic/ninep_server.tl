@@ -1,0 +1,623 @@
+--- Internal: serves a tree of files ([`./internal/cosmic/file_tree.tl`]) to each connection of a listener, in 9P2000.L
+--- ([`./internal/cosmic/ninep.tl`]). [`./internal/cosmic/ninep_client.tl`] is one other end, and any client of 9P2000.L is
+--- another.
+---
+--- The requests on one fid are answered in their order, so a client can send a walk, an open and a read together. Those on
+--- other fids are answered meanwhile. A read of a file that can hold more later has a task of its own: it can wait for as
+--- long as the file has nothing, and a write to the same fid or a Tclunk does not wait for it. A Tflush cancels what only
+--- looks or reads. Any other request goes on to its end, as a change is never left half made.
+---
+--- The attach name is the path of the directory that the client has as its root, "" for all. What a session opened goes
+--- with its connection. There is no Tauth, and no name is made, removed or renamed.
+
+local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local FileTree = require("internal.cosmic.file_tree")
+local type Net = require("cosmic.net")
+local ninep = require("internal.cosmic.ninep")
+local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
+
+local type Message = ninep.Message
+local type Tree = FileTree.Tree
+
+--- Linux's errnos that a reply needs.
+local EIO <const>, EBADF <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 5, 9, 22, 71, 95
+
+--- A request with no reply yet.
+local record Request
+  message: Message
+  lane: Lane
+  --- The task of a read that may wait; nil for any other request, which the lane's task answers.
+  mut reading?: Poll.Task
+  --- The tags of the Tflush that name it, whose replies come after its own.
+  flushes: mut {integer}
+end
+
+--- A task that answers lanes, one after another.
+local record Worker
+  mut task?: Poll.Task
+end
+
+--- A fid, with the requests on it.
+local record Lane
+  number: integer
+  --- The requests that wait for the one before them.
+  mut queue: mut {Request}
+  --- Whether a task answers them, or is about to.
+  mut working: boolean
+  --- That task, once it began, and the request that it answers.
+  mut worker?: Worker
+  mut request?: Request
+  --- The path of the file; nil before the walk or attach that makes the fid, and after its clunk.
+  mut path?: string
+  mut open?: FileTree.Open
+  --- Whether it was opened to be read, and to be written.
+  mut reads_it: boolean
+  mut writes_it: boolean
+  --- The version in the qid of the open file: 0 for one that is not steady ([`FileTree.Look`]).
+  mut version: integer
+  --- The entries of an open directory, made at its first Treaddir.
+  mut entries?: {ninep.Entry}
+end
+
+--- The version of the last steady file that was opened: each can hold other bytes than the one before.
+local last_version = 0
+
+--- Returns the qid of the file at `path`.
+local function qid_of(path: string, look: FileTree.Look, version?: integer): ninep.Qid
+  return {
+    type = if look.kind == "dir" then ninep.QTDIR else 0 end,
+    version = version or 0,
+    path = FileTree.number_of(path),
+  }
+end
+
+--- Returns `path` with the step `name`; nil for one that is no name.
+local function stepped(path: string, name: string): string?
+  if name == ".." then
+    local up = path:match("^(.*)/[^/]*$")
+    return if up == nil or up == "" then "/" else up end
+  end
+  if not FileTree.is_name(name) then return nil end
+  return (if path == "/" then "" else path end) .. "/" .. name
+end
+
+--- What one connection has open.
+local class Session
+  tree: Tree
+  mut msize: integer
+  --- Whether a version was agreed on, and whether a failure goes with its words.
+  mut agreed: boolean
+  mut worded: boolean
+  mut lanes: mut {integer: Lane}
+  --- The requests with no reply yet, by tag.
+  mut pending: mut {integer: Request}
+  --- The replies that the writer is to send, and where it waits for them.
+  mut out: mut {string}
+  news: Poll.Notifier
+  --- The lanes with requests that no task answers yet, and the tasks that wait for one. A task is kept for the next lane:
+  --- to make one costs more than a small request.
+  ready: mut {Lane}
+  idle: Poll.Notifier
+  mut ended: boolean
+
+  function say(self, frame: string)
+    self.out[#self.out + 1] = frame
+    self.news:notify_one()
+  end
+
+  function reply(self, kind: integer, tag: integer, values: {ninep.Value})
+    self:say(ninep.encode(kind, tag, values))
+  end
+
+  --- Refuses the request `tag` with Linux's errno `ecode`.
+  function refuse(self, tag: integer, ecode: integer, why?: string)
+    if self.worded then
+      self:reply(ninep.Rerror, tag, { (why or sys.errno_message(ninep.from_linux(ecode))):sub(1, 1024), ecode })
+    else
+      self:reply(ninep.Rlerror, tag, { if ecode == 0 then EIO else ecode end })
+    end
+  end
+
+  --- Refuses it for `why` and this system's `errno`.
+  function failed(self, tag: integer, why: string, errno: integer)
+    self:refuse(tag, ninep.to_linux(errno) or 0, why)
+  end
+
+  --- Counts the reply of `request` as sent.
+  function finish(self, request: Request)
+    if self.pending[request.message.tag] == request then self.pending[request.message.tag] = nil end
+    for _, tag in ipairs(request.flushes) do
+      self:reply(ninep.Rflush, tag, {})
+    end
+  end
+
+  --- Lets go of the file of `lane`, which ends its reads.
+  function shut(self, lane: Lane, keeps: boolean): (true) | (false, string, integer)
+    local open = lane.open
+    lane.open, lane.path, lane.entries = nil, nil, nil
+    lane.reads_it, lane.writes_it = false, false
+    if open == nil then return true end
+    return open:close(keeps)
+  end
+
+  --- Lets go of all that is open, as the connection ends or begins again, and cancels each request. Returns the tasks that
+  --- still end.
+  function release(self): {Poll.Task}
+    local lanes, pending = self.lanes, self.pending
+    self.lanes, self.pending = {}, {}
+    local tasks: mut {Poll.Task} = {}
+    for _, request in pairs(pending) do
+      local task = request.reading
+      if task ~= nil then tasks[#tasks + 1] = task end
+    end
+    for _, lane in pairs(lanes) do
+      lane.queue = {}
+      local worker = lane.worker
+      local task = if worker ~= nil then worker.task else nil end
+      if task ~= nil then tasks[#tasks + 1] = task end
+    end
+    for _, task in ipairs(tasks) do
+      task:cancel()
+    end
+    for _, lane in pairs(lanes) do
+      local _, _ = self:shut(lane, false)
+    end
+    return tasks
+  end
+
+  function walk(self, lane: Lane, message: Message)
+    local from = self.lanes[message:int(1)]
+    local path = if from ~= nil then from.path else nil end
+    if path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
+      self:refuse(message.tag, EBADF)
+      return
+    end
+    local qids: mut {ninep.Qid} = {}
+    for _, name in ipairs(message.names) do
+      local step = stepped(path, name)
+      local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
+      if step ~= nil then look, why, errno = self.tree:look(step) end
+      if look == nil then
+        -- A client that hears words hears why; to another, the names that are there say how far it came.
+        if #qids == 0 or self.worded then
+          self:failed(message.tag, why!, errno!)
+        else
+          self:say(ninep.walked(message.tag, qids))
+        end
+        return
+      end
+      local qid = qid_of(step!, look)
+      qids[#qids + 1], path = qid, step!
+    end
+    lane.path = path
+    self:say(ninep.walked(message.tag, qids))
+  end
+
+  function attach(self, lane: Lane, message: Message)
+    if lane.path ~= nil then
+      self:refuse(message.tag, EBADF)
+      return
+    end
+    local path = "/"
+    for name in message:str(4):gmatch("[^/]+") do
+      local step = stepped(path, name)
+      if step == nil then
+        self:refuse(message.tag, EINVAL)
+        return
+      end
+      path = step
+    end
+    local look, why, errno = self.tree:look(path)
+    if look == nil then
+      self:failed(message.tag, why, errno)
+      return
+    end
+    lane.path = path
+    local qid = qid_of(path, look)
+    self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
+  end
+
+  function open(self, lane: Lane, path: string, message: Message)
+    if lane.open ~= nil then
+      self:refuse(message.tag, EBADF)
+      return
+    end
+    local flags = message:int(2)
+    local access = flags & 3
+    local how: FileTree.How = {
+      reads = access ~= ninep.O_WRONLY,
+      writes = access ~= 0,
+      appends = (flags & ninep.O_APPEND) ~= 0,
+      empties = (flags & ninep.O_TRUNC) ~= 0,
+    }
+    local open, why, errno = self.tree:open(path, how)
+    if open == nil then
+      self:failed(message.tag, why, errno)
+      return
+    end
+    local look, look_why, look_errno = open:look()
+    if look == nil or self.lanes[lane.number] ~= lane then
+      local _, _ = open:close(false)
+      if look == nil then self:failed(message.tag, look_why, look_errno) end
+      return
+    end
+    if look.steady then last_version = last_version % 0xffffffff + 1 end
+    lane.reads_it, lane.writes_it = how.reads, how.writes
+    lane.open, lane.version = open, if look.steady then last_version else 0 end
+    local qid = qid_of(path, look, lane.version)
+    self:reply(ninep.Rlopen, message.tag, { qid.type, qid.version, qid.path, self.msize - ninep.HEAD })
+  end
+
+  function getattr(self, lane: Lane, path: string, message: Message)
+    local open = lane.open
+    local look, why, errno: FileTree.Look?, string?, integer? = nil, nil, nil
+    if open ~= nil then
+      look, why, errno = open:look()
+    else
+      look, why, errno = self.tree:look(path)
+    end
+    if look == nil then
+      self:failed(message.tag, why!, errno!)
+      return
+    end
+    local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local seconds, ns = now // 1000000000, now % 1000000000
+    self:reply(ninep.Rgetattr, message.tag, {
+      ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
+      (if look.kind == "dir" then ninep.S_IFDIR else ninep.S_IFREG end) | look.mode, sys.geteuid(), sys.getegid(),
+      if look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
+      seconds, ns, seconds, ns, seconds, ns, 0, 0, 0, 0,
+    })
+  end
+
+  function readdir(self, lane: Lane, path: string, message: Message)
+    local entries = lane.entries
+    if entries == nil or message:int(2) == 0 then
+      local names, why, errno = self.tree:list(path)
+      if names == nil then
+        self:failed(message.tag, why, errno)
+        return
+      end
+      local sorted: mut {string} = {}
+      for name in pairs(names) do
+        sorted[#sorted + 1] = name
+      end
+      table.sort(sorted)
+      local made: mut {ninep.Entry} = {}
+      for i, name in ipairs(sorted) do
+        local is_dir = names[name] == "dir"
+        made[i] = {
+          qid = { type = if is_dir then ninep.QTDIR else 0 end, version = 0, path = FileTree.number_of(stepped(path, name) or name) },
+          offset = i, type = if is_dir then ninep.DT_DIR else ninep.DT_REG end, name = name,
+        }
+      end
+      lane.entries = made
+      entries = made
+    end
+    local room = math.min(message:int(3), self.msize - ninep.HEAD)
+    local parts: mut {string} = {}
+    local used = 0
+    for i = math.max(message:int(2), 0) + 1, #entries do
+      local packed = ninep.entry(entries[i]!)
+      if used + #packed > room then break end
+      parts[#parts + 1] = packed
+      used = used + #packed
+    end
+    self:reply(ninep.Rreaddir, message.tag, { table.concat(parts) })
+  end
+
+  function read_now(self, open: FileTree.Open, message: Message)
+    local got, why, errno = open:read(message:int(2), math.min(message:int(3), self.msize - ninep.HEAD))
+    if got == nil then
+      self:failed(message.tag, why, errno)
+    else
+      self:reply(ninep.Rread, message.tag, { got })
+    end
+  end
+
+  --- Answers `request`. Returns false for a read that goes on in a task of its own.
+  function answer(self, request: Request): boolean
+    local lane, message = request.lane, request.message
+    local kind, tag = message.type, message.tag
+    if kind == ninep.Tattach then
+      self:attach(lane, message)
+      return true
+    elseif kind == ninep.Twalk then
+      self:walk(lane, message)
+      return true
+    end
+    local path, open = lane.path, lane.open
+    if path == nil then
+      self:refuse(tag, EBADF)
+    elseif kind == ninep.Tclunk then
+      -- The fid goes even if the close fails, as 9P has it.
+      local closed, why, errno = self:shut(lane, true)
+      if closed then
+        self:reply(ninep.Rclunk, tag, {})
+      else
+        self:failed(tag, why, errno)
+      end
+    elseif kind == ninep.Tgetattr then
+      self:getattr(lane, path, message)
+    elseif kind == ninep.Tlopen then
+      self:open(lane, path, message)
+    elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
+      self:refuse(tag, EINVAL)
+    elseif ((kind == ninep.Tread or kind == ninep.Treaddir) and not lane.reads_it) or
+        (kind == ninep.Twrite and not lane.writes_it) then
+      self:refuse(tag, EBADF)
+    elseif open ~= nil and kind == ninep.Treaddir then
+      self:readdir(lane, path, message)
+    elseif open ~= nil and kind == ninep.Tread then
+      if lane.version ~= 0 then
+        self:read_now(open, message)
+        return true
+      end
+      request.reading = Poll.spawn(function()
+        local _ <close> = Defer.new(function() self:finish(request) end)
+        self:read_now(open, message)
+      end)
+      return false
+    elseif open ~= nil and kind == ninep.Twrite then
+      local data = message:str(3)
+      local wrote, why, errno = open:write(message:int(2), data)
+      if wrote then
+        self:reply(ninep.Rwrite, tag, { #data })
+      else
+        self:failed(tag, why, errno)
+      end
+    elseif kind == ninep.Tfsync then
+      local done, why, errno: boolean, string?, integer? = true, nil, nil
+      if open ~= nil then done, why, errno = open:sync() end
+      if done then
+        self:reply(ninep.Rfsync, tag, {})
+      else
+        self:failed(tag, why!, errno!)
+      end
+    elseif kind == ninep.Tsetattr and message:int(6) < 0 then
+      self:refuse(tag, EINVAL)
+    elseif kind == ninep.Tsetattr and (message:int(2) & ninep.SET_SIZE) ~= 0 and open ~= nil then
+      -- Linux has the times set with the size. Every time here is now.
+      local done, why, errno = open:resize(message:int(6))
+      if done then
+        self:reply(ninep.Rsetattr, tag, {})
+      else
+        self:failed(tag, why, errno)
+      end
+    else
+      self:refuse(tag, EOPNOTSUPP)
+    end
+    return true
+  end
+
+  --- Has a task answer the requests on `lane`.
+  function begin(self, lane: Lane)
+    lane.working = true
+    self.ready[#self.ready + 1] = lane
+    if self.idle:waiting() > 0 then
+      self.idle:notify_one()
+    else
+      local worker: Worker = { task = nil }
+      worker.task = Poll.spawn(function() self:works(worker) end)
+    end
+  end
+
+  --- Answers the requests on `lane` until there is none. Returns false after one that was flushed: a task that is cancelled
+  --- is of no use for the next.
+  function work(self, lane: Lane, worker: Worker): boolean
+    lane.worker = worker
+    local flushed = false
+    while true do
+      local request = table.remove(lane.queue, 1)
+      if request == nil then break end
+      lane.request = request
+      if self:answer(request) then self:finish(request) end
+      lane.request = nil
+      if #request.flushes > 0 then
+        flushed = true
+        break
+      end
+    end
+    lane.worker = nil
+    if #lane.queue > 0 then
+      self:begin(lane)
+      return false
+    end
+    lane.working = false
+    if lane.path == nil and self.lanes[lane.number] == lane then self.lanes[lane.number] = nil end
+    return not flushed
+  end
+
+  --- Answers one lane after another until the connection ends.
+  function works(self, worker: Worker)
+    while not self.ended do
+      local lane = table.remove(self.ready, 1)
+      if lane ~= nil then
+        if not self:work(lane, worker) then return end
+      elseif self.idle:wait() == nil then
+        return
+      end
+    end
+  end
+
+  --- Takes the version that the client asks for, and begins again.
+  function agree(self, message: Message)
+    -- A reply after this one would have a tag that the client may use again.
+    for _, task in ipairs(self:release()) do
+      local _, _ = task:join()
+    end
+    local asked = message:str(2)
+    -- A version that begins with one that is known is answered with that one.
+    local agreed = if asked == ninep.WORDED then ninep.WORDED
+      elseif asked == ninep.VERSION or asked:sub(1, #ninep.VERSION + 1) == ninep.VERSION .. "." then ninep.VERSION
+      else "unknown" end
+    local msize = math.min(message:int(1), ninep.MSIZE)
+    if msize < ninep.LEAST then agreed = "unknown" end
+    self.agreed, self.worded, self.msize = agreed ~= "unknown", agreed == ninep.WORDED, math.max(msize, ninep.LEAST)
+    self:reply(ninep.Rversion, message.tag, { msize, agreed })
+  end
+
+  function flush(self, message: Message)
+    local request = self.pending[message:int(1)]
+    if request == nil then
+      self:reply(ninep.Rflush, message.tag, {})
+      return
+    end
+    request.flushes[#request.flushes + 1] = message.tag
+    local lane = request.lane
+    local reading, worker = request.reading, lane.worker
+    if reading ~= nil then
+      reading:cancel()
+      return
+    elseif lane.request == request then
+      local kind = request.message.type
+      local task = if worker ~= nil then worker.task else nil end
+      local only_looks = kind == ninep.Twalk or kind == ninep.Tread or kind == ninep.Tgetattr or kind == ninep.Treaddir or
+        (kind == ninep.Tlopen and (request.message:int(2) & 3) == 0)
+      if only_looks and task ~= nil then task:cancel() end
+      return
+    end
+    for i, waiting in ipairs(lane.queue) do
+      if waiting == request then
+        table.remove(lane.queue, i)
+        self:finish(request)
+        return
+      end
+    end
+  end
+
+  --- Has `message` answered, after those before it on its fid.
+  function take(self, message: Message)
+    if message.type == ninep.Tversion then
+      self:agree(message)
+      return
+    elseif not self.agreed then
+      self:refuse(message.tag, EPROTO)
+      return
+    elseif message.type == ninep.Tflush then
+      self:flush(message)
+      return
+    end
+    local makes = message.type == ninep.Tattach or message.type == ninep.Twalk
+    local number = message:int(if message.type == ninep.Twalk then 2 else 1 end)
+    local lane = self.lanes[number]
+    if lane == nil then
+      if not makes then
+        -- One of a type that is not known has no fid here.
+        self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
+        return
+      end
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, open = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
+      self.lanes[number] = lane
+    end
+    local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }
+    self.pending[message.tag] = request
+    lane.queue[#lane.queue + 1] = request
+    if not lane.working then
+      self:begin(lane)
+    end
+  end
+end
+
+--- Sends the replies of `session` until it ends.
+local function sends(session: Session, conn: Net.Conn)
+  while not session.ended do
+    if #session.out == 0 then
+      if session.news:wait() == nil then return end
+    else
+      local out = session.out
+      session.out = {}
+      if conn:write(table.concat(out)) == nil then return end
+    end
+  end
+end
+
+--- Answers one connection until it ends.
+local function converse(tree: Tree, conn: Net.Conn)
+  local session: Session = {
+    tree = tree, msize = ninep.LEAST, agreed = false, worded = false, lanes = {}, pending = {}, out = {},
+    news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
+  }
+  local _ <close> = Defer.new(function()
+    session.ended = true
+    session.news:notify_all()
+    session.idle:notify_all()
+    local _ = session:release()
+  end)
+  local _ = Poll.spawn(function() sends(session, conn) end)
+  local frames = ninep.frames()
+  while true do
+    local message = frames:next(session.msize)
+    if message == nil then return end
+    if message ~= false then
+      session:take(message)
+    else
+      local data = conn:read()
+      if data == nil or data == false then return end
+      frames:feed(data)
+    end
+  end
+end
+
+--- What serves a tree. Close it to stop.
+local class Served
+  listener: Net.Listener
+  tasks: mut {Poll.Task: boolean}
+  mut closed: boolean
+
+  --- Takes no more connections, and ends each one.
+  function close(self)
+    if self.closed then return end
+    self.closed = true
+    for task in pairs(self.tasks) do
+      task:cancel()
+    end
+    local _, _ = self.listener:close()
+  end
+
+  function __close(self)
+    self:close()
+  end
+
+  function spawn(self, does: function())
+    local task: Poll.Task? = nil
+    local one = Poll.spawn(function()
+      local _ <close> = Defer.new(function()
+        local mine = task
+        if mine ~= nil then self.tasks[mine] = nil end
+      end)
+      does()
+    end)
+    task = one
+    self.tasks[one] = true
+  end
+end
+
+local record ninep_server
+  type Served = Served
+end
+
+--- Serves `tree` to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
+function ninep_server.serve(tree: Tree, listener: Net.Listener): Served
+  local served: Served = { listener = listener, tasks = {}, closed = false }
+  served:spawn(function()
+    while true do
+      local conn, trouble = listener:accept()
+      if conn ~= nil then
+        served:spawn(function()
+          local _ <close> = Defer.new(function() local _, _ = conn:close() end)
+          converse(tree, conn)
+        end)
+      elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
+        -- Any other trouble, such as no descriptor left, may pass.
+        return
+      end
+    end
+  end)
+  return served
+end
+
+return ninep_server

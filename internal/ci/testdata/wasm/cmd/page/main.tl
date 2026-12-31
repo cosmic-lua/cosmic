@@ -811,10 +811,10 @@ local function uses_directory(): integer
   return 0
 end
 
---- Serves a directory to a child, and to one that a signal ends as it follows a stream.
+--- Serves a directory to a child, and to one that a signal ends as it waits for an event.
 local function serves_directory(): integer
   Poll.run(function()
-    local body, readers = "first", 0
+    local body, readers, waits = "first", 0, 0
     local asked = Poll.notifier()
     local _ <close> = assert(Directory.serve("/windows", function(path: string): Directory.File?
       if path == "" then
@@ -837,10 +837,18 @@ local function serves_directory(): integer
         end }
       elseif path == "event" then
         return {
-          follow = function(reader: Stream.Writer)
+          open = function(_: Directory.How): Directory.Open
             readers = readers + 1
-            if asked:wait() ~= nil then local _, _ = reader:write("an event\n") end
-            readers = readers - 1
+            return {
+              read = function(_: integer, _: integer): (string) | (nil, Failure)
+                waits = waits + 1
+                local came, why = asked:wait()
+                waits = waits - 1
+                if came == nil then return nil, why end
+                return "an event\n"
+              end,
+              close = function() readers = readers - 1 end,
+            }
           end,
         }
       end
@@ -857,7 +865,7 @@ local function serves_directory(): integer
         print(tostring(line))
         if line == "follows" then break end
       end
-      while readers == 0 do assert(Clock.sleep(Clock.ms(1))) end
+      while waits == 0 do assert(Clock.sleep(Clock.ms(1))) end
       if ends == "event" then
         asked:notify_all()
         print(tostring(said:next()!))

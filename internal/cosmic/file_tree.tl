@@ -1,0 +1,135 @@
+--- Internal: files that a program serves, as [`./internal/cosmic/served_files.tl`] and
+--- [`./internal/cosmic/ninep_server.tl`] have them. In the program that serves them, its functions answer
+--- ([`cosmic.directory`]). In another program, a connection does ([`./internal/cosmic/ninep_client.tl`]).
+---
+--- A path here is absolute within the tree, `/` for its root, with no empty part, `.`, `..` or slash at its end. A refusal
+--- is one of [`cosmic.sys`]: why, and an errno, 0 where only the words count. Each call may wait, and other tasks run
+--- meanwhile.
+
+local sys = require("cosmic.sys")
+
+--- What is at a path.
+local record Look
+  kind: Kind
+  --- The permission bits.
+  mode: integer
+  --- The bytes of an open file; 0 of one that is not open.
+  size: integer
+  --- Whether an open file changes only by the writes of who has it open. Any other can hold more at each read, and a read
+  --- of it can wait.
+  steady: boolean
+end
+
+local enum Kind
+  "dir"
+  "file"
+end
+
+--- How a file is opened.
+local record How
+  reads: boolean
+  writes: boolean
+  appends: boolean
+  empties: boolean
+end
+
+--- An open file or directory.
+local interface Open
+  is_dir: boolean
+  look: function(Open): (Look) | (nil, string, integer)
+  --- At most `count` bytes from `at` on; "" at the end.
+  read: function(Open, at: integer, count: integer): (string) | (nil, string, integer)
+  --- Writes `data` at `at`, or at the end where the file was opened to append.
+  write: function(Open, at: integer, data: string): (true) | (false, string, integer)
+  resize: function(Open, size: integer): (true) | (false, string, integer)
+  --- Has the program that serves the file take what was written.
+  sync: function(Open): (true) | (false, string, integer)
+  --- Closes the file. What was written and not taken yet is lost unless `keeps`.
+  close: function(Open, keeps: boolean): (true) | (false, string, integer)
+end
+
+local interface Tree
+  look: function(Tree, path: string): (Look) | (nil, string, integer)
+  --- The names in the directory at `path`, and what each is.
+  list: function(Tree, path: string): ({string: Kind}) | (nil, string, integer)
+  open: function(Tree, path: string, how: How): (Open) | (nil, string, integer)
+end
+
+--- Its number on each system.
+local EFBIG <const> = 27
+
+--- The most bytes that a [`FileTree.Bytes`] grows to.
+local MOST <const> = 1 << 30
+
+--- The bytes of a file that is written whole, as they change.
+local class Bytes
+  mut text: string
+  --- What was written after `text`, not yet put with it, and the size of both.
+  mut more: mut {string}
+  mut size: integer
+
+  function whole(self): string
+    if #self.more > 0 then
+      self.text = self.text .. table.concat(self.more)
+      self.more = {}
+    end
+    return self.text
+  end
+
+  --- At most `count` bytes from `at` on; "" at the end.
+  function read(self, at: integer, count: integer): string
+    return self:whole():sub(at + 1, at + count)
+  end
+
+  --- Puts `data` at `at`, with zeros up to there. Refuses what would be over 1 GiB.
+  function write(self, at: integer, data: string): (true) | (false, string, integer)
+    if at > MOST - #data then return false, sys.errno_message(EFBIG), EFBIG end
+    if at == self.size then
+      self.more[#self.more + 1] = data
+      self.size = at + #data
+      return true
+    end
+    local text = self:whole()
+    self.text = text:sub(1, at) .. ("\0"):rep(at - #text) .. data .. text:sub(at + #data + 1)
+    self.size = #self.text
+    return true
+  end
+
+  function resize(self, size: integer): (true) | (false, string, integer)
+    if size > MOST then return false, sys.errno_message(EFBIG), EFBIG end
+    local text = self:whole()
+    self.text = text:sub(1, size) .. ("\0"):rep(size - #text)
+    self.size = size
+    return true
+  end
+end
+
+local record FileTree
+  type Bytes = Bytes
+  type Kind = Kind
+  type Look = Look
+  type How = How
+  type Open = Open
+  type Tree = Tree
+end
+
+--- The bytes `text`, for a file that starts with them.
+function FileTree.bytes(text: string): Bytes
+  return { text = text, more = {}, size = #text }
+end
+
+--- Whether `name` can be the name of a file in a directory.
+function FileTree.is_name(name: string): boolean
+  return name ~= "" and name ~= "." and name ~= ".." and #name <= 255 and name:find("[/\0]") == nil
+end
+
+--- A number for the file at `path`, the same in every program.
+function FileTree.number_of(path: string): integer
+  local number = 1
+  for i = 1, #path do
+    number = (number * 257 + path:byte(i)!) % 0x1fffffffffffff
+  end
+  return number
+end
+
+return FileTree

@@ -1,7 +1,10 @@
 --- Worked examples for [`cosmic.directory`], shown by `cosmic docs` under the symbol each one demonstrates and run by
 --- `cosmic test` like any other test -- see doc/design.md's `examples` table.
 
+local Channel = require("cosmic.channel")
+local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
@@ -33,6 +36,41 @@ function Example.serve()
     assert(Fs.read(dir .. "/notes/today") == "hello\n")
     assert(Fs.write(dir .. "/notes/today", "bye\n"))
     assert(note == "bye\n")
+    files:close()
+  end)
+  assert(Fs.remove_tree(dir))
+end
+
+--- A file of events: each read of it waits until there is one.
+function Example.serve_events()
+  local dir = assert(Fs.mkdtemp("directory-"))
+  Poll.run(function()
+    local events: Channel.Queue<string> = Channel.new({ capacity = 8 })
+    local files <close> = assert(Directory.serve(dir .. "/bell", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "event" } end }
+      elseif path == "event" then
+        return {
+          open = function(_: Directory.How): Directory.Open
+            return {
+              read = function(_: integer, _: integer): (string) | (nil, Failure)
+                local event, why = events:receive()
+                if event == nil then return nil, why end
+                return if event == false then "" else event .. "\n" end
+              end,
+            }
+          end,
+        }
+      end
+      return nil
+    end))
+    local rings = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(events:send("ring"))
+    end)
+    local event <close> = assert(Fs.open_read(dir .. "/bell/event"))
+    assert(event:read(100) == "ring\n")
+    assert(rings:join())
     files:close()
   end)
   assert(Fs.remove_tree(dir))
