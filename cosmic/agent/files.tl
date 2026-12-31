@@ -8,37 +8,13 @@
 ---     end }))
 ---     local served <close> = assert(Directory.serve("/mnt/agent", agents.at))
 ---
---- The files are those of an agent service ([`cosmic.agent.service`]), and mean the same:
+--- `README` there says what each file is ([`Service.readme`]). The files are those of an agent service
+--- ([`cosmic.agent.service`]), and mean the same. Who has `confirm` can say yes to its own calls. An agent that must not
+--- gets the folder of its conversation alone.
 ---
----     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`
----     new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
----                  from the first setting, file or text on, and is kept from the first text on
----     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
----                  line. Takes `allow ID CALL` and `deny ID CALL WORDS`. A read waits for the next call
----     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
----     ID/ctl       `id ID`, then the settings `model`, `effort`, `tools` and `dir`, one `NAME VALUE` on each line. Takes
----                  such lines, and the commands `stop`, `clear`, `archive` and `delete`, which go on to the service
----     ID/cons      takes a text for the agent, and gives its answer
----     ID/body      the transcript, as Markdown. A line with the time stands before each text for the agent, and before each
----                  answer
----     ID/files/    the images of the conversation. It takes a file with any name, and the text `![](files/shot.png)` in `cons`
----                  then gives the agent that image. `body` and `log` link the images of the agent's tools in the same way.
----                  The agent gets what the file has when its turn comes to the text, so give each image a new name
----     ID/log       all that happened, a JSON object on each line, as in the `log` of an agent service. It ends as any file
----                  does
----     ID/event     a read waits until `log` has grown, and gives {"file":"log","size":N} on a line. So open it, read `log` to its
----                  end, and read on from there after each line. It ends if the conversation is deleted
----     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `waiting` is how
----                  many texts wait for their turn. `why` is there if the last answer failed, or was `stopped`
----
---- Who has `confirm` can say yes to its own calls. An agent that must not gets the folder of its conversation alone.
----
---- The setting `model` says who answers. `claude/opus` is the model `opus` of the service `claude`, and `echo` is the
---- service `echo`. It is set before the first text. Another model of the same service can take its place later.
----
---- With `tools machine`, the agent gets the tools of this machine ([`Files.Options.tools`]), also if it runs on another
---- computer: this program opens `ID/mcp` at the service, and runs the calls. They work in [`Files.Options.cwd`], and `dir`
---- stays the folder of the agent on its own computer. While this program is gone, the calls fail.
+--- With `tools machine`, this program opens `ID/mcp` at the service, and runs the calls with [`Files.Options.tools`]. They
+--- work in [`Files.Options.cwd`], and `dir` stays the folder of the agent on its own computer. While this program is gone,
+--- the calls fail.
 ---
 --- An agent service ([`cosmic.agent.service`]) answers, and works on while this program is gone. The transcript is here:
 --- each message goes to the database ([`cosmic.agent.sessions`]) once it is whole, with how far the service's log was
@@ -64,6 +40,7 @@ local Json = require("cosmic.json")
 local Linked = require("cosmic.agent.linked")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
+local Readmes = require("cosmic.agent.readmes")
 local Sessions = require("cosmic.agent.sessions")
 local Service = require("cosmic.service")
 local String = require("cosmic.string")
@@ -1261,6 +1238,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     return if talk ~= nil and not talk.deleted then Service.folder(files_of(talk)) else nil end
   end
   local at = Service.folder({
+    README = Service.readme(Readmes.CONVERSATIONS),
     index = Service.file({ read = function(): string
       local lines: mut {string} = {}
       for i, id in ipairs(listed(false)) do

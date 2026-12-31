@@ -96,7 +96,7 @@ local function test_a_command_reads_writes_and_ends(tmp: string)
     close(stderr)
     assert(table.concat(assert(Fs.list(cmd)), " "):find("clone", 1, true) ~= nil)
     drop(ctl)
-    assert(table.concat(assert(Fs.list(cmd)), " ") == "clone")
+    assert(table.concat(assert(Fs.list(cmd)), " ") == "README clone")
   end)
 end
 

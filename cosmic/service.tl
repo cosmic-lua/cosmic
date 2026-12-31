@@ -1,9 +1,17 @@
 --- Programs that offer what they do as files at a socket. [`cosmic.directory`] asks one function what is at a path. This
 --- module has the parts that most of these functions are made of, and runs the program that serves them.
 ---
+---     local README <const> = [[
+---     The time, and a tick for each second.
+---
+---         ctl     the time zone
+---         ticks   a line for each second so far
+---         event   a read waits for the next tick
+---     ]]
 ---     local function clock(): Service.At
 ---       local ticks = Service.log()
 ---       return Service.folder({
+---         README = Service.readme(README),
 ---         ctl = Service.control(function(): string return "zone UTC\n" end, function(name: string, _: string): (true) | (nil, Failure)
 ---           return nil, Failure.new("no such command: " .. name)
 ---         end),
@@ -17,6 +25,7 @@
 --- tested alone, and one part can be a folder in another.
 ---
 --- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
+--- - [`Service.readme`] is the file `README`, which says what a service is for and how to use it.
 --- - [`Service.log`] is a text that only grows. Its file ends as any file does.
 --- - [`Service.event`] is the file that waits until such a text has grown. No other file of a log waits.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
@@ -222,6 +231,18 @@ function Service.file(file: Directory.File): Service.At
   return function(path: string): Directory.File?
     return if path == "" then file else nil end
   end
+end
+
+--- Returns the file `README` for the top of a service, with `text`. Each service has one, for people and agents, so that it
+--- explains itself wherever it is mounted. The first line says in one sentence what the service is for: `head -n 1
+--- /mnt/*/README` then lists what a program has. The rest says what each file is, which lines `ctl` takes, and has
+--- two or three examples. Its paths begin at the top of the service, because the text does not know where that is mounted.
+function Service.readme(text: string): Service.At
+  return Service.file({ mode = 0x124, size = function(): integer return #text end, open = function(_: Directory.How): Directory.Open
+    return { read = function(at: integer, count: integer): string
+      return text:sub(at + 1, at + count)
+    end }
+  end })
 end
 
 --- Returns a folder. `entries` are the parts in it by their names, and `others` are those that come and go.

@@ -1,12 +1,9 @@
 --- A tailnet as files, for [`cosmic.directory`]: a program reads the state of a node, follows its changes, and controls it with
 --- `cat` and `echo`, and needs no client. `cosmic machine` serves one at `/net/tailnet` for its programs.
 ---
+---     cat /net/tailnet/README                     what each file is, and which commands `ctl` takes
 ---     cat /net/tailnet/status                     the state of this node
----     cat /net/tailnet/login                      where a person approves this node; empty where that is not needed
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
----     ls /net/tailnet/peers                       the other machines
----     cat /net/tailnet/peers/mack                 what is known of one
----     cat /net/tailnet/event                      what changes from now on
 ---
 --- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
 --- of this computer:
@@ -16,27 +13,9 @@
 ---       assert(Child.run({ "cosmic", "sh", "-c", "cat /tmp/tailnet/status" }, { timeout_ns = Clock.seconds(10) }))
 ---     end)
 ---
---- **status** has a [`Files.State`] as JSON, **peers/NAME** a [`Files.Machine`] and **services/NAME** a [`Files.Service`]. So
---- `cosmic json -r '$.state' /net/tailnet/status` prints one value. NAME is the first label of the machine's name, the whole name
---- for a machine of another tailnet, and the ID for one that has no name in the DNS. There are no services for tailscaled, whose
+--- `status` has a [`Files.State`]
+--- as JSON, `peers/NAME` a [`Files.Machine`] and `services/NAME` a [`Files.Service`]. There are no services for tailscaled, whose
 --- status does not name them.
----
---- **ctl** takes one command in each line. A write fails with the reason if a command does, and the lines after it are not run.
----
---- - `up` joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an admin of the
----   tailnet needs to approve the machine. It can have `name=NAME`, `authkey=KEY` (joins without a person, where the node
----   needs one), `server=URL` and `serverkey=KEY` (another control server, and its public key). A node
----   that is in a tailnet needs `logout` before it joins at another server.
---- - `down` leaves, and keeps the keys of the node, so the next `up` is the same machine.
---- - `logout` leaves, and deletes the keys.
---- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
----
---- **event** has a JSON object in a line for each other file that changes after it was opened, with what the file has now:
---- `{"file":"peers/mack","now":{"online":true, ...}}`. `now` is null for a file that is gone. So open it first and then read the
---- files, to miss nothing. It looks for changes twice in a second, and what changes and changes back between two looks is not in it. While the
---- state cannot be read, `status` has only `health`, with the reason.
----
---- Connections are not files: a program dials a machine by its name, as any other.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -46,6 +25,50 @@ local Json = require("cosmic.json")
 local Service = require("cosmic.service")
 local type Tailscale = require("cosmic.tailscale")
 local Types = require("cosmic.tailscale.node")
+
+--- The file `README`.
+local README <const> = [[
+The tailnet of this computer: its state, its machines and services, and the commands to join and leave.
+
+# Files
+
+    status           a JSON object with the state of this node
+    login            the address where a person approves this node. Empty if that is not needed
+    ctl              takes one command on each line. The write fails with the reason if a command does, and the lines
+                     after it are not run
+    peers/NAME       a JSON object with what is known of another machine
+    services/NAME    a JSON object with a service of the tailnet
+    event            a read waits, and gives {"file":"peers/mack","now":{"online":true, ...}} on a line for each other file
+                     that has changed since `event` was opened. `now` is what the file has now, or null if it is gone
+
+NAME is the first label of the machine's name, the whole name for a machine of another tailnet, and the ID for one that
+has no name in the DNS.
+
+To miss nothing, open `event` first and then read the files. It looks for changes twice in a second, and what changes and
+changes back between two looks is not in it. While the state cannot be read, `status` has only `health`, with the reason.
+
+Connections are not files: a program dials a machine by its name, as any other.
+
+# The lines of ctl
+
+    up             joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an
+                   admin of the tailnet needs to approve the machine. It takes any of these words:
+                     name=NAME        the name that the node asks for
+                     authkey=KEY      joins without a person
+                     server=URL       another control server
+                     serverkey=KEY    the public key of that server
+                   A node that is in a tailnet needs `logout` before it joins at another server
+    down           leaves, and keeps the keys of the node, so the next `up` is the same machine
+    logout         leaves, and deletes the keys
+    exit NAME      sends what goes to the internet through that machine. `exit` alone no longer does
+
+# Examples
+
+    echo 'up name=desk' > ctl
+    cosmic json -r '$.state' status
+    ls peers
+    cat peers/mack
+]]
 
 --- How long the status that was read last is used again. A listing asks for it once for each name.
 local FRESH <const> = Clock.ms(200)
@@ -367,6 +390,7 @@ function Files.tree(control: Files.Control): Service.At
   end
 
   return Service.folder({
+    README = Service.readme(README),
     event = Service.file({ open = follow }),
     ctl = Service.control(function(): string return "" end, function(verb: string, rest: string): (true) | (nil, Failure)
       local done, why = command(control, verb, rest)

@@ -248,13 +248,13 @@ local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
     local talk = begun(at)
     local id = talk:match("[^/]+$")!
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "archive confirm new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive confirm new")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
     assert(assert(Fs.read(talk .. "/ctl")):find("id " .. id, 1, true) ~= nil)
     assert(Fs.append(talk .. "/cons", "hello"))
     assert(Fs.read(talk .. "/cons") == "You said: hello")
     assert(#assert(Fs.list(at .. "/archive")) == 0)
-    assert(#assert(Fs.list(at)) == 4)
+    assert(#assert(Fs.list(at)) == 5)
   end)
 end
 
@@ -381,7 +381,7 @@ local function test_delete_ends_the_answer_and_removes_all(tmp: string)
     has(tmp, talk, "so far")
     local file <close> = assert(Fs.open_read(talk .. "/cons"))
     assert(Fs.append(talk .. "/ctl", "delete\n"))
-    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 3)
+    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 4)
     assert(log_of(tmp, talk) == "")
     local part, why = file:read(100)
     while part is string do
@@ -419,8 +419,12 @@ local function test_the_log_ends_and_only_ctl_begins(tmp: string)
     assert(log == log_of(tmp, talk) and assert(Fs.stat(talk .. "/log")).size == #log)
     assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
     assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl event files log mcp status")
+    local readme = assert(Fs.read(at .. "/README"))
+    for _, name in ipairs(assert(Fs.list(talk))) do
+      assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
+    end
     local none = Fs.append(at .. "/new/log", "x")
-    assert(none == nil and #assert(Fs.list(at)) == 4)
+    assert(none == nil and #assert(Fs.list(at)) == 5)
   end)
 end
 

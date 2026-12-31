@@ -161,24 +161,28 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     assert(ask(talk, "And now?") == "Let me look.Two files, says large")
     local _, why = Fs.write(talk .. "/ctl", "model claude/opus\n")
     assert(tostring(why):find("begin a new one for claude/opus", 1, true) ~= nil, tostring(why))
-    local names: mut {string} = { talk:sub(-8), "confirm", "index", "new" }
+    local names: mut {string} = { talk:sub(-8), "confirm", "index", "new", "README" }
     names[#names + 1] = "archive"
     table.sort(names)
     -- To read in new/ leaves nothing in the listing, but the id is good.
     local id = assert(assert(Fs.read(m.at .. "/new/ctl")):match("^id (%w+)\n$"))
     has(m.at .. "/" .. id .. "/status", IDLE)
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
+    local readme = assert(Fs.read(m.at .. "/README"))
+    for _, name in ipairs(assert(Fs.list(talk))) do
+      assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
+    end
     -- What is archived is out of the listing, and its files are still there.
     assert(Fs.write(talk .. "/ctl", "archive\n"))
     for _ = 1, 2 do
-      assert(table.concat(assert(Fs.list(m.at)), " ") == "archive confirm index new")
+      assert(table.concat(assert(Fs.list(m.at)), " ") == "README archive confirm index new")
       has(m.at .. "/index", "")
       has(m.at .. "/archive/" .. talk:sub(-8) .. "/status", IDLE)
       has(talk .. "/status", IDLE)
       m.again(function() end)
     end
     assert(ask(talk, "Back?") == "Let me look.Two files, says large")
-    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 5)
+    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 6)
   end)
 end
 
@@ -657,7 +661,7 @@ local function test_a_conversation_is_deleted(tmp: string)
     local _, refused = Fs.write(none .. "/cons", "hello")
     assert(tostring(refused):find("has no tools", 1, true) ~= nil, tostring(refused))
     there = assert(Fs.list(tmp .. "/n"))
-    assert(#there == 4, table.concat(there, " "))
+    assert(#there == 5, table.concat(there, " "))
     assert(Fs.write(other .. "/ctl", "stop\n"))
   end)
 end

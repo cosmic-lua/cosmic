@@ -46,6 +46,18 @@ local function test_a_folder_has_fixed_entries_and_found_ones()
   end
 end
 
+local function test_a_readme_is_at_the_top(tmp: string)
+  local text = "Says hello.\n\n    hello    the word\n"
+  Poll.run(function()
+    local files <close> = assert(Directory.serve(tmp .. "/n", Service.folder({ README = Service.readme(text) })))
+    assert(Fs.read(tmp .. "/n/README") == text)
+    assert(assert(Fs.stat(tmp .. "/n/README")).size == #text)
+    local written = Fs.write(tmp .. "/n/README", "x")
+    assert(written == nil and Fs.read(tmp .. "/n/README") == text)
+    files:close()
+  end)
+end
+
 local function test_a_log_gives_the_bytes_from_an_offset_and_waits_at_its_end()
   Poll.run(function()
     local log = Service.log()
