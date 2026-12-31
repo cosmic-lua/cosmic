@@ -58,6 +58,26 @@ local function send(program: Program.Running, line: Object): (true) | (nil, Fail
   return program:write(text .. "\n")
 end
 
+--- What the service keeps of a conversation, as the turn's `memory`.
+local record Kept
+  --- The id of Claude Code's own conversation, "" before there is one.
+  mut session: string
+  --- The `modelUsage` of its last answer.
+  mut used: Object
+end
+
+local function kept_of(memory: string): Kept
+  if memory == "" then return { session = "", used = {} } end
+  local kept = assert(Json.decode_object(memory))
+  return { session = Json.string_of(kept["session"]) or "", used = object(kept["used"]) }
+end
+
+local function keep(turn: AgentService.Turn, kept: Kept): (true) | (nil, Failure)
+  local text, why = Json.encode({ session = kept.session, used = kept.used })
+  if text == nil then return nil, why end
+  return turn:remember(text)
+end
+
 --- Returns the words that start Claude Code for `turn`.
 local function words_for(turn: AgentService.Turn): {string}
   local words: mut {string} = table.move(IN_FOLDER, 1, #IN_FOLDER, 1, {})
@@ -68,7 +88,8 @@ local function words_for(turn: AgentService.Turn): {string}
   local model, effort = turn.settings["model"] or "", turn.settings["effort"] or ""
   if model ~= "" then words[#words + 1] = "--model=" .. model end
   if effort ~= "" then words[#words + 1] = "--effort=" .. effort end
-  if turn.memory ~= "" then words[#words + 1] = "--resume=" .. turn.memory end
+  local session = kept_of(turn.memory).session
+  if session ~= "" then words[#words + 1] = "--resume=" .. session end
   return words
 end
 
@@ -101,21 +122,43 @@ local function ask(turn: AgentService.Turn, program: Program.Running, line: Obje
   local _, _ = send(program, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = answer } })
 end
 
---- Puts what the answer used in the log, a line for each model. `line` is the last one of the answer, and its numbers are
---- those of its own process alone.
-local function tell_usage(turn: AgentService.Turn, line: Object): (true) | (nil, Failure)
-  local models = object(line["modelUsage"])
+local COUNTS <const>: {string} = { "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "costUSD" }
+
+--- Returns the number `name` of `used`, 0 if it has none.
+local function count_of(used: Object, name: string): number
+  local count = used[name]
+  return if count is number then count else 0 end
+end
+
+--- Puts what the answer used in the log, a line for each model. `models` is the `modelUsage` of Claude Code. It counts from
+--- the start of the conversation, so the answer used what is more than in `before`. A Claude Code that was killed did not
+--- store its counts, and the next one starts lower: these are then the counts of the answer.
+local function tell_usage(turn: AgentService.Turn, models: Object, before: Object): (true) | (nil, Failure)
   local names: mut {string} = {}
   for name in pairs(models) do
     names[#names + 1] = name
   end
   table.sort(names)
   for _, name in ipairs(names) do
-    local used = object(models[name])
-    local cost = used["costUSD"]
-    local told, why = turn:usage({ model = name, input = Json.integer_of(used["inputTokens"]), output = Json.integer_of(used["outputTokens"]),
-      cache_read = Json.integer_of(used["cacheReadInputTokens"]), cache_write = Json.integer_of(used["cacheCreationInputTokens"]),
-      cost_usd = if cost is number then cost else nil end, context = Json.integer_of(used["contextWindow"]) })
+    local now, old = object(models[name]), object(before[name])
+    local since = true
+    for _, count in ipairs(COUNTS) do
+      since = since and count_of(now, count) >= count_of(old, count)
+    end
+    local more: mut {string: number} = {}
+    local any = false
+    for _, count in ipairs(COUNTS) do
+      local used = count_of(now, count) - (if since then count_of(old, count) else 0 end)
+      more[count] = used
+      any = any or used > 0
+    end
+    -- An earlier answer used this model, and this one did not.
+    if not any then continue end
+    local function tokens(count: string): integer? return math.tointeger(more[count]) end
+    local told, why = turn:usage({ model = name, input = tokens("inputTokens"), output = tokens("outputTokens"),
+      cache_read = tokens("cacheReadInputTokens"), cache_write = tokens("cacheCreationInputTokens"),
+      -- A difference of floats has digits that mean nothing.
+      cost_usd = math.floor((more["costUSD"] or 0) * 1e8 + 0.5) / 1e8, context = Json.integer_of(now["contextWindow"]) })
     if told == nil then return nil, why end
   end
   return true
@@ -131,7 +174,7 @@ local function follow(turn: AgentService.Turn, program: Program.Running): (true)
     end
   end)
   local replied = false
-  local stored = turn.memory
+  local kept = kept_of(turn.memory)
   while true do
     local text, why = lines:next()
     if text == nil then return nil, why end
@@ -155,9 +198,9 @@ local function follow(turn: AgentService.Turn, program: Program.Running): (true)
     elseif kind == "assistant" then
       -- Claude Code stores the conversation from here on.
       local session = Json.string_of(line["session_id"])
-      if session ~= nil and session ~= stored then
-        stored = session
-        told, untold = turn:remember(session)
+      if session ~= nil and session ~= kept.session then
+        kept.session = session
+        told, untold = keep(turn, kept)
       end
       if told ~= nil then told, untold = tell(turn, object(line["message"])["content"]) end
     elseif kind == "user" then
@@ -172,7 +215,12 @@ local function follow(turn: AgentService.Turn, program: Program.Running): (true)
       if task ~= nil then task:cancel() end
     elseif kind == "result" then
       local said = Json.string_of(line["result"]) or ""
-      local counted, uncounted = tell_usage(turn, line)
+      local models = object(line["modelUsage"])
+      local counted, uncounted = tell_usage(turn, models, kept.used)
+      if counted ~= nil then
+        kept.used = models
+        counted, uncounted = keep(turn, kept)
+      end
       if counted == nil then return nil, uncounted end
       if line["is_error"] == true then
         local first = Json.string_of((Json.array_of(line["errors"]) or {})[1])
