@@ -12,8 +12,6 @@ local sys = require("cosmic.sys")
 local type Node = MountedFiles.Node
 local type Opening = MountedFiles.Opening
 
-local EXDEV <const> = 18
-
 local function refused(errno: integer): string, integer
   return sys.errno_message(errno), errno
 end
@@ -162,8 +160,13 @@ local class ServedFiles is MountedFiles.Files
     local there, why, errno = self:find(path)
     if there ~= nil then return nil, refused(sys.EEXIST) end
     if errno ~= sys.ENOENT then return nil, why, errno end
-    -- The server says which files there are.
-    return nil, refused(if kind == "file" then sys.ENOENT else sys.EPERM end)
+    if kind ~= "dir" then
+      -- The server says which files there are.
+      return nil, refused(if kind == "file" then sys.ENOENT else sys.EPERM end)
+    end
+    local made, make_why, make_errno = self.tree:make(path)
+    if not made then return nil, make_why, make_errno end
+    return self:find(path)
   end
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
@@ -260,18 +263,13 @@ local class ServedFiles is MountedFiles.Files
       self.drafts[path] = nil
       return true
     end
-    if self.tree.remove ~= nil then
-      local done, why, errno = self.tree:remove(path)
-      if done == nil then return false, why, errno end
-      return true
-    end
     return self:rmdir(path)
   end
 
   function rmdir(self, path: string): (true) | (false, string, integer)
     local there, why, errno = self:find(path)
     if there == nil then return false, why, errno end
-    return false, refused(sys.EPERM)
+    return self.tree:remove(path)
   end
 
   function remove_tree(self, path: string): (true) | (false, string, integer)
@@ -280,10 +278,10 @@ local class ServedFiles is MountedFiles.Files
     return true
   end
 
-  --- Gives the bytes of a new file to the one at `to`. No other file has another name; EXDEV, as between two file systems.
+  --- Gives the bytes of a new file to the one at `to`. Any other file goes there itself, if the server lets it.
   function rename(self, from: string, to: string, _: boolean, _?: MountedFiles.Move): (true) | (false, string, integer)
     local draft = self.drafts[from]
-    if draft == nil then return false, refused(EXDEV) end
+    if draft == nil then return self.tree:rename(from, to) end
     local done, why, errno: boolean, string?, integer? = false, nil, nil
     -- The file is emptied by the open, so a cancel must not come between that and the close.
     ninep_client.wholly(function()
@@ -308,7 +306,7 @@ local class ServedFiles is MountedFiles.Files
     local handle = self.handles[id]
     if handle ~= nil and handle.open == self.drafts[handle.path] then return true end
     -- `touch` makes a file by its name. Every time is now.
-    if mode == nil and self.tree.remove ~= nil then return true end
+    if mode == nil and self.served == nil then return true end
     return false, refused(sys.EPERM)
   end
 
