@@ -495,6 +495,8 @@ end
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
 function Directory.mount(directory: string, address: Net.Address): (Directory.Served) | (nil, Failure)
+  -- TODO: keep the name of a service and look its address up at each connection, once services have names (/srv/NAME): on
+  -- another computer the address means something else.
   local path = address.path
   -- A program that this one starts can have another directory.
   local named: Net.Address = if path == nil or path:sub(1, 1) == "/" then address
