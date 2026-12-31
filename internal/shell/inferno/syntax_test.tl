@@ -76,8 +76,6 @@ local function test_a_refusal_shows_the_right_form()
     { text = "}", line = 1, says = "nothing opened" },
     { text = "ls >[x]", line = 1, says = ">[2=1]" },
     { text = "a\0b", line = 1, says = "zero byte" },
-    { text = string.rep("{", 1000), line = 1, says = "nested too deep" },
-    { text = string.rep("a|", 1000) .. "a", line = 1, says = "too many parts" },
   }
   for _, one in ipairs(cases) do
     local read = Syntax.read(one.text)
@@ -105,4 +103,13 @@ local function test_a_list_of_words_is_one_text()
     assert(back[i] == word)
   end
   assert(Syntax.unquoted("a 'b c")[2] == "b c")
+end
+
+local function test_a_line_may_be_long_and_deep()
+  for _, text in ipairs({
+      string.rep("{", 5000) .. "a" .. string.rep("}", 5000), string.rep("a|", 5000) .. "a", "a" .. string.rep("^$b", 5000),
+  }) do
+    local read = Syntax.read(text)
+    assert(read.why == nil and Syntax.text(read.tree) == text)
+  end
 end
