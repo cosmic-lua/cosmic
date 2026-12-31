@@ -17,7 +17,6 @@
 ---     print(if name is string then name else "none" end)
 
 local Anthropic = require("cosmic.agent.anthropic")
-local Antigravity = require("cosmic.agent.antigravity")
 local type Auth = require("cosmic.agent.auth")
 local ClaudeCode = require("cosmic.agent.claude_code")
 local Failure = require("cosmic.failure")
@@ -83,16 +82,12 @@ end
 
 local PROGRAMS <const>: {string: Answers} = {
   claude = { find = ClaudeCode.find, provider = ClaudeCode.provider, sign = ClaudeCode.sign, takes = "claude/opus, claude/sonnet or claude/haiku" },
-  antigravity = { find = Antigravity.find, provider = Antigravity.provider, sign = Antigravity.sign,
-    takes = "antigravity/ with helium, neon, carbon, hydrogen, opus or sonnet" },
 }
 
---- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter, claude/model is the
---- Claude Code of [`cosmic.agent.claude_code`], and antigravity/model is the Antigravity of
---- [`cosmic.agent.antigravity`]), or nil if `name` does not identify one.
+--- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter, and claude/model
+--- is the Claude Code of [`cosmic.agent.claude_code`]), or nil if `name` does not identify one.
 function Choice.provider(name: string): string?
   if String.starts_with(name, ClaudeCode.PREFIX) then return "claude" end
-  if String.starts_with(name, Antigravity.PREFIX) then return "antigravity" end
   if name:find("/", 1, true) ~= nil then return "openrouter" end
   local found = Models.find(name)
   if found ~= nil then return found.provider end
@@ -139,7 +134,7 @@ local function unknown(name: string): string
     takes[#takes + 1] = provider .. " has " .. table.concat(names, ", ") .. " and " ..
       (if provider == "anthropic" then "claude" elseif provider == "openai" then "gpt" else "gemini" end) .. "-..."
   end
-  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name; claude and antigravity have claude/opus and antigravity/helium"
+  return "no provider has the model " .. name .. ": " .. table.concat(takes, "; ") .. "; openrouter has vendor/name; claude has claude/opus"
 end
 
 --- Returns the provider, the model and the credential for what `wanted` names, or nil and a failure. `env`
@@ -152,7 +147,7 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
   local named = wanted.provider or env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
   if named ~= nil and PROGRAMS[named] == nil and APIS[named] == nil then
-    return refused("the provider must be anthropic, openai, gemini, openrouter, claude or antigravity, not " .. named)
+    return refused("the provider must be anthropic, openai, gemini, openrouter or claude, not " .. named)
   end
   local asked, kept = wanted.model, wanted.kept
   local name = asked or kept
