@@ -1358,6 +1358,20 @@ function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Fai
   return own_dir(base, { name }, opts)
 end
 
+--- Returns `$XDG_STATE_HOME/<name>`, or `$HOME/.local/state/<name>` when `XDG_STATE_HOME` is unset, empty or not absolute,
+--- for what a program keeps between runs and can lose, such as logs, and for the sockets that it listens at. The rest is
+--- as in [`Fs.data_dir`].
+function Fs.state_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Failure)
+  local refused = refused_name(name)
+  if refused ~= nil then return nil, refused end
+  local environment = if opts ~= nil then opts.environment else nil end
+  local base, base_trouble = xdg_base(environment, "XDG_STATE_HOME", ".local/state", "state")
+  if base == nil then
+    return nil, base_trouble
+  end
+  return own_dir(base, { name }, opts)
+end
+
 --- Removes a file or a link, never what the link names: `unlink`. A name
 --- that is already gone is not a failure. A directory is refused, even an
 --- empty one, which Lua's `os.remove` takes. [`Fs.remove_tree`] removes a
