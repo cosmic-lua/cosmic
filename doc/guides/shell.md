@@ -41,7 +41,7 @@ globs, pipes, `<`, `>`, `<<`, `&&`, `||`, `&`, `if`, `for`, `while`,
 The shell has no arrays, no `<(…)`, no `for ((…))` and no `{a,b}`. A
 script that uses an array, `<(…)` or `for ((…))` fails with an error
 message. `{a,b}` stays as written, as in other small shells.
-[`cosmic inferno`](inferno.md) is a shell with lists.
+[`cosmic sh --inferno`](inferno.md) is a shell with lists.
 
 `grep`, `sed` and `awk` match patterns in time that grows only with the
 text length. Because of that, a pattern cannot refer back to a group,

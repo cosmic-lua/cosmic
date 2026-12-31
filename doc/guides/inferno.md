@@ -1,15 +1,16 @@
 # the shell of Inferno
 
-`cosmic inferno` runs the shell of Inferno, the system that Bell Labs
-made after Plan 9. There its name is `sh`. It is close to `rc`, but its
-control flow is made of commands that take blocks. It uses the commands
-of [`cosmic sh`](shell.md), so `ls`, `grep` and `sed` are the same in
-both.
+`cosmic sh --inferno` runs the shell of Inferno, the system that Bell
+Labs made after Plan 9. There its name is `sh`. It is close to `rc`, but
+its control flow is made of commands that take blocks. It uses the
+commands of [`cosmic sh`](shell.md), so `ls`, `grep` and `sed` are the
+same in both. `--inferno` stands first, and the options after it are
+those of this shell.
 
 ```text
-cosmic inferno -c 'echo $*' a b     one line, with words for it
-cosmic inferno build all            a file, with a word for it
-cosmic inferno < build              the input
+cosmic sh --inferno -c 'echo $*' a b     one line, with words for it
+cosmic sh --inferno build all            a file, with a word for it
+cosmic sh --inferno < build              the input
 ```
 
 `-e` ends the script at the first command that fails, and `-x` prints
@@ -81,11 +82,11 @@ script ends with 1 at an exception that nothing rescues.
 
 Each variable goes to the programs that the script starts, unless `:=`
 made it. A list goes as its words with quotes, so another
-`cosmic inferno` reads the same list. A function goes along too, under a
-name such as `fn-twice`. A `/bin/sh` that is `dash`, as on Debian, drops
-such names, so a function does not arrive through one. The file `cosmic`
-begins as a script of `/bin/sh`: start it by its bare name, and not by
-its path, to pass functions on.
+`cosmic sh --inferno` reads the same list. A function goes along too,
+under a name such as `fn-twice`. A `/bin/sh` that is `dash`, as on
+Debian, drops such names, so a function does not arrive through one. The
+file `cosmic` begins as a script of `/bin/sh`: start it by its bare
+name, and not by its path, to pass functions on.
 `$path` is the list in `PATH`, and `$home` is `HOME`.
 
 ## what differs from Inferno

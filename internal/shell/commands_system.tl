@@ -640,7 +640,10 @@ local System: Commands.Applets = {
     if #command.args == 0 then command:misused("give a command") end
     return command.host:start(command.args, {})
   end },
-  sh = { usage = "[-eux] [-c COMMANDS | FILE] [WORD]...", about = "run commands in a shell of their own", run = function(command: Command): integer
+  sh = { usage = "[--inferno] [-eux] [-c COMMANDS | FILE] [WORD]...", about = "run commands in a shell of their own", run = function(command: Command): integer
+    if command.args[1] == "--inferno" then
+      return command.host:start({ "cosmic", "sh", table.unpack(command.args) }, {})
+    end
     return command.host:shell(command.args)
   end },
   uname = { usage = "[-asnrvmo]", about = "print system information", run = uname },

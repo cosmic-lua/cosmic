@@ -83,7 +83,6 @@ verb_list.hints = {
 verb_list.loads = {
   repl = function(): verb_spec.Spec return require("cmd.cosmic.repl").spec end,
   sh = function(): verb_spec.Spec return require("cmd.cosmic.sh").spec end,
-  inferno = function(): verb_spec.Spec return require("cmd.cosmic.inferno").spec end,
   sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,
   test = function(): verb_spec.Spec return require("cmd.cosmic.test").spec end,
