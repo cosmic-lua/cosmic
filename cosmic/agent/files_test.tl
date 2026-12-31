@@ -38,7 +38,7 @@ local function machine(tmp: string, answer: Answers, body: function(Machine))
   Poll.run(function()
     local socket = Net.unix(tmp .. "/s.sock")
     local function serve(): AgentService.Conversations, Directory.Served
-      local talks = AgentService.new({ answers = answer }, tmp .. "/kept")
+      local talks = assert(AgentService.new({ answers = answer }, tmp .. "/kept.db"))
       return talks, assert(Directory.listen(socket, talks.at))
     end
     local talks, service = serve()
@@ -65,8 +65,10 @@ local function machine(tmp: string, answer: Answers, body: function(Machine))
       end,
       forget = function()
         service:close()
-        assert(Fs.remove_tree(tmp .. "/kept"))
         talks.close()
+        for _, name in ipairs(assert(Fs.list(tmp))) do
+          if name:find("^kept%.db") ~= nil then assert(Fs.remove(tmp .. "/" .. name)) end
+        end
         talks, service = serve()
       end,
     })
@@ -204,9 +206,9 @@ local ASKS <const> = '{"questions":[{"id":"c1","input":{"line":"ls"},"name":"run
 
 local function test_a_question_and_a_stop(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
-    local allowed, words = turn:question("c1", "run", { line = "ls" })
-    if allowed == nil then return nil, Failure.new("cancelled") end
-    return turn:reply(if allowed then "yes" else "no, " .. words end)
+    local verdict, why = turn:question("c1", "run", { line = "ls" })
+    if verdict == nil then return nil, why end
+    return turn:reply(if verdict.allowed then "yes" else "no, " .. verdict.words end)
   end, function(m: Machine)
     local talk = begin(m.at, "echo")
     assert(Fs.write(talk .. "/cons", "one"))
@@ -216,19 +218,29 @@ local function test_a_question_and_a_stop(tmp: string)
     comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "deny c1 not now\n"))
     has(talk .. "/cons", "no, not now")
-    -- A stop ends the answer, and drops what waits.
+    -- A stop ends the answer and the texts that wait, but not one that comes right after it.
     assert(Fs.write(talk .. "/cons", "two"))
     assert(Fs.write(talk .. "/cons", "three"))
     comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
-    has(talk .. "/cons", "")
-    comes(talk .. "/status", '{"status":"stopped"}\n')
     assert(Fs.write(talk .. "/cons", "four"))
+    while assert(Fs.read(talk .. "/body")):find("> four", 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
     comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "allow c1\n"))
     has(talk .. "/cons", "yes")
     comes(talk .. "/status", '{"status":"done"}\n')
-    has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> four\n\nyes\n")
+    has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> three\n\n> four\n\nyes\n")
+    assert(Fs.write(talk .. "/cons", "five"))
+    comes(talk .. "/status", ASKS)
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    local _, stopped = Fs.read(talk .. "/cons")
+    assert(tostring(stopped):find("stopped", 1, true) ~= nil, tostring(stopped))
+    comes(talk .. "/status", '{"status":"stopped"}\n')
+    -- What is no UTF-8 leaves the other files whole.
+    assert(Fs.write(m.at .. "/" .. begin(m.at, "echo"):sub(-8) .. "/ctl", "dir /a\xff\n"))
+    assert(assert(Fs.read(m.at .. "/index")):find("/a\u{FFFD}", 1, true) ~= nil)
   end)
 end
 
@@ -316,7 +328,7 @@ local function test_a_close_while_a_text_is_sent(tmp: string)
     local body = assert(Fs.read(talk .. "/body"))
     for i = 0, 5 do
       local _, count = body:gsub("> text " .. tostring(i) .. "\n", "")
-      assert(count <= 1, body)
+      assert(count == 1, body)
     end
   end)
 end
@@ -326,11 +338,11 @@ local function test_a_machine_that_is_killed(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.agent_files_child_fake"))
   Poll.run(function()
     local goes_on: Channel.Queue<boolean> = Channel.new({ capacity = 1 })
-    local talks = AgentService.new({ answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local talks = assert(AgentService.new({ answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
       assert(turn:reply("before"))
       assert(goes_on:receive() == true)
       return turn:reply(" after")
-    end }, tmp .. "/kept")
+    end }, tmp .. "/kept.db"))
     local service <close> = assert(Directory.listen(Net.unix(tmp .. "/s.sock"), talks.at))
     local first <close> = assert(Child.start({ program, tmp .. "/agents.db", tmp .. "/agent", tmp .. "/s.sock", "ask" }, { stdout = "stream", timeout_ns = Clock.seconds(30) }))
     local lines = Stream.lines(assert(first.stdout_stream))

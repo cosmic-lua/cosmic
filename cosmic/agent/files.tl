@@ -13,7 +13,7 @@
 ---     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, and what its `status` has
 ---     new/         to open a file here begins a conversation, and opens that file of it
 ---     ID/ctl       `id ID`, then the settings, one `NAME VALUE` on each line. Takes such lines, and the commands
----                  `stop`, `clear`, `allow CALL` and `deny CALL WORDS`
+---                  `stop`, `clear`, `archive`, `allow CALL` and `deny CALL WORDS`, which go on to the service
 ---     ID/cons      takes a text for the agent, and gives its answer. The service's `cons` is the same.
 ---     ID/body      the transcript, as Markdown
 ---     ID/status    a JSON object. `status` is "waits" (for a first text), "works", "asks", "done", "stopped" or "failed".
@@ -81,7 +81,7 @@ end
 local AGAIN <const> = Clock.seconds(1)
 
 --- The lines of `ctl` that are no settings.
-local COMMANDS <const>: {string: boolean} = { stop = true, clear = true, allow = true, deny = true }
+local COMMANDS <const>: {string: boolean} = { stop = true, clear = true, archive = true, allow = true, deny = true }
 
 --- Why an answer ended that `stop` or the end of the service ended, as the service's log has it.
 local STOPPED <const>, SERVICE_ENDED <const> = "stopped", "the service ended"
@@ -98,11 +98,6 @@ end
 local function parts_of(model: string): string, string
   local service, rest = model:match("^([^/]+)/?(.*)$")
   return service or "", rest or ""
-end
-
---- What a reader of `cons` finds at the end of an answer that ended with `why`. What was stopped has an end like any other.
-local function failure_of(why?: string): Failure?
-  return if why == nil or why == STOPPED then nil else Failure.new(why) end
 end
 
 local function copy<V is Some>(of: {string: V}): mut {string: V}
@@ -201,15 +196,15 @@ local class Talk
       out["status"], out["questions"] = "asks", Json.array(self.questions)
     elseif #self.asked > 0 or self.current ~= nil or (kept ~= nil and (kept.open or #kept.asked > 0)) then
       out["status"] = "works"
-    elseif last ~= nil and last.why ~= nil then
-      -- It can have failed on its way to the service, too.
-      out["status"], out["why"] = "failed", last.why!.message
     elseif kept ~= nil and kept.ending == STOPPED then
       out["status"] = "stopped"
     elseif kept ~= nil and kept.ending ~= nil then
-      out["status"], out["why"] = "failed", kept.ending!
+      out["status"], out["why"] = "failed", String.as_utf8(kept.ending!)
     elseif kept ~= nil then
       out["status"] = "done"
+    elseif last ~= nil and last.why ~= nil then
+      -- No service has it yet.
+      out["status"], out["why"] = "failed", String.as_utf8(last.why!.message)
     end
     return out
   end
@@ -238,9 +233,13 @@ local class Talk
     if self.last ~= nil or kept == nil then return end
     local answer = Service.log()
     local loaded, _ = Sessions.load(self.options.db, self.id)
-    if loaded ~= nil then local _, _ = answer:append(last_answer(loaded.messages)) end
+    if loaded ~= nil then answer:append(last_answer(loaded.messages)) end
     self.last = answer
-    if kept.open then self.current = answer else answer:finish(failure_of(kept.ending)) end
+    if kept.open then
+      self.current = answer
+    else
+      answer:finish(if kept.ending ~= nil then Failure.new(kept.ending!) else nil end)
+    end
     for _, text in ipairs(kept.asked) do
       local asked: Asked = { text = text, answer = Service.log(), sent = 0 }
       self.asked[#self.asked + 1] = asked
@@ -301,6 +300,9 @@ local class Talk
     end
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
+    -- A service that was killed ends its open answer when it next looks at the conversation: here, before this text.
+    local looked, unlooked = Fs.read(there .. "/ctl")
+    if looked == nil then return nil, unlooked end
     -- Before the text goes: if this program ends now, the next one looks for the answer.
     asked.sent = Clock.now_ns()
     local noted, unnoted = self:keep(self.kept!)
@@ -313,6 +315,11 @@ local class Talk
 
   --- Has the service answer `text`. When it returns, the service has the text, or the answer failed.
   function ask(self, text: string): Service.Log
+    if self.closed then
+      local refused = Service.log()
+      refused:finish(Failure.new("the conversations are closed"))
+      return refused
+    end
     self:recall()
     -- As the service's log will have it.
     local asked: Asked = { text = String.as_utf8(text), answer = Service.log(), sent = nil }
@@ -449,7 +456,7 @@ local class Talk
     elseif kind == "reply" then
       self.words[#self.words + 1] = words
       local current = self.current
-      if current ~= nil then local _, _ = current:append(words) end
+      if current ~= nil then current:append(words) end
     elseif kind == "call" then
       self:settle()
       local block: Json.Value = { type = "tool_use", id = id, name = Json.string_of(line["name"]) or "", input = input }
@@ -470,16 +477,17 @@ local class Talk
       local why = Json.string_of(line["why"])
       local current = self.current
       self.current, self.questions = nil, {}
-      if why == STOPPED or why == SERVICE_ENDED then
-        -- TODO: take this away once a service puts the texts that it drops in the log (cosmic.agent.service).
+      local failure = if why ~= nil then Failure.new(why) else nil end
+      if why == SERVICE_ENDED then
+        -- A service that was killed has lost the texts that waited. All others get an `ask` and an `end` in its log.
         local count = 0
         for _, one in ipairs(self.asked) do
           if one.sent ~= nil and one.sent! <= at then count = count + 1 end
         end
-        self:drop(count, failure_of(why))
+        self:drop(count, failure)
       end
       self.kept = { ...self.kept!, ending = why }
-      if current ~= nil then current:finish(failure_of(why)) end
+      if current ~= nil then current:finish(failure) end
       return self:commit(at)
     elseif kind ~= "" then
       self:settle()
@@ -562,7 +570,7 @@ local class Talk
     end)
   end
 
-  --- Has the service do the command `name` of `ctl`. `stop` and `clear` drop the texts that wait there.
+  --- Has the service do the command `name` of `ctl`. What becomes of it is in the log.
   function command(self, name: string, value: string): (true) | (nil, Failure)
     self:recall()
     local turn, cancelled = self.turn:acquire()
@@ -570,26 +578,22 @@ local class Talk
     local _ <close> = Defer.new(function() self.turn:release() end)
     local kept = self.kept
     if kept == nil then
-      if name == "stop" or name == "clear" then return true end
-      return nil, Failure.new(name .. ": no call waits")
+      if name == "allow" or name == "deny" then
+        return nil, Failure.new(name .. ": no call waits")
+      end
+      return true
     end
     local there, why = self:there(kept)
     if there == nil then return nil, why end
     local done, undone = Fs.write(there .. "/ctl", name .. " " .. value .. "\n")
     if done == nil then return nil, undone end
-    if name == "stop" or name == "clear" then
-      local count = 0
-      for _, one in ipairs(self.asked) do
-        if one.sent ~= nil then count = count + 1 end
-      end
-      self:drop(count)
-      return self:keep(self.kept!)
-    end
+    if name ~= "allow" and name ~= "deny" then return true end
     self:answered(value:match("^%S*")!)
     return self:keep({ ...self.kept!, questions = { table.unpack(self.questions) } })
   end
 
-  function set(self, name: string, value: string): (true) | (nil, Failure)
+  function set(self, name: string, given: string): (true) | (nil, Failure)
+    local value = String.as_utf8(given)
     self:recall()
     local turn, cancelled = self.turn:acquire()
     if turn == nil then return nil, cancelled end
