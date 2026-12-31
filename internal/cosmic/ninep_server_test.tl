@@ -334,6 +334,8 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     assert(other:write("GET / HTTP/1.1\r\n\r\n"))
     assert(other:read() == false)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
+    -- A client can ask for a name without a look first.
+    is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "body", 0, 0 })), 17)
   end)
 end
 

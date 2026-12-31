@@ -117,7 +117,8 @@ local record Directory
     --- Takes away what has the name `name` in this directory, as `rmdir` and `rm` do. `rm -r` calls this once, for the whole.
     remove?: function(name: string): (true) | (nil, Failure)
     --- Takes what is at `from`, a path of these files such as "work/2", into this directory with the name `name`, as `mv` does.
-    --- `from` can be in this directory too: that is a new name. Without it, `mv` finds another file system here, and copies.
+    --- `from` can be in this directory too: that is a new name. There can be something with the name `name` already, which
+    --- this takes the place of, or refuses. Without `move`, `mv` finds another file system here, and copies.
     move?: function(from: string, name: string): (true) | (nil, Failure)
     --- What the file holds now.
     read?: function(): (string) | (nil, Failure)
@@ -462,6 +463,8 @@ local class Functions is FileTree.Tree
   end
 
   function make(self, path: string): (true) | (false, string, integer)
+    local there, _, _ = self:look(path)
+    if there ~= nil then return false, refused(sys.EEXIST) end
     return self:change(path, sys.EPERM, function(directory: Directory.File, name: string): (function(): (true) | (nil, Failure))?
       local make = directory.make
       if make == nil then return nil end
