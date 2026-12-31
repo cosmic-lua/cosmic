@@ -51,8 +51,7 @@
 ---                   a row of its own
 ---     systems       each system prompt sent, once (requests.system), and each
 ---                   block that followed one, which names the directory and
----                   the MCP servers (requests.place, NULL where a cosmic
----                   that did not keep it sent the request)
+---                   the MCP servers (requests.place)
 ---     shapes        each body sent less messages and system, once
 ---                   (requests.shape): a request's whole body is its
 ---                   shape, its system prompt and place, messages 1 to seq-1 and
@@ -71,7 +70,7 @@
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
 --- Its log is in `logs`, in pieces with the offset of each (at).
 ---
---- An older database upgrades when opened. Upgrades are one-way: an older cosmic refuses a newer database.
+--- A database of another version is refused: move it away or delete it, and the next run makes a new one.
 ---
 --- Ask, chat and rpc start a session. --continue resumes the newest session in the working directory,
 --- --session <id> resumes any session, and --fork resumes a copy. Resumed sessions use their last model unless
@@ -140,9 +139,8 @@ local record Sessions
     seq: integer
     --- The message, as the API takes it.
     message: Json.Value
-    --- When the message arrived, as a [`Clock.now_ns`] timestamp; nil if stored by an older cosmic with no matching
-    --- request.
-    at?: Time.Instant
+    --- When the message arrived, as a [`Clock.now_ns`] timestamp.
+    at: Time.Instant
     --- The model that wrote it, where it is a reply.
     model?: string
   end
@@ -276,149 +274,54 @@ local record Sessions
 
 end
 
---- What version 2 added to version 1: the values a snippet kept with the former Host.store, which version 3 drops ([`DROP_KEPT`]).
-local KEPT <const> = [[
-CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, value TEXT NOT NULL,
-  PRIMARY KEY (session, key));
-]]
+--- The version of the schema. Raise it with each change of [`SCHEMA`].
+local VERSION <const> = 14
 
---- What version 3 takes from version 2: the former Host.store and Host.load are gone, and a snippet keeps a value in a file.
-local DROP_KEPT <const> = [[
-DROP TABLE kept;
-]]
-
---- What version 4 adds: each branch a session pushed to GitHub (cosmic.agent.github), its repository (`owner/name`),
---- and the commit it pushed, so a continued or forked session moves its own branch forward.
-local PUSHED <const> = [[
-CREATE TABLE pushed (session INTEGER NOT NULL REFERENCES sessions (id), repo TEXT NOT NULL, branch TEXT NOT NULL,
-  oid TEXT NOT NULL, PRIMARY KEY (session, repo, branch));
-]]
-
---- What version 5 adds: whether a request asked for a summary of the conversation.
-local SUMMARY <const> = [[
-ALTER TABLE requests ADD COLUMN summary INTEGER NOT NULL DEFAULT 0;
-]]
-
---- What version 6 adds: each act outside the sandbox that auto mode let by, and how many times.
-local ALLOWED <const> = [[
-CREATE TABLE allowed (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id), does TEXT NOT NULL,
-  given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
-]]
-
---- What version 7 adds: when each message arrived, and the model of each reply. Existing messages are backfilled from
---- requests: both a reply and the message it responds to take the request's timestamp.
-local CAME <const> = [[
-ALTER TABLE messages ADD COLUMN at INTEGER;
-ALTER TABLE messages ADD COLUMN model TEXT;
-CREATE TEMP TABLE replied AS SELECT session, seq, min(started) AS started, coalesce(served, model) AS model
-  FROM requests WHERE seq IS NOT NULL AND status = 200 GROUP BY session, seq;
-CREATE INDEX temp.replied_by ON replied (session, seq);
-UPDATE messages SET
-  at = coalesce((SELECT started FROM replied r WHERE r.session = messages.session AND r.seq = messages.seq),
-    (SELECT started FROM replied r WHERE r.session = messages.session AND r.seq = messages.seq + 1)),
-  model = (SELECT model FROM replied r WHERE r.session = messages.session AND r.seq = messages.seq
-    AND messages.message ->> '$.role' = 'assistant');
-DROP TABLE replied;
-]]
-
---- Version 8 adds no table. A message may be a clear mark, which a cosmic that does not know it would send.
-local CLEARS <const> = "SELECT 1"
-
---- Version 9 adds columns for what followed a request's system prompt and whether auto mode sent the request.
-local JUDGED <const> = [[
-ALTER TABLE requests ADD COLUMN place INTEGER REFERENCES systems (id);
-ALTER TABLE requests ADD COLUMN judge INTEGER NOT NULL DEFAULT 0;
-]]
-
---- What version 12 adds: the conversations that an agent service answers.
-local SERVED <const> = [[
-CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
-  read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL, settings TEXT NOT NULL);
-]]
-
---- What version 13 adds: the logs of these conversations.
-local LOGS <const> = [[
-CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
-]]
-
---- The schema, one step per version ([`Sqlite.Handle.migrate`]).
+--- The schema of a new database. There are no steps from an older one ([`outdated`]).
 local SCHEMA <const> = [[
-CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
+CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, cwd TEXT NOT NULL, started INTEGER NOT NULL,
   model TEXT NOT NULL, restarts INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE messages (session INTEGER NOT NULL REFERENCES sessions (id), seq INTEGER NOT NULL,
-  message TEXT NOT NULL, PRIMARY KEY (session, seq));
-CREATE TABLE outputs (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id),
-  tool TEXT NOT NULL, input TEXT NOT NULL, text TEXT NOT NULL, is_error INTEGER NOT NULL, call TEXT,
-  shown TEXT);
+CREATE TABLE messages (session TEXT NOT NULL REFERENCES sessions (id), seq INTEGER NOT NULL,
+  message TEXT NOT NULL, at INTEGER NOT NULL, model TEXT, PRIMARY KEY (session, seq));
+CREATE TABLE outputs (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, session TEXT NOT NULL REFERENCES sessions (id),
+  tool TEXT NOT NULL, input TEXT NOT NULL, text TEXT NOT NULL, is_error INTEGER NOT NULL, call TEXT, shown TEXT);
 CREATE INDEX outputs_by_call ON outputs (session, call);
-CREATE VIRTUAL TABLE outputs_fts USING fts5(text, content = 'outputs', content_rowid = 'id',
-  tokenize = 'trigram');
--- 'sql' was a tool that read this database, whose rows were kept out of the index; the step stays as it was made,
--- since databases made by it are migrated by what it says.
-CREATE TRIGGER outputs_indexed AFTER INSERT ON outputs WHEN new.tool <> 'sql' BEGIN
-  INSERT INTO outputs_fts (rowid, text) VALUES (new.id, new.text);
+CREATE VIRTUAL TABLE outputs_fts USING fts5(text, content = 'outputs', content_rowid = 'number', tokenize = 'trigram');
+CREATE TRIGGER outputs_indexed AFTER INSERT ON outputs BEGIN
+  INSERT INTO outputs_fts (rowid, text) VALUES (new.number, new.text);
 END;
 CREATE TABLE systems (id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, text TEXT NOT NULL);
-CREATE TABLE requests (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id), seq INTEGER,
+CREATE TABLE shapes (id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, body TEXT NOT NULL);
+CREATE TABLE requests (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions (id), seq INTEGER,
   started INTEGER NOT NULL, ms INTEGER NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
   max_tokens INTEGER NOT NULL, betas TEXT NOT NULL, system INTEGER NOT NULL REFERENCES systems (id),
+  place INTEGER NOT NULL REFERENCES systems (id), summary INTEGER NOT NULL, judge INTEGER NOT NULL,
   status INTEGER NOT NULL, error TEXT, served TEXT, stop_reason TEXT, request_id TEXT, headers TEXT NOT NULL,
   input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cache_write_5m INTEGER,
   cache_write_1h INTEGER, context INTEGER GENERATED ALWAYS AS
     (input_tokens + cache_read + cache_write_5m + cache_write_1h) VIRTUAL,
-  cost REAL, reply TEXT, shape INTEGER REFERENCES shapes (id), build TEXT, request_headers TEXT,
+  cost REAL, reply TEXT, shape INTEGER NOT NULL REFERENCES shapes (id), build TEXT, request_headers TEXT,
   first_ms INTEGER,
   cache_miss TEXT GENERATED ALWAYS AS
     (CASE WHEN json_valid(reply) THEN reply ->> '$.diagnostics.cache_miss_reason.type' END) VIRTUAL,
   cache_missed INTEGER GENERATED ALWAYS AS
     (CASE WHEN json_valid(reply) THEN reply ->> '$.diagnostics.cache_miss_reason.cache_missed_input_tokens' END) VIRTUAL);
 CREATE INDEX requests_by_session ON requests (session, id);
-CREATE TABLE shapes (id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, body TEXT NOT NULL);
+CREATE TABLE pushed (session TEXT NOT NULL REFERENCES sessions (id), repo TEXT NOT NULL, branch TEXT NOT NULL,
+  oid TEXT NOT NULL, PRIMARY KEY (session, repo, branch));
+CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions (id), does TEXT NOT NULL,
+  given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
+CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
+  read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
+  settings TEXT NOT NULL);
+CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
 
---- What version 10 changes: the id of a session is text, so that a program can choose it. A number stays as its digits. SQLite
---- cannot change the type of a column, so each table that holds the id is made again, with its rows in their order.
-local function ids_as_text(db: Sqlite.Handle): (true) | (nil, Failure)
-  for _, name in ipairs({ "sessions", "messages", "outputs", "requests", "pushed", "allowed" }) do
-    local made, why = db:map("SELECT type, sql FROM sqlite_schema WHERE tbl_name = ?1 AND sql IS NOT NULL ORDER BY type = 'table' DESC",
-      { { text = name } }, function(r: Sqlite.Row): {string} return { r:text(1), r:text(2) } end)
-    if made == nil then return nil, why end
-    local columns, unlisted = db:rows("SELECT group_concat(name, ', ') FROM pragma_table_info(?1)", { { text = name } })
-    if columns == nil then return nil, unlisted end
-    local all = columns[1]!:text(1)
-    for _, one in ipairs(made) do
-      local sql = one[2]!
-      if one[1] == "table" then
-        sql = sql:gsub("^CREATE TABLE \"?%w+\"?", "CREATE TABLE made_again"):gsub("session INTEGER", "session TEXT")
-        -- In the other tables `id` counts the rows and stays a number.
-        if name == "sessions" then
-          sql = sql:gsub("id INTEGER PRIMARY KEY", "id TEXT PRIMARY KEY NOT NULL")
-        end
-        sql = sql .. ("; INSERT INTO made_again (%s) SELECT %s FROM %s ORDER BY rowid; DROP TABLE %s; ALTER TABLE made_again RENAME TO %s"):format(all, all, name, name, name)
-      end
-      local ok, failed = db:exec(sql)
-      if ok == nil then return nil, failed end
-    end
-  end
-  return true
+--- Refuses a database of an older version, in place of each step of [`Sqlite.Handle.migrate`].
+local function outdated(_: Sqlite.Handle): (true) | (nil, Failure)
+  return nil, Failure.new("an older cosmic made this database, and this one does not read it: move the file away or delete it " ..
+      "to start a new one")
 end
-
---- What version 11 changes: the id of an output is text ([`Rand.id`]), since the model reads and writes it. An old number stays as its
---- digits. `number` counts the outputs, for their order and for the index.
-local OUTPUT_IDS <const> = [[
-DROP TABLE outputs_fts;
-CREATE TABLE made_again (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, session TEXT NOT NULL REFERENCES sessions (id),
-  tool TEXT NOT NULL, input TEXT NOT NULL, text TEXT NOT NULL, is_error INTEGER NOT NULL, call TEXT, shown TEXT);
-INSERT INTO made_again SELECT id, CAST(id AS TEXT), session, tool, input, text, is_error, call, shown FROM outputs ORDER BY id;
-DROP TABLE outputs;
-ALTER TABLE made_again RENAME TO outputs;
-CREATE INDEX outputs_by_call ON outputs (session, call);
-CREATE VIRTUAL TABLE outputs_fts USING fts5(text, content = 'outputs', content_rowid = 'number', tokenize = 'trigram');
-INSERT INTO outputs_fts (rowid, text) SELECT number, text FROM outputs WHERE tool <> 'sql';
-CREATE TRIGGER outputs_indexed AFTER INSERT ON outputs WHEN new.tool <> 'sql' BEGIN
-  INSERT INTO outputs_fts (rowid, text) VALUES (new.number, new.text);
-END;
-]]
 
 --- Returns the id of the last reply kept for session `id`, or nil if there is none. The next request names this id
 --- for its cache diagnosis. Warm requests (max_tokens 0), summaries, and auto mode requests do not count, so the next
@@ -443,8 +346,8 @@ function Sessions.last_read(db: Sqlite.Handle, id: string): {tokens: integer, se
 end
 
 --- Opens the database at `path`, creating it if needed with owner-only permissions (0600 for the file, 0700 for any
---- directory created). Migrates the schema with [`Sqlite.Handle.migrate`], so two runs that create it at once take
---- turns. Refuses a database from a newer program or another program. Pass `:memory:` for a database that lasts only
+--- directory created). Makes the schema with [`Sqlite.Handle.migrate`], so two runs that create it at once take
+--- turns. Refuses a database of another version or another program. Pass `:memory:` for a database that lasts only
 --- for this run. Returns nil and a failure on error.
 function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   local file = path ~= ":memory:"
@@ -465,7 +368,11 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- Runs in one IMMEDIATE transaction, so another run that opened the database at the same time waits for the lock
   -- and finds the schema ready.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text, OUTPUT_IDS, SERVED, LOGS })
+  local steps: mut {Sqlite.Migration} = {}
+  for version = 1, VERSION do
+    steps[version] = outdated
+  end
+  local migrated, migrate_why = db:migrate(steps, { fresh = SCHEMA })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) run alongside a writer once the file is known to be ours. A database
   -- busy past the wait may refuse the switch, which is not an error.
@@ -677,7 +584,7 @@ end
 function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
   return db:transact(function(): (true) | (nil, Failure)
     for _, sql in ipairs({
-        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
+        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
         "DELETE FROM logs WHERE session = ?1",
@@ -744,7 +651,7 @@ function Sessions.since(db: Sqlite.Handle, id: string, after: integer): ({Sessio
   for _, row in ipairs(rows) do
     local message, bad = Json.decode(row:text(2), { null_value = Json.null })
     if message == nil then return nil, Failure.within(bad, "session " .. id) end
-    table.insert(out, { seq = row:integer(1), message = message, at = if row:null(3) then nil else row:integer(3) * Clock.ms(1) end,
+    table.insert(out, { seq = row:integer(1), message = message, at = row:integer(3) * Clock.ms(1),
       model = if row:null(4) then nil else row:text(4) end })
   end
   return out
