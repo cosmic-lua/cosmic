@@ -24,7 +24,8 @@ local NONE <const>: Object = {}
 
 --- What the agent is told of its tools.
 local WHERE <const> = "The tools of the server `machine` run on another computer than you do: a cosmic machine, where the person works. " ..
-  "Its files, programs and folders are not those of the computer that you run on, which other messages can describe."
+  "Its files, programs and folders are not those of the computer that you run on, which other messages can describe. " ..
+  "They have no sandbox there: a snippet can use the network and start programs. Host.reply does not end your turn."
 --- The most characters of a result that Claude Code gives the model, and not a file with it.
 local MOST_RESULT <const> = 500000
 
@@ -40,8 +41,8 @@ local record ToolsServer
     --- The database and the id of the conversation. The whole output of a call is kept there.
     db: Sqlite.Handle
     session: string
-    --- Called with the id of a call once its output is kept.
-    kept: function(call: string)
+    --- Called when the other end is gone, before the calls that still run are stopped.
+    gone: function()
   end
 end
 
@@ -54,16 +55,17 @@ local function given(text: string, result: Tools.Result): Object
   return Retold.result_of({ type = "tool_result", content = Json.array(content), is_error = result.is_error })
 end
 
---- Is the MCP server at `fd`, a file that is open to read and to write, until the other end is gone. Returns true at the
---- end of the file, and nil and a Failure if it fails or the task is cancelled. The calls that still run then are
---- stopped. They run one after another. Leaves `fd` open.
+--- Serves MCP at `fd`, a file that is open to read and to write, until the other end is gone. Returns true at the end of
+--- the file, and nil and a Failure if it fails or the task is cancelled. Calls run one after another, and those that
+--- still run at the end are stopped. Leaves `fd` open.
 function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | (nil, Failure)
   local running: mut {Poll.Task: boolean} = {}
-  --- What stops a call, by the id of its request.
+  --- The functions that stop the calls, by the id of its request.
   local stops: mut {string: function()} = {}
   local over = false
   local _ended <close> = Defer.new(function()
     over = true
+    options.gone()
     Poll.shielded(function()
       local tasks: mut {Poll.Task} = {}
       for task in pairs(running) do
@@ -100,17 +102,15 @@ function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | 
     local held, cancelled = calling:acquire()
     if held == nil then return given(tostring(cancelled), { text = "", is_error = true }) end
     local _released <close> = Defer.new(function() calling:release() end)
+    if stopped() then return given("", { text = "", is_error = true }) end
     local result = Tools.dispatch(options.tools, name, input, { cwd = options.cwd, db = options.db, session = options.session,
-      worker = options.worker, stopped = stopped, tools = options.tools })
+      worker = options.worker, stopped = stopped, tools = options.tools, commands = true })
     local text = result.text
     local raw = result.raw
     if raw ~= nil then
       local asked, _ = Json.encode(input)
       local output, _ = Sessions.output(options.db, options.session, { tool = name, input = asked or "{}", text = raw, is_error = result.is_error, call = id })
-      if output ~= nil then
-        text = Sessions.pointer(output) .. text
-        if id ~= nil then options.kept(id) end
-      end
+      if output ~= nil then text = Sessions.pointer(output) .. text end
     end
     -- [`Host.reply`] ends the turn of an agent that runs here. This one goes on.
     if result.answer ~= nil then
@@ -137,7 +137,7 @@ function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | 
       local list: mut {Json.Value} = {}
       for _, tool in ipairs(options.tools) do
         if Tools.for_model(tool) then
-          list[#list + 1] = { name = tool.name, description = Tools.described(tool), inputSchema = tool.schema,
+          list[#list + 1] = { name = tool.name, description = Tools.described(tool, true), inputSchema = tool.schema,
             _meta = { ["anthropic/maxResultSizeChars"] = MOST_RESULT,
               -- Claude Code with its own tools too shows the model only the names of others, unless a tool says so.
               ["anthropic/alwaysLoad"] = true } }

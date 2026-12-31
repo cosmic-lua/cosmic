@@ -30,7 +30,7 @@ local QUESTION <const> = BEFORE:match("([^\n]*control_request[^\n]*\n)")!
 local MCP <const> = [[
 {"type":"control_request","request_id":"r2","request":{"subtype":"mcp_message","server_name":"machine","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__machine__run","input":{"code":"x"}}]},"parent_tool_use_id":null,"session_id":"s1"}
-{"type":"control_request","request_id":"r3","request":{"subtype":"mcp_message","server_name":"machine","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run"}}}}
+{"type":"control_request","request_id":"r3","request":{"subtype":"mcp_message","server_name":"machine","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run","arguments":{"xs":[1,null,2]}}}}}
 ]]
 local AFTER <const> = [[
 {"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":[{"type":"text","text":"a b"}],"is_error":false}]},"parent_tool_use_id":null,"session_id":"s1"}
@@ -215,6 +215,7 @@ local function test_the_tools_of_a_machine(tmp: string)
     local answer = assert(Fs.read(talk .. "/cons"))
     assert(answer == "Two files.", answer)
     assert(sys.close(fd))
+    assert(asked:find('"arguments":{"xs":[1,null,2]}', 1, true) ~= nil, asked)
     local wrote = table.concat(fakes[1]!.wrote)
     assert(wrote:find('"mcp_response":{"id":7,"jsonrpc":"2.0","result":{"content":[]}}', 1, true) ~= nil, wrote)
     assert(has(fakes[1]!, "--tools=") and has(fakes[1]!, "--allowedTools=mcp__machine__*"))

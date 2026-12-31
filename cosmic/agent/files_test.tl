@@ -3,6 +3,7 @@
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
@@ -540,6 +541,8 @@ local function called(turn: AgentService.Turn, id: string, name: string, input: 
   return assert(Json.string_of(assert(Json.object_of(assert(Json.array_of(result["content"]))[1]))["text"]))
 end
 
+local NOTHING <const>: {string: Json.Value} = {}
+
 --- A tool that says its word, and one that waits until it is stopped.
 local function tools_that(log: mut {string}): {Tools.Tool}
   local function tool(name: string, run: function(input: Tools.Object, context: Tools.Context): Tools.Result): Tools.Tool
@@ -614,4 +617,92 @@ local function test_an_agent_uses_the_tools_of_the_machine(tmp: string)
     assert(lost == nil and tostring(why_lost):find("the machine with the tools is gone", 1, true) ~= nil, tostring(why_lost))
     assert(ask(talk, "go") == "done")
   end, tools_that(log))
+end
+
+--- A stop ends the call that runs and the one that waits for it. The second one never begins.
+local function test_a_stopped_call_that_waits_does_not_run(tmp: string)
+  local log: mut {string} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "next" then
+      local said, why = called(turn, "c3", "say", { word = "hi" })
+      if said == nil then return nil, why end
+      return turn:reply("done")
+    end
+    local calls: mut {Poll.Task} = {}
+    for i = 1, 2 do
+      local task = Poll.spawn(function()
+        local _, _ = called(turn, "c" .. tostring(i), "wait", NOTHING)
+      end)
+      calls[#calls + 1] = task
+    end
+    local _ended <close> = Defer.new(function()
+      for _, task in ipairs(calls) do
+        task:cancel()
+      end
+    end)
+    local _, why = calls[1]!:join()
+    return nil, why or Failure.new("it did not wait")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    assert(Fs.write(talk .. "/cons", "go"))
+    while #log == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- Both calls are there.
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    assert(ask(talk, "next") == "done")
+    assert(table.concat(log, " ") == "waits stopped", table.concat(log, " "))
+  end, tools_that(log))
+end
+
+--- The tools come and go with the setting, with a machine that starts again, and with another program that takes them.
+local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: string)
+  local goes_on: mut {string: boolean} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "later" then
+      while goes_on[turn.text] == nil do
+        if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
+      end
+      goes_on[turn.text] = nil
+      -- A machine that starts again opens its tools without a new text.
+      while turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" }) == nil do
+        if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
+      end
+    end
+    local said, why = called(turn, "c", "say", { word = "hi" })
+    if said == nil then return nil, why end
+    return turn:reply("done")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    -- For a text that waits already.
+    assert(Fs.write(talk .. "/cons", "later"))
+    assert(Fs.write(talk .. "/cons", "go"))
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    goes_on["later"] = true
+    comes(talk .. "/status", IDLE)
+    assert(assert(Fs.read(talk .. "/cons")) == "done")
+    assert(Fs.write(talk .. "/cons", "later"))
+    m.again(function() goes_on["later"] = true end)
+    comes(talk .. "/status", IDLE)
+    assert(assert(Fs.read(talk .. "/cons")) == "done")
+    -- Another program has the file for a time.
+    local theirs = ""
+    for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if Fs.stat(tmp .. "/n/" .. name .. "/mcp") ~= nil then
+        theirs = tmp .. "/n/" .. name .. "/mcp"
+      end
+    end
+    local fd = assert(sys.open(theirs, sys.O_RDWR))
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(sys.close(fd))
+    assert(ask(talk, "go") == "done")
+    -- With no use for them, the machine lets them go.
+    assert(Fs.write(talk .. "/ctl", "tools none\n"))
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(Fs.write(talk .. "/cons", "go"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("no machine has the tools", 1, true) ~= nil, tostring(why))
+  end, tools_that({}))
 end

@@ -11,7 +11,8 @@
 --- - `tools own` gives Claude Code its tools, by its own settings. If these make it ask before a call, the log has a
 ---   `question`, and the call waits for `allow` or `deny`. `tools none` leaves it with words alone.
 --- - `tools machine` gives it the tools of the machine that has the conversation, by `ID/mcp` ([`cosmic.agent.service`]).
----   It asks nobody before such a call. `tools own machine` gives it both.
+---   It asks nobody before such a call. `tools own machine` gives it both. If no machine has `ID/mcp` open when the
+---   answer begins, the answer fails.
 --- - `dir` is the folder that it works in. Without one, it is the folder where the service was started.
 ---
 --- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` are of its Agent
@@ -44,7 +45,7 @@ local OWN <const>: {string} = { "--permission-prompt-tool=stdio", "--disallowedT
 local NONE <const>: {string} = { "--tools=", "--strict-mcp-config", "--disable-slash-commands" }
 --- The tools of the machine: an MCP server at the other end of its standard streams.
 local MACHINE <const>: {string} = { "--allowedTools=mcp__machine__*", '--mcp-config={"mcpServers":{"machine":{"type":"sdk","name":"machine"}}}' }
---- What Claude Code puts before the name of such a tool.
+--- The prefix that Claude Code gives the name of a tool of the machine.
 local TOOL <const> = "mcp__machine__"
 
 --- Returns the text of a tool's result.
@@ -89,7 +90,7 @@ local function keep(turn: AgentService.Turn, kept: Kept): (true) | (nil, Failure
   return turn:remember(text)
 end
 
---- Returns whether `turn` has the kind of tools `kind`.
+--- Returns true if the setting `tools` of `turn` has the word `kind`.
 local function has_tools(turn: AgentService.Turn, kind: string): boolean
   return (" " .. (turn.settings["tools"] or "") .. " "):find(" " .. kind .. " ", 1, true) ~= nil
 end
@@ -167,7 +168,7 @@ local function pass(turn: AgentService.Turn, program: Program.Running, turns: Po
   end
   local id = message["id"]
   -- Claude Code waits for an answer to a notification too.
-  if id == nil then answer["result"] = NOTHING end
+  if id == nil then answer = { result = NOTHING } end
   answer["jsonrpc"], answer["id"] = "2.0", if id == nil then 0 else id end
   local _, _ = send(program, turns, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = { mcp_response = answer } } })
 end
@@ -231,7 +232,7 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
     if text == false then
       return nil, Failure.new("Claude Code ended: " .. program:last_words())
     end
-    local line, garbled = Json.decode_object(text)
+    local line, garbled = Json.decode_object(text, { null_value = Json.null })
     -- It can be the line that ends the answer, or a question. Other words are not for this program.
     if line == nil and text:sub(1, 1) == "{" then
       return nil, Failure.within(garbled, "a line of Claude Code")
