@@ -9,6 +9,10 @@
 --- The number of an open file is that of its node, as for a volume. Under it, the session has a fid for each way that the
 --- file was opened, which goes when the last descriptor goes. SQLite's locks are the bytes that SQLite's unix VFS locks,
 --- so that any server of POSIX locks keeps them right.
+---
+--- On a disk whose files are written whole, a temporary file, and a new file whose name begins with `.`, is a draft: it
+--- stays in this process, as an editor writes one and renames it over another. A rename onto another name gives the
+--- server the whole file at once, as a write of that file, so that the server can refuse it with its words.
 
 local Env = require("cosmic.env")
 local MountedFiles = require("internal.cosmic.mounted_files")
@@ -184,6 +188,23 @@ local record Explained
   errno: integer
 end
 
+--- A file that stays in this process until a rename gives it a name of the disk: its path, nil once it has none, and
+--- the count of its descriptors.
+local record Draft
+  mut path: string?
+  mut text: string
+  mut mode: integer
+  mut modified: integer
+  mut count: integer
+end
+
+--- The numbers of drafts begin here, far from those of the server's files.
+local DRAFTS <const> = 1 << 62
+
+local function time_now(): integer
+  return (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+end
+
 --- What the session holds of one open file: the count of its descriptors, and a fid for each set of flags that it was
 --- opened with, -1 for one that was not opened. A fid can be nil after the session began again.
 local record Opened
@@ -223,6 +244,112 @@ local class RemoteFiles is Files
   mut variables: mut {string}
   --- Whether the server tells why a write, fsync, clunk or rename failed, as its `"cosmic.disk"` said.
   mut explains: boolean
+  --- The drafts, by their numbers.
+  drafts: mut {integer: Draft}
+  mut last_draft: integer
+
+  --- The number of the draft at `path`, or nil.
+  function draft_at(self, path: string): integer?
+    for id, draft in pairs(self.drafts) do
+      if draft.path == path then return id end
+    end
+    return nil
+  end
+
+  function draft_node(self, id: integer): Node
+    local draft = self.drafts[id]!
+    return { id = id, path = draft.path, kind = "file", mode = draft.mode, size = #draft.text, modified = draft.modified,
+      changed = draft.modified, target = "", live = false }
+  end
+
+  --- Whether a new file at `path` is a draft: a file whose name begins with `.`, on a disk whose files are written whole.
+  function drafts_it(self, path: string): boolean
+    local made, _, _ = self:session()
+    local _, name = parent_of(path)
+    return made ~= nil and self.whole == true and name:sub(1, 1) == "."
+  end
+
+  --- Makes a draft at `path`, in a directory of the disk.
+  function new_draft(self, path: string, mode: integer): (Node) | (nil, string, integer)
+    if self:draft_at(path) ~= nil then return nil, refused(sys.EEXIST) end
+    local there, why, errno = self:find(path)
+    if there ~= nil then return nil, refused(sys.EEXIST) end
+    if errno ~= ENOENT then return nil, why, errno end
+    local parent, _ = parent_of(path)
+    local folder, folder_why, folder_errno = self:find(parent)
+    if folder == nil then return nil, folder_why, folder_errno end
+    if folder.kind ~= "dir" then return nil, refused(sys.ENOTDIR) end
+    self.last_draft = self.last_draft + 1
+    local id = DRAFTS + self.last_draft
+    self.drafts[id] = { path = path, text = "", mode = mode, modified = time_now(), count = 0 }
+    return self:draft_node(id)
+  end
+
+  --- Lets go of the draft `id` where it has neither a name nor a descriptor.
+  function drop_draft(self, id: integer)
+    local draft = self.drafts[id]
+    if draft ~= nil and draft.path == nil and draft.count <= 0 then self.drafts[id] = nil end
+  end
+
+  --- Gives the server `text` as the whole file at `path`: a new file, or the one there, emptied, unless `new`. The words
+  --- of a failure are the server's, where it tells them.
+  function write_whole(self, path: string, text: string, mode: integer, new: boolean): (true) | (false, string, integer)
+    local made_it = false
+    --- Where the write fails, a file that it made goes again, as a rename that fails leaves nothing.
+    local function failed(why: string, errno: integer): (false, string, integer)
+      if made_it then local _, _, _ = self:unlink(path) end
+      return false, why, errno
+    end
+    local fid, why, errno = self:walk(path)
+    if fid ~= nil and new then
+      self:clunk(fid)
+      return false, refused(sys.EEXIST)
+    end
+    if fid ~= nil then
+      local opened, open_why, open_errno = self:call(ninep.Tlopen, { fid, ninep.O_WRONLY | ninep.O_TRUNC })
+      if opened == nil then
+        self:clunk(fid)
+        return false, open_why, open_errno
+      end
+    else
+      if errno ~= ENOENT then return false, why, errno end
+      local parent, name = parent_of(path)
+      local folder, folder_why, folder_errno = self:walk(parent)
+      if folder == nil then return false, folder_why, folder_errno end
+      local made, made_why, made_errno = self:call(ninep.Tlcreate,
+        { folder, name, ninep.O_WRONLY | ninep.O_CREAT | ninep.O_EXCL, mode, sys.getegid() })
+      if made == nil then
+        self:clunk(folder)
+        return false, made_why, made_errno
+      end
+      -- The fid is the new file's now.
+      fid, made_it = folder, true
+    end
+    local from = 1
+    while from <= #text do
+      local piece = text:sub(from, from + self.msize - ninep.HEAD - 1)
+      local reply, write_why, write_errno = self:call(ninep.Twrite, { fid!, from - 1, piece })
+      if reply == nil then
+        local said = self:explained(write_why, write_errno)
+        self:clunk(fid!)
+        return failed(said.why, said.errno)
+      end
+      local wrote = reply:int(1)
+      if wrote <= 0 then
+        self:clunk(fid!)
+        return failed(refused(EIO))
+      end
+      from = from + wrote
+    end
+    -- The server keeps the file at its clunk, and can refuse it there.
+    local clunked, clunk_why, clunk_errno = self:done(ninep.Tclunk, { fid! })
+    if self.fd >= 0 then self:reuse(fid!) end
+    if not clunked then
+      local said = self:explained(clunk_why, clunk_errno)
+      return failed(said.why, said.errno)
+    end
+    return true
+  end
 
   function close_session(self)
     if self.fd >= 0 and self.pid == sys.getpid() then local _, _ = sys.close(self.fd) end
@@ -473,6 +600,8 @@ local class RemoteFiles is Files
   end
 
   function find(self, path: string): (Node) | (nil, string, integer)
+    local draft = self:draft_at(path)
+    if draft ~= nil then return self:draft_node(draft) end
     local fid, why, errno = self:walk(path)
     if fid == nil then return nil, why, errno end
     local node, node_why, node_errno = self:node_of(fid, path)
@@ -482,6 +611,7 @@ local class RemoteFiles is Files
   end
 
   function held(self, id: integer): (Node) | (nil, string, integer)
+    if self.drafts[id] ~= nil then return self:draft_node(id) end
     local fid = self:any(id)
     if fid ~= nil then return self:node_of(fid) end
     local path = self.paths[id]
@@ -538,10 +668,18 @@ local class RemoteFiles is Files
       end
     end
     self:clunk(fid)
+    for _, draft in pairs(self.drafts) do
+      local at = draft.path
+      if at ~= nil then
+        local parent, name = parent_of(at)
+        if parent == path or parent == path:gsub("/$", "") then names[name] = "file" end
+      end
+    end
     return names
   end
 
   function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
+    if kind == "file" and self:drafts_it(path) then return self:new_draft(path, mode) end
     local parent, name = parent_of(path)
     local fid, why, errno = self:walk(parent)
     if fid == nil then return nil, why, errno end
@@ -571,10 +709,18 @@ local class RemoteFiles is Files
   end
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
+    local made, why, errno = self:session()
+    if made == nil then return nil, why, errno end
+    if self.whole == true then return self:new_draft(path, mode) end
     return self:make(path, "file", mode)
   end
 
   function open(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)
+    local draft = self.drafts[node.id]
+    if draft ~= nil then
+      if how.empties then draft.text = "" end
+      return node.id
+    end
     local path = node.path or self.paths[node.id]
     if path == nil then return nil, refused(ENOENT) end
     self.paths[node.id] = path
@@ -625,6 +771,12 @@ local class RemoteFiles is Files
   end
 
   function count(self, id: integer, by: integer): (true) | (false, string, integer)
+    local draft = self.drafts[id]
+    if draft ~= nil then
+      draft.count = draft.count + by
+      self:drop_draft(id)
+      return true
+    end
     local open = self.opens[id] or { count = 0, fids = {}, ways = {} }
     self.opens[id] = open
     open.count = open.count + by
@@ -649,6 +801,7 @@ local class RemoteFiles is Files
   end
 
   function settle(self, id: integer): (true) | (false, string, integer)
+    if self.drafts[id] ~= nil then return true end
     if self.lost[id] == true then return false, refused(EIO) end
     local fid = self:writing(id, false) or self:writing(id, true)
     if fid == nil then return true end
@@ -661,6 +814,12 @@ local class RemoteFiles is Files
   end
 
   function unlink(self, path: string): (true) | (false, string, integer)
+    local draft = self:draft_at(path)
+    if draft ~= nil then
+      self.drafts[draft]!.path = nil
+      self:drop_draft(draft)
+      return true
+    end
     local parent, name = parent_of(path)
     local fid, why, errno = self:walk(parent)
     if fid == nil then return false, why, errno end
@@ -697,6 +856,39 @@ local class RemoteFiles is Files
   function rename(self, from: string, to: string, new: boolean, also?: MountedFiles.Move): (true) | (false, string, integer)
     -- 9P has no rename of two files in one change.
     if also ~= nil then return false, refused(EXDEV) end
+    local moving, over = self:draft_at(from), self:draft_at(to)
+    if over ~= nil and new then return false, refused(sys.EEXIST) end
+    if moving ~= nil then
+      local draft = self.drafts[moving]!
+      if moving == over then return true end
+      local _, name = parent_of(to)
+      local there: integer? = nil
+      if over == nil and name:sub(1, 1) == "." then
+        local walked, _, _ = self:walk(to)
+        there = walked
+      end
+      if there ~= nil then self:clunk(there) end
+      if over == nil and (name:sub(1, 1) ~= "." or there ~= nil) then
+        local wrote, why, errno = self:write_whole(to, draft.text, draft.mode, new)
+        if not wrote then return false, why, errno end
+      elseif over ~= nil then
+        self.drafts[over]!.path = nil
+        self:drop_draft(over)
+        draft.path = to
+        return true
+      else
+        draft.path = to
+        return true
+      end
+      draft.path = nil
+      self:drop_draft(moving)
+      return true
+    end
+    if over ~= nil then
+      -- A file of the server takes the place of a draft.
+      self.drafts[over]!.path = nil
+      self:drop_draft(over)
+    end
     -- TODO: refuse what is at `to` in the rename itself, once 9P2000.L has a Trenameat with flags; another program can
     -- make it between the two.
     local there, _there_why, _there_errno: Node?, string?, integer? = nil, nil, nil
@@ -729,6 +921,11 @@ local class RemoteFiles is Files
   end
 
   function set(self, id: integer, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    local draft = self.drafts[id]
+    if draft ~= nil then
+      draft.mode, draft.modified = mode or draft.mode, modified or draft.modified
+      return true
+    end
     local valid = (if mode ~= nil then ninep.SET_MODE else 0 end) |
       (if modified ~= nil then ninep.SET_MTIME | ninep.SET_MTIME_SET else 0 end)
     local at = modified or 0
@@ -738,6 +935,8 @@ local class RemoteFiles is Files
   end
 
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
+    local draft = self.drafts[id]
+    if draft ~= nil then return draft.text:sub(at + 1, at + count) end
     if self.lost[id] == true then return nil, refused(EIO) end
     local fid = self:reading(id)
     if fid == nil then return nil, refused(sys.EBADF) end
@@ -755,6 +954,11 @@ local class RemoteFiles is Files
   end
 
   function copy(self, id: integer, to: integer): (true) | (nil, string, integer)
+    local draft = self.drafts[id]
+    if draft ~= nil then
+      if not put(to, draft.text) then return nil, refused(EIO) end
+      return true
+    end
     local fid = self:reading(id)
     local walked: integer? = nil
     if fid == nil then
@@ -792,6 +996,13 @@ local class RemoteFiles is Files
   end
 
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
+    local draft = self.drafts[id]
+    if draft ~= nil then
+      local where = at or #draft.text
+      local text = draft.text .. ("\0"):rep(where - #draft.text)
+      draft.text, draft.modified = text:sub(1, where) .. data .. text:sub(where + #data + 1), time_now()
+      return where + #data
+    end
     if self.lost[id] == true then return nil, refused(EIO) end
     local fid = if at == nil then self:writing(id, true) else nil end
     local where = at
@@ -823,6 +1034,11 @@ local class RemoteFiles is Files
   end
 
   function resize(self, id: integer, size: integer): (true) | (false, string, integer)
+    local draft = self.drafts[id]
+    if draft ~= nil then
+      draft.text, draft.modified = draft.text:sub(1, size) .. ("\0"):rep(size - #draft.text), time_now()
+      return true
+    end
     if self.lost[id] == true then return false, refused(EIO) end
     return self:with_fid(id, function(fid: integer): (true) | (false, string, integer)
       return self:done(ninep.Tsetattr, { fid, ninep.SET_SIZE, 0, 0, 0, size, 0, 0, 0, 0 })
@@ -858,6 +1074,11 @@ local class RemoteFiles is Files
     if made == nil then return nil, why, errno end
     local marks: mut {integer: MountedFiles.Mark} = {}
     for id, whole in pairs(ids) do
+      local draft = self.drafts[id]
+      if draft ~= nil then
+        marks[id] = { name = draft.path or "", state = ("%d %d"):format(#draft.text, draft.modified) }
+        continue
+      end
       local path = self.paths[id]
       local mark: MountedFiles.Mark = { name = "", state = "" }
       local fid, _walk_why, _walk_errno: integer?, string?, integer? = nil, nil, nil
@@ -876,6 +1097,8 @@ local class RemoteFiles is Files
   end
 
   function try_lock(self, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
+    -- Nobody but this process has a draft.
+    if self.drafts[id] ~= nil then return true end
     if self.lost[id] == true then
       if how == "unlock" then return true end
       return nil, refused(EIO)
@@ -921,6 +1144,7 @@ local class RemoteFiles is Files
   --- Takes SQLite's lock `level` on the database `id` for the descriptor `fd`, or goes down to it, by the bytes that
   --- SQLite's unix VFS locks.
   function lock_database(self, id: integer, fd: integer, level: integer): boolean
+    if self.drafts[id] ~= nil then return true end
     if self.lost[id] == true then return level == 0 end
     local fid = self:any(id)
     if fid == nil then return false end
@@ -988,7 +1212,7 @@ function remote_files.at(served: string): RemoteFiles
   return {
     device = device_of(served), address = address_of(served), fd = -1, pid = 0, msize = ninep.MSIZE, root = 0,
     last_fid = 0, free_fids = {}, freed = {}, opens = {}, paths = {}, holders = holders, last_holder = 0, levels = {}, flocked = {}, lost = {}, variables = {}, explains = false,
-    whole = false, served = served, locks = nil, log = nil, source = nil, snapshot = nil, key = nil,
+    drafts = {}, last_draft = 0, whole = false, served = served, locks = nil, log = nil, source = nil, snapshot = nil, key = nil,
     locked = false, placeholder = false, database_locks = {}, told = nil,
   }
 end

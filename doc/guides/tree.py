@@ -517,7 +517,9 @@ def serving(tree):
 
 class Memory:
     """A tree in memory: a directory is a dict of its nodes, and a file is a bytearray. A file whose name ends
-    with `.json` holds only JSON, and a save or a rename says why it does not, as a tree of a service would."""
+    with `.json` holds only JSON, and a save says why it does not, as a tree of a service would. (cosmic keeps a
+    temporary file, and a new one whose name begins with `.`, until a rename names it: the save of the named
+    file is the one that fails.)"""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -546,18 +548,13 @@ class Memory:
             raise Refused(EISDIR)
         return bytes(node), None
 
-    @staticmethod
-    def check(name, data):
-        """Raises Failed where the file `name` cannot hold `data`."""
-        if name.endswith(".json"):
-            try:
-                json.loads(bytes(data) or b"null")
-            except ValueError as e:
-                raise Failed(f"{name} is not JSON: {e}") from None
-
     def save(self, node, data, base):
         for name in [name for folder in self.folders() for name, n in folder.items() if n is node][:1]:
-            self.check(name, data)
+            if name.endswith(".json"):
+                try:
+                    json.loads(bytes(data) or b"null")
+                except ValueError as e:
+                    raise Failed(f"{name} is not JSON: {e}") from None
         node[:] = data
         return None
 
@@ -591,8 +588,6 @@ class Memory:
         node = self.lookup(folder, name)
         if isinstance(into.get(to), dict) and into[to]:
             raise Refused(ENOTEMPTY)
-        if not isinstance(node, dict):
-            self.check(to, node)
         del folder[name]
         into[to] = node
 

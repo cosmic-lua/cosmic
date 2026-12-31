@@ -198,6 +198,10 @@ with `lookup`, `entries`, `stat`, `read`, `save`, `create`, `mkdir`,
 `remove` and `rename`, as the head of tree.py says. Each file is read and
 written whole, and the disk says `whole` and `error`. So a save that the
 tree refuses with `Failed(words)` fails in the machine with those words.
+On such a disk, the machine keeps a temporary file, and a new file whose
+name begins with `.`, until a rename gives it another name. The tree then
+gets the whole file under that name, as an editor meant it, and never
+sees the temporary one.
 
 ```text
 python3 tree.py SOCKET

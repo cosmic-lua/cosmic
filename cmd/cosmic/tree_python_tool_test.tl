@@ -54,7 +54,8 @@ local function test_a_child_makes_moves_and_writes_at_an_offset(tmp: string)
   end)
 end
 
---- The tree keeps only JSON in a file named .json: a write of other bytes fails, and the file keeps what it had.
+--- The tree keeps only JSON in a file named .json: a write of other bytes fails with the tree's words, and the file keeps
+--- what it had. The write goes through a temporary file, which the tree never sees: it gets the whole of a.json.
 local function test_a_save_that_the_tree_refuses_fails(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
   serving(tmp, function(disk: string)
@@ -63,7 +64,32 @@ local function test_a_save_that_the_tree_refuses_fails(tmp: string)
     assert(good.ok, tostring(good.stderr))
     local bad = assert(Child.run({ program, "write", disk .. "/a.json", "not json" }, options))
     assert(not bad.ok, "a save of words that are not JSON did not fail")
+    assert(tostring(bad.stderr):find("a.json is not JSON", 1, true) ~= nil, tostring(bad.stderr))
     local kept = Fs.read(disk .. "/a.json")!
     assert(kept == "[1]", kept)
+  end)
+end
+
+--- A new file whose name begins with `.` stays in this process, as an editor writes one, until a rename names it: then the
+--- tree gets it whole, and can refuse it.
+local function test_a_dot_file_stays_here_until_a_rename_names_it(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(disk: string)
+    local options: Child.Options = { stdout = "capture", stderr = "capture", timeout_ns = LONG }
+    assert(Fs.write_new(disk .. "/.d", "not json"))
+    assert(Fs.read(disk .. "/.d")! == "not json")
+    local names = assert(Fs.list(disk))
+    assert(#names == 1 and names[1] == ".d", table.concat(names, " "))
+    -- Another process has a session of its own, and the server has no .d.
+    local other = assert(Child.run({ program, "write", disk .. "/.d", "mine" }, options))
+    assert(other.ok, tostring(other.stderr))
+    assert(Fs.read(disk .. "/.d")! == "not json")
+    local refused, why = Fs.rename(disk .. "/.d", disk .. "/d.json")
+    assert(refused == nil and tostring(why):find("d.json is not JSON", 1, true) ~= nil, tostring(why))
+    assert(Fs.rename(disk .. "/.d", disk .. "/d.txt"))
+    -- The draft is gone: the tree has the file.
+    assert(Fs.read(disk .. "/d.txt")! == "not json")
+    local after = assert(Fs.list(disk))
+    assert(table.concat(after, " ") == "d.txt", table.concat(after, " "))
   end)
 end
