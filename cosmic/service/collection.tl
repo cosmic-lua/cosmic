@@ -58,12 +58,23 @@ local class Entry
     return true
   end
 
-  --- Adds the piece `text` to the log, and wakes the readers that wait.
-  function append(self, text: string): (true) | (nil, Failure)
-    if text == "" then return true end
-    local added, why = self.db:run("INSERT INTO pieces (entry, at, bytes) VALUES (?1, ?2, ?3)",
-      { self.id, { integer = self.size }, Sqlite.blob(text) })
+  --- Adds the piece `text` to the log, and wakes the readers that wait. With `state`, it also keeps that as `save` does:
+  --- after the service is killed, both are there or none is.
+  function append(self, text: string, state?: string): (true) | (nil, Failure)
+    if text == "" then
+      if state ~= nil then return self:save(state) end
+      return true
+    end
+    local added, why = self.db:transact(function(): (true) | (nil, Failure)
+      if state ~= nil then
+        local kept, unkept = self.db:run("UPDATE entries SET state = ?2 WHERE id = ?1", { self.id, state })
+        if kept == nil then return nil, unkept end
+      end
+      return self.db:run("INSERT INTO pieces (entry, at, bytes) VALUES (?1, ?2, ?3)",
+        { self.id, { integer = self.size }, Sqlite.blob(text) })
+    end)
     if added == nil then return nil, why end
+    if state ~= nil then self.state = state end
     self.size = self.size + #text
     self.grown:notify_all()
     return true
@@ -169,13 +180,17 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files)
   end
 
   --- The entries that were used since the collection was opened.
+  --- TODO: let go of an entry that nobody uses, once the open files of an entry are counted. The conversations of
+  --- cosmic.agent.service go with them.
   local used: mut {string: Entry} = {}
 
+  --- Returns the entry `id`, or nil if there is none. Raises if the database fails.
   local function entry_of(id: string): Entry?
     local known = used[id]
     if known ~= nil then return known end
-    local row = db:one([[SELECT state, coalesce((SELECT at + length(bytes) FROM pieces WHERE entry = id ORDER BY at DESC LIMIT 1), 0)
+    local row, unread = db:one([[SELECT state, coalesce((SELECT at + length(bytes) FROM pieces WHERE entry = id ORDER BY at DESC LIMIT 1), 0)
       FROM entries WHERE id = ?1]], { id })
+    if row == nil and unread ~= nil then error(tostring(unread), 0) end
     if row == nil then return nil end
     local entry: Entry = { id = id, state = row:text(1), size = row:integer(2), db = db, grown = Poll.notifier() }
     used[id] = entry

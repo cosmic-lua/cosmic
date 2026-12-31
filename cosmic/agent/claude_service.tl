@@ -52,9 +52,14 @@ local function text_of(content?: Json.Value): string
   return table.concat(out, "\n")
 end
 
-local function send(program: Program.Running, line: Object): (true) | (nil, Failure)
+--- Writes `line` to `program`. `turns` lets one task write at a time: a long line waits until Claude Code reads it, and a
+--- second write meanwhile is an error.
+local function send(program: Program.Running, turns: Poll.Lock, line: Object): (true) | (nil, Failure)
   local text, why = Json.encode(line)
   if text == nil then return nil, why end
+  local held, unheld = turns:acquire()
+  if held == nil then return nil, unheld end
+  local _released <close> = Defer.new(function() turns:release() end)
   return program:write(text .. "\n")
 end
 
@@ -109,7 +114,7 @@ local function tell(turn: AgentService.Turn, content?: Json.Value): (true) | (ni
 end
 
 --- Asks about the call in `line`, and gives Claude Code the answer.
-local function ask(turn: AgentService.Turn, program: Program.Running, line: Object)
+local function ask(turn: AgentService.Turn, program: Program.Running, turns: Poll.Lock, line: Object)
   local request = object(line["request"])
   local id = Json.string_of(request["tool_use_id"]) or Json.string_of(line["request_id"]) or ""
   local input = object(request["input"])
@@ -119,7 +124,7 @@ local function ask(turn: AgentService.Turn, program: Program.Running, line: Obje
   local answer: Object = if verdict.allowed then { behavior = "allow", updatedInput = input }
     else { behavior = "deny", message = if verdict.words ~= "" then verdict.words else "The user does not allow this call." end } end
   -- If Claude Code is gone, the next read says so.
-  local _, _ = send(program, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = answer } })
+  local _, _ = send(program, turns, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = answer } })
 end
 
 local COUNTS <const>: {string} = { "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "costUSD" }
@@ -165,7 +170,7 @@ local function tell_usage(turn: AgentService.Turn, models: Object, before: Objec
 end
 
 --- Reads the lines of `program` until the answer is over.
-local function follow(turn: AgentService.Turn, program: Program.Running): (true) | (nil, Failure)
+local function follow(turn: AgentService.Turn, program: Program.Running, turns: Poll.Lock): (true) | (nil, Failure)
   local lines = Stream.lines(program, math.maxinteger)
   local asking: mut {string: Poll.Task} = {}
   local _ended <close> = Defer.new(function()
@@ -181,7 +186,11 @@ local function follow(turn: AgentService.Turn, program: Program.Running): (true)
     if text == false then
       return nil, Failure.new("Claude Code ended: " .. program:last_words())
     end
-    local line = Json.decode_object(text)
+    local line, garbled = Json.decode_object(text)
+    -- It can be the line that ends the answer, or a question. Other words are not for this program.
+    if line == nil and text:sub(1, 1) == "{" then
+      return nil, Failure.within(garbled, "a line of Claude Code")
+    end
     -- The words of an agent that this one started are its own.
     if line == nil or line["parent_tool_use_id"] is string then continue end
     local kind = line["type"]
@@ -208,7 +217,7 @@ local function follow(turn: AgentService.Turn, program: Program.Running): (true)
     elseif kind == "control_request" and object(line["request"])["subtype"] == "can_use_tool" then
       -- Other calls go on meanwhile.
       asking[Json.string_of(line["request_id"]) or ""] = Poll.spawn(function()
-        ask(turn, program, line)
+        ask(turn, program, turns, line)
       end)
     elseif kind == "control_cancel_request" then
       local task = asking[Json.string_of(line["request_id"]) or ""]
@@ -243,9 +252,10 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
       local program, why = start(words_for(turn))
       if program == nil then return nil, Failure.within(why, "Claude Code did not start") end
       local _closed <close> = Defer.new(function() local _, _ = program:close() end)
-      local sent, unsent = send(program, { type = "user", message = { role = "user", content = Json.array({ { type = "text", text = turn.text } }) } })
+      local turns = Poll.lock("claude_service: a write outside a task")
+      local sent, unsent = send(program, turns, { type = "user", message = { role = "user", content = Json.array({ { type = "text", text = turn.text } }) } })
       if sent == nil then return nil, unsent end
-      return follow(turn, program)
+      return follow(turn, program, turns)
     end,
   }
 end
