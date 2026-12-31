@@ -10,13 +10,19 @@ local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
---- Answers by the first word of the text: "wait" until it is stopped, "fail" with a Failure, "raise" with an error, "tool" with
+--- Answers by the first word of the text: "wait" until it is stopped, "linger" too, and then it takes a while to end, "fail" with a Failure, "raise" with an error, "tool" with
 --- a call that it asks about, "count" with how often it was asked, and all else with the text.
 local function answers(turn: AgentService.Turn): (true) | (nil, Failure)
   if turn.text == "wait" then
     assert(turn:reply("so far"))
     local slept, why = Clock.sleep(Clock.minutes(1))
     if slept == nil then return nil, why end
+  elseif turn.text == "linger" then
+    assert(turn:reply("so far"))
+    local _, _ = Clock.sleep(Clock.minutes(1))
+    Poll.shielded(function() assert(Clock.sleep(Clock.ms(100))) end)
+    assert(turn:remember("||||"))
+    return nil, Failure.new("cancelled")
   elseif turn.text == "fail" then
     return nil, Failure.new("no answer today")
   elseif turn.text == "raise" then
@@ -128,6 +134,61 @@ local function test_stop_ends_the_answer_and_the_texts_that_wait(tmp: string)
   end)
 end
 
+local function test_clear_forgets_what_the_ending_answer_remembers(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    assert(Fs.append(talk .. "/cons", "count"))
+    assert(Fs.read(talk .. "/cons") == "0")
+    assert(Fs.append(talk .. "/cons", "linger"))
+    has(tmp, talk, "so far")
+    assert(Fs.append(talk .. "/ctl", "clear\n"))
+    -- The answer still ends, and this text comes meanwhile.
+    assert(told(tmp, talk):find("end:stopped", 1, true) == nil, "clear does not wait")
+    assert(Fs.append(talk .. "/cons", "count"))
+    assert(Fs.read(talk .. "/cons") == "0")
+    assert(Fs.append(talk .. "/cons", "count"))
+    assert(Fs.read(talk .. "/cons") == "1")
+  end)
+end
+
+local function test_a_killed_service_leaves_the_texts_that_waited(tmp: string)
+  local id = ""
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    id = talk:match("[^/]+$")!
+    assert(Fs.append(talk .. "/cons", "wait"))
+    has(tmp, talk, "so far")
+    assert(Fs.append(talk .. "/cons", "second"))
+    assert(Fs.append(talk .. "/cons", "third"))
+    -- What the disk has if the service is killed now.
+    local db <close> = assert(Sqlite.open(tmp .. "/kept.db"))
+    assert(db:run("VACUUM INTO ?1", { tmp .. "/killed.db" }))
+  end)
+  assert(Fs.mkdirs(tmp .. "/after"))
+  assert(Fs.write(tmp .. "/after/kept.db", assert(Fs.read(tmp .. "/killed.db"))))
+  for _ = 1, 2 do
+    served(tmp .. "/after", function(at: string)
+      assert(Fs.read(at .. "/" .. id .. "/ctl"))
+      local log = told(tmp .. "/after", id)
+      assert(log == "ask:wait reply:so far end:the service ended ask:second end:the service ended ask:third end:the service ended", log)
+    end)
+  end
+end
+
+local function test_a_text_that_cannot_be_kept_is_refused(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    local db <close> = assert(Sqlite.open(tmp .. "/kept.db", { writable = true }))
+    assert(db:exec("CREATE TRIGGER full BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"))
+    local written, why = Fs.append(talk .. "/cons", "hello")
+    assert(written == nil and tostring(why):find("the disk is full", 1, true) ~= nil, tostring(why))
+    assert(log_of(tmp, talk) == "")
+    assert(db:exec("DROP TRIGGER full"))
+    assert(Fs.append(talk .. "/cons", "hello"))
+    assert(Fs.read(talk .. "/cons") == "You said: hello")
+  end)
+end
+
 local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
@@ -188,6 +249,8 @@ local function test_ctl_refuses_what_it_does_not_know(tmp: string)
       local taken, why = Fs.append(talk .. "/ctl", line .. "\n")
       assert(taken == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))
     end
+    assert(Fs.append(talk .. "/ctl", "tools own own\n"))
+    assert(assert(Fs.read(talk .. "/ctl")):find("\ntools own\n", 1, true) ~= nil)
     assert(Fs.append(talk .. "/ctl", "tools none\ndir /\n"))
     assert(assert(Fs.read(talk .. "/ctl")):find("tools none\ndir /\n", 1, true) ~= nil)
   end)

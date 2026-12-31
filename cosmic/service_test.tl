@@ -108,8 +108,27 @@ local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
     assert(write("again"))
     assert(all_of(open) == "AGAIN")
     assert(write("closed"))
-    close()
+    close(true)
     assert(all_of(opened(at, "")) == "CLOSED")
+    -- A writer that was cut off asks nothing.
+    local cut = opened(at, "")
+    assert(assert(cut.write)("remove all in"))
+    assert(cut.close)(false)
+    assert(all_of(opened(at, "")) == "CLOSED")
+  end)
+end
+
+local function test_a_text_that_is_refused_fails_the_close(tmp: string)
+  Poll.run(function()
+    local files <close> = assert(Directory.serve(tmp .. "/n", Service.folder({
+      cons = Service.exchange(function(_: string): (Service.Log) | (nil, Failure)
+        return nil, Failure.new("the disk is full")
+      end,
+        function(): Service.Log? return nil end),
+    })))
+    local written, why = Fs.append(tmp .. "/n/cons", "hello")
+    assert(written == nil and tostring(why):find("the disk is full", 1, true) ~= nil, tostring(why))
+    files:close()
   end)
 end
 
