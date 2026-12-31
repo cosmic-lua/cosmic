@@ -360,17 +360,15 @@ end
 
 --- What `draw` does not write is as usual, down to what is in it.
 local function test_a_function_writes_a_node_in_its_own_way()
-  local inside = 0
-  local function draw(node: Markdown.Node, usual: function(node: Markdown.Node): Html.SafeHtml): Html.SafeHtml
-    if node.kind == "text" and inside == 0 then
-      return Html.escape("<" .. tostring(node.offset) .. ">")
+  local function draw(node: Markdown.Node): {Markdown.Piece}?
+    if node.kind == "text" then
+      return { { html = Html.escape("<" .. tostring(node.offset) .. ">"), node = node } }
     end
-    if node.language == "chart" then return Html.escape("chart " .. (node.text or "")) end
-    if node.kind ~= "link" then return usual(node) end
-    inside = inside + 1
-    local out = usual(node)
-    inside = inside - 1
-    return out
+    if node.language == "chart" then
+      return { { html = Html.escape("chart " .. (node.text or "")) } }
+    end
+    if node.kind ~= "link" then return nil end
+    return { { html = Html.escape("(") }, { node = node }, { node = node.kids[1] }, { html = Html.escape(")") } }
   end
   local function drawn(text: string): string
     local out: mut {string} = {}
@@ -380,7 +378,7 @@ local function test_a_function_writes_a_node_in_its_own_way()
     return table.concat(out)
   end
   assert(drawn("- *a* [b](/c)") ==
-      '<ul>\n<li><em>&lt;4&gt;</em>&lt;6&gt;<a href="/c" rel="noopener noreferrer">b</a></li>\n</ul>\n')
+      '<ul>\n<li><em>&lt;4&gt;</em>&lt;6&gt;(<a href="/c" rel="noopener noreferrer">&lt;8&gt;</a>b)</li>\n</ul>\n')
   assert(drawn("```chart\n1 2\n```") == "chart 1 2\n")
 end
 
