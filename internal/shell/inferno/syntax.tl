@@ -499,6 +499,9 @@ function Syntax.read(text: string, from?: integer, line?: integer): Syntax.Read
   if trouble is Refusal then
     return { tree = nil, next = #text + 1, why = trouble.why, line = trouble.line, more = trouble.more }
   end
+  if trouble is string and trouble:find("stack overflow", 1, true) ~= nil then
+    return { tree = nil, next = #text + 1, why = "this is nested too deep", line = reader.line, more = false }
+  end
   error(trouble, 0)
 end
 

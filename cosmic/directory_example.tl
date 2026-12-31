@@ -8,6 +8,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -92,6 +93,26 @@ function Example.listen()
     mount:close()
     server:close()
   end)
+  assert(Fs.remove_tree(dir))
+end
+
+--- A web server gives a note to programs on other computers. Here, the same program has it as a file.
+function Example.accept()
+  local dir = assert(Fs.mkdtemp("directory-"))
+  local function note(path: string): Directory.File?
+    if path == "" then return { names = function(): {string} return { "today" } end } end
+    return if path == "today" then { read = function(): string return "hello\n" end } else nil end
+  end
+  local troubles = assert(Server.serving({
+    handle = function(request: Server.Request): Server.Reply
+      return Directory.accept(request, note)
+    end,
+  }, function(address: Net.Address)
+    local mount <close> = assert(Directory.mount(dir .. "/notes", "ws://127.0.0.1:" .. tostring(address.port) .. "/"))
+    assert(Fs.read(dir .. "/notes/today") == "hello\n")
+    mount:close()
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(Fs.remove_tree(dir))
 end
 
