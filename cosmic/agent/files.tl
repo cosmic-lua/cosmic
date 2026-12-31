@@ -168,7 +168,7 @@ local function markdown(kept: {Sessions.Kept}): string
   for i, message in ipairs(Sessions.messages(messages_of(kept))) do
     for _, part in ipairs(message.parts) do
       local asks = part.kind == "text" and message.role == "user"
-      if asks or (begins and message.role == "assistant") then
+      if asks or (begins and message.role == "assistant" and (part.kind == "text" or part.kind == "tool_use")) then
         out[#out + 1] = Time.format_rfc3339((kept[i]!.at // Clock.seconds(1)) * Clock.seconds(1))
         begins = asks
       end
@@ -566,7 +566,7 @@ local class Talk
     local id = Json.string_of(line["id"]) or ""
     local input: Json.Value = Json.null
     if line["input"] ~= nil then input = line["input"]! end
-    if kind ~= "ask" and self.began == nil then self.began = at end
+    if (kind == "reply" or kind == "call") and self.began == nil then self.began = at end
     if kind == "ask" then
       local before = self.current
       local found: integer? = nil
