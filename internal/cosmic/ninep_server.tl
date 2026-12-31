@@ -51,6 +51,8 @@ local record Lane
   mut request?: Request
   --- The path of the file; nil before the walk or attach that makes the fid, and after its clunk.
   mut path?: string
+  --- The path that its attach named. A walk to `..` goes no higher.
+  mut root: string
   mut open?: FileTree.Open
   --- Whether it was opened to be read, and to be written.
   mut reads_it: boolean
@@ -176,13 +178,13 @@ local class Session
   function walk(self, lane: Lane, message: Message)
     local from = self.lanes[message:int(1)]
     local path = if from ~= nil then from.path else nil end
-    if path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
+    if from == nil or path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
       self:refuse(message.tag, EBADF)
       return
     end
     local qids: mut {ninep.Qid} = {}
     for _, name in ipairs(message.names) do
-      local step = stepped(path, name)
+      local step = if name == ".." and path == from.root then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
       if step ~= nil then look, why, errno = self.tree:look(step) end
       if look == nil then
@@ -197,7 +199,7 @@ local class Session
       local qid = qid_of(step!, look)
       qids[#qids + 1], path = qid, step!
     end
-    lane.path = path
+    lane.path, lane.root = path, from.root
     self:say(ninep.walked(message.tag, qids))
   end
 
@@ -221,7 +223,7 @@ local class Session
       self:failed(message.tag, why, errno)
       return
     end
-    lane.path = path
+    lane.path, lane.root = path, path
     local qid = qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
@@ -270,7 +272,7 @@ local class Session
       return
     end
     local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
-    local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     local seconds, ns = now // 1000000000, now % 1000000000
     self:reply(ninep.Rgetattr, message.tag, {
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
@@ -517,7 +519,7 @@ local class Session
         self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, open = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", open = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }
