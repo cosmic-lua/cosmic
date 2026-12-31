@@ -88,7 +88,9 @@
     "stopped 130"
   ],
   "serve": [
-    "taken EADDRINUSE, elsewhere EADDRNOTAVAIL, unix ENOSYS",
+    "taken EADDRINUSE, elsewhere EADDRNOTAVAIL",
+    "socket file by its name, taken EADDRINUSE",
+    "closed ENOENT, left ECONNREFUSED EADDRINUSE, replaced true, a file ENOTSOCK",
     "nobody came timeout",
     "closed true",
     "child got GET /child from 127.0.0.1",
@@ -161,6 +163,7 @@
     "echoes a line 1",
     "computed 137",
     "within sent before true",
+    "by name true",
     "out nil ECONNRESET",
     "no name, a name, the same file true",
     "changed /tmp/named",

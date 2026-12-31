@@ -222,8 +222,10 @@ of one host. Programs reach it with `tcp:` and a loopback address, and
 the page reaches it through the host's `connect`, so a web server runs
 unchanged. Its connections do not report the peer's port or user, and
 they close both directions together.
-A Unix socket opens `unix:<path>`, and the path may be a link to it. The
-page puts one at a path (`offer_socket`), where a program finds it as a
+The socket file of a program that listens at a path is a plain file that
+names a port of this loopback, past those of an address. Any other Unix
+socket opens `unix:<path>`, and the path may be a link to it. The page
+puts one at a path (`offer_socket`), where a program finds it as a
 file too. [`core/wasm/sockets.mjs`] does that in `/run` with the sockets
 of `cosmic machine --page`.
 

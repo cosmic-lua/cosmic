@@ -434,6 +434,34 @@ local function files(): integer
   return 0
 end
 
+--- A listener at a path, which its file leads to until it closes, and which a file that was left behind does not hold up.
+local function socket_file()
+  local at = Net.unix("/tmp/s.sock")
+  local first = assert(Net.listen(at, { backlog = 1 }))
+  local bytes = assert(Fs.read("/tmp/s.sock"))
+  local near = assert(Net.connect(at))
+  assert(near:write("by its name"))
+  -- It lives, with no room for another connection.
+  local _, taken = Net.listen(at, { stale = "replace" })
+  local far = assert(first:accept())
+  print("socket file " .. tostring(far:read(100)!) .. ", taken " .. named(taken!.errno))
+  assert(near:close())
+  assert(far:close())
+  assert(first:close())
+  local _, gone = Net.connect(at)
+  assert(Fs.write("/tmp/s.sock", bytes))
+  local _, left = Net.connect(at)
+  local _, stale = Net.listen(at)
+  local second = assert(Net.listen(at, { stale = "replace" }))
+  local replaced = Net.connect(at) ~= nil
+  assert(second:close())
+  assert(Fs.write("/tmp/s.sock", "a file"))
+  local _, other = Net.listen(at, { stale = "replace" })
+  print("closed " .. named(gone!.errno) .. ", left " .. named(left!.errno) .. " " .. named(stale!.errno) .. ", replaced " ..
+      tostring(replaced) .. ", a file " .. named(other!.errno))
+  assert(Fs.remove("/tmp/s.sock"))
+end
+
 --- A web server, asked by a child, by this program and by the page itself.
 local function serve(): integer
   local big = string.rep("z", 3000000)
@@ -442,8 +470,8 @@ local function serve(): integer
   local held = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local _, taken = Net.listen(held.address)
   local _, far = Net.listen(Net.tcp("192.0.2.1", 80))
-  local _, unix = Net.listen(Net.unix("/tmp/s.sock"))
-  print("taken " .. named(taken!.errno) .. ", elsewhere " .. named(far!.errno) .. ", unix " .. named(unix!.errno))
+  print("taken " .. named(taken!.errno) .. ", elsewhere " .. named(far!.errno))
+  socket_file()
   local _, late = held:accept(Clock.ms(10))
   print("nobody came " .. late!.kind)
   assert(held:close())
@@ -493,6 +521,7 @@ local function saved(): integer
   local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local near = assert(Net.connect(listener.address))
   local other = assert(listener:accept())
+  local by_name <close> = assert(Net.listen(Net.unix("/tmp/kept.sock")))
   assert(near:write("sent before"))
   local file = assert(sys.open("/tmp/nameless", sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.unlink("/tmp/nameless"))
@@ -537,6 +566,7 @@ local function saved(): integer
   print(tostring(said:next()!))
   print("computed " .. tostring(Child.shell_status(assert(busy:wait()))))
   print("within " .. tostring(other:read(100)!) .. " " .. tostring(near:close()!))
+  print("by name " .. tostring(Net.connect(by_name.address) ~= nil and by_name:accept() ~= nil))
   local got, lost = far:read(100)
   print("out " .. tostring(got) .. " " .. named(lost!.errno))
   assert(sys.lseek(file, 0, sys.SEEK_SET))
