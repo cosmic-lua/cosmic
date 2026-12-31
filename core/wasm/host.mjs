@@ -575,7 +575,7 @@ const REST_MOST_MS = 500;
 /** The most memory that a program may have had for its worker to run another: the worker may hold that memory until it does. */
 const KEPT_MOST = 64 << 20;
 /** What a wait answers a program whose machine is saved, and how long after the last one was saved another may compute before it waits, or is ended. */
-const SAVES = -1, SAVE_MS = 500;
+const SAVES = -1, SAVE_MS = 2000;
 /** Which form an image of a machine has: another one is none. */
 const IMAGE = 1;
 /** Numbers for what several others name: `of(one)` is the place in `all` of what `tell` says of it. */
