@@ -206,7 +206,8 @@ local class Session
   end
 
   function attach(self, lane: Lane, message: Message)
-    if lane.path ~= nil then
+    -- Nothing here signs in, so there is no fid of a sign-in.
+    if lane.path ~= nil or message:int(2) ~= ninep.NOFID then
       self:refuse(message.tag, EBADF)
       return
     end
