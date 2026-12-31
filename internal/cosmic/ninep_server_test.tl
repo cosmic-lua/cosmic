@@ -345,6 +345,75 @@ local function test_a_question_that_was_not_sent_differs_from_one_without_an_ans
   end)
 end
 
+--- Whichever call is the first after a server was started again, it gets the new server's answer. One that could change
+--- something is sent once.
+local function test_a_server_that_starts_again_is_not_seen_by_a_read()
+  local READS <const>: FileTree.How = { reads = true, writes = false, appends = false, empties = false }
+  local opens: mut {string} = {}
+  Poll.run(function()
+    local function start(address: Net.Address, body: string): Directory.Served
+      return assert(Directory.listen(address, function(path: string): Directory.File?
+        if path == "" then return { names = function(): {string} return { "body", "log" } end } end
+        if path == "body" then return { read = function(): string return body end } end
+        if path ~= "log" then return nil end
+        return {
+          open = function(how: Directory.How): Directory.Open
+            opens[#opens + 1] = body .. (if how.writes then " write" else " read" end)
+            return {
+              read = function(_: integer, _: integer): string return "" end,
+              write = function(_: string): true return true end,
+              close = function(_: boolean): true return true end,
+            }
+          end,
+        }
+      end))
+    end
+    local server = start(Net.tcp("127.0.0.1", 0), "0")
+    local address = server.server!.listener.address
+    -- Each has a connection of its own, whose first question after the start is this call.
+    local calls: {function(FileTree.Tree, string)} = {
+      function(tree: FileTree.Tree, _: string) assert(assert(tree:list("/"))["body"] == "file") end,
+      function(tree: FileTree.Tree, _: string) assert(assert(tree:look("/body")).kind == "file") end,
+      function(tree: FileTree.Tree, body: string) assert(read_whole(tree, "/body") == body) end,
+      function(tree: FileTree.Tree, _: string)
+        assert(assert(tree:open("/log", READS)):close(true))
+      end,
+      -- Several tasks find the dead connection at once.
+      function(tree: FileTree.Tree, _: string)
+        local tasks: mut {Poll.Task} = {}
+        for i = 1, 4 do
+          tasks[i] = Poll.spawn(function() assert(tree:list("/")) end)
+        end
+        for _, task in ipairs(tasks) do
+          assert(task:join())
+        end
+      end,
+    }
+    local trees: mut {FileTree.Tree} = {}
+    for i = 1, #calls + 1 do
+      trees[i] = ninep_client.new(address, sys.getpid())
+      assert(trees[i]!:list("/"))
+    end
+    for _, body in ipairs({ "1", "2" }) do
+      server:close()
+      server = start(address, body)
+      for i, call in ipairs(calls) do
+        call(trees[i]!, body)
+      end
+      local writer = trees[#trees]!
+      local writes: FileTree.How = { reads = false, writes = true, appends = false, empties = false }
+      local none, _, errno = writer:open("/log", writes)
+      assert(none == nil and errno == sys.ECONNRESET, tostring(errno))
+      assert(assert(writer:open("/log", writes)):close(true))
+    end
+    server:close()
+    -- With no server there, it is still an error.
+    local none, _, errno = trees[1]!:list("/")
+    assert(none == nil and errno == sys.ECONNREFUSED, tostring(errno))
+  end)
+  assert(table.concat(opens, ",") == "1 read,1 write,2 read,2 write", table.concat(opens, ","))
+end
+
 local function test_a_write_far_out_is_refused(tmp: string)
   served(tmp, function(address: Net.Address, _: Held)
     local tree = ninep_client.new(address, sys.getpid())

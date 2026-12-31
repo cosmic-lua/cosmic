@@ -553,7 +553,9 @@ end
 ---
 --- What is there already is hidden meanwhile, and the directories above it need not be there. Each program connects at its
 --- first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
---- files are back. What was open before stays lost.
+--- files are back, and a program that was connected before sees no error as it lists, looks at or opens a file to read.
+--- Its first open to write can still fail: it is not known whether the server that ended had done it. What was open before
+--- stays lost.
 ---
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
