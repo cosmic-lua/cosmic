@@ -188,8 +188,9 @@ takes the options of `cosmic machine --page`:
 python3 host.py --page 2676 --socket cert.sock
 ```
 
-Open the address that it prints, and create a passkey. The environment
-of use.cosmic.as opens. Without `--page`, the port is 2676, which is
+Open the address that it prints, and create a passkey. If the page then
+asks for it, sign in with it once your password manager has saved it. The
+environment of use.cosmic.as opens. Without `--page`, the port is 2676, which is
 COSM on the keys of a phone.
 
 Both hosts keep the keys in the same file, so a passkey of one signs in
