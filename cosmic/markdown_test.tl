@@ -286,6 +286,13 @@ local function test_a_tab_after_a_quotes_mark_is_counted_from_the_lines_start()
   has(render("> \t\tfoo"), "<code>  foo\n")
 end
 
+local function test_an_image_has_the_words_in_its_brackets()
+  local kids = Markdown.read("![a *b* `c`](d.png) ![](e.png) [f](g.md)").blocks[1]!.node.kids
+  assert(kids[1]!.alt == "a b c")
+  assert(kids[3]!.alt == "" and kids[3]!.kids[1]!.text == "e.png")
+  assert(kids[5]!.kind == "link" and kids[5]!.alt == nil)
+end
+
 local function test_an_autolink_in_a_link_is_its_text()
   assert(render("[a <https://x.com> b](/y)") ==
       '<p><a href="/y" rel="noopener noreferrer">a https://x.com b</a></p>\n')

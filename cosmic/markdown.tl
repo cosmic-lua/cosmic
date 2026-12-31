@@ -109,6 +109,9 @@ local record Markdown
     dest?: string
     --- The title of a `link`.
     title?: string
+    --- For a `link` written as an image, `![alt](dest)`: the words in its brackets, or "". Its kids show the target if
+    --- there are none.
+    alt?: string
     --- The starting number of a numbered `list`.
     start?: integer
     --- The alignment of a `cell`: "left", "center" or "right".
@@ -696,6 +699,15 @@ local function nested(pieces: {Segment}, j: Joined, base: integer): {Node}
   return kids
 end
 
+--- Returns the text that `kids` show.
+local function words_of(kids: {Node}): string
+  local out: mut {string} = {}
+  for i, kid in ipairs(kids) do
+    out[i] = kid.text or words_of(kid.kids)
+  end
+  return table.concat(out)
+end
+
 --- Returns the nodes parsed from bytes `first` to `last` of `j`'s text, one run of inline text with no block
 --- structure. `in_link` is true inside a link's text, where another link cannot open and an image is only its text.
 --- `depth` is the number of enclosing link texts. At `MAX_DEPTH`, a `[` is text.
@@ -817,6 +829,7 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
               add(hit, pos - 1, kid)
             end
           else
+            local alt = if c == "!" then words_of(kids) else nil end
             if #kids == 0 and link.dest ~= "" then
               -- The displayed target without escape backslashes.
               local shows: mut {Node} = {}
@@ -839,6 +852,7 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
               kids = kids,
               dest = link.dest,
               title = if link.title ~= "" then link.title else nil end,
+              alt = alt,
             })
           end
         end
@@ -1676,6 +1690,8 @@ end
 --- as the blocks around it. All behind the change is read again if there is a `<details>` without its end, or if a
 --- change opens a code block or a list that takes in what follows. The result is the same as without `before`.
 function Markdown.read(text: string, before?: Document): Document
+  -- A document that a program made says nothing about how a text is read.
+  if before ~= nil and MARKS[before] == nil then return Markdown.read(text) end
   if before ~= nil and before.text == text then return before end
   local old: {Block} = if before ~= nil then before.blocks else {} end
   local old_marks: {Mark} = if before ~= nil then MARKS[before] or {} else {} end

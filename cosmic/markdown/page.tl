@@ -271,7 +271,10 @@ function Module.read(text: string, before?: Page, draw?: Markdown.Draw, stale?: 
   return { document = document, blocks = blocks }
 end
 
---- Returns the block that shows `node`, as `read` makes it, for a node that a program made itself.
-function Module.draw(node: Markdown.Node, draw?: Markdown.Draw): Block return drawn(node, draw) end
+--- Returns `text` as a page with one block, `node`, which a program made itself for all of it. As the page before another
+--- text, it saves [`read`] nothing.
+function Module.whole(text: string, node: Markdown.Node, draw?: Markdown.Draw): Page
+  return { document = { text = text, blocks = { { offset = 1, node = node } } }, blocks = { drawn(node, draw) } }
+end
 
 return Module
