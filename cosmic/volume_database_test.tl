@@ -257,6 +257,10 @@ end
 --- Random statements on two connections answer the same in a volume as on the disk.
 local function fuzz_a_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
   local runs = 0
+  -- All inputs share this volume, each in a folder of its own. To make a volume syncs its file 14 times, and a test that
+  -- makes one for each input runs out of time on a busy disk.
+  local shared = assert(Volume.open(tmp .. "/v.db"))
+  assert(shared:mount(tmp .. "/v"))
   local function play(directory: string, input: string): string
     assert(Fs.mkdirs(directory))
     local path = directory .. "/x.db"
@@ -294,12 +298,17 @@ local function fuzz_a_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
     end,
     check = function(input: string): boolean, string
       runs = runs + 1
-      local home = ("%s/v%d"):format(tmp, runs)
       -- Connections share no write-ahead log in a volume in memory.
       local alone = runs % 2 == 0 and input:find("wal", 1, true) == nil
-      local volume <close> = assert(if alone then Volume.memory() else Volume.open(home .. ".db") end)
-      assert(volume:mount(home))
-      local there = play(home, input)
+      local there: string
+      if alone then
+        local home = ("%s/m%d"):format(tmp, runs)
+        local volume <close> = assert(Volume.memory())
+        assert(volume:mount(home))
+        there = play(home, input)
+      else
+        there = play(("%s/v/%d"):format(tmp, runs), input)
+      end
       local here = play(("%s/d%d"):format(tmp, runs), input)
       return there == here, there .. "\n\nbut on the disk\n" .. here
     end,
