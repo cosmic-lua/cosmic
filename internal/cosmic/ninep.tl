@@ -30,6 +30,12 @@ local record ninep
   Rreaddir: integer
   Tfsync: integer
   Rfsync: integer
+  Tmkdir: integer
+  Rmkdir: integer
+  Trenameat: integer
+  Rrenameat: integer
+  Tunlinkat: integer
+  Runlinkat: integer
   Tversion: integer
   Rversion: integer
   Tattach: integer
@@ -125,6 +131,12 @@ ninep.Treaddir = 40
 ninep.Rreaddir = 41
 ninep.Tfsync = 50
 ninep.Rfsync = 51
+ninep.Tmkdir = 72
+ninep.Rmkdir = 73
+ninep.Trenameat = 74
+ninep.Rrenameat = 75
+ninep.Tunlinkat = 76
+ninep.Runlinkat = 77
 ninep.Tversion = 100
 ninep.Rversion = 101
 ninep.Tattach = 104
@@ -168,6 +180,9 @@ local FORMATS <const>: {integer: string} = {
   [26] = "<I4I4I4I4I4I8I8I8I8I8", [27] = "<",
   [40] = "<I4I8I4", [41] = "<s4",
   [50] = "<I4", [51] = "<",
+  [72] = "<I4s2I4I4", [73] = "<BI4I8",
+  [74] = "<I4s2I4s2", [75] = "<",
+  [76] = "<I4s2I4", [77] = "<",
   [100] = "<I4s2", [101] = "<I4s2",
   [104] = "<I4I4s2s2I4", [105] = "<BI4I8",
   [107] = "<s2I4",

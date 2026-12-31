@@ -8,7 +8,7 @@
 --- looks or reads. Any other request goes on to its end, as a change is never left half made.
 ---
 --- The attach name is the path of the directory that the client has as its root, "" for all. What a session opened goes
---- with its connection. There is no Tauth, and no name is made, removed or renamed.
+--- with its connection. There is no Tauth, and no file is made: a program makes, removes and renames only what the tree lets it.
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
@@ -315,6 +315,38 @@ local class Session
     self:reply(ninep.Rreaddir, message.tag, { table.concat(parts) })
   end
 
+  --- Makes, removes or renames a name in the directory at `path`.
+  function names(self, path: string, message: Message)
+    local kind, tag = message.type, message.tag
+    local name, to = message:str(2), message:str(4)
+    local target = if kind == ninep.Trenameat then self.lanes[message:int(3)] else nil end
+    local target_path = if target ~= nil then target.path else nil end
+    if kind == ninep.Trenameat and target_path == nil then
+      self:refuse(tag, EBADF)
+      return
+    end
+    if not FileTree.is_name(name) or (kind == ninep.Trenameat and not FileTree.is_name(to)) then
+      self:refuse(tag, EINVAL)
+      return
+    end
+    local at = stepped(path, name)!
+    local done, why, errno: boolean, string?, integer? = false, nil, nil
+    if kind == ninep.Tmkdir then
+      done, why, errno = self.tree:make(at)
+    elseif kind == ninep.Tunlinkat then
+      done, why, errno = self.tree:remove(at)
+    else
+      done, why, errno = self.tree:rename(at, stepped(target_path!, to)!)
+    end
+    if not done then
+      self:failed(tag, why!, errno!)
+    elseif kind == ninep.Tmkdir then
+      self:reply(ninep.Rmkdir, tag, { ninep.QTDIR, 0, FileTree.number_of(at) })
+    else
+      self:reply(if kind == ninep.Tunlinkat then ninep.Runlinkat else ninep.Rrenameat end, tag, {})
+    end
+  end
+
   function read_now(self, open: FileTree.Open, message: Message)
     local got, why, errno = open:read(message:int(2), math.min(message:int(3), self.msize - ninep.HEAD))
     if got == nil then
@@ -350,6 +382,8 @@ local class Session
       self:getattr(lane, path, message)
     elseif kind == ninep.Tlopen then
       self:open(lane, path, message)
+    elseif kind == ninep.Tmkdir or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
+      self:names(path, message)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
       self:refuse(tag, EINVAL)
     elseif ((kind == ninep.Tread or kind == ninep.Treaddir) and not lane.reads_it) or
