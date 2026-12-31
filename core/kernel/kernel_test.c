@@ -296,6 +296,49 @@ static void test_records_stay_whole (void) {
   ends(p.reader);
 }
 
+static void *writes_until_ended (void *with) {
+  const struct writer *w = with;
+  uint8_t record[RECORD];
+  memset(record, w->mark, sizeof record);
+  int n;
+  while ((n = copies(w->program, w->end, record, RECORD)) == RECORD) {}
+  EXPECT(n == KERNEL_ENDED);
+  /* It goes on, as a stopped worker of a browser does for a while. */
+  for (int i = 0; i < 2000; i++) EXPECT(copy(w->program, w->end, record, RECORD) == KERNEL_ENDED);
+  return NULL;
+}
+
+/* A program is ended at any moment. What it wrote is whole and has an end, and
+ * the next one gets its place and its pipe while the first goes on. */
+static void test_a_stop_at_any_moment (void) {
+  struct writer writers[2];
+  pthread_t threads[2];
+  static uint8_t bytes[KERNEL_ROOM];
+  unsigned random = 1;
+  for (int i = 0; i < 1000; i++) {
+    struct writer *w = &writers[i % 2];
+    if (i >= 2) pthread_join(threads[i % 2], NULL);
+    struct pair p = pair();
+    *w = (struct writer){ p.writer, KERNEL_WRITES(p.pipe), (uint8_t)(1 + i % 250) };
+    threads[i % 2] = run(writes_until_ended, w);
+    random = random * 1103515245 + 12345;
+    int looks = (int)(random >> 16) % 2000;
+    for (bool ended = false;;) {
+      int n = copy(p.reader, KERNEL_READS(p.pipe), bytes, sizeof bytes);
+      if (!ended && looks-- <= 0) {
+        ends(p.writer);
+        ended = true;
+      }
+      if (n == 0) break;
+      EXPECT(n != KERNEL_AGAIN || !ended || looks == -1);
+      EXPECT(n == KERNEL_AGAIN || (n > 0 && n % RECORD == 0));
+      for (int k = 0; k < n; k++) EXPECT(bytes[k] == w->mark);
+    }
+    ends(p.reader);
+  }
+  for (int i = 0; i < 2; i++) pthread_join(threads[i], NULL);
+}
+
 int main (void) {
   test_ends_of_a_pipe();
   test_all_places_come_back();
@@ -306,6 +349,7 @@ int main (void) {
   test_a_wait_has_one_limit();
   test_a_wait_ends_with_its_program();
   test_records_stay_whole();
-  puts("kernel: PASS (ends, places, the gate, turns, the last byte, waits, whole records)");
+  test_a_stop_at_any_moment();
+  puts("kernel: PASS (ends, places, the gate, turns, the last byte, waits, whole records, stops)");
   return 0;
 }

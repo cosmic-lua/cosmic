@@ -90,6 +90,9 @@ int kernel_wait (int program, const int *ends, int count, double ms);
 /* What the host gives. */
 
 /* Wakes each thread that is blocked at `at`. */
+#ifdef __wasm__
+__attribute__((import_module("env"), import_name("kernel_host_wake")))
+#endif
 void kernel_host_wake (_Atomic uint32_t *at);
 /* Blocks this thread if `*at` is `was`, until a wake or for `ms` milliseconds,
  * without a limit if `ms` is negative. It may return early. */
