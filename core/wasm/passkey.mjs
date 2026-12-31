@@ -1,8 +1,11 @@
 // Gets a key of 32 bytes from a passkey, for a page: the key of an encrypted `cosmic.volume` or SQLite database, say, which knows nothing of
 // passkeys. The page hands it to the program that opens the volume, on its standard input for one. Nothing here keeps it.
 //
-//   const {id, key} = await makePasskey('notes');   // once
-//   const {id, key} = await askPasskey();           // later, also on another device that has the passkey
+//   const {id, key} = await createPasskey('notes');   // once; `key` only if the browser gives it with the new passkey
+//   const {id, key} = await askPasskey();             // later, also on another device that has the passkey
+//
+// A password manager can take a while to store a new passkey, and an ask before that fails. So keep the id at once, and ask with `askPasskey({id})` when the
+// person presses again. A second try is then for the same passkey, and does not make another one.
 //
 // The same passkey gives the same key at each ask, for all that the page locks with it, from its PRF extension, and nothing else gives it: who loses the passkey loses what the key
 // opens. Both need a window, as a web worker has no `navigator.credentials`.
@@ -24,28 +27,35 @@ const bytesOf = value => {
   return null;
 };
 
+/** The key from the answer `got` of the browser, or undefined where the answer has none. */
+async function keyOf(got) {
+  const found = got.getClientExtensionResults().prf?.results?.first;
+  if (!found) return undefined;
+  const secret = bytesOf(found);
+  if (secret?.length !== 32) throw new Error("this passkey's answer has a form that this page does not know");
+  const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('cosmic key 1')}, base, 256));
+}
+
 /** Asks for the passkey `id`, or with none, one that the person chooses of those of this site: which one it was, and its key. `signal` ends the ask. */
 export async function askPasskey({id, signal} = {}) {
   const got = await navigator.credentials.get({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
     allowCredentials: id ? [{type: 'public-key', id}] : [], userVerification: 'required', extensions: {prf: {eval: {first: salt}}}}});
-  const found = got.getClientExtensionResults().prf?.results?.first;
-  if (!found) throw new Error('this passkey cannot make a key: it has no PRF extension; another browser or passkey may');
-  const secret = bytesOf(found), named = id ?? bytesOf(got.rawId) ?? bytesOf(got.id);
-  if (secret?.length !== 32 || !named) throw new Error("this passkey's answer has a form that this page does not know");
-  const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
-  const key = await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('cosmic key 1')}, base, 256);
-  return {id: named, key: new Uint8Array(key)};
+  const key = await keyOf(got), named = id ?? bytesOf(got.rawId) ?? bytesOf(got.id);
+  if (!key) throw new Error('this passkey cannot make a key: it has no PRF extension; another browser or passkey may');
+  if (!named) throw new Error("this passkey's answer has a form that this page does not know");
+  return {id: named, key};
 }
 
-/** Makes a passkey of this site, which its keeper lists as `title`, and asks for it: which one it is, and its key. Where the person ends that ask,
- *  the passkey is there, for `askPasskey`. `site` is what the browser calls the site. */
-export async function makePasskey(title, {site = location.hostname, signal} = {}) {
+/** Makes a passkey of this site, which its keeper lists as `title`: which one it is, and its key if the browser gives it already. That key has not been
+ *  asked for the way a later page will, so before a page locks something with it, it asks. `site` is what the browser calls the site. */
+export async function createPasskey(title, {site = location.hostname, signal} = {}) {
   const made = await navigator.credentials.create({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
     rp: {id: location.hostname, name: site}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: title, displayName: title},
     pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -8}, {type: 'public-key', alg: -257}],
-    authenticatorSelection: {residentKey: 'required', userVerification: 'required'}, extensions: {prf: {}}}});
+    authenticatorSelection: {residentKey: 'required', userVerification: 'required'}, extensions: {prf: {eval: {first: salt}}}}});
   const id = bytesOf(made.rawId) ?? bytesOf(made.id);
   if (!id) throw new Error("the new passkey's name has a form that this page does not know");
-  // Asked the way a later page will ask, not taken from the answer above: what is locked with it can then be opened.
-  return askPasskey({id, signal});
+  // The passkey is there, so an answer that cannot be read only means that the page asks.
+  return {id, key: await keyOf(made).catch(() => undefined)};
 }

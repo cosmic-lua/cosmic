@@ -69,8 +69,9 @@
 --- - `keys.mjs`: `Keys` stores a person's API keys in the browser. The program sends `key:HOST` in an authorization
 ---   header, and `Signer` replaces it with the key for HOST. The program cannot read the key. `Signer` also signs the
 ---   person in to services, by [`cosmic.machine`]. It needs a page of cosmic itself, which has `cosmic machine`.
---- - `passkey.mjs`: `makePasskey(title)` and `askPasskey()` return `{id, key}` to a page: 32 bytes that only that
----   passkey produces, as the key of an encrypted [`cosmic.volume`].
+--- - `passkey.mjs`: `createPasskey(title)` makes a passkey, and `askPasskey()` asks for one. Each returns `{id, key}` to a
+---   page: 32 bytes that only that passkey produces, as the key of an encrypted [`cosmic.volume`]. A new passkey comes
+---   without `key` in some browsers. Then ask for it once the password manager has stored it.
 --- - `sockets.mjs`: `offerSockets(host, names)` gives the program the sockets of `cosmic machine --page`: the socket NAME
 ---   is the Unix socket `/run/NAME.sock`, and `/run/computer/PATH` is the one at `/PATH` of the computer.
 --- - `worker_http.mjs`: `fetched` sends the program's HTTPS requests through the browser's `fetch`
