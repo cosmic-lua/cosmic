@@ -92,13 +92,33 @@ local function ask(turn: AgentService.Turn, program: Program.Running, line: Obje
   local request = object(line["request"])
   local id = Json.string_of(request["tool_use_id"]) or Json.string_of(line["request_id"]) or ""
   local input = object(request["input"])
-  local allowed, words = turn:question(id, Json.string_of(request["tool_name"]) or "", input)
+  local verdict = turn:question(id, Json.string_of(request["tool_name"]) or "", input)
   -- The turn ended first.
-  if allowed == nil then return end
-  local answer: Object = if allowed then { behavior = "allow", updatedInput = input }
-    else { behavior = "deny", message = if words ~= "" then words else "The user does not allow this call." end } end
+  if verdict == nil then return end
+  local answer: Object = if verdict.allowed then { behavior = "allow", updatedInput = input }
+    else { behavior = "deny", message = if verdict.words ~= "" then verdict.words else "The user does not allow this call." end } end
   -- If Claude Code is gone, the next read says so.
   local _, _ = send(program, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = answer } })
+end
+
+--- Puts what the answer used in the log, a line for each model. `line` is the last one of the answer, and its numbers are
+--- those of its own process alone.
+local function tell_usage(turn: AgentService.Turn, line: Object): (true) | (nil, Failure)
+  local models = object(line["modelUsage"])
+  local names: mut {string} = {}
+  for name in pairs(models) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local used = object(models[name])
+    local cost = used["costUSD"]
+    local told, why = turn:usage({ model = name, input = Json.integer_of(used["inputTokens"]), output = Json.integer_of(used["outputTokens"]),
+      cache_read = Json.integer_of(used["cacheReadInputTokens"]), cache_write = Json.integer_of(used["cacheCreationInputTokens"]),
+      cost_usd = if cost is number then cost else nil end, context = Json.integer_of(used["contextWindow"]) })
+    if told == nil then return nil, why end
+  end
+  return true
 end
 
 --- Reads the lines of `program` until the answer is over.
@@ -152,6 +172,8 @@ local function follow(turn: AgentService.Turn, program: Program.Running): (true)
       if task ~= nil then task:cancel() end
     elseif kind == "result" then
       local said = Json.string_of(line["result"]) or ""
+      local counted, uncounted = tell_usage(turn, line)
+      if counted == nil then return nil, uncounted end
       if line["is_error"] == true then
         local first = Json.string_of((Json.array_of(line["errors"]) or {})[1])
         return nil, Failure.new(if said ~= "" then said else first or "Claude Code reported an error" end)
@@ -181,6 +203,7 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
 end
 
 --- Serves Claude Code of this computer at the socket of the service `claude`, until a signal comes.
+--- @entry a person, with `cosmic -e`
 function ClaudeService.run(): (true) | (nil, Failure)
   return AgentService.run("claude", ClaudeService.agent(Program.here))
 end

@@ -21,9 +21,11 @@ local function answers(turn: AgentService.Turn): (true) | (nil, Failure)
     error("a fault", 0)
   elseif turn.text == "tool" then
     assert(turn:call("c1", "run", { line = "ls" }))
-    local allowed, words = turn:question("c1", "run", { line = "ls" })
-    if allowed == nil then return nil, Failure.new("cancelled") end
-    return turn:result("c1", if allowed then "a b" else words end, not allowed)
+    local verdict = turn:question("c1", "run", { line = "ls" })
+    if verdict == nil then return nil, Failure.new("cancelled") end
+    return turn:result("c1", if verdict.allowed then "a b" else verdict.words end, not verdict.allowed)
+  elseif turn.text == "used" then
+    return turn:usage({ model = "m", input = 2, cost_usd = 0.5 })
   elseif turn.text == "count" then
     assert(turn:remember(turn.memory .. "|"))
     return turn:reply(tostring(#turn.memory))
@@ -127,6 +129,16 @@ local function test_a_question_waits_for_ctl(tmp: string)
       assert(again == nil and tostring(why):find("no call waits", 1, true) ~= nil)
       talk = begun(at)
     end
+  end)
+end
+
+local function test_usage_has_only_what_the_agent_knows(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    assert(Fs.append(talk .. "/cons", "used"))
+    assert(Fs.read(talk .. "/cons") == "")
+    local log = assert(Fs.read(tmp .. "/kept/" .. talk:match("[^/]+$")! .. "/log"))
+    assert(log:find('"kind":"usage","model":"m","input":2,"cost_usd":0.5}\n', 1, true) ~= nil, log)
   end)
 end
 

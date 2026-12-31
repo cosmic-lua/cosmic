@@ -3,8 +3,7 @@
 --- conversations, their files and their history. [`cosmic.agent.claude_service`] is such a service.
 ---
 ---     assert(AgentService.run("echo", { answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
----       turn:reply("You said: " .. turn.text)
----       return true
+---       return turn:reply("You said: " .. turn.text)
 ---     end }))
 ---
 --- The files, in the folder where the service is mounted:
@@ -27,6 +26,9 @@
 --- - `call` {id, name, input}: the agent uses a tool.
 --- - `question` {id, name, input}: the call `id` waits for `allow` or `deny` in `ctl`.
 --- - `result` {id, text, is_error}: what the tool gave.
+--- - `usage` {model, input, output, cache_read, cache_write, cost_usd, context}: what the answer used of one model, in tokens
+---   and in dollars at the list price, and how many tokens the model can hold. A field that the agent does not know is
+---   left out. An answer that used more models has a line for each. One that was stopped can have none.
 --- - `end` {why}: the answer is over. `why` is there only if it failed or was stopped.
 ---
 --- A conversation has one answer at a time, and more texts wait for their turn. It goes on when nobody reads. It is kept
@@ -126,6 +128,32 @@ local class Talk
 end
 
 local record AgentService
+  --- The answer to a question about a call.
+  record Verdict
+    --- Whether the call may go on.
+    allowed: boolean
+    --- The words after `deny`, or "".
+    words: string
+  end
+
+  --- What an answer used of one model. Nil is for what the agent does not know.
+  record Usage
+    --- The name of the model that answered.
+    model: string
+    --- Tokens that the model read and that no cache had.
+    input?: integer
+    --- Tokens that the model wrote, with those of its thinking.
+    output?: integer
+    --- Tokens that came from the cache.
+    cache_read?: integer
+    --- Tokens that went into the cache.
+    cache_write?: integer
+    --- The price in dollars, by the price list. A subscription does not pay it.
+    cost_usd?: number
+    --- How many tokens the model can hold.
+    context?: integer
+  end
+
   --- The answer to one text. An error or a Failure ends it, and `end` in the log says why.
   interface Turn
     --- The text, as valid UTF-8.
@@ -145,9 +173,10 @@ local record AgentService
     call: function(self: Turn, id: string, name: string, input: Json.Value): (true) | (nil, Failure)
     --- Says what the call `id` gave.
     result: function(self: Turn, id: string, text: string, is_error: boolean): (true) | (nil, Failure)
-    --- Asks if the call `id` may go on, and waits for `allow` or `deny` in `ctl`. Returns true or false, and the words
-    --- after `deny`. Returns nil and a Failure if the turn ends first.
-    question: function(self: Turn, id: string, name: string, input: Json.Value): (boolean, string) | (nil, Failure)
+    --- Asks if the call `id` may go on, and waits for `allow` or `deny` in `ctl`. Returns nil and a Failure if the turn ends first.
+    question: function(self: Turn, id: string, name: string, input: Json.Value): (Verdict) | (nil, Failure)
+    --- Says what the answer used of one model.
+    usage: function(self: Turn, usage: Usage): (true) | (nil, Failure)
   end
 
   --- A program that answers.
@@ -209,7 +238,7 @@ local class Turn is AgentService.Turn
   end
 
   --- Puts a question in the log, and waits for its answer from `ctl`.
-  function question(self, id: string, name: string, input: Json.Value): (boolean, string) | (nil, Failure)
+  function question(self, id: string, name: string, input: Json.Value): (AgentService.Verdict) | (nil, Failure)
     local question: Question = { allowed = nil, words = "", answered = Poll.notifier() }
     local questions = self.talk.questions
     questions[id] = question
@@ -225,7 +254,22 @@ local class Turn is AgentService.Turn
         return nil, why
       end
     end
-    return question.allowed == true, question.words
+    return { allowed = question.allowed == true, words = question.words }
+  end
+
+  --- Puts what the answer used in the log.
+  function usage(self, usage: AgentService.Usage): (true) | (nil, Failure)
+    local fields: mut {{Json.Value}} = { { "model", usage.model } }
+    local function add(name: string, value?: number)
+      if value ~= nil then fields[#fields + 1] = { name, value } end
+    end
+    add("input", usage.input)
+    add("output", usage.output)
+    add("cache_read", usage.cache_read)
+    add("cache_write", usage.cache_write)
+    add("cost_usd", usage.cost_usd)
+    add("context", usage.context)
+    return self.talk:put("usage", fields)
   end
 end
 
@@ -285,7 +329,7 @@ function AgentService.new(agent: AgentService.Agent, folder: string): AgentServi
   end
 
   local function ask(talk: Talk, text: string): (Service.Log) | (nil, Failure)
-    if closed then return nil, Failure.new(ENDED) end
+    if closed then return nil, Failure.new("the service ended") end
     local answer = Service.log()
     talk.last = answer
     local one: Waiting = { text = String.as_utf8(text), answer = answer }
