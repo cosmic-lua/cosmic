@@ -445,10 +445,10 @@ local class Functions is FileTree.Tree
   end
 end
 
---- Serves a directory at `directory`, an absolute path whose parent is there, in a task of [`Poll.run`]. What is there
---- already is hidden meanwhile. `at` says what is at a path within it, such as "today" or "2/body", and "" for the
---- directory itself; nil where there is nothing. It is asked at each call. This program sees the files too, by its own
---- functions.
+--- Serves a directory at `directory`, an absolute path, in a task of [`Poll.run`]. What is there already is hidden
+--- meanwhile. The directories above it need not be there: programs that this one starts find them. `at` says what is at a
+--- path within it, such as "today" or "2/body", and "" for the directory itself; nil where there is nothing. It is asked
+--- at each call. This program sees the files too, by its own functions.
 function Directory.serve(directory: string, at: function(path: string): Directory.File?): (Directory.Served) | (nil, Failure)
   if not Poll.in_task() then error("directory: Directory.serve outside a task of Poll.run", 2) end
   local folder: string? = nil
@@ -466,7 +466,7 @@ function Directory.serve(directory: string, at: function(path: string): Director
   end
   local tree: Functions = { at = at }
   local files = served_files.new(tree, listener.address, sys.getpid())
-  local mounted, mount_why, errno = volume_calls.mount(files, directory)
+  local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then
     local _, _ = listener:close()
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
@@ -487,9 +487,9 @@ function Directory.listen(address: Net.Address, at: function(path: string): Dire
   return { files = nil, server = ninep_server.serve(tree, listener), folder = nil, closed = false }
 end
 
---- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path whose parent is
---- there, for this program and those that it starts. What is there already is hidden meanwhile. Each program connects at its
---- first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
+--- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
+--- program and those that it starts. What is there already is hidden meanwhile, and the directories above it need not be
+--- there. Each program connects at its first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the
 --- files are back. What was open before stays lost.
 ---
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
@@ -502,7 +502,7 @@ function Directory.mount(directory: string, address: Net.Address): (Directory.Se
   local named: Net.Address = if path == nil or path:sub(1, 1) == "/" then address
     else { ...address, path = assert(sys.getcwd()) .. "/" .. path } end
   local files = served_files.away(named, 0)
-  local mounted, why, errno = volume_calls.mount(files, directory)
+  local mounted, why, errno = volume_calls.mount(files, directory, true)
   if not mounted then return nil, Failure.of_errno(errno, why, directory) end
   return { files = files, server = nil, folder = nil, closed = false }
 end
