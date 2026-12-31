@@ -9,6 +9,9 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- The lines that Claude Code 2.1.358 writes for a text with a call that it asks about, cut to what counts.
 local BEFORE <const> = [[
@@ -98,6 +101,13 @@ local function served(tmp: string, body: function(string, {Fake}))
   end)
 end
 
+--- Allows the call `call` of `talk`, once it waits.
+local function allow(tmp: string, talk: string, call: string)
+  while Fs.append(tmp .. "/n/confirm", "allow " .. talk:match("[^/]+$")! .. " " .. call .. "\n") == nil do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
 local function has(fake: Fake, word: string): boolean
   for _, one in ipairs(fake.words) do
     if one == word then return true end
@@ -108,9 +118,7 @@ end
 local function test_a_text_a_call_and_a_question(tmp: string)
   served(tmp, function(talk: string, fakes: {Fake})
     assert(Fs.append(talk .. "/cons", "look"))
-    while Fs.append(talk .. "/ctl", "allow t1\n") == nil do
-      assert(Clock.sleep(Clock.ms(1)))
-    end
+    allow(tmp, talk, "t1")
     local answer = assert(Fs.read(talk .. "/cons"))
     assert(answer == "I look.\n\nTwo files.", answer)
     local first = fakes[1]!
@@ -156,10 +164,8 @@ end
 local function test_two_answers_at_once_are_written_in_turn(tmp: string)
   served(tmp, function(talk: string, fakes: {Fake})
     assert(Fs.append(talk .. "/cons", "two calls"))
-    while Fs.append(talk .. "/ctl", "allow t2\n") == nil do
-      assert(Clock.sleep(Clock.ms(1)))
-    end
-    assert(Fs.append(talk .. "/ctl", "allow t1\n"))
+    allow(tmp, talk, "t2")
+    allow(tmp, talk, "t1")
     assert(Fs.read(talk .. "/cons") == "Two files.")
     assert(#fakes[1]!.wrote == 3)
   end)

@@ -8,6 +8,7 @@
 ---           return nil, Failure.new("no such command: " .. name)
 ---         end),
 ---         ticks = Service.file(ticks:file()),
+---         follow = Service.file(ticks:follow()),
 ---       })
 ---     end
 ---     assert(Service.run("clock", clock))
@@ -16,7 +17,8 @@
 --- tested alone, and one part can be a folder in another.
 ---
 --- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
---- - [`Service.log`] is a text that only grows. A reader at its end waits for more.
+--- - [`Service.log`] is a text that only grows. It has two files: one that ends as any file does, for `cat` and `grep`,
+---   and one that waits at its end for more.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
@@ -73,6 +75,12 @@ local class Log
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
+    return self:part(at, count)
+  end
+
+  --- Returns at most `count` bytes from the offset `at` of what is there now, "" at the end.
+  function part(self, at: integer, count: integer): string
+    if at >= self.size then return "" end
     -- The last piece that starts at `at` or before it.
     local low, high = 1, #self.starts
     while low < high do
@@ -91,15 +99,53 @@ local class Log
     return table.concat(out)
   end
 
-  --- Returns the log as a file. A read at an offset gives the bytes from there, so a reader that was away goes on where
-  --- it stopped.
+  --- Returns the log as a file that ends where the log ends now.
   function file(self): Directory.File
-    return { open = function(_: Directory.How): Directory.Open
+    return { mode = 0x124, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
+      return { read = function(at: integer, count: integer): string return self:part(at, count) end }
+    end }
+  end
+
+  --- Returns the log as a file that waits at its end for more, until the log has ended. It has the bytes of [`Log.file`]
+  --- at the same offsets, so a reader that was away goes on where it stopped.
+  function follow(self): Directory.File
+    return { mode = 0x124, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
         return self:read(at, count)
       end }
     end }
   end
+end
+
+--- Where one program is in a text that it reads piece by piece. Its offsets count what it wrote too, so they do not say.
+local class Cursor
+  --- The number of bytes that it was given.
+  mut given: integer
+  --- The offset of its last read, and how much that gave.
+  mut at?: integer
+  mut size: integer
+
+  --- Returns where a read at the offset `at` goes on. One at the same offset as the last did not get what that gave,
+  --- because it was cancelled as the reply came, and has it again.
+  function start(self, at: integer): integer
+    if self.at == at then self.given = self.given - self.size end
+    self.at, self.size = nil, 0
+    return self.given
+  end
+
+  --- Says that the read at `at` gives `size` bytes.
+  function gives(self, at: integer, size: integer)
+    self.at, self.size, self.given = at, size, self.given + size
+  end
+
+  --- Goes to the start of another text.
+  function reset(self)
+    self.at, self.size, self.given = nil, 0, 0
+  end
+end
+
+local function new_cursor(): Cursor
+  return { given = 0, at = nil, size = 0 }
 end
 
 local record Service
@@ -164,20 +210,21 @@ end
 --- with its first word and with the rest of the line. The write fails with the first Failure of `takes`, and the lines
 --- after that one are not taken. Each write has whole lines, as `echo model opus > ctl` writes them.
 function Service.control(says: function(): string, takes: function(name: string, value: string): (true) | (nil, Failure)): Service.At
-  return Service.file({ open = function(_: Directory.How): Directory.Open
-    -- A program that writes and then reads has an offset after its own words, so the file counts for it.
+  return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
     local text: string? = nil
-    local given = 0
+    local cursor = new_cursor()
     return {
-      read = function(_: integer, count: integer): string
+      read = function(at: integer, count: integer): string
         local now = text or says()
         text = now
-        local part = now:sub(given + 1, given + count)
-        given = given + #part
+        local from = cursor:start(at)
+        local part = now:sub(from + 1, from + count)
+        cursor:gives(at, #part)
         return part
       end,
       write = function(data: string): (true) | (nil, Failure)
-        text, given = nil, 0
+        text = nil
+        cursor:reset()
         for line in data:gmatch("[^\n]+") do
           local name, value = line:match("^%s*(%S+)%s*(.-)%s*$")
           if name ~= nil then
@@ -196,29 +243,30 @@ end
 --- The program reads that log to its end, and can then write the next text. A program that has written nothing reads
 --- the log that `last` returns, or nothing if there is none.
 function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Failure), last: function(): Service.Log?): Service.At
-  return Service.file({ open = function(_: Directory.How): Directory.Open
+  return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
     local pieces: mut {string} = {}
     local answer: Service.Log? = nil
-    local given = 0
+    local cursor = new_cursor()
     local function ask(): (true) | (nil, Failure)
       if #pieces == 0 then return true end
       local text = table.concat(pieces)
       pieces = {}
       local log, why = asks(text)
       if log == nil then return nil, why end
-      answer, given = log, 0
+      answer = log
+      cursor:reset()
       return true
     end
     return {
-      read = function(_: integer, count: integer): (string) | (nil, Failure)
+      read = function(at: integer, count: integer): (string) | (nil, Failure)
         local asked, unasked = ask()
         if asked == nil then return nil, unasked end
         local log = answer or last()
         if log == nil then return "" end
         answer = log
-        local part, why = log:read(given, count)
+        local part, why = log:read(cursor:start(at), count)
         if part == nil then return nil, why end
-        given = given + #part
+        cursor:gives(at, #part)
         return part
       end,
       write = function(data: string): true

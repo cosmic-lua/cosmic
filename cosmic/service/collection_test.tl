@@ -9,9 +9,12 @@ local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Runs `body` with a collection at the path that it is given. In an entry, `ctl` has the id and takes `add TEXT`,
---- `state TEXT`, `use` and `archive`, and `log` is the log. `made` has the ids whose files were asked for.
+--- `state TEXT`, `use`, `archive` and `delete`, and `log` is the log. `made` has the ids whose files were asked for.
 local function served(tmp: string, body: function(string, {string: boolean}))
   Poll.run(function()
     local made: mut {string: boolean} = {}
@@ -19,11 +22,13 @@ local function served(tmp: string, body: function(string, {string: boolean}))
       made[entry.id] = true
       return {
         log = Service.file(entry:file()),
+        follow = Service.file(entry:follow()),
         ctl = Service.control(function(): string return entry.id .. " " .. entry.state end,
           function(name: string, value: string): (true) | (nil, Failure)
             if name == "add" then return entry:append(value) end
             if name == "state" then return entry:save(value) end
             if name == "use" then return entry:use() end
+            if name == "delete" then return entry:delete() end
             return entry:archive()
           end),
       }
@@ -64,16 +69,19 @@ local function test_an_entry_is_there_again_with_the_same_bytes(tmp: string)
   end)
 end
 
-local function test_a_read_at_the_end_of_a_log_waits(tmp: string)
+local function test_a_log_ends_and_its_follow_waits(tmp: string)
   served(tmp, function(at: string, _: {string: boolean})
     local entry = at .. "/" .. begun(at)
     local late = ""
-    local reader = Poll.spawn(function() late = piece(entry .. "/log", 0, 100) end)
+    local reader = Poll.spawn(function() late = piece(entry .. "/follow", 0, 100) end)
     assert(Clock.sleep(Clock.ms(10)))
     assert(late == "" and not reader:has_ended())
     assert(Fs.append(entry .. "/ctl", "add now\n"))
     assert(reader:join())
     assert(late == "now", late)
+    assert(Fs.read(entry .. "/log") == "now", "it ends")
+    assert(assert(Fs.stat(entry .. "/log")).size == 3)
+    assert(piece(entry .. "/log", 3, 100) == "")
   end)
 end
 
@@ -82,6 +90,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
   served(tmp, function(at: string, _: {string: boolean})
     for _ = 1, 3 do
       local id = begun(at)
+      assert(Fs.append(at .. "/" .. id .. "/ctl", "state s\n"))
       ids[#ids + 1] = id
     end
   end)
@@ -89,7 +98,84 @@ local function test_a_listing_reads_no_entry(tmp: string)
     assert(#assert(Fs.list(at)) == 5, "the entries, new and archive")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
-    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl log")
+    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl follow log")
+  end)
+end
+
+local function test_an_entry_is_kept_from_its_first_change_on(tmp: string)
+  local read, changed = "", ""
+  served(tmp, function(at: string, _: {string: boolean})
+    read, changed = begun(at), begun(at)
+    assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
+    assert(#assert(Fs.list(at)) == 2, "one that nobody changed is not listed")
+    assert(Fs.read(at .. "/" .. read .. "/ctl") == read .. " ", "but it is there")
+    assert(Fs.stat(at .. "/archive/" .. read) == nil)
+    local before = Clock.now_ns() // 1000000000
+    assert(Fs.append(at .. "/" .. changed .. "/ctl", "add x\nuse\n"))
+    assert(#assert(Fs.list(at)) == 3)
+    local folder = assert(Fs.stat(at .. "/" .. changed))
+    assert(folder.mtime >= before and folder.mtime <= before + 60, tostring(folder.mtime))
+    assert((assert(Fs.stat(at .. "/" .. changed .. "/log")).mode & 0x1ff) == 0x124)
+    assert((assert(Fs.stat(at .. "/" .. changed .. "/ctl")).mode & 0x1ff) == 0x180)
+  end)
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db", { writable = true }))
+    assert(db:exec("UPDATE entries SET used = 1000000000000000000"))
+    assert(db:exec("UPDATE pieces SET made = 1100000000000000000"))
+  end
+  served(tmp, function(at: string, _: {string: boolean})
+    assert(Fs.stat(at .. "/" .. read) == nil)
+    assert(assert(Fs.stat(at .. "/" .. changed)).mtime == 1000000000, "the time of its last use")
+    local log = at .. "/" .. changed .. "/log"
+    assert(assert(Fs.stat(log)).mtime == 1100000000, "the time that the log grew")
+    assert(Fs.append(at .. "/" .. changed .. "/ctl", "add more\n"))
+    assert(assert(Fs.stat(log)).mtime > 1100000000)
+  end)
+end
+
+local function test_a_deleted_entry_is_gone(tmp: string)
+  served(tmp, function(at: string, _: {string: boolean})
+    local id, other = begun(at), begun(at)
+    local entry = at .. "/" .. id
+    assert(Fs.append(entry .. "/ctl", "add one\n"))
+    assert(Fs.append(at .. "/" .. other .. "/ctl", "add two\n"))
+    local all = ""
+    local reader = Poll.spawn(function() all = assert(Fs.read(entry .. "/follow")) end)
+    local ctl = assert(sys.open(entry .. "/ctl", sys.O_WRONLY))
+    assert(Clock.sleep(Clock.ms(10)))
+    assert(not reader:has_ended())
+    assert(Fs.append(entry .. "/ctl", "delete\n"))
+    assert(reader:join())
+    assert(all == "one" or all == "", all)
+    assert(Fs.stat(entry) == nil)
+    local wrote, why = sys.write(ctl, "add more\n")
+    local _, _ = sys.close(ctl)
+    assert(wrote == nil and tostring(why):find("was deleted", 1, true) ~= nil, tostring(why))
+    assert(Fs.read(at .. "/" .. other .. "/log") == "two")
+  end)
+  local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db"))
+  local left = assert(db:map("SELECT count(*) FROM entries UNION ALL SELECT count(*) FROM pieces", {}, function(row: Sqlite.Row): string
+    return tostring(row:integer(1))
+  end))
+  assert(table.concat(left, " ") == "1 1", table.concat(left, " "))
+end
+
+local function test_a_database_of_the_first_schema_is_opened(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/deep"))
+  do
+    local db <close> = assert(Sqlite.open(tmp .. "/deep/kept.db", { writable = true }))
+    assert(db:exec([[CREATE TABLE entries (id TEXT PRIMARY KEY, made INTEGER NOT NULL, used INTEGER NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '');
+      CREATE INDEX entries_listed ON entries (archived, made);
+      CREATE TABLE pieces (entry TEXT NOT NULL REFERENCES entries (id), at INTEGER NOT NULL, bytes BLOB NOT NULL,
+        PRIMARY KEY (entry, at));
+      INSERT INTO entries (id, made, used) VALUES ('abc1defg', 5, 1000000000000000000);
+      INSERT INTO pieces VALUES ('abc1defg', 0, 'old');
+      PRAGMA user_version = 1;]]))
+  end
+  served(tmp, function(at: string, _: {string: boolean})
+    assert(Fs.read(at .. "/abc1defg/log") == "old")
+    assert(assert(Fs.stat(at .. "/abc1defg/log")).mtime == 1000000000)
   end)
 end
 

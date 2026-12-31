@@ -8,6 +8,9 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local READS <const>: Directory.How = { reads = true, writes = false, appends = false, empties = false }
 
@@ -115,6 +118,30 @@ local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
     assert(assert(cut.write)("remove all in"))
     assert(cut.close)(false)
     assert(all_of(opened(at, "")) == "CLOSED")
+  end)
+end
+
+local function test_a_read_whose_reply_was_lost_has_it_again()
+  Poll.run(function()
+    local log = Service.log()
+    log:append("one two")
+    log:finish()
+    local at = Service.exchange(function(_: string): (Service.Log) | (nil, Failure) return log end, function(): Service.Log?
+      return log
+    end)
+    local open = opened(at, "")
+    local read = assert(open.read)
+    -- The offset moves with what the program got.
+    assert(read(0, 4) == "one ")
+    assert(read(0, 4) == "one ", "it did not get that")
+    assert(read(4, 4) == "two")
+    assert(read(7, 4) == "")
+    assert(assert(open.write)("ask"))
+    assert(read(10, 3) == "one" and read(10, 3) == "one" and read(13, 9) == " two")
+    local ctl = assert(opened(Service.control(function(): string return "a b\n" end, function(_: string, _: string): (true) | (nil, Failure)
+      return true
+    end), "").read)
+    assert(ctl(0, 2) == "a " and ctl(0, 2) == "a " and ctl(2, 9) == "b\n" and ctl(4, 9) == "")
   end)
 end
 

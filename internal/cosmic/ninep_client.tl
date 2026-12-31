@@ -352,6 +352,7 @@ local function look_of(attr: Message): FileTree.Look
     mode = mode & 0xfff,
     size = attr:int(10),
     steady = attr:int(3) ~= 0,
+    modified = attr:int(15) * 1000000000 + attr:int(16),
   }
 end
 
@@ -497,6 +498,8 @@ local class Client is FileTree.Tree
   address: Net.Address
   --- The process that serves; 0 for one that is not known.
   server: integer
+  --- The path there that is the root here; "" for the whole.
+  part: string
   mut session?: Session
   --- The permission bits of the steady files that were read. The next open asks for such a file's bytes at once, and not
   --- for its attributes: that is one trip there and back in place of two.
@@ -531,7 +534,7 @@ local class Client is FileTree.Tree
       return nil, "the program that serves these files does not speak " .. ninep.VERSION, 0
     end
     local attached, attach_why, attach_errno = session:all(session:send(function(tag: integer): string
-      return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", "", sys.geteuid() })
+      return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", self.part, sys.geteuid() })
     end))
     if attached == nil then
       session:drop()
@@ -712,10 +715,11 @@ end
 ninep_client.parks = parks
 ninep_client.wholly = wholly
 
---- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. Nothing is asked before the first call.
-function ninep_client.new(address: Net.Address, server: integer): FileTree.Tree
+--- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. `part` is the path there
+--- that is the root here, "" for the whole. Nothing is asked before the first call.
+function ninep_client.new(address: Net.Address, server: integer, part?: string): FileTree.Tree
   local made: Client = {
-    address = address, server = server, session = nil, steady = {},
+    address = address, server = server, part = part or "", session = nil, steady = {},
     making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"),
   }
   return made
