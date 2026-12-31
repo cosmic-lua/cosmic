@@ -45,6 +45,7 @@
 --- - `reply` {text}: a piece of the answer.
 --- - `call` {id, name, input}: the agent uses a tool.
 --- - `question` {id, name, input}: the call `id` waits for `allow` or `deny`.
+--- - `decision` {id, allowed}: the call `id` waits no more, because someone wrote `allow` or `deny` for it.
 --- - `result` {id, text, is_error}: what the tool gave.
 --- - `usage` {model, input, output, cache_read, cache_write, cost_usd, context}: what the answer used of one model, in tokens
 ---   and in dollars at the list price, and how many tokens the model can hold. A field that the agent does not know is
@@ -441,6 +442,8 @@ local class Turn is AgentService.Turn
       local woken, why = question.answered:wait()
       if woken == nil then return nil, why end
     end
+    local noted, unnoted = self.talk:put("decision", { { "id", id }, { "allowed", question.allowed == true } })
+    if noted == nil then return nil, unnoted end
     return { allowed = question.allowed == true, words = question.words }
   end
 
