@@ -38,6 +38,11 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
     local at = prog .. "/" .. tostring(child.pid)
     assert(Fs.status(at) ~= nil)
     local its = status(at)
+    -- Linux has no words of a program yet just after its start.
+    while #assert(Json.array_of(its["words"])) == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+      its = status(at)
+    end
     local words = assert(Json.array_of(its["words"]))
     assert(its["parent"] == sys.getpid() and its["pid"] == child.pid and words[#words] == "sleep 600")
     assert(its["dir"] == assert(sys.realpath(tmp)), tostring(its["dir"]))
