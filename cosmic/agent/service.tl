@@ -26,12 +26,13 @@
 ---   later has the answer to the last text of that name. Writers that share a conversation do not get each other's
 ---   answers so. The name is a label: nothing checks it.
 --- - `ID/log` has all that happened, and only grows. It ends as any file does.
---- - `ID/follow` has the same bytes at the same offsets, and a read at the end waits for more.
+--- - `ID/event` waits: a read gives {"file":"log","size":N} on a line once the log has grown to N bytes. So open it, read `log`
+---   to its end, and read on from there after each line of `event`. It ends if the conversation is deleted.
 --- - `confirm` has the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on a line for
 ---   each, where `talk` is the conversation. A program that opens it reads those that wait now, and then each new one as it
 ---   comes. After a write it reads those that still wait again. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
 ---
---- A read of `follow` or `confirm` waits, so a `grep -r` over them does not end.
+--- A read of `event` or `confirm` waits, so a `grep -r` over them does not end.
 ---
 --- Who has `confirm` can say yes to its own calls. Give a program that must not a mount of its conversation alone
 --- ([`Directory.MountOptions`]). This limits what it sees. A program that can connect to the socket
@@ -710,7 +711,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
         find = function(name: string): Service.At return cons_of(talk, String.as_utf8(name)) end,
       }),
       log = Service.file(talk.entry:file()),
-      follow = Service.file(talk.entry:follow()),
+      event = Service.file(talk.entry:event("log")),
     }
   end
 

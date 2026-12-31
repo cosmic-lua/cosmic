@@ -23,8 +23,8 @@
 ---                  answer
 ---     ID/log       all that happened, a JSON object on each line, as in the `log` of an agent service. It ends as any file
 ---                  does
----     ID/follow    the same bytes at the same offsets, but a read at the end waits for more. It ends if the conversation is
----                  deleted
+---     ID/event     a read waits until `log` has grown, and gives {"file":"log","size":N} on a line. So open it, read `log` to its
+---                  end, and read on from there after each line. It ends if the conversation is deleted
 ---     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `waiting` is how
 ---                  many texts wait for their turn. `why` is there if the last answer failed, or was `stopped`
 ---
@@ -39,11 +39,11 @@
 --- service cannot be reached, its log is asked for again each second, and a new text fails at once. A service that has the
 --- conversation no more fails the answer.
 ---
---- `log` and `follow` have the lines of the service's log, byte for byte, and keep them while the service is gone. A line is in
+--- `log` has the lines of the service's log, byte for byte, and keeps them while the service is gone. A line is in
 --- the database before anyone reads it, so an offset has the same bytes after this program starts again. All programs that
---- show a conversation by `follow` agree. Where no line of the service ends the
+--- show a conversation by `log` agree. Where no line of the service ends the
 --- answers, because it has the conversation no more, there is an `end` {at, kind, why} from this module, with no `line`
---- and no `turn`. A text that the service never took is in neither file.
+--- and no `turn`. A text that the service never took is not there.
 ---
 --- TODO: answer with an API here too ([`cosmic.agent`]), once windows are files.
 
@@ -214,7 +214,7 @@ local class Talk
   --- The size of its own log in bytes, and how much of that was taken.
   mut logged: integer
   mut taken: integer
-  --- Wakes the readers of `follow`, and how many wait there.
+  --- Wakes the readers of `event`, and how many wait there.
   grown: Poll.Notifier
   mut readers: integer
   --- Whether a task reads the log, and whether none may any more.
@@ -468,7 +468,7 @@ local class Talk
     if words ~= "" then self.blocks[#self.blocks + 1] = { type = "text", text = words } end
   end
 
-  --- Adds whole lines to the log, before they are taken. The readers of `follow` do not wait for the rest of the answer.
+  --- Adds whole lines to the log, before they are taken. The readers of `event` do not wait for the rest of the answer.
   function log(self, lines: string): (true) | (nil, Failure)
     local added, why = Sessions.log(self.options.db, self.id, self.logged, lines)
     if added == nil then return nil, why end
@@ -483,19 +483,19 @@ local class Talk
     return Sessions.log_part(self.options.db, self.id, at, count)
   end
 
-  --- Does the same, but waits at the end for more, also for what other programs send to the service. Returns "" once the
-  --- conversation is deleted.
-  function wait_part(self, at: integer, count: integer): (string) | (nil, Failure)
+  --- Waits until the log has more than `at` bytes, also by what other programs send to the service, and returns true.
+  --- Returns false once the conversation is deleted.
+  function more(self, at: integer): (boolean) | (nil, Failure)
     self:recall()
     self.readers = self.readers + 1
     local _ <close> = Defer.new(function() self.readers = self.readers - 1 end)
     while at >= self.logged do
-      if self.deleted then return "" end
+      if self.deleted then return false end
       if self.kept ~= nil then self:follow() end
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
-    return self:part(at, count)
+    return true
   end
 
   --- Keeps the agent's message so far, then `message`, and how far the log was read, all or nothing. `line` is one that no
@@ -664,27 +664,38 @@ local class Talk
     return true
   end
 
-  --- Reads the log until the service is gone, no text waits for its answer and nobody reads `follow`. Returns nil and why if
+  --- Reads the log until the service is gone, no text waits for its answer and nobody reads `event`. Returns nil and why if
   --- an answer cannot come any more.
   function read_log(self): (true) | (nil, Failure)
     local caught, uncaught = self:catch_up()
     if caught == nil then return nil, uncaught end
     while true do
       local there, _ = self:there(self.kept!)
-      local fd, trouble, errno: integer?, string?, integer? = nil, nil, 0
-      if there ~= nil then fd, trouble, errno = sys.open(there .. "/follow", sys.O_RDONLY) end
-      if fd ~= nil then
-        local _ <close> = Defer.new(function() local _, _ = sys.close(fd) end)
+      local event, fd, trouble, errno: integer?, integer?, string?, integer? = nil, nil, nil, 0
+      local _ <close> = Defer.new(function()
+        for _, open in pairs({ event = event, log = fd }) do
+          local _, _ = sys.close(open)
+        end
+      end)
+      -- `event` first: it then tells of all that comes after the log was read.
+      if there ~= nil then event, trouble, errno = sys.open(there .. "/event", sys.O_RDONLY) end
+      if event ~= nil then fd, trouble, errno = sys.open(there! .. "/log", sys.O_RDONLY) end
+      if event ~= nil and fd ~= nil then
         -- What was read after the last whole line.
         local rest = ""
         while true do
           local more, unread, read_errno = sys.pread(fd, 65536, self.at + #rest)
+          if more == "" then
+            local grown, unheard, event_errno = sys.read(event, 4096)
+            if grown == "" then
+              return nil, Failure.new("the agent service deleted the conversation")
+            end
+            if grown ~= nil then continue end
+            more, unread, read_errno = nil, unheard, event_errno
+          end
           if more == nil then
             trouble, errno = unread, read_errno
             break
-          end
-          if more == "" then
-            return nil, Failure.new("the agent service deleted the conversation")
           end
           local text = rest .. more
           local lines = text:match("^.*\n")
@@ -852,12 +863,7 @@ local function files_of(one: Talk): {string: Service.At}
   local function shows(open: function(): (string) | (nil, Failure)): Service.At
     return Service.file({ read = open })
   end
-  --- The log, with `reads` for a read of it.
-  local function logs(reads: function(at: integer, count: integer): (string) | (nil, Failure)): Service.At
-    return Service.file({ mode = 0x124, size = function(): integer return one.logged end, open = function(_: Directory.How): Directory.Open
-      return { read = reads }
-    end })
-  end
+  local function logged(): integer return one.logged end
   return {
     ctl = Service.control(function(): string
       local lines: mut {string} = {}
@@ -887,12 +893,14 @@ local function files_of(one: Talk): {string: Service.At}
       return one.last
     end),
     body = shows(function(): (string) | (nil, Failure) return one:body() end),
-    log = logs(function(at: integer, count: integer): (string) | (nil, Failure)
-      return one:part(at, count)
-    end),
-    follow = logs(function(at: integer, count: integer): (string) | (nil, Failure)
-      return one:wait_part(at, count)
-    end),
+    log = Service.file({ mode = 0x124, size = logged, open = function(_: Directory.How): Directory.Open
+      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+        return one:part(at, count)
+      end }
+    end }),
+    event = Service.file(Service.event("log", logged, function(at: integer): (boolean) | (nil, Failure)
+      return one:more(at)
+    end)),
     status = shows(function(): string
       local state, why = one:status()
       local said: mut {string: Json.Value} = { state = state, waiting = #one.asked }

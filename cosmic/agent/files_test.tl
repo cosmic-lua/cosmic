@@ -178,9 +178,9 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
   end)
 end
 
---- The log is that of the service, byte for byte, over a start of the machine in the middle of an answer. `follow` waits for
+--- The log is that of the service, byte for byte, over a start of the machine in the middle of an answer. `event` waits for
 --- more also while the agent is idle, so a program that only reads has what another one asks.
-local function test_all_who_follow_have_the_same_lines(tmp: string)
+local function test_all_who_read_the_log_have_the_same_lines(tmp: string)
   local goes_on: mut {Channel.Queue<boolean>} = {}
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     assert(turn:reply("one "))
@@ -194,14 +194,17 @@ local function test_all_who_follow_have_the_same_lines(tmp: string)
     goes_on[1] = Channel.new({ capacity = 2 })
     local talk = begin(m.at, "echo")
     has(talk .. "/log", "")
-    local follow = assert(sys.open(talk .. "/follow", sys.O_RDONLY))
+    local event = assert(sys.open(talk .. "/event", sys.O_RDONLY))
+    local log = assert(sys.open(talk .. "/log", sys.O_RDONLY))
     local got = ""
     --- Reads on until there is `want`.
     local function follows(want: string)
       while got:find(want, 1, true) == nil do
-        local more = assert(sys.read(follow, 100))
-        assert(more ~= "", got)
+        local more = assert(sys.pread(log, 100, #got))
         got = got .. more
+        if more == "" then
+          assert(assert(sys.read(event, 100)):find('^{"file":"log","size":%d+}\n$') ~= nil)
+        end
       end
     end
     for _, text in ipairs({ "first", "second" }) do
@@ -212,12 +215,13 @@ local function test_all_who_follow_have_the_same_lines(tmp: string)
       end)
       follows('"text":"' .. text .. '"')
       follows('"kind":"end"}\n')
-      got = got:gsub('"kind":"end"', '"kind":"over"')
+      got = got:gsub('"kind":"end"', '"kind":"END"')
       assert(asks:join())
     end
-    got = got:gsub('"kind":"over"', '"kind":"end"')
+    got = got:gsub('"kind":"END"', '"kind":"end"')
     has(talk .. "/log", got)
-    assert(sys.close(follow))
+    assert(sys.close(event))
+    assert(sys.close(log))
     local theirs: mut {string} = {}
     for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
       if name:find("%d") ~= nil then theirs[#theirs + 1] = name end
@@ -230,15 +234,18 @@ local function test_all_who_follow_have_the_same_lines(tmp: string)
     end
     local part = assert(Fs.read(talk .. "/log"))
     m.again(function() end)
-    follow = assert(sys.open(talk .. "/follow", sys.O_RDONLY))
+    event = assert(sys.open(talk .. "/event", sys.O_RDONLY))
     local lets = Poll.spawn(function()
       assert(Clock.sleep(Clock.ms(5)))
       assert(goes_on[1]!:send(true))
     end)
     -- A reader goes on where it stopped.
-    assert(assert(sys.pread(follow, 100, #part)):find('^{"line":%d+,"turn":3,') ~= nil)
+    while #assert(Fs.read(talk .. "/log")) == #part do
+      assert(assert(sys.read(event, 100)) ~= "")
+    end
+    assert(assert(Fs.read(talk .. "/log")):sub(#part + 1):find('^{"line":%d+,"turn":3,') ~= nil)
     assert(lets:join())
-    assert(sys.close(follow))
+    assert(sys.close(event))
     assert(Fs.read(talk .. "/cons") == "one two three four")
     comes(talk .. "/status", IDLE)
     has(talk .. "/log", assert(Fs.read(tmp .. "/n/" .. theirs[1]! .. "/log")))
@@ -305,8 +312,8 @@ local function test_the_log_keeps_what_was_read(tmp: string)
   end)
 end
 
---- Who reads `follow` has what another program sends to the service itself, also after a start when nothing goes on.
-local function test_follow_has_what_the_service_was_sent(tmp: string)
+--- Who waits on `event` has what another program sends to the service itself, also after a start when nothing goes on.
+local function test_event_tells_what_the_service_was_sent(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     return turn:reply("said " .. turn.text)
   end, function(m: Machine)
@@ -315,11 +322,12 @@ local function test_follow_has_what_the_service_was_sent(tmp: string)
     comes(talk .. "/status", IDLE)
     m.again(function() end)
     local before = #assert(Fs.read(talk .. "/log"))
-    local follow = assert(sys.open(talk .. "/follow", sys.O_RDONLY))
+    local event = assert(sys.open(talk .. "/event", sys.O_RDONLY))
     local reads = Poll.spawn(function()
       local got = ""
       while got:find('"kind":"end"', 1, true) == nil do
-        got = got .. assert(sys.pread(follow, 1000, before + #got))
+        assert(assert(sys.read(event, 100)) ~= "")
+        got = assert(Fs.read(talk .. "/log")):sub(before + 1)
       end
       assert(got:find("said two", 1, true) ~= nil, got)
     end)
@@ -327,7 +335,7 @@ local function test_follow_has_what_the_service_was_sent(tmp: string)
       if name:find("%d") ~= nil then assert(Fs.write(tmp .. "/n/" .. name .. "/cons", "two")) end
     end
     assert(reads:join())
-    assert(sys.close(follow))
+    assert(sys.close(event))
   end)
 end
 
@@ -618,17 +626,15 @@ local function test_a_conversation_is_deleted(tmp: string)
     assert(Fs.write(talk .. "/cons", "two"))
     comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
-    local follow <close> = assert(Fs.open_read(talk .. "/follow"))
-    local first = follow:read(100000)
-    assert(first is string and first:find('"kind":"ask"', 1, true) ~= nil)
+    local event <close> = assert(Fs.open_read(talk .. "/event"))
     local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
     assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
     assert(Fs.write(talk .. "/ctl", "delete\n"))
     local _, why = cons:read(100)
     assert(tostring(why):find("the conversation was deleted", 1, true) ~= nil, tostring(why))
-    -- Who follows it finds the end.
+    -- Who waits finds the end.
     repeat
-      local more = follow:read(100000)
+      local more = event:read(100000)
       assert(more ~= nil)
     until more == false
     for _ = 1, 2 do
