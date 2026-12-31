@@ -657,6 +657,7 @@ async function parts() {
     assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
     await passes('family');
     await passes('files');
+    await passes('log');
     // A program is told of the files that change, whoever writes them: at last the page, as another host's worker does.
     const files = new SharedFiles(await PrivateFiles.open('watched', sealed), {databases: ['/shared.db']});
     files.create('/shared.db', 'file');
