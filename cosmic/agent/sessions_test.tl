@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 14)
+  assert(version:integer(1) == 16)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())

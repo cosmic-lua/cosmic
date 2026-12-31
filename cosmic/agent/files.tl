@@ -12,7 +12,7 @@
 ---
 ---     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`
 ---     new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
----                  from the first setting or text on, and is kept from the first text on
+---                  from the first setting, file or text on, and is kept from the first text on
 ---     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
 ---                  line. Takes `allow ID CALL` and `deny ID CALL WORDS`. A read waits for the next call
 ---     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
@@ -21,6 +21,9 @@
 ---     ID/cons      takes a text for the agent, and gives its answer
 ---     ID/body      the transcript, as Markdown. A line with the time stands before each text for the agent, and before each
 ---                  answer
+---     ID/files/    the images of the conversation. It takes a file with any name, and the text `![](files/shot.png)` in `cons`
+---                  then gives the agent that image. `body` and `log` link the images of the agent's tools in the same way.
+---                  The agent gets what the file has when its turn comes to the text, so give each image a new name
 ---     ID/log       all that happened, a JSON object on each line, as in the `log` of an agent service. It ends as any file
 ---                  does
 ---     ID/event     a read waits until `log` has grown, and gives {"file":"log","size":N} on a line. So open it, read `log` to its
@@ -58,6 +61,7 @@ local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Linked = require("cosmic.agent.linked")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sessions = require("cosmic.agent.sessions")
@@ -177,7 +181,8 @@ local function messages_of(kept: {Sessions.Kept}): {Json.Value}
 end
 
 --- The transcript `kept` as Markdown: what the person said is quoted, and the time is before that and before each answer.
-local function markdown(kept: {Sessions.Kept}): string
+--- `files` has the names of the images that are there.
+local function markdown(kept: {Sessions.Kept}, files: {string: boolean}): string
   local out: mut {string} = {}
   -- Whether the next words of the agent begin its answer.
   local begins = false
@@ -196,6 +201,13 @@ local function markdown(kept: {Sessions.Kept}): string
         out[#out + 1] = fenced("call", (part.name or "") .. " " .. (part.input or ""))
       elseif part.kind == "tool_result" then
         out[#out + 1] = fenced(if part.is_error == true then "error" else "result" end, part.text)
+        -- A block of code shows no image.
+        for _, name in ipairs(Linked.names(part.text)) do
+          if files[name] ~= nil then
+            local link = Linked.link(name)
+            out[#out + 1] = link
+          end
+        end
       end
     end
   end
@@ -225,6 +237,10 @@ local class Talk
   --- What of that is in no message of the database yet: the blocks of the agent's message, and the words after them.
   mut blocks: mut {Json.Value}
   mut words: mut {string}
+  --- The file `mcp` at the service while a task takes the calls there, and the last such task.
+  mut tools?: integer
+  mut server?: Poll.Task
+  opening: Poll.Lock
   --- When the first of these came.
   mut began?: Time.Instant
   --- The size of its own log in bytes, and how much of that was taken.
@@ -233,10 +249,8 @@ local class Talk
   --- Wakes the readers of `event`, and how many wait there.
   grown: Poll.Notifier
   mut readers: integer
-  --- The file `mcp` at the service while a task takes the calls there, and the last such task.
-  mut tools?: integer
-  mut server?: Poll.Task
-  opening: Poll.Lock
+  --- The files that came before the first text, which the database has no session for yet.
+  mut drafts: mut {string: string}
   --- Whether a task reads the log, and whether none may any more.
   mut following: boolean
   mut closed: boolean
@@ -403,6 +417,10 @@ local class Talk
     local started, why = db:transact(function(): (true) | (nil, Failure)
       local id, unmade = Sessions.start(db, self.settings["dir"] or self.options.cwd, model, Clock.now_ns() // Clock.seconds(1), self.id)
       if id == nil then return nil, unmade end
+      for name, bytes in pairs(self.drafts) do
+        local put, unput = Sessions.write_file(db, self.id, name, bytes)
+        if put == nil then return nil, unput end
+      end
       return self:keep(made)
     end)
     if not started then
@@ -411,7 +429,113 @@ local class Talk
       return nil, why
     end
     begun = true
+    self.drafts = {}
     return made
+  end
+
+  --- Returns the bytes of the file `name`, or false if there is none. A file that only the service has is then kept
+  --- here too.
+  function read_file(self, name: string): (string | false) | (nil, Failure)
+    local kept = self.kept
+    if kept == nil then
+      local draft = self.drafts[name]
+      if draft == nil then return false end
+      return draft
+    end
+    local db = self.options.db
+    local mine, unread = Sessions.read_file(db, self.id, name)
+    if mine == nil then return nil, unread end
+    if mine ~= false then return mine end
+    local there, unknown = self:there(kept)
+    if there == nil then return nil, unknown end
+    local theirs, why = Fs.read(there .. "/files/" .. name)
+    if theirs == nil then
+      if why.errno == sys.ENOENT then return false end
+      return nil, why
+    end
+    if self.deleted then return false end
+    -- A program can have written the file meanwhile.
+    local newer, newer_unread = Sessions.read_file(db, self.id, name)
+    if newer == nil then return nil, newer_unread end
+    if newer ~= false then return newer end
+    local put, unput = Sessions.write_file(db, self.id, name, theirs)
+    if put == nil then return nil, unput end
+    return theirs
+  end
+
+  --- Keeps `bytes` as the file `name`. Before the first text, only this program has it.
+  function write_file(self, name: string, bytes: string): (true) | (nil, Failure)
+    if self.deleted then return nil, Failure.new(DELETED) end
+    self.used = true
+    if self.kept == nil then
+      self.drafts[name] = bytes
+      return true
+    end
+    return Sessions.write_file(self.options.db, self.id, name, bytes)
+  end
+
+  --- Copies the images that `contents` link from the service, because the service can lose the conversation. Fails only if
+  --- the task is cancelled. A file that cannot be read now is copied once the log of the service is open again.
+  function take_files(self, contents: {Json.Value}): (true) | (nil, Failure)
+    local names: mut {string} = {}
+    local function walk(content?: Json.Value)
+      if content is string then
+        for _, name in ipairs(Linked.names(content)) do
+          names[#names + 1] = name
+        end
+        return
+      end
+      for _, value in ipairs(Json.array_of(content) or {}) do
+        local block = Json.object_of(value) or {}
+        walk(block["text"])
+        walk(block["content"])
+      end
+    end
+    for _, content in ipairs(contents) do
+      walk(content)
+    end
+    if #names == 0 then return true end
+    local listed, unlisted = Sessions.files(self.options.db, self.id)
+    if listed == nil then return nil, unlisted end
+    local known: mut {string: boolean} = {}
+    for _, name in ipairs(listed) do
+      known[name] = true
+    end
+    for _, name in ipairs(names) do
+      if known[name] == nil then
+        known[name] = true
+        local got, why = self:read_file(name)
+        if got == nil and (why.kind == "cancelled" or why.errno == sys.EINTR) then
+          return nil, Failure.cancelled()
+        end
+      end
+    end
+    return true
+  end
+
+  --- Copies the images that the transcript links and that are not here ([`Talk.take_files`]).
+  function take_missing(self): (true) | (nil, Failure)
+    local kept, why = Sessions.since(self.options.db, self.id, 0)
+    if kept == nil then return nil, why end
+    local contents: mut {Json.Value} = {}
+    for _, one in ipairs(kept) do
+      local content = (Json.object_of(one.message) or {})["content"]
+      if content ~= nil then contents[#contents + 1] = content end
+    end
+    return self:take_files(contents)
+  end
+
+  --- Gives the service, whose folder of the conversation is `there`, the images that `text` links.
+  function give_files(self, there: string, text: string): (true) | (nil, Failure)
+    for _, name in ipairs(Linked.names(text)) do
+      local bytes, unread = Sessions.read_file(self.options.db, self.id, name)
+      if bytes == nil then return nil, unread end
+      if bytes ~= false then
+        local given, ungiven = Fs.write(there .. "/files/" .. name, bytes)
+        if given == nil then return nil, ungiven end
+      end
+    end
+    return true
   end
 
   --- Sends a text to the service, and has a task follow its log.
@@ -424,6 +548,8 @@ local class Talk
     end
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
+    local given, ungiven = self:give_files(there, asked.text)
+    if given == nil then return nil, ungiven end
     if has_machine(self.settings["tools"]) then
       local opened, unopened = self:open_tools()
       if opened == nil then return nil, unopened end
@@ -528,6 +654,13 @@ local class Talk
   --- service wrote, and goes at the end of the log.
   function commit(self, at: integer, message?: Json.Value, output?: Sessions.Output, line?: string): (true) | (nil, Failure)
     self:settle()
+    local new: mut {Json.Value} = { Json.array(self.blocks) }
+    if message ~= nil then
+      local list = Json.array({ message })
+      new[#new + 1] = list
+    end
+    local taken, untaken = self:take_files(new)
+    if taken == nil then return nil, untaken end
     local last = if line ~= nil then line .. "\n" else "" end
     local blocks = self.blocks
     local db, row = self.options.db, self:row({ ...self.kept!, read = self.at, settled = self.taken + #last, questions = { table.unpack(self.questions) } })
@@ -788,6 +921,8 @@ local class Talk
         trouble, errno = unopened, log_errno
         if log ~= nil then
           local _ <close> = Defer.new(function() local _, _ = sys.close(log) end)
+          local copied, uncopied = self:take_missing()
+          if copied == nil then return nil, uncopied end
           -- What was read after the last whole line.
           local rest = ""
           while true do
@@ -896,6 +1031,7 @@ local class Talk
   --- Ends all that goes on in it, once it is deleted. Those who read an answer are told.
   function gone(self)
     self.deleted = true
+    self.drafts = {}
     Poll.shielded(function() self:close() end)
     self:fail(DELETED)
     self.grown:notify_all()
@@ -970,7 +1106,13 @@ local class Talk
     if self.kept == nil then return "" end
     local kept, why = Sessions.since(self.options.db, self.id, 0)
     if kept == nil then return nil, why end
-    return markdown(self:with_blocks(kept))
+    local names, unlisted = Sessions.files(self.options.db, self.id)
+    if names == nil then return nil, unlisted end
+    local files: mut {string: boolean} = {}
+    for _, name in ipairs(names) do
+      files[name] = true
+    end
+    return markdown(self:with_blocks(kept), files)
   end
 end
 
@@ -1008,6 +1150,22 @@ local function files_of(one: Talk): {string: Service.At}
       one:recall()
       return one.last
     end),
+    files = Service.files({
+      names = function(): ({string}) | (nil, Failure)
+        if one.kept ~= nil then return Sessions.files(one.options.db, one.id) end
+        local names: mut {string} = {}
+        for name in pairs(one.drafts) do
+          names[#names + 1] = name
+        end
+        return names
+      end,
+      read = function(name: string): (string | false) | (nil, Failure)
+        return one:read_file(name)
+      end,
+      write = function(name: string, bytes: string): (true) | (nil, Failure)
+        return one:write_file(name, bytes)
+      end,
+    }),
     body = shows(function(): (string) | (nil, Failure) return one:body() end),
     log = Service.file({ mode = 0x124, size = logged, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
@@ -1040,7 +1198,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
     ids[#ids + 1] = id

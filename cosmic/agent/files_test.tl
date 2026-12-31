@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Files = require("cosmic.agent.files")
 local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -949,4 +950,110 @@ local function test_a_call_is_kept_as_it_was(tmp: string)
     local db <close> = assert(Sqlite.open(tmp .. "/agents.db"))
     assert(assert(db:one("SELECT group_concat(text) FROM outputs")):text(1) == "all of it,all of it,all of it")
   end, tools_that({}))
+end
+
+--- An image goes to the agent with the text that links it, and the images of the agent come to the machine.
+local function test_images_go_both_ways(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local images = 0
+    local content, why = turn:content()
+    if content == nil then return nil, why end
+    for _, block in ipairs(content) do
+      if assert(Json.object_of(block))["type"] == "image" then images = images + 1 end
+    end
+    assert(turn:call("c", "look", NOTHING))
+    local source: Json.Value = { type = "base64", media_type = "image/png", data = "UE5H" }
+    assert(turn:result("c", "![](files/..%2Fstatus) seen\n" .. assert(turn:keep_image({ type = "image", source = source })), false))
+    if turn.text == "draw" then
+      -- A link can come in pieces.
+      local link = assert(turn:keep_image({ type = "image", source = source }))
+      assert(turn:reply(link:sub(1, 9)))
+      return turn:reply(link:sub(10))
+    end
+    return turn:reply(tostring(images))
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    local shot = assert(Image.encode({ width = 1, height = 1, rgba = "\1\2\3\255" }))
+    -- Before the first text, and after it.
+    assert(Fs.write(talk .. "/files/one.png", shot))
+    assert(Fs.read(talk .. "/files/one.png") == shot and table.concat(assert(Fs.list(talk .. "/files"))) == "one.png")
+    assert(ask(talk, "see ![](files/one.png)") == "1")
+    assert(Fs.write(talk .. "/files/two.png", shot))
+    assert(Fs.write(talk .. "/files/three (1).png", shot))
+    assert(ask(talk, '![a](files/three%20(1).png "x") ![](<files/three (1).png>)') == "2")
+    assert(ask(talk, "![](files/one.png)![](files/two.png)![](files/none.png)![](files/..%2Fstatus)") == "2")
+    local drawn = ask(talk, "draw"):match("^!%[%]%(files/(%w+%.png)%)$")!
+    -- Another program gives the service an image itself.
+    local theirs = ""
+    for _, one in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if Fs.stat(tmp .. "/n/" .. one .. "/files") ~= nil then theirs = tmp .. "/n/" .. one end
+    end
+    assert(Fs.write(theirs .. "/files/other.png", shot))
+    assert(ask(theirs, "![](files/other.png)") == "1")
+    while assert(Fs.read(talk .. "/body")):find("other.png", 1, true) == nil do
+      assert(ask(talk, "go on") == "0")
+    end
+    comes(talk .. "/status", IDLE)
+    local body = assert(Fs.read(talk .. "/body"))
+    assert(body:find("\n![](files/..%2Fstatus)\n", 1, true) == nil, body)
+    local name = body:match("seen\n!%[%]%(files/(%w+%.png)%)\n```\n\n!%[%]%(files/%1%)\n")!
+    -- The machine has them all without the service, and after a new start.
+    m.forget()
+    m.again(function() end)
+    assert(Fs.read(talk .. "/files/" .. name) == "PNG" and Fs.read(talk .. "/files/one.png") == shot)
+    local there = " " .. table.concat(assert(Fs.list(talk .. "/files")), " ") .. " "
+    for _, one in ipairs({ drawn, "one.png", "two.png", "three (1).png", "other.png" }) do
+      assert(there:find(" " .. one .. " ", 1, true) ~= nil, there)
+    end
+    assert(there:find("status", 1, true) == nil, there)
+  end)
+end
+
+--- An image whose copy fails is copied later: after a lost connection, and after the program ended during the copy.
+local function test_an_image_is_copied_later(tmp: string)
+  local function draws(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply(assert(turn:keep_image({ type = "image", source = { type = "base64", media_type = "image/png", data = "UE5H" } })))
+  end
+  Poll.run(function()
+    local talks = assert(AgentService.new({ answers = draws }, tmp .. "/kept.db"))
+    local how = "lost"
+    local waits = false
+    local service <close> = assert(Directory.serve(tmp .. "/n", function(path: string): Directory.File?
+      local file = talks.at(path)
+      if file == nil or path:find("/files/", 1, true) == nil or how == "" then return file end
+      return { read = function(): (string) | (nil, Failure)
+        if how == "lost" then return nil, Failure.system(sys.ECONNRESET, path) end
+        waits = true
+        local _, why = Clock.sleep(Clock.seconds(60))
+        return nil, why or Failure.new("it did not end")
+      end }
+    end))
+    local function start(): Files.Set, Directory.Served
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", service = function(_: string): string
+        return tmp .. "/n"
+      end }))
+      return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
+    end
+    local agents, served = start()
+    local talk = begin(tmp .. "/agent", "echo")
+    local first = ask(talk, "one"):match("files/(%w+%.png)")!
+    comes(talk .. "/status", IDLE)
+    how = "slow"
+    assert(Fs.write(talk .. "/cons", "two"))
+    while not waits do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    served:close()
+    agents:close()
+    how = ""
+    agents, served = start()
+    comes(talk .. "/status", IDLE)
+    local second = assert(Fs.read(talk .. "/cons")):match("files/(%w+%.png)")!
+    local there = table.concat(assert(Fs.list(talk .. "/files")), " ")
+    assert(second ~= first and there:find(first, 1, true) ~= nil and there:find(second, 1, true) ~= nil, there)
+    assert(not service.closed)
+    served:close()
+    agents:close()
+    talks.close()
+  end)
 end

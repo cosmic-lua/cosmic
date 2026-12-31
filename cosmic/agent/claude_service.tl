@@ -48,13 +48,18 @@ local MACHINE <const>: {string} = { "--allowedTools=mcp__machine__*", '--mcp-con
 --- The prefix that Claude Code gives the name of a tool of the machine.
 local TOOL <const> = "mcp__machine__"
 
---- Returns the text of a tool's result.
-local function text_of(content?: Json.Value): string
+--- Returns the text of a tool's result. An image in it is put in the files of the conversation, and the text links it.
+local function text_of(turn: AgentService.Turn, content?: Json.Value): string
   if content is string then return content end
   local out: mut {string} = {}
   for _, item in ipairs(Json.array_of(content) or {}) do
     local part = object(item)
-    out[#out + 1] = Json.string_of(part["text"]) or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+    local words = Json.string_of(part["text"]) or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+    if part["type"] == "image" then
+      local link, why = turn:keep_image(part)
+      words = if link ~= nil then link else "[image: " .. tostring(why) .. "]" end
+    end
+    out[#out + 1] = words
   end
   return table.concat(out, "\n")
 end
@@ -130,7 +135,7 @@ local function tell(turn: AgentService.Turn, content?: Json.Value): (true) | (ni
       local name = Json.string_of(block["name"]) or ""
       told, why = turn:call(Json.string_of(block["id"]) or "", if name:sub(1, #TOOL) == TOOL then name:sub(#TOOL + 1) else name end, object(block["input"]))
     elseif block["type"] == "tool_result" then
-      told, why = turn:result(Json.string_of(block["tool_use_id"]) or "", text_of(block["content"]), block["is_error"] == true)
+      told, why = turn:result(Json.string_of(block["tool_use_id"]) or "", text_of(turn, block["content"]), block["is_error"] == true)
     end
     if told == nil then return nil, why! end
   end
@@ -299,6 +304,8 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
     settings = { tools = "own" },
     tools = { "own", "machine" },
     answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+      local content, unread = turn:content()
+      if content == nil then return nil, unread end
       local machine = has_tools(turn, "machine")
       if machine then
         -- Without its tools, the model would answer as if it had none.
@@ -314,7 +321,7 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
           request = { subtype = "initialize", sdkMcpServers = Json.array({ "machine" }) } })
         if begun == nil then return nil, unbegun end
       end
-      local sent, unsent = send(program, turns, { type = "user", message = { role = "user", content = Json.array({ { type = "text", text = turn.text } }) } })
+      local sent, unsent = send(program, turns, { type = "user", message = { role = "user", content = Json.array(content) } })
       if sent == nil then return nil, unsent end
       return follow(turn, program, turns)
     end,

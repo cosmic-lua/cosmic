@@ -9,7 +9,7 @@
 --- The files, in the folder where the service is mounted:
 ---
 --- - `new/ctl` is the `ctl` of a new conversation: each open of it takes a new id. Its first line is `id ID`. The
----   conversation is kept from the first setting or text on. One that has none is gone when the service ends.
+---   conversation is kept from the first setting, file or text on. One that has none is gone when the service ends.
 --- - `ID/ctl` has a `name value` on each line: `model`, `effort`, `tools` and `dir`, for the next text. It takes the same
 ---   lines, and the commands `stop`, `clear`, `archive` and `delete`.
 ---   `stop` ends the answer, and the texts that wait get none. `clear` does this too, and the agent forgets the
@@ -33,6 +33,9 @@
 ---   each line, the agent's requests in what it reads, and its answers in what it writes. A second program that opens it
 ---   takes its place. A read waits, and finds the end once another program has the file. Without such a program, a call
 ---   fails, and says why. [`cosmic.agent.files`] is one.
+--- - `ID/files/` has the images of the conversation, and takes a file with any name. A text that has the Markdown image
+---   link `![](files/shot.png)` gives the agent that image at that place, so write the file first. The agent gets what the
+---   file has when its turn comes to the text, so give each image a new name. An image that a tool gives the agent is put here, and the log has such a link to it.
 --- - `confirm` has the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on a line for
 ---   each, where `talk` is the conversation. A program that opens it reads those that wait now, and then each new one as it
 ---   comes. After a write it reads those that still wait again. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
@@ -63,13 +66,16 @@
 --- starts again ([`cosmic.service.collection`]).
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Collection = require("cosmic.service.collection")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Linked = require("cosmic.agent.linked")
 local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
 local Service = require("cosmic.service")
 local String = require("cosmic.string")
 local Time = require("cosmic.time")
@@ -367,6 +373,12 @@ local record AgentService
     --- message with no `id` gets an empty object. Returns nil and a Failure if no program has them, or if it goes away
     --- first.
     mcp: function(self: Turn, message: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+    --- Returns the text as content blocks of the Messages API, with each image of `ID/files/` right after its link. Returns
+    --- nil and a Failure if a file that the text links as an image is not one that a model takes ([`Attachment.new`]).
+    content: function(self: Turn): ({Json.Value}) | (nil, Failure)
+    --- Keeps an image that the agent has, such as one that a tool gave, in `ID/files/`. `block` is that image as
+    --- a content block of the Messages API. Returns the Markdown link to it, for [`result`] or [`reply`].
+    keep_image: function(self: Turn, block: {string: Json.Value}): (string) | (nil, Failure)
     --- Says what the answer used of one model.
     usage: function(self: Turn, usage: Usage): (true) | (nil, Failure)
   end
@@ -463,6 +475,28 @@ local class Turn is AgentService.Turn
   --- Sends a message to the tools of the machine.
   function mcp(self, message: Object): (Object) | (nil, Failure)
     return self.talk.tools:send(message)
+  end
+
+  --- Returns the text with its images.
+  function content(self): ({Json.Value}) | (nil, Failure)
+    return Linked.content(self.text, function(name: string): (string | false) | (nil, Failure)
+      return self.talk.entry:read_file(name)
+    end)
+  end
+
+  --- Keeps an image, and returns the link to it.
+  function keep_image(self, block: Object): (string) | (nil, Failure)
+    local source = object(block["source"])
+    local bytes, garbled = Codec.unbase64(Json.string_of(source["data"]) or "")
+    if bytes == nil then return nil, garbled end
+    local id, undrawn = Rand.id()
+    if id == nil then return nil, undrawn end
+    local kind = (Json.string_of(source["media_type"]) or ""):match("^image/(%w+)$")
+    if kind == nil then return nil, Failure.new("the block has no image") end
+    local name = id .. "." .. kind
+    local kept, unkept = self.talk.entry:write_file(name, bytes)
+    if kept == nil then return nil, unkept end
+    return Linked.link(name)
   end
 
   --- Puts what the answer used in the log.
@@ -731,6 +765,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       mcp = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
         return talk.tools:open(how)
       end }),
+      files = talk.entry:files(),
       log = Service.file(talk.entry:file()),
       event = Service.file(talk.entry:event("log")),
     }

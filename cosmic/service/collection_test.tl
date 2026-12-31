@@ -23,6 +23,7 @@ local function served(tmp: string, body: function(string, {string: boolean}))
       return {
         log = Service.file(entry:file()),
         event = Service.file(entry:event("log")),
+        files = entry:files(),
         ctl = Service.control(function(): string return entry.id .. " " .. entry.state end,
           function(name: string, value: string): (true) | (nil, Failure)
             if name == "add" then return entry:append(value) end
@@ -98,7 +99,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
     assert(#assert(Fs.list(at)) == 5, "the entries, new and archive")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
-    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl event log")
+    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl event files log")
   end)
 end
 
@@ -206,5 +207,26 @@ local function test_another_database_is_refused(tmp: string)
       return {}
     end)
     assert(none == nil, tostring(why))
+  end)
+end
+
+local function test_an_entry_takes_files(tmp: string)
+  local id = ""
+  served(tmp, function(at: string, _: {string: boolean})
+    id = begun(at)
+    local files = at .. "/" .. id .. "/files"
+    assert(#assert(Fs.list(files)) == 0)
+    local none, why = Fs.read(files .. "/b.png")
+    assert(none == nil and why.errno == sys.ENOENT, tostring(why))
+    assert(Fs.write(files .. "/b.png", "old"))
+    assert(Fs.write(files .. "/b.png", "\0b\255"))
+    assert(Fs.write(files .. "/a b", ""))
+  end)
+  served(tmp, function(at: string, _: {string: boolean})
+    local files = at .. "/" .. id .. "/files"
+    assert(table.concat(assert(Fs.list(files)), ",") == "a b,b.png")
+    assert(Fs.read(files .. "/b.png") == "\0b\255" and Fs.read(files .. "/a b") == "")
+    assert(Fs.append(at .. "/" .. id .. "/ctl", "delete\n"))
+    assert(Fs.stat(files) == nil)
   end)
 end
