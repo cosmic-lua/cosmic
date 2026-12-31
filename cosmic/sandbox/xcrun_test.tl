@@ -1,6 +1,6 @@
 --- cosmic.sandbox.xcrun chooses the developer directory, tools and SDK that a Mac's own xcode-select and xcrun chose.
 --- What they answered on Macs set up in different ways is recorded in testdata/xcrun/cases.json
---- (`bin/cosmic testdata/xcrun/record.tl NAME` records a Mac's), and the test replays it, so no program runs and
+--- (`bin/cosmic internal/build/write_xcrun_cases.tl NAME` records a Mac's), and the test replays it, so no program runs and
 --- every host checks every setup.
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")

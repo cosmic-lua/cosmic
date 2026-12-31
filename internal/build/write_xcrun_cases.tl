@@ -1,7 +1,7 @@
 --- Records which developer directory, tools and SDK this Mac's own commands choose, as the case NAME of
 --- testdata/xcrun/cases.json, which cosmic/sandbox/xcrun_test.tl replays on every host:
 ---
----     bin/cosmic testdata/xcrun/record.tl NAME
+---     bin/cosmic internal/build/write_xcrun_cases.tl NAME
 ---
 --- A case of the same name is replaced and the others are kept. A case is the Mac as it is: what `xcode-select -s`
 --- chose, if anything, and which of Xcode and the Command Line Tools are installed. This changes no setting.
@@ -69,7 +69,7 @@ end
 
 local name = ...
 if type(name) ~= "string" then
-  error("usage: bin/cosmic testdata/xcrun/record.tl NAME (on a Mac)")
+  error("usage: bin/cosmic internal/build/write_xcrun_cases.tl NAME (on a Mac)")
 end
 if not Sandbox.on_macos() then error("only a Mac has xcrun") end
 
