@@ -59,7 +59,7 @@ local class Entry
   mut deleted: boolean
   --- The database. Leave it to the functions here.
   db: Sqlite.Handle
-  --- Wakes the readers that wait at the end of the log.
+  --- Wakes those that wait for more of the log.
   grown: Poll.Notifier
 
   --- Puts the entry in the database, if it is not there.
@@ -126,15 +126,14 @@ local class Entry
     return ""
   end
 
-  --- Returns at most `count` bytes of the log from the offset `at`. At the end it waits for more,
-  --- and returns "" once the entry is deleted.
-  function read(self, at: integer, count: integer): (string) | (nil, Failure)
+  --- Waits until the log has more than `at` bytes, and returns true, or false once the entry is deleted.
+  function more(self, at: integer): (boolean) | (nil, Failure)
     while at >= self.size do
-      if self.deleted then return "" end
+      if self.deleted then return false end
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
-    return self:part(at, count)
+    return true
   end
 
   --- Returns at most `count` bytes of the log from the offset `at`, "" at the end.
@@ -170,15 +169,11 @@ local class Entry
     end }
   end
 
-  --- Returns the log as a file that waits at its end for more. It has the bytes of [`Entry.file`] at the same offsets.
-  function follow(self): Directory.File
-    return { mode = 0x124, modified = function(): integer return self.changed end, size = function(): integer
-      return self.size
-    end, open = function(_: Directory.How): Directory.Open
-      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
-        return self:read(at, count)
-      end }
-    end }
+  --- Returns the file `event` for the log, which is the file `name` ([`Service.event`]). It ends once the entry is deleted.
+  function event(self, name: string): Directory.File
+    return Service.event(name, function(): integer return self.size end, function(at: integer): (boolean) | (nil, Failure)
+      return self:more(at)
+    end)
   end
 
   --- Takes the entry out of the listing, and puts it in `archive/`. Nothing of it is deleted.
@@ -199,7 +194,7 @@ local class Entry
     return true
   end
 
-  --- Deletes the entry, with its state and its log. Its paths are gone, a reader that waits finds the end, and nothing can
+  --- Deletes the entry, with its state and its log. Its paths are gone, a reader of `event` finds the end, and nothing can
   --- be added. It cannot be undone.
   function delete(self): (true) | (nil, Failure)
     if self.deleted then return true end

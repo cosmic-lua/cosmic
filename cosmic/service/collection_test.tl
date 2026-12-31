@@ -22,7 +22,7 @@ local function served(tmp: string, body: function(string, {string: boolean}))
       made[entry.id] = true
       return {
         log = Service.file(entry:file()),
-        follow = Service.file(entry:follow()),
+        event = Service.file(entry:event("log")),
         ctl = Service.control(function(): string return entry.id .. " " .. entry.state end,
           function(name: string, value: string): (true) | (nil, Failure)
             if name == "add" then return entry:append(value) end
@@ -69,16 +69,16 @@ local function test_an_entry_is_there_again_with_the_same_bytes(tmp: string)
   end)
 end
 
-local function test_a_log_ends_and_its_follow_waits(tmp: string)
+local function test_a_log_ends_and_event_waits(tmp: string)
   served(tmp, function(at: string, _: {string: boolean})
     local entry = at .. "/" .. begun(at)
     local late = ""
-    local reader = Poll.spawn(function() late = piece(entry .. "/follow", 0, 100) end)
+    local reader = Poll.spawn(function() late = piece(entry .. "/event", 0, 100) end)
     assert(Clock.sleep(Clock.ms(10)))
     assert(late == "" and not reader:has_ended())
     assert(Fs.append(entry .. "/ctl", "add now\n"))
     assert(reader:join())
-    assert(late == "now", late)
+    assert(late == '{"file":"log","size":3}\n', late)
     assert(Fs.read(entry .. "/log") == "now", "it ends")
     assert(assert(Fs.stat(entry .. "/log")).size == 3)
     assert(piece(entry .. "/log", 3, 100) == "")
@@ -98,7 +98,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
     assert(#assert(Fs.list(at)) == 5, "the entries, new and archive")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
-    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl follow log")
+    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl event log")
   end)
 end
 
@@ -140,13 +140,13 @@ local function test_a_deleted_entry_is_gone(tmp: string)
     assert(Fs.append(entry .. "/ctl", "add one\n"))
     assert(Fs.append(at .. "/" .. other .. "/ctl", "add two\n"))
     local all = ""
-    local reader = Poll.spawn(function() all = assert(Fs.read(entry .. "/follow")) end)
+    local reader = Poll.spawn(function() all = assert(Fs.read(entry .. "/event")) end)
     local ctl = assert(sys.open(entry .. "/ctl", sys.O_WRONLY))
     assert(Clock.sleep(Clock.ms(10)))
     assert(not reader:has_ended())
     assert(Fs.append(entry .. "/ctl", "delete\n"))
     assert(reader:join())
-    assert(all == "one" or all == "", all)
+    assert(all == "", all)
     assert(Fs.stat(entry) == nil)
     local wrote, why = sys.write(ctl, "add more\n")
     local _, _ = sys.close(ctl)
