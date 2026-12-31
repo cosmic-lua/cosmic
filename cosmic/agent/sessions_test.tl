@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 13)
+  assert(version:integer(1) == 16)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -198,12 +198,14 @@ local function test_a_session_is_deleted_with_all_it_has(tmp: string)
     assert(Sessions.output(db, id, { tool = "run", input = "{}", text = "needle " .. id, is_error = false, call = "c1" }))
     assert(Sessions.keep_allowed(db, id, "push", "x"))
     assert(Sessions.keep_push(db, id, "o/r", "b", "c"))
-    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }))
+    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false }))
+    assert(Sessions.log(db, id, 0, "one\n") and Sessions.log(db, id, 4, "two\n"))
+    assert(Sessions.logged(db, id) == 8 and Sessions.log_part(db, id, 2, 4) == "e\ntw")
   end
   assert(Sessions.delete(db, "gone1"))
   assert(Sessions.began(db, "gone1") == false and Sessions.began(db, "kept1") == 1)
-  for _, name in ipairs({ "messages", "outputs", "pushed", "allowed", "served" }) do
-    local row = assert(db:one("SELECT count(*), min(session) FROM " .. name))
+  for _, name in ipairs({ "messages", "outputs", "pushed", "allowed", "served", "logs" }) do
+    local row = assert(db:one("SELECT count(DISTINCT session), min(session) FROM " .. name))
     assert(row:integer(1) == 1 and row:text(2) == "kept1", name)
   end
   -- The index of the outputs has the other one alone.

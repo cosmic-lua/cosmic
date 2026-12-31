@@ -3,11 +3,14 @@
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Files = require("cosmic.agent.files")
 local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local AgentService = require("cosmic.agent.service")
@@ -16,6 +19,7 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Tools = require("cosmic.agent.tools")
 local _ = require("internal.build.agent_files_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -37,18 +41,18 @@ local record Machine
 end
 
 --- Runs `body` with a machine whose agent `echo` answers with `answer`.
-local function machine(tmp: string, answer: Answers, body: function(Machine))
+local function machine(tmp: string, answer: Answers, body: function(Machine), tools?: {Tools.Tool})
   Poll.run(function()
     local socket = Net.unix(tmp .. "/s.sock")
     local kept = tmp .. "/kept.db"
     local function serve(): AgentService.Conversations, Directory.Served
-      local talks = assert(AgentService.new({ answers = answer }, kept))
+      local talks = assert(AgentService.new({ answers = answer, tools = { "machine" } }, kept))
       return talks, assert(Directory.listen(socket, talks.at))
     end
     local talks, service = serve()
     local mount <close> = assert(Directory.mount(tmp .. "/n", socket))
     local function start(): Files.Set, Directory.Served
-      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", service = function(_: string): string
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", tools = tools, service = function(_: string): string
         return tmp .. "/n"
       end }))
       return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
@@ -107,6 +111,24 @@ local function has(path: string, want: string)
   assert(said == want, path .. " says:\n" .. said)
 end
 
+--- Returns the transcript of `talk` without its times.
+local function body_of(talk: string): string
+  return (assert(Fs.read(talk .. "/body")):gsub("%d+%-%d%d%-%d%dT%d%d:%d%d:%d%dZ\n\n", ""))
+end
+
+--- Checks that the transcript of `talk` is `want`, without its times.
+local function says(talk: string, want: string)
+  local said = body_of(talk)
+  assert(said == want, said)
+end
+
+--- Waits until the file at `path` says `want`.
+local function comes(path: string, want: string)
+  while Fs.read(path) ~= want do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
 --- What `status` says of a conversation that has no answer to give.
 local IDLE <const> = '{"state":"idle","waiting":0}\n'
 
@@ -129,7 +151,7 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     assert(ask(talk, "What is\nhere?") == "Let me look.Two files, says tiny")
     local body = "> What is\n> here?\n\nLet me look.\n\n```call\nrun {\"code\":\"What is\\nhere?\"}\n```\n\n```result\ntwo\nfiles\n```\n\nTwo files, says tiny\n"
     for _ = 1, 2 do
-      has(talk .. "/body", body)
+      says(talk, body)
       has(talk .. "/status", IDLE)
       has(m.at .. "/index", '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","state":"idle"}\n')
       assert(Fs.read(talk .. "/cons") == "Let me look.Two files, says tiny")
@@ -157,6 +179,167 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     end
     assert(ask(talk, "Back?") == "Let me look.Two files, says large")
     assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 5)
+  end)
+end
+
+--- The log is that of the service, byte for byte, over a start of the machine in the middle of an answer. `event` waits for
+--- more also while the agent is idle, so a program that only reads has what another one asks.
+local function test_all_who_read_the_log_have_the_same_lines(tmp: string)
+  local goes_on: mut {Channel.Queue<boolean>} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("one "))
+    assert(turn:reply("two "))
+    assert(turn:call("c1", "run", turn.text))
+    assert(turn:reply("three "))
+    assert(goes_on[1]!:receive() == true)
+    assert(turn:result("c1", "ok", false))
+    return turn:reply("four")
+  end, function(m: Machine)
+    goes_on[1] = Channel.new({ capacity = 2 })
+    local talk = begin(m.at, "echo")
+    has(talk .. "/log", "")
+    local event = assert(sys.open(talk .. "/event", sys.O_RDONLY))
+    local log = assert(sys.open(talk .. "/log", sys.O_RDONLY))
+    local got = ""
+    --- Reads on until there is `want`.
+    local function follows(want: string)
+      while got:find(want, 1, true) == nil do
+        local more = assert(sys.pread(log, 100, #got))
+        got = got .. more
+        if more == "" then
+          assert(assert(sys.read(event, 100)):find('^{"file":"log","size":%d+}\n$') ~= nil)
+        end
+      end
+    end
+    for _, text in ipairs({ "first", "second" }) do
+      local asks = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(5)))
+        assert(goes_on[1]!:send(true))
+        assert(ask(talk, text) == "one two three four")
+      end)
+      follows('"text":"' .. text .. '"')
+      follows('"kind":"end"}\n')
+      got = got:gsub('"kind":"end"', '"kind":"END"')
+      assert(asks:join())
+    end
+    got = got:gsub('"kind":"END"', '"kind":"end"')
+    has(talk .. "/log", got)
+    assert(sys.close(event))
+    assert(sys.close(log))
+    local theirs: mut {string} = {}
+    for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if name:find("%d") ~= nil then theirs[#theirs + 1] = name end
+    end
+    assert(#theirs == 1)
+    -- Now with a start of the machine, when a part of the lines is not kept yet.
+    assert(Fs.write(talk .. "/cons", "third"))
+    while assert(Fs.read(talk .. "/log")):find("three ", #got + 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local part = assert(Fs.read(talk .. "/log"))
+    m.again(function() end)
+    event = assert(sys.open(talk .. "/event", sys.O_RDONLY))
+    local lets = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(goes_on[1]!:send(true))
+    end)
+    -- A reader goes on where it stopped.
+    while #assert(Fs.read(talk .. "/log")) == #part do
+      assert(assert(sys.read(event, 100)) ~= "")
+    end
+    assert(assert(Fs.read(talk .. "/log")):sub(#part + 1):find('^{"line":%d+,"turn":3,') ~= nil)
+    assert(lets:join())
+    assert(sys.close(event))
+    assert(Fs.read(talk .. "/cons") == "one two three four")
+    comes(talk .. "/status", IDLE)
+    has(talk .. "/log", assert(Fs.read(tmp .. "/n/" .. theirs[1]! .. "/log")))
+  end)
+end
+
+--- The time of an answer is that of its first line in the log, also while the answer comes and after a start of the machine.
+--- A call and what it gave stay together.
+local function test_the_transcript_has_the_times(tmp: string)
+  local goes_on: mut {Channel.Queue<boolean>} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:usage({ model = "m" }))
+    assert(Clock.sleep(Clock.ms(1100)))
+    assert(turn:reply("one "))
+    assert(goes_on[1]!:receive() == true)
+    assert(turn:call("c1", "run", turn.text))
+    assert(turn:result("c1", "ok", false))
+    return turn:reply("two")
+  end, function(m: Machine)
+    goes_on[1] = Channel.new({ capacity = 1 })
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "count"))
+    while assert(Fs.read(talk .. "/log")):find("one ", 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local early = assert(Fs.read(talk .. "/body"))
+    local times: mut {string} = {}
+    for at in assert(Fs.read(talk .. "/log")):gmatch('"at":"([^".]*)') do
+      times[#times + 1] = at .. "Z\n\n"
+    end
+    assert(early == times[1]! .. "> count\n\n" .. times[3]! .. "one \n", early)
+    -- The seconds of the rest are others.
+    m.again(function() assert(Clock.sleep(Clock.ms(1100))) end)
+    assert(goes_on[1]!:send(true))
+    comes(talk .. "/status", IDLE)
+    has(talk .. "/body", early .. "\n```call\nrun \"count\"\n```\n\n```result\nok\n```\n\ntwo\n")
+  end)
+end
+
+--- What a reader of the log has seen stays there, also if this program is gone in the middle of an answer and the service then
+--- has the conversation no more.
+local function test_the_log_keeps_what_was_read(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    for i = 1, 20 do
+      assert(turn:reply("piece " .. tostring(i) .. " "))
+    end
+    local slept, why = Clock.sleep(Clock.seconds(30))
+    if slept == nil then return nil, why end
+    return true
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "go"))
+    while assert(Fs.read(talk .. "/log")):find("piece 20", 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local seen = assert(Fs.read(talk .. "/log"))
+    m.again(function() m.forget() end)
+    while assert(Fs.read(talk .. "/status")):find('"idle"', 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    local all = assert(Fs.read(talk .. "/log"))
+    assert(all:sub(1, #seen) == seen and all:sub(#seen + 1):find('^{[^\n]*"kind":"end","why":"the conversation at echo[^\n]*}\n$') ~= nil, all)
+    assert(body_of(talk):find("piece 20", 1, true) ~= nil)
+  end)
+end
+
+--- Who waits on `event` has what another program sends to the service itself, also after a start when nothing goes on.
+local function test_event_tells_what_the_service_was_sent(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply("said " .. turn.text)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(ask(talk, "one") == "said one")
+    comes(talk .. "/status", IDLE)
+    m.again(function() end)
+    local before = #assert(Fs.read(talk .. "/log"))
+    local event = assert(sys.open(talk .. "/event", sys.O_RDONLY))
+    local reads = Poll.spawn(function()
+      local got = ""
+      while got:find('"kind":"end"', 1, true) == nil do
+        assert(assert(sys.read(event, 100)) ~= "")
+        got = assert(Fs.read(talk .. "/log")):sub(before + 1)
+      end
+      assert(got:find("said two", 1, true) ~= nil, got)
+    end)
+    for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if name:find("%d") ~= nil then assert(Fs.write(tmp .. "/n/" .. name .. "/cons", "two")) end
+    end
+    assert(reads:join())
+    assert(sys.close(event))
   end)
 end
 
@@ -189,7 +372,7 @@ local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
     end
     local answer = "one \n\n```call\nrun \"%s\"\n```\n\n```result\nok\n```\n\ntwo three"
     local want = "> count\n\n" .. answer:format("count") .. "\n\n> again\n\n" .. answer:format("again") .. "\n"
-    has(talk .. "/body", want)
+    says(talk, want)
     has(talk .. "/cons", "one two three")
   end)
 end
@@ -214,7 +397,7 @@ local function test_a_failure_has_its_reason(tmp: string)
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("no more words", 1, true) ~= nil, tostring(why))
     has(talk .. "/status", '{"state":"idle","waiting":0,"why":"no more words"}\n')
-    has(talk .. "/body", "> hello\n\nso far\n")
+    says(talk, "> hello\n\nso far\n")
     -- A service that has the conversation no more.
     assert(Fs.write(talk .. "/cons", "wait"))
     local cons = assert(Fs.open_read(talk .. "/cons"))
@@ -223,23 +406,18 @@ local function test_a_failure_has_its_reason(tmp: string)
     local _, lost = cons:read(100)
     assert(tostring(lost):find("the conversation at echo", 1, true) ~= nil, tostring(lost))
     assert(cons:close())
-    local body = assert(Fs.read(talk .. "/body"))
+    local last = assert(assert(Fs.read(talk .. "/log")):match("([^\n]*)\n$"))
+    assert(last:find('"kind":"end","why":"the conversation at echo', 1, true) ~= nil, last)
+    local body = body_of(talk)
     assert(body:sub(-#"> wait\n\nso far\n") == "> wait\n\nso far\n", body)
   end)
-end
-
---- Waits until the file at `path` says `want`.
-local function comes(path: string, want: string)
-  while Fs.read(path) ~= want do
-    assert(Clock.sleep(Clock.ms(1)))
-  end
 end
 
 local ASKS <const> = '{"state":"asking","waiting":0}\n'
 
 local function test_a_question_and_a_stop(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
-    local verdict, why = turn:question("c1", "run", { line = "ls" })
+    local verdict, why = turn:question("c1", "run", { line = "ls", xs = Json.array({ 1, Json.null }) })
     if verdict == nil then return nil, why end
     return turn:reply(if verdict.allowed then "yes" else "no, " .. verdict.words end)
   end, function(m: Machine)
@@ -254,7 +432,7 @@ local function test_a_question_and_a_stop(tmp: string)
     local _, refused = Fs.write(talk .. "/ctl", "allow c1\n")
     assert(tostring(refused):find("no such command: allow", 1, true) ~= nil, tostring(refused))
     local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDWR))
-    local line = '{"id":"c1","input":{"line":"ls"},"name":"run","talk":"' .. id .. '"}\n'
+    local line = '{"id":"c1","input":{"line":"ls","xs":[1,null]},"name":"run","talk":"' .. id .. '"}\n'
     assert(sys.read(confirm, 1000) == line)
     assert(sys.write(confirm, "deny " .. id .. " c1 not now\n"))
     has(talk .. "/cons", "no, not now")
@@ -276,7 +454,7 @@ local function test_a_question_and_a_stop(tmp: string)
     assert(Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n"))
     has(talk .. "/cons", "yes")
     comes(talk .. "/status", IDLE)
-    has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> three\n\n> four\n\nyes\n")
+    says(talk, "> one\n\nno, not now\n\n> two\n\n> three\n\n> four\n\nyes\n")
     assert(Fs.write(talk .. "/cons", "five"))
     comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
@@ -380,7 +558,7 @@ local function test_a_service_that_was_killed(tmp: string)
 end
 
 --- An agent that asks again with the same id has each question in `confirm`, and one that was decided at the service itself
---- goes from there with the next answer to it.
+--- goes from there too.
 local function test_a_question_again_and_one_decided_elsewhere(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     for _ = 1, 4 do
@@ -401,10 +579,7 @@ local function test_a_question_again_and_one_decided_elsewhere(tmp: string)
     local id = assert(assert(sys.read(there, 1000)):match('"talk":"(%w+)"'))
     assert(sys.write(there, "allow " .. id .. " c1\n"))
     assert(sys.close(there))
-    has(talk .. "/status", ASKS)
-    local _, why = Fs.write(m.at .. "/confirm", "allow " .. talk:sub(-8) .. " c1\n")
-    assert(tostring(why):find("no call waits", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", '{"state":"busy","waiting":0}\n')
+    comes(talk .. "/status", '{"state":"busy","waiting":0}\n')
     assert(Fs.write(talk .. "/ctl", "stop\n"))
   end)
 end
@@ -455,11 +630,17 @@ local function test_a_conversation_is_deleted(tmp: string)
     assert(Fs.write(talk .. "/cons", "two"))
     comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
+    local event <close> = assert(Fs.open_read(talk .. "/event"))
     local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
     assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
     assert(Fs.write(talk .. "/ctl", "delete\n"))
     local _, why = cons:read(100)
     assert(tostring(why):find("the conversation was deleted", 1, true) ~= nil, tostring(why))
+    -- Who waits finds the end.
+    repeat
+      local more = event:read(100000)
+      assert(more ~= nil)
+    until more == false
     for _ = 1, 2 do
       assert(Fs.read(talk .. "/body") == nil)
       assert(table.concat(assert(Fs.list(m.at)), " "):find(talk:sub(-8), 1, true) == nil)
@@ -496,7 +677,7 @@ local function test_a_close_while_a_text_is_sent(tmp: string)
       assert(writing:join())
     end
     comes(talk .. "/status", IDLE)
-    local body = assert(Fs.read(talk .. "/body"))
+    local body = body_of(talk)
     for i = 0, 5 do
       local _, count = body:gsub("> text " .. tostring(i) .. "\n", "")
       assert(count == 1, body)
@@ -522,8 +703,357 @@ local function test_a_machine_that_is_killed(tmp: string)
     assert(first:stop(sys.SIGKILL))
     assert(goes_on:send(true))
     local second = assert(Child.run({ program, tmp .. "/agents.db", tmp .. "/agent", tmp .. "/s.sock", "read" }, { stdout = "capture", timeout_ns = Clock.seconds(30) }))
-    assert(second.stdout == tostring(id) .. "\n> tell me\n\nbefore after\n\n", second.stdout)
+    local shown = second.stdout!:gsub("%d+%-%d%d%-%d%dT%d%d:%d%d:%d%dZ\n\n", "")
+    assert(shown == tostring(id) .. "\n> tell me\n\nbefore after\n\n", shown)
     service:close()
+    talks.close()
+  end)
+end
+
+--- Asks the machine by MCP, as an agent does, and returns the text of what the tool gave.
+local function called(turn: AgentService.Turn, id: string, name: string, input: Json.Value): (string) | (nil, Failure)
+  local got, why = turn:mcp({ jsonrpc = "2.0", id = id, method = "tools/call",
+    params = { name = name, arguments = input, _meta = { ["claudecode/toolUseId"] = id } } })
+  if got == nil then return nil, why end
+  assert(got["id"] == id)
+  local result = assert(Json.object_of(got["result"]))
+  return assert(Json.string_of(assert(Json.object_of(assert(Json.array_of(result["content"]))[1]))["text"]))
+end
+
+local NOTHING <const>: {string: Json.Value} = {}
+
+--- A tool that says its word, and one that waits until it is stopped.
+local function tools_that(log: mut {string}): {Tools.Tool}
+  local function tool(name: string, run: function(input: Tools.Object, context: Tools.Context): Tools.Result): Tools.Tool
+    return { name = name, snippet = "", guidelines = {}, description = "It is " .. name, schema = { type = "object" }, run = run }
+  end
+  return {
+    tool("say", function(input: Tools.Object, context: Tools.Context): Tools.Result
+      return { text = (Json.string_of(input["word"]) or "") .. " in " .. context.cwd, raw = "all of it", is_error = false }
+    end),
+    tool("wait", function(_: Tools.Object, context: Tools.Context): Tools.Result
+      log[#log + 1] = "waits"
+      while not context.stopped!() do
+        if Clock.sleep(Clock.ms(1)) == nil then break end
+      end
+      log[#log + 1] = "stopped"
+      -- As a program that takes a while to end.
+      Poll.shielded(function() assert(Clock.sleep(Clock.ms(20))) end)
+      return { text = "", is_error = true }
+    end),
+  }
+end
+
+local function test_an_agent_uses_the_tools_of_the_machine(tmp: string)
+  local log: mut {string} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "wait" then
+      local _, why = called(turn, "c2", "wait", { word = "" })
+      return nil, why or Failure.new("it did not wait")
+    end
+    local begun = assert(turn:mcp({ jsonrpc = "2.0", id = 0, method = "initialize", params = { protocolVersion = "2025-06-18" } }))
+    assert(assert(Json.object_of(begun["result"]))["protocolVersion"] == "2025-06-18" and begun["id"] == 0)
+    assert(turn:mcp({ jsonrpc = "2.0", method = "notifications/initialized" }))
+    local listed = assert(Json.encode(assert(turn:mcp({ jsonrpc = "2.0", id = "l", method = "tools/list" }))))
+    assert(listed:find('"It is say"', 1, true) ~= nil and listed:find('"inputSchema":{"type":"object"}', 1, true) ~= nil, listed)
+    -- Longer than one message of the file protocol.
+    local long = ("x"):rep(300000)
+    assert(turn:call("c1", "say", { word = "long" }))
+    local said, why = called(turn, "c1", "say", { word = long })
+    if said == nil then return nil, why end
+    assert(turn:result("c1", said, false))
+    local output = said:match('^%[The whole output is kept as output (%w+)')
+    assert(output ~= nil and said:sub(-#long - 9) == long .. " in /home", said:sub(1, 300))
+    return turn:reply("done")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    assert(ask(talk, "go") == "done")
+    assert(ask(talk, "go") == "done")
+    -- The whole output is there once, and not also what the agent said of it.
+    local db <close> = assert(Sqlite.open(tmp .. "/agents.db"))
+    assert(assert(db:one("SELECT group_concat(text) FROM outputs")):text(1) == "all of it,all of it")
+    -- A service that starts again gets the tools again.
+    m.restart()
+    assert(ask(talk, "go") == "done")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while #log == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("stopped", 1, true) ~= nil, tostring(why))
+    while #log < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- The next call does not wait for the one that was stopped.
+    assert(ask(talk, "go") == "done")
+    -- The machine goes away in the middle of a call.
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while #log < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    m.again(function() end)
+    local lost, why_lost = Fs.read(talk .. "/cons")
+    assert(lost == nil and tostring(why_lost):find("the machine with the tools is gone", 1, true) ~= nil, tostring(why_lost))
+    assert(ask(talk, "go") == "done")
+  end, tools_that(log))
+end
+
+--- A stop ends the call that runs and the one that waits for it. The second one never begins.
+local function test_a_stopped_call_that_waits_does_not_run(tmp: string)
+  local log: mut {string} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "next" then
+      local said, why = called(turn, "c3", "say", { word = "hi" })
+      if said == nil then return nil, why end
+      return turn:reply("done")
+    end
+    local calls: mut {Poll.Task} = {}
+    for i = 1, 2 do
+      local task = Poll.spawn(function()
+        local _, _ = called(turn, "c" .. tostring(i), "wait", NOTHING)
+      end)
+      calls[#calls + 1] = task
+    end
+    local _ended <close> = Defer.new(function()
+      for _, task in ipairs(calls) do
+        task:cancel()
+      end
+    end)
+    -- The calls begin first, and the machine takes the lines in order.
+    assert(Clock.sleep(Clock.ms(1)))
+    assert(turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" }))
+    log[#log + 1] = "both"
+    local _, why = calls[1]!:join()
+    return nil, why or Failure.new("it did not wait")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    assert(Fs.write(talk .. "/cons", "go"))
+    while #log < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    assert(ask(talk, "next") == "done")
+    assert(table.concat(log, " ") == "waits both stopped", table.concat(log, " "))
+  end, tools_that(log))
+end
+
+--- The tools come and go with the setting, with a machine that starts again, and with another program that takes them.
+local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: string)
+  local log: mut {string} = {}
+  local goes_on: mut {string: boolean} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "never" then
+      for _ = 1, 50 do
+        assert(Clock.sleep(Clock.ms(1)))
+        assert(turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" }) == nil)
+      end
+      return turn:reply("never")
+    end
+    if turn.text == "later" then
+      while goes_on[turn.text] == nil do
+        if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
+      end
+      goes_on[turn.text] = nil
+      -- A machine that starts again opens its tools without a new text.
+      while turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" }) == nil do
+        if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
+      end
+    end
+    local said, why = called(turn, "c", if turn.text == "wait" then "wait" else "say" end, { word = "hi" })
+    if said == nil then return nil, why end
+    return turn:reply("done")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    -- Without the setting, a machine that starts again gives no tools.
+    assert(Fs.write(talk .. "/cons", "never"))
+    m.again(function() end)
+    comes(talk .. "/status", IDLE)
+    assert(assert(Fs.read(talk .. "/cons")) == "never")
+    -- For a text that waits already.
+    assert(Fs.write(talk .. "/cons", "later"))
+    assert(Fs.write(talk .. "/cons", "go"))
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    goes_on["later"] = true
+    comes(talk .. "/status", IDLE)
+    assert(assert(Fs.read(talk .. "/cons")) == "done")
+    assert(Fs.write(talk .. "/cons", "later"))
+    m.again(function() goes_on["later"] = true end)
+    comes(talk .. "/status", IDLE)
+    assert(assert(Fs.read(talk .. "/cons")) == "done")
+    -- What the running answer has does not depend on what comes after it.
+    for _, line in ipairs({ "archive\n", "tools none\n" }) do
+      assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+      assert(Fs.write(talk .. "/cons", "later"))
+      assert(Fs.write(talk .. "/ctl", line))
+      m.again(function() goes_on["later"] = true end)
+      comes(talk .. "/status", IDLE)
+      assert(assert(Fs.read(talk .. "/cons")) == "done")
+    end
+    -- Another program has the file for a time.
+    local theirs = ""
+    for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if Fs.stat(tmp .. "/n/" .. name .. "/mcp") ~= nil then
+        theirs = tmp .. "/n/" .. name .. "/mcp"
+      end
+    end
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while #log == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local fd = assert(sys.open(theirs, sys.O_RDWR))
+    assert(sys.close(fd))
+    local taken, untaken = Fs.read(talk .. "/cons")
+    assert(taken == nil and tostring(untaken):find("another program opened mcp", 1, true) ~= nil, tostring(untaken))
+    -- The call that was lost still ends.
+    assert(ask(talk, "go") == "done")
+    -- With no use for them, the machine lets them go.
+    assert(Fs.write(talk .. "/ctl", "tools none\n"))
+    local none, why: string?, Failure? = "done", nil
+    while none ~= nil do
+      assert(Fs.write(talk .. "/cons", "go"))
+      none, why = Fs.read(talk .. "/cons")
+    end
+    assert(tostring(why):find("no machine has the tools", 1, true) ~= nil, tostring(why))
+  end, tools_that(log))
+end
+
+--- A null in the input of a call stays, and an output that the machine kept is there once, whatever the settings are.
+local function test_a_call_is_kept_as_it_was(tmp: string)
+  local set: mut {string: boolean} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local input: Json.Value = { xs = Json.array({ 1, Json.null, 2 }), a = Json.null }
+    assert(turn:call("c", "say", input))
+    local said, why = called(turn, "c", "say", input)
+    if said == nil then return nil, why end
+    while set[turn.text] == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(turn:result("c", said, false))
+    return turn:reply("done")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    for _, line in ipairs({ "tools machine\n", "archive\n", "tools none\n" }) do
+      assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+      assert(Fs.write(talk .. "/cons", line))
+      assert(Fs.write(talk .. "/ctl", line))
+      set[line] = true
+      comes(talk .. "/status", IDLE)
+      assert(assert(Fs.read(talk .. "/cons")) == "done")
+    end
+    local body = assert(Fs.read(talk .. "/body"))
+    local _, count = body:gsub('say {"a":null,"xs":%[1,null,2%]}', "")
+    assert(count == 3, body)
+    local db <close> = assert(Sqlite.open(tmp .. "/agents.db"))
+    assert(assert(db:one("SELECT group_concat(text) FROM outputs")):text(1) == "all of it,all of it,all of it")
+  end, tools_that({}))
+end
+
+--- An image goes to the agent with the text that links it, and the images of the agent come to the machine.
+local function test_images_go_both_ways(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local images = 0
+    local content, why = turn:content()
+    if content == nil then return nil, why end
+    for _, block in ipairs(content) do
+      if assert(Json.object_of(block))["type"] == "image" then images = images + 1 end
+    end
+    assert(turn:call("c", "look", NOTHING))
+    local source: Json.Value = { type = "base64", media_type = "image/png", data = "UE5H" }
+    assert(turn:result("c", "![](files/..%2Fstatus) seen\n" .. assert(turn:keep_image({ type = "image", source = source })), false))
+    if turn.text == "draw" then
+      -- A link can come in pieces.
+      local link = assert(turn:keep_image({ type = "image", source = source }))
+      assert(turn:reply(link:sub(1, 9)))
+      return turn:reply(link:sub(10))
+    end
+    return turn:reply(tostring(images))
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    local shot = assert(Image.encode({ width = 1, height = 1, rgba = "\1\2\3\255" }))
+    -- Before the first text, and after it.
+    assert(Fs.write(talk .. "/files/one.png", shot))
+    assert(Fs.read(talk .. "/files/one.png") == shot and table.concat(assert(Fs.list(talk .. "/files"))) == "one.png")
+    assert(ask(talk, "see ![](files/one.png)") == "1")
+    assert(Fs.write(talk .. "/files/two.png", shot))
+    assert(Fs.write(talk .. "/files/three (1).png", shot))
+    assert(ask(talk, '![a](files/three%20(1).png "x") ![](<files/three (1).png>)') == "2")
+    assert(ask(talk, "![](files/one.png)![](files/two.png)![](files/none.png)![](files/..%2Fstatus)") == "2")
+    local drawn = ask(talk, "draw"):match("^!%[%]%(files/(%w+%.png)%)$")!
+    -- Another program gives the service an image itself.
+    local theirs = ""
+    for _, one in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if Fs.stat(tmp .. "/n/" .. one .. "/files") ~= nil then theirs = tmp .. "/n/" .. one end
+    end
+    assert(Fs.write(theirs .. "/files/other.png", shot))
+    assert(ask(theirs, "![](files/other.png)") == "1")
+    while assert(Fs.read(talk .. "/body")):find("other.png", 1, true) == nil do
+      assert(ask(talk, "go on") == "0")
+    end
+    comes(talk .. "/status", IDLE)
+    local body = assert(Fs.read(talk .. "/body"))
+    assert(body:find("\n![](files/..%2Fstatus)\n", 1, true) == nil, body)
+    local name = body:match("seen\n!%[%]%(files/(%w+%.png)%)\n```\n\n!%[%]%(files/%1%)\n")!
+    -- The machine has them all without the service, and after a new start.
+    m.forget()
+    m.again(function() end)
+    assert(Fs.read(talk .. "/files/" .. name) == "PNG" and Fs.read(talk .. "/files/one.png") == shot)
+    local there = " " .. table.concat(assert(Fs.list(talk .. "/files")), " ") .. " "
+    for _, one in ipairs({ drawn, "one.png", "two.png", "three (1).png", "other.png" }) do
+      assert(there:find(" " .. one .. " ", 1, true) ~= nil, there)
+    end
+    assert(there:find("status", 1, true) == nil, there)
+  end)
+end
+
+--- An image whose copy fails is copied later: after a lost connection, and after the program ended during the copy.
+local function test_an_image_is_copied_later(tmp: string)
+  local function draws(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply(assert(turn:keep_image({ type = "image", source = { type = "base64", media_type = "image/png", data = "UE5H" } })))
+  end
+  Poll.run(function()
+    local talks = assert(AgentService.new({ answers = draws }, tmp .. "/kept.db"))
+    local how = "lost"
+    local waits = false
+    local service <close> = assert(Directory.serve(tmp .. "/n", function(path: string): Directory.File?
+      local file = talks.at(path)
+      if file == nil or path:find("/files/", 1, true) == nil or how == "" then return file end
+      return { read = function(): (string) | (nil, Failure)
+        if how == "lost" then return nil, Failure.system(sys.ECONNRESET, path) end
+        waits = true
+        local _, why = Clock.sleep(Clock.seconds(60))
+        return nil, why or Failure.new("it did not end")
+      end }
+    end))
+    local function start(): Files.Set, Directory.Served
+      local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", service = function(_: string): string
+        return tmp .. "/n"
+      end }))
+      return agents, assert(Directory.serve(tmp .. "/agent", agents.at))
+    end
+    local agents, served = start()
+    local talk = begin(tmp .. "/agent", "echo")
+    local first = ask(talk, "one"):match("files/(%w+%.png)")!
+    comes(talk .. "/status", IDLE)
+    how = "slow"
+    assert(Fs.write(talk .. "/cons", "two"))
+    while not waits do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    served:close()
+    agents:close()
+    how = ""
+    agents, served = start()
+    comes(talk .. "/status", IDLE)
+    local second = assert(Fs.read(talk .. "/cons")):match("files/(%w+%.png)")!
+    local there = table.concat(assert(Fs.list(talk .. "/files")), " ")
+    assert(second ~= first and there:find(first, 1, true) ~= nil and there:find(second, 1, true) ~= nil, there)
+    assert(not service.closed)
+    served:close()
+    agents:close()
     talks.close()
   end)
 end

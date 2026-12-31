@@ -8,7 +8,7 @@
 ---           return nil, Failure.new("no such command: " .. name)
 ---         end),
 ---         ticks = Service.file(ticks:file()),
----         follow = Service.file(ticks:follow()),
+---         event = Service.file(ticks:event("ticks")),
 ---       })
 ---     end
 ---     assert(Service.run("clock", clock))
@@ -17,10 +17,11 @@
 --- tested alone, and one part can be a folder in another.
 ---
 --- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
---- - [`Service.log`] is a text that only grows. It has two files: one that ends as any file does, for `cat` and `grep`,
----   and one that waits at its end for more.
+--- - [`Service.log`] is a text that only grows. Its file ends as any file does.
+--- - [`Service.event`] is the file that waits until such a text has grown. No other file of a log waits.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
+--- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
 --- - [`cosmic.service.commands`] has the commands of this computer as files.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
@@ -28,10 +29,35 @@
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
+
+--- The file of [`Service.event`].
+local function growth(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
+  return { mode = 0x124, open = function(_: Directory.How): Directory.Open
+    -- The size that this reader knows, and what is left of the line that says so.
+    local known, rest = size(), ""
+    return { read = function(_: integer, count: integer): (string) | (nil, Failure)
+      if rest == "" then
+        local grown, why = more(known)
+        if grown == nil then return nil, why end
+        if not grown then return "" end
+        -- Another read of the same open can have left a part of its line.
+        if rest == "" then
+          known = size()
+          rest = assert(Json.encode({ file = file, size = known })) .. "\n"
+        end
+      end
+      local given = rest:sub(1, count)
+      rest = rest:sub(count + 1)
+      return given
+    end }
+  end }
+end
 
 --- A text that only grows. Many can read it at the same time, each at its own pace.
 local class Log
@@ -68,16 +94,24 @@ local class Log
   --- Returns at most `count` bytes from the offset `at`. At the end it waits for more, and returns "" once the log has
   --- ended. Returns nil and a Failure if the log failed, or if the wait is cancelled.
   function read(self, at: integer, count: integer): (string) | (nil, Failure)
+    local there, why = self:more(at)
+    if there == nil then return nil, why end
+    return self:part(at, count)
+  end
+
+  --- Waits until the log has more than `at` bytes, and returns true. Returns false once it has ended without them. Returns
+  --- nil and a Failure if the log failed, or if the wait is cancelled.
+  function more(self, at: integer): (boolean) | (nil, Failure)
     while at >= self.size do
       if self.over then
         local why = self.why
         if why ~= nil then return nil, why end
-        return ""
+        return false
       end
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
-    return self:part(at, count)
+    return true
   end
 
   --- Returns at most `count` bytes from the offset `at` of what is there now, "" at the end.
@@ -108,14 +142,12 @@ local class Log
     end }
   end
 
-  --- Returns the log as a file that waits at its end for more, until the log has ended. It has the bytes of [`Log.file`]
-  --- at the same offsets, so a reader that was away goes on where it stopped.
-  function follow(self): Directory.File
-    return { mode = 0x124, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
-      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
-        return self:read(at, count)
-      end }
-    end }
+  --- Returns the file `event` for the log, which is the file `name` ([`Service.event`]). It ends once the log has ended,
+  --- and fails if the log did.
+  function event(self, name: string): Directory.File
+    return growth(name, function(): integer return self.size end, function(at: integer): (boolean) | (nil, Failure)
+      return self:more(at)
+    end)
   end
 end
 
@@ -173,6 +205,16 @@ local record Service
     --- Returns the entry `name`, or nil if there is none. It can find one that `names` leaves out.
     find: function(name: string): At?
   end
+
+  --- Where the files of [`Service.files`] are kept.
+  record FileStore
+    --- Returns their names, for a listing.
+    names: function(): ({string}) | (nil, Failure)
+    --- Returns the bytes of the file `name`, or false if there is none.
+    read: function(name: string): (string | false) | (nil, Failure)
+    --- Keeps `bytes` as the file `name`, in place of what it had.
+    write: function(name: string, bytes: string): (true) | (nil, Failure)
+  end
 end
 
 --- Returns the part that is the one file `file`.
@@ -211,10 +253,41 @@ function Service.folder(entries: {string: Service.At}, others?: Service.Others):
   end
 end
 
+--- Returns a folder that takes a file with any name, whole once the writer closes it. [`Directory`] makes no files, so a
+--- name that nobody wrote is there for a program that asks for it, but not in the listing, and a read of it fails.
+function Service.files(kept: Service.FileStore): Service.At
+  return Service.folder({}, {
+    names = kept.names,
+    find = function(name: string): Service.At
+      return Service.file({
+        read = function(): (string) | (nil, Failure)
+          local bytes, why = kept.read(name)
+          if bytes == nil then return nil, why end
+          if bytes == false then return nil, Failure.system(sys.ENOENT, name) end
+          return bytes
+        end,
+        write = function(bytes: string): (true) | (nil, Failure) return kept.write(name, bytes) end,
+      })
+    end,
+  })
+end
+
 --- Returns a new, empty log, in a task of [`Poll.run`].
 function Service.log(): Service.Log
   local log: Log = { pieces = {}, starts = {}, size = 0, over = false, why = nil, grown = Poll.notifier() }
   return log
+end
+
+--- Returns the file `event` that says when the file `file` beside it has grown. That file only grows, and never waits. A
+--- read of `event` waits until the file is larger than it was when `event` was opened, or than the line before said. It then
+--- gives a JSON object {file, size} on a line. So a reader opens `event`, reads the file to its end, and reads it on from there
+--- after each line of `event`. It misses nothing, and a line can be about bytes that it has. A read of `event` that was
+--- cancelled can lose its line, so read the file to its end again after that.
+---
+--- `size` returns the number of bytes now. `more` waits until there are more than `at`, and returns true, or false if no
+--- more will come, where `event` ends.
+function Service.event(file: string, size: function(): integer, more: function(at: integer): (boolean) | (nil, Failure)): Directory.File
+  return growth(file, size, more)
 end
 
 --- Returns a file of settings and commands. A read gives the text of `says`. Each line that is written calls `takes`

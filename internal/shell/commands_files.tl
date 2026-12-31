@@ -3,6 +3,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
+local Environment = require("internal.shell.environment")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -1098,7 +1099,8 @@ end
 --- The path of `name` with no link in it; nil where a part of it is missing, but for the last where `last` is false.
 local function resolved(command: Command, name: string, last: boolean, links?: integer): string?
   local path, _ = sys.realpath(command:path(name))
-  if path ~= nil or last then return path end
+  if path ~= nil then return Environment.shown(path) end
+  if last then return nil end
   -- A link to nothing leads to where that would be.
   local to, _ = Fs.readlink(command:path(name))
   if to ~= nil then
