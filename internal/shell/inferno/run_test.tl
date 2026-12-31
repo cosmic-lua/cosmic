@@ -48,6 +48,12 @@ local function test_a_prompt_goes_on_after_a_fault()
   assert(out:find("`help` describes the language\n; ; 1\n; ", 1, true) ~= nil, out)
 end
 
+local function test_a_prompt_ends_at_a_fault_where_it_is_asked_to()
+  local out, status = typed("status bad\necho here\nflag e +\n~ a b\necho no\n", home_of())
+  assert(status == 1)
+  assert(out:find("here\n", 1, true) ~= nil and out:find("no\n", 1, true) == nil, out)
+end
+
 local function test_the_profile_runs_first_and_a_block_goes_on()
   local out, status = typed("hey you\nif {~ a a} {\necho in\n}\n", home_of("prompt=('% ' '> ')\nfn hey {echo hey $1}\n"))
   assert(status == 0)

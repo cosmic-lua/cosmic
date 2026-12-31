@@ -71,7 +71,7 @@ function Run.line(words: {string}): (Run.Line) | (nil, string)
   end
   if words[at] ~= nil then line.slot = at end
   if line.text == nil and words[at] ~= nil then
-    line.file = words[at]
+    if words[at] ~= "-" then line.file = words[at] end
     at = at + 1
   end
   line.args = Syntax.from(words, at)
@@ -109,16 +109,23 @@ function Run.language(base: Shells.Shell, line: Run.Line): Session.Language
   shell:push()
   shell:own("0", { "inferno" })
   shell:own("*", line.args)
+  shell.scope.options["e"] = line.ends
   shell.scope.options["x"] = line.prints
   local function run(body: function(): string)
     local ended = true
-    local status = Shell.contained(function(): string
-      local got = rescued(base, body)
-      ended = false
-      return got
+    local status = "interrupted"
+    local ok, trouble = pcall(function()
+      status = Shell.contained(function(): string
+        local got = rescued(base, body)
+        ended = false
+        return got
+      end)
     end)
     shell.status = status
-    if ended then Flow.leave(Shell.code(status)) end
+    if not ok then error(trouble, 0) end
+    if ended or (status ~= "" and shell.scope.options["e"] == true) then
+      Flow.leave(Shell.code(status))
+    end
     base.status = Shell.code(status)
   end
   return {

@@ -228,6 +228,10 @@ after
 $ echo ${hd ()} $#{hd ()} ${tl a} ${index 9 a b}!; echo ${loaded} > /dev/null; {}; echo '['$status']'
 0 !
 []
+$ echo ${drop abcxa a-c} ${take abcxa a-c} ${drop aab a} ${take aab a}
+xa abc b aa
+$ echo ${expr 2 62 '<<' 2 x} ${expr 0 9223372036854775807 - 2 -}
+0 9223372036854775807
 ]==], "", INFERNO)
 end
 
@@ -305,7 +309,7 @@ inferno: `cosmic inferno --help` describes the language
 [1]
 $ export x
 inferno: export: this shell has no `export`; every program gets the variables: write name=value
-[1]
+[127]
 $ [ a = a ] && echo yes; [ 'a = b' ]
 inferno: -c:1: syntax error: a word with `=` in it needs quotes: write '='; an assignment is a command of its own
 inferno: `cosmic inferno --help` describes the language
@@ -350,5 +354,17 @@ a-b-
 $ load std expr; load tk; echo after
 inferno: load tk: there is no such module; std, expr and string are always loaded
 [1]
+$ echo ${expr -9223372036854775807 1 - -1 /} ${expr -9223372036854775807 1 - _}; whatis '' >[2] /dev/null; echo '['$status']'
+-9223372036854775808 -9223372036854775808
+[not found]
+$ fn f {f}; rescue 'nested*' {echo $exception} {f}
+inferno: commands are nested too deep
+nested too deep
+$ echo '#!/bin/sh
+> echo a program' > let; chmod +x let; let; path=(. $path); let
+inferno: let: this shell has no `let`; write n=${expr $n 1 +}
+a program
+$ x=1; echo ${drop a-c abcxa}
+-c
 ]==], "", INFERNO)
 end
