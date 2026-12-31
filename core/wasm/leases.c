@@ -204,7 +204,8 @@ static int leased_sector (sqlite3_file *file) { return real(file)->pMethods->xSe
 
 static int leased_traits (sqlite3_file *file) { return real(file)->pMethods->xDeviceCharacteristics(real(file)); }
 
-/* Version 1: this core has no write-ahead log and maps no file. */
+/* Version 1: WASI has no memory that two programs share, so a write-ahead log
+ * is only for a handle that has its database alone, and no file is mapped. */
 static const sqlite3_io_methods leased_methods = {
   .iVersion = 1,
   .xClose = leased_close,
@@ -223,10 +224,10 @@ static const sqlite3_io_methods leased_methods = {
 
 static sqlite3_vfs *base_vfs (sqlite3_vfs *vfs) { return (sqlite3_vfs *)vfs->pAppData; }
 
-/* Whether `name` is the journal of the database `f`. */
-static bool is_journal (const struct leased_file *f, const char *name) {
+/* Whether `name` is that of the database `f` with `suffix` after it. */
+static bool is_beside (const struct leased_file *f, const char *name, const char *suffix) {
   size_t length = strlen(f->name);
-  return strncmp(name, f->name, length) == 0 && strcmp(name + length, "-journal") == 0;
+  return strncmp(name, f->name, length) == 0 && strcmp(name + length, suffix) == 0;
 }
 
 /* Says of each database that is being read, and whose journal is `name`, that
@@ -236,13 +237,34 @@ static bool is_journal (const struct leased_file *f, const char *name) {
 static bool judges_journal (const char *name) {
   bool any = false, fresh = true;
   for (struct leased_file *f = files; f != NULL; f = f->next) {
-    if (f->level < SQLITE_LOCK_SHARED || !is_journal(f, name)) continue;
+    if (f->level < SQLITE_LOCK_SHARED || !is_beside(f, name, "-journal")) continue;
     any = true;
     if (f->fresh && f->level == SQLITE_LOCK_SHARED) continue;
     fresh = false;
     f->doubt = true;
   }
   return any && fresh;
+}
+
+/* Says in `out` whether the write-ahead log `name` is there, as SQLite asks at
+ * each read of a database. On a lease there is none: a program makes one only
+ * once it has the database alone. A read that finds one keeps no lock, so that
+ * the next one looks again. Returns false if `name` is the log of no database
+ * that is being read. */
+static bool finds_log (sqlite3_vfs *base, const char *name, int flags, int *out, int *rc) {
+  bool any = false, fresh = true;
+  for (struct leased_file *f = files; f != NULL; f = f->next) {
+    if (f->level < SQLITE_LOCK_SHARED || !is_beside(f, name, "-wal")) continue;
+    any = true;
+    fresh &= f->fresh && f->level == SQLITE_LOCK_SHARED;
+  }
+  if (!any) return false;
+  *out = 0;
+  *rc = fresh ? SQLITE_OK : base->xAccess(base, name, flags, out);
+  if (*rc == SQLITE_OK && *out == 0) return true;
+  for (struct leased_file *f = files; f != NULL; f = f->next)
+    if (f->level >= SQLITE_LOCK_SHARED && is_beside(f, name, "-wal")) f->unleased = true;
+  return true;
 }
 
 static int leased_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *file, int flags, int *out_flags) {
@@ -277,6 +299,8 @@ static int leased_access (sqlite3_vfs *vfs, const char *name, int flags, int *ou
     *out = 0;
     return SQLITE_OK;
   }
+  int rc = SQLITE_OK;
+  if (finds_log(base_vfs(vfs), name, flags, out, &rc)) return rc;
   return base_vfs(vfs)->xAccess(base_vfs(vfs), name, flags, out);
 }
 

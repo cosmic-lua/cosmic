@@ -361,6 +361,44 @@ local function reads_after_halves(): integer
   return 0
 end
 
+--- Writes to a log and waits to be killed, which leaves the log.
+local function logs(): integer
+  local db <close> = assert(Sqlite.open("/data/log.db", { writable = true, exclusive = true, wal = true }))
+  assert(db:exec("CREATE TABLE half (n INTEGER NOT NULL); INSERT INTO half VALUES (1), (2)"))
+  assert(Fs.write("/tmp/log.ready", ""))
+  assert(Clock.sleep(Clock.seconds(60)))
+  return 1
+end
+
+--- A program that has a database alone can keep a write-ahead log. Another one reads nothing of it, at no try, and never
+--- without the log.
+local function has_a_log(): integer
+  Poll.run(function()
+    local writer <close> = assert(Child.start({ Proc.executable()!, "logs" }, { timeout_ns = Clock.seconds(60) }))
+    while not Fs.status("/tmp/log.ready")!.exists do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    local other <close> = assert(Sqlite.open("/data/log.db", { writable = true, busy_timeout_ns = 0 }))
+    print("beside it " .. sums(other, 2))
+    assert(writer:stop())
+  end)
+  print("left " .. tostring(#assert(Fs.read("/data/log.db-wal")) > 0))
+  do
+    local shares <close> = assert(Sqlite.open("/data/log.db", { writable = true }))
+    print("shared " .. sums(shares, 3))
+  end
+  for i = 1, 2 do
+    local db <close> = assert(Sqlite.open("/data/log.db", { writable = true, exclusive = true }))
+    print("alone " .. sums(db, 2))
+    assert(db:run("INSERT INTO half VALUES (?)", { i }))
+  end
+  print("closed " .. tostring(Fs.status("/data/log.db-wal")!.exists))
+  local plain <close> = assert(Sqlite.open("/data/plain.db", { writable = true }))
+  local _, why = plain:wal()
+  print(tostring(why))
+  return 0
+end
+
 --- Three children that make pipes at the same time, where each has a worker.
 local function pipes(): integer
   local made = 0
@@ -997,6 +1035,8 @@ local function main(words: {string}): integer
   if word == "directories" then return serves_directory() end
   if word == "directory" then return uses_directory() end
   if word == "readers" then return reads_and_counts() end
+  if word == "log" then return has_a_log() end
+  if word == "logs" then return logs() end
   if word == "halves" then return reads_after_halves() end
   if word == "halfway" then return stops_halfway() end
   if word == "counts" then return counts() end

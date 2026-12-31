@@ -1227,7 +1227,8 @@ local class Handle
     local outcome = self.connection:wal_result()
     if outcome.code ~= OK then return nil, failed(outcome) end
     if outcome.mode ~= "wal" and not outcome.temporary then
-      return nil, Failure.coded("sqlite: the journal mode stayed " .. outcome.mode .. ", not wal", ERROR)
+      return nil, Failure.coded("sqlite: the journal mode stayed " .. outcome.mode ..
+          ", not wal: a web page or an app has one only for a database opened with `exclusive`", ERROR)
     end
     return true
   end
@@ -1843,6 +1844,12 @@ local record Sqlite
     --- Switches the database to write-ahead mode as it opens: see
     --- [`Handle.wal`]. Giving it without `writable` raises.
     wal?: boolean
+    --- Keeps the database for this handle alone: once the handle has read it, no other connection can write it, and
+    --- once it has written, or at once with `wal`, none can read it either, until this handle is closed. Its
+    --- write-ahead log then needs no `-shm` file, so this is the only way to have one in a web page or in an app of
+    --- cosmic, where programs share no memory. There, a database in write-ahead mode opens only so. Giving it without
+    --- `writable` raises.
+    exclusive?: boolean
     --- Sets `PRAGMA synchronous` as it opens: see [`Sqlite.Synchronous`].
     --- "extra" when nil, which keeps every commit.
     synchronous?: Synchronous
@@ -2072,6 +2079,10 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   if wal and writable ~= true then
     error("sqlite: only a writable database is switched to wal", 2)
   end
+  local exclusive = opts ~= nil and opts.exclusive == true
+  if exclusive and writable ~= true then
+    error("sqlite: exclusive is given only with writable", 2)
+  end
   if wait ~= nil and (math.type(wait) ~= "integer" or wait < 0) then
     error("sqlite: busy_timeout_ns is a nonnegative number of nanoseconds", 2)
   end
@@ -2115,6 +2126,11 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     return nil, Failure.about(why, path)
   end
   if wait ~= nil then handle:busy_timeout(wait) end
+  -- Before the first read: a log that is there already is opened by it.
+  if exclusive then
+    local set, why = handle:exec("PRAGMA main.locking_mode = EXCLUSIVE")
+    if not set then return refused(why) end
+  end
   if wal then
     local switched, why = handle:wal()
     if not switched then return refused(why) end
