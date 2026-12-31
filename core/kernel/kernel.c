@@ -136,6 +136,8 @@ int kernel_drop (int program, int end) {
   struct pipe *p = &pipes[end / 2];
   if ((atomic_load(&p->holders[end % 2]) & bit_of(program)) == 0) return KERNEL_BAD_END;
   drop(p, end % 2, bit_of(program));
+  /* One that waits at the end is to see that it has it no more. */
+  tell_place(program & (KERNEL_PROGRAMS - 1));
   return 0;
 }
 
@@ -145,7 +147,8 @@ static int there (const struct pipe *p, int side) {
   /* The holders before the bytes: what the last writer wrote before it let go
    * is seen by who sees that it did. */
   bool others = atomic_load(&p->holders[1 - side]) != 0;
-  uint32_t full = atomic_load(&p->moved[WRITES]) - atomic_load(&p->moved[READS]);
+  /* What was read first, as others may copy meanwhile: the other way round, more could be read than was written. */
+  uint32_t read = atomic_load(&p->moved[READS]), full = atomic_load(&p->moved[WRITES]) - read;
   if (side == WRITES) {
     if (!others) return KERNEL_NO_READER;
     return full < KERNEL_ROOM ? (int)(KERNEL_ROOM - full) : KERNEL_AGAIN;
