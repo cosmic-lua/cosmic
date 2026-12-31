@@ -630,10 +630,15 @@ function Dispatch.main(argv: {string}): integer
     end
     typed_by_name = false
     local own_spec = require("cmd.cosmic.help").spec
+    local page = if chosen.page ~= nil then chosen.page(own) else nil end
     verb = "help"
     chosen = {
       name = "help",
       run = function(line: {string}): integer
+        if page ~= nil then
+          log:say(page)
+          return 0
+        end
         return require("cmd.cosmic.help").page(line, asked, asked_subs)
       end,
       bare = own_spec.bare,

@@ -34,8 +34,8 @@ Never guess the name of a function, a field or an option. Look it up:
   a name. Each lists its matches, a line for each.
 - `cosmic help <verb>` lists the options of a command.
 - `cosmic sh` is a POSIX shell with its commands built in.
-  `cosmic inferno` is the shell of Inferno. Run `cosmic inferno --help`
-  before you write for it.
+  `cosmic sh --inferno` is the shell of Inferno. Run
+  `cosmic sh --inferno --help` before you write for it.
 
 An error often gives the name that is there ("did you mean"). Copy it
 from the error.

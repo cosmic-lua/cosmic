@@ -112,7 +112,7 @@ local function glob_of(word: string): string
 end
 
 --- Where the language is described, said after a line that is not of it.
-local PAGE <const> = "`cosmic inferno --help` describes the language"
+local PAGE <const> = "`cosmic sh --inferno --help` describes the language"
 
 --- What to write for a command that other shells have and this one does not.
 local INSTEAD <const>: {string: string} = {
