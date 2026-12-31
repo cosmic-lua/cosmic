@@ -66,8 +66,9 @@
 ---                   block marks that a request sends only what follows
 ---
 --- A conversation that an agent service answers ([`cosmic.agent.files`]) has a row in `served` too: the service, its name for
---- the conversation (talk), how much of its log is in `messages` (read, in bytes), how many texts have no whole answer yet
---- (owed), why the last answer failed (why), and the settings (JSON).
+--- the conversation (talk), how much of its log is in `messages` (read, in bytes), whether the last text there has no whole answer
+--- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
+--- failed (ending), and the settings. The last ones are JSON.
 ---
 --- An older database upgrades when opened. Upgrades are one-way: an older cosmic refuses a newer database.
 ---
@@ -165,10 +166,14 @@ local record Sessions
     talk: string
     --- How many bytes of the service's log the session has.
     read: integer
-    --- How many texts were sent to the service that have no whole answer yet.
-    owed: integer
-    --- Why the last answer failed; nil for one that did not.
-    why?: string
+    --- Whether the last text of the session has no whole answer yet.
+    open: boolean
+    --- The texts that the service was sent, and its log did not have yet.
+    asked: {string}
+    --- The calls that wait for a permission: the `id`, `name` and `input` of each.
+    questions: {{string: Json.Value}}
+    --- Why the last answer failed or was stopped; nil for one that is whole.
+    ending?: string
     --- The settings, by name.
     settings: {string: string}
   end
@@ -325,7 +330,7 @@ ALTER TABLE requests ADD COLUMN judge INTEGER NOT NULL DEFAULT 0;
 --- What version 11 adds: the conversations that an agent service answers.
 local SERVED <const> = [[
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
-  read INTEGER NOT NULL, owed INTEGER NOT NULL, why TEXT, settings TEXT NOT NULL);
+  read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, settings TEXT NOT NULL);
 ]]
 
 --- The schema, one step per version ([`Sqlite.Handle.migrate`]).
@@ -597,27 +602,36 @@ end
 
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
-  local why = served.why
-  return db:run([[INSERT INTO served (session, service, talk, read, owed, why, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-    ON CONFLICT (session) DO UPDATE SET service = ?2, talk = ?3, read = ?4, owed = ?5, why = ?6, settings = ?7]],
-    { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = served.owed },
-      if why ~= nil then { text = why } else {} end, { text = assert(Json.encode_any(served.settings)) } })
+  local ending = served.ending
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9]],
+    { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
+      { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
+      if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, owed, why, settings FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
+    local asked: mut {string} = {}
+    for _, text in ipairs(assert(Json.decode_array(row:text(6)))) do
+      if text is string then asked[#asked + 1] = text end
+    end
+    local questions: mut {{string: Json.Value}} = {}
+    for _, one in ipairs(assert(Json.decode_array(row:text(7)))) do
+      local question = Json.object_of(one)
+      if question ~= nil then questions[#questions + 1] = question end
+    end
     local settings: mut {string: string} = {}
-    local kept, garbled = Json.decode_object(row:text(7))
-    if kept == nil then return nil, garbled end
-    for name, value in pairs(kept) do
+    for name, value in pairs(assert(Json.decode_object(row:text(9)))) do
       if value is string then settings[name] = value end
     end
-    out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), owed = row:integer(5),
-      why = if row:null(6) then nil else row:text(6) end, settings = settings }
+    out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), open = row:integer(5) == 1,
+      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, settings = settings }
   end
   return out
 end

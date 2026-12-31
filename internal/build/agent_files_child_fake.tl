@@ -33,8 +33,8 @@ local function main(words: {string}): integer
         assert(Fs.stdout:sync())
       end
     else
-      local id = assert(assert(Fs.read(at .. "/index")):match("^(%w+)"))
-      while Fs.read(at .. "/" .. id .. "/status") ~= "done\n" do
+      local id = assert(assert(Fs.read(at .. "/index")):match('"id":"(%w+)"'))
+      while Fs.read(at .. "/" .. id .. "/status") ~= '{"status":"done"}\n' do
         assert(Clock.sleep(Clock.ms(5)))
       end
       print(id)

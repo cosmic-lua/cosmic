@@ -27,7 +27,9 @@ local record Machine
   at: string
   --- Starts the machine again: `meanwhile` runs while it is gone.
   again: function(meanwhile: function())
-  --- Ends the service, and starts another one, which knows no conversation.
+  --- Ends the service, and starts it again.
+  restart: function()
+  --- The same, but the new one knows no conversation.
   forget: function()
 end
 
@@ -55,6 +57,11 @@ local function machine(tmp: string, answer: Answers, body: function(Machine))
         agents:close()
         meanwhile()
         agents, served = start()
+      end,
+      restart = function()
+        service:close()
+        talks.close()
+        talks, service = serve()
       end,
       forget = function()
         service:close()
@@ -98,14 +105,14 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     return turn:reply("Two files, says " .. (turn.settings["model"] or "nobody"))
   end, function(m: Machine)
     local talk = begin(m.at, "echo/tiny")
-    assert(Fs.read(talk .. "/status") == "waits\n")
+    assert(Fs.read(talk .. "/status") == '{"status":"waits"}\n')
     assert(Fs.read(talk .. "/body") == "")
     assert(ask(talk, "What is\nhere?") == "Let me look.Two files, says tiny")
     local body = "> What is\n> here?\n\nLet me look.\n\n```call\nrun {\"code\":\"What is\\nhere?\"}\n```\n\n```result\ntwo\nfiles\n```\n\nTwo files, says tiny\n"
     for _ = 1, 2 do
       has(talk .. "/body", body)
-      assert(Fs.read(talk .. "/status") == "done\n")
-      has(m.at .. "/index", talk:sub(-8) .. " echo/tiny done /home\n")
+      assert(Fs.read(talk .. "/status") == '{"status":"done"}\n')
+      has(m.at .. "/index", '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","status":"done"}\n')
       assert(Fs.read(talk .. "/cons") == "Let me look.Two files, says tiny")
       m.again(function() end)
     end
@@ -141,9 +148,9 @@ local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
       assert(goes_on[1]!:send(true))
       assert(Clock.sleep(Clock.ms(20)))
     end)
-    has(talk .. "/status", "works\n")
+    has(talk .. "/status", '{"status":"works"}\n')
     assert(goes_on[1]!:send(true))
-    while Fs.read(talk .. "/status") ~= "done\n" do
+    while Fs.read(talk .. "/status") ~= '{"status":"done"}\n' do
       assert(Clock.sleep(Clock.ms(1)))
     end
     local answer = "one \n\n```call\nrun \"%s\"\n```\n\n```result\nok\n```\n\ntwo three"
@@ -171,7 +178,7 @@ local function test_a_failure_has_its_reason(tmp: string)
     assert(Fs.write(talk .. "/cons", "hello"))
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("no more words", 1, true) ~= nil, tostring(why))
-    has(talk .. "/status", "failed no more words\n")
+    has(talk .. "/status", '{"status":"failed","why":"no more words"}\n')
     has(talk .. "/body", "> hello\n\nso far\n")
     -- A service that has the conversation no more.
     assert(Fs.write(talk .. "/cons", "wait"))
@@ -193,6 +200,8 @@ local function comes(path: string, want: string)
   end
 end
 
+local ASKS <const> = '{"questions":[{"id":"c1","input":{"line":"ls"},"name":"run"}],"status":"asks"}\n'
+
 local function test_a_question_and_a_stop(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     local allowed, words = turn:question("c1", "run", { line = "ls" })
@@ -201,25 +210,114 @@ local function test_a_question_and_a_stop(tmp: string)
   end, function(m: Machine)
     local talk = begin(m.at, "echo")
     assert(Fs.write(talk .. "/cons", "one"))
-    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    comes(talk .. "/status", ASKS)
     -- The question is there again after a start.
     m.again(function() end)
-    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "deny c1 not now\n"))
     has(talk .. "/cons", "no, not now")
     -- A stop ends the answer, and drops what waits.
     assert(Fs.write(talk .. "/cons", "two"))
     assert(Fs.write(talk .. "/cons", "three"))
-    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     has(talk .. "/cons", "")
-    comes(talk .. "/status", "stopped\n")
+    comes(talk .. "/status", '{"status":"stopped"}\n')
     assert(Fs.write(talk .. "/cons", "four"))
-    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "allow c1\n"))
     has(talk .. "/cons", "yes")
-    comes(talk .. "/status", "done\n")
+    comes(talk .. "/status", '{"status":"done"}\n')
     has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> four\n\nyes\n")
+  end)
+end
+
+--- A service keeps the texts that wait only while it runs.
+local function test_a_service_that_starts_again_drops_what_waits(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "slow" then
+      local slept, why = Clock.sleep(Clock.seconds(30))
+      if slept == nil then return nil, why end
+    end
+    return turn:reply("said " .. turn.text)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "slow"))
+    assert(Fs.write(talk .. "/cons", "two"))
+    m.restart()
+    local _, why = Fs.read(talk .. "/cons")
+    assert(tostring(why):find("the service ended", 1, true) ~= nil, tostring(why))
+    has(talk .. "/status", '{"status":"failed","why":"the service ended"}\n')
+    -- A text that is no UTF-8 has its answer too.
+    assert(ask(talk, "a\xffb") == "said a\u{FFFD}b")
+    -- The same text again, over a start of the machine.
+    assert(Fs.write(talk .. "/cons", "slow"))
+    assert(Fs.write(talk .. "/cons", "yes"))
+    m.again(function() end)
+    comes(talk .. "/status", '{"status":"works"}\n')
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    comes(talk .. "/status", '{"status":"stopped"}\n')
+    assert(ask(talk, "yes") == "said yes")
+  end)
+end
+
+--- Two calls can wait at once, and one can come while the answer to another one is on its way.
+local function test_two_questions(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local first = Poll.spawn(function()
+      for _, id in ipairs({ "a1", "a2" }) do
+        assert(turn:question(id, "run", id) ~= nil)
+      end
+    end)
+    assert(turn:question("b1", "run", "b1") ~= nil)
+    assert(first:join())
+    return turn:reply("over")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    local function waits_for(ids: string)
+      while true do
+        local got: mut {string} = {}
+        for id in assert(Fs.read(talk .. "/status")):gmatch('"id":"(%w+)"') do
+          got[#got + 1] = id
+        end
+        table.sort(got)
+        if table.concat(got, " ") == ids then return end
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+    end
+    assert(Fs.write(talk .. "/cons", "go"))
+    waits_for("a1 b1")
+    assert(Fs.write(talk .. "/ctl", "allow a1\n"))
+    waits_for("a2 b1")
+    assert(Fs.write(talk .. "/ctl", "allow b1\n"))
+    waits_for("a2")
+    m.again(function() end)
+    waits_for("a2")
+    assert(Fs.write(talk .. "/ctl", "allow a2\n"))
+    has(talk .. "/cons", "over")
+  end)
+end
+
+--- What is closed while a text is on its way leaves no task: else the run would not end, or the next one would have all twice.
+local function test_a_close_while_a_text_is_sent(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply("said " .. turn.text)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    for i = 0, 5 do
+      local writing = Poll.spawn(function()
+        local _, _ = Fs.write(talk .. "/cons", "text " .. tostring(i))
+      end)
+      assert(Clock.sleep(Clock.ms(i)))
+      m.again(function() end)
+      assert(writing:join())
+    end
+    comes(talk .. "/status", '{"status":"done"}\n')
+    local body = assert(Fs.read(talk .. "/body"))
+    for i = 0, 5 do
+      local _, count = body:gsub("> text " .. tostring(i) .. "\n", "")
+      assert(count <= 1, body)
+    end
   end)
 end
 
