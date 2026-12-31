@@ -9,6 +9,9 @@ local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Answers by the first word of the text: "wait" until it is stopped, "linger" too, and then it takes a while to end, "fail" with a Failure, "raise" with an error, "tool" with
 --- a call that it asks about, "count" with how often it was asked, and all else with the text.

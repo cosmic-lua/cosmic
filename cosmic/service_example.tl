@@ -6,6 +6,9 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local record Example
 end

@@ -9,6 +9,9 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- The lines that Claude Code 2.1.358 writes for a text with a call that it asks about, cut to what counts.
 local BEFORE <const> = [[
