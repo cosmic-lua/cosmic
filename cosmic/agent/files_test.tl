@@ -107,6 +107,17 @@ local function has(path: string, want: string)
   assert(said == want, path .. " says:\n" .. said)
 end
 
+--- Returns the transcript of `talk` without its times.
+local function body_of(talk: string): string
+  return (assert(Fs.read(talk .. "/body")):gsub("%d+%-%d%d%-%d%dT%d%d:%d%d:%d%dZ\n\n", ""))
+end
+
+--- Checks that the transcript of `talk` is `want`, without its times.
+local function says(talk: string, want: string)
+  local said = body_of(talk)
+  assert(said == want, said)
+end
+
 --- Waits until the file at `path` says `want`.
 local function comes(path: string, want: string)
   while Fs.read(path) ~= want do
@@ -136,7 +147,7 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     assert(ask(talk, "What is\nhere?") == "Let me look.Two files, says tiny")
     local body = "> What is\n> here?\n\nLet me look.\n\n```call\nrun {\"code\":\"What is\\nhere?\"}\n```\n\n```result\ntwo\nfiles\n```\n\nTwo files, says tiny\n"
     for _ = 1, 2 do
-      has(talk .. "/body", body)
+      says(talk, body)
       has(talk .. "/status", IDLE)
       has(m.at .. "/index", '{"dir":"","id":"' .. talk:sub(-8) .. '","model":"echo/tiny","state":"idle"}\n')
       assert(Fs.read(talk .. "/cons") == "Let me look.Two files, says tiny")
@@ -234,6 +245,90 @@ local function test_all_who_follow_have_the_same_lines(tmp: string)
   end)
 end
 
+--- The time of an answer is that of its first line in the log, also while the answer comes and after a start of the machine.
+--- A call and what it gave stay together.
+local function test_the_transcript_has_the_times(tmp: string)
+  local goes_on: mut {Channel.Queue<boolean>} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("one "))
+    assert(goes_on[1]!:receive() == true)
+    assert(turn:call("c1", "run", turn.text))
+    assert(turn:result("c1", "ok", false))
+    return turn:reply("two")
+  end, function(m: Machine)
+    goes_on[1] = Channel.new({ capacity = 1 })
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "count"))
+    while assert(Fs.read(talk .. "/log")):find("one ", 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local early = assert(Fs.read(talk .. "/body"))
+    local times: mut {string} = {}
+    for at in assert(Fs.read(talk .. "/log")):gmatch('"at":"([^".]*)') do
+      times[#times + 1] = at .. "Z\n\n"
+    end
+    assert(early == times[1]! .. "> count\n\n" .. times[2]! .. "one \n", early)
+    -- The seconds of the rest are others.
+    m.again(function() assert(Clock.sleep(Clock.ms(1100))) end)
+    assert(goes_on[1]!:send(true))
+    comes(talk .. "/status", IDLE)
+    has(talk .. "/body", early .. "\n```call\nrun \"count\"\n```\n\n```result\nok\n```\n\ntwo\n")
+  end)
+end
+
+--- What a reader of the log has seen stays there, also if this program is gone in the middle of an answer and the service then
+--- has the conversation no more.
+local function test_the_log_keeps_what_was_read(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    for i = 1, 20 do
+      assert(turn:reply("piece " .. tostring(i) .. " "))
+    end
+    local slept, why = Clock.sleep(Clock.seconds(30))
+    if slept == nil then return nil, why end
+    return true
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "go"))
+    while assert(Fs.read(talk .. "/log")):find("piece 20", 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local seen = assert(Fs.read(talk .. "/log"))
+    m.again(function() m.forget() end)
+    while assert(Fs.read(talk .. "/status")):find('"idle"', 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    local all = assert(Fs.read(talk .. "/log"))
+    assert(all:sub(1, #seen) == seen and all:sub(#seen + 1):find('^{[^\n]*"kind":"end","why":"the conversation at echo[^\n]*}\n$') ~= nil, all)
+    assert(body_of(talk):find("piece 20", 1, true) ~= nil)
+  end)
+end
+
+--- Who reads `follow` has what another program sends to the service itself, also after a start when nothing goes on.
+local function test_follow_has_what_the_service_was_sent(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply("said " .. turn.text)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(ask(talk, "one") == "said one")
+    comes(talk .. "/status", IDLE)
+    m.again(function() end)
+    local before = #assert(Fs.read(talk .. "/log"))
+    local follow = assert(sys.open(talk .. "/follow", sys.O_RDONLY))
+    local reads = Poll.spawn(function()
+      local got = ""
+      while got:find('"kind":"end"', 1, true) == nil do
+        got = got .. assert(sys.pread(follow, 1000, before + #got))
+      end
+      assert(got:find("said two", 1, true) ~= nil, got)
+    end)
+    for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
+      if name:find("%d") ~= nil then assert(Fs.write(tmp .. "/n/" .. name .. "/cons", "two")) end
+    end
+    assert(reads:join())
+    assert(sys.close(follow))
+  end)
+end
+
 --- What an agent does while the machine is gone is there once, also what it said in part before.
 local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
   local goes_on: mut {Channel.Queue<boolean>} = {}
@@ -263,7 +358,7 @@ local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
     end
     local answer = "one \n\n```call\nrun \"%s\"\n```\n\n```result\nok\n```\n\ntwo three"
     local want = "> count\n\n" .. answer:format("count") .. "\n\n> again\n\n" .. answer:format("again") .. "\n"
-    has(talk .. "/body", want)
+    says(talk, want)
     has(talk .. "/cons", "one two three")
   end)
 end
@@ -288,7 +383,7 @@ local function test_a_failure_has_its_reason(tmp: string)
     local _, why = Fs.read(talk .. "/cons")
     assert(tostring(why):find("no more words", 1, true) ~= nil, tostring(why))
     has(talk .. "/status", '{"state":"idle","waiting":0,"why":"no more words"}\n')
-    has(talk .. "/body", "> hello\n\nso far\n")
+    says(talk, "> hello\n\nso far\n")
     -- A service that has the conversation no more.
     assert(Fs.write(talk .. "/cons", "wait"))
     local cons = assert(Fs.open_read(talk .. "/cons"))
@@ -299,7 +394,7 @@ local function test_a_failure_has_its_reason(tmp: string)
     assert(cons:close())
     local last = assert(assert(Fs.read(talk .. "/log")):match("([^\n]*)\n$"))
     assert(last:find('"kind":"end","why":"the conversation at echo', 1, true) ~= nil, last)
-    local body = assert(Fs.read(talk .. "/body"))
+    local body = body_of(talk)
     assert(body:sub(-#"> wait\n\nso far\n") == "> wait\n\nso far\n", body)
   end)
 end
@@ -345,7 +440,7 @@ local function test_a_question_and_a_stop(tmp: string)
     assert(Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n"))
     has(talk .. "/cons", "yes")
     comes(talk .. "/status", IDLE)
-    has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> three\n\n> four\n\nyes\n")
+    says(talk, "> one\n\nno, not now\n\n> two\n\n> three\n\n> four\n\nyes\n")
     assert(Fs.write(talk .. "/cons", "five"))
     comes(talk .. "/status", ASKS)
     assert(Fs.write(talk .. "/ctl", "stop\n"))
@@ -570,7 +665,7 @@ local function test_a_close_while_a_text_is_sent(tmp: string)
       assert(writing:join())
     end
     comes(talk .. "/status", IDLE)
-    local body = assert(Fs.read(talk .. "/body"))
+    local body = body_of(talk)
     for i = 0, 5 do
       local _, count = body:gsub("> text " .. tostring(i) .. "\n", "")
       assert(count == 1, body)
@@ -596,7 +691,8 @@ local function test_a_machine_that_is_killed(tmp: string)
     assert(first:stop(sys.SIGKILL))
     assert(goes_on:send(true))
     local second = assert(Child.run({ program, tmp .. "/agents.db", tmp .. "/agent", tmp .. "/s.sock", "read" }, { stdout = "capture", timeout_ns = Clock.seconds(30) }))
-    assert(second.stdout == tostring(id) .. "\n> tell me\n\nbefore after\n\n", second.stdout)
+    local shown = second.stdout!:gsub("%d+%-%d%d%-%d%dT%d%d:%d%d:%d%dZ\n\n", "")
+    assert(shown == tostring(id) .. "\n> tell me\n\nbefore after\n\n", shown)
     service:close()
     talks.close()
   end)

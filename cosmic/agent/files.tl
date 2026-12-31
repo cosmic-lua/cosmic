@@ -19,7 +19,8 @@
 ---     ID/ctl       `id ID`, then the settings `model`, `effort`, `tools` and `dir`, one `NAME VALUE` on each line. Takes
 ---                  such lines, and the commands `stop`, `clear`, `archive` and `delete`, which go on to the service
 ---     ID/cons      takes a text for the agent, and gives its answer
----     ID/body      the transcript, as Markdown
+---     ID/body      the transcript, as Markdown. A line with the time stands before each text for the agent, and before each
+---                  answer
 ---     ID/log       all that happened, a JSON object on each line, as in the `log` of an agent service. It ends as any file
 ---                  does
 ---     ID/follow    the same bytes at the same offsets, but a read at the end waits for more. It ends if the conversation is
@@ -38,8 +39,9 @@
 --- service cannot be reached, its log is asked for again each second, and a new text fails at once. A service that has the
 --- conversation no more fails the answer.
 ---
---- `log` and `follow` have the lines of the service's log, byte for byte, and keep them while the service is gone. A program
---- that shows a conversation reads `follow` alone, so all that show it agree. Where no line of the service ends the
+--- `log` and `follow` have the lines of the service's log, byte for byte, and keep them while the service is gone. A line is in
+--- the database before anyone reads it, so an offset has the same bytes after this program starts again. All programs that
+--- show a conversation by `follow` agree. Where no line of the service ends the
 --- answers, because it has the conversation no more, there is an `end` {at, kind, why} from this module, with no `line`
 --- and no `turn`. A text that the service never took is in neither file.
 ---
@@ -149,11 +151,27 @@ local function fenced(kind: string, text: string): string
   return marks .. kind .. "\n" .. text .. (if text:sub(-1) == "\n" or text == "" then "" else "\n" end) .. marks
 end
 
---- The transcript `messages` as Markdown: what the person said is quoted.
-local function markdown(messages: {Json.Value}): string
+--- The messages of `kept`, without when they came.
+local function messages_of(kept: {Sessions.Kept}): {Json.Value}
+  local out: mut {Json.Value} = {}
+  for i, one in ipairs(kept) do
+    out[i] = one.message
+  end
+  return out
+end
+
+--- The transcript `kept` as Markdown: what the person said is quoted, and the time is before that and before each answer.
+local function markdown(kept: {Sessions.Kept}): string
   local out: mut {string} = {}
-  for _, message in ipairs(Sessions.messages(messages)) do
+  -- Whether the next words of the agent begin its answer.
+  local begins = false
+  for i, message in ipairs(Sessions.messages(messages_of(kept))) do
     for _, part in ipairs(message.parts) do
+      local asks = part.kind == "text" and message.role == "user"
+      if asks or (begins and message.role == "assistant") then
+        out[#out + 1] = Time.format_rfc3339((kept[i]!.at // Clock.seconds(1)) * Clock.seconds(1))
+        begins = asks
+      end
       if part.kind == "text" and message.role == "user" then
         out[#out + 1] = "> " .. part.text:gsub("\n", "\n> ")
       elseif part.kind == "text" then
@@ -191,11 +209,14 @@ local class Talk
   --- What of that is in no message of the database yet: the blocks of the agent's message, and the words after them.
   mut blocks: mut {Json.Value}
   mut words: mut {string}
-  --- How much of its own log the database has, in bytes, and what comes after that.
+  --- When the first of these came.
+  mut began?: Time.Instant
+  --- The size of its own log in bytes, and how much of that was taken.
   mut logged: integer
-  mut fresh: Service.Log
-  --- Wakes the readers of `follow`.
+  mut taken: integer
+  --- Wakes the readers of `follow`, and how many wait there.
   grown: Poll.Notifier
+  mut readers: integer
   --- Whether a task reads the log, and whether none may any more.
   mut following: boolean
   mut closed: boolean
@@ -355,7 +376,7 @@ local class Talk
       local set, unset = Fs.write(directory .. "/" .. talk .. "/ctl", table.concat(lines))
       if set == nil then return nil, unset end
     end
-    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }
+    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, settled = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }
     local db = self.options.db
     local started, why = db:transact(function(): (true) | (nil, Failure)
       local id, unmade = Sessions.start(db, self.settings["dir"] or self.options.cwd, model, Clock.now_ns() // Clock.seconds(1), self.id)
@@ -447,41 +468,47 @@ local class Talk
     if words ~= "" then self.blocks[#self.blocks + 1] = { type = "text", text = words } end
   end
 
-  --- Adds a line to the log. The next [`Talk.commit`] keeps it.
-  function log(self, line: string)
-    self.fresh:append(line .. "\n")
+  --- Adds whole lines to the log, before they are taken. The readers of `follow` do not wait for the rest of the answer.
+  function log(self, lines: string): (true) | (nil, Failure)
+    local added, why = Sessions.log(self.options.db, self.id, self.logged, lines)
+    if added == nil then return nil, why end
+    self.logged = self.logged + #lines
     self.grown:notify_all()
+    return true
   end
 
-  --- Returns the number of bytes in the log.
-  function size(self): integer return self.logged + self.fresh.size end
-
-  --- Returns at most `count` bytes of the log from the offset `at`, and "" only at its end.
+  --- Returns at most `count` bytes of the log from the offset `at`, "" at the end.
   function part(self, at: integer, count: integer): (string) | (nil, Failure)
-    if at < self.logged then return Sessions.log_part(self.options.db, self.id, at, count) end
-    return self.fresh:part(at - self.logged, count)
+    if at >= self.logged then return "" end
+    return Sessions.log_part(self.options.db, self.id, at, count)
   end
 
-  --- Does the same, but waits at the end for more. Returns "" once the conversation is deleted.
+  --- Does the same, but waits at the end for more, also for what other programs send to the service. Returns "" once the
+  --- conversation is deleted.
   function wait_part(self, at: integer, count: integer): (string) | (nil, Failure)
-    while at >= self:size() do
+    self:recall()
+    self.readers = self.readers + 1
+    local _ <close> = Defer.new(function() self.readers = self.readers - 1 end)
+    while at >= self.logged do
       if self.deleted then return "" end
+      if self.kept ~= nil then self:follow() end
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
     return self:part(at, count)
   end
 
-  --- Keeps the agent's message so far, then `message`, and how far the log was read, all or nothing.
-  function commit(self, at: integer, message?: Json.Value, output?: Sessions.Output): (true) | (nil, Failure)
+  --- Keeps the agent's message so far, then `message`, and how far the log was read, all or nothing. `line` is one that no
+  --- service wrote, and goes at the end of the log.
+  function commit(self, at: integer, message?: Json.Value, output?: Sessions.Output, line?: string): (true) | (nil, Failure)
     self:settle()
+    local last = if line ~= nil then line .. "\n" else "" end
     local blocks = self.blocks
-    local log = self.fresh:part(0, self.fresh.size)
-    local db, row = self.options.db, self:row({ ...self.kept!, read = self.at, questions = { table.unpack(self.questions) } })
+    local db, row = self.options.db, self:row({ ...self.kept!, read = self.at, settled = self.taken + #last, questions = { table.unpack(self.questions) } })
     local model = row.settings["model"] or row.service
     local kept, why = db:transact(function(): (true) | (nil, Failure)
       if #blocks > 0 then
-        local added, unadded = Sessions.add(db, self.id, { role = "assistant", content = Json.array(blocks) }, model, at)
+        local added, unadded = Sessions.add(db, self.id, { role = "assistant", content = Json.array(blocks) }, model, self.began or at)
         if added == nil then return nil, unadded end
       end
       if message ~= nil then
@@ -492,33 +519,35 @@ local class Talk
         local stored, unstored = Sessions.output(db, self.id, output)
         if stored == nil then return nil, unstored end
       end
-      if log ~= "" then
-        local added, unadded = Sessions.log(db, self.id, self.logged, log)
+      if last ~= "" then
+        local added, unadded = Sessions.log(db, self.id, self.logged, last)
         if added == nil then return nil, unadded end
       end
       return Sessions.serve(db, row)
     end)
     if not kept then return nil, why end
-    self.logged, self.fresh = self.logged + #log, Service.log()
-    self.blocks, self.kept = {}, row
+    self.logged, self.taken = self.logged + #last, self.taken + #last
+    self.blocks, self.began, self.kept = {}, nil, row
+    if last ~= "" then self.grown:notify_all() end
     return true
   end
 
   --- `messages`, then the agent's message so far.
-  function with_blocks(self, messages: {Json.Value}): {Json.Value}
-    local all: mut {Json.Value} = { table.unpack(messages) }
+  function with_blocks(self, messages: {Sessions.Kept}): {Sessions.Kept}
+    local all: mut {Sessions.Kept} = { table.unpack(messages) }
     local blocks: mut {Json.Value} = { table.unpack(self.blocks) }
     local words = table.concat(self.words)
     if words ~= "" then blocks[#blocks + 1] = { type = "text", text = words } end
-    local block: Json.Value = { role = "assistant", content = Json.array(blocks) }
-    all[#all + 1] = block
+    if #blocks == 0 then return all end
+    local last: Sessions.Kept = { seq = #all + 1, message = { role = "assistant", content = Json.array(blocks) }, at = self.began or Clock.now_ns() }
+    all[#all + 1] = last
     return all
   end
 
   --- The call `id` of the agent's messages, for what it gave.
   function called(self, id: string): Sessions.Part?
-    local loaded, _ = Sessions.load(self.options.db, self.id)
-    for _, message in ipairs(Sessions.messages(self:with_blocks(if loaded ~= nil then loaded.messages else {} end))) do
+    local kept, _ = Sessions.since(self.options.db, self.id, 0)
+    for _, message in ipairs(Sessions.messages(messages_of(self:with_blocks(kept or {})))) do
       for _, part in ipairs(message.parts) do
         if part.kind == "tool_use" and part.call == id then return part end
       end
@@ -531,13 +560,13 @@ local class Talk
     local line, _ = Json.decode_object(text)
     -- The service closes with a newline what it wrote in part before it ended.
     if line == nil then return true end
-    self:log(text)
     local kind, words = Json.string_of(line["kind"]) or "", Json.string_of(line["text"]) or ""
     local said, _ = Time.parse_rfc3339(Json.string_of(line["at"]) or "")
     local at = said or Clock.now_ns()
     local id = Json.string_of(line["id"]) or ""
     local input: Json.Value = Json.null
     if line["input"] ~= nil then input = line["input"]! end
+    if kind ~= "ask" and self.began == nil then self.began = at end
     if kind == "ask" then
       local before = self.current
       local found: integer? = nil
@@ -608,9 +637,38 @@ local class Talk
     return self.current ~= nil or #self.asked > 0
   end
 
-  --- Reads the log until the service is gone and no text waits for its answer. Returns nil and why if an answer cannot
-  --- come any more.
+  --- Takes the whole lines of `text`, which is in the log already, and returns what is after them.
+  function take_all(self, text: string): (string) | (nil, Failure)
+    local from = 1
+    while true do
+      local ends = text:find("\n", from, true)
+      if ends == nil then return text:sub(from) end
+      local size = ends - from + 1
+      self.at, self.taken = self.at + size, self.taken + size
+      local taken, untaken = self:take(text:sub(from, ends - 1))
+      if taken == nil then return nil, untaken end
+      from = ends + 1
+    end
+  end
+
+  --- Takes the lines that the log has and the messages do not, as after this program was killed.
+  function catch_up(self): (true) | (nil, Failure)
+    local rest = ""
+    while self.taken + #rest < self.logged do
+      local more, unread = self:part(self.taken + #rest, 65536)
+      if more == nil then return nil, unread end
+      local after, untaken = self:take_all(rest .. more)
+      if after == nil then return nil, untaken end
+      rest = after
+    end
+    return true
+  end
+
+  --- Reads the log until the service is gone, no text waits for its answer and nobody reads `follow`. Returns nil and why if
+  --- an answer cannot come any more.
   function read_log(self): (true) | (nil, Failure)
+    local caught, uncaught = self:catch_up()
+    if caught == nil then return nil, uncaught end
     while true do
       local there, _ = self:there(self.kept!)
       local fd, trouble, errno: integer?, string?, integer? = nil, nil, 0
@@ -629,20 +687,18 @@ local class Talk
             return nil, Failure.new("the agent service deleted the conversation")
           end
           local text = rest .. more
-          local from = 1
-          while true do
-            local ends = text:find("\n", from, true)
-            if ends == nil then break end
-            self.at = self.at + ends - from + 1
-            local taken, untaken = self:take(text:sub(from, ends - 1))
-            if taken == nil then return nil, untaken end
-            from = ends + 1
+          local lines = text:match("^.*\n")
+          if lines ~= nil then
+            local logged, unlogged = self:log(lines)
+            if logged == nil then return nil, unlogged end
           end
-          rest = text:sub(from)
+          local after, untaken = self:take_all(text)
+          if after == nil then return nil, untaken end
+          rest = after
         end
       end
       if errno == sys.EINTR then return nil, Failure.cancelled() end
-      if not self:owed() then return true end
+      if not self:owed() and self.readers == 0 then return true end
       -- With an errno of a file, the service answered: it has the conversation no more. With none, or with one of a lost
       -- connection, it is not there now.
       if errno ~= 0 and errno ~= sys.ECONNREFUSED and errno ~= sys.ECONNRESET and self:reached() then
@@ -666,8 +722,9 @@ local class Talk
       self:fail(words)
       self.kept = { ...self.kept!, ending = words }
       local now = Clock.now_ns()
-      self:log(assert(Json.encode({ at = Time.format_rfc3339(now), kind = "end", why = String.as_utf8(words) })))
-      local _, _ = self:commit(now)
+      -- What the log has and a failure kept from the messages is not read again.
+      self.at, self.taken = self.at + self.logged - self.taken, self.logged
+      local _, _ = self:commit(now, nil, nil, assert(Json.encode({ at = Time.format_rfc3339(now), kind = "end", why = String.as_utf8(words) })))
     end)
   end
 
@@ -784,9 +841,9 @@ local class Talk
 
   function body(self): (string) | (nil, Failure)
     if self.kept == nil then return "" end
-    local loaded, why = Sessions.load(self.options.db, self.id)
-    if loaded == nil then return nil, why end
-    return markdown(self:with_blocks(loaded.messages))
+    local kept, why = Sessions.since(self.options.db, self.id, 0)
+    if kept == nil then return nil, why end
+    return markdown(self:with_blocks(kept))
   end
 end
 
@@ -797,7 +854,7 @@ local function files_of(one: Talk): {string: Service.At}
   end
   --- The log, with `reads` for a read of it.
   local function logs(reads: function(at: integer, count: integer): (string) | (nil, Failure)): Service.At
-    return Service.file({ mode = 0x124, size = function(): integer return one:size() end, open = function(_: Directory.How): Directory.Open
+    return Service.file({ mode = 0x124, size = function(): integer return one.logged end, open = function(_: Directory.How): Directory.Open
       return { read = reads }
     end })
   end
@@ -858,7 +915,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       id = id, options = options, settings = if kept ~= nil then copy(kept.settings) else {} end, kept = kept,
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
-      at = read, blocks = {}, words = {}, logged = logged or 0, fresh = Service.log(), grown = Poll.notifier(), questions = {}, confirms = confirms, confirming = {}, tasks = {},
+      at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
     }
     talks[id] = made
     ids[#ids + 1] = id
@@ -878,7 +935,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       return nil, unread
     end
     local talk = add(kept.id, kept, logged)
-    if kept.open or #kept.asked > 0 then
+    if kept.open or #kept.asked > 0 or logged > kept.settled then
       talk:recall()
       talk:follow()
     end
