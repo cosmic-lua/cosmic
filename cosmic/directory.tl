@@ -494,9 +494,9 @@ end
 --- the reply from the handler of [`cosmic.http.server`]. The server decides who can connect: what `at` gives, each client
 --- has. If a client takes less than 64 KiB in `timeout_ns` of `options` while more wait for it, it is cut off.
 ---
----     Server.serve({ listeners = { Net.tcp("127.0.0.1", 8080) }, handle = function(request: Server.Request): Server.Reply
+---     assert(Server.serve({ listeners = { Net.tcp("127.0.0.1", 8080) }, handle = function(request: Server.Request): Server.Reply
 ---       return Directory.accept(request, at)
----     end })
+---     end }))
 ---
 --- A client is a program with [`Directory.mount`], or any other that sends 9P2000.L in binary messages. A 9P message can
 --- begin and end anywhere in those. The connection ends with the server, or if the client closes it.
