@@ -44,6 +44,7 @@ local rules = require("cosmic.sandbox.policy")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
+local Xcrun = require("cosmic.sandbox.xcrun")
 
 -- What holds the running process lives in the raw process table, under the reserved `internal.cosmic.` namespace (see
 -- cosmic/store.tl for why). Its restriction takes the checks (threads, descriptors) with it.
@@ -138,18 +139,7 @@ local record Sandbox
   type Interpreter = interpreter.Found
 
   --- What an xcrun shim starts as under a policy ([`Sandbox.xcrun_start`]).
-  record XcrunStart
-    --- The developer directory's tool the shim runs, by its real path.
-    tool: string
-    --- The SDKROOT xcrun would set for it; nil where the environment names
-    --- one already or the developer directory holds no macOS SDK.
-    sdkroot?: string
-    --- When the start is a script whose `#!` interpreter is a shim (named directly or found by /usr/bin/env), this
-    --- holds what the tool's argv starts with ahead of the script's arguments. It matches how the kernel and env
-    --- would run the shim: the interpreter as the `#!` line names it (or the name, for env), the line's words, and
-    --- the script as given. Nil for the shim itself, whose argv is kept.
-    argv?: {string}
-  end
+  type XcrunStart = Xcrun.Start
 
   --- What [`Sandbox.check`] holds a policy to.
   record CheckOptions
@@ -775,73 +765,15 @@ local function xcrun_shim(real: string): boolean
   return head ~= nil and head:find(XCSELECT, 1, true) ~= nil
 end
 
---- Returns the developer directory where xcrun finds tools: `env`'s DEVELOPER_DIR, else the one xcode-select chose
---- (/var/db/xcode_select_link), else the Command Line Tools directory. Returns nil if DEVELOPER_DIR is not an
---- absolute path.
-local function developer_dir(env?: {string:string}): string?
-  local developer = if env ~= nil then env["DEVELOPER_DIR"] else nil end
-  if developer ~= nil then
-    if developer:sub(1, 1) == "/" then return developer end
-    return nil
-  end
-  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
-  return chosen or "/Library/Developer/CommandLineTools"
-end
-
---- Returns whether `real` (a real path) and every directory above it are owned by root and not writable by group or
---- others. This identifies files only root could have placed, like Xcode and Command Line Tools.
-local function root_held(real: string): boolean
-  local at = real
-  while true do
-    local found, _ = sys.stat(at)
-    if found == nil or found.uid ~= 0 or (found.mode & 18) ~= 0 then return false end
-    if at == "/" then return true end
-    at = at:match("^(.*)/[^/]*$") or "/"
-    if at == "" then at = "/" end
-  end
-end
-
---- Returns the real path of the tool that the xcrun shim `name` runs, searched in [`developer_dir`]'s usr/bin and
---- then its default toolchain's usr/bin. The file must be a program anyone can execute. Returns nil if no such tool
---- is found.
-local function xcrun_tool(name: string, env?: {string:string}): string?
-  local developer = developer_dir(env)
-  if developer == nil then return nil end
-  for _, at in ipairs({ developer .. "/usr/bin/" .. name,
-      developer .. "/Toolchains/XcodeDefault.xctoolchain/usr/bin/" .. name }) do
-    local real, _ = sys.realpath(at)
-    if real ~= nil then
-      local found, _ = sys.stat(real)
-      if found ~= nil and found.kind == "file" and (found.mode & 73) == 73 then return real end
-    end
-  end
-  return nil
-end
-
---- Returns what the xcrun shim at `real` needs in its place ([`Sandbox.xcrun_start`]), or nil if no tool in `env`'s
---- developer directory can stand for it.
-local function shim_start(real: string, env?: {string:string}): Sandbox.XcrunStart?
-  local tool = xcrun_tool(assert(real:match("[^/]+$")), env)
-  if tool == nil then return nil end
-  if env ~= nil and env["DEVELOPER_DIR"] ~= nil and not root_held(tool) then return nil end
-  if env ~= nil and env["SDKROOT"] ~= nil then return { tool = tool } end
-  local developer = assert(developer_dir(env), "xcrun_tool found a developer directory")
-  for _, sdk in ipairs({ developer .. "/SDKs/MacOSX.sdk",
-      developer .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" }) do
-    local found, _ = sys.realpath(sdk)
-    if found ~= nil then return { tool = tool, sdkroot = found } end
-  end
-  return { tool = tool }
-end
-
---- Returns the tool ([`xcrun_tool`]) and SDKROOT that an xcrun shim would use when `path` is a macOS /usr/bin xcrun
---- shim (git, python3, make, clang, ...), or nil otherwise. `path` is relative to `cwd` (this process's directory
---- when nil), and `env` is the environment the program will run in. If `env` sets DEVELOPER_DIR, the tool must be
---- owned by root in directories only root can write ([`root_held`]), like Command Line Tools and App Store Xcode.
---- This stops the environment from steering a start to a file someone else placed. The developer directory chosen by
---- xcode-select is root's choice (its link is in /var/db) and is trusted regardless of owner, since a CI runner's
---- Xcode belongs to the runner user. The SDK is the real path of the developer directory's macOS SDK (Command Line
---- Tools' SDKs/MacOSX.sdk or Xcode's platform SDK). It is nil if `env` already sets SDKROOT or neither SDK exists.
+--- Returns the tool and SDKROOT that an xcrun shim would use when `path` is a macOS /usr/bin xcrun shim (git,
+--- python3, make, clang, ...), or nil otherwise. `path` is relative to `cwd` (this process's directory when nil),
+--- and `env` is the environment the program will run in. If `env` sets DEVELOPER_DIR, the tool must be owned by
+--- root in directories only root can write, like the Command Line Tools. This stops the environment from steering a
+--- start to a file someone else placed. The developer directory chosen by xcode-select is root's choice (its link
+--- is in /var/db) and is trusted regardless of owner, since a CI runner's Xcode belongs to the runner user. With no
+--- such link, the shims run the tools of /Applications/Xcode.app, else of the Command Line Tools, whoever owns
+--- them, and so does this. The SDK is the real path of the developer directory's macOS SDK (Command Line Tools'
+--- SDKs/MacOSX.sdk or Xcode's platform SDK). It is nil if `env` already sets SDKROOT or neither SDK exists.
 ---
 --- A policy start runs the tool with that SDKROOT and the given argv, because the shim itself needs more than a start
 --- grants ([`Sandbox.loaders`]). The start grants only the tool. Anything else the tool reads in the developer
@@ -863,7 +795,7 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   if whole == nil then return nil end
   local real, _ = sys.realpath(whole)
   if real == nil then return nil end
-  if xcrun_shim(real) then return shim_start(real, env) end
+  if xcrun_shim(real) then return Xcrun.start(real, env) end
   -- A script: the kernel runs its absolute interpreter with the line's
   -- words, split at white space, and /usr/bin/env runs the name it finds
   -- on an absolute PATH, each with the script.
@@ -893,7 +825,7 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
     end
   end
   if not xcrun_shim(shim) then return nil end
-  local start = shim_start(shim, env)
+  local start = Xcrun.start(shim, env)
   if start == nil then return nil end
   local argv: mut {string} = { if name ~= nil and interpreter_real == "/usr/bin/env" then name else found.path end }
   for _, word in ipairs(words) do
@@ -954,7 +886,7 @@ function Sandbox.loaders(path: string, cwd?: string, env?: {string:string}): ({s
       -- runs xcodebuild to find the tool (seen on a macOS 15 runner, 2026-12-08). A start grants none of these.
       if next_file == nil and xcrun_shim(real) then
         local name = assert(real:match("[^/]+$"))
-        local tool = xcrun_tool(name, env)
+        local tool = Xcrun.tool(name, env)
         local instead = if tool ~= nil then "start the tool it runs, " .. tool .. ", instead"
           else "no tool named " .. name .. " was found in the developer directory's usr/bin or its default " ..
             "toolchain (xcode-select --install installs one; xcrun --find " .. name .. " names it)" end

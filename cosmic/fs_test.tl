@@ -384,6 +384,17 @@ local function test_data_dir_is_made_private_under_xdg_or_home(tmp: string)
   end
 end
 
+local function test_state_dir_is_made_private_under_xdg_or_home(tmp: string)
+  local dir = assert(Fs.state_dir("prog", { environment = { XDG_STATE_HOME = tmp .. "/xdg", HOME = tmp .. "/home" } }))
+  assert(dir == tmp .. "/xdg/prog", dir)
+  local st = assert(Fs.stat(dir))
+  assert(st.uid == sys.getuid() and (st.mode & 0x3f) == 0, dir)
+  dir = assert(Fs.state_dir("prog", { environment = { XDG_STATE_HOME = "rel", HOME = tmp .. "/home" } }))
+  assert(dir == tmp .. "/home/.local/state/prog", dir)
+  local none, trouble = Fs.state_dir("prog", { environment = {}, make = false })
+  assert(none == nil and tostring(trouble):find("no state directory", 1, true) ~= nil, tostring(none))
+end
+
 local function test_data_dir_refuses_one_others_can_write_to_and_names_that_are_not_one(tmp: string)
   local environment = { XDG_DATA_HOME = tmp }
   local named = assert(Fs.data_dir("prog", { environment = environment, make = false }))
@@ -1209,6 +1220,14 @@ local function test_output_writes_a_fifo_in_place(tmp: string)
   assert(file:sync())
   assert(file:close())
   assert(assert(sys.read(reader, 16)) == "more")
+  -- Nor is that of a pipe without a name, which macOS refuses in its own way.
+  local ends = assert(sys.pipe())
+  local unnamed = assert(Fs.open_write("/dev/fd/" .. tostring(ends.writer)))
+  assert(unnamed:write("x"))
+  assert(unnamed:sync())
+  assert(unnamed:close())
+  assert(sys.close(ends.writer))
+  assert(sys.close(ends.reader))
   -- What went in place stays: an abort only closes, once.
   local dropped = assert(Fs.output(pipe))
   assert(dropped:write("kept"))

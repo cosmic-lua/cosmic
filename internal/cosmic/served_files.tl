@@ -50,6 +50,35 @@ local class Draft is FileTree.Open
   end
 end
 
+--- The directory that a program starts in, as the program that started this one had it.
+local class Start is FileTree.Open
+  is_dir: boolean
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return { kind = "dir", mode = 0x16d, size = 0, steady = false }
+  end
+
+  function read(self, _: integer, _: integer): (string) | (nil, string, integer)
+    return nil, refused(sys.EISDIR)
+  end
+
+  function write(self, _: integer, _: string): (true) | (false, string, integer)
+    return false, refused(sys.EISDIR)
+  end
+
+  function resize(self, _: integer): (true) | (false, string, integer)
+    return false, refused(sys.EISDIR)
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    return true
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    return true
+  end
+end
+
 --- An open file, and what a path had to say of it.
 local record Handle
   path: string
@@ -68,9 +97,11 @@ local class ServedFiles is MountedFiles.Files
   drafts: mut {string: Draft}
   handles: mut {integer: Handle}
   mut last: integer
+  --- Whether the directory closes, before the programs closed its files.
+  mut ended: boolean
 
   function node_of(self, path: string, look: FileTree.Look): Node
-    local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     return {
       id = FileTree.number_of(path), path = path, kind = look.kind, mode = look.mode, size = look.size, modified = now,
       changed = now, target = "",
@@ -159,6 +190,13 @@ local class ServedFiles is MountedFiles.Files
     return self.last, open.is_dir
   end
 
+  function begin_in(self, path: string): integer
+    local start: Start = { is_dir = true }
+    self.last = self.last + 1
+    self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
+    return self.last
+  end
+
   function settle(self, id: integer): (true) | (false, string, integer)
     local handle = self.handles[id]
     if handle == nil then return true end
@@ -171,9 +209,9 @@ local class ServedFiles is MountedFiles.Files
     handle.users = handle.users + by
     if handle.users > 0 then return true end
     self.handles[id] = nil
-    local done, why, errno = handle.open:close(true)
-    if not done then return false, why, errno end
     local lost = handle.lost
+    local done, why, errno = handle.open:close(lost == nil and not self.ended)
+    if not done then return false, why, errno end
     if lost ~= nil then return false, lost.why, lost.errno end
     return true
   end
@@ -280,9 +318,10 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
---- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known.
-function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer): ServedFiles
-  local served = Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server) })
+--- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. `part` is the
+--- path there that is the root here, "" for the whole.
+function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer, part?: string): ServedFiles
+  local served = Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server), part or "" })
   return {
     tree = tree,
     served = served,
@@ -298,13 +337,15 @@ function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer):
     database_locks = {},
     drafts = {},
     handles = {},
+    ended = false,
     last = 0,
   }
 end
 
---- The files that another process serves at `address`: the process `server`, 0 for one that is not known.
-function Module.away(address: Net.Address, server: integer): ServedFiles
-  return Module.new(ninep_client.new(address, server), address, server)
+--- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
+--- `part` of them.
+function Module.away(address: Net.Address, server: integer, part?: string): ServedFiles
+  return Module.new(ninep_client.new(address, server, part), address, server, part)
 end
 
 --- The files that `served` of another process's names.
@@ -312,7 +353,7 @@ function Module.at(served: string): ServedFiles
   local fields = Packed.unpack(served)
   local address: Net.Address = if fields[1] == "unix" then { kind = "unix", path = fields[2] }
     else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
-  return Module.away(address, math.tointeger(tonumber(fields[4])) or 0)
+  return Module.away(address, math.tointeger(tonumber(fields[4])) or 0, fields[5])
 end
 
 return Module

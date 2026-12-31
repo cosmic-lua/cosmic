@@ -461,7 +461,7 @@ local function followed(base: string): (Child.Handle, Sqlite.Handle, string)
   local home = base .. "/home"
   assert(Fs.mkdirs(home))
   local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
-  local id = assert(Sessions.start(db, base, "m", 0, "k3x9a"))
+  local id = assert(Sessions.start(db, base, "m", 0, "k3x9a7bq"))
   assert(Sessions.add(db, id, { role = "user", content = "one" }, "m"))
   local env = Test.environment()
   env["HOME"] = home
