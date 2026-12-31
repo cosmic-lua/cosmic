@@ -16,10 +16,11 @@ Test.policy{
 
 local function start(words: {string}, options: Child.Options): Child.Handle
   local python = assert(Proc.find("python3"))
-  -- The host starts the `sh` of its PATH. The first start of cosmic needs programs such as `uname`.
+  -- The host starts the `sh` of its PATH. This one starts `cosmic sh` as a child and not with `exec`, so a host must end
+  -- the whole group. The PATH is for the start of cosmic, which needs programs such as `uname`.
   local bin = assert(options.cwd) .. "/bin"
   assert(Fs.mkdirs(bin))
-  assert(Fs.write(bin .. "/sh", '#!/bin/sh\nPATH=/usr/bin:/bin exec "' .. assert(Proc.executable()) .. '" sh "$@"\n', 0x1ed))
+  assert(Fs.write(bin .. "/sh", '#!/bin/sh\nPATH=/usr/bin:/bin "' .. assert(Proc.executable()) .. '" sh "$@"\nexit $?\n', 0x1ed))
   return assert(Child.start({ python, assert(Fs.absolute("doc/guides/host.py")), table.unpack(words) }, options))
 end
 

@@ -54,8 +54,8 @@ local record Options
   socket?: string
 end
 
---- Starts a host in `tmp` and runs `does` with it. Its PATH is `tmp`/bin alone, so that no program of the system runs:
---- those differ between systems, as `wc` does on macOS. The `sh` of a page is `cosmic sh`.
+--- Starts a host in `tmp` and runs `does` with it. The `sh` of a page is `cosmic sh`, and a script uses only the
+--- commands that `cosmic sh` has: programs of the system differ, as `wc` does on macOS. So PATH is `tmp`/bin alone.
 local function with(host: Cases.Start, tmp: string, options: Options, does: function(page: Page))
   local env = Test.environment()
   env["HOME"], env["XDG_CONFIG_HOME"], env["PATH"] = tmp, nil, tmp .. "/bin"
@@ -241,7 +241,7 @@ function Cases.no_program_outlives_its_page(host: Cases.Start, tmp: string)
     -- Starts a program that adds to the file `name` all the time.
     local function start(socket: WebSocket.Socket, name: string)
       local script = "trap '' TERM; echo > " .. name .. "; echo up; while :; do echo; sleep 0.05; done >> " .. name
-      local line = assert(Json.encode({ id = "1", start = { words = { "sh", "-c", 'sh -c "$SCRIPT" & wait' }, env = { SCRIPT = script } } }))
+      local line = assert(Json.encode({ id = "1", start = { words = { "sh", "-c", script } } }))
       assert(told(socket, line .. "\n", '"output".*\n') == '1 "up\\n"')
     end
     -- An ended program can keep its number until its parent looks, so its number does not show whether it runs.
