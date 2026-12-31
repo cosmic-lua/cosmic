@@ -78,6 +78,18 @@ local function connected(address: Net.Address, server: integer): (Net.Conn) | (n
   end
 end
 
+--- A fid that a later request closes, and whether all is there that was written to it.
+local record Late
+  fid: integer
+  keeps: boolean
+end
+
+--- Makes the message that says, before the close of `fid`, that what was written to it is a part. 9P has no word for that:
+--- it is a write of nothing at an offset that no file has, which any server refuses and which changes nothing.
+local function part_of(fid: integer): function(tag: integer): string
+  return function(tag: integer): string return ninep.encode(ninep.Twrite, tag, { fid, -1, "" }) end
+end
+
 --- A request that was sent.
 local record Slot
   mut tag: integer
@@ -107,7 +119,7 @@ local class Session
   free_fids: mut {integer}
   mut last_fid: integer
   --- The fids that the next request closes. The server has nothing to do for these, so no message is sent for them alone.
-  mut late: mut {integer}
+  mut late: mut {Late}
   --- Whether one of the tasks that wait is reading.
   mut reading: boolean
   --- The right to write, and how many tasks have it or wait for it.
@@ -182,7 +194,13 @@ local class Session
       local frames: mut {string} = {}
       local late = self.late
       self.late, self.overdue = {}, false
-      for _, fid in ipairs(late) do
+      for _, one in ipairs(late) do
+        local fid = one.fid
+        if not one.keeps then
+          local mark = new_slot()
+          self:place(mark)
+          frames[#frames + 1] = part_of(fid)(mark.tag)
+        end
         local slot = new_slot()
         self:place(slot)
         slot.after = function() self:free_fid(fid) end
@@ -295,15 +313,16 @@ local class Session
     end)[1]!
     if slot.unsent ~= nil then
       self.overdue = true
-      self:clunk_later(fid)
+      self:clunk_later(fid, true)
     else
       slot.after = function() self:free_fid(fid) end
     end
   end
 
-  --- Closes `fid`, which no function of the server waits for, with the next request.
-  function clunk_later(self, fid: integer)
-    self.late[#self.late + 1] = fid
+  --- Closes `fid`, which no function of the server waits for, with the next request. `keeps` is false if what was
+  --- written to it is a part.
+  function clunk_later(self, fid: integer, keeps: boolean)
+    self.late[#self.late + 1] = { fid = fid, keeps = keeps }
   end
 
   --- Waits for the replies to all of `slots`. Returns the last one, or the first refusal.
@@ -461,11 +480,11 @@ local class Remote is FileTree.Open
     end)
   end
 
-  function close(self, _: boolean): (true) | (false, string, integer)
+  function close(self, keeps: boolean): (true) | (false, string, integer)
     if not self.wrote then
       local known = self.known
       if known ~= nil and known.steady then
-        self.session:clunk_later(self.fid)
+        self.session:clunk_later(self.fid, true)
       else
         self.session:clunk(self.fid)
       end
@@ -474,13 +493,15 @@ local class Remote is FileTree.Open
     if self.session.gone then return false, GONE, 0 end
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
     wholly(function()
-      local slots = self.session:send(function(tag: integer): string
+      local function clunk(tag: integer): string
         return ninep.encode(ninep.Tclunk, tag, { self.fid })
-      end)
-      reply, why, errno = self.session:all(slots)
-      if slots[1]!.unsent ~= nil then
+      end
+      local slots = if keeps then self.session:send(clunk) else self.session:send(part_of(self.fid), clunk) end
+      local slot = slots[#slots]!
+      reply, why, errno = self.session:all({ slot })
+      if slot.unsent ~= nil then
         self.session.overdue = true
-        self.session:clunk_later(self.fid)
+        self.session:clunk_later(self.fid, keeps)
       else
         self.session:free_fid(self.fid)
       end
@@ -625,7 +646,7 @@ local class Client is FileTree.Tree
       return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
     end)
     if replies == nil then return nil, session, fid end
-    session:clunk_later(fid)
+    session:clunk_later(fid, true)
     return look_of(replies[1]!)
   end
 

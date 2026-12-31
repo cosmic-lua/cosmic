@@ -169,10 +169,12 @@ local function test_a_clear_that_cannot_be_kept_forgets_nothing(tmp: string)
     fails()
     assert(Fs.append(talk .. "/cons", "count"))
     assert(Fs.read(talk .. "/cons") == "1")
-    -- Nor what the answer that it stops still remembers.
+    -- Nor does it stop the answer.
     assert(Fs.append(talk .. "/cons", "linger"))
     has(tmp, talk, "so far")
     fails()
+    assert(Fs.read(talk .. "/status")!:find("state busy", 1, true) ~= nil)
+    assert(Fs.append(talk .. "/ctl", "stop\n"))
     assert(Fs.append(talk .. "/cons", "count"))
     assert(Fs.read(talk .. "/cons") == "4")
   end)

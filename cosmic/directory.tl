@@ -25,7 +25,7 @@
 ---
 --- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it.
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
----   that ends before that has written nothing.
+---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
 --- - A task that is cancelled still writes what it wrote so far, as its `<close>` runs.
 --- - `open` is called once for each time that a program opens the file, in place of `read`, `write` and `append`, and returns what
@@ -201,19 +201,21 @@ local function to_its_end(does: function(): (true) | (nil, Failure)): (true) | (
 end
 
 --- What `file` is, as a program sees it.
-local function look_of(file: Directory.File): FileTree.Look
-  local changed = file.modified
-  local modified = if changed ~= nil then changed() else nil end
-  if file.names ~= nil then
-    return { kind = "dir", mode = 0x16d, size = 0, steady = false, modified = modified }
-  end
-  if file.open ~= nil then
-    local size = file.size
-    return { kind = "file", mode = file.mode or 0x1a4, size = if size ~= nil then size() else 0 end, steady = false, modified = modified }
-  end
-  local reads = if file.read ~= nil then 0x124 else 0 end
-  local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
-  return { kind = "file", mode = reads | writes, size = 0, steady = true, modified = modified }
+local function look_of(file: Directory.File): (FileTree.Look) | (nil, string, integer)
+  return guarded(function(): FileTree.Look
+    local changed = file.modified
+    local modified = if changed ~= nil then changed() else nil end
+    if file.names ~= nil then
+      return { kind = "dir", mode = 0x16d, size = 0, steady = false, modified = modified }
+    end
+    if file.open ~= nil then
+      local size = file.size
+      return { kind = "file", mode = file.mode or 0x1a4, size = if size ~= nil then size() else 0 end, steady = false, modified = modified }
+    end
+    local reads = if file.read ~= nil then 0x124 else 0 end
+    local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
+    return { kind = "file", mode = reads | writes, size = 0, steady = true, modified = modified }
+  end)
 end
 
 --- An open directory, which only says what it is.
@@ -437,7 +439,8 @@ local class Functions is FileTree.Tree
   function open(self, path: string, how: FileTree.How): (FileTree.Open) | (nil, string, integer)
     local file, why, errno = self:found(path)
     if file == nil then return nil, why, errno end
-    local look = look_of(file)
+    local look, look_why, look_errno = look_of(file)
+    if look == nil then return nil, look_why, look_errno end
     if look.kind == "dir" then
       if how.writes then return nil, refused(sys.EISDIR) end
       local directory: OpenDirectory = { is_dir = true, its_look = look }

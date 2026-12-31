@@ -586,7 +586,6 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       halt(talk, STOPPED)
       return true
     elseif name == "clear" then
-      halt(talk, STOPPED)
       -- The answer that ends now can still try to remember something.
       local memory = talk.memory
       talk.clears, talk.memory = talk.clears + 1, ""
@@ -595,6 +594,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
         talk.clears, talk.memory = talk.clears - 1, memory
         return nil, unsaved
       end
+      halt(talk, STOPPED)
       return true
     elseif name == "archive" then
       return talk.entry:archive()
