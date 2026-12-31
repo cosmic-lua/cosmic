@@ -280,10 +280,9 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
---- The files of `tree`, which the process `server` serves at `address`.
+--- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known.
 function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer): ServedFiles
-  local named = if address.kind == "unix" then address.path or "" else tostring(address.port or 0) end
-  local served = Packed.pack({ address.kind, named, tostring(server) })
+  local served = Packed.pack({ address.kind, address.path or address.host or "", tostring(address.port or 0), tostring(server) })
   return {
     tree = tree,
     served = served,
@@ -303,13 +302,17 @@ function Module.new(tree: FileTree.Tree, address: Net.Address, server: integer):
   }
 end
 
+--- The files that another process serves at `address`: the process `server`, 0 for one that is not known.
+function Module.away(address: Net.Address, server: integer): ServedFiles
+  return Module.new(ninep_client.new(address, server), address, server)
+end
+
 --- The files that `served` of another process's names.
 function Module.at(served: string): ServedFiles
   local fields = Packed.unpack(served)
   local address: Net.Address = if fields[1] == "unix" then { kind = "unix", path = fields[2] }
-    else { kind = "tcp", host = "127.0.0.1", port = math.tointeger(tonumber(fields[2])) or 0 } end
-  local server = math.tointeger(tonumber(fields[3])) or 0
-  return Module.new(ninep_client.new(address, server), address, server)
+    else { kind = "tcp", host = fields[2], port = math.tointeger(tonumber(fields[3])) or 0 } end
+  return Module.away(address, math.tointeger(tonumber(fields[4])) or 0)
 end
 
 return Module

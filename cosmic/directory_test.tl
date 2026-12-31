@@ -7,6 +7,7 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -289,6 +290,55 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
     has_readers(held, 1)
     assert(waiting:stop(sys.SIGKILL))
     has_readers(held, 0)
+  end)
+end
+
+--- Files at a socket with a name: two programs mount them, and they are back once another server listens there.
+local function test_files_at_a_socket_are_mounted(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  local address = Net.unix(tmp .. "/s.sock")
+  Poll.run(function()
+    local held = new_held()
+    local at = tmp .. "/n/w"
+    local mount <close> = assert(Directory.mount(at, address))
+    local _, nobody = Fs.read(at .. "/1/body")
+    assert(tostring(nobody):find("has ended", 1, true) ~= nil, tostring(nobody))
+    for _, body in ipairs({ "first\n", "of the second server\n" }) do
+      held.body = body
+      local server = assert(Directory.listen(address, files(held)))
+      assert(Fs.read(at .. "/1/body") == body)
+      local ran = assert(Child.run({ program, "read", at .. "/1/body" }, { stdout = "capture", timeout_ns = LONG }))
+      assert(ran.stdout == body .. "\n", ran.stdout)
+      local event = assert(Fs.open_read(at .. "/1/event"))
+      has_readers(held, 1)
+      local lost = Poll.spawn(function()
+        local got, why = event:read(100)
+        assert(got == nil and why!.message:find("has ended", 1, true) ~= nil, tostring(why))
+      end)
+      assert(Clock.sleep(Clock.ms(5)))
+      server:close()
+      assert(lost:join())
+      assert(event:close())
+      has_readers(held, 0)
+    end
+    mount:close()
+    assert(Fs.stat(at) == nil)
+  end)
+end
+
+--- A server that ends while nobody asks is not missed: the next call connects again.
+local function test_a_mount_connects_again(tmp: string)
+  Poll.run(function()
+    local held = new_held()
+    local first = assert(Directory.listen(Net.tcp("127.0.0.1", 0), files(held)))
+    local address = first.server!.listener.address
+    local mount <close> = assert(Directory.mount(tmp .. "/w", address))
+    assert(Fs.read(tmp .. "/w/1/body") == "first\n")
+    first:close()
+    assert(Clock.sleep(Clock.ms(5)))
+    local second <close> = assert(Directory.listen(address, files(held)))
+    assert(Fs.read(tmp .. "/w/1/body") == "first\n")
+    assert(not mount.closed and not second.closed)
   end)
 end
 
