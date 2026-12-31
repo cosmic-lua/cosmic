@@ -60,7 +60,7 @@ end
 --- still run at the end are stopped. Leaves `fd` open.
 function ToolsServer.serve(fd: integer, options: ToolsServer.Options): (true) | (nil, Failure)
   local running: mut {Poll.Task: boolean} = {}
-  --- The functions that stop the calls, by the id of its request.
+  --- The functions that stop the calls, by the ids of their requests.
   local stops: mut {string: function()} = {}
   local over = false
   local _ended <close> = Defer.new(function()

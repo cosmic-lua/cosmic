@@ -744,6 +744,15 @@ function Sessions.pointer(id: string): string
     "it is cut again.]\n"
 end
 
+--- Returns true if `text` begins with the line of [`Sessions.pointer`] for an output of session `id`.
+function Sessions.points(db: Sqlite.Handle, id: string, text: string): (boolean) | (nil, Failure)
+  local output = text:match("^%[The whole output is kept as output (%w+):")
+  if output == nil then return false end
+  local found, why = db:rows("SELECT 1 FROM outputs WHERE session = ?1 AND id = ?2", { { text = id }, { text = output } })
+  if found == nil then return nil, why end
+  return #found > 0
+end
+
 --- Stores `text` as the portion of output `id` that the model read, when less than the full output was shown.
 function Sessions.shown(db: Sqlite.Handle, id: string, text: string): (true) | (nil, Failure)
   local answered, answer_why = db:run("UPDATE outputs SET shown = ?2 WHERE id = ?1", { { text = id }, { text = text } })

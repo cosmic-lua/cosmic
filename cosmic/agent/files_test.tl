@@ -558,6 +558,8 @@ local function tools_that(log: mut {string}): {Tools.Tool}
         if Clock.sleep(Clock.ms(1)) == nil then break end
       end
       log[#log + 1] = "stopped"
+      -- As a program that takes a while to end.
+      Poll.shielded(function() assert(Clock.sleep(Clock.ms(20))) end)
       return { text = "", is_error = true }
     end),
   }
@@ -580,7 +582,7 @@ local function test_an_agent_uses_the_tools_of_the_machine(tmp: string)
     assert(turn:call("c1", "say", { word = "long" }))
     local said, why = called(turn, "c1", "say", { word = long })
     if said == nil then return nil, why end
-    assert(turn:result("c1", "it said", false))
+    assert(turn:result("c1", said, false))
     local output = said:match('^%[The whole output is kept as output (%w+)')
     assert(output ~= nil and said:sub(-#long - 9) == long .. " in /home", said:sub(1, 300))
     return turn:reply("done")
@@ -640,25 +642,28 @@ local function test_a_stopped_call_that_waits_does_not_run(tmp: string)
         task:cancel()
       end
     end)
+    -- The calls begin first, and the machine takes the lines in order.
+    assert(Clock.sleep(Clock.ms(1)))
+    assert(turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" }))
+    log[#log + 1] = "both"
     local _, why = calls[1]!:join()
     return nil, why or Failure.new("it did not wait")
   end, function(m: Machine)
     local talk = begin(m.at, "echo")
     assert(Fs.write(talk .. "/ctl", "tools machine\n"))
     assert(Fs.write(talk .. "/cons", "go"))
-    while #log == 0 do
+    while #log < 2 do
       assert(Clock.sleep(Clock.ms(1)))
     end
-    -- Both calls are there.
-    assert(Clock.sleep(Clock.ms(20)))
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     assert(ask(talk, "next") == "done")
-    assert(table.concat(log, " ") == "waits stopped", table.concat(log, " "))
+    assert(table.concat(log, " ") == "waits both stopped", table.concat(log, " "))
   end, tools_that(log))
 end
 
 --- The tools come and go with the setting, with a machine that starts again, and with another program that takes them.
 local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: string)
+  local log: mut {string} = {}
   local goes_on: mut {string: boolean} = {}
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
     if turn.text == "later" then
@@ -671,7 +676,7 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
         if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
       end
     end
-    local said, why = called(turn, "c", "say", { word = "hi" })
+    local said, why = called(turn, "c", if turn.text == "wait" then "wait" else "say" end, { word = "hi" })
     if said == nil then return nil, why end
     return turn:reply("done")
   end, function(m: Machine)
@@ -687,6 +692,15 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
     m.again(function() goes_on["later"] = true end)
     comes(talk .. "/status", IDLE)
     assert(assert(Fs.read(talk .. "/cons")) == "done")
+    -- What the running answer has does not depend on what comes after it.
+    for _, line in ipairs({ "archive\n", "tools none\n" }) do
+      assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+      assert(Fs.write(talk .. "/cons", "later"))
+      assert(Fs.write(talk .. "/ctl", line))
+      m.again(function() goes_on["later"] = true end)
+      comes(talk .. "/status", IDLE)
+      assert(assert(Fs.read(talk .. "/cons")) == "done")
+    end
     -- Another program has the file for a time.
     local theirs = ""
     for _, name in ipairs(assert(Fs.list(tmp .. "/n"))) do
@@ -694,15 +708,55 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
         theirs = tmp .. "/n/" .. name .. "/mcp"
       end
     end
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while #log == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
     local fd = assert(sys.open(theirs, sys.O_RDWR))
-    assert(Clock.sleep(Clock.ms(20)))
     assert(sys.close(fd))
+    local taken, untaken = Fs.read(talk .. "/cons")
+    assert(taken == nil and tostring(untaken):find("another program opened mcp", 1, true) ~= nil, tostring(untaken))
+    -- The call that was lost still ends.
     assert(ask(talk, "go") == "done")
     -- With no use for them, the machine lets them go.
     assert(Fs.write(talk .. "/ctl", "tools none\n"))
-    assert(Clock.sleep(Clock.ms(20)))
-    assert(Fs.write(talk .. "/cons", "go"))
-    local none, why = Fs.read(talk .. "/cons")
-    assert(none == nil and tostring(why):find("no machine has the tools", 1, true) ~= nil, tostring(why))
+    local none, why: string?, Failure? = "done", nil
+    while none ~= nil do
+      assert(Fs.write(talk .. "/cons", "go"))
+      none, why = Fs.read(talk .. "/cons")
+    end
+    assert(tostring(why):find("no machine has the tools", 1, true) ~= nil, tostring(why))
+  end, tools_that(log))
+end
+
+--- A null in the input of a call stays, and an output that the machine kept is there once, whatever the settings are.
+local function test_a_call_is_kept_as_it_was(tmp: string)
+  local set: mut {string: boolean} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local input: Json.Value = { xs = Json.array({ 1, Json.null, 2 }), a = Json.null }
+    assert(turn:call("c", "say", input))
+    local said, why = called(turn, "c", "say", input)
+    if said == nil then return nil, why end
+    while set[turn.text] == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(turn:result("c", said, false))
+    return turn:reply("done")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    for _, line in ipairs({ "tools machine\n", "archive\n", "tools none\n" }) do
+      assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+      assert(Fs.write(talk .. "/cons", line))
+      assert(Fs.write(talk .. "/ctl", line))
+      set[line] = true
+      comes(talk .. "/status", IDLE)
+      assert(assert(Fs.read(talk .. "/cons")) == "done")
+    end
+    local body = assert(Fs.read(talk .. "/body"))
+    local _, count = body:gsub('say {"a":null,"xs":%[1,null,2%]}', "")
+    assert(count == 3, body)
+    local db <close> = assert(Sqlite.open(tmp .. "/agents.db"))
+    assert(assert(db:one("SELECT group_concat(text) FROM outputs")):text(1) == "all of it,all of it,all of it")
   end, tools_that({}))
 end
