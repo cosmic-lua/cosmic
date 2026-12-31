@@ -286,6 +286,13 @@ local function test_a_tab_after_a_quotes_mark_is_counted_from_the_lines_start()
   has(render("> \t\tfoo"), "<code>  foo\n")
 end
 
+local function test_an_image_has_the_words_in_its_brackets()
+  local kids = Markdown.read("![a *b* `c`](d.png) ![](e.png) [f](g.md)").blocks[1]!.node.kids
+  assert(kids[1]!.alt == "a b c")
+  assert(kids[3]!.alt == "" and kids[3]!.kids[1]!.text == "e.png")
+  assert(kids[5]!.kind == "link" and kids[5]!.alt == nil)
+end
+
 local function test_an_autolink_in_a_link_is_its_text()
   assert(render("[a <https://x.com> b](/y)") ==
       '<p><a href="/y" rel="noopener noreferrer">a https://x.com b</a></p>\n')
@@ -407,6 +414,16 @@ local function test_a_block_that_did_not_change_keeps_its_node()
   assert(kept("a\n\n```\nb", "a\n\n```\nb\n```\nc") == "1")
 end
 
+local function test_a_change_ahead_of_the_first_block_is_read()
+  for _, new in ipairs({ "NEW\n\na\n\nb\n\nc\n", "h\n\n\nb\n\nc\n\nd\n", "    x\na\n\nb\n\nc\n" }) do
+    local out: mut {string} = {}
+    for _, block in ipairs(Markdown.read(new, Markdown.read("\n\na\n\nb\n\nc\n")).blocks) do
+      out[#out + 1] = Html.raw(Markdown.write(block.node))
+    end
+    assert(table.concat(out) == render(new), new)
+  end
+end
+
 --- The empty cells that the tables ahead of one leave to it are part of how it is read.
 local function test_a_table_with_other_empty_cells_is_not_the_same()
   local wide = ("|a"):rep(101) .. "|\n" .. ("|-"):rep(101) .. "|\n" .. ("|x|\n"):rep(200)
@@ -417,6 +434,14 @@ local function test_a_table_with_other_empty_cells_is_not_the_same()
   end
   assert(cells("y\n" .. tail, wide .. tail) == 2)
   assert(cells(wide .. tail, "y\n" .. tail) == 1)
+  -- The table that is the first one as before uses up all that is left, with and without the change.
+  local function row(n: integer): string
+    return "\n" .. ("|a"):rep(n) .. "|\n" .. ("|-"):rep(n) .. "|\n|x|\n"
+  end
+  local most = ("|a"):rep(101) .. "|\n" .. ("|-"):rep(101) .. "|\n" .. ("|x|\n"):rep(199)
+  local before = Markdown.read(most .. row(41) .. row(101) .. "\nend\n\nend\n")
+  local after = Markdown.read(most .. "\nx\n" .. row(101) .. "\nend\n\nend\n", before)
+  assert(#after.blocks[3]!.node.kids[2]!.kids == 101)
 end
 
 local function test_emphasis_past_16_deep_shows_nothing()
@@ -464,6 +489,17 @@ local function bench_read_a_line_more_of_170_kb(b: Bench.B)
   local text = BENCH_PAGE:rep(10)
   local before = Markdown.read(text)
   local more = text .. "- a line\n"
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Markdown.read(more, before)
+  end
+end
+
+local function bench_read_a_letter_more_in_the_middle_of_170_kb(b: Bench.B)
+  local text = BENCH_PAGE:rep(10)
+  local before = Markdown.read(text)
+  local at = assert(text:find("on to a", #text // 2, true))
+  local more = text:sub(1, at) .. "x" .. text:sub(at + 1)
   b.reset()
   for _ = 1, b.n do
     local _ = Markdown.read(more, before)
