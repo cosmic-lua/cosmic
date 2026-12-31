@@ -202,12 +202,12 @@ local class VolumeFiles is MountedFiles.Files
   db: Files
   --- The number every [`sys.Stat`] of a file here has as its device.
   device: integer
-  --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
-  --- nobody but this process has.
+  --- What the names of the files that stand for locks begin with, beside the database; nil for one that nobody but
+  --- this process has: in memory, or opened with `exclusive`.
   locks: string?
   --- The file that holds the last commits; nil in memory.
   log: string?
-  --- The database's own file, absolute and with no link on the way; nil for one in memory.
+  --- The database's own file, absolute and with no link on the way; nil for one that another program cannot open.
   source: string?
   --- Whether it only stands for a directory that leads to a volume ([`VolumeCalls.lead`]).
   mut placeholder: boolean
@@ -508,7 +508,7 @@ local class VolumeFiles is MountedFiles.Files
     local first, try = 1, 1
     while first <= #ids do
       -- A volume in memory has no journal on a disk.
-      local most = if self.locks == nil then math.maxinteger else SWEPT_AT_ONCE[try] end
+      local most = if self.log == nil then math.maxinteger else SWEPT_AT_ONCE[try] end
       if most == nil then return end
       local next_one, why = self:delete_some(ids, before, first, most)
       if next_one ~= nil then
