@@ -26,7 +26,7 @@ local record Run
     --- Whether to end at the first command that fails, and to print each before it runs.
     mut ends: boolean
     mut prints: boolean
-    --- Whether to prompt though the input is no terminal.
+    --- Whether to prompt for commands from an input that is no terminal.
     mut prompts: boolean
     --- The place of the first word that is the script's.
     mut slot?: integer
@@ -85,7 +85,13 @@ function Run.builtins(): {string: Shells.Builtin}
     if builtin ~= nil then out[name] = builtin end
   end
   out["help"] = function(shell: Shells.Shell, command: Commands.Command): integer
-    if #command.args == 0 then command.out:write(Page.text .. "\n") end
+    local name = command.args[1]
+    if name == nil then
+      command.out:write(Page.text .. "\n")
+    elseif Std.commands[name] ~= nil or Std.givers[name] ~= nil or out[name] ~= nil then
+      command.out:write(name .. " is a command of the shell itself: `help` describes the language\n")
+      return 0
+    end
     return Help.run(shell, command)
   end
   return out
@@ -199,7 +205,8 @@ end
 
 --- Runs what `line` asks for as this process.
 function Run.run(line: Run.Line): integer
-  if line.prompts or (line.text == nil and line.file == nil and Proc.tty(Fs.stdin.fd) and Proc.tty(Fs.stderr.fd)) then
+  local typed = line.text == nil and line.file == nil
+  if typed and (line.prompts or (Proc.tty(Fs.stdin.fd) and Proc.tty(Fs.stderr.fd))) then
     return Session.run({
       name = "inferno", args = {}, interactive = true, options = {}, builtins = Run.builtins(),
       language = function(base: Shells.Shell): Session.Language return Run.language(base, line) end,
