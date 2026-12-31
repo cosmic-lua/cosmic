@@ -234,6 +234,8 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?, width: integer): 
   if verb == "fix" then
     paragraphs[1] = if width < page_width then reflow.text(fix_layout, wide) else fix_layout end
   end
+  local own = spec.page
+  if own ~= nil then paragraphs[#paragraphs + 1] = (own:gsub("\n$", "")) end
   local exits = spec.exits
   if exits ~= nil then
     paragraphs[#paragraphs + 1] = reflow.wrapped(exits, wide)

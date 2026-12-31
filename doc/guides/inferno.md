@@ -6,7 +6,11 @@ control flow is made of commands that take blocks. It uses the commands
 of [`cosmic sh`](shell.md), so `ls`, `grep` and `sed` are the same in
 both.
 
+`cosmic inferno --help` is a page on the language, short enough for an
+agent, and `help` at the prompt prints it too.
+
 ```text
+cosmic inferno                      a prompt
 cosmic inferno -c 'echo $*' a b     one line, with words for it
 cosmic inferno build all            a file, with a word for it
 cosmic inferno < build              the input
@@ -83,6 +87,14 @@ Each variable goes to the programs that the script starts, unless `:=`
 made it. A list goes as its words with quotes, so another
 `cosmic inferno` reads the same list, and a function goes along too.
 `$path` is the list in `PATH`, and `$home` is `HOME`.
+
+## the prompt
+
+The prompt runs `$home/lib/profile` before its first line. `$prompt` is
+a list: the text before a command, `; ` where it is not set, and the
+text before a line that goes on. Tab completes commands, `$` names and
+files. An exception ends the line and not the shell; `exit` ends the
+shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 
 ## what differs from Inferno
 
