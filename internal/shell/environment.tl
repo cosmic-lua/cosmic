@@ -126,12 +126,23 @@ local class Environments is FileTree.Tree
     return opened
   end
 
-  function remove(self, path: string): (true) | (nil, string, integer)
+  function make(self, _: string): (true) | (false, string, integer)
+    return false, refused(sys.EPERM)
+  end
+
+  function remove(self, path: string): (true) | (false, string, integer)
     local shell, name, errno = named(path)
-    if shell == nil then return nil, name, errno end
-    if name == "" then return nil, refused(sys.EPERM) end
-    if shell:environment()[name] == nil then return nil, refused(sys.ENOENT) end
-    return shell:drop_variable(name)
+    if shell == nil then return false, name, errno end
+    if name == "" then return false, refused(sys.EPERM) end
+    if shell:environment()[name] == nil then return false, refused(sys.ENOENT) end
+    local done, why, number = shell:drop_variable(name)
+    if done == nil then return false, why, number end
+    return true
+  end
+
+  --- No name moves here: `mv` copies the value and unsets the old variable.
+  function rename(self, _: string, _: string): (true) | (false, string, integer)
+    return false, refused(sys.EXDEV)
   end
 end
 
