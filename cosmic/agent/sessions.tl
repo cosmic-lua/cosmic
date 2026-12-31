@@ -68,6 +68,7 @@
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
+--- The service is "" if the API of a model answers, and then talk, read and settled say nothing.
 --- Its log is in `logs`, in pieces with the offset of each (at), and its images are in `files`.
 ---
 --- A database of another version is refused: move it away or delete it, and the next run makes a new one.
@@ -159,7 +160,7 @@ local record Sessions
   record Served
     --- The session's id.
     id: string
-    --- The service.
+    --- The service, or "" if the API of a model answers here.
     service: string
     --- What the service calls the conversation.
     talk: string
@@ -597,6 +598,13 @@ function Sessions.logged(db: Sqlite.Handle, id: string): (integer) | (nil, Failu
   local row, why = db:one("SELECT at + length(bytes) FROM logs WHERE session = ?1 ORDER BY at DESC LIMIT 1", { { text = id } })
   if row == nil and why ~= nil then return nil, why end
   return if row ~= nil then row:integer(1) else 0 end
+end
+
+--- Returns the last bytes that [`Sessions.log`] added to the log of session `id`, or "" if there are none.
+function Sessions.log_last(db: Sqlite.Handle, id: string): (string) | (nil, Failure)
+  local row, why = db:one("SELECT bytes FROM logs WHERE session = ?1 ORDER BY at DESC LIMIT 1", { { text = id } })
+  if row == nil and why ~= nil then return nil, why end
+  return if row ~= nil then row:bytes(1) else "" end
 end
 
 --- Returns at most `count` bytes of the log of session `id` from the offset `at`, "" at the end.
