@@ -137,8 +137,10 @@ local record Directory
     read?: function(at: integer, count: integer): (string) | (nil, Failure)
     --- Takes the bytes of one write.
     write?: function(data: string): (true) | (nil, Failure)
-    --- Called once, after the program closed the file or ended, and after each `read` that waited then.
-    close?: function()
+    --- Called once, after the program closed the file or ended, and after each `read` that waited then. `whole` is false if
+    --- the program ended or was cut off before it closed the file, so what it wrote can be a part. An error raised here
+    --- fails the close of the program.
+    close?: function(whole: boolean)
   end
 end
 
@@ -281,7 +283,7 @@ local class OpenByProgram is FileTree.Open
     return true
   end
 
-  function close(self, _: boolean): (true) | (false, string, integer)
+  function close(self, keeps: boolean): (true) | (false, string, integer)
     self.closed = true
     local reads = self.reads
     self.reads = {}
@@ -299,7 +301,7 @@ local class OpenByProgram is FileTree.Open
     end
     local close = self.its.close
     if close == nil then return true end
-    local ran, raised = pcall(close)
+    local ran, raised = pcall(close, keeps)
     if not ran then return false, tostring(raised), 0 end
     return true
   end

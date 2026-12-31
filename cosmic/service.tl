@@ -192,7 +192,7 @@ function Service.control(says: function(): string, takes: function(name: string,
 end
 
 --- Returns a file that takes a text and gives an answer. What a program writes is one text, which is whole when the
---- program reads from the file or closes it. `asks` then takes the text, and returns the log that will have the answer.
+--- program reads from the file or closes it. A program that ends before that has asked nothing. `asks` then takes the text, and returns the log that will have the answer.
 --- The program reads that log to its end, and can then write the next text. A program that has written nothing reads
 --- the log that `last` returns, or nothing if there is none.
 function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Failure), last: function(): Service.Log?): Service.At
@@ -225,7 +225,12 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
         if data ~= "" then pieces[#pieces + 1] = data end
         return true
       end,
-      close = function() local _, _ = ask() end,
+      close = function(whole: boolean)
+        if not whole then return end
+        local asked, unasked = ask()
+        -- The close of the writer fails with this.
+        if asked == nil then error(tostring(unasked), 0) end
+      end,
     }
   end })
 end

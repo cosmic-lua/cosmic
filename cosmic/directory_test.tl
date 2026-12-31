@@ -26,12 +26,14 @@ local record Held
   done: mut {string}
   events: Channel.Queue<string>
   mut readers: integer
+  --- Whether the last reader closed the file itself.
+  mut whole: boolean
   --- How long the next read computes.
   mut computes: integer
 end
 
 local function new_held(): Held
-  return { body = "first\n", done = {}, events = Channel.new({ capacity = 8 }), readers = 0, computes = 0 }
+  return { body = "first\n", done = {}, events = Channel.new({ capacity = 8 }), readers = 0, whole = false, computes = 0 }
 end
 
 --- Waits until `count` programs have the events open.
@@ -87,7 +89,7 @@ local function files(held: Held): function(string): Directory.File?
               if event == nil then return nil, why end
               return if event == false then "" else event .. "\n" end
             end,
-            close = function() held.readers = held.readers - 1 end,
+            close = function(whole: boolean) held.readers, held.whole = held.readers - 1, whole end,
           }
         end,
       }
@@ -285,11 +287,17 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
     assert(held.events:send("one"))
     assert(held.events:send("last"))
     assert(run("follow", at .. "/1/event", "last") == "one\nlast\n")
+    has_readers(held, 0)
+    local fd = assert(sys.open(at .. "/1/event", sys.O_RDONLY))
+    assert(sys.close(fd))
+    has_readers(held, 0)
+    assert(held.whole, "it closed the file")
     -- One that is killed as it waits is missed too.
     local waiting <close> = assert(Child.start({ program, "follow", at .. "/1/event" }, { stdout = "null", timeout_ns = LONG }))
     has_readers(held, 1)
     assert(waiting:stop(sys.SIGKILL))
     has_readers(held, 0)
+    assert(not held.whole, "it was cut off")
   end)
 end
 
