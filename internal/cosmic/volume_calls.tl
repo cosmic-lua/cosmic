@@ -1985,7 +1985,7 @@ end
 --- In a page the journal of a transaction needs free space on the disk.
 local WRITTEN_AT_ONCE <const>, FILE_COUNTS <const> = 256 << 10, 1 << 10
 
---- Returns the place of `path`, which must be in `files`.
+--- Returns the place of `path`. Returns nil, why and EXDEV if it is not in `files`.
 local function place_in(files: Files, path: string): (Place) | (nil, string, integer)
   local at, why, errno = place(path, "follow")
   if at == nil then return nil, why, errno end
@@ -2025,8 +2025,12 @@ local function write_whole(files: Files, path: string, text: string): (string, i
   elseif node.kind == "dir" then
     return refused(sys.EISDIR)
   else
-    local cut, cut_why, cut_errno = files:resize(node.id, 0)
-    if not cut then return cut_why, cut_errno end
+    -- A new file, as Fs.write makes one: a program that has the old one open keeps its bytes.
+    local gone, gone_why, gone_errno = files:unlink(at.path)
+    if not gone then return gone_why, gone_errno end
+    local made, made_why, made_errno = files:make(at.path, "file", masked(0x1a4))
+    if made == nil then return made_why, made_errno end
+    node = made
   end
   if text == "" then return nil end
   local ends, write_why, write_errno = files:write(node!.id, 0, text)
@@ -2050,6 +2054,8 @@ function VolumeCalls.write_files(directory: string, texts: {string: string}): (t
   local first = 1
   while first <= #paths do
     local last, path = first, directory
+    -- Whether a link or a mount leads to files that are not in this transaction.
+    local elsewhere = false
     local done, said, code = files:batch(function(): (string, integer) | (nil)
       local bytes = 0
       local made: mut {string: boolean} = {}
@@ -2060,10 +2066,14 @@ function VolumeCalls.write_files(directory: string, texts: {string: string}): (t
         local above = parent(path)
         if made[above] ~= true then
           local lost, lost_errno = make_directories(files, above)
+          elsewhere = lost_errno == sys.EXDEV
+          if elsewhere then return nil end
           if lost ~= nil then return lost, lost_errno end
           made[above] = true
         end
         local lost, lost_errno = write_whole(files, path, text)
+        elsewhere = lost_errno == sys.EXDEV
+        if elsewhere then return nil end
         if lost ~= nil then return lost, lost_errno end
         bytes = bytes + #text + FILE_COUNTS
         if last == #paths or bytes >= WRITTEN_AT_ONCE then return nil end
@@ -2071,6 +2081,12 @@ function VolumeCalls.write_files(directory: string, texts: {string: string}): (t
       end
     end)
     if not done then return nil, Failure.of_errno(code, said, path) end
+    if elsewhere then
+      local there, there_why = Fs.mkdirs(parent(path))
+      if not there then return nil, there_why end
+      local wrote, wrote_why = Fs.write(path, texts[paths[last]!]!)
+      if not wrote then return nil, wrote_why end
+    end
     first = last + 1
   end
   return true

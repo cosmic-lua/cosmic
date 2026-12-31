@@ -14,7 +14,7 @@
 ---
 --- Several programs can open the same volume at once. Each change is its own transaction, so other programs see
 --- writes right away, and a program that stops leaves no file half renamed. [`Volume.write_files`] writes many files
---- in one transaction. As on a disk, a change survives a power loss once the file is synced ([`Fs.File.sync`]).
+--- in few transactions. As on a disk, a change survives a power loss once the file is synced ([`Fs.File.sync`]).
 ---
 --- The volume keeps history in the same file. `volume:snapshot()` marks a moment, and `volume:changes(id)` lists what
 --- changed since. `volume:restore(id)` reverts to that snapshot (and can itself be undone). `volume:at(id)` returns
@@ -262,7 +262,7 @@ end
 ---
 --- Other programs see each file whole, as it was or as it is now. The files are written in the order of their paths. If one
 --- cannot be written, some of those before it may be there. Returns nil and a [`Failure`] that names the path if a file cannot be
---- written, if a link leads out of the volume, or if `directory` is not in a volume.
+--- written, or if `directory` is not in a volume.
 function Volume.write_files(directory: string, texts: {string: string}): (true) | (nil, Failure)
   return volume_calls.write_files(directory, texts)
 end
