@@ -71,6 +71,7 @@
           },
         },
         {name: "build and boot", run: "cosmic-ci platform boot"},
+        {name: "probe", run: "sh testdata/xcrun/probe.sh"},
         {name: "run the tests", run: "cosmic-ci platform named-suite"},
         {
           name: "remove the leg's container",
