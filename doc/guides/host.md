@@ -8,8 +8,8 @@ and [host.py](host.py) is a complete second host, in Python with only
 its standard library. The same tests run against both.
 
 A host needs to know nothing of agents. The machine in the page speaks
-with Claude Code, Antigravity or any other program itself. The host
-starts what the page names, and carries the bytes. It can also offer
+with Claude Code or any other program itself. The host starts what the
+page names, and carries the bytes. It can also offer
 [one program](#a-socket-for-one-program) instead.
 
 ## the requests

@@ -51,7 +51,11 @@ local record Lane
   mut request?: Request
   --- The path of the file; nil before the walk or attach that makes the fid, and after its clunk.
   mut path?: string
+  --- The path that its attach named. A walk to `..` goes no higher.
+  mut root: string
   mut open?: FileTree.Open
+  --- Whether the client said that what it wrote is a part, by a write at an offset below 0.
+  mut lacks: boolean
   --- Whether it was opened to be read, and to be written.
   mut reads_it: boolean
   mut writes_it: boolean
@@ -135,11 +139,11 @@ local class Session
 
   --- Lets go of the file of `lane`, which ends its reads.
   function shut(self, lane: Lane, keeps: boolean): (true) | (false, string, integer)
-    local open = lane.open
-    lane.open, lane.path, lane.entries = nil, nil, nil
+    local open, whole = lane.open, keeps and not lane.lacks
+    lane.open, lane.path, lane.entries, lane.lacks = nil, nil, nil, false
     lane.reads_it, lane.writes_it = false, false
     if open == nil then return true end
-    return open:close(keeps)
+    return open:close(whole)
   end
 
   --- Lets go of all that is open, as the connection ends or begins again, and cancels each request. Returns the tasks that
@@ -152,7 +156,13 @@ local class Session
       local task = request.reading
       if task ~= nil then tasks[#tasks + 1] = task end
     end
-    for _, lane in pairs(lanes) do
+    --- The files that the program closed before the connection ended, though no task has come to it yet.
+    local closed: mut {integer: boolean} = {}
+    for number, lane in pairs(lanes) do
+      local first, now = lane.queue[1], lane.request
+      if first ~= nil and first.message.type == ninep.Tclunk and (now == nil or now.message.type ~= ninep.Twrite) then
+        closed[number] = true
+      end
       lane.queue = {}
       local worker = lane.worker
       local task = if worker ~= nil then worker.task else nil end
@@ -161,8 +171,8 @@ local class Session
     for _, task in ipairs(tasks) do
       task:cancel()
     end
-    for _, lane in pairs(lanes) do
-      local _, _ = self:shut(lane, false)
+    for number, lane in pairs(lanes) do
+      local _, _ = self:shut(lane, closed[number] == true)
     end
     return tasks
   end
@@ -170,13 +180,13 @@ local class Session
   function walk(self, lane: Lane, message: Message)
     local from = self.lanes[message:int(1)]
     local path = if from ~= nil then from.path else nil end
-    if path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
+    if from == nil or path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
       self:refuse(message.tag, EBADF)
       return
     end
     local qids: mut {ninep.Qid} = {}
     for _, name in ipairs(message.names) do
-      local step = stepped(path, name)
+      local step = if name == ".." and path == from.root then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
       if step ~= nil then look, why, errno = self.tree:look(step) end
       if look == nil then
@@ -191,12 +201,13 @@ local class Session
       local qid = qid_of(step!, look)
       qids[#qids + 1], path = qid, step!
     end
-    lane.path = path
+    lane.path, lane.root = path, from.root
     self:say(ninep.walked(message.tag, qids))
   end
 
   function attach(self, lane: Lane, message: Message)
-    if lane.path ~= nil then
+    -- Nothing here signs in, so there is no fid of a sign-in.
+    if lane.path ~= nil or message:int(2) ~= ninep.NOFID then
       self:refuse(message.tag, EBADF)
       return
     end
@@ -214,7 +225,7 @@ local class Session
       self:failed(message.tag, why, errno)
       return
     end
-    lane.path = path
+    lane.path, lane.root = path, path
     local qid = qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
@@ -263,7 +274,7 @@ local class Session
       return
     end
     local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
-    local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     local seconds, ns = now // 1000000000, now % 1000000000
     self:reply(ninep.Rgetattr, message.tag, {
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
@@ -345,6 +356,7 @@ local class Session
     elseif kind == ninep.Tlopen then
       self:open(lane, path, message)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
+      if kind == ninep.Twrite and lane.writes_it then lane.lacks = true end
       self:refuse(tag, EINVAL)
     elseif ((kind == ninep.Tread or kind == ninep.Treaddir) and not lane.reads_it) or
         (kind == ninep.Twrite and not lane.writes_it) then
@@ -510,7 +522,7 @@ local class Session
         self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, open = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, entries = nil }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }

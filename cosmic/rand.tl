@@ -11,7 +11,8 @@
 ---   `gamma`. Each takes a function that draws 64 random bits, so you can draw from another bit source such as
 ---   [`Rand.entropy`].
 --- - [`Rand.entropy`] draws unguessable bytes from the operating system. Use it for keys, tokens and nonces.
---- - [`Rand.uuid`] draws a UUID as text from that entropy. Use it for an identifier. [`Rand.uuid_of`] formats sixteen
+--- - [`Rand.id`] draws a short id, such as `k3x9a7bq`, for something that a person or a model names again.
+--- - [`Rand.uuid`] draws a UUID as text from that entropy. Use it for an identifier that must be unique everywhere. [`Rand.uuid_of`] formats sixteen
 ---   caller-supplied bytes as a UUID, and [`Rand.uuid_maker`] draws from a caller-supplied entropy source and clock.
 ---
 ---     local dice = Rand.new(2026)
@@ -286,6 +287,23 @@ function Rand.entropy(count: integer): (Codec.Bytes) | (nil, Failure)
     return nil, Failure.new("rand: entropy: " .. trouble)
   end
   return bytes
+end
+
+--- Returns a new id from the operating system's entropy, such as `k3x9a7bq`: 8 lower-case letters and digits, of which
+--- the first is a letter and at least one is a digit, so that it is neither a number nor a word. It is short enough to
+--- type and to read aloud. There are about 1.8 million million of them, so two of 10,000 ids are equal about once in
+--- 36,000 sets. It is not a secret: draw a token from [`Rand.entropy`]. Returns nil and a [`Failure`] when the entropy
+--- source fails.
+function Rand.id(): (string) | (nil, Failure)
+  while true do
+    local bytes, trouble = Rand.entropy(8)
+    if bytes == nil then return nil, trouble end
+    local id = bytes:gsub(".", function(one: string): string
+      local n = one:byte()! % 36 + 1
+      return ("abcdefghijklmnopqrstuvwxyz0123456789"):sub(n, n)
+    end)
+    if id:find("^%l.*%d") ~= nil then return id end
+  end
 end
 
 --- Returns `bytes` as a UUID in its canonical text: 36 characters of lower-case hexadecimal in groups of 8, 4, 4, 4
