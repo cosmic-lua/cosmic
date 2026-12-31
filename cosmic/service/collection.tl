@@ -10,7 +10,8 @@
 ---
 --- The folder has:
 ---
---- - `new/NAME`: each open of it makes an entry, and opens the file NAME of that one.
+--- - `new/NAME`: each open of it makes an entry, and opens the file NAME of that one. A read makes one too, so give `new/`
+---   one file, which says the id. The listing of `new/` leaves it out, so a search of the tree makes none.
 --- - `ID/`: the files of an entry.
 --- - `archive/`: the entries that were archived ([`Entry.archive`]). The listing of the folder leaves them out, but
 ---   `ID/` still has the files of each one, so no path to it breaks.
@@ -94,6 +95,12 @@ local class Entry
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
+    return self:part(at, count)
+  end
+
+  --- Returns at most `count` bytes of the log from the offset `at`, "" at the end.
+  function part(self, at: integer, count: integer): (string) | (nil, Failure)
+    if at >= self.size then return "" end
     local query_opened, unasked = self.db:query([[SELECT at, bytes FROM pieces WHERE entry = ?1
       AND at >= (SELECT max(at) FROM pieces WHERE entry = ?1 AND at <= ?2) ORDER BY at]], { self.id, { integer = at } })
     if query_opened == nil then return nil, unasked end
@@ -112,10 +119,20 @@ local class Entry
     return table.concat(out)
   end
 
-  --- Returns the log as a file. A read at an offset gives the bytes from there, and has the same bytes after the service
-  --- starts again.
+  --- Returns the log as a file that ends where the log ends now. An offset has the same bytes after the service starts
+  --- again.
   function file(self): Directory.File
-    return { open = function(_: Directory.How): Directory.Open
+    return { size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
+      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+        return self:part(at, count)
+      end }
+    end }
+  end
+
+  --- Returns the log as a file that waits at its end for more. It has the bytes of [`Entry.file`] at the same offsets.
+  --- A listing leaves it out ([`Directory.File`]).
+  function follow(self): Directory.File
+    return { unlisted = true, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
         return self:read(at, count)
       end }
@@ -238,7 +255,7 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files)
 
   local new: mut {string: Service.At} = {}
   for _, name in ipairs(fresh) do
-    new[name] = Service.file({ open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+    new[name] = Service.file({ unlisted = true, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       local entry, unbegun = begin()
       if entry == nil then return nil, unbegun end
       local file = assert(assert(files(entry)[name], "collection: an entry has no file " .. name)(""))
