@@ -124,28 +124,37 @@ local class Cursor
   --- The offset of its last read, and how much that gave.
   mut at?: integer
   mut size: integer
+  --- The number of the text, which a read that waited can find changed.
+  mut text: integer
 
-  --- Returns where a read at the offset `at` goes on. One at the same offset as the last did not get what that gave,
-  --- because it was cancelled as the reply came, and has it again.
-  function start(self, at: integer): integer
+  --- Returns where a read at the offset `at` goes on, and the number of the text. A read at the same offset as the last did
+  --- not get what that gave, because it was cancelled as the reply came, and has it again.
+  function start(self, at: integer): integer, integer
     if self.at == at then self.given = self.given - self.size end
-    self.at, self.size = nil, 0
-    return self.given
+    self:forget()
+    return self.given, self.text
   end
 
-  --- Says that the read at `at` gives `size` bytes.
-  function gives(self, at: integer, size: integer)
-    self.at, self.size, self.given = at, size, self.given + size
+  --- Says that the read at the offset `at`, which went on at `from` in the text `text`, gives `size` bytes.
+  function gives(self, text: integer, from: integer, at: integer, size: integer)
+    if text ~= self.text then return end
+    self.at, self.size, self.given = at, size, from + size
+  end
+
+  --- Says that the offsets begin anew, as after a write. The next read has nothing again.
+  function forget(self)
+    self.at, self.size = nil, 0
   end
 
   --- Goes to the start of another text.
   function reset(self)
-    self.at, self.size, self.given = nil, 0, 0
+    self:forget()
+    self.given, self.text = 0, self.text + 1
   end
 end
 
 local function new_cursor(): Cursor
-  return { given = 0, at = nil, size = 0 }
+  return { given = 0, at = nil, size = 0, text = 0 }
 end
 
 local record Service
@@ -217,9 +226,9 @@ function Service.control(says: function(): string, takes: function(name: string,
       read = function(at: integer, count: integer): string
         local now = text or says()
         text = now
-        local from = cursor:start(at)
+        local from, which = cursor:start(at)
         local part = now:sub(from + 1, from + count)
-        cursor:gives(at, #part)
+        cursor:gives(which, from, at, #part)
         return part
       end,
       write = function(data: string): (true) | (nil, Failure)
@@ -251,6 +260,7 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
       if #pieces == 0 then return true end
       local text = table.concat(pieces)
       pieces = {}
+      cursor:forget()
       local log, why = asks(text)
       if log == nil then return nil, why end
       answer = log
@@ -264,9 +274,10 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
         local log = answer or last()
         if log == nil then return "" end
         answer = log
-        local part, why = log:read(cursor:start(at), count)
+        local from, which = cursor:start(at)
+        local part, why = log:read(from, count)
         if part == nil then return nil, why end
-        cursor:gives(at, #part)
+        cursor:gives(which, from, at, #part)
         return part
       end,
       write = function(data: string): true
