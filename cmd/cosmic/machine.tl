@@ -245,10 +245,14 @@ local function run(read: verb_spec.Read): integer
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
-  -- Before the home changes to that of the disk.
-  local sockets, nowhere = Service.sockets()
-  if sockets == nil then
-    bare.err("cosmic: machine: no /n: " .. bare.escape(nowhere.message, { strict_utf8 = true }))
+  local sockets: string? = nil
+  if Fs.stat("/n") == nil then
+    -- Before the home changes to that of the disk.
+    local folder, nowhere = Service.sockets()
+    if folder == nil then
+      bare.err("cosmic: machine: no /n: " .. bare.escape(nowhere.message, { strict_utf8 = true }))
+    end
+    sockets = folder
   end
   local shares: Offered = { served = {}, sockets = sockets }
   if file ~= nil then

@@ -455,10 +455,11 @@ end
 local function test_programs_commands_and_services_as_files(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local env = Env.all()
-  env["XDG_STATE_HOME"] = tmp .. "/state"
-  assert(Fs.mkdirs(tmp .. "/state/cosmic/srv"))
+  env["HOME"] = tmp .. "/home"
+  env["XDG_STATE_HOME"] = nil
+  assert(Fs.mkdirs(tmp .. "/home/.local/state/cosmic/srv"))
   Poll.run(function()
-    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/state/cosmic/srv/notes.sock"),
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/home/.local/state/cosmic/srv/notes.sock"),
       Service.folder({ today = Service.file({ read = function(): string return "a note\n" end }) })))
     for _, words in ipairs({ { "machine" }, { "machine", "disk.db" } }) do
       local started = Test.cosmic(words, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
