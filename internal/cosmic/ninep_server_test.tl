@@ -93,7 +93,7 @@ local function served(tmp: string, does: function(Net.Address, Held))
       end
       return nil
     end))
-    does(directory.server.listener.address, held)
+    does(directory.server!.listener.address, held)
   end)
 end
 
@@ -332,7 +332,7 @@ local function test_a_directory_of_many_names_is_listed_whole(tmp: string)
       if path == "" then return { names = function(): {string} return names end } end
       return { read = function(): string return ("x"):rep(3000000) end }
     end))
-    local tree = ninep_client.new(directory.server.listener.address, sys.getpid())
+    local tree = ninep_client.new(directory.server!.listener.address, sys.getpid())
     local listed = assert(tree:list("/"))
     local count = 0
     for _ in pairs(listed) do
@@ -470,7 +470,7 @@ local function test_what_a_file_cannot_give_is_refused_alone(tmp: string)
       end
       return nil
     end))
-    local tree = ninep_client.new(directory.server.listener.address, sys.getpid())
+    local tree = ninep_client.new(directory.server!.listener.address, sys.getpid())
     local names = assert(tree:list("/"))
     assert(names["big"] == "file" and next(names, "big") == nil and next(names) == "big")
     local reads: FileTree.How = { reads = true, writes = false, appends = false, empties = false }

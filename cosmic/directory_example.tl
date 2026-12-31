@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 
@@ -72,6 +73,24 @@ function Example.serve_events()
     assert(event:read(100) == "ring\n")
     assert(rings:join())
     files:close()
+  end)
+  assert(Fs.remove_tree(dir))
+end
+
+--- A program serves a note at a socket. Another one, here the same, has it as a file.
+function Example.listen()
+  local dir = assert(Fs.mkdtemp("directory-"))
+  Poll.run(function()
+    local note = "hello\n"
+    local socket = Net.unix(dir .. "/notes.sock")
+    local server <close> = assert(Directory.listen(socket, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "today" } end } end
+      return if path == "today" then { read = function(): string return note end } else nil end
+    end, { stale = "replace" }))
+    local mount <close> = assert(Directory.mount(dir .. "/notes", socket))
+    assert(Fs.read(dir .. "/notes/today") == "hello\n")
+    mount:close()
+    server:close()
   end)
   assert(Fs.remove_tree(dir))
 end
