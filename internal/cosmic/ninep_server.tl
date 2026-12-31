@@ -16,6 +16,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
 local Poll = require("cosmic.poll")
+local type Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
 local type Message = ninep.Message
@@ -534,8 +535,12 @@ local class Session
   end
 end
 
+--- The two directions of a connection.
+local interface Both is Stream.Reader, Stream.Writer
+end
+
 --- Sends the replies of `session` until it ends.
-local function sends(session: Session, conn: Net.Conn)
+local function sends(session: Session, conn: Stream.Writer)
   while not session.ended do
     if #session.out == 0 then
       if session.news:wait() == nil then return end
@@ -547,8 +552,8 @@ local function sends(session: Session, conn: Net.Conn)
   end
 end
 
---- Answers one connection until it ends.
-local function converse(tree: Tree, conn: Net.Conn)
+--- Serves `tree` to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
+local function converse(tree: Tree, conn: Both)
   local session: Session = {
     tree = tree, msize = ninep.LEAST, agreed = false, worded = false, lanes = {}, pending = {}, out = {},
     news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
@@ -610,7 +615,11 @@ end
 
 local record ninep_server
   type Served = Served
+  type Both = Both
+  answer: function(tree: Tree, conn: Both)
 end
+
+ninep_server.answer = converse
 
 --- Serves `tree` to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
 function ninep_server.serve(tree: Tree, listener: Net.Listener): Served
