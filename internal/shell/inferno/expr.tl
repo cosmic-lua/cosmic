@@ -2,15 +2,18 @@
 --- @computes
 
 local Array = require("cosmic.array")
+local Number = require("cosmic.number")
 
 --- The value of `a op b`, for the operators that take two.
 local type Two = function(integer, integer): integer
 
 local TWO <const>: {string: Two} = {
-  ["+"] = function(a: integer, b: integer): integer return a + b end,
-  ["-"] = function(a: integer, b: integer): integer return a - b end,
-  x = function(a: integer, b: integer): integer return a * b end,
+  ["+"] = function(a: integer, b: integer): integer return Number.wrapping_add(a, b) end,
+  ["-"] = function(a: integer, b: integer): integer return Number.wrapping_sub(a, b) end,
+  x = function(a: integer, b: integer): integer return Number.wrapping_mul(a, b) end,
   ["/"] = function(a: integer, b: integer): integer
+    -- The one quotient that no integer holds wraps too.
+    if b == -1 then return Number.wrapping_sub(0, a) end
     local whole = a // b
     -- Towards zero, as C's.
     return if whole < 0 and whole * b ~= a then whole + 1 else whole end
@@ -33,7 +36,7 @@ local TWO <const>: {string: Two} = {
 
 --- The operators that take one.
 local ONE <const>: {string: function(integer): integer} = {
-  _ = function(a: integer): integer return -a end,
+  _ = function(a: integer): integer return Number.wrapping_sub(0, a) end,
   ["!"] = function(a: integer): integer return if a == 0 then 1 else 0 end end,
   ["~"] = function(a: integer): integer return ~a end,
 }
@@ -50,7 +53,7 @@ local function number(text: string): integer?
     local base = math.tointeger(tonumber(radix)) or 0
     if base < 2 or base > 36 then return nil end
     local value = math.tointeger(tonumber(digits, base))
-    return if value == nil then nil elseif sign == "-" then -value else value end
+    return if value == nil then nil elseif sign == "-" then Number.wrapping_sub(0, value) else value end
   end
   return if text:find("^-?%d+$") ~= nil then math.tointeger(tonumber(text)) else nil end
 end

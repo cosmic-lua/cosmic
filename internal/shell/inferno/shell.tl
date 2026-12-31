@@ -622,8 +622,8 @@ local class Inferno
 
   --- Runs `node` and gives its status.
   function walk(self, node?: Syntax.Node): string
-    if node == nil then return "" end
     Flow.breathe()
+    if node == nil then return "" end
     if node.kind == "sequence" then
       local status = ""
       for i, part in ipairs(node.parts) do
@@ -757,11 +757,14 @@ local class Inferno
     local argv = texts_of(words)
     local name = argv[1] or ""
     local instead = INSTEAD[name]
-    if instead ~= nil then
-      self.base:say(name .. ": this shell has no `" .. name .. "`; " .. instead)
-      return "not found"
-    end
-    local code = self:outside(function(): integer return self.base:invoke(argv, true) end)
+    local code = self:outside(function(): integer
+      local base = self.base
+      if instead ~= nil and base.builtins[name] == nil and base.applet(name) == nil and base.session.find(name, base:get("PATH") or "", base.cwd) == nil then
+        base:say(name .. ": this shell has no `" .. name .. "`; " .. instead)
+        return 127
+      end
+      return base:invoke(argv, true)
+    end)
     return if code == 0 then "" else tostring(code) end
   end
 
@@ -790,6 +793,7 @@ local class Inferno
 
   --- Runs `body` as [`Shells.Shell.deeper`] does, and lets what it raises pass.
   function deeper(self, body: function(): string): string
+    if self.base.calls > 2000 then self:fail("nested too deep", "commands are nested too deep") end
     local status = ""
     local fault: (function(): never)? = nil
     self.base:deeper(function()
@@ -889,7 +893,10 @@ function Shell.new(base: Shells.Shell, commands: {string: Shell.Command}, givers
   }
   for name, held in pairs(base.vars) do
     local value = held.value
-    if held.exported and value ~= nil then shell:import(name, value) end
+    -- `PATH` is `path` here, and `HOME` is `home`.
+    local program_name = OUTSIDE[name]
+    local hidden = program_name ~= nil and base.vars[program_name] ~= nil
+    if held.exported and value ~= nil and not hidden then shell:import(name, value) end
   end
   return shell
 end

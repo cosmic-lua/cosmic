@@ -266,8 +266,12 @@ local function converse(shell: Shell, input: Flow.Input, language: Session.Langu
     told.output:flush()
   end
   if language ~= nil then
-    local _, quit = attended(shell, language.begin)
-    if quit ~= nil then return quit.status end
+    local stopped, quit = attended(shell, language.begin)
+    if stopped or (quit ~= nil and quit.status == 130) then
+      newline(shell)
+    elseif quit ~= nil then
+      return quit.status
+    end
   end
   while true do
     local line: string | false = false

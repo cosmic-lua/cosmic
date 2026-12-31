@@ -113,9 +113,6 @@ end
 
 Syntax.WILD = "\0"
 
---- How deep one construct may stand in another.
-local DEPTH <const> = 200
-
 local record Token
   --- "word", "given", "redirect", "copy", "=", "end", or the text of the sign itself.
   kind: string
@@ -144,7 +141,6 @@ local class Reader
   --- Whether it was a `$`, after which a name ends sooner.
   mut dollar: boolean
   mut now: Token
-  mut depth: integer
 
   function refuse(self, why: string, line?: integer): never
     local one: Refusal = { why = why, line = line or self.now.line, more = false }
@@ -297,15 +293,6 @@ local class Reader
     while self.now.kind == "\n" do self:step() end
   end
 
-  --- Reads what stands in another construct.
-  function deeper<T>(self, read: function(): T): T
-    if self.depth >= DEPTH then self:refuse("this is nested too deep") end
-    self.depth = self.depth + 1
-    local out = read()
-    self.depth = self.depth - 1
-    return out
-  end
-
   --- Whether a word begins here.
   function begins(self): boolean
     local kind = self.now.kind
@@ -329,49 +316,42 @@ local class Reader
         end
         self:refuse("a word must follow `" .. token.text .. "`, not " .. self:shown() .. "; to have the sign itself, write '" .. token.text .. "'", token.line)
       end
-      return self:deeper(function(): Syntax.Node
-        return { kind = "given", op = token.text, of = self:part() }
-      end)
+      return { kind = "given", op = token.text, of = self:part() }
     elseif token.kind == "(" then
       self:step()
-      return self:deeper(function(): Syntax.Node
-        local parts: mut {Syntax.Node} = {}
-        self:lines()
-        while self.now.kind ~= ")" do
-          if self.now.kind == "end" then
-            self:unfinished("the `(` that opens here is not closed", token.line)
-          end
-          if self:begins() then
-            local word = self:word()
-            parts[#parts + 1] = word
-          elseif #parts > 0 and (self.now.kind == "redirect" or self.now.kind == "copy") then
-            local one = self:redirection()
-            parts[#parts + 1] = one
-          else
-            self:misplaced("`( )` holds a list of words, and " .. self:shown() .. " cannot stand in it; commands stand in `{ }`")
-          end
-          self:lines()
+      local parts: mut {Syntax.Node} = {}
+      self:lines()
+      while self.now.kind ~= ")" do
+        if self.now.kind == "end" then
+          self:unfinished("the `(` that opens here is not closed", token.line)
         end
-        self:step()
-        return { kind = "list", parts = parts }
-      end)
-    end
-    self:step()
-    return self:deeper(function(): Syntax.Node
-      local body = self:commands(true)
-      if self.now.kind == "end" then
-        self:unfinished("the `{` that opens here is not closed", token.line)
-      end
-      if self.now.kind ~= "}" then
-        self:misplaced("the end of the `{` of line " .. tostring(token.line) .. " is missing before " .. self:shown())
+        if self:begins() then
+          local word = self:word()
+          parts[#parts + 1] = word
+        elseif #parts > 0 and (self.now.kind == "redirect" or self.now.kind == "copy") then
+          local one = self:redirection()
+          parts[#parts + 1] = one
+        else
+          self:misplaced("`( )` holds a list of words, and " .. self:shown() .. " cannot stand in it; commands stand in `{ }`")
+        end
+        self:lines()
       end
       self:step()
-      return { kind = "block", body = body }
-    end)
+      return { kind = "list", parts = parts }
+    end
+    self:step()
+    local body = self:commands(true)
+    if self.now.kind == "end" then
+      self:unfinished("the `{` that opens here is not closed", token.line)
+    end
+    if self.now.kind ~= "}" then
+      self:misplaced("the end of the `{` of line " .. tostring(token.line) .. " is missing before " .. self:shown())
+    end
+    self:step()
+    return { kind = "block", body = body }
   end
 
   function word(self): Syntax.Node
-    local began = self.depth
     local out = self:part()
     while self.now.kind == "^" do
       self:step()
@@ -380,11 +360,8 @@ local class Reader
         if self.now.kind == "end" then self:unfinished("a word must follow `^`", self.now.line) end
         self:refuse("a word must follow `^`, not " .. self:shown())
       end
-      if self.depth >= DEPTH then self:refuse("this word has too many parts") end
-      self.depth = self.depth + 1
       out = { kind = "joined", left = out, right = self:part() }
     end
-    self.depth = began
     return out
   end
 
@@ -442,16 +419,13 @@ local class Reader
     if self.now.kind ~= "=" then return self:simple({ first }) end
     local own = self.now.text == ":="
     self:step()
-    return self:deeper(function(): Syntax.Node
-      local value: Syntax.Node? = nil
-      -- `a=>file` is one that the shell refuses when it runs.
-      if self:begins() then value = self:command() end
-      return { kind = "assign", own = own, name = first, value = value }
-    end)
+    local value: Syntax.Node? = nil
+    -- `a=>file` is one that the shell refuses when it runs.
+    if self:begins() then value = self:command() end
+    return { kind = "assign", own = own, name = first, value = value }
   end
 
   function pipe(self): Syntax.Node?
-    local began = self.depth
     local out = self:command()
     while self.now.kind == "|" do
       local token = self.now
@@ -463,17 +437,13 @@ local class Reader
         if self.now.kind == "end" then self:unfinished("a command must follow `|`", token.line) end
         self:misplaced("a command must follow `|`, not " .. self:shown())
       end
-      if self.depth >= DEPTH then self:refuse("this has too many parts") end
-      self.depth = self.depth + 1
       out = { kind = "pipe", left = out, right = right, writes = token.left, reads = token.right }
     end
-    self.depth = began
     return out
   end
 
   --- Reads commands with `sign` between them, each by `read`: a command of `name`, with a block for each side.
   function either(self, sign: string, name: string, read: function(): Syntax.Node?): Syntax.Node?
-    local began = self.depth
     local out = read()
     while self.now.kind == sign do
       if out == nil then
@@ -484,11 +454,8 @@ local class Reader
       if right == nil then
         self:refuse("a command must follow `" .. sign .. "` on the same line, not " .. self:shown())
       end
-      if self.depth >= DEPTH then self:refuse("this has too many parts") end
-      self.depth = self.depth + 1
       out = { kind = "simple", parts = { { kind = "word", text = name }, { kind = "block", body = out }, { kind = "block", body = right } } }
     end
-    self.depth = began
     return out
   end
 
@@ -514,7 +481,7 @@ end
 function Syntax.read(text: string, from?: integer, line?: integer): Syntax.Read
   local first = line or 1
   local reader: Reader = {
-    text = text, at = from or 1, line = first, joins = false, dollar = false, depth = 0,
+    text = text, at = from or 1, line = first, joins = false, dollar = false,
     now = { kind = "\n", text = "\n", line = first, at = 1 },
   }
   local tree: Syntax.Node? = nil
