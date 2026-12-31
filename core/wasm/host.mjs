@@ -44,7 +44,7 @@ class Refusal {
 class Become extends Error {
   constructor(request) { super('exec'); this.request = request; }
 }
-const refuse = errno => { throw new Refusal(errno); };
+export const refuse = errno => { throw new Refusal(errno); };
 /** Notes that what `node` holds changed now. */
 const touched = node => { node.time = node.changed = Date.now(); node.names?.tell(node); recall(node); };
 /** The lock of a database that a program in a worker keeps between two reads (core/wasm/leases.c): what `fd_advise` is given to ask for a lease or
