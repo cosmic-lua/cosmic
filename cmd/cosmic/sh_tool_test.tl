@@ -183,7 +183,7 @@ local function test_inferno_is_a_shell_of_sh()
   typed(on.master, {
     { after = "% ", keys = "cosmic sh --inferno -c 'x=(a b); echo $#x $*' q r\r" },
     { after = "\n\27[?2004l2 q r\r\n", keys = "" },
-    { after = "% ", keys = "sh --inferno -c 'sh --inferno -c {echo $#*} 1 2'\r" },
+    { after = "% ", keys = "sh --inferno -c 'x=(a b); sh --inferno -c {echo $#x}'\r" },
     { after = "\n\27[?2004l2\r\n", keys = "" },
     { after = "% ", keys = "sh -e --inferno\r" },
     { after = "--inferno stands first", keys = "" },
