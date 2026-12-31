@@ -3,6 +3,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
+local Environment = require("internal.shell.environment")
 local type Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Format = require("internal.shell.format")
@@ -557,7 +558,7 @@ end
 --- `path` with no link in it, or as it is where it cannot be known.
 local function real(path: string): string
   local at, _ = sys.realpath(path)
-  return at or path
+  return if at ~= nil then Environment.shown(at) else path end
 end
 
 local function cd(shell: Shell, command: Command): integer
@@ -569,9 +570,9 @@ local function cd(shell: Shell, command: Command): integer
     if to == "" then command:stop("OLDPWD is not set") end
     shown = true
   end
-  local path = normal(shell:place(to))
+  local path = normal(shell:whole(to))
   if options:has("P") then path = real(shell:place(to)) end
-  local there, why = Fs.stat(path)
+  local there, why = Fs.stat(shell:place(path))
   if there == nil then command:stop(to .. ": " .. why.message) end
   if there.kind ~= "dir" then command:stop(to .. ": Not a directory") end
   shell:export("OLDPWD", shell.cwd)

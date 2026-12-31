@@ -715,7 +715,7 @@ ninep_client.wholly = wholly
 --- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. Nothing is asked before the first call.
 function ninep_client.new(address: Net.Address, server: integer): FileTree.Tree
   local made: Client = {
-    address = address, server = server, session = nil, steady = {},
+    address = address, server = server, session = nil, steady = {}, remove = nil,
     making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"),
   }
   return made

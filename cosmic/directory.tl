@@ -474,7 +474,7 @@ function Directory.serve(directory: string, at: function(path: string): Director
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, why
   end
-  local tree: Functions = { at = at }
+  local tree: Functions = { at = at, remove = nil }
   local files = served_files.new(tree, listener.address, sys.getpid())
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then
@@ -493,7 +493,7 @@ function Directory.listen(address: Net.Address, at: function(path: string): Dire
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  local tree: Functions = { at = at }
+  local tree: Functions = { at = at, remove = nil }
   return { files = nil, server = ninep_server.serve(tree, listener), folder = nil, closed = false }
 end
 

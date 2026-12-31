@@ -53,6 +53,8 @@ local interface Tree
   --- The names in the directory at `path`, and what each is.
   list: function(Tree, path: string): ({string: Kind}) | (nil, string, integer)
   open: function(Tree, path: string, how: How): (Open) | (nil, string, integer)
+  --- Removes the file at `path`. Nil for a tree whose files no program removes.
+  remove?: function(Tree, path: string): (true) | (nil, string, integer)
 end
 
 --- Its number on each system.
