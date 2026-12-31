@@ -146,6 +146,10 @@ end
 --- A volume with many snapshots, after random changes, drops and returns, shows at each what was there when it was taken.
 local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
   local runs = 0
+  -- Each input gets a copy of this volume. To make one syncs its file 14 times, and with that this test runs out of time
+  -- on a busy disk.
+  assert(assert(Volume.open(tmp .. "/empty.db")):close())
+  local empty = assert(Fs.read(tmp .. "/empty.db"))
   return Fuzz.target({
     name = "volume snapshots",
     -- An input makes a volume and changes it up to 40 times, about 17 ms: 300 of them took over half of the 10 s limit of a test.
@@ -165,6 +169,7 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
       local root = ("%s/v%d"):format(tmp, runs)
       -- One in memory forgets a removed file at once, and shows its past only by going back to it.
       local in_memory = #input % 2 == 0
+      if not in_memory then assert(Fs.write(path, empty)) end
       local volume <close> = assert(if in_memory then Volume.memory() else Volume.open(path) end)
       assert(volume:mount(root))
       assert(Fs.mkdirs(root .. "/d/e"))

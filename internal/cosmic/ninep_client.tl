@@ -108,6 +108,7 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
     if wire ~= nil then return wire end
     local why = failed!
     if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
+    -- With an errno the words would be lost, such as the status that a server answered with.
     return nil, why.message, if why.errno == sys.EMFILE then why.errno else 0 end
   end
   -- Loaded at the first question: a program that starts another may never ask one.
