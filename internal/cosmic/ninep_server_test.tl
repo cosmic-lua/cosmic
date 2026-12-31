@@ -391,7 +391,8 @@ local function test_a_server_that_starts_again_is_not_seen_by_a_read()
     }
     local trees: mut {FileTree.Tree} = {}
     for i = 1, #calls + 1 do
-      trees[i] = ninep_client.new(address, sys.getpid())
+      -- No process has this number, which macOS asks for.
+      trees[i] = ninep_client.new(address, 99999999)
       assert(trees[i]!:list("/"))
     end
     for _, body in ipairs({ "1", "2" }) do
