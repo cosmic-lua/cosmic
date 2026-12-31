@@ -19,6 +19,8 @@ local interface Host
   ready: function(Host)
   --- The directory that relative names start from.
   directory: function(Host): string
+  --- The path that a system call takes for `name`, which starts from that directory if it is relative.
+  place: function(Host, name: string): string
   --- A variable, or nil.
   get: function(Host, string): string?
   --- The variables a program is given.
@@ -366,10 +368,7 @@ local class Command
 
   --- `name` from the shell's directory, which a system call takes.
   function path(self, name: string): string
-    if name:sub(1, 1) == "/" then return name end
-    if name == "" then return "" end
-    local dir = self.host:directory()
-    return (if dir == "/" then "" else dir end) .. "/" .. name
+    return if name == "" then "" else self.host:place(name) end
   end
 
   --- Opens `name` to read, "-" for its input. It says why it cannot, and returns nil.
