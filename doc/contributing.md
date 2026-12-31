@@ -62,6 +62,12 @@ Also, depending on what you change:
 - C: Follow the checklist in [`doc/c.md`], and run
   `bin/cosmic test --checked FILE` to run the tests that reach the C on
   the checked core.
+- What a macOS profile grants ([`cosmic/sandbox/seatbelt.tl`], the
+  "system" and "programs" paths in [`cosmic/sandbox/policy.tl`]): Run
+  `bin/cosmic internal/build/write_xcrun_cases.tl NAME` on a Mac. It
+  runs the real git, python3, make and cc under a policy. No test does.
+  It also records this Mac's answers as the case `NAME` of
+  `testdata/xcrun/cases.json`: discard that if you wanted only the check.
 - `.github/`: Run
   `bin/cosmic test internal/build/workflows_test.tl internal/build/workflow_expressions_test.tl`.
 - `internal/ci/`: Run `bin/cosmic test internal/ci` and
@@ -183,6 +189,8 @@ vendored libraries pin.
 [`AGENTS.md`]: ../AGENTS.md
 [`bin/vendor`]: ../bin/vendor
 [`bin/zig`]: ../bin/zig
+[`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
+[`cosmic/sandbox/seatbelt.tl`]: ../cosmic/sandbox/seatbelt.tl
 [`doc/c.md`]: c.md
 [`doc/design.md`]: design.md
 [`doc/landing.md`]: landing.md
