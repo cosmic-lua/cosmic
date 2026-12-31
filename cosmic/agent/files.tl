@@ -1,0 +1,893 @@
+--- @public
+--- Conversations with agents as files. A program serves them, at `/mnt/agent` say, for windows, programs and other
+--- agents:
+---
+---     local db = assert(Sessions.open("/home/agents.db"))
+---     local agents <close> = assert(Files.open({ db = db, cwd = "/home", service = function(name: string): string
+---       return "/n/" .. name
+---     end }))
+---     local served <close> = assert(Directory.serve("/mnt/agent", agents.at))
+---
+--- The files are those of an agent service ([`cosmic.agent.service`]), and mean the same:
+---
+---     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`
+---     new/ctl      the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
+---                  from the first setting or text on, and is kept from the first text on
+---     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
+---                  line. Takes `allow ID CALL` and `deny ID CALL WORDS`. A read waits for the next call
+---     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
+---     ID/ctl       `id ID`, then the settings `model`, `effort`, `tools` and `dir`, one `NAME VALUE` on each line. Takes
+---                  such lines, and the commands `stop`, `clear`, `archive` and `delete`, which go on to the service
+---     ID/cons      takes a text for the agent, and gives its answer
+---     ID/body      the transcript, as Markdown
+---     ID/status    a `NAME VALUE` on each line. `state` is `idle`, `busy`, or `asking` while a call waits for a yes.
+---                  `waiting` is how many texts wait for their turn. `why` is there if the last answer failed, or was
+---                  `stopped`
+---
+--- Who has `confirm` can say yes to its own calls. An agent that must not gets the folder of its conversation alone.
+---
+--- The setting `model` says who answers. `claude/opus` is the model `opus` of the service `claude`, and `echo` is the
+--- service `echo`. It is set before the first text. Another model of the same service can take its place later.
+---
+--- An agent service ([`cosmic.agent.service`]) answers, and works on while this program is gone. The transcript is here:
+--- each message goes to the database ([`cosmic.agent.sessions`]) once it is whole, with how far the service's log was
+--- read. When this program starts again, it reads the log from there, so it has what the service did meanwhile. While the
+--- service cannot be reached, its log is asked for again each second, and a new text fails at once. A service that has the
+--- conversation no more fails the answer.
+---
+--- TODO: answer with an API here too ([`cosmic.agent`]), once windows are files.
+
+local AgentService = require("cosmic.agent.service")
+local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local type Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
+local Sessions = require("cosmic.agent.sessions")
+local Service = require("cosmic.service")
+local String = require("cosmic.string")
+local type Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
+local Time = require("cosmic.time")
+
+--- The conversations of a program, as [`Files.open`] gives them.
+local class Set
+  --- What is at a path, for [`Directory.serve`].
+  at: function(path: string): Directory.File?
+  --- Ends the tasks that read the logs, and waits for them.
+  ends: function()
+
+  --- Reads no log any more. The agents work on, and the next [`Files.open`] has what they did.
+  function close(self)
+    self.ends()
+  end
+
+  function __close(self)
+    self:close()
+  end
+end
+
+local record Files
+  --- What [`Files.open`] takes.
+  record Options
+    --- Where the conversations are kept ([`Sessions.open`]).
+    db: Sqlite.Handle
+    --- The directory that the database has for a conversation with no setting `dir`. The service is not told of it.
+    cwd: string
+    --- Returns the directory with the files of an agent service, such as `/n/claude` for `claude`.
+    service: function(name: string): (string) | (nil, Failure)
+  end
+
+  type Set = Set
+end
+
+--- How long until a service that is not there is asked again.
+local AGAIN <const> = Clock.seconds(1)
+
+--- The commands of `ctl`, which take no words, and its settings.
+local COMMANDS <const>: {string: boolean} = { stop = true, clear = true, archive = true, delete = true }
+local SETTINGS <const>: {string: boolean} = { model = true, effort = true, tools = true, dir = true }
+
+--- Why an answer ended that `stop` ended, as the service's log has it.
+local STOPPED <const> = "stopped"
+local DELETED <const> = "the conversation was deleted"
+
+--- A text for the service that its log has not shown yet.
+local record Asked
+  text: string
+  answer: Service.Log
+  --- Whether the service has it, or can have it.
+  mut sent: boolean
+  --- Whether an earlier run of this program sent it, if it came that far.
+  recalled: boolean
+end
+
+--- The service of `model`, and the model's name there; "" for none.
+local function parts_of(model: string): string, string
+  local service, rest = model:match("^([^/]+)/?(.*)$")
+  return service or "", rest or ""
+end
+
+local function copy<V is Some>(of: {string: V}): mut {string: V}
+  local out: mut {string: V} = {}
+  for name, value in pairs(of) do
+    out[name] = value
+  end
+  return out
+end
+
+--- The words of the answer to the last text in `messages`.
+local function last_answer(messages: {Json.Value}): string
+  local out: mut {string} = {}
+  for _, message in ipairs(Sessions.messages(messages)) do
+    for _, part in ipairs(message.parts) do
+      if part.kind == "text" then
+        if message.role == "user" then out = {} else out[#out + 1] = part.text end
+      end
+    end
+  end
+  return table.concat(out)
+end
+
+--- `text` as a block of code that is `kind`, between marks that it does not hold.
+local function fenced(kind: string, text: string): string
+  local marks = "```"
+  while text:find(marks, 1, true) ~= nil do
+    marks = marks .. "`"
+  end
+  return marks .. kind .. "\n" .. text .. (if text:sub(-1) == "\n" or text == "" then "" else "\n" end) .. marks
+end
+
+--- The transcript `messages` as Markdown: what the person said is quoted.
+local function markdown(messages: {Json.Value}): string
+  local out: mut {string} = {}
+  for _, message in ipairs(Sessions.messages(messages)) do
+    for _, part in ipairs(message.parts) do
+      if part.kind == "text" and message.role == "user" then
+        out[#out + 1] = "> " .. part.text:gsub("\n", "\n> ")
+      elseif part.kind == "text" then
+        out[#out + 1] = part.text
+      elseif part.kind == "tool_use" then
+        out[#out + 1] = fenced("call", (part.name or "") .. " " .. (part.input or ""))
+      elseif part.kind == "tool_result" then
+        out[#out + 1] = fenced(if part.is_error == true then "error" else "result" end, part.text)
+      end
+    end
+  end
+  return if #out == 0 then "" else table.concat(out, "\n\n") .. "\n" end
+end
+
+local class Talk
+  id: string
+  options: Files.Options
+  settings: mut {string: string}
+  --- What the database has of it; nil before the first text.
+  mut kept?: Sessions.Served
+  --- One task writes to the service at a time.
+  turn: Poll.Lock
+  --- The texts that wait, in the order in which the service has them.
+  mut asked: mut {Asked}
+  --- The answer to the last text, and that of the text that the service answers now.
+  mut last?: Service.Log
+  mut current?: Service.Log
+  --- The calls that wait for `allow` or `deny`: the `id`, `name` and `input` of each.
+  mut questions: mut {{string: Json.Value}}
+  --- The questions of all conversations, for `confirm`, and those of this one by the ids of their calls.
+  confirms: AgentService.Confirms
+  confirming: mut {string: AgentService.Question}
+  --- How much of the log was taken, in bytes. It ends with a line.
+  mut at: integer
+  --- What of that is in no message of the database yet: the blocks of the agent's message, and the words after them.
+  mut blocks: mut {Json.Value}
+  mut words: mut {string}
+  --- Whether a task reads the log, and whether none may any more.
+  mut following: boolean
+  mut closed: boolean
+  mut deleted: boolean
+  --- Whether it is left out of the listing.
+  mut archived: boolean
+  --- Whether it had a setting or a text, or is only an id so far.
+  mut used: boolean
+  tasks: mut {Poll.Task: boolean}
+
+  function spawn(self, does: function()): Poll.Task
+    local mine: Poll.Task? = nil
+    local task = Poll.spawn(function()
+      local _ <close> = Defer.new(function()
+        local ended = mine
+        if ended ~= nil then self.tasks[ended] = nil end
+      end)
+      does()
+    end)
+    mine = task
+    self.tasks[task] = true
+    return task
+  end
+
+  --- Ends the tasks, and waits for them. No other begins.
+  function close(self)
+    self.closed = true
+    local tasks: mut {Poll.Task} = {}
+    for task in pairs(self.tasks) do
+      tasks[#tasks + 1] = task
+    end
+    for _, task in ipairs(tasks) do
+      task:cancel()
+      local _, _ = task:join()
+    end
+  end
+
+  --- How it is, and why the last answer has no normal end, as `status` and `index` have it.
+  function status(self): string, string?
+    local kept, last = self.kept, self.last
+    if #self.questions > 0 then return "asking", nil end
+    if #self.asked > 0 or self.current ~= nil or (kept ~= nil and (kept.open or #kept.asked > 0)) then
+      return "busy", nil
+    end
+    -- A failure before the first text was sent is in no database.
+    local why = if kept ~= nil then kept.ending elseif last ~= nil and last.why ~= nil then last.why!.message else nil end
+    return "idle", if why ~= nil then String.as_utf8(why) else nil end
+  end
+
+  --- Has `question` wait for a yes, in `confirm` too.
+  function asks(self, question: {string: Json.Value})
+    local id = Json.string_of(question["id"]) or ""
+    self:answered(id)
+    self.questions[#self.questions + 1] = question
+    local line = copy(question)
+    line["talk"] = self.id
+    self.confirming[id] = self.confirms:add(assert(Json.encode(line)) .. "\n")
+    self.confirms.grown:notify_all()
+  end
+
+  --- Takes the call `id` from the questions.
+  function answered(self, id: string)
+    local confirming = self.confirming[id]
+    if confirming ~= nil then
+      self.confirms:remove(confirming)
+      self.confirming[id] = nil
+    end
+    for i, one in ipairs(self.questions) do
+      if one["id"] == id then
+        table.remove(self.questions, i)
+        return
+      end
+    end
+  end
+
+  --- Takes all calls from the questions.
+  function asks_no_more(self)
+    for _, one in ipairs({ table.unpack(self.questions) }) do
+      self:answered(Json.string_of(one["id"]) or "")
+    end
+  end
+
+  --- What the database is to have: `kept`, and what waits now.
+  function row(self, kept: Sessions.Served): Sessions.Served
+    local asked: mut {string} = {}
+    for _, one in ipairs(self.asked) do
+      if one.sent then asked[#asked + 1] = one.text end
+    end
+    return { ...kept, asked = asked, open = self.current ~= nil, archived = self.archived, settings = copy(self.settings) }
+  end
+
+  --- Keeps `kept` and what waits now.
+  function keep(self, kept: Sessions.Served): (true) | (nil, Failure)
+    local row = self:row(kept)
+    local done, why = Sessions.serve(self.options.db, row)
+    if done == nil then return nil, why end
+    self.kept = row
+    return true
+  end
+
+  --- Reads the state of the conversation from the database, for the first program that asks for it.
+  function recall(self)
+    local kept = self.kept
+    if self.last ~= nil or kept == nil then return end
+    local answer = Service.log()
+    local loaded, _ = Sessions.load(self.options.db, self.id)
+    if loaded ~= nil then answer:append(last_answer(loaded.messages)) end
+    self.last = answer
+    if kept.open then
+      self.current = answer
+    else
+      answer:finish(if kept.ending ~= nil then Failure.new(kept.ending!) else nil end)
+    end
+    for _, text in ipairs(kept.asked) do
+      local asked: Asked = { text = text, answer = Service.log(), sent = true, recalled = true }
+      self.asked[#self.asked + 1] = asked
+      self.last = asked.answer
+    end
+    for _, question in ipairs(kept.questions) do
+      self:asks(question)
+    end
+  end
+
+  --- The directory of the conversation at its service.
+  function there(self, kept: Sessions.Served): (string) | (nil, Failure)
+    local directory, why = self.options.service(kept.service)
+    if directory == nil then return nil, why end
+    return directory .. "/" .. kept.talk
+  end
+
+  --- Begins the conversation at the service that the settings name.
+  function begin(self): (Sessions.Served) | (nil, Failure)
+    local model = self.settings["model"]
+    if model == nil then
+      return nil, Failure.new("nobody answers yet: write `model NAME` to ctl, such as `model claude/opus`")
+    end
+    local service, its_model = parts_of(model)
+    local directory, unknown = self.options.service(service)
+    if directory == nil then return nil, unknown end
+    local ctl, unread = Fs.read(directory .. "/new/ctl")
+    if ctl == nil then return nil, Failure.within(unread, "the agent service " .. service) end
+    local talk = ctl:match("^id (%S+)")
+    if talk == nil then
+      return nil, Failure.new("the agent service " .. service .. " gave the new conversation no id")
+    end
+    -- A conversation that did not begin here must not stay there.
+    local begun = false
+    local _ <close> = Defer.new(function()
+      if not begun then local _, _ = Fs.write(directory .. "/" .. talk .. "/ctl", "delete\n") end
+    end)
+    local lines: mut {string} = {}
+    for name, value in pairs(self.settings) do
+      if name ~= "model" then lines[#lines + 1] = name .. " " .. value .. "\n" end
+    end
+    if its_model ~= "" then lines[#lines + 1] = "model " .. its_model .. "\n" end
+    if #lines > 0 then
+      local set, unset = Fs.write(directory .. "/" .. talk .. "/ctl", table.concat(lines))
+      if set == nil then return nil, unset end
+    end
+    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }
+    local db = self.options.db
+    local started, why = db:transact(function(): (true) | (nil, Failure)
+      local id, unmade = Sessions.start(db, self.settings["dir"] or self.options.cwd, model, Clock.now_ns() // Clock.seconds(1), self.id)
+      if id == nil then return nil, unmade end
+      return self:keep(made)
+    end)
+    if not started then
+      -- The end of the transaction itself can have failed, after `keep`.
+      self.kept = nil
+      return nil, why
+    end
+    begun = true
+    return made
+  end
+
+  --- Sends a text to the service, and has a task follow its log.
+  function send(self, asked: Asked): (true) | (nil, Failure)
+    local kept = self.kept
+    if kept == nil then
+      local begun, why = self:begin()
+      if begun == nil then return nil, why end
+      kept = begun
+    end
+    local there, unknown = self:there(kept)
+    if there == nil then return nil, unknown end
+    -- Before the text goes: if this program ends now, the next one looks for the answer.
+    asked.sent, self.archived = true, false
+    local noted, unnoted = self:keep(self.kept!)
+    if noted == nil then return nil, unnoted end
+    local sent, unsent = Fs.write(there .. "/cons", asked.text)
+    if sent == nil then return nil, unsent end
+    self:follow()
+    return true
+  end
+
+  --- Has the service answer `text`. When it returns, the service has the text.
+  function ask(self, text: string): (Service.Log) | (nil, Failure)
+    if self.closed then
+      return nil, Failure.new(if self.deleted then DELETED else "the conversations are closed" end)
+    end
+    self:recall()
+    self.used = true
+    -- As the service's log will have it.
+    local asked: Asked = { text = String.as_utf8(text), answer = Service.log(), sent = false, recalled = false }
+    self.last = asked.answer
+    self.asked[#self.asked + 1] = asked
+    local failed: Failure? = nil
+    local sending = self:spawn(function()
+      local turn, why = self.turn:acquire()
+      if turn ~= nil then
+        -- Shielded: a text that is half sent when this program ends is neither the service's nor failed.
+        Poll.shielded(function()
+          local _, unsent = self:send(asked)
+          why = unsent
+        end)
+        self.turn:release()
+      end
+      if why == nil then return end
+      local words = if self.deleted then DELETED else tostring(why) end
+      for i, one in ipairs(self.asked) do
+        if one == asked then
+          table.remove(self.asked, i)
+          break
+        end
+      end
+      if self.kept ~= nil then local _, _ = self:keep({ ...self.kept!, ending = words }) end
+      failed = Failure.new(words)
+      asked.answer:finish(failed)
+    end)
+    local joined, cancelled = sending:join()
+    if joined == nil then return nil, cancelled end
+    local trouble = failed
+    if trouble ~= nil then return nil, trouble end
+    return asked.answer
+  end
+
+  --- Ends the first `count` texts that wait: the service has dropped them.
+  function drop(self, count: integer, why?: Failure)
+    for _ = 1, count do
+      local one = table.remove(self.asked, 1)
+      if one ~= nil then one.answer:finish(why) end
+    end
+  end
+
+  --- Puts the words so far with the blocks of the agent's message.
+  function settle(self)
+    local words = table.concat(self.words)
+    self.words = {}
+    if words ~= "" then self.blocks[#self.blocks + 1] = { type = "text", text = words } end
+  end
+
+  --- Keeps the agent's message so far, then `message`, and how far the log was read, all or nothing.
+  function commit(self, at: integer, message?: Json.Value, output?: Sessions.Output): (true) | (nil, Failure)
+    self:settle()
+    local blocks = self.blocks
+    local db, row = self.options.db, self:row({ ...self.kept!, read = self.at, questions = { table.unpack(self.questions) } })
+    local model = row.settings["model"] or row.service
+    local kept, why = db:transact(function(): (true) | (nil, Failure)
+      if #blocks > 0 then
+        local added, unadded = Sessions.add(db, self.id, { role = "assistant", content = Json.array(blocks) }, model, at)
+        if added == nil then return nil, unadded end
+      end
+      if message ~= nil then
+        local added, unadded = Sessions.add(db, self.id, message, model, at)
+        if added == nil then return nil, unadded end
+      end
+      if output ~= nil then
+        local stored, unstored = Sessions.output(db, self.id, output)
+        if stored == nil then return nil, unstored end
+      end
+      return Sessions.serve(db, row)
+    end)
+    if not kept then return nil, why end
+    self.blocks, self.kept = {}, row
+    return true
+  end
+
+  --- `messages`, then the agent's message so far.
+  function with_blocks(self, messages: {Json.Value}): {Json.Value}
+    local all: mut {Json.Value} = { table.unpack(messages) }
+    local blocks: mut {Json.Value} = { table.unpack(self.blocks) }
+    local words = table.concat(self.words)
+    if words ~= "" then blocks[#blocks + 1] = { type = "text", text = words } end
+    local block: Json.Value = { role = "assistant", content = Json.array(blocks) }
+    all[#all + 1] = block
+    return all
+  end
+
+  --- The call `id` of the agent's messages, for what it gave.
+  function called(self, id: string): Sessions.Part?
+    local loaded, _ = Sessions.load(self.options.db, self.id)
+    for _, message in ipairs(Sessions.messages(self:with_blocks(if loaded ~= nil then loaded.messages else {} end))) do
+      for _, part in ipairs(message.parts) do
+        if part.kind == "tool_use" and part.call == id then return part end
+      end
+    end
+    return nil
+  end
+
+  --- Takes a line of the log, which ends at `self.at`.
+  function take(self, text: string): (true) | (nil, Failure)
+    local line, _ = Json.decode_object(text)
+    -- The service closes with a newline what it wrote in part before it ended.
+    if line == nil then return true end
+    local kind, words = Json.string_of(line["kind"]) or "", Json.string_of(line["text"]) or ""
+    local said, _ = Time.parse_rfc3339(Json.string_of(line["at"]) or "")
+    local at = said or Clock.now_ns()
+    local id = Json.string_of(line["id"]) or ""
+    local input: Json.Value = Json.null
+    if line["input"] ~= nil then input = line["input"]! end
+    if kind == "ask" then
+      local before = self.current
+      local found: integer? = nil
+      if before ~= nil then before:finish() end
+      for i, one in ipairs(self.asked) do
+        if one.sent and one.text == words then
+          found = i
+          break
+        end
+      end
+      if found ~= nil then
+        -- The service answers in order, so it dropped the texts before this one.
+        self:drop(found - 1, Failure.new("the agent service did not get the text"))
+        self.current = table.remove(self.asked, 1)!.answer
+      else
+        -- Another program sent it.
+        self.current = Service.log()
+        if #self.asked == 0 then self.last = self.current end
+      end
+      return self:commit(at, { role = "user", content = words })
+    elseif kind == "reply" then
+      self.words[#self.words + 1] = words
+      local current = self.current
+      if current ~= nil then current:append(words) end
+    elseif kind == "call" then
+      self:settle()
+      local block: Json.Value = { type = "tool_use", id = id, name = Json.string_of(line["name"]) or "", input = input }
+      self.blocks[#self.blocks + 1] = block
+    elseif kind == "question" then
+      self:asks({ id = id, name = Json.string_of(line["name"]) or "", input = input })
+      return self:commit(at)
+    elseif kind == "result" then
+      self:answered(id)
+      local is_error = line["is_error"] == true
+      local call = self:called(id)
+      return self:commit(at, { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = id, content = words, is_error = is_error } }) },
+        { tool = if call ~= nil then call.name or "" else "" end, input = if call ~= nil then call.input or "{}" else "{}" end, text = words, is_error = is_error,
+          call = id })
+    elseif kind == "end" then
+      local why = Json.string_of(line["why"])
+      local current = self.current
+      self.current = nil
+      self:asks_no_more()
+      local failure = if why ~= nil then Failure.new(why) else nil end
+      self.kept = { ...self.kept!, ending = why }
+      if current ~= nil then current:finish(failure) end
+      return self:commit(at)
+    elseif kind ~= "" then
+      self:settle()
+      local block = copy(line)
+      block["type"] = kind
+      self.blocks[#self.blocks + 1] = block
+    end
+    return true
+  end
+
+  --- Whether the service itself is there, and not only the directory where it is mounted at other times.
+  function reached(self): boolean
+    local directory, _ = self.options.service(self.kept!.service)
+    return directory ~= nil and Fs.stat(directory .. "/new") ~= nil
+  end
+
+  --- Whether an answer is still to come.
+  function owed(self): boolean
+    return self.current ~= nil or #self.asked > 0
+  end
+
+  --- Reads the log until the service is gone and no text waits for its answer. Returns nil and why if an answer cannot
+  --- come any more.
+  function read_log(self): (true) | (nil, Failure)
+    while true do
+      local there, _ = self:there(self.kept!)
+      local fd, trouble, errno: integer?, string?, integer? = nil, nil, 0
+      if there ~= nil then fd, trouble, errno = sys.open(there .. "/follow", sys.O_RDONLY) end
+      if fd ~= nil then
+        local _ <close> = Defer.new(function() local _, _ = sys.close(fd) end)
+        -- What was read after the last whole line.
+        local rest = ""
+        while true do
+          local more, unread, read_errno = sys.pread(fd, 65536, self.at + #rest)
+          if more == nil then
+            trouble, errno = unread, read_errno
+            break
+          end
+          if more == "" then
+            return nil, Failure.new("the agent service deleted the conversation")
+          end
+          local text = rest .. more
+          local from = 1
+          while true do
+            local ends = text:find("\n", from, true)
+            if ends == nil then break end
+            self.at = self.at + ends - from + 1
+            local taken, untaken = self:take(text:sub(from, ends - 1))
+            if taken == nil then return nil, untaken end
+            from = ends + 1
+          end
+          rest = text:sub(from)
+        end
+      end
+      if errno == sys.EINTR then return nil, Failure.cancelled() end
+      if not self:owed() then return true end
+      -- With an errno, the service answered: it has the conversation no more. Without one, it is not there now.
+      if errno ~= 0 and self:reached() then
+        -- In words alone: with its errno, a reader of cons would lose what it is about.
+        return nil, Failure.new(("the conversation at %s: %s"):format(self.kept!.service, trouble!))
+      end
+      local slept, cancelled = Clock.sleep(AGAIN)
+      if slept == nil then return nil, cancelled end
+    end
+  end
+
+  --- Has a task read the log.
+  function follow(self)
+    if self.following or self.closed then return end
+    self.following = true
+    self:spawn(function()
+      local done, why = self:read_log()
+      self.following = false
+      if done ~= nil or why.kind == "cancelled" or not self:owed() then return end
+      local words = tostring(why)
+      self:fail(words)
+      self.kept = { ...self.kept!, ending = words }
+      local _, _ = self:commit(Clock.now_ns())
+    end)
+  end
+
+  --- Has the service do the command `name` of `ctl`. What becomes of it is in the log.
+  function command(self, name: string): (true) | (nil, Failure)
+    self:recall()
+    local turn, cancelled = self.turn:acquire()
+    if turn == nil then return nil, cancelled end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    local kept = self.kept
+    if kept == nil then
+      if name == "delete" then self:gone() end
+      self.archived = name == "archive" or self.archived
+      return true
+    end
+    local there, why = self:there(kept)
+    if there == nil then return nil, why end
+    local done, undone = Fs.write(there .. "/ctl", name .. "\n")
+    if name == "delete" then
+      -- The service can have deleted it before.
+      if done == nil and not (undone.errno == sys.ENOENT and self:reached()) then
+        return nil, undone
+      end
+      -- Before the database: the task that reads the log writes there.
+      self.deleted = true
+      Poll.shielded(function() self:close() end)
+      local deleted, undeleted = Sessions.delete(self.options.db, self.id)
+      if deleted == nil then
+        self.closed, self.deleted = false, false
+        if self:owed() then self:follow() end
+        return nil, undeleted
+      end
+      self:gone()
+      return true
+    end
+    if done == nil then return nil, undone end
+    if name == "archive" then
+      self.archived = true
+    elseif name == "stop" or name == "clear" then
+      -- An earlier run can have ended before the service had its text, and then no line of the log ends that one.
+      while #self.asked > 0 and self.asked[1]!.recalled do
+        table.remove(self.asked, 1)!.answer:finish(Failure.new(STOPPED))
+      end
+    end
+    return self:keep(self.kept!)
+  end
+
+  --- Ends all that goes on in it, once it is deleted. Those who read an answer are told.
+  function gone(self)
+    self.deleted = true
+    Poll.shielded(function() self:close() end)
+    self:fail(DELETED)
+  end
+
+  --- Fails the answers that are still to come.
+  function fail(self, why: string)
+    local current = self.current
+    self.current = nil
+    self:asks_no_more()
+    if current ~= nil then current:finish(Failure.new(why)) end
+    self:drop(#self.asked, Failure.new(why))
+  end
+
+  --- Sends `verdict`, which is `allow` or `deny`, for the call `id` to the service, with the words after it.
+  function decide(self, verdict: string, id: string, words: string): (true) | (nil, Failure)
+    local turn, cancelled = self.turn:acquire()
+    if turn == nil then return nil, cancelled end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    local kept = self.kept
+    local question = self.confirming[id]
+    if kept == nil or question == nil then
+      return nil, Failure.new(verdict .. ": no call waits at '" .. self.id .. " " .. id .. "'")
+    end
+    local directory, unknown = self.options.service(kept.service)
+    if directory == nil then return nil, unknown end
+    local told, untold = Fs.write(directory .. "/confirm", ("%s %s %s %s\n"):format(verdict, kept.talk, id, words))
+    -- Another program can have decided at the service itself, and then the question goes here too.
+    if told == nil and tostring(untold):find("no call waits", 1, true) == nil then
+      return nil, untold
+    end
+    -- The agent can have asked again with the same id by now.
+    if self.confirming[id] == question then
+      self:answered(id)
+      local noted, unnoted = self:keep({ ...self.kept!, questions = { table.unpack(self.questions) } })
+      if noted == nil then return nil, unnoted end
+    end
+    if told == nil then return nil, untold end
+    return true
+  end
+
+  function set(self, name: string, given: string): (true) | (nil, Failure)
+    local value = String.as_utf8(given)
+    self:recall()
+    local turn, cancelled = self.turn:acquire()
+    if turn == nil then return nil, cancelled end
+    local _ <close> = Defer.new(function() self.turn:release() end)
+    local kept = self.kept
+    if kept ~= nil then
+      local theirs = value
+      if name == "model" then
+        local service, its_model = parts_of(value)
+        if service ~= kept.service then
+          return nil, Failure.new(("%s answers this conversation: begin a new one for %s"):format(kept.service, value))
+        end
+        theirs = its_model
+      end
+      local there, unknown = self:there(kept)
+      if there == nil then return nil, unknown end
+      local told, untold = Fs.write(there .. "/ctl", name .. " " .. theirs .. "\n")
+      if told == nil then return nil, untold end
+    end
+    if value == "" then self.settings[name] = nil else self.settings[name] = value end
+    self.used = true
+    if self.kept ~= nil then return self:keep(self.kept!) end
+    return true
+  end
+
+  function body(self): (string) | (nil, Failure)
+    if self.kept == nil then return "" end
+    local loaded, why = Sessions.load(self.options.db, self.id)
+    if loaded == nil then return nil, why end
+    return markdown(self:with_blocks(loaded.messages))
+  end
+end
+
+--- The files of `one`.
+local function files_of(one: Talk): {string: Service.At}
+  local function shows(open: function(): (string) | (nil, Failure)): Service.At
+    return Service.file({ read = open })
+  end
+  return {
+    ctl = Service.control(function(): string
+      local lines: mut {string} = {}
+      for name, value in pairs(one.settings) do
+        lines[#lines + 1] = name .. " " .. value .. "\n"
+      end
+      table.sort(lines)
+      return "id " .. one.id .. "\n" .. table.concat(lines)
+    end,
+      function(name: string, value: string): (true) | (nil, Failure)
+        if name == "id" and value == one.id then return true end
+        if COMMANDS[name] == true then
+          if value ~= "" then
+            return nil, Failure.new(name .. " takes no words, and nothing was done. A text for the agent goes to cons")
+          end
+          return one:command(name)
+        end
+        if SETTINGS[name] == nil then
+          return nil, Failure.new("no such command: " .. name .. ". Use model, effort, tools, dir, stop, clear, archive or delete")
+        end
+        return one:set(name, value)
+      end),
+    cons = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
+      return one:ask(text)
+    end, function(): Service.Log?
+      one:recall()
+      return one.last
+    end),
+    body = shows(function(): (string) | (nil, Failure) return one:body() end),
+    status = shows(function(): string
+      local state, why = one:status()
+      local said = ("state %s\nwaiting %d\n"):format(state, #one.asked)
+      return if why ~= nil then said .. "why " .. why:gsub("\n", " ") .. "\n" else said end
+    end),
+  }
+end
+
+--- Returns 8 letters and digits: a letter first, and at least one digit, so that it is not a word.
+local function new_id(): (string) | (nil, Failure)
+  while true do
+    local bytes, dry = Rand.entropy(8)
+    if bytes == nil then return nil, dry end
+    local id = bytes:gsub(".", function(one: string): string
+      local n = one:byte()! % 36 + 1
+      return ("abcdefghijklmnopqrstuvwxyz0123456789"):sub(n, n)
+    end)
+    if id:find("^%l.*%d") ~= nil then return id end
+  end
+end
+
+--- Returns the conversations of `options.db`, in a task of [`Poll.run`], and reads on where an agent still works.
+function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
+  local served, why = Sessions.served(options.db)
+  if served == nil then return nil, why end
+  local talks: mut {string: Talk} = {}
+  local ids: mut {string} = {}
+  local confirms = AgentService.confirms()
+  local function add(id: string, kept?: Sessions.Served): Talk
+    local read = if kept ~= nil then kept.read else 0 end
+    local made: Talk = {
+      id = id, options = options, settings = if kept ~= nil then copy(kept.settings) else {} end, kept = kept,
+      turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
+      closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
+      at = read, blocks = {}, words = {}, questions = {}, confirms = confirms, confirming = {}, tasks = {},
+    }
+    talks[id] = made
+    ids[#ids + 1] = id
+    return made
+  end
+  for _, kept in ipairs(served) do
+    local talk = add(kept.id, kept)
+    if kept.open or #kept.asked > 0 then
+      talk:recall()
+      talk:follow()
+    end
+  end
+  --- The `ctl` of a new conversation, for each open.
+  local function fresh(): Service.At
+    return Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+      local id, dry = new_id()
+      if id == nil then return nil, dry end
+      return files_of(add(id))["ctl"]!("")!.open!(how)
+    end })
+  end
+  local decides = Service.control(function(): string return "" end, function(name: string, value: string): (true) | (nil, Failure)
+    if name ~= "allow" and name ~= "deny" then
+      return nil, Failure.new("no such command: " .. name .. ". Use allow or deny")
+    end
+    local id, call, words = value:match("^(%S+)%s+(%S+)%s*(.*)$")
+    local talk = if id ~= nil then talks[id] else nil end
+    if talk == nil or call == nil then
+      return nil, Failure.new(name .. ": no call waits at '" .. value .. "'. Use " .. name .. " ID CALL")
+    end
+    return talk:decide(name, call, words or "")
+  end)
+  local confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+    local ctl, unopened = assert(decides("")).open!(how)
+    if ctl == nil then return nil, unopened end
+    return confirms:open(assert(ctl.write))
+  end })
+  local function listed(archived: boolean): {string}
+    local out: mut {string} = {}
+    for _, id in ipairs(ids) do
+      local talk = talks[id]!
+      if talk.used and not talk.deleted and talk.archived == archived then out[#out + 1] = id end
+    end
+    return out
+  end
+  local function find(id: string): Service.At?
+    local talk = talks[id]
+    return if talk ~= nil and not talk.deleted then Service.folder(files_of(talk)) else nil end
+  end
+  local at = Service.folder({
+    index = Service.file({ read = function(): string
+      local lines: mut {string} = {}
+      for i, id in ipairs(listed(false)) do
+        local talk = talks[id]!
+        local state, reason = talk:status()
+        local line: mut {string: Json.Value} = { id = id, model = talk.settings["model"] or "", dir = talk.settings["dir"] or "", state = state }
+        if reason ~= nil then line["why"] = reason end
+        lines[i] = assert(Json.encode(line)) .. "\n"
+      end
+      return table.concat(lines)
+    end }),
+    new = Service.folder({ ctl = fresh() }),
+    confirm = confirm,
+    archive = Service.folder({}, {
+      names = function(): {string} return listed(true) end,
+      find = function(id: string): Service.At?
+        local talk = talks[id]
+        return if talk ~= nil and talk.archived then find(id) else nil end
+      end,
+    }),
+  }, { names = function(): {string} return listed(false) end, find = find })
+  return { at = at, ends = function()
+    Poll.shielded(function()
+      for _, talk in pairs(talks) do
+        talk:close()
+      end
+    end)
+  end }
+end
+
+return Files
