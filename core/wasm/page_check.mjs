@@ -9,6 +9,8 @@
 // that key is from a passkey: made by the first load and asked for by the second. A browser that cannot pause a program (JSPI) fails. It prints
 // how long each took.
 //
+// Then it ends a worker that writes to a disk (disk.mjs) at random moments, and holds the next one to what is there.
+//
 // Then it opens the app of that folder, and again with the server stopped; then a second version of it, which the next load is to show whole, and without the server too.
 
 import assert from 'node:assert/strict';
@@ -86,6 +88,37 @@ const work = async (program, patched, key) => {
 const text = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const script = `onmessage = ({data}) => (${work})(${JSON.stringify(text('../../internal/ci/testdata/wasm/cmd/kept/main.tl'))}, ${JSON.stringify(text('patch_check.tl'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
+// A worker that has the disk, and the page that ends it again and again.
+const has_disk = `onmessage = async ({data: program}) => { try {
+  const {Host, loadProgram} = await import('./host.mjs'), {Disk} = await import('./disk.mjs'), {module, bytes} = await loadProgram('.');
+  const host = new Host({args: ['cosmic', '--database', '/cosmic.db', '/work/disk.tl', 'disk', '1000000'], files: {'/cosmic.db': bytes, '/work/disk.tl': new TextEncoder().encode(program)}, env: {HOME: '/root', PWD: '/', PATH: '/bin'}, out: (_, bytes) => postMessage(new TextDecoder().decode(bytes))});
+  host.parents('/root/'); host.mount('/disk', await Disk.open('disk', {wait: 10000}));
+  host.stdin.opened(); host.stdin.end();
+  postMessage('ended with ' + await host.run(module));
+} catch (error) { postMessage('ended: ' + (error?.stack ?? error)); } };`;
+const disks = `<!DOCTYPE html><title>disks</title><script type=module>
+const program = ${JSON.stringify(text('../../internal/ci/testdata/wasm/cmd/page/main.tl'))}, found = [];
+let last = 0;
+for (let stop = 0; stop < 12 && !window.error; stop++) await new Promise(done => {
+  const worker = new Worker('disk.js', {type: 'module'}), before = last;
+  let said = '', had;
+  worker.onmessage = ({data}) => {
+    said += data;
+    for (const [, n] of data.matchAll(/did (\\d+)\\n/g)) last = Number(n);
+    if (had === undefined && (had = said.match(/had (\\d+)\\n/)?.[1])) {
+      found.push(Number(had));
+      if (Number(had) < before) window.error = 'stop ' + stop + ': ' + before + ' was written, and ' + had + ' is there';
+      setTimeout(() => { worker.terminate(); done(); }, 20 + Math.random() * 200);
+    }
+    if (said.includes('ended')) { window.error ??= said.slice(0, 2000); done(); }
+  };
+  worker.onerror = event => { window.error = event.message || 'the worker did not start'; done(); };
+  worker.postMessage(program);
+});
+window.said = {why: window.error ?? '', found, last};
+document.title = 'over';
+</script>`;
+
 const types = {'.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json'};
 const sum = bytes => createHash('sha256').update(bytes).digest('hex');
 // The app of the folder, at `/app/`. Its second version has another title and the headers that shared memory takes.
@@ -93,6 +126,9 @@ const second = {on: false, files: {}, headers: {'cross-origin-opener-policy': 's
 let asked = [];
 const server = createServer((request, answer) => {
   if (request.url === '/' || request.url === '/?passkey') return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
+  if (request.url === '/disks') return answer.writeHead(200, {'content-type': 'text/html'}).end(disks);
+  if (request.url === '/disk.js') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(has_disk);
+  if (request.url === '/disk.mjs') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(text('disk.mjs'));
   if (request.url === '/worker.js') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(script);
   if (request.url === '/patch_check.mjs') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(text('patch_check.mjs'));
   const app = request.url.startsWith('/app/'), name = path.normalize(request.url.replace(/\?.*/, '').replace(/^\/app\//, '/').replace(/\/$/, '/index.html'));
@@ -148,6 +184,15 @@ try {
   const until = async (script, what) => {
     for (const end = Date.now() + MOST_MS; !await read(`return ${script}`); await pause(50)) assert.ok(Date.now() < end, `${what} took over ${MOST_MS} ms: ${await read('return document.body?.innerText')}`);
   };
+  {
+    const began = Date.now();
+    await ask('POST', `/session/${session}/url`, {url: `${address}disks`});
+    await until(`document.title === 'over'`, 'the disk');
+    const {why, found, last} = await read('return window.said');
+    assert.equal(why, '', `the disk: ${why}`);
+    assert.ok(last > found.length, `${last} writes over ${found.length} starts`);
+    console.log(`a disk: ${last} writes over ${found.length} stops, ${Date.now() - began} ms`);
+  }
   const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); }), start = () => new Promise(done => server.listen(at, done));
   // The program of the page runs, and a worker reads a part of it by a request that waits, as a program that needs one does.
   const works = async (what, name = '') => {

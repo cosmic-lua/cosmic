@@ -160,6 +160,20 @@ local function test_a_full_volume_removes_files(tmp: string)
   assert(pieces(volume) == 2, tostring(pieces(volume)) .. " pieces are left")
 end
 
+--- So it is where the volume is exclusive, whose files go as they lose their name.
+local function test_a_full_exclusive_volume_removes_files(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+  local db = volume.files.db
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/large", ("x"):rep(8 << 20)))
+  assert(db:exec("CREATE TABLE more (b BLOB); CREATE TRIGGER grows AFTER DELETE ON piece BEGIN INSERT INTO more VALUES (zeroblob(20000)); END"))
+  assert(db:exec("PRAGMA max_page_count = " .. tostring(assert(db:one("PRAGMA page_count"))!:integer(1) + 40)))
+  assert(Fs.remove(tmp .. "/v/large"))
+  assert(Fs.read(tmp .. "/v/large") == nil)
+  local left = pieces(volume)
+  assert(left > 400 and left < 512, tostring(left) .. " pieces are left")
+end
+
 --- A file that is deleted in part, as by a program that ended, is gone for who has it open, and goes with the next change.
 local function test_a_file_deleted_in_part_is_gone(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
@@ -276,6 +290,29 @@ local function test_two_programs_share_a_volume(tmp: string)
   assert(left:close())
   assert(sys.flock(right.fd, "exclusive", 0))
   assert(right:close())
+end
+
+--- One that a process has for itself is no other handle's, nor a child's, and holds its locks in memory.
+local function test_an_exclusive_volume_is_this_process_s_alone(tmp: string)
+  local path = tmp .. "/v.db"
+  do
+    local alone <close> = assert(Volume.open(path, { exclusive = true }))
+    assert(alone:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/f", "a"))
+    local file <close> = assert(Fs.open_read(tmp .. "/v/f"))
+    assert(sys.flock(file.fd, "exclusive", 0))
+    -- There is no `-shm`, and no file for a lock.
+    assert(names(tmp) == "v v.db v.db-wal", names(tmp))
+    local id = assert(alone:snapshot()).id
+    local back, why = alone:at(id)
+    assert(back == nil and why.message:find("restore the snapshot", 1, true) ~= nil, tostring(why))
+    local other <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
+    local row, busy = other:one("SELECT count(*) FROM file")
+    assert(row == nil and busy!.code == Sqlite.BUSY, tostring(busy))
+  end
+  local shared <close> = assert(Volume.open(path))
+  assert(shared:mount(tmp .. "/v"))
+  assert(read(tmp .. "/v/f") == "a")
 end
 
 local function test_a_lock_in_memory_is_held_by_an_open_file(tmp: string)

@@ -59,6 +59,20 @@ local function test_a_shell_uses_the_files(tmp: string)
             end,
           }
         end }
+      elseif path == "places" then
+        local function refuse(name: string): nil, Failure
+          return nil, Failure.new("no " .. name .. " here")
+        end
+        return {
+          names = function(): {string} return { "one" } end,
+          make = refuse,
+          remove = refuse,
+          move = function(from: string, name: string): nil, Failure
+            return nil, Failure.new(from .. " is not " .. name)
+          end,
+        }
+      elseif path == "places/one" then
+        return { names = function(): {string} return {} end }
       elseif path == "bad" then
         return { names = function(): nil, Failure return nil, Failure.new("no list today") end }
       elseif path == "event" or path == "over" then
@@ -97,6 +111,9 @@ local function test_a_shell_uses_the_files(tmp: string)
     prints("{ exec 3> w/ctl 2>&-; echo x >&3; } & wait; echo survived", "survived\n0")
     prints("(exec 2> w/ctl; echo x >&2); echo $?", "1\n0")
     prints("ls w/bad", "ls: w/bad: no list today\n1")
+    prints("mkdir w/places/two", "mkdir: w/places/two: no two here\n1")
+    prints("rmdir w/places/one", "rmdir: w/places/one: no one here\n1")
+    prints("mv w/places/one w/places/two", "mv: w/places/one to w/places/two: places/one is not two\n1")
     prints("{ echo x; echo y; } > w/ctl || echo refused", "sh: no such command\nrefused\n0")
   end)
 end
