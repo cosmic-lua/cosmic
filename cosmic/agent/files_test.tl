@@ -379,6 +379,36 @@ local function test_a_service_that_was_killed(tmp: string)
   end)
 end
 
+--- An agent that asks again with the same id has each question in `confirm`, and one that was decided at the service itself
+--- goes from there with the next answer to it.
+local function test_a_question_again_and_one_decided_elsewhere(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    for _ = 1, 4 do
+      assert(turn:question("c1", "run", turn.text) ~= nil)
+    end
+    return turn:reply(if Clock.sleep(Clock.seconds(30)) == nil then "stopped" else "over" end)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "go"))
+    local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDONLY))
+    for _ = 1, 3 do
+      assert(assert(sys.read(confirm, 1000)):find("c1", 1, true) ~= nil)
+      assert(Fs.write(m.at .. "/confirm", "allow " .. talk:sub(-8) .. " c1\n"))
+    end
+    assert(assert(sys.read(confirm, 1000)):find("c1", 1, true) ~= nil)
+    assert(sys.close(confirm))
+    local there = assert(sys.open(tmp .. "/n/confirm", sys.O_RDWR))
+    local id = assert(assert(sys.read(there, 1000)):match('"talk":"(%w+)"'))
+    assert(sys.write(there, "allow " .. id .. " c1\n"))
+    assert(sys.close(there))
+    has(talk .. "/status", ASKS)
+    local _, why = Fs.write(m.at .. "/confirm", "allow " .. talk:sub(-8) .. " c1\n")
+    assert(tostring(why):find("no call waits", 1, true) ~= nil, tostring(why))
+    has(talk .. "/status", "state busy\nwaiting 0\n")
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+  end)
+end
+
 --- A program that was killed between its note of a text and the sending of it: no line of the log ends that text.
 local function test_a_text_that_was_never_sent(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
@@ -386,14 +416,27 @@ local function test_a_text_that_was_never_sent(tmp: string)
   end, function(m: Machine)
     local talk = begin(m.at, "echo")
     assert(ask(talk, "one") == "said one")
-    m.again(function()
-      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
-      assert(Sessions.serve(db, { ...assert(Sessions.served(db))[1]!, asked = { "lost" } }))
-    end)
+    local function lose()
+      m.again(function()
+        local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+        assert(Sessions.serve(db, { ...assert(Sessions.served(db))[1]!, asked = { "lost" } }))
+      end)
+    end
+    lose()
     has(talk .. "/status", "state busy\nwaiting 1\n")
+    -- Who reads its answer is told, once another text has its turn.
+    local cons <close> = assert(Fs.open_read(talk .. "/cons"))
+    local reads = Poll.spawn(function()
+      local got, why = cons:read(100)
+      assert(got == nil and tostring(why):find("did not get the text", 1, true) ~= nil, tostring(why))
+    end)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(ask(talk, "two") == "said two")
+    assert(reads:join())
+    lose()
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     has(talk .. "/status", IDLE)
-    assert(ask(talk, "two") == "said two")
+    assert(ask(talk, "three") == "said three")
   end)
 end
 
@@ -416,7 +459,7 @@ local function test_a_conversation_is_deleted(tmp: string)
     assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
     assert(Fs.write(talk .. "/ctl", "delete\n"))
     local _, why = cons:read(100)
-    assert(tostring(why):find("deleted", 1, true) ~= nil, tostring(why))
+    assert(tostring(why):find("the conversation was deleted", 1, true) ~= nil, tostring(why))
     for _ = 1, 2 do
       assert(Fs.read(talk .. "/body") == nil)
       assert(table.concat(assert(Fs.list(m.at)), " "):find(talk:sub(-8), 1, true) == nil)
@@ -427,6 +470,12 @@ local function test_a_conversation_is_deleted(tmp: string)
       m.again(function() end)
     end
     local there = assert(Fs.list(tmp .. "/n"))
+    -- A conversation that cannot begin leaves nothing at the service: this agent has no tools.
+    local none = begin(m.at, "echo/tiny")
+    assert(Fs.write(none .. "/ctl", "tools own\n"))
+    local _, refused = Fs.write(none .. "/cons", "hello")
+    assert(tostring(refused):find("has no tools", 1, true) ~= nil, tostring(refused))
+    there = assert(Fs.list(tmp .. "/n"))
     assert(#there == 4, table.concat(there, " "))
     assert(Fs.write(other .. "/ctl", "stop\n"))
   end)

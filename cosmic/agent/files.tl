@@ -328,6 +328,11 @@ local class Talk
     if talk == nil then
       return nil, Failure.new("the agent service " .. service .. " gave the new conversation no id")
     end
+    -- A conversation that did not begin here must not stay there.
+    local begun = false
+    local _ <close> = Defer.new(function()
+      if not begun then local _, _ = Fs.write(directory .. "/" .. talk .. "/ctl", "delete\n") end
+    end)
     local lines: mut {string} = {}
     for name, value in pairs(self.settings) do
       if name ~= "model" then lines[#lines + 1] = name .. " " .. value .. "\n" end
@@ -345,6 +350,7 @@ local class Talk
       return self:keep(made)
     end)
     if not started then return nil, why end
+    begun = true
     return made
   end
 
@@ -391,7 +397,7 @@ local class Talk
         self.turn:release()
       end
       if why == nil then return end
-      local words = tostring(why)
+      local words = if self.deleted then DELETED else tostring(why) end
       for i, one in ipairs(self.asked) do
         if one == asked then
           table.remove(self.asked, i)
@@ -495,7 +501,7 @@ local class Talk
       end
       if found ~= nil then
         -- The service answers in order, so it dropped the texts before this one.
-        self:drop(found - 1)
+        self:drop(found - 1, Failure.new("the agent service did not get the text"))
         self.current = table.remove(self.asked, 1)!.answer
       else
         -- Another program sent it.
@@ -539,10 +545,10 @@ local class Talk
     return true
   end
 
-  --- Whether the service itself is there.
+  --- Whether the service itself is there, and not only the directory where it is mounted at other times.
   function reached(self): boolean
     local directory, _ = self.options.service(self.kept!.service)
-    return directory ~= nil and Fs.stat(directory) ~= nil
+    return directory ~= nil and Fs.stat(directory .. "/new") ~= nil
   end
 
   --- Whether an answer is still to come.
@@ -631,10 +637,11 @@ local class Talk
         return nil, undone
       end
       -- Before the database: the task that reads the log writes there.
+      self.deleted = true
       Poll.shielded(function() self:close() end)
       local deleted, undeleted = Sessions.delete(self.options.db, self.id)
       if deleted == nil then
-        self.closed = false
+        self.closed, self.deleted = false, false
         if self:owed() then self:follow() end
         return nil, undeleted
       end
@@ -675,15 +682,25 @@ local class Talk
     if turn == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
     local kept = self.kept
-    if kept == nil or self.confirming[id] == nil then
+    local question = self.confirming[id]
+    if kept == nil or question == nil then
       return nil, Failure.new(verdict .. ": no call waits at '" .. self.id .. " " .. id .. "'")
     end
     local directory, unknown = self.options.service(kept.service)
     if directory == nil then return nil, unknown end
     local told, untold = Fs.write(directory .. "/confirm", ("%s %s %s %s\n"):format(verdict, kept.talk, id, words))
+    -- Another program can have decided at the service itself, and then the question goes here too.
+    if told == nil and tostring(untold):find("no call waits", 1, true) == nil then
+      return nil, untold
+    end
+    -- The agent can have asked again with the same id by now.
+    if self.confirming[id] == question then
+      self:answered(id)
+      local noted, unnoted = self:keep({ ...self.kept!, questions = { table.unpack(self.questions) } })
+      if noted == nil then return nil, unnoted end
+    end
     if told == nil then return nil, untold end
-    self:answered(id)
-    return self:keep({ ...self.kept!, questions = { table.unpack(self.questions) } })
+    return true
   end
 
   function set(self, name: string, given: string): (true) | (nil, Failure)

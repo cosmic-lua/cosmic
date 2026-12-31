@@ -303,7 +303,7 @@ end
 local record AgentService
   --- The questions that a `confirm` has. [`cosmic.agent.files`] has one of its own.
   type Confirms = Confirms
-  --- One of them, from [`Confirms.add`].
+  --- One of them.
   type Question = Question
 
   --- The answer to a question about a call.
