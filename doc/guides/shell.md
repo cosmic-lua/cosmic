@@ -47,6 +47,22 @@ text length. Because of that, a pattern cannot refer back to a group,
 and `\(a\)\1` is refused. In an alternation such as `a|ab`, the first
 alternative that matches is taken, not the longest.
 
+## variables as files
+
+`/env` has a file for each exported variable of the shell. The commands
+of the shell use it as any directory:
+
+```text
+ls /env                   # the names
+cat /env/HOME             # a value, with no newline after it
+echo -n work > /env/MODE  # the same as: export MODE=work
+rm /env/MODE              # the same as: unset MODE
+```
+
+A subshell, a part of a pipeline and `sh` each have their own `/env`, as
+they have their own variables. A program does not see `/env`, but it has
+the variables: `/bin/cat /env/HOME` fails. `ls /` does not list it.
+
 ## marks and comments of a file
 
 The marks and comments on `plan.md` are in the file `plan.md.marks.svg`

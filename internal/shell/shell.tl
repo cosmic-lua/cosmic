@@ -6,6 +6,7 @@ local Arithmetic = require("internal.shell.arithmetic")
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
+local Environment = require("internal.shell.environment")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -189,7 +190,7 @@ local function shown(node: Syntax.Node): string
   return "(" .. node.kind .. ")"
 end
 
-local class Shell
+local class Shell is Environment.Variables
   session: Session
   --- The commands that act on the shell itself, and those that do not.
   builtins: {string: Builtin}
@@ -714,10 +715,35 @@ local class Shell
     return found
   end
 
-  --- `name` from the shell's directory.
-  function place(self, name: string): string
+  --- The absolute path of `name`, which starts from the shell's directory if it is relative.
+  function whole(self, name: string): string
     if name:sub(1, 1) == "/" then return name end
     return (if self.cwd == "/" then "" else self.cwd end) .. "/" .. name
+  end
+
+  --- The path that a system call takes for `name`, as [`Environment.place`] has it.
+  function place(self, name: string): string
+    return Environment.place(self, self:whole(name))
+  end
+
+  function set_variable(self, name: string, value: string): (true) | (nil, string, integer)
+    if name:find("^[%a_][%w_]*$") == nil then
+      return nil, "`" .. name .. "` cannot be the name of a variable", 0
+    end
+    if value:find("\0", 1, true) ~= nil then
+      return nil, "a variable cannot hold a zero byte", 0
+    end
+    local held = self.vars[name]
+    if held ~= nil and held.fixed then return nil, name .. ": is read only", 0 end
+    self:export(name, value)
+    return true
+  end
+
+  function drop_variable(self, name: string): (true) | (nil, string, integer)
+    local held = self.vars[name]
+    if held ~= nil and held.fixed then return nil, "is read only", sys.EACCES end
+    self.vars[name] = nil
+    return true
   end
 
   --- A shell with a copy of this one's state, whose changes are its own, and `streams` in place of its descriptors.
@@ -819,6 +845,7 @@ local class Shell
       if errors.lost ~= nil and status == 0 then status = 1 end
     end
     self.fds = {}
+    Environment.close(self)
     return status
   end
 
