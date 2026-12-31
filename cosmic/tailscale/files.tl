@@ -1,12 +1,12 @@
 --- A tailnet as files, for [`cosmic.directory`]: a program reads the state of a node, follows its changes, and controls it with
 --- `cat` and `echo`, and needs no client. `cosmic machine` serves one at `/net/tailnet` for its programs.
 ---
----     cat /net/tailnet/status                     the state of this node, a name and a value in each line
+---     cat /net/tailnet/status                     the state of this node
 ---     cat /net/tailnet/login                      where a person approves this node; empty where that is not needed
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
 ---     ls /net/tailnet/peers                       the other machines
 ---     cat /net/tailnet/peers/mack                 what is known of one
----     cat /net/tailnet/log                        each change, as it happens
+---     cat /net/tailnet/log                        what changes from now on
 ---
 --- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
 --- of this computer:
@@ -16,25 +16,23 @@
 ---       assert(Child.run({ "cosmic", "sh", "-c", "cat /tmp/tailnet/status" }, { timeout_ns = Clock.seconds(10) }))
 ---     end)
 ---
---- **status** has these names, each only if there is a value: `state` (the word of tailscaled, such as `Running`,
---- `Stopped` or `NeedsLogin`), `name`, `address` (one line for each), `tailnet`, `suffix` (of the names of all machines),
---- `exit` (the machine that carries what goes to the internet) and `health` (one line for each trouble).
----
---- **peers/NAME** has `name`, `address`, `system`, `user`, `tag`, `online` (`yes` or `no`), `exit` (`offered` or `used`),
---- `path` (`direct` and an address, or `relay` and a region), `seen` and `expires`. NAME is the first label of the machine's
---- name, and the whole name for a machine of another tailnet. **services/NAME** has the `name` and `address` of a Service.
---- There are none for tailscaled, whose status does not name them.
+--- **status** has a [`Files.State`] as JSON, **peers/NAME** a [`Files.Machine`] and **services/NAME** a [`Files.Service`]. So
+--- `cosmic json -r '$.state' /net/tailnet/status` prints one value. NAME is the first label of the machine's name, the whole name
+--- for a machine of another tailnet, and the ID for one that has no name in the DNS. There are no services for tailscaled, whose
+--- status does not name them.
 ---
 --- **ctl** takes one command in each line. A write fails with the reason if a command does, and the lines after it are not run.
 ---
---- - `up` joins, and returns once the node runs or `login` has an address. It can have `name=NAME`, `authkey=KEY` (joins
----   without a person), `server=URL` and `serverkey=KEY` (another control server, and its public key).
+--- - `up` joins, and returns once the node runs, `login` has an address, or `state` is `NeedsMachineAuth`, when an admin of the
+---   tailnet needs to approve the machine. It can have `name=NAME`, `authkey=KEY` (joins without a person, where the node
+---   needs one), `server=URL` and `serverkey=KEY` (another control server, and its public key).
 --- - `down` leaves, and keeps the keys of the node, so the next `up` is the same machine.
 --- - `logout` leaves, and deletes the keys.
 --- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
 ---
---- **log** has a line for each line that comes in or goes from the other files after it was opened, with `+` or `-` and the file in
---- front: `+ peers/mack online yes`. So open it first and then read the files, to miss nothing.
+--- **log** has a JSON object in a line for each other file that changes after the log was opened, with what the file has now:
+--- `{"file":"peers/mack","now":{"online":true, ...}}`. `now` is null for a file that is gone. So open the log first and then read the
+--- files, to miss nothing. It looks for changes twice in a second, and what changes and changes back between two looks is not in it.
 ---
 --- Connections are not files: a program dials a machine by its name, as any other.
 --- @public
@@ -43,6 +41,7 @@ local Clock = require("cosmic.clock")
 local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Service = require("cosmic.service")
 local type Tailscale = require("cosmic.tailscale")
 local Types = require("cosmic.tailscale.node")
 
@@ -50,8 +49,8 @@ local Types = require("cosmic.tailscale.node")
 local FRESH <const> = Clock.ms(200)
 --- The time between two looks for a change, while a program reads the log.
 local LOOKS <const> = Clock.ms(500)
---- How long `up` waits for the node to run or for an address.
-local JOINS <const> = Clock.seconds(20)
+--- The control server of a tailscaled that names none.
+local CONTROL <const> = "https://controlplane.tailscale.com"
 
 local record Files
   --- What `up` has with it.
@@ -66,9 +65,53 @@ local record Files
     serverkey?: string
   end
 
+  --- The state of the node. Text that is not known is nil, and is not in the JSON.
+  record State
+    --- The word of tailscaled, such as `Running`, `Stopped` or `NeedsLogin`.
+    state: string
+    --- The name of the node.
+    name?: string
+    --- Its addresses.
+    addresses: {string}
+    --- The name of the tailnet.
+    tailnet?: string
+    --- What the names of its machines end with.
+    suffix?: string
+    --- The machine that is chosen to carry what goes to the internet.
+    exit?: string
+    --- What is wrong.
+    health: {string}
+  end
+
+  --- Another machine of the tailnet.
+  record Machine
+    --- Its whole name.
+    name: string
+    --- Its addresses.
+    addresses: {string}
+    --- Its operating system.
+    system?: string
+    --- The login name of its user.
+    user?: string
+    --- Its tags.
+    tags: {string}
+    --- Whether it is connected to the control server.
+    online: boolean
+    --- `offered` if it can carry what goes to the internet, and `used` if it does.
+    exit?: string
+    --- The address where this node reaches it directly.
+    direct?: string
+    --- The region of the relay between them, if the way is not direct.
+    relay?: string
+    --- When it was last online.
+    seen?: string
+    --- When its key expires.
+    expires?: string
+  end
+
   --- A Service of the tailnet.
   record Service
-    --- Its name in the tailnet, without the suffix.
+    --- Its name, without the suffix of the tailnet.
     name: string
     --- Its first address.
     address: string
@@ -76,8 +119,8 @@ local record Files
 
   --- What controls a node.
   interface Control is Types.Source
-    --- Joins the tailnet. Returns once the node runs or its status has an address for a person, or nil and a Failure if
-    --- neither came.
+    --- Joins the tailnet. Returns once the node runs or its status says what a person needs to do. Returns nil and a Failure
+    --- if it cannot join, or if the wait is cancelled.
     up: function(Control, how: Up): (true) | (nil, Failure)
     --- Leaves the tailnet, and keeps the keys of the node.
     down: function(Control): (true) | (nil, Failure)
@@ -85,121 +128,115 @@ local record Files
     logout: function(Control): (true) | (nil, Failure)
     --- Sends what goes to the internet through the machine `name`, or no longer does for "".
     exit: function(Control, name: string): (true) | (nil, Failure)
+    --- Returns the machine that [`Files.Control.exit`] chose, by its name below `peers`, or "" if there is none. The machine
+    --- can be gone. `now` is the present status.
+    chosen: function(Control, now: Types.Status): (string) | (nil, Failure)
     --- Returns the Services of the tailnet.
     services: function(Control): {Service}
   end
 end
 
---- Text of lines that each have a name and a value.
-local class Lines
-  mut text: string
-
-  --- Adds a line. Leaves out an empty value.
-  function add(self, name: string, value: string?)
-    if value == nil or value == "" then return end
-    -- A machine chooses some of these values itself, and each is one line.
-    self.text = self.text .. name .. " " .. value:gsub("%c", " ") .. "\n"
-  end
-end
-
 --- What the files hold at one moment.
 local record View
-  status: string
+  status: Files.State
   login: string
-  peers: {string: string}
-  services: {string: string}
+  peers: {string: Files.Machine}
+  services: {string: Files.Service}
+end
+
+--- Returns `text`, or nil if it is empty.
+local function known(text: string?): string?
+  return if text ~= "" then text else nil end
 end
 
 --- Returns the name of `peer` below `peers`.
 local function short(peer: Types.Peer, suffix: string): string
   local first, rest = peer.dns_name:match("^([^.]+)%.?(.*)$")
-  if first == nil then return if peer.host_name ~= "" then peer.host_name else peer.id end end
+  -- The machine itself chooses its host name, which can be that of another one or have a "/".
+  if first == nil then return peer.id end
   return if rest == suffix or rest == "" then first else peer.dns_name end
 end
 
-local function text_of_peer(peer: Types.Peer, users: {integer: Types.User}): string
-  local lines: Lines = { text = "" }
+local function about(peer: Types.Peer, users: {integer: Types.User}): Files.Machine
   local user = users[peer.user_id]
-  lines:add("name", if peer.dns_name ~= "" then peer.dns_name else peer.host_name end)
-  for _, address in ipairs(peer.addresses) do
-    lines:add("address", address)
-  end
-  lines:add("system", peer.os)
-  lines:add("user", if user ~= nil then user.login_name else nil end)
-  for _, tag in ipairs(peer.tags) do
-    lines:add("tag", tag)
-  end
-  lines:add("online", if peer.online then "yes" else "no" end)
-  lines:add("exit", if peer.exit_node then "used" elseif peer.exit_node_option then "offered" else nil end)
-  lines:add("path", if peer.direct ~= "" then "direct " .. peer.direct elseif peer.relay ~= "" then "relay " .. peer.relay else nil end)
-  lines:add("seen", peer.last_seen)
-  lines:add("expires", peer.key_expiry)
-  return lines.text
+  return {
+    name = if peer.dns_name ~= "" then peer.dns_name else peer.host_name end,
+    addresses = Json.array(peer.addresses),
+    system = known(peer.os),
+    user = if user ~= nil then known(user.login_name) else nil end,
+    tags = Json.array(peer.tags),
+    online = peer.online,
+    exit = if peer.exit_node then "used" elseif peer.exit_node_option then "offered" else nil end,
+    direct = known(peer.direct),
+    relay = if peer.direct == "" then known(peer.relay) else nil end,
+    seen = known(peer.last_seen),
+    expires = known(peer.key_expiry),
+  }
 end
 
-local function view_of(status: Types.Status, services: {Files.Service}): View
-  local lines: Lines = { text = "" }
+local function view_of(status: Types.Status, exit: string, services: {Files.Service}): View
   local me = status.self
-  lines:add("state", status.backend_state)
-  lines:add("name", if me == nil then nil elseif me.dns_name ~= "" then me.dns_name else me.host_name end)
-  for _, address in ipairs(status.addresses) do
-    lines:add("address", address)
-  end
-  lines:add("tailnet", status.tailnet)
-  lines:add("suffix", status.magic_dns_suffix)
-  local peers: mut {string: string} = {}
+  local peers: mut {string: Files.Machine} = {}
   for _, peer in ipairs(status.peers) do
-    local name = short(peer, status.magic_dns_suffix)
-    if peer.exit_node then lines:add("exit", name) end
-    peers[name] = text_of_peer(peer, status.users)
+    peers[short(peer, status.magic_dns_suffix)] = about(peer, status.users)
   end
-  for _, trouble in ipairs(status.health) do
-    lines:add("health", trouble)
-  end
-  local offered: mut {string: string} = {}
+  local offered: mut {string: Files.Service} = {}
   for _, service in ipairs(services) do
-    local its: Lines = { text = "" }
-    its:add("name", service.name)
-    its:add("address", service.address)
-    offered[service.name] = its.text
+    offered[service.name] = service
   end
-  local login: Lines = { text = "" }
-  login:add("login", status.auth_url)
-  return { status = lines.text, login = login.text:sub(#"login " + 1), peers = peers, services = offered }
+  return {
+    status = {
+      state = status.backend_state,
+      name = if me == nil then nil elseif me.dns_name ~= "" then me.dns_name else known(me.host_name) end,
+      addresses = Json.array(status.addresses),
+      tailnet = known(status.tailnet),
+      suffix = known(status.magic_dns_suffix),
+      exit = known(exit),
+      health = Json.array(status.health),
+    },
+    login = status.auth_url or "",
+    peers = peers,
+    services = offered,
+  }
 end
 
---- Returns the lines of all files, each with the file in front.
-local function lines_of(view: View): {string: boolean}
-  local out: mut {string: boolean} = {}
-  local function put(file: string, text: string)
-    for line in text:gmatch("[^\n]+") do
-      out[file .. " " .. line] = true
-    end
+--- Returns what each file has, as JSON.
+local function files_of(view: View): mut {string: string}
+  local out: mut {string: string} = { status = assert(Json.encode_any(view.status)), login = assert(Json.encode(view.login)) }
+  for name, object in pairs(view.peers) do
+    out["peers/" .. name] = assert(Json.encode_any(object))
   end
-  put("status", view.status)
-  put("login", view.login)
-  for name, text in pairs(view.peers) do
-    put("peers/" .. name, text)
-  end
-  for name, text in pairs(view.services) do
-    put("services/" .. name, text)
+  for name, object in pairs(view.services) do
+    out["services/" .. name] = assert(Json.encode_any(object))
   end
   return out
 end
 
---- Returns what `now` has and `before` has not, one line for each with `mark` in front, in order.
-local function only_in(now: {string: boolean}, before: {string: boolean}, mark: string): string
-  local out: mut {string} = {}
-  for line in pairs(now) do
-    if before[line] ~= true then out[#out + 1] = mark .. " " .. line .. "\n" end
+--- Returns the lines of the log for what differs between `before` and `now`, in the order of the files.
+local function changes(before: {string: string}, now: {string: string}): string
+  local names: mut {string} = {}
+  for name, text in pairs(now) do
+    if before[name] ~= text then names[#names + 1] = name end
   end
-  table.sort(out)
+  for name in pairs(before) do
+    if now[name] == nil then names[#names + 1] = name end
+  end
+  table.sort(names)
+  local out: mut {string} = {}
+  for i, name in ipairs(names) do
+    out[i] = '{"file":' .. Json.quote(name) .. ',"now":' .. (now[name] or "null") .. "}\n"
+  end
   return table.concat(out)
 end
 
-local function names_in(texts: {string: string}): {string}
+--- Returns an object as the text of its file.
+local function text_of(object: any): string
+  return assert(Json.encode_any(object, { layout = "fractured" })) .. "\n"
+end
+
+local function names_in<T>(objects: {string: T}): {string}
   local names: mut {string} = {}
-  for name in pairs(texts) do
+  for name in pairs(objects) do
     names[#names + 1] = name
   end
   return names
@@ -211,7 +248,8 @@ local function up_of(words: string): (Files.Up) | (nil, Failure)
   for word in words:gmatch("%S+") do
     local name, value = word:match("^(%l+)=(.+)$")
     if name ~= "name" and name ~= "authkey" and name ~= "server" and name ~= "serverkey" then
-      return nil, Failure.new("up takes name=, authkey=, server= and serverkey=, not " .. word:match("^[^=]*")!)
+      -- A word without "=" can be a key, which nobody else should read.
+      return nil, Failure.new("up takes name=, authkey=, server= and serverkey=, not " .. (word:match("^([^=]*)=") or "a word without ="))
     end
     taken[name] = value!
   end
@@ -219,80 +257,97 @@ local function up_of(words: string): (Files.Up) | (nil, Failure)
 end
 
 --- Runs one line of `ctl`.
-local function command(control: Files.Control, line: string): (true) | (nil, Failure)
-  local verb, rest = line:match("^%s*(%S+)%s*(.-)%s*$")
-  if verb == nil or rest == nil then return true end
+local function command(control: Files.Control, verb: string, rest: string): (true) | (nil, Failure)
   if verb == "up" then
     local how, why = up_of(rest)
     if how == nil then return nil, why end
     return control:up(how)
   elseif verb == "exit" then
     return control:exit(rest)
-  elseif rest == "" and verb == "down" then
-    return control:down()
-  elseif rest == "" and verb == "logout" then
-    return control:logout()
+  elseif verb ~= "down" and verb ~= "logout" then
+    return nil, Failure.new("ctl takes up, down, logout and exit NAME, not " .. verb)
+  elseif rest ~= "" then
+    return nil, Failure.new(verb .. " takes nothing after it")
   end
-  return nil, Failure.new("ctl takes up, down, logout and exit NAME, not " .. line)
+  if verb == "down" then return control:down() end
+  return control:logout()
 end
 
 --- Returns the files of the node that `control` controls, for [`Directory.serve`].
-function Files.tree(control: Files.Control): function(path: string): Directory.File?
+function Files.tree(control: Files.Control): Service.At
   local last: View? = nil
   local read_at = 0
+  -- The number of reads and commands so far.
+  local turns = 0
 
   --- Returns the present state, which is at most [`FRESH`] old.
   local function view(): (View) | (nil, Failure)
-    local now, known = Clock.monotonic_ns(), last
-    if known ~= nil and now - read_at < FRESH then return known end
+    local now, recent = Clock.monotonic_ns(), last
+    if recent ~= nil and now - read_at < FRESH then return recent end
+    turns = turns + 1
+    local mine = turns
     local status, why = control:status()
     if status == nil then return nil, why end
-    local made = view_of(status, control:services())
-    last, read_at = made, now
+    local exit, unknown = control:chosen(status)
+    if exit == nil then return nil, unknown end
+    local made = view_of(status, exit, control:services())
+    -- After a command or a later read, this can be an old state.
+    if mine == turns then last, read_at = made, now end
     return made
   end
 
   --- Returns a file whose text `of` takes from the present state.
-  local function shown(of: function(View): string): Directory.File
-    return { read = function(): (string) | (nil, Failure)
+  local function shown(of: function(View): string): Service.At
+    return Service.file({ read = function(): (string) | (nil, Failure)
       local now, why = view()
       if now == nil then return nil, why end
       return of(now)
-    end }
+    end })
   end
 
-  --- Returns the directory of `of`, or one file of it.
-  local function several(name: string, of: function(View): {string: string}): Directory.File?
-    if name == "" then
-      return { names = function(): ({string}) | (nil, Failure)
+  --- Returns a folder of the objects that `of` takes from the present state.
+  local function several<T>(of: function(View): {string: T}): Service.At
+    return Service.folder({}, {
+      names = function(): ({string}) | (nil, Failure)
         local now, why = view()
         if now == nil then return nil, why end
         return names_in(of(now))
-      end }
-    end
-    local now, why = view()
-    if now == nil then error(why.message, 0) end
-    local text = of(now)[name]
-    if text == nil then return nil end
-    return { read = function(): string return text end }
+      end,
+      find = function(name: string): Service.At?
+        local now, why = view()
+        if now == nil then error(why.message, 0) end
+        local object = of(now)[name]
+        return if object ~= nil then Service.file({ read = function(): string return text_of(object) end }) else nil end
+      end,
+    })
   end
 
-  --- Returns the lines of all files now. A state that cannot be read is a trouble in it.
-  local function lines(): {string: boolean}
+  --- Returns what the files have now, after they had `before`. A state that cannot be read is a trouble in `status`.
+  --- Fails only if it is cancelled.
+  local function look(before: {string: string}): ({string: string}) | (nil, Failure)
     local now, why = view()
-    if now == nil then return { ["status health " .. why.message:gsub("%c", " ")] = true } end
-    return lines_of(now)
+    if now ~= nil then return files_of(now) end
+    if why.kind == "cancelled" then return nil, why end
+    local files: mut {string: string} = {}
+    for name, text in pairs(before) do
+      files[name] = text
+    end
+    files["status"] = assert(Json.encode({ health = Json.array({ why.message }) }))
+    return files
   end
 
   local function follow(how: Directory.How): (Directory.Open) | (nil, Failure)
     if how.writes then return nil, Failure.new("the log is only read") end
-    local before, rest = lines(), ""
+    local start, unread = look({})
+    if start == nil then return nil, unread end
+    local before, rest = start, ""
     return { read = function(_: integer, count: integer): (string) | (nil, Failure)
       while rest == "" do
         local slept, why = Clock.sleep(LOOKS)
         if slept == nil then return nil, why end
-        local now = lines()
-        rest = only_in(before, now, "-") .. only_in(now, before, "+")
+        local now, ended = look(before)
+        if now == nil then return nil, ended end
+        rest = changes(before, now)
         before = now
       end
       local given = rest:sub(1, count)
@@ -301,37 +356,19 @@ function Files.tree(control: Files.Control): function(path: string): Directory.F
     end }
   end
 
-  local function write(data: string): (true) | (nil, Failure)
-    for line in data:gmatch("[^\n]+") do
-      local done, why = command(control, line)
-      last = nil
+  return Service.folder({
+    ctl = Service.control(function(): string return "" end, function(verb: string, rest: string): (true) | (nil, Failure)
+      local done, why = command(control, verb, rest)
+      last, turns = nil, turns + 1
       if done == nil then return nil, why end
-    end
-    return true
-  end
-
-  return function(path: string): Directory.File?
-    if path == "" then
-      return { names = function(): {string}
-        return { "ctl", "log", "login", "peers", "services", "status" }
-      end }
-    elseif path == "ctl" then
-      return { write = write }
-    elseif path == "log" then
-      return { open = follow }
-    elseif path == "login" then
-      return shown(function(now: View): string return now.login end)
-    elseif path == "status" then
-      return shown(function(now: View): string return now.status end)
-    end
-    local directory, name = path:match("^(%l+)/?([^/]*)$")
-    if directory == "peers" then
-      return several(name or "", function(now: View): {string: string} return now.peers end)
-    elseif directory == "services" then
-      return several(name or "", function(now: View): {string: string} return now.services end)
-    end
-    return nil
-  end
+      return true
+    end),
+    log = Service.file({ open = follow }),
+    login = shown(function(now: View): string return if now.login ~= "" then now.login .. "\n" else "" end end),
+    peers = several(function(now: View): {string: Files.Machine} return now.peers end),
+    services = several(function(now: View): {string: Files.Service} return now.services end),
+    status = shown(function(now: View): string return text_of(now.status) end),
+  })
 end
 
 --- The tailscaled of this computer. It is looked for at each call, as it can start and end while the files are there.
@@ -351,7 +388,10 @@ local class Daemon is Files.Control
     local reply, unsent = ts:request(method, "/localapi/v0/" .. path, if body ~= nil then assert(Json.encode(body)) else nil end)
     if reply == nil then return nil, unsent end
     if reply.status < 200 or reply.status > 299 then
-      return nil, Failure.new(("tailscaled refused (%d): %s"):format(reply.status, (reply.body:gsub("%s+$", ""))))
+      -- Some endpoints refuse with `{"Error": "..."}`, others with text.
+      local decoded, _ = Json.decode_object(reply.body)
+      local said = if decoded ~= nil then Json.string_of(decoded["Error"]) else nil end
+      return nil, Failure.new(("tailscaled refused (%d): %s"):format(reply.status, ((said or reply.body):gsub("%s+$", ""))))
     end
     return true
   end
@@ -360,29 +400,37 @@ local class Daemon is Files.Control
     if how.serverkey ~= nil then
       return nil, Failure.new("tailscaled asks the server for its key itself: leave out serverkey=")
     end
-    local before, unread = self:status()
+    local ts, why = self.connect()
+    if ts == nil then return nil, why end
+    local before, unread = ts:status()
     if before == nil then return nil, unread end
+    local prefs, unknown = ts:prefs()
+    if prefs == nil then return nil, unknown end
+    local signs_in = before.self == nil or before.backend_state == "NeedsLogin" or before.backend_state == "NoState"
+    local done: true? = nil
+    if not signs_in and how.server ~= nil and how.server ~= (if prefs.control_url ~= "" then prefs.control_url else CONTROL end) then
+      -- The keys of this node are good only at its own server. A new profile keeps them, as `tailscale login` does.
+      done, why = self:send("PUT", "profiles/")
+      if done == nil then return nil, why end
+      signs_in = true
+    end
     local wanted: mut {string: Json.Value} = { WantRunning = true, WantRunningSet = true }
     if how.name ~= nil then wanted["Hostname"], wanted["HostnameSet"] = how.name, true end
     if how.server ~= nil then wanted["ControlURL"], wanted["ControlURLSet"] = how.server, true end
-    local done, why = self:send("PATCH", "prefs", wanted)
+    done, why = self:send("PATCH", "prefs", wanted)
     if done == nil then return nil, why end
-    if before.self == nil or before.backend_state == "NeedsLogin" or before.backend_state == "NoState" then
+    if signs_in then
       -- It asks another server only once it starts again.
       done, why = self:send("POST", "start", { AuthKey = how.authkey or "" })
       if done == nil then return nil, why end
       done, why = self:send("POST", "login-interactive")
       if done == nil then return nil, why end
     end
-    local deadline = Clock.monotonic_ns() + JOINS
     while true do
       local now, lost = self:status()
       if now == nil then return nil, lost end
       if now.backend_state == "Running" or now.backend_state == "NeedsMachineAuth" or now.auth_url ~= nil then
         return true
-      end
-      if Clock.monotonic_ns() > deadline then
-        return nil, Failure.new("the node did not join in time: " .. (now.health[1] or ("it is " .. now.backend_state)))
       end
       local slept, cancelled = Clock.sleep(Clock.ms(100))
       if slept == nil then return nil, cancelled end
@@ -417,6 +465,20 @@ local class Daemon is Files.Control
       if id == "" then return nil, Failure.new("no machine of the tailnet is named " .. name) end
     end
     return self:send("PATCH", "prefs", { ExitNodeID = id, ExitNodeIDSet = true, ExitNodeIP = "", ExitNodeIPSet = true })
+  end
+
+  function chosen(self, now: Types.Status): (string) | (nil, Failure)
+    for _, peer in ipairs(now.peers) do
+      if peer.exit_node then return short(peer, now.magic_dns_suffix) end
+    end
+    local ts, why = self.connect()
+    if ts == nil then return nil, why end
+    local prefs, unread = ts:prefs()
+    if prefs == nil then return nil, unread end
+    for _, peer in ipairs(now.peers) do
+      if peer.id == prefs.exit_node_id then return short(peer, now.magic_dns_suffix) end
+    end
+    return prefs.exit_node_id
   end
 
   function services(self): {Files.Service}
