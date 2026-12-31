@@ -89,3 +89,34 @@ local function test_a_shell_uses_the_files(tmp: string)
     prints("{ echo x; echo y; } > w/ctl || echo refused", "sh: no such command\nrefused\n0")
   end)
 end
+
+--- A command hands on what it has read of events before it waits for the next one.
+local function test_what_comes_out_of_a_file_of_events_is_there_at_once(tmp: string)
+  Poll.run(function()
+    local heard, news = false, Poll.notifier()
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "event", "heard" } end }
+      elseif path == "heard" then
+        return { write = function(_: string): true
+          heard = true
+          news:notify_all()
+          return true
+        end }
+      elseif path == "event" then
+        return { open = function(_: Directory.How): Directory.Open
+          local reads = 0
+          return { read = function(_: integer, _: integer): string
+            reads = reads + 1
+            if reads == 1 then return "one\n" end
+            while not heard do assert(news:wait()) end
+            return if reads == 2 then "two\n" else "" end
+          end }
+        end }
+      end
+      return nil
+    end))
+    local got = sh(tmp, "cat w/event | { read line; echo got $line > w/heard; cat; }")
+    assert(got == "two\n0", got)
+  end)
+end

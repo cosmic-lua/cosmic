@@ -183,7 +183,10 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
   local file = Fs.from_fd(fd)
   local output, release = writing(file)
   if op == ">" or op == ">>" or op == ">!" then return Flow.writer(output, fd, release) end
+  -- A read of a file that says no size, as one of events that a program serves, can wait.
+  local waits = found ~= nil and found.size == 0
   local open = Flow.read_file(function(count: integer): (string | false) | (nil, Failure)
+    if waits then Flow.rest() end
     return file:read(count)
   end, fd, release)
   if op == "<" then return open end
