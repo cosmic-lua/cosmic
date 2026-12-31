@@ -324,7 +324,7 @@ local function start(asked: Shells.Launch): integer?
     stdin = if standard[0] ~= nil then standard[0] else "null" end, stdout = if standard[1] ~= nil then standard[1] else "null" end,
     stderr = if standard[2] ~= nil then standard[2] else "null" end,
   })
-  if child == nil then Flow.quit(126, why.message) end
+  if child == nil then Flow.quit(126, (why.message:gsub("/%.cosmic%-names/%d+", ""))) end
   local handle <close> = child
   passage:started()
   -- One beside the terminal is not told of its Ctrl-C.

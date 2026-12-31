@@ -198,6 +198,8 @@ local class Inferno
   mut given: {string: string}
   --- Whether the variables changed since.
   mut stale: boolean
+  --- Whether `pctl forkns` ran in the innermost `@`.
+  mut forked: boolean
 
   type Command = function(Inferno, {Value}): string
   type Giver = function(Inferno, {Value}): {Value}
@@ -606,7 +608,7 @@ local class Inferno
       scope = { vars = vars, parent = scope, options = options }
     end
     local child: Inferno = {
-      base = base, commands = self.commands, givers = self.givers, scope = scope or self.scope, status = self.status, given = {}, stale = true,
+      base = base, commands = self.commands, givers = self.givers, scope = scope or self.scope, status = self.status, given = {}, stale = true, forked = false,
     }
     local status = ""
     local ok, trouble = pcall(function()
@@ -889,7 +891,7 @@ end
 --- A shell that runs its programs by `base`, whose variables it takes.
 function Shell.new(base: Shells.Shell, commands: {string: Shell.Command}, givers: {string: Shell.Giver}): Shell.Inferno
   local shell: Inferno = {
-    base = base, commands = commands, givers = givers, scope = { vars = {}, parent = nil, options = {} }, status = "", given = {}, stale = true,
+    base = base, commands = commands, givers = givers, scope = { vars = {}, parent = nil, options = {} }, status = "", given = {}, stale = true, forked = false,
   }
   for name, held in pairs(base.vars) do
     local value = held.value

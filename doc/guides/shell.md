@@ -64,6 +64,34 @@ A subshell, a part of a pipeline and `sh` each have their own `/env`, as
 they have their own variables. A program does not see `/env`, but it has
 the variables: `/bin/cat /env/HOME` fails. `ls /` does not list it.
 
+## other names for directories
+
+`bind OLD NEW` has the directory `OLD` at `NEW` too, with what is
+mounted in it. `unmount PATH` takes what is mounted at `PATH`. Both are
+those of Inferno, and hold for the shell and for the programs that it
+starts after them. A subshell, a part of a pipeline and `sh` each change
+their own names alone, so `( )` gives a program fewer:
+
+```text
+(unmount /n/laptop; make)
+
+( bind /mnt/acme /tmp/ns/mnt/acme     # to keep only some, name them
+  bind /home /tmp/ns/home             # in a new directory,
+  bind /tmp/ns /                      # and make it the root
+  cosmic program.tl )
+```
+
+The directories above `NEW` need not be there. With a bind on `/`, a
+path finds only what is in the new root. `PATH` stays as it was, so a
+program is found only if its directory is there too. `/env` stays in the
+shell. What the shell has open stays open.
+
+These names are for the commands of the shell and for `cosmic`. A
+program of the system, such as `/bin/cat`, does not see them, and they
+keep nobody out: a program can still connect to a service by its socket.
+What is mounted in `OLD` later does not come to `NEW`, and a file cannot
+be bound.
+
 ## marks and comments of a file
 
 The marks and comments on `plan.md` are in the file `plan.md.marks.svg`

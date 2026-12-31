@@ -54,6 +54,11 @@ Redirection
   > >> < |    >[2] file    >[2=1]    >[1=2] writes to standard error
   > /dev/null >[2=1] drops both    <{cmd} is a file with its output
 
+Names of directories
+  bind old new     has directory old at new too; bind dir / is a new root
+  unmount path     takes what is mounted there
+  @{pctl forkns; bind a b; cmd}          for these commands alone
+
 Numbers: the operator is last.
   n=${expr $n 1 +}     + - x / %    '>' '<' '>=' '<=' '==' '!='
   ${expr 1 9 seq}      the numbers from 1 to 9
