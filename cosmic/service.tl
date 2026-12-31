@@ -8,6 +8,7 @@
 ---           return nil, Failure.new("no such command: " .. name)
 ---         end),
 ---         ticks = Service.file(ticks:file()),
+---         follow = Service.file(ticks:follow()),
 ---       })
 ---     end
 ---     assert(Service.run("clock", clock))
@@ -16,7 +17,8 @@
 --- tested alone, and one part can be a folder in another.
 ---
 --- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
---- - [`Service.log`] is a text that only grows. A reader at its end waits for more.
+--- - [`Service.log`] is a text that only grows. It has two files: one that ends as any file does, for `cat` and `grep`,
+---   and one that waits at its end for more, which a listing leaves out.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
@@ -73,6 +75,12 @@ local class Log
       local woken, why = self.grown:wait()
       if woken == nil then return nil, why end
     end
+    return self:part(at, count)
+  end
+
+  --- Returns at most `count` bytes from the offset `at` of what is there now, "" at the end.
+  function part(self, at: integer, count: integer): string
+    if at >= self.size then return "" end
     -- The last piece that starts at `at` or before it.
     local low, high = 1, #self.starts
     while low < high do
@@ -91,10 +99,18 @@ local class Log
     return table.concat(out)
   end
 
-  --- Returns the log as a file. A read at an offset gives the bytes from there, so a reader that was away goes on where
-  --- it stopped.
+  --- Returns the log as a file that ends where the log ends now.
   function file(self): Directory.File
-    return { open = function(_: Directory.How): Directory.Open
+    return { size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
+      return { read = function(at: integer, count: integer): string return self:part(at, count) end }
+    end }
+  end
+
+  --- Returns the log as a file that waits at its end for more, until the log has ended. It has the bytes of [`Log.file`]
+  --- at the same offsets, so a reader that was away goes on where it stopped. A listing leaves it out
+  --- ([`Directory.File`]).
+  function follow(self): Directory.File
+    return { unlisted = true, size = function(): integer return self.size end, open = function(_: Directory.How): Directory.Open
       return { read = function(at: integer, count: integer): (string) | (nil, Failure)
         return self:read(at, count)
       end }
