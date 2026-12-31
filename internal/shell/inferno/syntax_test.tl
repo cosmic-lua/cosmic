@@ -112,4 +112,5 @@ local function test_a_line_may_be_long_and_deep()
     local read = Syntax.read(text)
     assert(read.why == nil and Syntax.text(read.tree) == text)
   end
+  assert(Syntax.read(string.rep("{", 300000)).why ~= nil)
 end
