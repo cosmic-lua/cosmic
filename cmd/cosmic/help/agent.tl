@@ -85,7 +85,7 @@
 ---
 --- `rpc` and `ask --json` print events. Each event is one JSON object on a line, printed once its data is saved:
 ---
---- - `{"type":"session","id":"k3x9a"}` names the session. rpc adds `unfinished` and `model` (the model that answers the
+--- - `{"type":"session","id":"k3x9a7bq"}` names the session. rpc adds `unfinished` and `model` (the model that answers the
 ---   next prompt).
 --- - `message`: a message joined the conversation, in the form the API takes, with `at` (when it arrived) and the
 ---   `model` of a reply.
@@ -246,7 +246,7 @@ local command: Flags.Command = {
     { line = "chat", about = "start a conversation, one prompt per line" },
     { line = "model haiku", about = "ask Haiku from now on, in fresh sessions" },
     { line = "sessions", about = "list the kept sessions" },
-    { line = "show --session k3x9a", about = "print a kept session as Markdown" },
+    { line = "show --session k3x9a7bq", about = "print a kept session as Markdown" },
   },
   subcommands = {
     ask = { about = "run one prompt to the end from the given words, or standard input if none or `-`",

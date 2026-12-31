@@ -687,6 +687,16 @@ local function test_long_bulks_equal_single_draws_bit_for_bit()
   end
 end
 
+--- Each id is 8 letters and digits, a letter first and a digit somewhere, and no two are equal.
+local function test_an_id_is_neither_a_number_nor_a_word()
+  local seen: mut {string: boolean} = {}
+  for _ = 1, 2000 do
+    local id = assert(Rand.id())
+    assert(#id == 8 and id:find("^%l[%l%d]*%d[%l%d]*$") ~= nil and seen[id] == nil, id)
+    seen[id] = true
+  end
+end
+
 local function bench_uuid(b: Bench.B)
   for _ = 1, b.n do
     local _ = Rand.uuid()!
