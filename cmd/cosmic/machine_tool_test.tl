@@ -362,7 +362,8 @@ end)
   local late <close> = assert(Net.connect(Net.unix(tmp .. "/far/computer.sock")))
   assert(late:write('{"id":"k","key":{"host":"h.example","value":"0123456789abcdef0123456789abcdef"}}\n' ..
       '{"id":"p","start":{"words":["sh","-c","echo up; yes"]}}\n'))
-  local up, down = Stream.lines(late, 1 << 16):next()
+  -- 64 KiB of output come as one line in base64.
+  local up, down = Stream.lines(late, 1 << 20):next()
   assert(up ~= nil and up ~= false, tostring(down))
   assert(far:stop(sys.SIGTERM))
   local ended = assert(far:wait())
@@ -435,4 +436,14 @@ local function test_sockets_have_names_of_their_own(tmp: string)
   local ran = assert(Child.run(started.argv, started.options))
   assert(ran.code == 5, tostring(ran.code))
   assert(ran.stderr!:find("two sockets with the name", 1, true) ~= nil, ran.stderr)
+end
+
+--- The programs of a machine have the tailnet of this computer as files, also where it has none.
+local function test_the_tailnet_as_files(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /net/tailnet; echo reboot > /net/tailnet/ctl" } } })
+  assert(client:status("sh") ~= 0)
+  assert(client.said["sh:1"] == "ctl\nevents\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
+  assert(client.said["sh:2"]!:find("ctl takes up, down, logout and exit NAME, not reboot", 1, true) ~= nil, client.said["sh:2"])
 end
