@@ -13,7 +13,7 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- A counter: `echo add 2 > ctl` adds to it, and `log` has each value that it had.
+--- A counter: `echo add 2 > ctl` adds to it, `log` has each value that it had, and `follow` waits for the next one.
 function Example.folder()
   local dir = assert(Fs.mkdtemp("service-"))
   Poll.run(function()
@@ -29,11 +29,13 @@ function Example.folder()
           return true
         end),
       log = Service.file(log:file()),
+      follow = Service.file(log:follow()),
     })))
     assert(Fs.append(dir .. "/counter/ctl", "add 2\nadd 3\n"))
     assert(Fs.read(dir .. "/counter/ctl") == "count 5\n")
-    log:finish()
     assert(Fs.read(dir .. "/counter/log") == "2\n5\n")
+    log:finish()
+    assert(Fs.read(dir .. "/counter/follow") == "2\n5\n")
     files:close()
   end)
   assert(Fs.remove_tree(dir))

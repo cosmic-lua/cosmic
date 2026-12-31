@@ -115,6 +115,11 @@ local record Directory
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
     open?: function(how: How): (Open) | (nil, Failure)
+    --- The number of bytes that a file with `open` has now, for `ls` and for a program that reads from the end. 0 if nil.
+    size?: function(): integer
+    --- Whether a listing leaves the file out. Its path works. This is for a file that waits, or that does something when it
+    --- is opened, so that a program that reads a whole tree, such as `grep -r`, does not open it.
+    unlisted?: boolean
   end
 
   --- What a program opens a file for.
@@ -187,7 +192,10 @@ end
 --- What `file` is, as a program sees it.
 local function look_of(file: Directory.File): FileTree.Look
   if file.names ~= nil then return { kind = "dir", mode = 0x16d, size = 0, steady = false } end
-  if file.open ~= nil then return { kind = "file", mode = 0x1a4, size = 0, steady = false } end
+  if file.open ~= nil then
+    local size = file.size
+    return { kind = "file", mode = 0x1a4, size = if size ~= nil then size() else 0 end, steady = false }
+  end
   local reads = if file.read ~= nil then 0x124 else 0 end
   local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
   return { kind = "file", mode = reads | writes, size = 0, steady = true }
@@ -226,14 +234,14 @@ end
 --- A file that the program has open by a [`Directory.Open`].
 local class OpenByProgram is FileTree.Open
   is_dir: boolean
-  its_look: FileTree.Look
+  file: Directory.File
   its: Directory.Open
   --- The tasks that read it. A read can wait for as long as it likes, and the close must end it.
   mut reads: mut {Poll.Task: boolean}
   mut closed: boolean
 
   function look(self): (FileTree.Look) | (nil, string, integer)
-    return self.its_look
+    return look_of(self.file)
   end
 
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
@@ -397,8 +405,8 @@ local class Functions is FileTree.Tree
     local kinds: mut {string: FileTree.Kind} = {}
     for _, name in ipairs(listed) do
       if FileTree.is_name(name) then
-        local found, _, _ = self:look((if path == "/" then "" else path end) .. "/" .. name)
-        if found ~= nil then kinds[name] = found.kind end
+        local found, _, _ = self:found((if path == "/" then "" else path end) .. "/" .. name)
+        if found ~= nil and found.unlisted ~= true then kinds[name] = look_of(found).kind end
       end
     end
     return kinds
@@ -421,7 +429,7 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, its_look = look, its = its, reads = {}, closed = false }
+      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false }
       if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)

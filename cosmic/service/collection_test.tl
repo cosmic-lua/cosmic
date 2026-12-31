@@ -22,6 +22,7 @@ local function served(tmp: string, body: function(string, {string: boolean}))
       made[entry.id] = true
       return {
         log = Service.file(entry:file()),
+        follow = Service.file(entry:follow()),
         ctl = Service.control(function(): string return entry.id .. " " .. entry.state end,
           function(name: string, value: string): (true) | (nil, Failure)
             if name == "add" then return entry:append(value) end
@@ -67,16 +68,19 @@ local function test_an_entry_is_there_again_with_the_same_bytes(tmp: string)
   end)
 end
 
-local function test_a_read_at_the_end_of_a_log_waits(tmp: string)
+local function test_a_log_ends_and_its_follow_waits(tmp: string)
   served(tmp, function(at: string, _: {string: boolean})
     local entry = at .. "/" .. begun(at)
     local late = ""
-    local reader = Poll.spawn(function() late = piece(entry .. "/log", 0, 100) end)
+    local reader = Poll.spawn(function() late = piece(entry .. "/follow", 0, 100) end)
     assert(Clock.sleep(Clock.ms(10)))
     assert(late == "" and not reader:has_ended())
     assert(Fs.append(entry .. "/ctl", "add now\n"))
     assert(reader:join())
     assert(late == "now", late)
+    assert(Fs.read(entry .. "/log") == "now", "it ends")
+    assert(assert(Fs.stat(entry .. "/log")).size == 3)
+    assert(piece(entry .. "/log", 3, 100) == "")
   end)
 end
 
@@ -92,7 +96,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
     assert(#assert(Fs.list(at)) == 5, "the entries, new and archive")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
-    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl log")
+    assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl log", "follow is there, and not listed")
   end)
 end
 

@@ -50,9 +50,11 @@ local function served(tmp: string, body: function(string))
   Poll.run(function()
     local made = assert(AgentService.new({ answers = answers, tools = { "own" }, settings = { tools = "own" } }, tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
+    local approvals <close> = assert(Directory.serve(tmp .. "/allow", made.approvals))
     body(tmp .. "/n")
     made.close()
     files:close()
+    approvals:close()
   end)
 end
 
@@ -63,7 +65,7 @@ local function begun(at: string): string
   return at .. "/" .. id
 end
 
---- Returns the log as the database has it. A read of the file `log` would wait at its end.
+--- Returns the log as the database has it, which the last tests read when no service runs.
 local function log_of(tmp: string, talk: string): string
   local db <close> = assert(Sqlite.open(tmp .. "/kept.db"))
   local pieces = assert(db:map("SELECT bytes FROM pieces WHERE entry = ?1 ORDER BY at", { talk:match("[^/]+$")! },
@@ -162,7 +164,7 @@ local function test_a_killed_service_leaves_the_texts_that_waited(tmp: string)
     assert(Fs.append(talk .. "/cons", "wait"))
     has(tmp, talk, "so far")
     assert(Fs.append(talk .. "/cons", "second"))
-    assert(Fs.append(talk .. "/cons", "third"))
+    assert(Fs.append(talk .. "/as/ann", "third"))
     -- What the disk has if the service is killed now.
     local db <close> = assert(Sqlite.open(tmp .. "/kept.db"))
     assert(db:run("VACUUM INTO ?1", { tmp .. "/killed.db" }))
@@ -174,6 +176,7 @@ local function test_a_killed_service_leaves_the_texts_that_waited(tmp: string)
       assert(Fs.read(at .. "/" .. id .. "/ctl"))
       local log = told(tmp .. "/after", id)
       assert(log == "ask:wait reply:so far end:the service ended ask:second end:the service ended ask:third end:the service ended", log)
+      assert(assert(Fs.read(at .. "/" .. id .. "/log")):find('"turn":3,[^\n]*"text":"third","from":"ann"}') ~= nil)
     end)
   end
 end
@@ -219,19 +222,58 @@ local function test_a_failed_answer_fails_the_read_and_says_why(tmp: string)
   end)
 end
 
-local function test_a_question_waits_for_ctl(tmp: string)
+local function test_a_question_waits_for_the_approvals(tmp: string)
   served(tmp, function(at: string)
     local talk = begun(at)
     for words, result in pairs({ ["allow c1"] = "a b", ["deny c1 not now"] = "not now" }) do
       assert(Fs.append(talk .. "/cons", "tool"))
       has(tmp, talk, "question:c1")
-      assert(Fs.append(talk .. "/ctl", words .. "\n"))
+      local allow = tmp .. "/allow/" .. talk:match("[^/]+$")!
+      assert(table.concat(assert(Fs.list(tmp .. "/allow")), " ") == talk:match("[^/]+$"))
+      assert(Fs.read(allow) == '{"id":"c1","input":{"line":"ls"},"name":"run"}\n')
+      local here, unheard = Fs.append(talk .. "/ctl", words .. "\n")
+      assert(here == nil and tostring(unheard):find("no such command", 1, true) ~= nil, "ctl does not decide")
+      local other, unknown = Fs.append(allow, "allow c2\n")
+      assert(other == nil and tostring(unknown):find("no call waits", 1, true) ~= nil)
+      assert(Fs.append(allow, words .. "\n"))
       assert(Fs.read(talk .. "/cons") == "")
       assert(told(tmp, talk) == "ask:tool call:c1 question:c1 result:" .. result .. " end", told(tmp, talk))
-      local again, why = Fs.append(talk .. "/ctl", words .. "\n")
-      assert(again == nil and tostring(why):find("no call waits", 1, true) ~= nil)
+      assert(#assert(Fs.list(tmp .. "/allow")) == 0, "nothing waits")
       talk = begun(at)
     end
+  end)
+end
+
+local function test_each_name_has_its_own_answer(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    assert(Fs.append(talk .. "/as/ann", "one"))
+    assert(Fs.append(talk .. "/as/bob", "two"))
+    assert(Fs.append(talk .. "/cons", "three"))
+    assert(Fs.read(talk .. "/as/ann") == "You said: one")
+    assert(Fs.read(talk .. "/as/bob") == "You said: two")
+    assert(Fs.read(talk .. "/cons") == "You said: three")
+    assert(table.concat(assert(Fs.list(talk .. "/as")), " ") == "ann bob")
+    local turns: mut {string} = {}
+    for text in assert(Fs.read(talk .. "/log")):gmatch("[^\n]+") do
+      local line = assert(Json.decode_object(text))
+      turns[#turns + 1] = tostring(line["turn"]) .. (Json.string_of(line["from"]) or "")
+    end
+    assert(table.concat(turns, " ") == "1ann 1 1 1 2bob 2 2 2 3 3 3 3", table.concat(turns, " "))
+  end)
+end
+
+local function test_the_log_ends_and_only_ctl_begins(tmp: string)
+  served(tmp, function(at: string)
+    local talk = begun(at)
+    assert(Fs.append(talk .. "/cons", "hello"))
+    assert(Fs.read(talk .. "/cons") == "You said: hello")
+    local log = assert(Fs.read(talk .. "/log"))
+    assert(log == log_of(tmp, talk) and assert(Fs.stat(talk .. "/log")).size == #log)
+    assert(#assert(Fs.list(at .. "/new")) == 0 and assert(Fs.stat(at .. "/new/ctl")).kind == "file")
+    assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl log")
+    local none = Fs.append(at .. "/new/log", "x")
+    assert(none == nil and #assert(Fs.list(at)) == 3)
   end)
 end
 
