@@ -1,0 +1,20 @@
+# What a page sends to the socket `computer` (`> `), and what the host answers.
+# After a change, write the answers again with `bin/cosmic cmd/cosmic/machine_page_golden.tl`, and read the diff.
+
+# A program gets its environment and its input, and gives its outputs and its status.
+> {"id":"1","start":{"words":["sh","-c","echo $A; wc -c >&2; exit 3"],"env":{"A":"here"}}}
+> {"id":"1","input":"aGVs"}
+> {"id":"1","eof":true}
+1 "here\n"
+2 "3\n"
+exit 3
+
+# A signal ends a program.
+> {"id":"1","start":{"words":["sh","-c","sleep 30; true"]}}
+> {"id":"1","signal":15}
+exit 143
+
+# A program that cannot start.
+> {"id":"1","start":{"words":["sh"],"cwd":"/none"}}
+error
+exit 126
