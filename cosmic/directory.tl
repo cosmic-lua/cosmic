@@ -230,36 +230,6 @@ local function look_of(file: Directory.File): (FileTree.Look) | (nil, string, in
   end)
 end
 
---- An open directory, which only says what it is.
-local class OpenDirectory is FileTree.Open
-  is_dir: boolean
-  its_look: FileTree.Look
-
-  function look(self): (FileTree.Look) | (nil, string, integer)
-    return self.its_look
-  end
-
-  function read(self, _: integer, _: integer): (string) | (nil, string, integer)
-    return nil, refused(sys.EISDIR)
-  end
-
-  function write(self, _: integer, _: string): (true) | (false, string, integer)
-    return false, refused(sys.EISDIR)
-  end
-
-  function resize(self, _: integer): (true) | (false, string, integer)
-    return false, refused(sys.EISDIR)
-  end
-
-  function sync(self): (true) | (false, string, integer)
-    return true
-  end
-
-  function close(self, _: boolean): (true) | (false, string, integer)
-    return true
-  end
-end
-
 --- A file that the program has open by a [`Directory.Open`].
 local class OpenByProgram is FileTree.Open
   is_dir: boolean
@@ -495,7 +465,7 @@ local class Functions is FileTree.Tree
     if look == nil then return nil, look_why, look_errno end
     if look.kind == "dir" then
       if how.writes then return nil, refused(sys.EISDIR) end
-      local directory: OpenDirectory = { is_dir = true, its_look = look }
+      local directory = FileTree.directory(look)
       return directory
     end
     local open = file.open
@@ -596,6 +566,13 @@ function Directory.accept(request: Server.Request, at: function(path: string): D
   end, options)
 end
 
+--- Mounts `files`, which other programs serve, at `directory`.
+local function mounted(files: served_files.ServedFiles, directory: string): (Directory.Served) | (nil, Failure)
+  local done, why, errno = volume_calls.mount(files, directory, true)
+  if not done then return nil, Failure.of_errno(errno, why, directory) end
+  return { files = files, server = nil, folder = nil, closed = false }
+end
+
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
 --- program and those that it starts. For the files of [`Directory.accept`], `address` is a `ws://` or `wss://` URL, which
 --- [`WebSocket.connect`] opens, or in a web page the browser. The programs that this one starts can read the URL.
@@ -618,8 +595,6 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
       error("directory: '" .. name .. "' is no name in a part", 2)
     end
   end
-  -- TODO: keep the name of a service and look its address up at each connection, once services have names (/srv/NAME): on
-  -- another computer the address means something else.
   local named = address
   if address is string then
     if address:lower():match("^wss?://") == nil then
@@ -632,10 +607,19 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
       named = { ...address, path = assert(sys.getcwd()) .. "/" .. path }
     end
   end
-  local files = served_files.away(named, 0, part)
-  local mounted, why, errno = volume_calls.mount(files, directory, true)
-  if not mounted then return nil, Failure.of_errno(errno, why, directory) end
-  return { files = files, server = nil, folder = nil, closed = false }
+  return mounted(served_files.away(named, 0, part), directory)
+end
+
+--- Puts the files of each service whose socket is in `folder` at `directory/NAME`, for this program and those that it
+--- starts: `folder/NAME.sock` or `folder/NAME`, as [`Service.socket`] has them. `folder` is read at each call, so a service
+--- that starts later is there too, and one whose socket is gone is not. In all else each is as [`Directory.mount`] has it.
+--- To list `directory` connects to none.
+---
+---     local all <close> = assert(Directory.mount_services("/n", "/srv"))
+---     print(assert(Fs.read("/n/agent/status")))
+function Directory.mount_services(directory: string, folder: string): (Directory.Served) | (nil, Failure)
+  local whole = if folder:sub(1, 1) == "/" then folder else assert(sys.getcwd()) .. "/" .. folder end
+  return mounted(served_files.services(whole), directory)
 end
 
 return Directory
