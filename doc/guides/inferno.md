@@ -7,7 +7,11 @@ commands of [`cosmic sh`](shell.md), so `ls`, `grep` and `sed` are the
 same in both. `--inferno` stands first, and the options after it are
 those of this shell.
 
+`cosmic sh --inferno --help` is a page on the language, short enough for
+an agent, and `help` at the prompt prints it too.
+
 ```text
+cosmic sh --inferno                      a prompt
 cosmic sh --inferno -c 'echo $*' a b     one line, with words for it
 cosmic sh --inferno build all            a file, with a word for it
 cosmic sh --inferno < build              the input
@@ -88,6 +92,14 @@ Debian, drops such names, so a function does not arrive through one. The
 file `cosmic` begins as a script of `/bin/sh`: start it by its bare
 name, and not by its path, to pass functions on.
 `$path` is the list in `PATH`, and `$home` is `HOME`.
+
+## the prompt
+
+The prompt runs `$home/lib/profile` before its first line. `$prompt` is
+a list: the text before a command, `; ` where it is not set, and the
+text before a line that goes on. Tab completes commands, `$` names and
+files. An exception ends the line and not the shell; `exit` ends the
+shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 
 ## what differs from Inferno
 

@@ -67,6 +67,9 @@ verb.spec = {
   run = run,
   bare = true,
   program_slot = program_slot,
+  page = function(argv: {string}): string?
+    return if inferno(argv) then require("internal.shell.inferno.page").text else nil end
+  end,
   exits = "`sh` exits with the status of the last command it ran, 127 where that names no command, and 2 on a line it refuses. " ..
     "With `--inferno`, a status that is no number is 1.",
   passthrough = "its status is that of the commands it runs",
