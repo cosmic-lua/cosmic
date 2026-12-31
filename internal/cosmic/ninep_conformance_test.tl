@@ -41,13 +41,14 @@ local function files(): function(path: string): Directory.File?
             if got == nil then return nil, why end
             return if got == false then "" else got end
           end,
-          close = function()
+          close = function(_: boolean): true
             for i, one in ipairs(readers) do
               if one == queue then
                 table.remove(readers, i)
                 break
               end
             end
+            return true
           end,
         }
       end }

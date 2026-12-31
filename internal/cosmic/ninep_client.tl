@@ -455,7 +455,7 @@ local class Remote is FileTree.Open
       end)
       if not done then
         -- What was written before this piece is done.
-        if (before or from > 1) and errno == sys.ECONNREFUSED then
+        if (before or from > 1) and self.session.gone then
           return false, LOST, sys.ECONNRESET
         end
         return false, why, errno
@@ -504,7 +504,7 @@ local class Remote is FileTree.Open
       end
     end)
     if reply == nil then
-      if errno == sys.ECONNREFUSED then return false, LOST, sys.ECONNRESET end
+      if self.session.gone then return false, LOST, sys.ECONNRESET end
       return false, why!, errno!
     end
     return true
@@ -542,9 +542,10 @@ local class Client is FileTree.Tree
         return ninep.encode(ninep.Tversion, tag, { ninep.MSIZE, version })
       end))
       if reply == nil then
+        local lost = session.gone
         session:drop()
         -- What this is for is not sent yet.
-        if ask_errno == sys.ECONNRESET then return nil, GONE, sys.ECONNREFUSED end
+        if lost then return nil, GONE, sys.ECONNREFUSED end
         return nil, ask_why, ask_errno
       end
       agreed = reply:str(2) == version or reply:str(2) == ninep.VERSION
@@ -558,8 +559,9 @@ local class Client is FileTree.Tree
       return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", "", sys.geteuid() })
     end))
     if attached == nil then
+      local lost = session.gone
       session:drop()
-      if attach_errno == sys.ECONNRESET then return nil, GONE, sys.ECONNREFUSED end
+      if lost then return nil, GONE, sys.ECONNREFUSED end
       return nil, attach_why, attach_errno
     end
     return session
@@ -703,7 +705,11 @@ local class Client is FileTree.Tree
       if mode == nil or fid == sys.EINTR then return nil, session, fid end
       -- What is there now may be no such file any more.
       self.steady[path] = nil
-      return self:open(path, how)
+      local again, why, errno = self:open(path, how)
+      if again ~= nil then return again end
+      -- The server that has ended may have done the first of the two.
+      if fid == sys.ECONNRESET and errno == sys.ECONNREFUSED then return nil, session, fid end
+      return nil, why, errno
     end
     local opened = replies[1]!
     local open: Remote = {
