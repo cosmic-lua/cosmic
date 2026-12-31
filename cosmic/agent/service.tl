@@ -18,7 +18,7 @@
 ---   brings one back.
 --- - `ID/cons` takes a text for the agent, which is whole when the writer closes the file or reads from it. A read gives
 ---   the answer to it as it comes, then the end. The read fails if the answer did. A program that only reads has the
----   answer to the last text.
+---   answer to the last text since the service started.
 --- - `ID/log` has all that happened, and only grows. A read at the end waits for more.
 ---
 --- A line of the log is a JSON object with `line` (from 1), `at` (the time) and `kind`:
@@ -102,11 +102,13 @@ local class Talk
   mut halted?: string
   --- The answer to the last text.
   mut last?: Service.Log
+  --- How often the memory was cleared. An answer that began before the last time keeps nothing.
+  mut clears: integer
   --- The questions that wait, by the ids of their calls.
   questions: mut {string: Question}
 
   --- Adds a line to the log. `fields` has a name and a value in turn, in the order that the line has them.
-  function put(self, kind: string, fields: {{Json.Value}}): (true) | (nil, Failure)
+  function put(self, kind: string, fields: {{Json.Value}}, saves?: boolean): (true) | (nil, Failure)
     -- Milliseconds are enough, and each line has all three digits of them.
     local now = Clock.now_ns()
     local at = Time.format_rfc3339((now // 1000000000) * 1000000000):gsub("Z$", (".%03dZ"):format((now // 1000000) % 1000))
@@ -118,19 +120,36 @@ local class Talk
       if value == nil then return nil, unsaid end
       parts[#parts + 1] = name .. ":" .. value
     end
-    local added, unadded = self.entry:append(table.concat(parts, ",") .. "}\n")
+    local state: string? = nil
+    if saves == true then
+      local text, unsaid = self:state()
+      if text == nil then return nil, unsaid end
+      state = text
+    end
+    local added, unadded = self.entry:append(table.concat(parts, ",") .. "}\n", state)
     if added == nil then return nil, unadded end
     self.lines = self.lines + 1
     return true
   end
 
-  --- Keeps the settings and the memory.
-  function save(self): (true) | (nil, Failure)
+  --- Returns what is kept beside the log: the settings, the memory and the texts that wait.
+  function state(self): (string) | (nil, Failure)
+    local waiting: mut {Json.Value} = {}
+    for _, one in ipairs(self.waiting) do
+      waiting[#waiting + 1] = one.text
+    end
     local settings: mut {string: Json.Value} = {}
     for name, value in pairs(self.settings) do
       settings[name] = value
     end
-    local text, why = Json.encode({ settings = settings, memory = self.memory })
+    local text, why = Json.encode({ settings = settings, memory = self.memory, waiting = Json.array(waiting) })
+    if text == nil then return nil, why end
+    return text
+  end
+
+  --- Keeps what [`Talk.state`] returns.
+  function save(self): (true) | (nil, Failure)
+    local text, why = self:state()
     if text == nil then return nil, why end
     return self.entry:save(text)
   end
@@ -221,9 +240,12 @@ local class Turn is AgentService.Turn
   talk: Talk
   --- What `cons` reads.
   answer: Service.Log
+  --- [`Talk.clears`] as the turn began.
+  clears: integer
 
   --- Keeps `memory` for the next turn.
   function remember(self, memory: string): (true) | (nil, Failure)
+    if self.clears ~= self.talk.clears then return true end
     self.talk.memory = memory
     return self.talk:save()
   end
@@ -297,7 +319,8 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
   local function answered(talk: Talk, one: Waiting)
     talk.halted = nil
     local why: string? = nil
-    local put, unput = talk:put("ask", { { "text", one.text } })
+    -- The text leaves those that wait in the same step.
+    local put, unput = talk:put("ask", { { "text", one.text } }, true)
     if put == nil then
       why = tostring(unput)
     elseif one.dropped == nil then
@@ -305,7 +328,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       for name, value in pairs(talk.settings) do
         settings[name] = value
       end
-      local turn: Turn = { text = one.text, id = talk.entry.id, settings = settings, memory = talk.memory, talk = talk, answer = one.answer }
+      local turn: Turn = { text = one.text, id = talk.entry.id, settings = settings, memory = talk.memory, talk = talk, answer = one.answer, clears = talk.clears }
       local task = Poll.spawn(function()
         local ran, raised = pcall(function()
           local done, failed = agent.answers(turn)
@@ -333,9 +356,14 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     local used, unused = talk.entry:use()
     if used == nil then return nil, unused end
     local answer = Service.log()
-    talk.last = answer
     local one: Waiting = { text = String.as_utf8(text), answer = answer, dropped = nil }
     talk.waiting[#talk.waiting + 1] = one
+    local saved, unsaved = talk:save()
+    if saved == nil then
+      table.remove(talk.waiting)
+      return nil, unsaved
+    end
+    talk.last = answer
     if talk.worker == nil then
       talk.worker = Poll.spawn(function()
         while #talk.waiting > 0 do
@@ -367,13 +395,8 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       return true
     elseif name == "clear" then
       halt(talk, STOPPED)
-      local task = talk.worker
-      -- The answer can still remember something as it ends.
-      if task ~= nil then
-        local ended, why = task:join()
-        if ended == nil then return nil, why end
-      end
-      talk.memory = ""
+      -- The answer that ends now can still try to remember something.
+      talk.clears, talk.memory = talk.clears + 1, ""
       return talk:save()
     elseif name == "archive" then
       return talk.entry:archive()
@@ -391,14 +414,20 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       return true
     end
     local known = false
-    for _, setting in ipairs(SETTINGS) do
-      known = known or setting == name
+    for _, one in ipairs(SETTINGS) do
+      known = known or one == name
     end
     if not known then
       return nil, Failure.new("no such command: " .. name .. ". Use model, effort, tools, dir, stop, clear, archive, allow or deny")
     end
+    local setting = value
     if name == "tools" and value ~= "none" then
+      local words: mut {string: boolean} = {}
+      setting = ""
       for word in value:gmatch("%S+") do
+        -- Each word counts once.
+        if words[word] == nil then setting = String.trim(setting .. " " .. word) end
+        words[word] = true
         local has = false
         for _, kind in ipairs(agent.tools or {}) do
           has = has or kind == word
@@ -410,7 +439,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     elseif name == "dir" and value ~= "" and value:sub(1, 1) ~= "/" then
       return nil, Failure.new("dir: '" .. value .. "' is not an absolute path")
     end
-    talk.settings[name] = String.as_utf8(value)
+    talk.settings[name] = String.as_utf8(setting)
     return talk:save()
   end
 
@@ -434,11 +463,17 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     -- Each piece of the log is a line, which has its number.
     local last = decoded(assert(entry:last()))
     local talk: Talk = { entry = entry, settings = settings, memory = Json.string_of(kept["memory"]) or "", lines = Json.integer_of(last["line"]) or 0,
-      waiting = {}, worker = nil, task = nil, halted = nil, last = nil, questions = {} }
+      waiting = {}, worker = nil, task = nil, halted = nil, last = nil, clears = 0, questions = {} }
     talks[entry.id] = talk
     -- The service ended in the middle of an answer.
     if talk.lines > 0 and last["kind"] ~= "end" then
       local _, _ = talk:put("end", { { "why", ENDED } })
+    end
+    -- These texts were still waiting then.
+    local waited = Json.array_of(kept["waiting"]) or {}
+    for i, text in ipairs(waited) do
+      assert(talk:put("ask", { { "text", text } }))
+      assert(talk:put("end", { { "why", ENDED } }, i == #waited))
     end
     return talk
   end
@@ -466,10 +501,14 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     close = function()
       closed = true
       Poll.shielded(function()
+        local workers: mut {Poll.Task} = {}
         for _, talk in pairs(talks) do
           halt(talk, ENDED)
           local worker = talk.worker
-          if worker ~= nil then local _, _ = worker:join() end
+          if worker ~= nil then workers[#workers + 1] = worker end
+        end
+        for _, worker in ipairs(workers) do
+          local _, _ = worker:join()
         end
       end)
       local _, _ = kept.close()

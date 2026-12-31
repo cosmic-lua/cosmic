@@ -20,6 +20,8 @@ local BEFORE <const> = [[
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]},"parent_tool_use_id":null,"session_id":"s1"}
 {"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t1"}}
 ]]
+--- The question alone.
+local QUESTION <const> = BEFORE:match("([^\n]*control_request[^\n]*\n)")!
 local AFTER <const> = [[
 {"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":[{"type":"text","text":"a b"}],"is_error":false}]},"parent_tool_use_id":null,"session_id":"s1"}
 {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null}
@@ -33,6 +35,7 @@ local class Fake is Program.Running
   wrote: mut {string}
   mut out: string
   mut closed: boolean
+  mut writing: boolean
 
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
     while self.out == "" do
@@ -46,9 +49,19 @@ local class Fake is Program.Running
   end
 
   function write(self, bytes: string): (true) | (nil, Failure)
+    -- As the pipe of a process that reads late.
+    assert(not self.writing, "stdin is already being written")
+    self.writing = true
+    assert(Clock.sleep(Clock.ms(20)))
+    self.writing = false
     self.wrote[#self.wrote + 1] = bytes
     local line = assert(Json.decode_object(bytes))
-    if line["type"] == "control_response" then
+    if self.wrote[1]!:find("two calls", 1, true) ~= nil then
+      if #self.wrote == 1 then self.out = QUESTION .. QUESTION:gsub("r1", "r2"):gsub("t1", "t2") end
+      if #self.wrote == 3 then self.out = AFTER end
+    elseif bytes:find("garbled", 1, true) ~= nil then
+      self.out = '{"type":"result","result":"cut \\ud83d"}\n'
+    elseif line["type"] == "control_response" then
       self.out = self.out .. AFTER
     elseif bytes:find("broken", 1, true) ~= nil then
       self.out = '{"type":"result","is_error":true,"errors":["No conversation found"]}\n'
@@ -73,7 +86,7 @@ local function served(tmp: string, body: function(string, {Fake}))
   Poll.run(function()
     local fakes: mut {Fake} = {}
     local made = assert(AgentService.new(ClaudeService.agent(function(words: {string}): (Program.Running) | (nil, Failure)
-      local fake: Fake = { words = words, wrote = {}, out = "", closed = false, skip = nil }
+      local fake: Fake = { words = words, wrote = {}, out = "", closed = false, writing = false, skip = nil }
       fakes[#fakes + 1] = fake
       return fake
     end), tmp .. "/kept.db"))
@@ -137,5 +150,25 @@ local function test_an_error_and_a_stop(tmp: string)
     local cut, stopped = Fs.read(talk .. "/cons")
     assert(cut == nil and tostring(stopped):find("stopped", 1, true) ~= nil)
     assert(fakes[2]!.closed)
+  end)
+end
+
+local function test_two_answers_at_once_are_written_in_turn(tmp: string)
+  served(tmp, function(talk: string, fakes: {Fake})
+    assert(Fs.append(talk .. "/cons", "two calls"))
+    while Fs.append(talk .. "/ctl", "allow t2\n") == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.append(talk .. "/ctl", "allow t1\n"))
+    assert(Fs.read(talk .. "/cons") == "Two files.")
+    assert(#fakes[1]!.wrote == 3)
+  end)
+end
+
+local function test_a_line_that_cannot_be_read_fails_the_answer(tmp: string)
+  served(tmp, function(talk: string, _: {Fake})
+    assert(Fs.append(talk .. "/cons", "garbled"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("a line of Claude Code", 1, true) ~= nil, tostring(why))
   end)
 end
