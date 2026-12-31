@@ -153,7 +153,12 @@ local function test_a_refused_text_does_not_bring_the_old_answer_back()
       log:append("old")
       log:finish()
       return log
-    end, function(): Service.Log? return nil end)
+    end, function(): Service.Log?
+      local log = Service.log()
+      log:append("of another")
+      log:finish()
+      return log
+    end)
     local open = opened(at, "")
     local read, write = assert(open.read), assert(open.write)
     assert(write("hi"))
@@ -161,6 +166,14 @@ local function test_a_refused_text_does_not_bring_the_old_answer_back()
     assert(write("no"))
     assert(read(2, 9) == nil)
     assert(read(2, 9) == "", "the answer to the text before")
+    -- Nor the rest of one that was read in part, nor the last answer to somebody else.
+    assert(write("hi"))
+    assert(read(2, 1) == "o")
+    assert(write("no"))
+    assert(read(3, 9) == nil and read(3, 9) == "")
+    local other = opened(at, "")
+    assert(assert(other.write)("no"))
+    assert(assert(other.read)(0, 9) == nil and assert(other.read)(0, 9) == "")
   end)
 end
 

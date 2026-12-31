@@ -262,7 +262,14 @@ function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Fa
       pieces = {}
       cursor:forget()
       local log, why = asks(text)
-      if log == nil then return nil, why end
+      if log == nil then
+        -- What it reads after that is no answer to an earlier text.
+        local none = Service.log()
+        none:finish()
+        answer = none
+        cursor:reset()
+        return nil, why
+      end
       answer = log
       cursor:reset()
       return true

@@ -172,6 +172,84 @@ local function test_a_refusal_at_the_close_reaches_the_writer(tmp: string)
   end)
 end
 
+--- A text that is written over a mount is whole only if the program closes the file.
+local function test_a_mount_that_closes_first_sends_no_part(tmp: string)
+  local address = Net.unix(tmp .. "/s.sock")
+  Poll.run(function()
+    local held = new_held()
+    local server <close> = assert(Directory.listen(address, files(held)))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    assert(Fs.write(tmp .. "/m/1/mail", "whole"))
+    assert(held.body == "whole")
+    local mail = assert(sys.open(tmp .. "/m/1/mail", sys.O_WRONLY))
+    assert(sys.write(mail, "remove all in ") ~= nil)
+    local body = assert(sys.open(tmp .. "/m/1/body", sys.O_WRONLY | sys.O_TRUNC))
+    assert(sys.write(body, "a part") ~= nil)
+    mount:close()
+    server:close()
+    local _, _ = sys.close(mail)
+    local _, _ = sys.close(body)
+    assert(held.body == "whole", held.body)
+  end)
+end
+
+local function test_an_open_that_is_given_up_leaves_the_text(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local closes: mut {boolean} = {}
+    local server <close> = assert(Directory.listen(address, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "slow" } end } end
+      return {
+        open = function(_: Directory.How): Directory.Open
+          Poll.shielded(function() assert(Clock.sleep(Clock.ms(60))) end)
+          return {
+            write = function(_: string): true return true end,
+            close = function(whole: boolean): true
+              closes[#closes + 1] = whole
+              return true
+            end,
+          }
+        end,
+      }
+    end))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    local task = Poll.spawn(function()
+      local fd = sys.open(tmp .. "/m/slow", sys.O_WRONLY | sys.O_TRUNC)
+      assert(fd == nil)
+    end)
+    assert(Clock.sleep(Clock.ms(20)))
+    task:cancel()
+    local _, _ = task:join()
+    for _ = 1, 200 do
+      if #closes > 0 then break end
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(#closes == 1 and closes[1] == false, "it counts as whole")
+    mount:close()
+    server:close()
+  end)
+end
+
+local function test_a_size_that_raises_ends_no_server(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local server <close> = assert(Directory.listen(address, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "bad", "good" } end } end
+      if path == "good" then return { read = function(): string return "yes" end } end
+      return {
+        size = function(): integer error("no size today", 0) end,
+        open = function(_: Directory.How): Directory.Open return {} end,
+      }
+    end))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    local stat, why = Fs.stat(tmp .. "/m/bad")
+    assert(stat == nil and tostring(why):find("no size today", 1, true) ~= nil, tostring(why))
+    assert(Fs.read(tmp .. "/m/good") == "yes")
+    mount:close()
+    server:close()
+  end)
+end
+
 local function test_the_program_itself_sees_the_files(tmp: string)
   served(tmp, function(at: string, held: Held)
     assert(table.concat(assert(Fs.list(at)), " ") == "1")

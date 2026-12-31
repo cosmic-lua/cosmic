@@ -55,6 +55,8 @@ local record Lane
   --- The path that its attach named. A walk to `..` goes no higher.
   mut root: string
   mut open?: FileTree.Open
+  --- Whether the client said that what it wrote is a part, by a write at an offset below 0.
+  mut lacks: boolean
   --- Whether it was opened to be read, and to be written.
   mut reads_it: boolean
   mut writes_it: boolean
@@ -138,11 +140,11 @@ local class Session
 
   --- Lets go of the file of `lane`, which ends its reads.
   function shut(self, lane: Lane, keeps: boolean): (true) | (false, string, integer)
-    local open = lane.open
-    lane.open, lane.path, lane.entries = nil, nil, nil
+    local open, whole = lane.open, keeps and not lane.lacks
+    lane.open, lane.path, lane.entries, lane.lacks = nil, nil, nil, false
     lane.reads_it, lane.writes_it = false, false
     if open == nil then return true end
-    return open:close(keeps)
+    return open:close(whole)
   end
 
   --- Lets go of all that is open, as the connection ends or begins again, and cancels each request. Returns the tasks that
@@ -389,6 +391,7 @@ local class Session
     elseif kind == ninep.Tmkdir or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
       self:names(path, message)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
+      if kind == ninep.Twrite and lane.writes_it then lane.lacks = true end
       self:refuse(tag, EINVAL)
     elseif ((kind == ninep.Tread or kind == ninep.Treaddir) and not lane.reads_it) or
         (kind == ninep.Twrite and not lane.writes_it) then
@@ -554,7 +557,7 @@ local class Session
         self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", open = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, entries = nil }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }
