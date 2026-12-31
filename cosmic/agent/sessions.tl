@@ -65,9 +65,10 @@
 ---                   block marks that a request sends only what follows
 ---
 --- A conversation that an agent service answers ([`cosmic.agent.files`]) has a row in `served` too: the service, its name for
---- the conversation (talk), how much of its log is in `messages` (read, in bytes), whether the last text there has no whole answer
+--- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
+--- Its log is in `logs`, in pieces with the offset of each (at).
 ---
 --- A database of another version is refused: move it away or delete it, and the next run makes a new one.
 ---
@@ -164,6 +165,8 @@ local record Sessions
     talk: string
     --- How many bytes of the service's log the session has.
     read: integer
+    --- How many bytes of the session's own log are in its messages.
+    settled: integer
     --- Whether the last text of the session has no whole answer yet.
     open: boolean
     --- The texts that the service was sent, and its log did not have yet.
@@ -276,7 +279,7 @@ local record Sessions
 end
 
 --- The version of the schema. Raise it with each change of [`SCHEMA`].
-local VERSION <const> = 14
+local VERSION <const> = 15
 
 --- The schema of a new database. There are no steps from an older one ([`outdated`]).
 local SCHEMA <const> = [[
@@ -313,8 +316,9 @@ CREATE TABLE pushed (session TEXT NOT NULL REFERENCES sessions (id), repo TEXT N
 CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions (id), does TEXT NOT NULL,
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
-  read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
+  read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
   settings TEXT NOT NULL, machine INTEGER NOT NULL);
+CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
 
 --- Refuses a database of an older version, in place of each step of [`Sqlite.Handle.migrate`].
@@ -526,18 +530,18 @@ end
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
   local ending = served.ending
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, machine)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, machine = ?11]],
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11, machine = ?12]],
     { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
       { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
       if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
-      { integer = if served.archived then 1 else 0 end }, { integer = if served.machine then 1 else 0 end } })
+      { integer = if served.archived then 1 else 0 end }, { integer = served.settled }, { integer = if served.machine then 1 else 0 end } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, machine FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
@@ -554,11 +558,43 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
     for name, value in pairs(assert(Json.decode_object(row:text(9)))) do
       if value is string then settings[name] = value end
     end
-    out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), open = row:integer(5) == 1,
+    out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), settled = row:integer(11), open = row:integer(5) == 1,
       asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings,
-      machine = row:integer(11) == 1 }
+      machine = row:integer(12) == 1 }
   end
   return out
+end
+
+--- Adds `bytes` to the log of session `id`, whose size is `at` before that.
+function Sessions.log(db: Sqlite.Handle, id: string, at: integer, bytes: string): (true) | (nil, Failure)
+  return db:run("INSERT INTO logs (session, at, bytes) VALUES (?1, ?2, ?3)", { { text = id }, { integer = at }, Sqlite.blob(bytes) })
+end
+
+--- Returns the number of bytes in the log of session `id`.
+function Sessions.logged(db: Sqlite.Handle, id: string): (integer) | (nil, Failure)
+  local row, why = db:one("SELECT at + length(bytes) FROM logs WHERE session = ?1 ORDER BY at DESC LIMIT 1", { { text = id } })
+  if row == nil and why ~= nil then return nil, why end
+  return if row ~= nil then row:integer(1) else 0 end
+end
+
+--- Returns at most `count` bytes of the log of session `id` from the offset `at`, "" at the end.
+function Sessions.log_part(db: Sqlite.Handle, id: string, at: integer, count: integer): (string) | (nil, Failure)
+  local query_opened, unasked = db:query([[SELECT at, bytes FROM logs WHERE session = ?1
+    AND at >= (SELECT max(at) FROM logs WHERE session = ?1 AND at <= ?2) ORDER BY at]], { { text = id }, { integer = at } })
+  if query_opened == nil then return nil, unasked end
+  local query <close> = query_opened
+  local out: mut {string} = {}
+  local left = count
+  while left > 0 do
+    local row, why = query:next()
+    if row == nil then return nil, why end
+    if row == false then break end
+    local skip = math.max(at - row:integer(1), 0)
+    local part = row:bytes(2):sub(skip + 1, skip + left)
+    out[#out + 1] = part
+    left = left - #part
+  end
+  return table.concat(out)
 end
 
 --- Deletes session `id` with all that was kept for it. It cannot be undone.
@@ -568,6 +604,7 @@ function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
         "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
+        "DELETE FROM logs WHERE session = ?1",
         "DELETE FROM sessions WHERE id = ?1" }) do
       local done, why = db:run(sql, { { text = id } })
       if done == nil then return nil, why end

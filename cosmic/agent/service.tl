@@ -26,7 +26,8 @@
 ---   later has the answer to the last text of that name. Writers that share a conversation do not get each other's
 ---   answers so. The name is a label: nothing checks it.
 --- - `ID/log` has all that happened, and only grows. It ends as any file does.
---- - `ID/follow` has the same bytes at the same offsets, and a read at the end waits for more.
+--- - `ID/event` waits: a read gives {"file":"log","size":N} on a line once the log has grown to N bytes. So open it, read `log`
+---   to its end, and read on from there after each line of `event`. It ends if the conversation is deleted.
 --- - `ID/mcp` is for the program that gives the agent the tools of a machine, once the setting `tools` has `machine`.
 ---   That program opens it to read and to write, before it writes the text, and is an MCP server: a JSON object on
 ---   each line, the agent's requests in what it reads, and its answers in what it writes. A second program that opens it
@@ -36,7 +37,7 @@
 ---   each, where `talk` is the conversation. A program that opens it reads those that wait now, and then each new one as it
 ---   comes. After a write it reads those that still wait again. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
 ---
---- A read of `follow` or `confirm` waits, so a `grep -r` over them does not end.
+--- A read of `event` or `confirm` waits, so a `grep -r` over them does not end.
 ---
 --- Who has `confirm` can say yes to its own calls. Give a program that must not a mount of its conversation alone
 --- ([`Directory.MountOptions`]). This limits what it sees. A program that can connect to the socket
@@ -50,6 +51,7 @@
 --- - `reply` {text}: a piece of the answer.
 --- - `call` {id, name, input}: the agent uses a tool.
 --- - `question` {id, name, input}: the call `id` waits for `allow` or `deny`.
+--- - `decision` {id, allowed}: the call `id` waits no more, because someone wrote `allow` or `deny` for it.
 --- - `result` {id, text, is_error}: what the tool gave.
 --- - `usage` {model, input, output, cache_read, cache_write, cost_usd, context}: what the answer used of one model, in tokens
 ---   and in dollars at the list price, and how many tokens the model can hold. A field that the agent does not know is
@@ -453,6 +455,8 @@ local class Turn is AgentService.Turn
       local woken, why = question.answered:wait()
       if woken == nil then return nil, why end
     end
+    local noted, unnoted = self.talk:put("decision", { { "id", id }, { "allowed", question.allowed == true } })
+    if noted == nil then return nil, unnoted end
     return { allowed = question.allowed == true, words = question.words }
   end
 
@@ -728,7 +732,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
         return talk.tools:open(how)
       end }),
       log = Service.file(talk.entry:file()),
-      follow = Service.file(talk.entry:follow()),
+      event = Service.file(talk.entry:event("log")),
     }
   end
 
