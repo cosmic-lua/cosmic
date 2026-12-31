@@ -6,7 +6,7 @@
 ---     echo 'up name=desk' > /net/tailnet/ctl      joins the tailnet
 ---     ls /net/tailnet/peers                       the other machines
 ---     cat /net/tailnet/peers/mack                 what is known of one
----     cat /net/tailnet/events                     what changes from now on
+---     cat /net/tailnet/event                      what changes from now on
 ---
 --- [`Files.tree`] makes the files of what controls a node ([`Files.Control`]), and [`Files.daemon`] is that for the tailscaled
 --- of this computer:
@@ -31,7 +31,7 @@
 --- - `logout` leaves, and deletes the keys.
 --- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
 ---
---- **events** has a JSON object in a line for each other file that changes after it was opened, with what the file has now:
+--- **event** has a JSON object in a line for each other file that changes after it was opened, with what the file has now:
 --- `{"file":"peers/mack","now":{"online":true, ...}}`. `now` is null for a file that is gone. So open it first and then read the
 --- files, to miss nothing. It looks for changes twice in a second, and what changes and changes back between two looks is not in it. While the
 --- state cannot be read, `status` has only `health`, with the reason.
@@ -49,7 +49,7 @@ local Types = require("cosmic.tailscale.node")
 
 --- How long the status that was read last is used again. A listing asks for it once for each name.
 local FRESH <const> = Clock.ms(200)
---- The time between two looks for a change, while a program reads the events.
+--- The time between two looks for a change, while a program reads `event`.
 local LOOKS <const> = Clock.ms(500)
 --- The control server of Tailscale.
 local CONTROL <const> = "https://controlplane.tailscale.com"
@@ -214,7 +214,7 @@ local function files_of(view: View): mut {string: string}
   return out
 end
 
---- Returns the lines of `events` for what differs between `before` and `now`, in the order of the files.
+--- Returns the lines of `event` for what differs between `before` and `now`, in the order of the files.
 local function changes(before: {string: string}, now: {string: string}): string
   local names: mut {string} = {}
   for name, text in pairs(now) do
@@ -347,7 +347,7 @@ function Files.tree(control: Files.Control): Service.At
   end
 
   local function follow(how: Directory.How): (Directory.Open) | (nil, Failure)
-    if how.writes then return nil, Failure.new("events is only read") end
+    if how.writes then return nil, Failure.new("event is only read") end
     local start, unread = look({})
     if start == nil then return nil, unread end
     local before, rest = start, ""
@@ -367,7 +367,7 @@ function Files.tree(control: Files.Control): Service.At
   end
 
   return Service.folder({
-    events = Service.file({ open = follow }),
+    event = Service.file({ open = follow }),
     ctl = Service.control(function(): string return "" end, function(verb: string, rest: string): (true) | (nil, Failure)
       local done, why = command(control, verb, rest)
       last, turns = nil, turns + 1
