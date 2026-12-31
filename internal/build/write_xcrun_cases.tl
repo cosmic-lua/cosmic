@@ -93,6 +93,7 @@ return function(argv: {string}): integer
   for _, at in ipairs({ "/var/db/xcode_select_link", "/Applications/Xcode.app/Contents/Developer",
       "/Library/Developer/CommandLineTools" }) do
     local developer = look(at)
+    local _ = look(at .. "/usr/lib/libxcrun.dylib")
     if developer ~= nil then
       for _, tool in ipairs(TOOLS) do
         local _ = look(developer .. "/usr/bin/" .. tool)

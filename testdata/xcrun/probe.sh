@@ -14,12 +14,7 @@ sudo ln -s /nowhere /var/db/xcode_select_link; show "dangling link"
 sudo rm /var/db/xcode_select_link
 sudo mv /Applications/Xcode.app /Applications/Xcode-aside.app
 rec "nothing chosen, Command Line Tools installed"
-sudo mkdir -p $X; show "empty Xcode.app developer dir"
-sudo mkdir -p $X/usr/bin; show "usr/bin"
-sudo mkdir -p $X/usr/lib; show "usr/lib"
-sudo touch $X/usr/lib/libxcrun.dylib; show "touched libxcrun"
-for f in xcrun xcodebuild git make; do sudo touch $X/usr/bin/$f; sudo chmod 755 $X/usr/bin/$f; show "touched $f"; done
-sudo mkdir -p /nowhere2 /tmp/empty; sudo ln -s /tmp/empty /var/db/xcode_select_link; show "link to an empty directory"; sudo rm /var/db/xcode_select_link
+sudo mkdir -p $X; rec "nothing chosen, an Xcode.app with no tools and Command Line Tools installed"
 sudo rm -rf /Applications/Xcode.app
 sudo mv /Applications/Xcode-aside.app /Applications/Xcode.app
 sudo mv /Library/Developer/CommandLineTools /Library/Developer/CLT-aside

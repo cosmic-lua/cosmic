@@ -25,8 +25,11 @@ end
 --- The link `xcode-select -s` makes to the developer directory it chose.
 local CHOSEN <const> = "/var/db/xcode_select_link"
 
+--- The library a shim loads from its developer directory.
+local LIBRARY <const> = "/usr/lib/libxcrun.dylib"
+
 --- The developer directories Apple's tools look for, in order, where no one ran `xcode-select -s`: Xcode's, then the
---- Command Line Tools'.
+--- Command Line Tools'. One counts only if it holds [`LIBRARY`], so an Xcode.app left without its tools is passed over.
 local DEFAULTS <const>: {string} = { "/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools" }
 
 --- Returns the developer directory where xcrun finds tools: `env`'s DEVELOPER_DIR as given, else the real path of the
@@ -42,8 +45,11 @@ function Xcrun.developer_dir(env?: {string:string}): string?
   local chosen, _ = sys.realpath(CHOSEN)
   if chosen ~= nil then return chosen end
   for _, at in ipairs(DEFAULTS) do
-    local real, _ = sys.realpath(at)
-    if real ~= nil then return real end
+    local library, _ = sys.realpath(at .. LIBRARY)
+    if library ~= nil then
+      local real, _ = sys.realpath(at)
+      return real
+    end
   end
   return nil
 end
