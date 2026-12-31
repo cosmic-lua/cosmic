@@ -1850,6 +1850,19 @@ function VolumeCalls.adopt(files: Files, directory: string, direct: string)
   Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, rename_both = rename_both }
 end
 
+--- Makes the clean path `directory` the current directory as this program starts.
+function VolumeCalls.begin_in(directory: string): (true) | (false, string, integer)
+  local mount = mount_of(directory)
+  if mount ~= nil then
+    local files = mount.files
+    if files.begin_in ~= nil then
+      enter({ mount = mount, id = files:begin_in(within(mount, directory)) })
+      return true
+    end
+  end
+  return calls_chdir(directory)
+end
+
 --- Puts the root of `files` at `directory`, an absolute path whose parent is there, but where it `leads`: then no part of
 --- the path need be there. It takes the place of a volume there that is locked, and of a directory of [`VolumeCalls.lead`].
 function VolumeCalls.mount(files: Files, directory: string, leads?: boolean): (true) | (nil, string, integer)

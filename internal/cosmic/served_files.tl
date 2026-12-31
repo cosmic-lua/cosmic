@@ -50,6 +50,35 @@ local class Draft is FileTree.Open
   end
 end
 
+--- The directory that a program starts in, as the program that started this one had it.
+local class Start is FileTree.Open
+  is_dir: boolean
+
+  function look(self): (FileTree.Look) | (nil, string, integer)
+    return { kind = "dir", mode = 0x16d, size = 0, steady = false }
+  end
+
+  function read(self, _: integer, _: integer): (string) | (nil, string, integer)
+    return nil, refused(sys.EISDIR)
+  end
+
+  function write(self, _: integer, _: string): (true) | (false, string, integer)
+    return false, refused(sys.EISDIR)
+  end
+
+  function resize(self, _: integer): (true) | (false, string, integer)
+    return false, refused(sys.EISDIR)
+  end
+
+  function sync(self): (true) | (false, string, integer)
+    return true
+  end
+
+  function close(self, _: boolean): (true) | (false, string, integer)
+    return true
+  end
+end
+
 --- An open file, and what a path had to say of it.
 local record Handle
   path: string
@@ -157,6 +186,13 @@ local class ServedFiles is MountedFiles.Files
     self.last = self.last + 1
     self.handles[self.last] = { path = path, open = open, reads = how.reads, users = 0, lost = nil }
     return self.last, open.is_dir
+  end
+
+  function begin_in(self, path: string): integer
+    local start: Start = { is_dir = true }
+    self.last = self.last + 1
+    self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
+    return self.last
   end
 
   function settle(self, id: integer): (true) | (false, string, integer)

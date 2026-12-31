@@ -858,7 +858,9 @@ local function serves_directory(): integer
     if argv == nil then error(tostring(env)) end
     local options: Child.Options = { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }
     for _, ends in ipairs({ "event", "signal" }) do
-      local started <close> = assert(Child.start(argv, options))
+      -- The second one starts in the served directory.
+      local within: Child.Options = { ...options, cwd = if ends == "signal" then "/windows" else cwd end }
+      local started <close> = assert(Child.start(argv, within))
       local said = Stream.lines(assert(started.stdout_stream))
       while true do
         local line = said:next()!
