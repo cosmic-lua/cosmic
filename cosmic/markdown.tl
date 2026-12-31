@@ -15,7 +15,8 @@
 ---     page = Markdown.read(text .. more, page) -- a block that did not change has the same node as before
 ---
 --- Each [`Markdown.Node`] records its position in its block, down to each run of text. [`Markdown.write`] takes a
---- function that can write a node in another way.
+--- function that can write a node in another way. [`cosmic.markdown.page`] does this for a whole text, and translates
+--- each position on the page to its position in the text, and back.
 ---
 --- The result is an [`Html.SafeHtml`], so a template takes it as it is and a plain string cannot stand in for it. It
 --- is safe by construction, not by a filter run afterwards:
@@ -137,9 +138,21 @@ local record Markdown
     blocks: {Block}
   end
 
-  --- Writes one node instead of the default HTML. `usual(node)` returns the default HTML, passing the node's children
-  --- through this function again.
-  type Draw = function(node: Node, usual: function(node: Node): Html.SafeHtml): Html.SafeHtml
+  --- A part of what shows a node.
+  ---
+  --- - With `html` alone, it shows something that is not in the source.
+  --- - With `node` alone, it is that node: written as usual, and its children go through the same [`Markdown.Draw`].
+  --- - With both, `html` stands for the source of `node`, such as a picture for its link.
+  record Piece
+    --- What the page shows.
+    html?: Html.SafeHtml
+    --- The node that this is, or that `html` stands for.
+    node?: Node
+  end
+
+  --- Returns the pieces that show `node`, or nil for the default. Called for each node from outside in, but not for a
+  --- node that it returned itself.
+  type Draw = function(node: Node): {Piece}?
 end
 
 local type Node = Markdown.Node
@@ -210,7 +223,7 @@ end
 
 --- A segment of inline text before emphasis is resolved: bytes `first` to `last`, representing a `delimiter`, a
 --- `node`, or plain text.
-local record Piece
+local record Segment
   first: integer
   mut last: integer
   delimiter?: Delimiter
@@ -590,7 +603,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
 end
 
 --- Adds bytes `from_byte` to `to` of `all` (which contain no markup) to `pieces`, turning each time into a node.
-local function timed(pieces: mut {Piece}, j: Joined, base: integer, all: string, from_byte: integer, to: integer)
+local function timed(pieces: mut {Segment}, j: Joined, base: integer, all: string, from_byte: integer, to: integer)
   local text = all:sub(from_byte, to)
   local pos, from = 1, 1
   while true do
@@ -626,7 +639,7 @@ end
 
 --- Returns the nodes for `pieces` (parts of the text in `j` after byte `base`): runs of text wrapped in the emphasis
 --- formed by their delimiters.
-local function nested(pieces: {Piece}, j: Joined, base: integer): {Node}
+local function nested(pieces: {Segment}, j: Joined, base: integer): {Node}
   --- An open emphasis: where it began, and the nodes already read in the enclosing node.
   local record Open
     first: integer
@@ -689,7 +702,7 @@ end
 local function inline(j: Joined, first_byte: integer, last_byte: integer, in_link: boolean, depth: integer): {Node}
   local text = j.text:sub(first_byte, last_byte)
   local base = first_byte - 1
-  local pieces: mut {Piece} = {}
+  local pieces: mut {Segment} = {}
   local pos = 1
   local len = #text
   local fails = 0
@@ -1653,6 +1666,13 @@ function Markdown.read(text: string, before?: Document): Document
   return document
 end
 
+--- HTML under construction: its parts in order, and the node that a part shows, by the number of the part.
+local record Output
+  html: mut {string}
+  nodes: mut {integer: Node}
+  draw?: Markdown.Draw
+end
+
 local record Writer
 end
 
@@ -1661,128 +1681,153 @@ local ELEMENTS <const>: {Kind: string} = {
   code = "code", emphasis = "em", strong = "strong", strike = "del",
 }
 
---- Adds the usual HTML of `node` to `out`, with its kids as `draw` writes them.
-function Writer.usual(out: mut {string}, node: Node, draw?: Markdown.Draw)
-  local kind, kids = node.kind, node.kids
+--- Adds the usual HTML of `node` to `out`, with its kids as `out.draw` writes them.
+function Writer.usual(out: Output, node: Node)
+  local kind, kids, html = node.kind, node.kids, out.html
   local function put(s: string)
-    out[#out + 1] = s
+    html[#html + 1] = s
   end
   local element = ELEMENTS[kind]
   if kind == "text" then
     put(esc(node.text or ""))
+    out.nodes[#html] = node
   elseif element ~= nil then
     put("<" .. element .. ">")
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</" .. element .. ">")
   elseif kind == "link" then
     local title = node.title
     put('<a href="' .. href(node.dest or "") .. '"' ..
         (if title ~= nil then ' title="' .. esc_attr(title) .. '"' else "" end) .. ' rel="noopener noreferrer">')
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</a>")
   elseif kind == "time" then
     put('<time datetime="' .. esc_attr(node.text or "") .. '">')
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</time>")
   elseif kind == "break" then
     put("<br>\n")
   elseif kind == "paragraph" then
     local tight = node.tight == true
     if not tight then put("<p>") end
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put(if tight then "\n" else "</p>\n" end)
   elseif kind == "heading" then
     local tag = "h" .. tostring(node.level or 1)
     put("<" .. tag .. ">")
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</" .. tag .. ">\n")
   elseif kind == "code_block" then
     local language = node.language
     put(if language ~= nil then '<pre><code class="language-' .. esc_attr(language) .. '">' else "<pre><code>" end)
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</code></pre>\n")
   elseif kind == "rule" then
     put("<hr>\n")
   elseif kind == "quote" then
     put("<blockquote>\n")
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</blockquote>\n")
   elseif kind == "list" then
     local start = node.start
     put(if start == nil then "<ul>\n" elseif start == 1 then "<ol>\n" else '<ol start="' .. tostring(start) .. '">\n' end)
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put(if start == nil then "</ul>\n" else "</ol>\n" end)
   elseif kind == "item" then
     put("<li>")
-    local from = #out
-    Writer.all(out, kids, draw)
-    if #out > from then
-      local last = table.remove(out) or ""
-      out[#out + 1] = if last:sub(-1) == "\n" then last:sub(1, -2) else last end
+    local from = #html
+    Writer.all(out, kids)
+    local last = html[#html]
+    if #html > from and last ~= nil and out.nodes[#html] == nil and last:sub(-1) == "\n" then
+      table.remove(html)
+      put(last:sub(1, -2))
     end
     put("</li>\n")
   elseif kind == "details" then
     put(if node.open == true then "<details open>\n" else "<details>\n" end)
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</details>\n")
   elseif kind == "summary" then
     put("<summary>")
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</summary>\n")
   elseif kind == "table" then
     put("<table>\n<thead>\n")
     local rows: mut {Node} = {}
     for k, row in ipairs(kids) do
-      if k == 1 then Writer.all(out, { row }, draw) else rows[#rows + 1] = row end
+      if k == 1 then Writer.all(out, { row }) else rows[#rows + 1] = row end
     end
     put("</thead>\n")
     if #rows > 0 then
       put("<tbody>\n")
-      Writer.all(out, rows, draw)
+      Writer.all(out, rows)
       put("</tbody>\n")
     end
     put("</table>\n")
   elseif kind == "row" then
     put("<tr>\n")
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</tr>\n")
   elseif kind == "cell" then
     local tag = if node.head == true then "th" else "td" end
     local align = node.align
     put("<" .. tag .. (if align ~= nil then ' align="' .. esc_attr(align) .. '"' else "" end) .. ">")
-    Writer.all(out, kids, draw)
+    Writer.all(out, kids)
     put("</" .. tag .. ">\n")
   end
 end
 
 --- Adds the HTML of `kids` to `out`.
-function Writer.all(out: mut {string}, kids: {Node}, draw?: Markdown.Draw)
-  if draw == nil then
-    for _, kid in ipairs(kids) do
-      Writer.usual(out, kid)
-    end
-    return
-  end
-  local function usual(node: Node): Html.SafeHtml
-    local inner: mut {string} = {}
-    Writer.usual(inner, node, draw)
-    return Html.trust(table.concat(inner))
-  end
+function Writer.all(out: Output, kids: {Node})
+  local draw = out.draw
   for _, kid in ipairs(kids) do
-    local drawn = Html.raw(draw(kid, usual))
-    out[#out + 1] = drawn
+    local pieces = if draw ~= nil then draw(kid) else nil end
+    if pieces == nil then
+      Writer.usual(out, kid)
+      continue
+    end
+    for _, piece in ipairs(pieces) do
+      if piece.html ~= nil then
+        local html = Html.raw(piece.html!)
+        out.html[#out.html + 1] = html
+        if piece.node ~= nil then out.nodes[#out.html] = piece.node! end
+      elseif piece.node ~= nil then
+        Writer.usual(out, piece.node!)
+      end
+    end
   end
+end
+
+--- Returns the pieces that `node` is written with, one for each run of text and for the markup between two of them. Each
+--- has its `html`. Joined, they are what [`Markdown.write`] returns. [`cosmic.markdown.page`] finds places with them.
+function Markdown.pieces(node: Node, draw?: Markdown.Draw): {Markdown.Piece}
+  local out: Output = { html = {}, nodes = {}, draw = draw }
+  Writer.all(out, { node })
+  local pieces: mut {Markdown.Piece} = {}
+  local from = 1
+  for i, html in ipairs(out.html) do
+    local shows = out.nodes[i]
+    if shows == nil then continue end
+    if i > from then
+      pieces[#pieces + 1] = { html = Html.trust(table.concat(out.html, "", from, i - 1)) }
+    end
+    pieces[#pieces + 1] = { html = Html.trust(html), node = shows }
+    from = i + 1
+  end
+  if from <= #out.html then
+    pieces[#pieces + 1] = { html = Html.trust(table.concat(out.html, "", from)) }
+  end
+  return pieces
 end
 
 --- Returns `node` as HTML that is safe to put directly in a page. A block ends with a newline.
 ---
---- If given, `draw` renders `node` and each nested node from outside in. It returns custom HTML where needed and
---- `usual(node)` for the rest: a position on each run of text, a link around a word, or a picture for a code block of
---- a given language.
+--- `draw` can show a node in another way: a link around a word, or a picture for a code block of a given language. To
+--- know which byte of the source each letter of the page is, use [`cosmic.markdown.page`].
 function Markdown.write(node: Node, draw?: Markdown.Draw): Html.SafeHtml
-  local out: mut {string} = {}
-  Writer.all(out, { node }, draw)
-  return Html.trust(table.concat(out))
+  local out: Output = { html = {}, nodes = {}, draw = draw }
+  Writer.all(out, { node })
+  return Html.trust(table.concat(out.html))
 end
 
 --- Returns `text` as HTML blocks, safe to put directly in a page.
@@ -1790,11 +1835,11 @@ end
 --- Each block ends with a newline. Nothing in `text` can add an element, an attribute or a script that the dialect
 --- does not produce (see the module doc). Runs in time linear in `#text`. `text` is UTF-8 Markdown.
 function Markdown.html(text: string): Html.SafeHtml
-  local out: mut {string} = {}
+  local out: Output = { html = {}, nodes = {} }
   for _, block in ipairs(Markdown.read(text).blocks) do
     Writer.usual(out, block.node)
   end
-  return Html.trust(table.concat(out))
+  return Html.trust(table.concat(out.html))
 end
 
 --- Returns `text` as inline HTML only, with no `<p>` or other block wrapper, for a title, a label or one line of a
@@ -1802,9 +1847,9 @@ end
 function Markdown.inline(text: string): Html.SafeHtml
   local clean = if text:find("\r", 1, true) == nil then text else (text:gsub("\r\n?", "\n")) end
   local first, last = bounds(clean, 1, #clean)
-  local out: mut {string} = {}
+  local out: Output = { html = {}, nodes = {} }
   Writer.all(out, inline(alone(clean, 1), first, last, false, 0))
-  return Html.trust(table.concat(out))
+  return Html.trust(table.concat(out.html))
 end
 
 return Markdown
