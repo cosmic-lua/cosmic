@@ -1937,10 +1937,10 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     r.io.err("sessions: none in " .. cwd(r))
     return bare.ok
   end
-  local lines: mut {string} = { string.format("%-5s  %-19s  %-17s  %4s  %7s  %7s  %s\n", "id", "started", "model", "msgs",
+  local lines: mut {string} = { string.format("%-8s  %-19s  %-17s  %4s  %7s  %7s  %s\n", "id", "started", "model", "msgs",
     "context", "cost", "first prompt") }
   for _, e in ipairs(list) do
-    lines[#lines + 1] = string.format("%-5s  %-19s  %-17s  %4d  %7s  %7s  %s\n", e.id, e.started, e.model, e.messages,
+    lines[#lines + 1] = string.format("%-8s  %-19s  %-17s  %4d  %7s  %7s  %s\n", e.id, e.started, e.model, e.messages,
       tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first))
   end
   return bare.written(r.complain, r.io.out(table.concat(lines)))
