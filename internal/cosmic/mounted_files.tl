@@ -86,6 +86,9 @@ local interface Files
   --- Opens what is at `path`, a file or a directory, as `open` does what `find` found: with no question before it. Nil
   --- where a path can have links, which must be followed first.
   open_path?: function(Files, path: string, how: FileTree.How): (integer, boolean) | (nil, string, integer)
+  --- Has the directory at `path` open as the one that this program starts in, where to ask what is there would be a wait:
+  --- the program is not ready for one yet.
+  begin_in?: function(Files, path: string): integer
   --- Counts a descriptor of the open file `id` more, or less where `by` is -1.
   count: function(Files, id: integer, by: integer): (true) | (false, string, integer)
   --- Hands on what was written to the open file `id`, where that waits for its close.

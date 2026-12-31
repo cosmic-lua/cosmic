@@ -7,15 +7,15 @@
 --- Each tool's full output is also stored in `outputs` and indexed for full-text search (FTS5, trigram). The model
 --- reads a short excerpt first and fetches the rest with Host.output or Host.history in run when needed.
 ---
----     sessions      id (text: a new one such as k3x9a, or the one
----                   that was given to Sessions.start), cwd, started (Unix time), model (the last used),
+---     sessions      id (text: a new one of Rand.id, such as
+---                   k3x9a7bq, or the one that was given to Sessions.start), cwd, started (Unix time), model (the last used),
 ---                   restarts and ended (of the last turn)
 ---     messages      session, seq (from 1), message (JSON), at (when it came,
 ---                   Unix ms), model (of a reply)
----     outputs       id, session, tool, input (JSON), text (the whole
+---     outputs       number (counts them), id (text, of Rand.id), session, tool, input (JSON), text (the whole
 ---                   output), is_error, call (the tool_use id), shown
 ---                   (what the model read, where less than text)
----     outputs_fts   FTS5 over outputs.text, trigram, for queries
+---     outputs_fts   FTS5 over outputs.text, trigram, for queries (rowid = outputs.number)
 ---     requests      each request to the API: when (started, Unix ms) and
 ---                   how long (ms); what was asked (model, effort,
 ---                   max_tokens, betas, system, shape: the rest of the
@@ -329,7 +329,7 @@ ALTER TABLE requests ADD COLUMN place INTEGER REFERENCES systems (id);
 ALTER TABLE requests ADD COLUMN judge INTEGER NOT NULL DEFAULT 0;
 ]]
 
---- What version 11 adds: the conversations that an agent service answers.
+--- What version 12 adds: the conversations that an agent service answers.
 local SERVED <const> = [[
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
   read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL, settings TEXT NOT NULL);
@@ -397,6 +397,23 @@ local function ids_as_text(db: Sqlite.Handle): (true) | (nil, Failure)
   return true
 end
 
+--- What version 11 changes: the id of an output is text ([`Rand.id`]), since the model reads and writes it. An old number stays as its
+--- digits. `number` counts the outputs, for their order and for the index.
+local OUTPUT_IDS <const> = [[
+DROP TABLE outputs_fts;
+CREATE TABLE made_again (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, session TEXT NOT NULL REFERENCES sessions (id),
+  tool TEXT NOT NULL, input TEXT NOT NULL, text TEXT NOT NULL, is_error INTEGER NOT NULL, call TEXT, shown TEXT);
+INSERT INTO made_again SELECT id, CAST(id AS TEXT), session, tool, input, text, is_error, call, shown FROM outputs ORDER BY id;
+DROP TABLE outputs;
+ALTER TABLE made_again RENAME TO outputs;
+CREATE INDEX outputs_by_call ON outputs (session, call);
+CREATE VIRTUAL TABLE outputs_fts USING fts5(text, content = 'outputs', content_rowid = 'number', tokenize = 'trigram');
+INSERT INTO outputs_fts (rowid, text) SELECT number, text FROM outputs WHERE tool <> 'sql';
+CREATE TRIGGER outputs_indexed AFTER INSERT ON outputs WHEN new.tool <> 'sql' BEGIN
+  INSERT INTO outputs_fts (rowid, text) VALUES (new.number, new.text);
+END;
+]]
+
 --- Returns the id of the last reply kept for session `id`, or nil if there is none. The next request names this id
 --- for its cache diagnosis. Warm requests (max_tokens 0), summaries, and auto mode requests do not count, so the next
 --- request names the reply before them.
@@ -442,7 +459,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- Runs in one IMMEDIATE transaction, so another run that opened the database at the same time waits for the lock
   -- and finds the schema ready.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text, SERVED })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text, OUTPUT_IDS, SERVED })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) run alongside a writer once the file is known to be ours. A database
   -- busy past the wait may refuse the switch, which is not an error.
@@ -456,23 +473,6 @@ function Sessions.is_id(text: string): boolean
   return text:find("^%w[%w_-]*$") ~= nil
 end
 
---- Returns an id that no session has: a letter, then four letters or digits. It contains a digit, so that it is not a word.
-local function new_id(db: Sqlite.Handle): (string) | (nil, Failure)
-  while true do
-    local bytes, dry = Rand.entropy(5)
-    if bytes == nil then return nil, dry end
-    local id = bytes:gsub("()(.)", function(at: integer, one: string): string
-      local n = one:byte()! % (if at == 1 then 26 else 36 end) + 1
-      return ("abcdefghijklmnopqrstuvwxyz0123456789"):sub(n, n)
-    end)
-    if id:find("%d") ~= nil then
-      local began, why = Sessions.began(db, id)
-      if began == nil then return nil, why end
-      if began == false then return id end
-    end
-  end
-end
-
 --- Starts a new session in `cwd` with `model` at `seconds` (Unix time). Its id is `id`, such as the id of the window
 --- that shows it, or a new one. Returns the id, or nil and a failure, also if a session has `id` already.
 function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer, id?: string): (string) | (nil, Failure)
@@ -481,7 +481,7 @@ function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: 
   end
   local named = id
   if named == nil then
-    local made, unmade = new_id(db)
+    local made, unmade = Rand.id()
     if made == nil then return nil, unmade end
     named = made
   end
@@ -497,7 +497,7 @@ end
 function Sessions.fork(db: Sqlite.Handle, from: string, cwd: string, model: string, seconds: integer): (string) | (nil, Failure)
   local made: string? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local id, unnamed = new_id(db)
+    local id, unnamed = Rand.id()
     if id == nil then return nil, unnamed end
     local ok, why = db:run([[INSERT INTO sessions (id, cwd, started, model, ended)
       SELECT ?5, ?2, ?3, ?4, ended FROM sessions WHERE id = ?1]],
@@ -509,11 +509,19 @@ function Sessions.fork(db: Sqlite.Handle, from: string, cwd: string, model: stri
     made = id
     for _, copy in ipairs({
         "INSERT INTO messages (session, seq, message, at, model) SELECT ?2, seq, message, at, model FROM messages WHERE session = ?1",
-        "INSERT INTO outputs (session, tool, input, text, is_error, call, shown) " ..
-          "SELECT ?2, tool, input, text, is_error, call, shown FROM outputs WHERE session = ?1 ORDER BY id",
         "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1",
         "INSERT INTO allowed (session, does, given, times) SELECT ?2, does, given, times FROM allowed WHERE session = ?1 ORDER BY id" }) do
       local copied, copy_why = db:run(copy, { { text = from }, { text = id } })
+      if not copied then return nil, copy_why end
+    end
+    local outputs, unread = db:rows("SELECT number FROM outputs WHERE session = ?1 ORDER BY number", { { text = from } })
+    if outputs == nil then return nil, unread end
+    for _, one in ipairs(outputs) do
+      local own, undrawn = Rand.id()
+      if own == nil then return nil, undrawn end
+      local copied, copy_why = db:run("INSERT INTO outputs (id, session, tool, input, text, is_error, call, shown) " ..
+          "SELECT ?3, ?2, tool, input, text, is_error, call, shown FROM outputs WHERE number = ?1",
+        { { integer = one:integer(1) }, { text = id }, { text = own } })
       if not copied then return nil, copy_why end
     end
     return true
@@ -643,7 +651,7 @@ end
 function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
   return db:transact(function(): (true) | (nil, Failure)
     for _, sql in ipairs({
-        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', id, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
+        "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1 AND tool <> 'sql'",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
         "DELETE FROM sessions WHERE id = ?1" }) do
@@ -716,18 +724,20 @@ function Sessions.since(db: Sqlite.Handle, id: string, after: integer): ({Sessio
 end
 
 --- Stores the full output of a tool call in session `id`. Returns its id, or nil and a failure.
-function Sessions.output(db: Sqlite.Handle, id: string, o: Sessions.Output): (integer) | (nil, Failure)
+function Sessions.output(db: Sqlite.Handle, id: string, o: Sessions.Output): (string) | (nil, Failure)
   local call: Sqlite.Value = if o.call ~= nil then { text = o.call } else {} end
-  local ok, why = db:run([[INSERT INTO outputs (session, tool, input, text, is_error, call)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6)]], { { text = id }, { text = o.tool }, { text = o.input }, { text = o.text },
-      { integer = if o.is_error then 1 else 0 end }, call })
+  local own, undrawn = Rand.id()
+  if own == nil then return nil, undrawn end
+  local ok, why = db:run([[INSERT INTO outputs (session, tool, input, text, is_error, call, id)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)]], { { text = id }, { text = o.tool }, { text = o.input }, { text = o.text },
+      { integer = if o.is_error then 1 else 0 end }, call, { text = own } })
   if not ok then return nil, why end
-  return db:last_insert_rowid()
+  return own
 end
 
 --- Stores `text` as the portion of output `id` that the model read, when less than the full output was shown.
-function Sessions.shown(db: Sqlite.Handle, id: integer, text: string): (true) | (nil, Failure)
-  local answered, answer_why = db:run("UPDATE outputs SET shown = ?2 WHERE id = ?1", { { integer = id }, { text = text } })
+function Sessions.shown(db: Sqlite.Handle, id: string, text: string): (true) | (nil, Failure)
+  local answered, answer_why = db:run("UPDATE outputs SET shown = ?2 WHERE id = ?1", { { text = id }, { text = text } })
   if not answered then return nil, answer_why end
   return answered
 end
@@ -736,7 +746,7 @@ end
 --- it.
 function Sessions.answer(db: Sqlite.Handle, id: string, call: string): (Sessions.Answer | false) | (nil, Failure)
   local found, why = db:map([[SELECT coalesce(shown, text), is_error FROM outputs
-    WHERE session = ?1 AND call = ?2 ORDER BY id DESC LIMIT 1]], { { text = id }, { text = call } },
+    WHERE session = ?1 AND call = ?2 ORDER BY number DESC LIMIT 1]], { { text = id }, { text = call } },
     function(r: Sqlite.Row): Sessions.Answer
       return { text = r:text(1), is_error = r:integer(2) ~= 0 }
     end)
