@@ -1,0 +1,98 @@
+# the shell of Inferno
+
+`cosmic inferno` runs the shell of Inferno, the system that Bell Labs
+made after Plan 9. There its name is `sh`. It is close to `rc`, but its
+control flow is made of commands that take blocks. It uses the commands
+of [`cosmic sh`](shell.md), so `ls`, `grep` and `sed` are the same in
+both.
+
+```text
+cosmic inferno -c 'echo $*' a b     one line, with words for it
+cosmic inferno build all            a file, with a word for it
+cosmic inferno < build              the input
+```
+
+`-e` ends the script at the first command that fails, and `-x` prints
+each command before it runs.
+
+## values
+
+A variable is a list of words, and a word is never cut again. So a
+variable needs no quotes, also where a file name has a space.
+
+```text
+files=(a.md 'my notes.md')
+echo $#files                    2
+echo ${hd $files}               a.md
+echo ${index 2 $files}          my notes.md
+echo $files^.bak                a.md.bak my notes.md.bak
+echo $"files                    all as one word
+```
+
+Only `'` quotes, and `''` in a quoted word is one quote. A word with
+`=` or `"` in it needs quotes. `^` joins two words; it is not needed in
+`$dir/$name`. `x=v` sets a variable, and `x:=v` makes one for the block
+alone. `$*` is the list of arguments and `$1` the first.
+
+`` `{ls} `` is the output of a block as a list, cut at the characters of
+`$ifs`. `"{ls}` is the output as one word. `<{ls}` is a file to read the
+output from.
+
+## blocks
+
+A block is a value. A command can take it as an argument, and it runs
+where a command stands:
+
+```text
+if {~ $name '*.md'} {
+    echo text
+} {~ $name '*.png' '*.jpg'} {
+    echo image
+} {
+    echo other
+}
+for f in *.md { wc -l $f }
+while {! {~ $n 0}} { n=${expr $n 1 -} }
+getlines { echo '<'^$line^'>' } < notes.md
+fn twice { $*; $* }
+twice echo hi
+```
+
+`~` holds where its first word matches one of the patterns after it.
+`ftest -f FILE`, `ftest -d FILE` and `ftest -e FILE` ask about a file.
+
+## faults
+
+`$status` is empty after success, and otherwise says what went wrong. A
+program that exits with 3 gives `3`. `raise NAME` ends what runs, up to
+the `rescue` that names it:
+
+```text
+rescue 'no *' {echo no luck: $exception} {
+    ftest -f notes || raise 'no notes'
+    cat notes
+}
+```
+
+`raise break` ends a loop and `raise continue` starts its next turn. A
+script ends with 1 at an exception that nothing rescues.
+
+## variables of programs
+
+Each variable goes to the programs that the script starts, unless `:=`
+made it. A list goes as its words with quotes, so another
+`cosmic inferno` reads the same list, and a function goes along too.
+`$path` is the list in `PATH`, and `$home` is `HOME`.
+
+## what differs from Inferno
+
+- `std`, `expr` and `string` are always loaded. `load` accepts their
+  names, and there are no other modules.
+- `x:=v` does not go to programs. In Inferno it does.
+- `rescue` reads its pattern: a name, or its start before a `*`. In
+  Inferno it takes every exception.
+- `!` and `not` of `expr` give 1 for 0 and 0 for the rest.
+- An empty command beside `&&`, `||` or `|`, and `$(`, are errors.
+- `*` leaves out names that begin with `.`.
+- `pctl`, `${pipe}`, `unload`, `mount` and `bind` are not there.
+- An exception that nothing rescues prints a message.

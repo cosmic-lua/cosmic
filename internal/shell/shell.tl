@@ -39,6 +39,12 @@ local record Job
   mut signal?: integer
 end
 
+--- The descriptor that a stage of a pipeline writes a pipe by, and the one that the next reads it by.
+local record Ends
+  writes: integer
+  reads: integer
+end
+
 --- A program to start.
 local record Launch
   argv: {string}
@@ -194,6 +200,8 @@ local class Shell is Environment.Variables
   session: Session
   --- The commands that act on the shell itself, and those that do not.
   builtins: {string: Builtin}
+  --- The first of these, of each `sh` that a command starts.
+  commands: {string: Builtin}
   applet: function(string): Commands.Applet?
   mut vars: mut {string: Variable}
   mut functions: mut {string: Syntax.Node}
@@ -782,7 +790,7 @@ local class Shell is Environment.Variables
       limits[letter] = one
     end
     return {
-      session = self.session, builtins = self.builtins, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
+      session = self.session, builtins = if own == true then self.commands else self.builtins end, commands = self.commands, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
       options = options, args = self.args, name = self.name, cwd = self.cwd, status = self.status, fds = fds, traps = traps,
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
@@ -933,7 +941,7 @@ local class Shell is Environment.Variables
       local status = 0
       for i, part in ipairs(node.parts) do
         if node.apart[i] == true then
-          self:beside(part)
+          self:beside(shown(part), function(inner: Shell): integer return inner:run(part) end)
           status = 0
         else
           self.last = ends and i == #node.parts
@@ -1055,21 +1063,37 @@ local class Shell is Environment.Variables
   --- Runs each stage in a shell of its own, joined by pipes: the status of the last.
   function pipeline(self, stages: {Syntax.Node}): integer
     if #stages == 1 then return self:run(Array.at(stages, 1)) end
+    local statuses = self:joined(#stages, function(inner: Shell, i: integer): integer
+      return inner:run(Array.at(stages, i))
+    end)
+    local status = statuses[#stages] or 1
+    if self.options["pipefail"] == true then
+      for i = #stages, 1, -1 do
+        if status == 0 then status = statuses[i] or 1 end
+      end
+    end
+    return status
+  end
+
+  --- Runs `run` once for each of `count` stages, in a shell of its own each, joined by pipes: the status of each. The pipe
+  --- after a stage goes from its descriptor 1 to 0 of the next, or between those that `between` has for it.
+  function joined(self, count: integer, run: function(Shell, integer): integer, between?: {integer: Ends}): {integer: integer}
     self:writes(1):flush()
     local statuses: mut {integer: integer} = {}
     local tasks: mut {Poll.Task} = {}
     local from: Flow.Open? = nil
-    for i, stage in ipairs(stages) do
+    for i = 1, count do
       local streams: mut {integer: Flow.Open} = {}
-      if from ~= nil then streams[0] = from end
-      if i < #stages then
+      local before, after = if between ~= nil then between[i - 1] else nil end, if between ~= nil then between[i] else nil end
+      if from ~= nil then streams[if before ~= nil then before.reads else 0 end] = from end
+      if i < count then
         local pipe = Flow.pipe()
-        streams[1] = pipe.to
+        streams[if after ~= nil then after.writes else 1 end] = pipe.to
         from = pipe.from
       end
       local inner = self:fork(streams)
       local task = Poll.spawn(function()
-        statuses[i] = inner:finish(function(): integer return inner:run(stage) end)
+        statuses[i] = inner:finish(function(): integer return run(inner, i) end)
       end)
       tasks[i] = task
       self.tasks[#self.tasks + 1] = task
@@ -1088,17 +1112,11 @@ local class Shell is Environment.Variables
       self.tasks[#self.tasks] = nil
     end
     if why ~= nil then Flow.give_up(why) end
-    local status = statuses[#stages] or 1
-    if self.options["pipefail"] == true then
-      for i = #stages, 1, -1 do
-        if status == 0 then status = statuses[i] or 1 end
-      end
-    end
-    return status
+    return statuses
   end
 
-  --- Runs `node` beside this shell, as a job.
-  function beside(self, node: Syntax.Node)
+  --- Has a copy of this shell run `run` beside it, as a job, which `jobs` shows as `text`.
+  function beside(self, text: string, run: function(Shell): integer)
     self:writes(1):flush()
     local session = self.session
     local tasks: mut {Poll.Task} = {}
@@ -1109,7 +1127,7 @@ local class Shell is Environment.Variables
     local id = session.made
     local done: mut {integer} = {}
     local task = Poll.spawn(function()
-      local status = inner:finish(function(): integer return inner:run(node) end)
+      local status = inner:finish(function(): integer return run(inner) end)
       done[1] = status
       local job = session.jobs[id]
       if job ~= nil then
@@ -1123,7 +1141,7 @@ local class Shell is Environment.Variables
       if old ~= nil and not self.interactive then session.jobs[old] = nil end
       session.ends[session.over - 1000] = nil
     end)
-    session.jobs[id] = { id = id, text = shown(node), task = task, tasks = tasks, status = done[1] }
+    session.jobs[id] = { id = id, text = text, task = task, tasks = tasks, status = done[1] }
     session.last_job = id
     if session.changed ~= nil then session.changed!() end
     if self.interactive then
@@ -1541,10 +1559,12 @@ local record Shells
   type Variable = Variable
   type Job = Job
   type Launch = Launch
+  type Ends = Ends
   type Builtin = function(Shell, Commands.Command): integer
   --- What a shell starts with.
   record Start
     builtins: {string: Builtin}
+    commands: {string: Builtin}
     applet: function(string): Commands.Applet?
     vars: mut {string: Variable}
     options: mut {string: boolean}
@@ -1566,7 +1586,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
     fds[fd] = open
   end
   return {
-    session = session, builtins = start.builtins, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
+    session = session, builtins = start.builtins, commands = start.commands, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
     options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
     locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, last = false, beside_terminal = false,
