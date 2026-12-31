@@ -214,6 +214,9 @@ local record Agent
     name: string
     --- What the model gave it.
     input: Tools.Object
+    --- The server that ran the call, for a call that the model's server ran itself: the agent does not run it. Nil for
+    --- a call of the agent's own tools.
+    remote?: string
   end
 
   --- The tool `name` gave `result`.
@@ -224,6 +227,8 @@ local record Agent
     name: string
     --- What it gave.
     result: Tools.Result
+    --- The server that ran the call, as in [`Agent.ToolEvent`]; nil for the agent's own tools.
+    remote?: string
   end
 
   --- A streamed piece of the model's `text`. Deltas arrive before the message is kept, before the request ends, and
@@ -578,6 +583,45 @@ end
 
 --- Intersects `layers` with [`Sandbox.intersect`]. Returns false when `layers` is nil (no sandbox). Returns nil and a
 --- failure when `layers` is empty or the layers cannot intersect, keeping the sandbox failure.
+--- A call that the model's server ran itself: its name, and the server.
+local record RemoteCall
+  name: string
+  server: string
+end
+
+--- Returns the event for a block that the model's server ran itself ([`Streamed.remote`]). Keeps the name and the
+--- server of a call in `calls`, by its id, for the result that comes after it.
+local function remote_event(block: {string: Json.Value}, calls: mut {string: RemoteCall}): Agent.Event?
+  local kind, id, server = block["type"], block["id"], block["server_name"]
+  if kind == "server_tool_use" or kind == "mcp_tool_use" then
+    local name = block["name"]
+    local called = if name is string then name else "?" end
+    local by = if server is string and server ~= "" then server else "server" end
+    if id is string then calls[id] = { name = called, server = by } end
+    return { kind = "tool", name = called, input = Json.object_of(block["input"]) or {}, remote = by }
+  end
+  local of = block["tool_use_id"]
+  local call = if of is string then calls[of] else nil end
+  local content = block["content"]
+  local words: mut {string} = {}
+  if content is string then
+    words[1] = content
+  else
+    for _, item in ipairs(Json.array_of(content) or {}) do
+      local part = Json.object_of(item)
+      local text = part and part["text"]
+      if text is string then words[#words + 1] = text end
+    end
+    if #words == 0 and content ~= nil then
+      local encoded, _ = Json.encode(content)
+      words[1] = encoded or ""
+    end
+  end
+  return { kind = "result", name = if call ~= nil then call.name else "?" end,
+    remote = if call ~= nil then call.server else "server" end,
+    result = { text = table.concat(words, "\n"), is_error = block["is_error"] == true } }
+end
+
 local function joined(layers?: {Sandbox.Policy}): (Sandbox.Policy | false) | (nil, Failure)
   if layers == nil then return false end
   if #layers == 0 then return nil, Failure.new("the sandbox has no layer: give nil for none") end
@@ -1365,8 +1409,19 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   end
   -- The text block index of the last words.
   local text_index: integer? = nil
+  -- The name and the server of each call that the model's server ran, by its id.
+  local remote_calls: mut {string: RemoteCall} = {}
   local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
+    local whole = piece.block
+    if whole ~= nil and cut == nil then
+      local event = remote_event(whole, remote_calls)
+      if event ~= nil then
+        local function show_call() tell(s, event) end
+        if Poll.in_task() then Poll.shielded(show_call) else show_call() end
+      end
+      return
+    end
     local said = piece.text
     -- A summary is not a reply, so its words are not shown.
     if said ~= nil and said ~= "" and cut == nil then

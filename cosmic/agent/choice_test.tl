@@ -1,6 +1,7 @@
 --- The model `cosmic agent model` keeps: where, and what is taken for a name.
 local Choice = require("cosmic.agent.choice")
 local Models = require("cosmic.agent.models")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
@@ -106,4 +107,26 @@ local function test_claude_code()
   assert(on == nil and unsigned == false and tostring(why):find("sandbox", 1, true) ~= nil, tostring(why))
   on, why = Choice.backend(held, { provider = "claude", model = "opus" })
   assert(on == nil and tostring(why):find("claude/opus", 1, true) ~= nil, tostring(why))
+end
+
+--- A socket agent-NAME of the machine is the provider NAME, which takes the Messages API there and needs no key.
+local function test_a_socket_agent_name_is_a_provider(tmp: string)
+  local env = reading({ OPENROUTER_API_KEY = "r" })
+  assert(Env.with("COSMIC_SOCKETS", tmp .. "/agent-team.sock:" .. tmp .. "/anthropic.sock", function()
+    local agents = Choice.agents()
+    assert(agents["team"] == tmp .. "/agent-team.sock" and agents["anthropic"] == nil)
+    assert(Choice.provider("team/default") == "team" and Choice.provider("acme/default") == "openrouter")
+    local on = assert(Choice.backend(env, { model = "team/claude-opus-5-5" }))
+    assert(on.provider.name == "team" and on.model == "claude-opus-5-5", on.model)
+    assert(not on.provider.warms and not on.provider.diagnoses)
+    local signed = assert(on.sign())
+    assert(next(signed) == nil)
+    assert(on.base_url == "http://api.anthropic.com", on.base_url)
+    -- The provider alone answers with its default; a model of another provider is not its own.
+    assert(assert(Choice.backend(env, { provider = "team" })).model == "default")
+    assert(assert(Choice.backend(env, { kept = "team/x" })).model == "x")
+    local none, why = Choice.backend(env, { provider = "team", model = "sonnet" })
+    assert(none == nil and tostring(why):find("use team/MODEL", 1, true) ~= nil, tostring(why))
+  end))
+  assert(Choice.agents()["team"] == nil)
 end

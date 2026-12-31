@@ -666,6 +666,32 @@ local function test_words_on_the_way_are_told_apart()
   assert(table.concat(told, " ") == "looking=true done=false", table.concat(told, " "))
 end
 
+--- A call that the model's server ran itself is told as it comes, with its result, and the agent runs nothing.
+local function test_a_call_the_server_ran_is_told_and_not_run()
+  local s, a = kept({ { content = { { type = "text", text = "looking" },
+    { type = "mcp_tool_use", id = "m1", name = "search", server_name = "team", input = { q = "x" } },
+    { type = "mcp_tool_result", tool_use_id = "m1", is_error = false, content = { { type = "text", text = "found" } } },
+    { type = "web_search_tool_result", tool_use_id = "w1", content = { { type = "web_search_result", url = "u" } } },
+    { type = "text", text = "done" } }, stop_reason = "end_turn" } })
+  local told: mut {string} = {}
+  s.on = function(e: Agent.Event)
+    if e.kind == "tool" then
+      local input, _ = Json.encode(e.input)
+      told[#told + 1] = "tool " .. e.name .. " " .. tostring(input) .. " " .. tostring(e.remote)
+    elseif e.kind == "result" then
+      told[#told + 1] = "result " .. e.name .. " " .. e.result.text .. " " .. tostring(e.result.is_error) .. " " ..
+        tostring(e.remote)
+    elseif e.kind == "text" then
+      told[#told + 1] = "text " .. e.text
+    end
+  end
+  assert(s:prompt("go"))
+  local all = table.concat(told, "|")
+  assert(all == 'tool search {"q":"x"} team|result search found false team|' ..
+      'result ? [{"type":"web_search_result","url":"u"}] false server|text looking|text done', all)
+  assert(#a.sent == 1, "one request: nothing ran, so nothing went back")
+end
+
 --- The model reads its budget beside the prompt, and a note to finish
 --- once a limit is mostly spent; a prompt with no budget is its words alone.
 local function test_the_model_reads_its_budget()

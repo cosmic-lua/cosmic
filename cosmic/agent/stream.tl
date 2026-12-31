@@ -28,6 +28,9 @@ local record Stream
     kind: string
     --- The words of a "text_delta"; nil for any other piece.
     text?: string
+    --- A whole block that the model's server ran itself, at the block's end: a call such as "mcp_tool_use" or
+    --- "server_tool_use", or a result such as "mcp_tool_result" ([`Stream.remote`]). Its `kind` is the block's type.
+    block?: {string: Json.Value}
   end
 end
 
@@ -98,6 +101,13 @@ function Stream.count(v?: Json.Value): integer
   return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
 end
 
+--- Returns whether a block of the type `kind` is a call or a result that the model's server ran itself, and the agent
+--- does not run: "server_tool_use", "mcp_tool_use", or a type that ends in "_tool_result" other than "tool_result".
+function Stream.remote(kind: string): boolean
+  return kind == "server_tool_use" or kind == "mcp_tool_use" or
+    (kind ~= "tool_result" and kind:sub(-12) == "_tool_result")
+end
+
 --- Reads and reassembles a streamed message from `read`, or returns nil and a failure. Calls `delta` with each
 --- content piece ([`Stream.Piece`]) as it arrives, in order.
 function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
@@ -164,6 +174,10 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
           broken[id] = tostring(wrong)
         end
         partial[index] = nil
+      end
+      local made = block and block["type"]
+      if delta ~= nil and block ~= nil and made is string and Stream.remote(made) then
+        delta({ index = index, kind = made, block = block })
       end
     elseif kind == "message_delta" then
       for k, v in pairs(copy(event["delta"])) do

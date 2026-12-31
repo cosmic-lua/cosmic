@@ -15,6 +15,11 @@
 ---     local name, why = Choice.read(path)
 ---     assert(name ~= nil, why)
 ---     print(if name is string then name else "none" end)
+---
+--- A socket of the machine named `agent-NAME` ([`cosmic.machine`]) is a provider of its own, NAME: what listens there
+--- takes the Messages API, and its models are `NAME/MODEL`, such as `team/default`. It can be an agent that runs its
+--- tools on its own server, and sends its calls as blocks that the agent shows and does not run
+--- ([`cosmic.agent.stream`]).
 
 local Anthropic = require("cosmic.agent.anthropic")
 local Antigravity = require("cosmic.agent.antigravity")
@@ -87,12 +92,26 @@ local PROGRAMS <const>: {string: Answers} = {
     takes = "antigravity/ with helium, neon, carbon, hydrogen, opus or sonnet" },
 }
 
+--- The start of the name of a socket that is a provider of its own.
+local AGENT <const> = "agent-"
+
+--- Returns the providers that sockets `agent-NAME` of the machine are, by NAME, with the path of each socket.
+function Choice.agents(): {string: string}
+  local out: mut {string: string} = {}
+  for name, path in pairs(Machine.sockets()) do
+    if String.starts_with(name, AGENT) and #name > #AGENT then out[name:sub(#AGENT + 1)] = path end
+  end
+  return out
+end
+
 --- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter, claude/model is the
 --- Claude Code of [`cosmic.agent.claude_code`], and antigravity/model is the Antigravity of
 --- [`cosmic.agent.antigravity`]), or nil if `name` does not identify one.
 function Choice.provider(name: string): string?
   if String.starts_with(name, ClaudeCode.PREFIX) then return "claude" end
   if String.starts_with(name, Antigravity.PREFIX) then return "antigravity" end
+  local before = name:match("^([^/]+)/")
+  if before ~= nil and Choice.agents()[before] ~= nil then return before end
   if name:find("/", 1, true) ~= nil then return "openrouter" end
   local found = Models.find(name)
   if found ~= nil then return found.provider end
@@ -151,8 +170,10 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
   end
   local named = wanted.provider or env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
-  if named ~= nil and PROGRAMS[named] == nil and APIS[named] == nil then
-    return refused("the provider must be anthropic, openai, gemini, openrouter, claude or antigravity, not " .. named)
+  local agents = Choice.agents()
+  if named ~= nil and PROGRAMS[named] == nil and APIS[named] == nil and agents[named] == nil then
+    return refused("the provider must be anthropic, openai, gemini, openrouter, claude, antigravity or the NAME of a " ..
+        "socket agent-NAME, not " .. named)
   end
   local asked, kept = wanted.model, wanted.kept
   local name = asked or kept
@@ -177,6 +198,18 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
     local start, absent = program.find(env)
     if start == nil then return nil, absent, false end
     return { provider = program.provider(start), model = model, sign = program.sign, base_url = "" }
+  end
+  local agent = agents[chosen]
+  if agent ~= nil and APIS[chosen] == nil then
+    local model = name or (chosen .. "/default")
+    if Choice.provider(model) ~= chosen or model == chosen .. "/" then
+      return refused(model .. " is not a model of " .. chosen .. ": use " .. chosen .. "/MODEL, such as " .. chosen .. "/default")
+    end
+    -- What listens there keeps the conversation: it warms no cache, and reports no miss.
+    local there = Provider.at({ ...Anthropic.provider, name = chosen, warms = false, diagnoses = false }, agent)
+    return { provider = there, model = model:sub(#chosen + 2), sign = function(): {string: string}
+      return {}
+    end, base_url = there.base_url }
   end
   local api = APIS[chosen]
   if api == nil then return refused("there is no provider " .. chosen) end

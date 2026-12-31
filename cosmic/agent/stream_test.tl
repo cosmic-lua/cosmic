@@ -78,3 +78,34 @@ local function test_a_streamed_reply_is_put_back_together()
   local cut, cut_why = Streamed.message(reading(wire:sub(1, 300)))
   assert(cut == nil and tostring(cut_why):find("ended before its message did", 1, true) ~= nil, cut_why)
 end
+
+--- A block that the model's server ran is given whole at its end; the agent's own calls and results are not.
+local function test_a_block_the_server_ran_is_given_whole()
+  assert(Streamed.remote("mcp_tool_use") and Streamed.remote("server_tool_use"))
+  assert(Streamed.remote("mcp_tool_result") and Streamed.remote("web_search_tool_result"))
+  assert(not Streamed.remote("tool_use") and not Streamed.remote("tool_result") and not Streamed.remote("text"))
+  local wire = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\"}}\n\n" ..
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"mcp_tool_use\"," ..
+    "\"id\":\"c\",\"name\":\"n\",\"server_name\":\"s\",\"input\":{\"a\":1}}}\n\n" ..
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" ..
+    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\"," ..
+    "\"id\":\"t\",\"name\":\"x\",\"input\":{}}}\n\n" ..
+    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n" ..
+    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n" ..
+    "data: {\"type\":\"message_stop\"}\n\n"
+  local whole = Stream.from_string(wire)
+  local given: mut {string} = {}
+  local m = assert(Streamed.message(function(): (string | false) | (nil, Failure)
+    return whole:read()
+  end,
+    function(piece: Streamed.Piece)
+      local block = piece.block
+      if block ~= nil then
+        local line = piece.kind .. " " .. tostring(block["name"])
+        given[#given + 1] = line
+      end
+    end))
+  assert(table.concat(given, "|") == "mcp_tool_use n", table.concat(given, "|"))
+  local text = assert(Json.encode(m["content"]!))
+  assert(text:find('"type":"mcp_tool_use"', 1, true) ~= nil, text)
+end
