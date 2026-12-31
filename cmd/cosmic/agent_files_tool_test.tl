@@ -9,6 +9,7 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.files")
 local Fs = require("cosmic.fs")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Sessions = require("cosmic.agent.sessions")
@@ -67,6 +68,32 @@ local function test_the_api_of_a_model_runs_a_snippet(tmp: string)
     assert(Fs.write(talk .. "/cons", "add"))
     assert(Fs.read(talk .. "/cons") == "Two.")
     assert(assert(Fs.read(talk .. "/log")):find('"kind":"result","id":"t1","text":"2\\n","is_error":false', 1, true) ~= nil, assert(Fs.read(talk .. "/log")))
+    assert(not served.closed)
+  end)
+end
+
+local function test_a_text_that_comes_while_the_worker_ends(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local api = agent_fixture.api({
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code = "print(1 + 1)" } } }, stop_reason = "tool_use" }, agent_fixture.text_reply("Two."), agent_fixture.text_reply("Three."),
+  })
+  local talk = ""
+  Poll.run(function()
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = tmp, worker = AgentWorkerFixture.set,
+      api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
+        return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = tmp, send = function(url: string, o: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+          if #api.sent == 1 then assert(Fs.write(talk .. "/ctl", "tools none\n")) end
+          return api.send(url, o)
+        end }
+      end,
+      service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
+    local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
+    talk = tmp .. "/agent/" .. assert(Fs.read(tmp .. "/agent/new/ctl")):match("^id (%w+)")!
+    assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\n"))
+    assert(Fs.write(talk .. "/cons", "add"))
+    assert(assert(Fs.read(talk .. "/cons")) == "Two.")
+    assert(Fs.write(talk .. "/cons", "again"))
+    assert(assert(Fs.read(talk .. "/cons")) == "Three.")
     assert(not served.closed)
   end)
 end

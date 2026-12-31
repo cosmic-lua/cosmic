@@ -204,6 +204,8 @@ local record Agent
     --- True where the message that holds it also calls a tool, or the
     --- user stopped it: words on the way, not the turn's answer.
     calls?: boolean
+    --- Whether [`Agent.DeltaEvent`]s gave it already.
+    streamed?: boolean
   end
 
   --- The model called the tool `name` with `input`.
@@ -1910,7 +1912,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
         local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = read } }) }, request.served)
         if not added then return nil, add_why end
         request.seq = #s.messages
-        tell(s, { kind = "text", text = read, calls = true })
+        tell(s, { kind = "text", text = read, calls = true, streamed = true })
       end
       local _, _ = keep_request(s, request)
       if stopped(s) then return stop(s) end
@@ -1985,7 +1987,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       local said_text = block and block["text"]
       local name = block and block["name"]
       if kind == "text" and said_text is string then
-        tell(s, { kind = "text", text = said_text, calls = calls })
+        tell(s, { kind = "text", text = said_text, calls = calls, streamed = #words > 0 })
       elseif block ~= nil and kind == "tool_use" then
         local id = block["id"]
         local call_id = if id is string then id else "" end
@@ -2133,7 +2135,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     if reply_given ~= nil and #sent == 0 then
       local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = reply_given } }) })
       if not added then return nil, add_why end
-      tell(s, { kind = "text", text = reply_given, calls = false })
+      tell(s, { kind = "text", text = reply_given, calls = false, streamed = false })
       return finish(s)
     end
     local stop_reason = reply["stop_reason"]

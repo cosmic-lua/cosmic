@@ -38,6 +38,17 @@ local record ApiAnswers
     read: function(name: string): (string | false) | (nil, Failure)
     --- Keeps a file of the conversation.
     write: function(name: string, bytes: Codec.Bytes): (true) | (nil, Failure)
+    --- What the answers before this one learned of the model. This one adds to it.
+    learned: Learned
+  end
+
+  --- What an agent finds out by its requests, as [`Agent.Session`] has it.
+  record Learned
+    mut context?: integer
+    mut context_of?: string
+    mut price_step?: integer
+    mut no_images?: boolean
+    mut drops_thinking?: boolean
   end
 end
 
@@ -92,11 +103,10 @@ local function linked(turn: ApiAnswers.Turn, result: Tools.Result): Tools.Result
   return { ...result, text = text }
 end
 
---- Returns the function that puts each event of the agent in the log, and one that puts there what all requests used.
-local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), function(context?: integer)
-  -- Whether words of the message that comes now were streamed, and whether those of the last whole message were.
-  local streamed, whole = false, false
-  -- Whether the agent said something before, and the block of its last words.
+--- Returns the function that puts each event of the agent in the log, one that says that what comes next answers another
+--- text, and one that puts in the log what all requests used.
+local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), function(), function(context?: integer)
+  -- Whether this answer has words already, and the block of the last ones.
   local spoke = false
   local block: integer? = nil
   -- What the requests used, by the model, and the models in the order in which they came.
@@ -109,12 +119,11 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
   end
   local function hears(event: Agent.Event)
     if event.kind == "delta" then
-      streamed = true
       if spoke and block ~= event.index then say("\n\n") end
       block = event.index
       say(event.text)
     elseif event.kind == "text" then
-      if not streamed and not whole then
+      if event.streamed ~= true then
         if spoke then say("\n\n") end
         say(event.text)
       end
@@ -124,11 +133,8 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
     elseif event.kind == "tool" then
       turn.says("call", { { "id", event.id }, { "name", event.name }, { "input", event.input } })
     elseif event.kind == "result" then
-      -- What comes next without a request was given by [`Host.reply`], which streams nothing.
-      if event.result.answer ~= nil then whole = false end
       turn.says("result", { { "id", event.id }, { "text", event.result.text }, { "is_error", event.result.is_error } })
     elseif event.kind == "request" then
-      whole, streamed = streamed, false
       local request = event.request
       if request.output_tokens == nil then return end
       local model = request.served or request.model
@@ -142,7 +148,7 @@ local function teller(turn: ApiAnswers.Turn): function(event: Agent.Event), func
         cost_usd = if cost ~= nil and found.cost_usd ~= nil then found.cost_usd! + cost else nil end }
     end
   end
-  return hears, function(context?: integer)
+  return hears, function() spoke = false end, function(context?: integer)
     for _, model in ipairs(models) do
       turn.says("usage", AgentService.usage_fields({ ...used[model]!, context = context }))
     end
@@ -165,13 +171,23 @@ function ApiAnswers.answer(turn: ApiAnswers.Turn): (true) | (nil, Failure)
   -- This program can have ended while a tool ran.
   local settled, unsettled = agent:settle()
   if settled == nil then return nil, unsettled end
-  local hears, uses = teller(turn)
-  agent.on, agent.steering, agent.stopping = hears, turn.steers, turn.stopped
+  local learned = turn.learned
+  agent.context, agent.context_of, agent.price_step = learned.context, learned.context_of, learned.price_step
+  agent.no_images, agent.drops_thinking = learned.no_images, learned.drops_thinking == true
+  local hears, begins, uses = teller(turn)
+  agent.on, agent.stopping = hears, turn.stopped
+  agent.steering = function(): {string}
+    local texts = turn.steers()
+    if #texts > 0 then begins() end
+    return texts
+  end
   agent.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
     return if call.caller == "model" and result.images ~= nil then linked(turn, result) else nil end
   end
   local done, failed = agent:prompt(turn.text, images)
   uses(agent.context)
+  learned.context, learned.context_of, learned.price_step = agent.context, agent.context_of, agent.price_step
+  learned.no_images, learned.drops_thinking = agent.no_images, agent.drops_thinking
   if done == nil then return nil, failed end
   return true
 end

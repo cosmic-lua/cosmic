@@ -182,13 +182,38 @@ local function test_a_text_that_comes_while_the_agent_works(tmp: string)
     assert(Fs.write(talk .. "/cons", "first"))
     waits(function(): boolean return #m.api.sent == 2 end)
     idle(talk)
-    same(assert(Fs.read(talk .. "/cons")), "\n\nBoth.")
-    same(log_of(talk):gsub("\nusage[^\n]*", ""), "ask first\nreply On\nreply e.\nend\nask second\nreply \n\n\nreply Bo\nreply th.\nend")
+    same(assert(Fs.read(talk .. "/cons")), "Both.")
+    same(log_of(talk):gsub("\nusage[^\n]*", ""), "ask first\nreply On\nreply e.\nend\nask second\nreply Bo\nreply th.\nend")
     -- As in any chat of cosmic, the calls that did not begin are left out.
     assert(agent_fixture.said(m.api, 2):find("Skipped.*second") ~= nil)
   end, function(n: integer)
     if n == 1 then assert(Fs.write(talk .. "/cons", "second")) end
   end)
+end
+
+local function test_a_clear_holds_if_the_machine_stops(tmp: string)
+  machine(tmp, { { content = { say_call("t1", "", true) }, stop_reason = "tool_use" }, text_reply("Yes.") }, function(m: Machine)
+    local talk = begin(m.at, "model opus\ntools machine\n")
+    assert(Fs.write(talk .. "/cons", "wait"))
+    waits(function(): boolean return log_of(talk):find("call say", 1, true) ~= nil end)
+    assert(Fs.write(talk .. "/ctl", "clear\n"))
+    m.again()
+    assert(Fs.write(talk .. "/cons", "there?"))
+    same(assert(Fs.read(talk .. "/cons")), "Yes.")
+    assert(not agent_fixture.said(m.api, 2):find("wait", 1, true), agent_fixture.said(m.api, 2))
+  end)
+end
+
+local function test_a_tool_that_gives_the_answer(tmp: string)
+  local given: Tools.Tool = { name = "given", snippet = "", guidelines = {}, description = "", schema = { type = "object" },
+    run = function(_: Tools.Object, _: Tools.Context): Tools.Result
+      return { text = "", is_error = false, answer = "Given." }
+    end }
+  machine(tmp, { { content = { { type = "tool_use", id = "t1", name = "given", input = NOTHING }, { type = "text", text = "After." } }, stop_reason = "tool_use" } }, function(m: Machine)
+    local talk = begin(m.at, "model opus\ntools machine\n")
+    assert(Fs.write(talk .. "/cons", "x"))
+    same(assert(Fs.read(talk .. "/cons")), "After.\n\nGiven.")
+  end, nil, { given })
 end
 
 local function test_an_answer_ends_with_the_machine(tmp: string)

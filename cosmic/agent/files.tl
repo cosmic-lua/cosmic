@@ -58,9 +58,10 @@
 --- and no `turn`. A text that the service never took is not there.
 ---
 --- With a model that has an API, this program writes the log, with the same kinds of lines. The answer ends with this program:
---- the next start puts its `end` in the log, and that of each text that waited. A text that comes while the agent works does
---- not wait for the whole answer. The model gets it after the call that runs, and the calls after that one are left out: the answer to the text before it ends there, and
---- what the agent says from then on is the answer to the new text.
+--- the next start puts its `end` in the log, and that of each text that waited. A text that the model never got, because it
+--- was stopped before, say, is in `log` and not in `body`. A text that comes while the agent works does not wait for the whole
+--- answer, unless it links an image or stands behind one that does. The model gets it after the call that runs, and the calls after that one are left out: the
+--- answer to the text before it ends there, and what the agent says from then on is the answer to the new text.
 
 local type Agent = require("cosmic.agent")
 local AgentService = require("cosmic.agent.service")
@@ -279,10 +280,11 @@ local class Talk
   --- Whether it had a setting or a text, or is only an id so far.
   mut used: boolean
   --- For an answer of an API: whether a task gives the answers, why the present one must end, whether the model is to forget
-  --- the conversation after it, and what runs the snippets of the tool `run`.
+  --- the conversation after it, what the answers learned of the model, and what runs the snippets of the tool `run`.
   mut answering: boolean
   mut halted?: string
   mut clears: boolean
+  learned: ApiAnswers.Learned
   mut worker?: Worker.Set
   --- The number of the last line in the log that this program wrote for an API, and of its last text.
   mut lines: integer
@@ -1053,9 +1055,12 @@ local class Talk
     if self.answering then return true end
     self.answering = true
     self:spawn(function()
-      local _ <close> = Defer.new(function() self.answering = false end)
-      while not self.closed and #self.asked > 0 and self.asked[1]!.sent do
-        self:answer()
+      do
+        -- Before the worker ends, which takes time: a text that comes then begins another task.
+        local _ <close> = Defer.new(function() self.answering = false end)
+        while not self.closed and #self.asked > 0 and self.asked[1]!.sent do
+          self:answer()
+        end
       end
       self:rest_tools()
     end)
@@ -1118,14 +1123,14 @@ local class Talk
         if not ran then why = tostring(raised) end
       end
     end
-    -- The next start of this program ends the answer in the log.
-    if self.closed then return end
-    -- The disk can be full. Then the log has no end of this answer, and those who read it from `cons` have one.
-    local _, _ = self:end_answer(self.halted or why)
     if self.clears then
       self.clears = false
       local _, _ = ApiAnswers.clear(self.options.db, self.id)
     end
+    -- The next start of this program ends the answer in the log.
+    if self.closed then return end
+    -- The disk can be full. Then the log has no end of this answer, and those who read it from `cons` have one.
+    local _, _ = self:end_answer(self.halted or why)
   end
 
   --- Returns what the agent has for the answer to `text`.
@@ -1160,6 +1165,7 @@ local class Talk
         return out
       end,
       stopped = function(): boolean return self.closed or self.halted ~= nil end,
+      learned = self.learned,
       read = function(name: string): (string | false) | (nil, Failure)
         return self:read_file(name)
       end,
@@ -1175,12 +1181,10 @@ local class Talk
       one.dropped = one.dropped or STOPPED
     end
     if self.current ~= nil then self.halted = self.halted or STOPPED end
-    if clears and self.answering then
-      self.clears = true
-    elseif clears then
-      return ApiAnswers.clear(self.options.db, self.id)
-    end
-    return true
+    if not clears then return true end
+    -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
+    self.clears = self.answering
+    return ApiAnswers.clear(self.options.db, self.id)
   end
 
   --- Ends in the log what an API did not end, because this program stopped.
@@ -1462,7 +1466,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      drafts = {}, answering = false, halted = nil, clears = false, worker = nil, lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, answering = false, halted = nil, clears = false, learned = {}, worker = nil, lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
     ids[#ids + 1] = id
