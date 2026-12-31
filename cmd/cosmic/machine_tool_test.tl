@@ -362,7 +362,8 @@ end)
   local late <close> = assert(Net.connect(Net.unix(tmp .. "/far/computer.sock")))
   assert(late:write('{"id":"k","key":{"host":"h.example","value":"0123456789abcdef0123456789abcdef"}}\n' ..
       '{"id":"p","start":{"words":["sh","-c","echo up; yes"]}}\n'))
-  local up, down = Stream.lines(late, 1 << 16):next()
+  -- 64 KiB of output come as one line in base64.
+  local up, down = Stream.lines(late, 1 << 20):next()
   assert(up ~= nil and up ~= false, tostring(down))
   assert(far:stop(sys.SIGTERM))
   local ended = assert(far:wait())
