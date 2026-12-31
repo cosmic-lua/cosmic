@@ -252,7 +252,9 @@ together, so a small read is one trip of four messages. A task that
 waits for a reply is parked, and a read can wait for as long as the
 server has nothing to say. A client and a server that agree on the
 version `9P2000.L.cosmic` differ from the standard in one thing: a
-refusal carries the words of the function that refused.
+refusal carries the words of the function that refused. A web server
+can give the same files to other computers, as the bytes of a WebSocket
+([`internal/cosmic/ninep_websocket.tl`]).
 
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
@@ -2681,6 +2683,7 @@ with the status `proposed`.
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl
 [`internal/cosmic/ninep_server.tl`]: ../internal/cosmic/ninep_server.tl
+[`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
