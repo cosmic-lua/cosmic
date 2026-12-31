@@ -35,6 +35,26 @@ local function test_a_file_opens_in_wal_mode_with_its_synchronous(tmp: string)
   assert(again:close())
 end
 
+--- A handle that has its database alone keeps a log with no `-shm` file, and others wait for its close.
+local function test_an_exclusive_handle_has_its_file_alone(tmp: string)
+  local path = tmp .. "/alone.db"
+  for _, wal in ipairs({ true, false }) do
+    local db <close> = assert(Sqlite.open(path, { writable = true, exclusive = true, wal = wal }))
+    assert(db:exec("CREATE TABLE IF NOT EXISTS t (x); INSERT INTO t VALUES (1)"))
+    assert(answer(db, "PRAGMA journal_mode") == "wal")
+    assert(assert(Fs.status(path .. "-wal")).exists)
+    assert(not assert(Fs.status(path .. "-shm")).exists)
+    local other <close> = assert(Sqlite.open(path, { busy_timeout_ns = 0 }))
+    local row, why = other:one("SELECT count(*) FROM t")
+    assert(row == nil and why ~= nil and why.code == Sqlite.BUSY, tostring(why))
+  end
+  local after <close> = assert(Sqlite.open(path, { writable = true }))
+  assert(figure(after, "SELECT count(*) FROM t") == 2)
+  raises_saying("only with writable", function()
+    local _, _ = Sqlite.open(path, { exclusive = true })
+  end)
+end
+
 local function test_a_memory_database_keeps_its_memory_journal()
   local db = assert(Sqlite.memory())
   assert(db:wal())
