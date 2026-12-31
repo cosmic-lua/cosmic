@@ -384,6 +384,20 @@ local class SocketConn is Duplex
     return data == nil and errno == raw.EAGAIN
   end
 
+  --- Internal: reads as [`Connection.take`] does.
+  function take(self): string | false
+    if not self.open or self.carrier ~= nil or self.read_failure ~= nil then return false end
+    local session = self.session
+    if session ~= nil then
+      local data, _, stop = session:read(DEFAULT_READ)
+      if data ~= nil then return data end
+      return if stop == tls.READ or stop == tls.WRITE then "" else false end
+    end
+    local data, _, errno = sys.read(self.fd, DEFAULT_READ)
+    if data ~= nil then return if data == "" then false else data end end
+    return if errno == raw.EAGAIN or errno == sys.EINTR then "" else false end
+  end
+
   --- Sets how long a `read` or a `write` waits, in nanoseconds, from 0;
   --- nil for no limit. It bounds a whole `write`; and a whole `read` on
   --- a connection a TLS listener accepted, the handshake and every wait
@@ -996,6 +1010,10 @@ local record Connection
 
   --- Returns the descriptor to wait on for `stream`, or nil if `stream` is no connection of this module, or has none.
   descriptor: function(stream: Stream.Duplex): integer?
+
+  --- Returns what has come on a `stream` that has a descriptor, "" if nothing has, or false at the end. It never waits,
+  --- and no other task runs meanwhile, so a kill loses no bytes. After "", the descriptor tells when there is more.
+  take: function(stream: Stream.Duplex): string | false
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
@@ -1051,6 +1069,11 @@ end
 function Connection.descriptor(stream: Stream.Duplex): integer?
   if not (stream is SocketConn) or stream.fd < 0 then return nil end
   return stream.fd
+end
+
+function Connection.take(stream: Stream.Duplex): string | false
+  if not (stream is SocketConn) then return false end
+  return stream:take()
 end
 
 return Connection

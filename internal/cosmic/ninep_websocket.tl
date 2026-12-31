@@ -11,9 +11,9 @@ local Poll = require("cosmic.poll")
 local type Server = require("cosmic.http.server")
 local WebSocket = require("cosmic.http.websocket")
 
---- The most bytes that one WebSocket message has when it is sent, and when it is received. Another program can send
---- longer ones than cosmic does.
-local PIECE <const>, MOST <const> = 1 << 20, 1 << 24
+--- The most bytes that one WebSocket message has when it is sent, and when a server receives it. Each message has its own
+--- time to go out, so on a slow connection small ones do not run out of it. Another program can send longer ones.
+local PIECE <const>, MOST <const> = 1 << 16, 1 << 24
 
 --- How long a connection to a server, and one write, may take if nothing else is asked for.
 local WITHIN <const> = Clock.seconds(30)
@@ -56,19 +56,75 @@ local class Bytes is ninep_server.Both
   end
 end
 
---- A client's end.
+--- What a frame that a server sends begins with (RFC 6455 5.2).
+local BINARY <const>, CLOSE <const>, PING <const> = 0x2, 0x8, 0x9
+
+--- A client's end. It takes the bytes out of the frames itself: the task that reads may be killed, or may not wait, and
+--- [`WebSocket.Socket.receive`] waits for its turn and writes.
 local class Client is ninep.Wire
   socket: WebSocket.Socket
   fd: integer
+  --- Bytes that came and are not taken apart yet.
+  mut rest: string
+  --- How many bytes of the current frame are still to come.
+  mut left: integer
+  mut ended: boolean
+
+  --- Returns the bytes of files in `rest`, "" if there are none.
+  function unwrapped(self): string
+    local rest, at = self.rest, 1
+    local found: mut {string} = {}
+    while not self.ended do
+      if self.left > 0 then
+        local piece = rest:sub(at, at + self.left - 1)
+        if piece == "" then break end
+        found[#found + 1] = piece
+        at, self.left = at + #piece, self.left - #piece
+        continue
+      end
+      if #rest < at + 1 then break end
+      local first, size = rest:byte(at, at + 1)
+      local opcode = first! & 0x0F
+      local length = size!
+      -- The server masks nothing, and no extension was agreed on.
+      if (first! & 0x70) ~= 0 or length > 127 or (opcode > BINARY and opcode < CLOSE) then
+        self.ended = true
+        break
+      end
+      local head = if length == 127 then 10 elseif length == 126 then 4 else 2 end
+      if #rest < at + head - 1 then break end
+      if length == 126 then
+        length = string.unpack(">I2", rest, at + 2)
+      elseif length == 127 then
+        length = string.unpack(">i8", rest, at + 2)
+      end
+      if opcode < CLOSE then
+        at, self.left = at + head, length
+        self.ended = length < 0
+      else
+        if #rest < at + head + length - 1 then break end
+        -- The next message that goes out answers a ping.
+        if opcode == PING then
+          self.socket.unanswered = rest:sub(at + head, at + head + length - 1)
+        end
+        self.ended = opcode == CLOSE
+        at = at + head + length
+      end
+    end
+    self.rest = rest:sub(at)
+    return table.concat(found)
+  end
 
   --- Returns bytes that have come, "" if there are none yet, or false at the end.
   function take(self): string | false
-    local socket = self.socket
-    -- Another task reads, and waits to answer a ping.
-    if socket.reading then return "" end
-    local got, _ = socket:receive(0)
-    if got ~= nil then return if got.kind == "close" then false else got.data end end
-    return if socket.ended ~= nil then false else "" end
+    while true do
+      local found = self:unwrapped()
+      if found ~= "" then return found end
+      if self.ended then return false end
+      local data = Connection.take(self.socket.conn)
+      if data == false or data == "" then return data end
+      self.rest = self.rest .. data
+    end
   end
 
   function write(self, data: string): (true) | (nil, Failure)
@@ -87,9 +143,10 @@ end
 
 --- Connects to `url`, a `ws://` or `wss://` URL. In a web page the browser does this ([`Pages.connect`]).
 function ninep_websocket.connect(url: string): (Client) | (nil, Failure)
-  local socket, why = WebSocket.connect(url, { max_message_bytes = MOST, timeout_ns = WITHIN })
+  local socket, why = WebSocket.connect(url, { timeout_ns = WITHIN })
   if socket == nil then return nil, why end
-  return { socket = socket, fd = assert(Connection.descriptor(socket.conn)) }
+  local rest = socket.buf:sub(socket.at) .. table.concat(socket.more)
+  return { socket = socket, fd = assert(Connection.descriptor(socket.conn)), rest = rest, left = 0, ended = false }
 end
 
 --- Accepts the WebSocket that `request` asks for, and calls `serve` with its bytes. The connection ends when `serve` returns.
@@ -109,7 +166,7 @@ function ninep_websocket.accept(request: Server.Request, serve: function(ninep_s
     local beats = Poll.spawn(function()
       while Clock.sleep(math.min(BEAT, timeout_ns // 2)) ~= nil and socket:ping() ~= nil do
         -- The system finds out if the client is gone, because a ping is then not acknowledged.
-        socket.heard_at = Clock.monotonic_ns()
+        socket.asked, socket.heard_at = false, Clock.monotonic_ns()
       end
     end)
     local _ <close> = Defer.new(function() beats:cancel() end)

@@ -170,6 +170,22 @@ local function test_a_killed_task_closes_its_files(tmp: string)
   end)
 end
 
+--- What cannot wait has its answers too: a file that closes as its task is killed, and a coroutine beside a task that reads.
+--- The server is in another process, or it could not answer meanwhile.
+local function test_what_may_not_wait_has_answers(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  served(function(address: Net.Address, held: Held)
+    local mount <close> = assert(Directory.mount(tmp .. "/w", url_of(address)))
+    local body = tmp .. "/w/body"
+    local killed = assert(Child.run({ program, "killed", body, "of a killed task" }, { stderr = "capture", timeout_ns = LONG }))
+    assert(killed.ok and held.body == "of a killed task", killed.stderr)
+    held.body = ("x"):rep(1000)
+    local beside = assert(Child.run({ program, "beside", body, "100" }, { stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    assert(beside.stdout == held.body .. "\n", beside.stderr)
+    assert(not mount.closed)
+  end)
+end
+
 --- The end of a server does not wait for a client that is silent. The next server at the address has the mount again.
 local function test_a_server_ends_and_another_begins(tmp: string)
   local mount: Directory.Served? = nil

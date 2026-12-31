@@ -1,5 +1,6 @@
 --- The child of cosmic/directory_test.tl, a main for [`Fake.build`]: "read", "write", "append", "cancelled" (a task that is
---- cancelled as it holds the file open), "both" (an append to a file that is read too), "many" (as many reads at once),
+--- cancelled as it holds the file open), "killed" (so too, by a kill), "beside" (reads of a task, and of a coroutine
+--- that may not wait, by turns), "both" (an append to a file that is read too), "many" (as many reads at once),
 --- "ask" (a question and its answer) or "follow", and the file; "serve", which has files of its own at the second path until
 --- its input ends, with one that reads the file "echo" of the first; or "upper" or "lower", which copies its input in such letters.
 
@@ -23,7 +24,7 @@ local function main(words: {string}): integer
   elseif verb == "append" then
     local ok, why = Fs.append(path, data)
     if ok == nil then print(tostring(why)) end
-  elseif verb == "cancelled" then
+  elseif verb == "cancelled" or verb == "killed" then
     Poll.run(function()
       local wrote = false
       local task = Poll.spawn(function()
@@ -35,8 +36,23 @@ local function main(words: {string}): integer
       while not wrote do
         assert(Clock.sleep(Clock.ms(1)))
       end
-      task:cancel()
+      if verb == "killed" then task:kill() else task:cancel() end
     end)
+  elseif verb == "beside" then
+    local rounds = math.tointeger(tonumber(data)) or 0
+    Poll.run(function()
+      local task = Poll.spawn(function()
+        for _ = 1, rounds do
+          assert(Fs.read(path))
+        end
+      end)
+      for _ = 1, rounds do
+        assert(Clock.sleep(0))
+        coroutine.wrap(function() assert(Fs.read(path)) end)()
+      end
+      assert(task:join())
+    end)
+    print(assert(Fs.read(path)))
   elseif verb == "both" then
     local fd = assert(sys.open(path, sys.O_RDWR | sys.O_APPEND))
     assert(assert(sys.write(fd, data)) == #data)
