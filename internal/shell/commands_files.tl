@@ -16,10 +16,10 @@ local sys = require("cosmic.sys")
 local type Command = Commands.Command
 local type Options = Commands.Options
 
---- What a system call that answers a flag, words and a number did, as a failure.
-local function told(ok: boolean, errno?: integer): (true) | (nil, Failure)
+--- What a system call that answers a flag, words and a number did, as a failure. A program that serves files gives the words `why` and no number.
+local function told(ok: boolean, errno?: integer, why?: string): (true) | (nil, Failure)
   if ok then return true end
-  return nil, Failure.system(errno or 0)
+  return nil, Failure.of_errno(errno or 0, why or "")
 end
 
 --- The name without the slashes at its end.
@@ -634,17 +634,18 @@ local function moves(command: Command, from: string, to: string, options: Option
   return not options:has("i") or command:agreed("overwrite `" .. to .. "`?")
 end
 
---- Returns what `errno` of a rename says.
-local function unmoved(errno: integer?): string
+--- Returns what `errno` of a rename says. As in [`told`], `why` counts where it is 0.
+local function unmoved(errno: integer?, why: string?): string
+  if errno == 0 and why ~= nil then return why end
   return if errno == sys.EINVAL then "cannot move a directory into itself" else sys.errno_message(errno or 0) end
 end
 
 --- Moves `from` to `to`. It returns whether it did.
 local function move(command: Command, from: string, to: string): boolean
-  local done, _, errno = sys.rename(command:path(from), command:path(to))
+  local done, why, errno = sys.rename(command:path(from), command:path(to))
   if done then return true end
   if errno ~= sys.EXDEV then
-    command:fail(from .. " to " .. to .. ": " .. unmoved(errno))
+    command:fail(from .. " to " .. to .. ": " .. unmoved(errno, why))
     return false
   end
   -- Another file system takes a copy.
@@ -653,8 +654,8 @@ local function move(command: Command, from: string, to: string): boolean
   local room, full: true?, Failure? = true, nil
   if at ~= nil and there ~= nil then room, full = make_room(command, to, there, at) end
   if not command:did(to, room, full) or not copy(command, from, to, how, {}) then return false end
-  local gone, why = Fs.remove_tree(command:path(from))
-  return command:did(from, gone, why)
+  local gone, unremoved = Fs.remove_tree(command:path(from))
+  return command:did(from, gone, unremoved)
 end
 
 local function mv(command: Command): integer
@@ -682,14 +683,14 @@ local function mv(command: Command): integer
     local mounted = Mounts.now
     if marks ~= nil and mounted ~= nil then
       -- A volume gives both their new names in one change, or moves neither.
-      local both, _, errno = mounted.rename_both(command:path(from), command:path(to), command:path(marks), command:path(marks_to))
+      local both, why, errno = mounted.rename_both(command:path(from), command:path(to), command:path(marks), command:path(marks_to))
       if both then
         said(from, to)
         said(marks, marks_to)
         continue
       end
       if errno ~= sys.EXDEV then
-        command:fail(from .. " and " .. marks .. " to " .. to .. ": " .. unmoved(errno))
+        command:fail(from .. " and " .. marks .. " to " .. to .. ": " .. unmoved(errno, why))
         continue
       end
     end
@@ -719,8 +720,8 @@ local function rm(command: Command): integer
     local path = command:path(name)
     if at.kind ~= "dir" then
       if asks and not command:agreed("remove `" .. name .. "`?") then return end
-      local done, _, errno = sys.unlink(path)
-      local ok, why = told(done, errno)
+      local done, words, errno = sys.unlink(path)
+      local ok, why = told(done, errno, words)
       if command:did(name, ok, why) then said(name) end
       return
     end
@@ -737,8 +738,8 @@ local function rm(command: Command): integer
       end
       if asks and not command:agreed("remove the directory `" .. name .. "`?") then return end
     end
-    local done, _, errno = sys.rmdir(path)
-    local ok, why = told(done, errno)
+    local done, words, errno = sys.rmdir(path)
+    local ok, why = told(done, errno, words)
     if command:did(name, ok, why) then said(name) end
   end
   for _, name in ipairs(options.words) do
@@ -776,8 +777,8 @@ local function mkdir(command: Command): integer
     if options:has("p") then
       ok, why = Fs.mkdirs(path)
     else
-      local done, _, errno = sys.mkdir(path)
-      ok, why = told(done, errno)
+      local done, words, errno = sys.mkdir(path)
+      ok, why = told(done, errno, words)
     end
     if command:did(name, ok, why) and not there then
       if mode ~= nil then
@@ -796,8 +797,8 @@ local function rmdir(command: Command): integer
   for _, word in ipairs(options.words) do
     local name = bare(word)
     while true do
-      local done, _, errno = sys.rmdir(command:path(name))
-      local ok, why = told(done, errno)
+      local done, words, errno = sys.rmdir(command:path(name))
+      local ok, why = told(done, errno, words)
       if not command:did(name, ok, why) or not options:has("p") or name:find("/", 1, true) == nil or parent(name) == "/" then
         break
       end
