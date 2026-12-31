@@ -59,7 +59,6 @@ local function main(words: {string}): integer
         return if name == "" then { names = function(): {string} return {} end } else nil end
       end))
       print(directory.server.listener.address.path)
-      assert(Fs.stdout:sync())
       assert(Poll.readable(0, Clock.seconds(30)))
     end)
   elseif verb == "many" then
