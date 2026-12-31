@@ -1637,8 +1637,17 @@ local function handed(cwd?: string): Mounts.Handed
     local at, why, _ = place(cwd, "follow")
     -- The system may have another directory of that name beneath the volume.
     if at == nil then return { text = "", refused = why } end
-    if at.files ~= nil then
-      directory, lasting = at.whole, lasts(at.files!)
+    local files = at.files
+    if files ~= nil then
+      if files.begin_in ~= nil then
+        -- The program that starts there does not look.
+        local node = at.node
+        if node == nil then return { text = "", refused = sys.errno_message(sys.ENOENT) } end
+        if node.kind ~= "dir" then
+          return { text = "", refused = sys.errno_message(sys.ENOTDIR) }
+        end
+      end
+      directory, lasting = at.whole, lasts(files)
     else
       system = at.path
     end
@@ -1908,12 +1917,14 @@ end
 --- `straight`, no part of it was a link for the program that mounted a volume beneath it, so one that the disk has is hidden.
 local function lead_to(path: string, straight: boolean, empty: function(): Files)
   if path == "/" then return end
+  local mount = mount_of(path)
+  -- That is a directory, and to ask the program that serves it would be a wait.
+  if mount ~= nil and mount.directory == path then return end
   if not straight then
     local st, _, _ = calls_stat(path)
     if st ~= nil and st.kind == "dir" then return end
   end
   -- One that is locked tells nothing of what it holds.
-  local mount = mount_of(path)
   if mount ~= nil and mount.files.locked then return end
   lead_to(parent(path), straight, empty)
   if straight then
