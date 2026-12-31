@@ -976,7 +976,7 @@ end
 --- or written through. Instead, the call fails with EEXIST (`why.errno == sys.EEXIST`) and removes the temporary
 --- file. The file gets `mode` (default 0644, less the umask). Both the bytes and the name are synced, because the
 --- first write of `path` is the last and a file left empty by a power loss would stay empty. If the file system
---- supports neither a non-replacing rename nor a hard link (EPERM, EOPNOTSUPP, EXDEV), the file is created
+--- supports neither a non-replacing rename nor a hard link (EPERM, EOPNOTSUPP or ENOTSUP, EXDEV), the file is created
 --- exclusively in place and removed if the write fails. Returns true, or nil and a [`Failure`] that names `path` and
 --- the errno.
 function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
