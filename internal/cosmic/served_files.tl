@@ -301,10 +301,12 @@ local class ServedFiles is MountedFiles.Files
     return true
   end
 
-  function set(self, id: integer, _: integer?, _: integer?): (true) | (false, string, integer)
+  function set(self, id: integer, mode: integer?, _: integer?): (true) | (false, string, integer)
     -- The mode of a new file goes with its name.
     local handle = self.handles[id]
     if handle ~= nil and handle.open == self.drafts[handle.path] then return true end
+    -- `touch` makes a file by its name. Every time is now.
+    if mode == nil and self.served == nil then return true end
     return false, refused(sys.EPERM)
   end
 
@@ -321,20 +323,11 @@ local record Module
   type ServedFiles = ServedFiles
 end
 
---- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. An address that is
---- a string is the URL of a WebSocket. `part` is the path there that is the root here, "" for the whole.
-function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer, part?: string): ServedFiles
-  local kind, place, port = "url", "", 0
-  if address is string then
-    place = address
-  else
-    kind, place, port = address.kind, address.path or address.host or "", address.port or 0
-  end
-  local served = Packed.pack({ kind, place, tostring(port), tostring(server), part or "" })
+local function made(tree: FileTree.Tree, served: string?): ServedFiles
   return {
     tree = tree,
     served = served,
-    device = (3 << 60) | FileTree.number_of(served),
+    device = (3 << 60) | FileTree.number_of(served or ""),
     locks = nil,
     log = nil,
     source = nil,
@@ -349,6 +342,23 @@ function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: 
     ended = false,
     last = 0,
   }
+end
+
+--- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. An address that is
+--- a string is the URL of a WebSocket. `part` is the path there that is the root here, "" for the whole.
+function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer, part?: string): ServedFiles
+  local kind, place, port = "url", "", 0
+  if address is string then
+    place = address
+  else
+    kind, place, port = address.kind, address.path or address.host or "", address.port or 0
+  end
+  return made(tree, Packed.pack({ kind, place, tostring(port), tostring(server), part or "" }))
+end
+
+--- The files of `tree`, which this process keeps to itself: no program that it starts has them.
+function Module.own(tree: FileTree.Tree): ServedFiles
+  return made(tree, nil)
 end
 
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the
