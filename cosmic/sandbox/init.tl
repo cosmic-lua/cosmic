@@ -768,11 +768,11 @@ end
 --- Returns the tool and SDKROOT that an xcrun shim would use when `path` is a macOS /usr/bin xcrun shim (git,
 --- python3, make, clang, ...), or nil otherwise. `path` is relative to `cwd` (this process's directory when nil),
 --- and `env` is the environment the program will run in. If `env` sets DEVELOPER_DIR, the tool must be owned by
---- root in directories only root can write, like Command Line Tools and App Store Xcode. This stops the environment
---- from steering a start to a file someone else placed. The developer directory chosen by xcode-select is root's
---- choice (its link is in /var/db) and is trusted regardless of owner, since a CI runner's Xcode belongs to the
---- runner user. With no such link, the shims run the tools of /Applications/Xcode.app, else of the Command Line
---- Tools, and so does this. The SDK is the real path of the developer directory's macOS SDK (Command Line Tools'
+--- root in directories only root can write, like the Command Line Tools. This stops the environment from steering a
+--- start to a file someone else placed. The developer directory chosen by xcode-select is root's choice (its link
+--- is in /var/db) and is trusted regardless of owner, since a CI runner's Xcode belongs to the runner user. With no
+--- such link, the shims run the tools of /Applications/Xcode.app, else of the Command Line Tools, whoever owns
+--- them, and so does this. The SDK is the real path of the developer directory's macOS SDK (Command Line Tools'
 --- SDKs/MacOSX.sdk or Xcode's platform SDK). It is nil if `env` already sets SDKROOT or neither SDK exists.
 ---
 --- A policy start runs the tool with that SDKROOT and the given argv, because the shim itself needs more than a start

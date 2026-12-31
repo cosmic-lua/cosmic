@@ -32,10 +32,11 @@ local LIBRARY <const> = "/usr/lib/libxcrun.dylib"
 --- Command Line Tools'. One counts only if it holds [`LIBRARY`], so an Xcode.app left without its tools is passed over.
 local DEFAULTS <const>: {string} = { "/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools" }
 
---- Returns the developer directory where xcrun finds tools: `env`'s DEVELOPER_DIR as given, else the real path of the
---- one xcode-select chose (/var/db/xcode_select_link), else of Xcode's in /Applications, else of the Command Line
---- Tools'. Returns nil if DEVELOPER_DIR is not an absolute path, or if none of these exists. This is what
---- `xcode-select -p` answers, without starting it.
+--- Returns the developer directory where xcrun finds tools: `env`'s DEVELOPER_DIR as given, else the real path of
+--- the one xcode-select chose (/var/db/xcode_select_link), else of Xcode's in /Applications, else of the Command
+--- Line Tools'. Returns nil if DEVELOPER_DIR is not an absolute path, or if none of these exists. With no
+--- DEVELOPER_DIR this is the real path of what `xcode-select -p` answers, without starting it. A link that leads
+--- nowhere counts as none, as it does there (seen on a macOS 15 runner, 2026-12-31).
 function Xcrun.developer_dir(env?: {string:string}): string?
   local developer = if env ~= nil then env["DEVELOPER_DIR"] else nil end
   if developer ~= nil then
@@ -55,7 +56,7 @@ function Xcrun.developer_dir(env?: {string:string}): string?
 end
 
 --- Returns whether `real` (a real path) and every directory above it are owned by root and not writable by group or
---- others. This identifies files only root could have placed, like Xcode and Command Line Tools.
+--- others. This identifies files only root could have placed, like the Command Line Tools.
 local function root_held(real: string): boolean
   local at = real
   while true do

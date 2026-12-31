@@ -337,8 +337,8 @@ local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal
 --- "system"'s paths) and `check`, which cosmic.sandbox exports under its own name, plus cosmic.sandbox's `loaders`,
 --- `reach` and `user_id`. The runner merges a worker's policy through them (`police`, for [`test_policy.held_merged`]
 --- and [`test_hold.of_merged`]). Their other requires are not walked, and none of them decides a grant.
---- cosmic.sandbox.seatbelt compiles a profile only on macOS, where no worker is sandboxed, so it is not held
---- (internal/build/harness_epoch_test.tl's `unheld_split` says so too).
+--- cosmic.sandbox.seatbelt compiles a profile and cosmic.sandbox.xcrun finds a tool only on macOS, where no worker is
+--- sandboxed, so neither is held (internal/build/harness_epoch_test.tl's `unheld_split` says so too).
 ---
 --- cosmic.child is held directly instead of a translation of the runner's own in internal.build.confine. A
 --- translation there would be a second copy of the code that holds a child, which would have to be kept as strict as
