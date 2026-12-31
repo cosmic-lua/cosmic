@@ -21,6 +21,7 @@
 --- - [`Service.event`] is the file that waits until such a text has grown. No other file of a log waits.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
+--- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
 --- - [`cosmic.service.commands`] has the commands of this computer as files.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
@@ -32,6 +33,7 @@ local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
 
 --- The file of [`Service.event`].
@@ -203,6 +205,16 @@ local record Service
     --- Returns the entry `name`, or nil if there is none. It can find one that `names` leaves out.
     find: function(name: string): At?
   end
+
+  --- Where the files of [`Service.files`] are kept.
+  record FileStore
+    --- Returns their names, for a listing.
+    names: function(): ({string}) | (nil, Failure)
+    --- Returns the bytes of the file `name`, or false if there is none.
+    read: function(name: string): (string | false) | (nil, Failure)
+    --- Keeps `bytes` as the file `name`, in place of what it had.
+    write: function(name: string, bytes: string): (true) | (nil, Failure)
+  end
 end
 
 --- Returns the part that is the one file `file`.
@@ -239,6 +251,25 @@ function Service.folder(entries: {string: Service.At}, others?: Service.Others):
     if entry == nil then return nil end
     return entry(rest or "")
   end
+end
+
+--- Returns a folder that takes a file with any name, whole once the writer closes it. [`Directory`] makes no files, so a
+--- name that nobody wrote is there for a program that asks for it, but not in the listing, and a read of it fails.
+function Service.files(kept: Service.FileStore): Service.At
+  return Service.folder({}, {
+    names = kept.names,
+    find = function(name: string): Service.At
+      return Service.file({
+        read = function(): (string) | (nil, Failure)
+          local bytes, why = kept.read(name)
+          if bytes == nil then return nil, why end
+          if bytes == false then return nil, Failure.system(sys.ENOENT, name) end
+          return bytes
+        end,
+        write = function(bytes: string): (true) | (nil, Failure) return kept.write(name, bytes) end,
+      })
+    end,
+  })
 end
 
 --- Returns a new, empty log, in a task of [`Poll.run`].

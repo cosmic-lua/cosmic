@@ -10,11 +10,13 @@
 --- - `model` and `effort` take the words of the options `--model` and `--effort`. Without one, Claude Code chooses.
 --- - `tools own` gives Claude Code its tools, by its own settings. If these make it ask before a call, the log has a
 ---   `question`, and the call waits for `allow` or `deny`. `tools none` leaves it with words alone.
+--- - `tools machine` gives it the tools of the machine that has the conversation, by `ID/mcp` ([`cosmic.agent.service`]).
+---   It asks nobody before such a call. `tools own machine` gives it both. If no machine has `ID/mcp` open when the
+---   answer begins, the answer fails.
 --- - `dir` is the folder that it works in. Without one, it is the folder where the service was started.
 ---
---- TODO: take `tools machine` once a service can mount the machine at a second socket.
----
---- https://code.claude.com/docs/en/headless describes most lines of the streams.
+--- https://code.claude.com/docs/en/headless describes most lines of the streams. The lines `mcp_message` are of its Agent
+--- SDK.
 
 local AgentService = require("cosmic.agent.service")
 local Defer = require("cosmic.defer")
@@ -27,6 +29,7 @@ local Stream = require("cosmic.stream")
 
 local type Object = {string: Json.Value}
 local object = Retold.object
+local NOTHING <const>: Object = {}
 
 local record ClaudeService
 end
@@ -38,16 +41,25 @@ local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", 
 --- Its own tools. A question about a call comes on the standard output. Nobody can answer the questions of the tool
 --- AskUserQuestion there, so Claude Code asks in its answer.
 local OWN <const>: {string} = { "--permission-prompt-tool=stdio", "--disallowedTools=AskUserQuestion" }
---- No tools. It would still put a file in the place of `@/path` in a text, so `Read` is denied too.
-local NONE <const>: {string} = { "--tools=", "--strict-mcp-config", "--disable-slash-commands", '--settings={"permissions":{"deny":["Read"]}}' }
+--- None of its own tools.
+local NONE <const>: {string} = { "--tools=", "--strict-mcp-config", "--disable-slash-commands" }
+--- The tools of the machine: an MCP server at the other end of its standard streams.
+local MACHINE <const>: {string} = { "--allowedTools=mcp__machine__*", '--mcp-config={"mcpServers":{"machine":{"type":"sdk","name":"machine"}}}' }
+--- The prefix that Claude Code gives the name of a tool of the machine.
+local TOOL <const> = "mcp__machine__"
 
---- Returns the text of a tool's result.
-local function text_of(content?: Json.Value): string
+--- Returns the text of a tool's result. An image in it is put in the files of the conversation, and the text links it.
+local function text_of(turn: AgentService.Turn, content?: Json.Value): string
   if content is string then return content end
   local out: mut {string} = {}
   for _, item in ipairs(Json.array_of(content) or {}) do
     local part = object(item)
-    out[#out + 1] = Json.string_of(part["text"]) or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+    local words = Json.string_of(part["text"]) or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+    if part["type"] == "image" then
+      local link, why = turn:keep_image(part)
+      words = if link ~= nil then link else "[image: " .. tostring(why) .. "]" end
+    end
+    out[#out + 1] = words
   end
   return table.concat(out, "\n")
 end
@@ -83,13 +95,29 @@ local function keep(turn: AgentService.Turn, kept: Kept): (true) | (nil, Failure
   return turn:remember(text)
 end
 
+--- Returns true if the setting `tools` of `turn` has the word `kind`.
+local function has_tools(turn: AgentService.Turn, kind: string): boolean
+  return (" " .. (turn.settings["tools"] or "") .. " "):find(" " .. kind .. " ", 1, true) ~= nil
+end
+
 --- Returns the words that start Claude Code for `turn`.
 local function words_for(turn: AgentService.Turn): {string}
   local words: mut {string} = table.move(IN_FOLDER, 1, #IN_FOLDER, 1, {})
   words[#words + 1] = turn.settings["dir"] or ""
   table.move(WORDS, 1, #WORDS, #words + 1, words)
-  local kind = if turn.settings["tools"] == "own" then OWN else NONE end
+  local own, machine = has_tools(turn, "own"), has_tools(turn, "machine")
+  local kind = if own then OWN else NONE end
   table.move(kind, 1, #kind, #words + 1, words)
+  if machine then table.move(MACHINE, 1, #MACHINE, #words + 1, words) end
+  local settings: mut {string: Json.Value} = {}
+  -- Without its own tools, it would still put a file in the place of `@/path` in a text.
+  if not own then settings["permissions"] = { deny = Json.array({ "Read" }) } end
+  -- The machine says how long its tools can take.
+  if machine then settings["env"] = { MCP_TOOL_TIMEOUT = "100000000" } end
+  if next(settings) ~= nil then
+    local text = assert(Json.encode(settings))
+    words[#words + 1] = "--settings=" .. text
+  end
   local model, effort = turn.settings["model"] or "", turn.settings["effort"] or ""
   if model ~= "" then words[#words + 1] = "--model=" .. model end
   if effort ~= "" then words[#words + 1] = "--effort=" .. effort end
@@ -104,9 +132,10 @@ local function tell(turn: AgentService.Turn, content?: Json.Value): (true) | (ni
     local block = object(item)
     local told, why: true?, Failure? = true, nil
     if block["type"] == "tool_use" then
-      told, why = turn:call(Json.string_of(block["id"]) or "", Json.string_of(block["name"]) or "", object(block["input"]))
+      local name = Json.string_of(block["name"]) or ""
+      told, why = turn:call(Json.string_of(block["id"]) or "", if name:sub(1, #TOOL) == TOOL then name:sub(#TOOL + 1) else name end, object(block["input"]))
     elseif block["type"] == "tool_result" then
-      told, why = turn:result(Json.string_of(block["tool_use_id"]) or "", text_of(block["content"]), block["is_error"] == true)
+      told, why = turn:result(Json.string_of(block["tool_use_id"]) or "", text_of(turn, block["content"]), block["is_error"] == true)
     end
     if told == nil then return nil, why! end
   end
@@ -125,6 +154,28 @@ local function ask(turn: AgentService.Turn, program: Program.Running, turns: Pol
     else { behavior = "deny", message = if verdict.words ~= "" then verdict.words else "The user does not allow this call." end } end
   -- If Claude Code is gone, the next read says so.
   local _, _ = send(program, turns, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = answer } })
+end
+
+--- Passes the message of MCP in `line` to the machine, and gives Claude Code the answer.
+local function pass(turn: AgentService.Turn, program: Program.Running, turns: Poll.Lock, line: Object)
+  local message = object(object(line["request"])["message"])
+  local answer: mut {string: Json.Value} = {}
+  local got, why = turn:mcp(message)
+  if got ~= nil then
+    answer = Retold.copy(got)
+  elseif why.kind == "cancelled" then
+    return
+  elseif message["method"] == "tools/call" then
+    -- The model reads this one.
+    answer["result"] = { content = Json.array({ { type = "text", text = tostring(why) } }), isError = true }
+  else
+    answer["error"] = { code = -32000, message = tostring(why) }
+  end
+  local id = message["id"]
+  -- Claude Code waits for an answer to a notification too.
+  if id == nil then answer = { result = NOTHING } end
+  answer["jsonrpc"], answer["id"] = "2.0", if id == nil then 0 else id end
+  local _, _ = send(program, turns, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = { mcp_response = answer } } })
 end
 
 local COUNTS <const>: {string} = { "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "costUSD" }
@@ -186,7 +237,7 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
     if text == false then
       return nil, Failure.new("Claude Code ended: " .. program:last_words())
     end
-    local line, garbled = Json.decode_object(text)
+    local line, garbled = Json.decode_object(text, { null_value = Json.null })
     -- It can be the line that ends the answer, or a question. Other words are not for this program.
     if line == nil and text:sub(1, 1) == "{" then
       return nil, Failure.within(garbled, "a line of Claude Code")
@@ -219,6 +270,10 @@ local function follow(turn: AgentService.Turn, program: Program.Running, turns: 
       asking[Json.string_of(line["request_id"]) or ""] = Poll.spawn(function()
         ask(turn, program, turns, line)
       end)
+    elseif kind == "control_request" and object(line["request"])["subtype"] == "mcp_message" then
+      asking[Json.string_of(line["request_id"]) or ""] = Poll.spawn(function()
+        pass(turn, program, turns, line)
+      end)
     elseif kind == "control_cancel_request" then
       local task = asking[Json.string_of(line["request_id"]) or ""]
       if task ~= nil then task:cancel() end
@@ -247,13 +302,26 @@ end
 function ClaudeService.agent(start: Program.Start): AgentService.Agent
   return {
     settings = { tools = "own" },
-    tools = { "own" },
+    tools = { "own", "machine" },
     answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+      local content, unread = turn:content()
+      if content == nil then return nil, unread end
+      local machine = has_tools(turn, "machine")
+      if machine then
+        -- Without its tools, the model would answer as if it had none.
+        local there, absent = turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" })
+        if there == nil then return nil, absent end
+      end
       local program, why = start(words_for(turn))
       if program == nil then return nil, Failure.within(why, "Claude Code did not start") end
       local _closed <close> = Defer.new(function() local _, _ = program:close() end)
       local turns = Poll.lock("claude_service: a write outside a task")
-      local sent, unsent = send(program, turns, { type = "user", message = { role = "user", content = Json.array({ { type = "text", text = turn.text } }) } })
+      if machine then
+        local begun, unbegun = send(program, turns, { type = "control_request", request_id = "start",
+          request = { subtype = "initialize", sdkMcpServers = Json.array({ "machine" }) } })
+        if begun == nil then return nil, unbegun end
+      end
+      local sent, unsent = send(program, turns, { type = "user", message = { role = "user", content = Json.array(content) } })
       if sent == nil then return nil, unsent end
       return follow(turn, program, turns)
     end,

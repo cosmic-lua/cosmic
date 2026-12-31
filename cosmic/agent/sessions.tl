@@ -68,7 +68,7 @@
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
---- Its log is in `logs`, in pieces with the offset of each (at).
+--- Its log is in `logs`, in pieces with the offset of each (at), and its images are in `files`.
 ---
 --- A database of another version is refused: move it away or delete it, and the next run makes a new one.
 ---
@@ -179,6 +179,8 @@ local record Sessions
     archived: boolean
     --- The settings, by name.
     settings: {string: string}
+    --- Whether an answer that is still to come can have the tools of this machine. `settings` counts for the next one.
+    machine: boolean
   end
 
   --- One tool call's output, as [`Sessions.output`] keeps it.
@@ -277,7 +279,7 @@ local record Sessions
 end
 
 --- The version of the schema. Raise it with each change of [`SCHEMA`].
-local VERSION <const> = 14
+local VERSION <const> = 16
 
 --- The schema of a new database. There are no steps from an older one ([`outdated`]).
 local SCHEMA <const> = [[
@@ -315,7 +317,8 @@ CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES s
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
   read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
-  settings TEXT NOT NULL);
+  settings TEXT NOT NULL, machine INTEGER NOT NULL);
+CREATE TABLE files (session TEXT NOT NULL REFERENCES sessions (id), name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, name));
 CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
 
@@ -407,7 +410,7 @@ function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: 
 end
 
 --- Creates a new session in `cwd` with `model` at `seconds` (Unix time), copying session `from` atomically in one
---- transaction. Copies its messages, tool outputs (so an unfinished turn settles the same way), pushed branches, and
+--- transaction. Copies its messages, their images, tool outputs (so an unfinished turn settles the same way), pushed branches, and
 --- whether its last turn ended. Returns the new id, or nil and a failure.
 function Sessions.fork(db: Sqlite.Handle, from: string, cwd: string, model: string, seconds: integer): (string) | (nil, Failure)
   local made: string? = nil
@@ -424,6 +427,7 @@ function Sessions.fork(db: Sqlite.Handle, from: string, cwd: string, model: stri
     made = id
     for _, copy in ipairs({
         "INSERT INTO messages (session, seq, message, at, model) SELECT ?2, seq, message, at, model FROM messages WHERE session = ?1",
+        "INSERT INTO files (session, name, bytes) SELECT ?2, name, bytes FROM files WHERE session = ?1",
         "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1",
         "INSERT INTO allowed (session, does, given, times) SELECT ?2, does, given, times FROM allowed WHERE session = ?1 ORDER BY id" }) do
       local copied, copy_why = db:run(copy, { { text = from }, { text = id } })
@@ -528,18 +532,18 @@ end
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
   local ending = served.ending
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11]],
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11, machine = ?12]],
     { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
       { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
       if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
-      { integer = if served.archived then 1 else 0 end }, { integer = served.settled } })
+      { integer = if served.archived then 1 else 0 end }, { integer = served.settled }, { integer = if served.machine then 1 else 0 end } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
@@ -548,7 +552,7 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if text is string then asked[#asked + 1] = text end
     end
     local questions: mut {{string: Json.Value}} = {}
-    for _, one in ipairs(assert(Json.decode_array(row:text(7)))) do
+    for _, one in ipairs(assert(Json.decode_array(row:text(7), { null_value = Json.null }))) do
       local question = Json.object_of(one)
       if question ~= nil then questions[#questions + 1] = question end
     end
@@ -557,9 +561,30 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if value is string then settings[name] = value end
     end
     out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), settled = row:integer(11), open = row:integer(5) == 1,
-      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings }
+      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings,
+      machine = row:integer(12) == 1 }
   end
   return out
+end
+
+--- Keeps `bytes` as the file `name` of session `id`, in place of what it had.
+function Sessions.write_file(db: Sqlite.Handle, id: string, name: string, bytes: string): (true) | (nil, Failure)
+  return db:run("INSERT OR REPLACE INTO files (session, name, bytes) VALUES (?1, ?2, ?3)", { { text = id }, { text = name }, Sqlite.blob(bytes) })
+end
+
+--- Returns the bytes of the file `name` of session `id`, or false if there is none.
+function Sessions.read_file(db: Sqlite.Handle, id: string, name: string): (string | false) | (nil, Failure)
+  local row, why = db:one("SELECT bytes FROM files WHERE session = ?1 AND name = ?2", { { text = id }, { text = name } })
+  if row ~= nil then return row:bytes(1) end
+  if why ~= nil then return nil, why end
+  return false
+end
+
+--- Returns the names of the files of session `id`, sorted.
+function Sessions.files(db: Sqlite.Handle, id: string): ({string}) | (nil, Failure)
+  return db:map("SELECT name FROM files WHERE session = ?1 ORDER BY name", { { text = id } }, function(row: Sqlite.Row): string
+    return row:text(1)
+  end)
 end
 
 --- Adds `bytes` to the log of session `id`, whose size is `at` before that.
@@ -601,7 +626,7 @@ function Sessions.delete(db: Sqlite.Handle, id: string): (true) | (nil, Failure)
         "INSERT INTO outputs_fts (outputs_fts, rowid, text) SELECT 'delete', number, text FROM outputs WHERE session = ?1",
         "DELETE FROM outputs WHERE session = ?1", "DELETE FROM messages WHERE session = ?1", "DELETE FROM requests WHERE session = ?1",
         "DELETE FROM pushed WHERE session = ?1", "DELETE FROM allowed WHERE session = ?1", "DELETE FROM served WHERE session = ?1",
-        "DELETE FROM logs WHERE session = ?1",
+        "DELETE FROM logs WHERE session = ?1", "DELETE FROM files WHERE session = ?1",
         "DELETE FROM sessions WHERE id = ?1" }) do
       local done, why = db:run(sql, { { text = id } })
       if done == nil then return nil, why end
@@ -681,6 +706,24 @@ function Sessions.output(db: Sqlite.Handle, id: string, o: Sessions.Output): (st
       { integer = if o.is_error then 1 else 0 end }, call, { text = own } })
   if not ok then return nil, why end
   return own
+end
+
+--- Returns the line that says to the model where the whole of a result is that it reads a part of: the output `id`. It
+--- goes before the part, so a model that reads only the top does not fetch it again. Printing it whole truncates it
+--- again, so the line tells the model to inspect it in the snippet.
+function Sessions.pointer(id: string): string
+  return "[The whole output is kept as output " .. id .. ": in run, Host.output(\"" .. id ..
+    "\") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
+    "it is cut again.]\n"
+end
+
+--- Returns true if `text` begins with the line of [`Sessions.pointer`] for an output of session `id`.
+function Sessions.points(db: Sqlite.Handle, id: string, text: string): (boolean) | (nil, Failure)
+  local output = text:match("^%[The whole output is kept as output (%w+):")
+  if output == nil then return false end
+  local found, why = db:rows("SELECT 1 FROM outputs WHERE session = ?1 AND id = ?2", { { text = id }, { text = output } })
+  if found == nil then return nil, why end
+  return #found > 0
 end
 
 --- Stores `text` as the portion of output `id` that the model read, when less than the full output was shown.
