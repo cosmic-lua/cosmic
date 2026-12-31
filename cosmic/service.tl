@@ -16,9 +16,10 @@
 --- tested alone, and one part can be a folder in another.
 ---
 --- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
---- - [`Service.log`] is a text that only grows. A reader at its end waits for more. [`Service.kept_log`] keeps it in a file.
+--- - [`Service.log`] is a text that only grows. A reader at its end waits for more.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
+--- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
 
 local Directory = require("cosmic.directory")
@@ -40,23 +41,17 @@ local class Log
   mut over: boolean
   --- Why it failed, if it did.
   mut why?: Failure
-  --- Where it is kept, if it is.
-  path?: string
   --- Wakes the readers that wait.
   grown: Poll.Notifier
 
-  --- Adds `text`, and wakes the readers that wait. Returns nil and a Failure if the text cannot be written to the log's
-  --- file. The readers have it even then. Raises if the log has ended.
-  function append(self, text: string): (true) | (nil, Failure)
+  --- Adds `text`, and wakes the readers that wait. Raises if the log has ended.
+  function append(self, text: string)
     if self.over then error("service: a log that has ended takes no more", 2) end
-    if text == "" then return true end
+    if text == "" then return end
     self.pieces[#self.pieces + 1] = text
     self.starts[#self.starts + 1] = self.size
     self.size = self.size + #text
     self.grown:notify_all()
-    local path = self.path
-    if path == nil then return true end
-    return Fs.append(path, text, 0x180)
   end
 
   --- Ends the log. A reader that has all of it then finds its end, or fails with `why`. A second call does nothing.
@@ -159,28 +154,9 @@ function Service.folder(entries: {string: Service.At}, others?: Service.Others):
   end
 end
 
-local function new_log(path?: string): Log
-  return { pieces = {}, starts = {}, size = 0, over = false, why = nil, path = path, grown = Poll.notifier() }
-end
-
 --- Returns a new, empty log, in a task of [`Poll.run`].
 function Service.log(): Service.Log
-  return new_log()
-end
-
---- Returns the log that is kept in the file `path`, in a task of [`Poll.run`]. It starts with what the file has, and
---- each piece is added to the file. So it has the same bytes at the same offsets after the program starts again. Returns
---- nil and a Failure if the file is there and cannot be read.
-function Service.kept_log(path: string): (Service.Log) | (nil, Failure)
-  local log = new_log(path)
-  local there, unknown = Fs.status(path)
-  if there == nil then return nil, unknown end
-  if not there.exists then return log end
-  local text, why = Fs.read(path)
-  if text == nil then return nil, why end
-  if text ~= "" then
-    log.pieces[1], log.starts[1], log.size = text, 0, #text
-  end
+  local log: Log = { pieces = {}, starts = {}, size = 0, over = false, why = nil, grown = Poll.notifier() }
   return log
 end
 
@@ -265,10 +241,10 @@ function Service.socket(name: string): (string) | (nil, Failure)
 end
 
 --- Listens at `address`, or else at [`Service.socket`] of `name`, and serves what `make` returns until SIGHUP, SIGINT or
---- SIGTERM comes. It then closes the socket and returns true. Returns nil and a Failure if it cannot listen, such as when
+--- SIGTERM comes. It then closes the socket and returns true. Returns nil and a Failure if `make` does, or if it cannot listen, such as when
 --- another service already listens there. `make` runs in a task of [`Poll.run`]. `ends` is called last, to end the tasks
 --- that the service started, and this call waits until they have ended.
-function Service.run(name: string, make: function(): Service.At, ends?: function(), address?: Net.Address): (true) | (nil, Failure)
+function Service.run(name: string, make: function(): (Service.At) | (nil, Failure), ends?: function(), address?: Net.Address): (true) | (nil, Failure)
   local trouble: Failure? = nil
   Poll.within(function()
     local guard, unguarded = Signal.guard()
@@ -286,7 +262,12 @@ function Service.run(name: string, make: function(): Service.At, ends?: function
       end
       at = Net.unix(path)
     end
-    local files, why = Directory.listen(at, make(), { stale = "replace" })
+    local part, unmade = make()
+    if part == nil then
+      trouble = unmade
+      return
+    end
+    local files, why = Directory.listen(at, part, { stale = "replace" })
     if files == nil then
       trouble = why
     else

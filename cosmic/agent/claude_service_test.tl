@@ -24,7 +24,7 @@ local AFTER <const> = [[
 {"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":[{"type":"text","text":"a b"}],"is_error":false}]},"parent_tool_use_id":null,"session_id":"s1"}
 {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null}
 {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Two files."}},"parent_tool_use_id":null}
-{"type":"result","is_error":false,"result":"Two files.","session_id":"s1"}
+{"type":"result","is_error":false,"result":"Two files.","session_id":"s1","modelUsage":{"claude-x":{"inputTokens":4,"outputTokens":121,"cacheReadInputTokens":35085,"cacheCreationInputTokens":8069,"costUSD":0.002,"contextWindow":1000000}}}
 ]]
 
 --- Gives its lines in turn. After the question it waits for the answer.
@@ -53,7 +53,7 @@ local class Fake is Program.Running
     elseif bytes:find("broken", 1, true) ~= nil then
       self.out = '{"type":"result","is_error":true,"errors":["No conversation found"]}\n'
     elseif bytes:find("/context", 1, true) ~= nil then
-      self.out = '{"type":"result","is_error":false,"result":"3 tokens","session_id":"s1"}\n'
+      self.out = '{"type":"result","is_error":false,"result":"3 tokens","session_id":"s1","modelUsage":{"claude-x":{"inputTokens":6,"outputTokens":125,"cacheReadInputTokens":35085,"cacheCreationInputTokens":8069,"costUSD":0.0025,"contextWindow":1000000}}}\n'
     else
       self.out = BEFORE
     end
@@ -72,11 +72,11 @@ end
 local function served(tmp: string, body: function(string, {Fake}))
   Poll.run(function()
     local fakes: mut {Fake} = {}
-    local made = AgentService.new(ClaudeService.agent(function(words: {string}): (Program.Running) | (nil, Failure)
+    local made = assert(AgentService.new(ClaudeService.agent(function(words: {string}): (Program.Running) | (nil, Failure)
       local fake: Fake = { words = words, wrote = {}, out = "", closed = false, skip = nil }
       fakes[#fakes + 1] = fake
       return fake
-    end), tmp .. "/kept")
+    end), tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
     local id = assert(Fs.read(tmp .. "/n/new/ctl")):match("^id (%w+)")!
     body(tmp .. "/n/" .. id, fakes)
@@ -102,6 +102,10 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     assert(answer == "I look.\n\nTwo files.", answer)
     local first = fakes[1]!
     assert(first.closed)
+    local file <close> = assert(Fs.open_read(talk .. "/log"))
+    local log = file:read(10000)
+    if not (log is string) then error("no log") end
+    assert(log:find('"kind":"usage","model":"claude-x","input":4,"output":121,"cache_read":35085,"cache_write":8069,"cost_usd":0.002,"context":1000000}', 1, true) ~= nil, log)
     assert(first.wrote[1]!:find('"text":"look"', 1, true) ~= nil)
     assert(first.wrote[2]!:find('"behavior":"allow"', 1, true) ~= nil and first.wrote[2]!:find('"command":"ls"', 1, true) ~= nil)
     assert(has(first, "--permission-prompt-tool=stdio") and not has(first, "--tools="))
@@ -109,6 +113,11 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     assert(Fs.append(talk .. "/ctl", "tools none\nmodel opus\neffort low\ndir /tmp\n"))
     assert(Fs.append(talk .. "/cons", "/context"))
     assert(Fs.read(talk .. "/cons") == "3 tokens")
+    -- Claude Code counts from the start of the conversation. The log has what this answer used.
+    local again <close> = assert(Fs.open_read(talk .. "/log"))
+    local both = again:read(10000)
+    if not (both is string) then error("no log") end
+    assert(both:find('"model":"claude-x","input":2,"output":4,"cache_read":0,"cache_write":0,"cost_usd":0.0005,', 1, true) ~= nil, both)
     for _, word in ipairs({ "--resume=s1", "--tools=", "--model=opus", "--effort=low", "/tmp" }) do
       assert(has(fakes[2]!, word), word)
     end
@@ -125,7 +134,8 @@ local function test_an_error_and_a_stop(tmp: string)
       assert(Clock.sleep(Clock.ms(1)))
     end
     assert(Fs.append(talk .. "/ctl", "stop\n"))
-    assert(Fs.read(talk .. "/cons") == "I look.")
+    local cut, stopped = Fs.read(talk .. "/cons")
+    assert(cut == nil and tostring(stopped):find("stopped", 1, true) ~= nil)
     assert(fakes[2]!.closed)
   end)
 end
