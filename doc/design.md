@@ -2414,7 +2414,8 @@ A name marked intended is not a module yet.
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
   [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`],
   [`cosmic.volume`] and [`cosmic.browser`]. SSE is
-  [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
+  [`cosmic.web.sse`]. A UUID is [`Rand.uuid`], and a short
+  id that a person or a model names again is [`Rand.id`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
   and `literal`.
@@ -2689,6 +2690,7 @@ with the status `proposed`.
 [`lang/positions.tl`]: ../lang/positions.tl
 [`Net.listen`]: ../cosmic/net.tl
 [`Proc.find`]: ../cosmic/proc.tl
+[`Rand.id`]: ../cosmic/rand.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl
 [`Store.host_program`]: ../cosmic/store.tl
