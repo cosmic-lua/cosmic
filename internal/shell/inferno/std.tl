@@ -280,7 +280,7 @@ local function whatis(shell: Inferno, words: {Value}): string
       local there, _ = Fs.stat(shell.base:place(name))
       if there ~= nil and there.kind == "file" then at = name end
     else
-      at = shell.base.session.find(name, Shell.text(shell:get("PATH")[1] or ""), shell.base.cwd)
+      at = shell.base.session.find(name, Shell.text(shell:get("PATH")[1] or ""), shell.base.cwd, shell.base.names)
     end
     if at ~= nil then say(at) end
     if not found then

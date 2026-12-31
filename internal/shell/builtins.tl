@@ -17,6 +17,7 @@ local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
 local Test = require("internal.shell.test")
 local Unseen = require("internal.cosmic.unseen")
+local volume_calls = require("internal.cosmic.volume_calls")
 local sys = require("cosmic.sys")
 
 local type Command = Commands.Command
@@ -200,7 +201,7 @@ local function kind_of(shell: Shell, name: string): {what: string, path: string}
     local there, _ = Fs.stat(shell:place(name))
     if there ~= nil and there.kind == "file" then found = name end
   else
-    found = shell.session.find(name, shell:get("PATH") or "", shell.cwd)
+    found = shell.session.find(name, shell:get("PATH") or "", shell.cwd, shell.names)
   end
   if found == nil then return nil end
   return { what = name .. " is " .. found, path = found }
@@ -582,6 +583,37 @@ local function cd(shell: Shell, command: Command): integer
   return 0
 end
 
+--- Gives `shell` the mounts `names`. If its directory is not there any more, it is in the root.
+local function rename(shell: Shell, names: Environment.Names)
+  shell.names = names
+  local there, _ = Fs.stat(shell:place(shell.cwd))
+  if there ~= nil and there.kind == "dir" then return end
+  shell.cwd = "/"
+  shell:export("PWD", "/")
+end
+
+local function bind(shell: Shell, command: Command): integer
+  local options = command:options("")
+  local old, new = options.words[1], options.words[2]
+  if old == nil or new == nil or #options.words > 2 then command:misused("bind OLD NEW") end
+  local names = volume_calls.copy_names(shell.names)
+  local done, why = volume_calls.bind(shell:place(old), normal(shell:whole(new)), names)
+  if not done then command:stop(old .. " at " .. new .. ": " .. why) end
+  rename(shell, names)
+  return 0
+end
+
+local function unmount(shell: Shell, command: Command): integer
+  local options = command:options("")
+  local path = options.words[1]
+  if path == nil or #options.words > 1 then command:misused("unmount PATH") end
+  local names = volume_calls.copy_names(shell.names)
+  local done, why = volume_calls.unmount_at(normal(shell:whole(path)), names)
+  if not done then command:stop(path .. ": " .. why) end
+  rename(shell, names)
+  return 0
+end
+
 local function limits(shell: Shell, command: Command): integer
   local options = command:options("HSacfntu")
   local asked = 0
@@ -628,7 +660,7 @@ local BUILTINS: {string: Shells.Builtin} = {
   ["["] = test, test = test,
   ["break"] = leave_loop("break"), continue = leave_loop("continue"),
   export = declares(false), readonly = declares(true),
-  read = read, getopts = getopts, set = set, trap = trap, kill = kill, cd = cd,
+  read = read, getopts = getopts, set = set, trap = trap, kill = kill, cd = cd, bind = bind, unmount = unmount,
   pwd = function(shell: Shell, command: Command): integer
     local options = command:options("LP")
     command.out:write((if options:has("P") then real(shell.cwd) else shell.cwd end) .. "\n")

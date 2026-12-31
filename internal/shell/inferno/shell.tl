@@ -759,7 +759,7 @@ local class Inferno
     local instead = INSTEAD[name]
     local code = self:outside(function(): integer
       local base = self.base
-      if instead ~= nil and base.builtins[name] == nil and base.applet(name) == nil and base.session.find(name, base:get("PATH") or "", base.cwd) == nil then
+      if instead ~= nil and base.builtins[name] == nil and base.applet(name) == nil and base.session.find(name, base:get("PATH") or "", base.cwd, base.names) == nil then
         base:say(name .. ": this shell has no `" .. name .. "`; " .. instead)
         return 127
       end

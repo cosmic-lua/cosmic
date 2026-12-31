@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
 local Descriptor = require("internal.shell.descriptor")
 local Env = require("cosmic.env")
+local Environment = require("internal.shell.environment")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -76,10 +77,10 @@ function Programs.served(name: string): boolean
 end
 
 --- `path`, the value of `PATH`, with the directories that start from the shell's own told in full.
-local function whole_path(path: string, cwd: string): string
+local function whole_path(path: string, cwd: string, names: Environment.Names?): string
   local out: mut {string} = {}
   for _, dir in ipairs(String.split(path, ":")) do
-    out[#out + 1] = if dir == "" then cwd elseif dir:sub(1, 1) == "/" then dir else cwd .. "/" .. dir end
+    out[#out + 1] = Environment.reached(names, if dir == "" then cwd elseif dir:sub(1, 1) == "/" then dir else cwd .. "/" .. dir end)
   end
   return table.concat(out, ":")
 end
@@ -89,14 +90,14 @@ local STANDS_IN <const>: {string: boolean} = { git = true }
 
 --- Where `path`, a value of `PATH`, has the program `name` for one that starts in `cwd`, or nil. One of the system that `cosmic`
 --- stands in for is passed over in a directory of a volume, whose files it does not see.
-local function on_path(name: string, path: string, cwd: string): string?
+local function on_path(name: string, path: string, cwd: string, names: Environment.Names?): string?
   if name == "" then return nil end
-  local at, _ = Proc.find(name, whole_path(path, cwd))
+  local at, _ = Proc.find(name, whole_path(path, cwd, names))
   local mounted = Mounts.now
-  if at ~= nil and STANDS_IN[name] == true and mounted ~= nil and mounted.within(cwd) and not mounted.within(at) then
+  if at ~= nil and STANDS_IN[name] == true and mounted ~= nil and mounted.within(Environment.reached(names, cwd)) and not mounted.within(at) then
     return nil
   end
-  return at
+  return if at ~= nil then Environment.shown(at) else nil end
 end
 
 --- What an SQLite database begins with.
@@ -109,11 +110,11 @@ local function found(name: string, launch: Shells.Launch): string?
   if Programs.served(name) then return "/bin/" .. name end
   local path = if name:sub(1, 1) == "/" then name else launch.cwd .. "/" .. name end
   if name:find("/", 1, true) == nil then
-    local at = on_path(name, launch.env["PATH"] or "", launch.cwd)
+    local at = on_path(name, launch.env["PATH"] or "", launch.cwd, launch.names)
     if at == nil or not in_wasm then return at end
     path = at
   end
-  local file, _ = Fs.open_read(path)
+  local file, _ = Fs.open_read(Environment.reached(launch.names, path))
   if file == nil then return nil end
   local start, _ = file:read(#DATABASE)
   local _, _ = file:close()
@@ -249,7 +250,7 @@ local function held(launch: Shells.Launch): Shells.Launch
   for i, one in ipairs(launch.argv) do
     argv[#argv + 1] = if i == 1 then found(one, launch) or one else one end
   end
-  return { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {}, last = false }
+  return { argv = argv, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {}, last = false }
 end
 
 --- Has the program take the place of this process, the shell, which has nothing to do after it: in WebAssembly the shell
@@ -315,11 +316,11 @@ local function start(asked: Shells.Launch): integer?
     if at == nil then continue end
     if fd <= 2 then standard[fd] = at elseif fds[fd] == nil then fds[fd] = at end
   end
-  if launch.last and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
+  if launch.last and launch.names == nil and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
     become(words, env or launch.env, launch.cwd, standard)
   end
   local child, why = Child.start(words, {
-    env = env or launch.env, cwd = launch.cwd, fds = fds, timeout_ns = Child.FOREVER, process_group = launch.beside,
+    env = env or launch.env, cwd = Environment.reached(launch.names, launch.cwd), fds = fds, timeout_ns = Child.FOREVER, process_group = launch.beside,
     stdin = if standard[0] ~= nil then standard[0] else "null" end, stdout = if standard[1] ~= nil then standard[1] else "null" end,
     stderr = if standard[2] ~= nil then standard[2] else "null" end,
   })
@@ -345,26 +346,26 @@ function Programs.launch(launch: Shells.Launch): integer?
   local asked = launch
   if in_page and (name == "vi" or name == "vim" or name == "nano") then
     -- A page has no terminal to draw on; it edits a file in a window.
-    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
+    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
   end
-  if STANDS_IN[name] == true and on_path(name, launch.env["PATH"] or "", launch.cwd) == nil then
+  if STANDS_IN[name] == true and on_path(name, launch.env["PATH"] or "", launch.cwd, launch.names) == nil then
     local argv: mut {string} = { "cosmic" }
     for _, word in ipairs(launch.argv) do
       argv[#argv + 1] = word
     end
-    asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
+    asked = { argv = argv, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
   end
   return start(asked)
 end
 
 --- Where the program `name` is, or nil.
-function Programs.find(name: string, path: string, cwd: string): string?
+function Programs.find(name: string, path: string, cwd: string, names?: Environment.Names): string?
   if Programs.served(name) then return name end
   if name == "cosmic" then
     local own, _ = Proc.executable()
     return own
   end
-  local at = on_path(name, path, cwd)
+  local at = on_path(name, path, cwd, names)
   return if at == nil and STANDS_IN[name] == true then "cosmic " .. name else at end
 end
 
