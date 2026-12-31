@@ -175,6 +175,26 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
   end)
 end
 
+--- A long file comes in two reads, though the first bytes of it come with the open: the rest is not asked for in pieces.
+local function test_a_long_file_is_read_in_two(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    held.body = ("0123456789abcdef"):rep(1 << 16)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local far <close> = assert(Directory.mount(tmp .. "/far", counted(address, count)))
+    for _ = 1, 2 do
+      count.types = {}
+      assert(Fs.read(tmp .. "/far/body") == held.body)
+    end
+    local reads = 0
+    for _, kind in ipairs(count.types) do
+      if kind == ninep.Tread then reads = reads + 1 end
+    end
+    assert(reads == 2, tostring(reads) .. " reads")
+    far:close()
+    count.passes!:cancel()
+  end)
+end
+
 --- A wait for a file parks the task that asks, and not its program.
 local function test_a_clock_goes_on_beside_a_slow_read(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)

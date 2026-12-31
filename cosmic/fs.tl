@@ -204,22 +204,20 @@ local chunk_size = 1 << 16
 --- in a failure. The caller closes `fd`.
 local function read_fd(fd: integer, named: string, limit?: integer): (string) | (nil, Failure)
   -- A regular file says how big it is, so its bytes come in one read
-  -- into one string of that size; chunks follow only for whatever it
-  -- holds past that, or for a file that does not say (a pipe, /proc).
+  -- into one string of that size, or the rest in one more where a read
+  -- gave less, as of a file that a program serves; chunks follow only for
+  -- whatever it holds past that, or for a file that does not say (a pipe, /proc).
   local st, _ = sys.fstat(fd)
-  local ask = chunk_size
-  if st ~= nil and st.kind == "file" and st.size > chunk_size then
-    ask = st.size
-  end
+  local size = if st ~= nil and st.kind == "file" then st.size else 0 end
   local left = limit or math.maxinteger
   local parts: mut {string} = {}
   while left > 0 do
-    local chunk, why, errno = sys.read(fd, math.min(ask, left))
+    local chunk, why, errno = sys.read(fd, math.min(math.max(size, chunk_size), left))
     if chunk == nil then return nil, Failure.of_errno(errno, why, named) end
     if #chunk == 0 then break end
     parts[#parts + 1] = chunk
     left = left - #chunk
-    ask = chunk_size
+    size = size - #chunk
   end
   -- When one read gets the whole file, return that string without copying.
   if #parts == 1 then return parts[1] end
