@@ -48,6 +48,12 @@ local function test_a_prompt_goes_on_after_a_fault()
   assert(out:find("`help` describes the language\n; ; 1\n; ", 1, true) ~= nil, out)
 end
 
+local function test_help_knows_the_commands_of_the_language()
+  local out, _ = typed("help raise\nhelp cd\n", home_of())
+  assert(out:find("raise is a command of the shell itself: `help`", 1, true) ~= nil, out)
+  assert(out:find("cd is a command of the shell itself: `help`", 1, true) ~= nil, out)
+end
+
 local function test_a_prompt_ends_at_a_fault_where_it_is_asked_to()
   local out, status = typed("status bad\necho here\nflag e +\n~ a b\necho no\n", home_of())
   assert(status == 1)
