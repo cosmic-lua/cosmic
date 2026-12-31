@@ -193,6 +193,43 @@ local function test_a_mount_that_closes_first_sends_no_part(tmp: string)
   end)
 end
 
+local function test_an_open_that_is_given_up_leaves_the_text(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local closes: mut {boolean} = {}
+    local server <close> = assert(Directory.listen(address, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "slow" } end } end
+      return {
+        open = function(_: Directory.How): Directory.Open
+          Poll.shielded(function() assert(Clock.sleep(Clock.ms(60))) end)
+          return {
+            write = function(_: string): true return true end,
+            close = function(whole: boolean): true
+              closes[#closes + 1] = whole
+              return true
+            end,
+          }
+        end,
+      }
+    end))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", address))
+    local task = Poll.spawn(function()
+      local fd = sys.open(tmp .. "/m/slow", sys.O_WRONLY | sys.O_TRUNC)
+      assert(fd == nil)
+    end)
+    assert(Clock.sleep(Clock.ms(20)))
+    task:cancel()
+    local _, _ = task:join()
+    for _ = 1, 200 do
+      if #closes > 0 then break end
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(#closes == 1 and closes[1] == false, "it counts as whole")
+    mount:close()
+    server:close()
+  end)
+end
+
 local function test_a_size_that_raises_ends_no_server(tmp: string)
   Poll.run(function()
     local address = Net.unix(tmp .. "/s.sock")

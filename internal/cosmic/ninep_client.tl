@@ -306,14 +306,16 @@ local class Session
   end
 
   --- Closes `fid`, and waits for nothing.
-  function clunk(self, fid: integer)
+  function clunk(self, fid: integer, keeps: boolean)
     if self.gone then return end
-    local slot = self:send(function(tag: integer): string
+    local function clunk(tag: integer): string
       return ninep.encode(ninep.Tclunk, tag, { fid })
-    end)[1]!
+    end
+    local slots = if keeps then self:send(clunk) else self:send(part_of(fid), clunk) end
+    local slot = slots[#slots]!
     if slot.unsent ~= nil then
       self.overdue = true
-      self:clunk_later(fid, true)
+      self:clunk_later(fid, keeps)
     else
       slot.after = function() self:free_fid(fid) end
     end
@@ -486,7 +488,7 @@ local class Remote is FileTree.Open
       if known ~= nil and known.steady then
         self.session:clunk_later(self.fid, true)
       else
-        self.session:clunk(self.fid)
+        self.session:clunk(self.fid, true)
       end
       return true
     end
@@ -603,7 +605,7 @@ local class Client is FileTree.Tree
     local settled = false
     -- A kill ends the task as it waits, and the file may be open by then.
     local _ <close> = Defer.new(function()
-      if not settled then session:clunk(fid) end
+      if not settled then session:clunk(fid, false) end
     end)
     local slots = session:send(table.unpack(makes))
     local later: Slot? = nil
@@ -632,7 +634,8 @@ local class Client is FileTree.Tree
       return replies, session, fid, later
     end
     if errno == sys.EINTR or (first ~= nil and first.type == ninep.Rwalk and #first.qids == #walks[1]!) then
-      session:clunk(fid)
+      -- An open that was given up can still empty the file.
+      session:clunk(fid, false)
     elseif not session.gone then
       session:free_fid(fid)
     end
@@ -675,12 +678,12 @@ local class Client is FileTree.Tree
         return entries_at(tag, fid)
       end))
       if more == nil then
-        session:clunk(fid)
+        session:clunk(fid, true)
         return nil, why, errno
       end
       reply = more
     end
-    session:clunk(fid)
+    session:clunk(fid, true)
     return names
   end
 

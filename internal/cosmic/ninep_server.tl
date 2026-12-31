@@ -355,7 +355,7 @@ local class Session
     elseif kind == ninep.Tlopen then
       self:open(lane, path, message)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
-      if kind == ninep.Twrite then lane.lacks = true end
+      if kind == ninep.Twrite and lane.writes_it then lane.lacks = true end
       self:refuse(tag, EINVAL)
     elseif ((kind == ninep.Tread or kind == ninep.Treaddir) and not lane.reads_it) or
         (kind == ninep.Twrite and not lane.writes_it) then
