@@ -6,7 +6,7 @@ local Fuzz = require("cosmic.fuzz")
 local ninep = require("internal.cosmic.ninep")
 
 --- The types of message, for a frame with a good head.
-local TYPES <const> = { 7, 12, 13, 24, 25, 26, 27, 40, 41, 50, 51, 100, 101, 104, 105, 107, 108, 109, 110, 111, 116,
+local TYPES <const> = { 7, 12, 13, 24, 25, 26, 27, 40, 41, 50, 51, 72, 73, 74, 75, 76, 77, 100, 101, 104, 105, 107, 108, 109, 110, 111, 116,
   117, 118, 119, 120, 121, 250 }
 
 --- Returns bytes that are often a frame: a size and a type that hold, and any body.
