@@ -2,7 +2,7 @@
 """A disk for a cosmic machine: a folder of this computer, served in 9P2000.L.
 
     python3 disk.py FOLDER SOCKET        serves FOLDER at the Unix socket SOCKET
-    python3 disk.py FOLDER --offer NAME  offers FOLDER as NAME.disk at host.sock
+    python3 disk.py FOLDER --offer NAME  offers FOLDER to the host as NAME.disk, in the sockets folder
 
 `cosmic machine --disk SOCKET` then has the folder at /n/NAME. With
 --offer, a host or `cosmic machine --to` gives it to the app of

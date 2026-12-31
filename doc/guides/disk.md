@@ -45,10 +45,10 @@ The app of use.cosmic.as on a Mac has two folders of disks:
 
 - the folder `n` in the folder of the environment. Put `NAME.db` or
   `NAME.sock` there;
-- the names that programs offer to the host. A program offers a disk as
-  `NAME.disk` at `~/.local/state/cosmic-host/host.sock`, with the lines
-  of [host.md](host.md#more-sockets). When the app opens it, the bytes of
-  the connection are 9P2000.L.
+- the names that programs offer to the host. A program offers a disk by
+  listening at `NAME.disk.sock` in the sockets folder,
+  `~/.local/state/cosmic-host/sockets` ([host.md](host.md#more-sockets)).
+  When the app opens it, the bytes of the connection are 9P2000.L.
 
 In both cases the app has the disk at `/n/NAME` while the machine runs.
 
@@ -183,7 +183,8 @@ python3 disk.py FOLDER --offer NAME
 ```
 
 The first serves the folder at the socket, for `cosmic machine --disk
-SOCKET`. The second offers it as `NAME.disk` at `host.sock`, for the app.
+SOCKET`. The second listens at `NAME.disk.sock` in the sockets folder, for
+the app.
 
 It has none of the extensions of cosmic. It keeps the locks itself, for
 its clients. So two machines that run SQLite on one database of the
@@ -217,8 +218,9 @@ import tree
 tree.offer({"notes.disk": tree.serving(Notes()), "agent-notes": serve_agent})
 ```
 
-`offer` offers the names again when the host starts again. disk.py uses
-the messages of tree.py, its `listen` and its `offer`.
+`offer` listens at `NAME.sock` in the sockets folder for each name, so a
+host that starts later has them too. disk.py uses the messages of tree.py,
+its `listen` and its `offer`.
 
 [`cosmic.directory`]: ../../cosmic/directory.tl
 [`cosmic.disk`]: ../../cosmic/disk.tl

@@ -2,7 +2,7 @@
 """A disk for a cosmic machine whose files are not a folder of this computer: a tree, served in 9P2000.L.
 
     python3 tree.py SOCKET        serves a tree in memory at the Unix socket SOCKET
-    python3 tree.py --offer NAME  offers it as NAME.disk at host.sock
+    python3 tree.py --offer NAME  offers it to the host as NAME.disk, in the sockets folder
 
 A program that has files of its own (a service, a database, a list)
 gives them to the machine as a tree: an object with the methods below.
@@ -28,14 +28,18 @@ A tree has these methods (a node is any object of the tree):
   lock                         a lock that each message holds
 
 Memory, below, is a tree; disk.py serves a folder with the same parts:
-the messages of 9P (pack, unpack, Server), listen, and offer.
+the messages of 9P (pack, unpack, Server), listen, and offer. A program
+offers a socket to a host of the page (doc/guides/host.md) by listening
+at NAME.sock in the sockets folder, ~/.local/state/cosmic-host/sockets.
 
 Standard library only; Python 3.9 or later.
 """
 
+import atexit
 import errno
 import json
 import os
+import signal
 import socket
 import struct
 import sys
@@ -45,7 +49,7 @@ import time
 VERSION = "9P2000.L"
 NOFID = 0xFFFFFFFF
 MOST = 1 << 24
-HOST = "~/.local/state/cosmic-host/host.sock"
+SOCKETS = "~/.local/state/cosmic-host/sockets"
 
 # Linux's numbers of the errnos, which 9P2000.L sends; EIO for any other.
 LINUX = {
@@ -237,60 +241,69 @@ def serve(server):
     threading.Thread(target=server.serve, daemon=True).start()
 
 
-def listen(make, path):
-    """Serves each connection to the Unix socket `path` with make(conn), a Server. Says `path` when it listens."""
+def listening(path):
+    """A listener at the Unix socket `path`, in place of a socket file that is there. Only this user can connect.
+    A path too long for a socket is bound by its name, from its folder."""
     if os.path.exists(path):
         os.unlink(path)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(path)
+    if len(os.fsencode(path)) < 100:
+        listener.bind(path)
+    else:
+        here = os.getcwd()
+        os.chdir(os.path.dirname(path) or ".")
+        try:
+            listener.bind(os.path.basename(path))
+        finally:
+            os.chdir(here)
     os.chmod(path, 0o600)
     listener.listen()
+    return listener
+
+
+def listen(make, path):
+    """Serves each connection to the Unix socket `path` with make(conn), a Server. Says `path` when it listens."""
+    listener = listening(path)
     print(path, flush=True)
     while True:
         conn, _ = listener.accept()
         serve(make(conn))
 
 
-def offer_once(names, path):
-    """Offers `names` ({name: take(conn)}) at the host's socket `path`, and calls take for each connection
-    that the host opens. Returns when the host ends the control connection."""
-    control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    control.connect(path)
-    control.sendall((json.dumps({"offers": list(names)}) + "\n").encode())
-    for line in control.makefile("rb"):
-        try:
-            asked = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(asked, dict) or "open" not in asked:
-            continue
-        take = names.get(asked.get("name"))
-        if take is None:
-            log(f"the host opened {asked.get('name')!r}, which is not offered")
-            continue
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.connect(path)
-        conn.sendall((json.dumps({"opened": asked["open"]}) + "\n").encode())
-        take(conn)
+def offer(names, folder=None):
+    """Offers `names` ({name: take(conn)}) to the hosts of the page until the program ends: listens at
+    NAME.sock in the sockets folder, `folder` or SOCKETS, and calls take for each connection there. take
+    must return soon. A host has each name while its socket file is there, also one that starts later.
+    The folder must be private to this user, as each socket in it goes to the page."""
+    folder = os.path.expanduser(folder or SOCKETS)
+    os.makedirs(folder, 0o700, exist_ok=True)
+    st = os.stat(folder)
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise PermissionError(f"{folder} is not private to this user")
+    # All are bound before any connection is served, as a long path binds from its folder.
+    listeners = []
+    for name, take in names.items():
+        path = os.path.join(folder, name + ".sock")
+        listeners.append((listening(path), take))
+        atexit.register(lambda path=path: os.path.exists(path) and os.unlink(path))
 
+    def accept(listener, take):
+        while True:
+            conn, _ = listener.accept()
+            take(conn)
 
-def offer(names, path=None, again=2.0):
-    """Offers `names` ({name: take(conn)}) at host.sock (COSMIC_HOST_SOCKET, or `path`) until the program
-    ends: a host that is not there yet, or that starts again, gets the offer when it listens."""
-    path = os.path.expanduser(path or os.environ.get("COSMIC_HOST_SOCKET") or HOST)
-    waiting = False
+    for listener, take in listeners:
+        threading.Thread(target=accept, args=(listener, take), daemon=True).start()
+    # So that the socket files go also at a SIGTERM, but not where SIGTERM is ignored, as nohup has it.
+    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+        def end(*_):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one, as to the whole group, ends nothing more
+            sys.exit()
+
+        signal.signal(signal.SIGTERM, end)
+    log(f"offers {' and '.join(names)} in {folder}")
     while True:
-        try:
-            if not waiting:
-                log("offers " + " and ".join(names))
-            offer_once(names, path)
-            waiting = False
-            log("the host ended the offer")
-        except OSError as e:
-            if not waiting:
-                log(f"no host at {path} yet ({e}); waiting for it")
-                waiting = True
-        time.sleep(again)
+        time.sleep(3600)
 
 
 # -- a tree

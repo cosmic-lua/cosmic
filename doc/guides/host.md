@@ -138,54 +138,48 @@ also end when the host does, by Ctrl-C or because its terminal closes.
 
 ## more sockets
 
-A program of this user can offer more sockets at the Unix socket
-`~/.local/state/cosmic-host/host.sock`. The host listens there once its
-port listens. The folder must belong to this user, and its group and
-others must not write to it. The socket has mode 0600. A host does not
-take the socket of another host that still listens there. Each line is
-a JSON object.
-
-- The first line `{"offers": ["proxy"]}` makes the connection a control.
-  A later line `{"offers": [...]}` changes the names. The names go when
-  the control ends. The first control that offers a name has it.
-- When the page opens `proxy`, the host sends
-  `{"open": "ID", "name": "proxy"}` on that control. ID is a random
-  string of 1 to 64 characters, so that no other program can take the
-  connection.
-- The program then makes a new connection to `host.sock`, and sends
-  `{"opened": "ID"}` there. After that line, the bytes are those of the
-  socket.
-- Or the program sends `{"refused": "ID", "error": "why"}` on the same
-  control. The page then sees the end of its WebSocket. If the control
-  ends first, the open fails at once.
+A program of this user gives a socket by listening at `NAME.sock` in the
+sockets folder, `~/.local/state/cosmic-host/sockets`. The page gets it
+as `NAME`, also when the program starts after the host. The name goes
+when the socket file goes. The host makes the folder with mode 0700. It
+does not start if another user owns the folder, or if its group or
+others can write to it. So a program needs no protocol, no option of
+the host, and no new start of the host. A program removes its socket
+file when it ends, or the page still has the name, and an open fails.
 
 A name is a letter or a digit, and then at most 63 more of those, `.`,
-`_` or `-`. The host leaves out any other name. A first line that is
-not one of the two above, or that does not come in 20 seconds, ends
-the connection. A line has at most 64 KiB.
-
-So a proxy that listens at a Unix socket elsewhere needs only a small
-program that offers it, and no `--socket` and no new start of the host.
+`_` or `-`.
 
 A name that ends in `.disk` is a disk: its bytes are 9P2000.L. The app
 of use.cosmic.as has the disk `NAME.disk` at `/n/NAME`
-([disk.md](disk.md)). [disk.py](disk.py) offers a folder in this way.
+([disk.md](disk.md)). [disk.py](disk.py) gives a folder in this way.
 
 `--to PATH` gives the same sockets to a program that listens at the Unix
-socket `PATH`, such as the app of use.cosmic.as on a Mac. The host is
-then the program that offers, with the same lines: it connects to
-`PATH`, offers all its names there, and offers again when they change.
-It connects again each time that program goes. The listener gets every
-socket, so the host connects only if the folder of `PATH` belongs to
-this user and its group and others cannot write to it.
-`cosmic machine --to PATH` does this with no page.
+socket `PATH`, such as the app of use.cosmic.as on a Mac, which cannot
+read the sockets folder. Each line is a JSON object.
+
+- The host connects to `PATH`, and sends `{"offers": ["proxy"]}` with
+  all its names. It sends the names again when they change.
+- To open `proxy`, the listener sends `{"open": "ID", "name": "proxy"}`
+  there. ID is a string of 1 to 64 characters.
+- The host then makes a new connection to `PATH`, and sends
+  `{"opened": "ID"}` there. After that line, the bytes are those of the
+  socket.
+- Or the host sends `{"refused": "ID", "error": "why"}` on the first
+  connection, if it cannot connect to `proxy`.
+
+A line has at most 64 KiB. The host connects again each time the
+listener goes. The listener gets every socket, so the host connects
+only if the folder of `PATH` belongs to this user and its group and
+others cannot write to it. `cosmic machine --to PATH` does this with no
+page.
 
 ## what a host can leave out
 
 - `connect`, if no program of the page asks for a socket by its path.
 - `computer`, if the page needs no program of the computer. `/sockets`
   then does not name it.
-- All other sockets, `host.sock` and `--to`.
+- All other sockets: `--socket`, the sockets folder and `--to`.
 - The fields and lines of [`cosmic.machine`] that are not on this page:
   `terminal`, `key`, `service` and `sign`. The page does not send them.
 - The code and the passkey, if something in front of the host already
@@ -210,8 +204,8 @@ Both hosts keep the keys in the same file, so a passkey of one signs in
 at the other. Like the reference host, it has no socket `computer`, and
 `WebSocket` is the part of RFC 6455.
 
-[programs.py](programs.py) beside it offers programs of the computer
-at `host.sock`, to either host. Each connection starts the program, and
+[programs.py](programs.py) beside it gives programs of the computer
+in the sockets folder, to either host. Each connection starts the program, and
 the program ends with the connection. Its `PROGRAMS` has Claude Code
 without its tools, as the socket `claude`, for the agent of the page:
 

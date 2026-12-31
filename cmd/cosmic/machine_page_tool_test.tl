@@ -57,7 +57,7 @@ local function test_carries_much(tmp: string) Cases.carries_much(start, tmp) end
 --- The bytes of a Unix socket reach the page, and the end of each direction does too.
 local function test_carries_a_socket(tmp: string) Cases.carries_a_socket(start, tmp, "computer") end
 
---- A program of this user offers sockets at `host.sock`, and the page and the program at `--to` reach them.
+--- A program of this user listens in the sockets folder, and the page and the program at `--to` reach it.
 local function test_offers_sockets(tmp: string) Cases.offers_sockets(start, tmp) end
 
 --- A page that goes away ends the connection of its socket, also if the other end is silent. A reply

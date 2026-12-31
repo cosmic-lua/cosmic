@@ -3,6 +3,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -25,24 +26,51 @@ Test.policy{
 local LONG <const> = Clock.seconds(60)
 
 --- Serves a tree in memory with tree.py, mounts it at `tmp`/n for children, and runs `body` with the folder of the disk.
-local function serving(tmp: string, body: function(disk: string))
+--- With `offered`, tree.py offers it as `t.disk` in the sockets folder of its home folder, and the socket file goes when
+--- it ends.
+local function serving(tmp: string, body: function(disk: string), offered?: boolean)
   unix_socket.skip_if_refused(tmp)
   local folder = assert(Fs.mkdtemp("cosmic-tree-py-"))
   assert(Fs.mkdirs(tmp .. "/n"))
   local python = assert(Proc.find("python3"))
+  local tree = assert(Fs.absolute("doc/guides/tree.py"))
+  local sockets = folder .. "/.local/state/cosmic-host/sockets"
+  local at = if offered == true then sockets .. "/t.disk.sock" else folder .. "/tree.sock" end
   -- The server binds the socket in its own folder, by its name alone, which a path too long for a socket's needs.
-  local server <close> = assert(Child.start({ python, "-I", assert(Fs.absolute("doc/guides/tree.py")), "tree.sock" }, {
-    cwd = folder, stdout = "stream", stderr = "capture", ends_with_parent = true, timeout_ns = LONG,
+  local words = if offered == true then { python, "-I", tree, "--offer", "t" } else { python, "-I", tree, "tree.sock" } end
+  local server <close> = assert(Child.start(words, {
+    cwd = folder, env = { HOME = folder, PATH = Env.get("PATH") or "/usr/bin" }, stdout = "stream", stderr = "capture",
+    ends_with_parent = true, timeout_ns = LONG,
   }))
-  local said, unsaid = Stream.lines(assert(server.stdout_stream)):next()
-  assert(said == "tree.sock", tostring(said) .. " " .. tostring(unsaid))
-  local remote = remote_files.at(remote_files.served(Net.unix(folder .. "/tree.sock")))
+  if offered == true then
+    for _ = 1, 400 do
+      if Fs.stat(at) ~= nil then break end
+      assert(Clock.sleep(Clock.ms(50)))
+    end
+    local st = assert(Fs.stat(sockets))
+    assert((st.mode & 0x3f) == 0, "the sockets folder is private")
+  else
+    local said, unsaid = Stream.lines(assert(server.stdout_stream)):next()
+    assert(said == "tree.sock", tostring(said) .. " " .. tostring(unsaid))
+  end
+  local remote = remote_files.at(remote_files.served(Net.unix(at)))
   assert(volume_calls.mount(remote, tmp .. "/n"))
   body(tmp .. "/n")
   local _ = volume_calls.unmount(remote)
   assert(server:stop(sys.SIGTERM))
   local _, _ = server:wait()
+  assert(Fs.stat(at) == nil or not (offered == true), "the socket file of an offer outlives its server")
   assert(Fs.remove_tree(folder))
+end
+
+--- A tree that tree.py offers is in the sockets folder, where a host finds it.
+local function test_an_offered_tree_is_in_the_sockets_folder(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.disk_child_fake"))
+  serving(tmp, function(disk: string)
+    local ran = assert(Child.run({ program, "files", disk }, { stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    assert(ran.ok, tostring(ran.stderr))
+    assert(ran.stdout == "b: hello WORLD\n", tostring(ran.stdout))
+  end, true)
 end
 
 local function test_a_child_makes_moves_and_writes_at_an_offset(tmp: string)

@@ -1,7 +1,7 @@
 --- The cases for a host of the page (doc/guides/host.md), which plays the page and a Unix socket. Two tests run them: one
 --- for `cosmic machine --page`, and one for the host in Python. The first gets the socket `computer` from
---- `cosmic machine --listen`, and the second offers a program with a name, so a case for both gets the name of the socket
---- that its host has.
+--- `cosmic machine --listen`, and the second a program in the sockets folder, so a case for both gets the name of the
+--- socket that its host has.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -567,63 +567,41 @@ local function offered(said: {string: Json.Value}): string
   return " " .. table.concat(all, " ") .. " "
 end
 
---- A program of this user offers sockets at `host.sock`, and the page and the program at `--to` reach them. A name
---- with a slash is no name. A refusal ends the WebSocket, and reaches the program at `--to` with its reason. The names go
---- with the program that offers them.
+--- A program of this user listens at `echo.sock` in the sockets folder, and the page and the program at `--to` reach it.
+--- A name that is not there reaches the program at `--to` as a refusal. The name goes with the socket file.
 function Cases.offers_sockets(host: Cases.Start, tmp: string)
   unix_socket.skip_if_refused(tmp)
-  local hub = tmp .. "/.local/state/cosmic-host/host.sock"
+  local folder = tmp .. "/.local/state/cosmic-host/sockets"
   local to = tmp .. "/to.sock"
   local listener = assert(Net.listen(Net.unix(to)))
   with(host, tmp, { to = to }, function(page)
     local headers = sign_in(page)
     Poll.run(function()
-      local control: Net.Conn? = nil
       until_it(function(): boolean
-        control = Net.connect(Net.unix(hub))
-        return control ~= nil
-      end, "the host does not listen at host.sock")
-      local offerer = assert(control)
-      assert(offerer:write('{"offers": ["echo", "nope", "a/b", ".."]}\n'))
-      local offering = Poll.spawn(function()
-        for said in Stream.lines(offerer):each() do
-          local asked = assert(Json.decode_object(said))
-          local number = assert(Json.string_of(asked["open"]))
-          if asked["name"] == "nope" then
-            assert(offerer:write(assert(Json.encode({ refused = number, error = "no echo here" })) .. "\n"))
-          else
-            Poll.spawn(function()
-              local conn = assert(Net.connect(Net.unix(hub)))
-              assert(conn:write(assert(Json.encode({ opened = number })) .. "\n"))
-              assert(conn:write("echo: " .. assert(Stream.read_all(conn))))
-              assert(conn:close())
-            end)
-          end
+        local st, _ = Fs.stat(folder)
+        return st ~= nil and st.kind == "dir"
+      end, "the host makes no sockets folder")
+      local st = assert(Fs.stat(folder))
+      assert((st.mode & 0x3f) == 0, "only this user may use the sockets folder")
+      local echo = assert(Net.listen(Net.unix(folder .. "/echo.sock")))
+      local serving = Poll.spawn(function()
+        while true do
+          local conn, _ = echo:accept()
+          if conn == nil then return end
+          Poll.spawn(function()
+            assert(conn:write("echo: " .. assert(Stream.read_all(conn))))
+            assert(conn:close())
+          end)
         end
       end)
       until_it(function(): boolean
         return (" " .. names(page, headers) .. " "):find(" echo ") ~= nil
       end, "the page has no echo")
-      assert((" " .. names(page, headers) .. " "):find(" nope ") ~= nil)
-      assert(names(page, headers):find("a/b", 1, true) == nil and names(page, headers):find("..", 1, true) == nil)
-      -- A second program does not take a name that the first offers.
-      local other = assert(Net.connect(Net.unix(hub)))
-      assert(other:write('{"offers": ["echo"]}\n'))
-      -- A connection with an ID that no one gave takes nothing.
-      local guess = assert(Net.connect(Net.unix(hub)))
-      assert(guess:write('{"opened": "1"}\n'))
-      assert(guess:read() == false)
-      assert(guess:close())
       local socket = assert(open(page, "echo", headers))
       assert(socket:send("hi", "binary"))
       assert(socket:send("", "binary"))
       assert(heard(socket) == "echo: hi")
       assert(socket:close())
-      local refused = assert(open(page, "nope", headers))
-      local got, _ = refused:receive(Clock.seconds(30))
-      assert(got == nil or got.kind == "close", "a refusal ends the WebSocket")
-      local _, _ = refused:close()
-      assert(other:close())
       -- The program at --to.
       local app = assert(listener:accept(Clock.seconds(30)))
       local said = line(app)
@@ -641,10 +619,11 @@ function Cases.offers_sockets(host: Cases.Start, tmp: string)
       assert(conn:close())
       assert(app:write('{"open": "two", "name": "nope"}\n'))
       said = line(app)
-      assert(said["refused"] == "two" and said["error"] == "no echo here", tostring(said["error"]))
-      -- The program that offers goes.
-      offering:cancel()
-      assert(offerer:close())
+      assert(said["refused"] == "two" and Json.string_of(said["error"]) ~= nil, "a name that is not there is refused")
+      -- The socket goes.
+      serving:cancel()
+      assert(echo:close())
+      local _, _ = Fs.remove(folder .. "/echo.sock")
       until_it(function(): boolean
         return (" " .. names(page, headers) .. " "):find(" echo ") == nil
       end, "the page still has echo")

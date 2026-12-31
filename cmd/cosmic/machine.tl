@@ -388,8 +388,6 @@ local function run(read: verb_spec.Read): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
   end
-  local offered, unoffered = offer(read.line.all["--socket"] or {})
-  if offered == nil then return undone(unoffered) end
   -- Before the start directory changes to that of the disk.
   local at: string? = nil
   local wanted = read.line.values["--listen"]
@@ -411,12 +409,23 @@ local function run(read: verb_spec.Read): integer
   if #to > 0 and at ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--to and --listen each serve until a signal: start one machine for each")
   end
-  -- The sockets for the page and for each --to, with the socket where programs offer more.
+  -- The sockets for the page and for each --to: those of --socket, and those of the sockets folder.
   local hub = if port ~= nil or #to > 0 then require("cmd.cosmic.machine_hub") else nil end
-  local hub_at = if hub ~= nil then hub.path(Env.get) else nil end
-  if hub ~= nil and hub_at == nil then
-    return undone(Failure.new("HOME is not set, and the sockets of the page are there"))
+  local sockets_given: mut {string} = {}
+  for _, one in ipairs(read.line.all["--socket"] or {}) do
+    sockets_given[#sockets_given + 1] = one
   end
+  if hub ~= nil then
+    local folder = hub.folder(Env.get)
+    if folder == nil then
+      return undone(Failure.new("HOME is not set, and the sockets folder is there"))
+    end
+    local made, unmade = hub.make(folder)
+    if made == nil then return undone(unmade) end
+    sockets_given[#sockets_given + 1] = folder
+  end
+  local offered, unoffered = offer(sockets_given)
+  if offered == nil then return undone(unoffered) end
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
@@ -455,15 +464,15 @@ local function run(read: verb_spec.Read): integer
     end
     local sockets = assert(hub).new()
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, sockets, function()
-      sockets:start(assert(hub_at), to)
+      sockets:start(to)
     end)
     return if served ~= nil then bare.ok else undone(unserved) end
   end
-  if hub ~= nil and hub_at ~= nil then
+  if hub ~= nil then
     local sockets = hub.new()
     local guard <close> = assert(Signal.guard())
     Poll.run(function()
-      sockets:start(hub_at, to)
+      sockets:start(to)
       local _, _ = guard:wait()
       sockets:stop()
     end)

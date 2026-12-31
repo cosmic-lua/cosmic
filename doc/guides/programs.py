@@ -1,21 +1,21 @@
-"""Offers programs of this computer as sockets at the socket host.sock of a host of the page, such as host.py beside this file or
-`cosmic machine --page`. The page then has each program as /run/NAME.sock. Each connection there starts the program, and the program
-ends with the connection. host.md beside this file describes the lines at host.sock.
+"""Gives programs of this computer as sockets in the sockets folder of a host of the page, such as host.py beside this file or
+`cosmic machine --page`: each at NAME.sock there. The page then has each program as /run/NAME.sock. Each connection there starts the
+program, and the program ends with the connection. host.md beside this file describes the sockets folder.
 
 It needs only the standard library of Python 3.9 or later.
 
-    python3 programs.py [--host PATH]
+    python3 programs.py [--sockets FOLDER]
 
 PROGRAMS has Claude Code without its tools, as the socket `claude`, for the agent of the page (cosmic agent --model claude/opus).
-A program that this computer does not have is not offered. This connects again each time the host starts.
+A program that this computer does not have is not given.
 """
 
 import argparse, atexit, contextlib, json, os, shutil, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
-PIECE = 1 << 16  # the most bytes that are read at once, and the most of a line at host.sock
+PIECE = 1 << 16  # the most bytes that are read at once
 MESSAGE = 1 << 26  # the most bytes of a line to a program with templates
-STATE = Path.home() / ".local/state/cosmic-host"  # has host.sock, and a folder for each program
+STATE = Path.home() / ".local/state/cosmic-host"  # has the sockets folder, and a folder for each program
 GRACE = 2  # how many seconds a program has to end once its client is gone
 WATCH = 0.2  # how many seconds pass between two looks at whether the client is gone
 
@@ -24,8 +24,6 @@ IMAGE = {"type": "image", "source": {"type": "base64", "media_type": str, "data"
 
 # The programs that the page can use, each as the socket /run/NAME.sock there: the command, the options that a client can add to it, and
 # the templates of the JSON lines that a client can send (`fitted`), or None for any bytes.
-# The programs that this offers, each as a socket with its name: the command, the options that a client can add to it, and the templates
-# of the JSON lines that a client can send (`fitted`), or None for any bytes.
 PROGRAMS = {
     # Claude Code without its tools, and without the settings, hooks and MCP servers of this computer. Its `machine` is the client.
     # Other lines than these could change its settings or add MCP servers, and so start programs here.
@@ -187,19 +185,6 @@ class Program:
         Program.all.discard(self)
 
 
-def line(one):
-    """Reads a line of JSON, a byte at a time, so that the bytes after it stay in the socket."""
-    data = b""
-    with contextlib.suppress(OSError, ValueError):
-        while len(data) < PIECE and not data.endswith(b"\n"):
-            byte = one.recv(1)
-            if not byte:
-                return None
-            data += byte
-        found = json.loads(data)
-        return found if isinstance(found, dict) else None
-
-
 def spawn(does, *arguments):
     thread = threading.Thread(target=does, args=arguments, daemon=True)
     thread.start()
@@ -225,71 +210,59 @@ def short(path):
             os.chdir(here)
 
 
-def connect(path):
-    there = socket.socket(socket.AF_UNIX)
-    try:
-        with short(path) as name:
-            there.connect(name)
-    except OSError as error:
-        there.close()
-        raise OSError(f"{path}: {error.strerror or error}") from error
-    return there
-
-
 def hang_up(there):
     """Ends both directions, which also wakes a thread that reads. A close does not."""
     with contextlib.suppress(OSError):
         there.shutdown(socket.SHUT_RDWR)
 
 
+def private(folder):
+    """Makes `folder` if it is not there, and fails if another user owns it or if its group or others can write to it, as each socket
+    there goes to the page."""
+    os.makedirs(folder, 0o700, exist_ok=True)
+    st = os.stat(folder)
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        sys.exit(f"programs.py: {folder} is not private to this user")
 
 
-def id_of(value):
-    """Returns the ID `value`, or None if it is not a string of 1 to 64 characters."""
-    return value if isinstance(value, str) and 1 <= len(value) <= 64 else None
+def listen(path):
+    """Listens at the Unix socket `path`, in place of a socket file that is there. Only this user can connect."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+    listener = socket.socket(socket.AF_UNIX)
+    with short(path) as name:
+        listener.bind(name)
+    os.chmod(path, 0o600)
+    listener.listen()
+    atexit.register(lambda: os.path.exists(path) and os.unlink(path))
+    return listener
 
 
-def offer(host):
-    """Offers the programs at the Unix socket `host`, and again each time the host starts."""
-    names = sorted(name for name, one in PROGRAMS.items() if shutil.which(one[0][0]))
+def serve(listener, name):
+    """Starts the program `name` for each connection to `listener`."""
     while True:
-        try:
-            control = connect(host)
-        except OSError:
-            time.sleep(1)
-            continue
-        with control, contextlib.suppress(OSError):
-            control.sendall(json.dumps({"offers": names}).encode() + b"\n")
-            print(f"{host} has {', '.join(names) or 'no programs'}.", flush=True)
-            while (asked := line(control)) is not None:
-                number = id_of(asked.get("open"))
-                if number is not None and asked.get("name") in names:
-                    spawn(opens, host, number, asked["name"])
-                elif number is not None:
-                    control.sendall(json.dumps({"refused": number, "error": f"no program {asked.get('name')}"}).encode() + b"\n")
-        print(f"{host} ended.", flush=True)
-        time.sleep(1)
-
-
-def opens(host, number, name):
-    """Gives the host a new connection for its request `number`, and starts the program `name` there."""
-    with contextlib.suppress(OSError):
-        there = connect(host)
-        there.sendall(json.dumps({"opened": number}).encode() + b"\n")
-        Program(name, there).serve()
+        there, _ = listener.accept()
+        spawn(Program(name, there).serve)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Offers programs of this computer at the socket of a host of the page.")
-    parser.add_argument("--host", default=str(STATE / "host.sock"), metavar="PATH", help="the socket of the host")
+    parser = argparse.ArgumentParser(description="Gives programs of this computer in the sockets folder of a host of the page.")
+    parser.add_argument("--sockets", default=str(STATE / "sockets"), metavar="FOLDER", help="the sockets folder")
     given = parser.parse_args()
-    given.host = os.path.abspath(given.host)
+    folder = os.path.abspath(given.sockets)
     for one in signal.SIGTERM, signal.SIGHUP:
         if signal.getsignal(one) != signal.SIG_IGN:  # as nohup has it
             signal.signal(one, lambda *_: sys.exit())
     atexit.register(lambda: [closing.join() for closing in [spawn(one.close) for one in list(Program.all)]])
+    private(folder)
+    names = sorted(name for name, one in PROGRAMS.items() if shutil.which(one[0][0]))
+    threads = [spawn(serve, listen(os.path.join(folder, name + ".sock")), name) for name in names]
+    print(f"{folder} has {', '.join(names) or 'no programs'}.", flush=True)
     try:
-        offer(given.host)
+        for thread in threads:
+            thread.join()
+        while not threads:
+            time.sleep(3600)
     except KeyboardInterrupt:
         pass
 

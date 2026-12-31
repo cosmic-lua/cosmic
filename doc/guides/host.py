@@ -12,12 +12,12 @@ The page of a checkout is at cosmic.localhost, a name that no other server of th
 The published page knows only localhost, so it is there, with another passkey and other files. Both names need no setup.
 The checkouts are those of github.com/cosmic-lua/use and github.com/cosmic-lua/cosmic, beside this file.
 
-The page gets only what is named here, each as /run/NAME.sock: the sockets of --socket, and those that a program offers at the
-Unix socket host.sock in STATE, such as programs.py beside this file. It cannot run a command of its own or open another socket of
-this computer. With --to, a program that listens at PATH gets them too, as this offers them there, and
+The page gets only what is named here, each as /run/NAME.sock: the sockets of --socket, and each NAME.sock in the folder
+`sockets` in STATE, such as those of programs.py beside this file, also one that comes later. It cannot run a command of its own
+or open another socket of this computer. With --to, a program that listens at PATH gets them too, as this offers them there, and
 again each time it starts.
 
-This began as cosmic/doc/guides/host.py; host.md there describes the protocol, also that of host.sock. There is no socket `computer` here.
+This began as cosmic/doc/guides/host.py; host.md there describes the protocol, also that of --to. There is no socket `computer` here.
 """
 import argparse, base64, contextlib, hashlib, hmac, json, os, re, secrets, signal, socket, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
@@ -27,9 +27,8 @@ from pathlib import Path
 
 PIECE = 1 << 16  # the most bytes that are read at once, and the most of a sign-in
 MESSAGE = 1 << 26  # the most bytes of a message from the page
-STATE = Path.home() / ".local/state/cosmic-host"  # has host.sock
-OPENING = 20  # the seconds that a program may take to open a socket that it offers, and a new connection to say its first line
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a name that a program can offer
+STATE = Path.home() / ".local/state/cosmic-host"  # has the sockets folder
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a name of a socket
 HERE = Path(__file__).absolute().parent  # has the checkouts `use` and `cosmic`, also where this file is a link
 SESSION = 12 * 3600  # how many seconds a sign-in lasts
 
@@ -132,136 +131,23 @@ def carry(page, there):
 
 
 class Hub:
-    """The sockets that are offered, by name: those of --socket, and those that programs offer at the socket `host.sock`. A
-    program offers there as `offer` does it at another socket, in the lines of host.md. The first program that offers a name
-    has it.
-    """
+    """The sockets, by name: those of --socket, and each NAME.sock in the folders of --socket and in the sockets folder."""
 
     def __init__(self, paths):
-        self.paths, self.turn, self.controls, self.waiting = paths, threading.Lock(), [], {}
-
-    def offerer(self, name):
-        with self.turn:
-            return next((tell for tell, names in self.controls if name in names), None)
+        self.paths = paths
 
     def names(self):
-        with self.turn:
-            offered = {name for _, names in self.controls for name in names}
-        return sorted({*sockets(self.paths), *offered})
+        return sorted(sockets(self.paths))
 
     def knows(self, name):
-        return name in sockets(self.paths) or self.offerer(name) is not None
+        return name in sockets(self.paths)
 
     def reach(self, name):
         """Returns a socket with the bytes of `name`, or raises an OSError."""
         path = sockets(self.paths).get(name)
-        if path:
-            return connect(path)
-        tell = self.offerer(name)
-        if not tell:
+        if not path:
             raise FileNotFoundError(f"there is no socket {name}")
-        return self.ask(tell, name)
-
-    def ask(self, tell, name):
-        """Asks the program that offers `name` for a new connection to it. A random ID, so that no other program can take
-        the connection."""
-        number = secrets.token_urlsafe(16)
-        came = {"done": threading.Event(), "socket": None, "by": tell, "error": f"{name} did not answer"}
-        with self.turn:
-            self.waiting[number] = came
-        try:
-            tell({"open": number, "name": name})
-            came["done"].wait(OPENING)
-        except OSError:
-            pass
-        with self.turn:
-            self.waiting.pop(number, None)
-            given = came["socket"]
-        if not given:
-            raise ConnectionRefusedError(came["error"])
-        return given
-
-    def came(self, number, one=None, by=None, error=None):
-        """Ends the wait for `number` with the socket `one`, or with none. Returns False if no one waits for it from `by`."""
-        with self.turn:
-            came = self.waiting.get(number)
-            if not came or (by is not None and came["by"] is not by):
-                return False
-            del self.waiting[number]
-            came["socket"] = one
-            if error:
-                came["error"] = error
-        came["done"].set()
-        return True
-
-    def listen(self, path):
-        """Takes the programs that offer sockets at the Unix socket `path`. Only the user of this one can connect. It does not
-        take the socket of another host that still listens there."""
-        try:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            private(path.parent)
-            try:
-                connect(str(path)).close()
-            except OSError:
-                pass
-            else:
-                raise FileExistsError("another host listens there")
-            path.unlink(missing_ok=True)
-            listener = socket.socket(socket.AF_UNIX)
-            with short(str(path)) as name:
-                listener.bind(name)
-            path.chmod(0o600)
-            listener.listen(64)
-        except OSError as error:
-            return print(f"no program can offer a socket at {path}: {error}", file=sys.stderr, flush=True)
-        spawn(lambda: [spawn(self.greet, one) for one, _ in iter(listener.accept, None)])
-
-    def greet(self, one):
-        """Makes a new connection the control of a program that offers, or gives it to the request that it answers. A
-        connection that says nothing holds no thread for long."""
-        one.settimeout(OPENING)
-        first = line(one) or {}
-        one.settimeout(None)
-        number = id_of(first.get("opened"))
-        if number is not None:
-            if not self.came(number, one):
-                one.close()
-            return
-        names = names_of(first.get("offers"))
-        if names is None:
-            return one.close()
-        turn = threading.Lock()
-
-        def tell(what):
-            with turn:
-                one.sendall(json.dumps(what).encode() + b"\n")
-
-        control = [tell, names]
-        with self.turn:
-            self.controls.append(control)
-        try:
-            with one:
-                while (each := line(one)) is not None:
-                    offered = names_of(each.get("offers"))
-                    if offered is not None:
-                        with self.turn:
-                            control[1] = offered
-                    refused = id_of(each.get("refused"))
-                    if refused is not None:
-                        self.came(refused, by=tell, error=str(each.get("error") or "refused"))
-        finally:
-            with self.turn:
-                self.controls.remove(control)
-                gone = [number for number, came in self.waiting.items() if came["by"] is tell]
-            for number in gone:
-                self.came(number)
-
-
-def names_of(value):
-    """Returns the names in the list `value` that can be those of a socket, or None if it is not a list."""
-    if not isinstance(value, list):
-        return None
-    return [name for name in value if isinstance(name, str) and NAME.fullmatch(name)]
+        return connect(path)
 
 
 def id_of(value):
@@ -293,8 +179,12 @@ def sockets(paths):
     """Returns the paths of the sockets of `paths` by name. A folder has those that are in it now."""
     found = {}
     for path in paths:
-        for one in Path(path).glob("*.sock") if os.path.isdir(path) else [Path(path)]:
-            found[one.name[:-5] if one.name.endswith(".sock") else one.name] = str(one)
+        if os.path.isdir(path):
+            for one in Path(path).glob("*.sock"):
+                if NAME.fullmatch(one.name[:-5]):
+                    found[one.name[:-5]] = str(one)
+        else:
+            found[Path(path).name[:-5] if path.endswith(".sock") else Path(path).name] = path
     return found
 
 
@@ -336,7 +226,7 @@ def offer(to, hub):
             with turn:
                 control.sendall(json.dumps(what).encode() + b"\n")
 
-        def watch(names):  # a folder of --socket or a program at host.sock can offer another socket
+        def watch(names):  # a folder can have another socket
             while not stop.wait(1):
                 if hub.names() != names:
                     names = hub.names()
@@ -649,10 +539,13 @@ def main():
     for one in signal.SIGTERM, signal.SIGHUP:
         if signal.getsignal(one) != signal.SIG_IGN:  # as nohup has it
             signal.signal(one, lambda *_: sys.exit())
-    hub = Hub(given.socket)
+    try:
+        (STATE / "sockets").mkdir(mode=0o700, parents=True, exist_ok=True)
+        private(STATE / "sockets")
+    except OSError as error:
+        sys.exit(f"host.py: the sockets folder: {error}")
+    hub = Hub([*given.socket, str(STATE / "sockets")])
     page = Page(given.page, given.site, hub, "cosmic.localhost" if given.checkout else "localhost")
-    # Once the port is taken, so that a host that cannot start leaves the socket of another as it is.
-    hub.listen(STATE / "host.sock")
     for to in given.to:
         spawn(offer, to, hub)
     try:

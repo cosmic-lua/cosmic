@@ -40,8 +40,9 @@
 --- `--to <path>` offers the same sockets to a program that listens at a Unix socket, such as the app of use.cosmic.as on
 --- a Mac, until a signal arrives, and may be repeated. It connects again each time the program goes.
 ---
---- With `--page` or `--to`, a program of this user can offer more sockets at `~/.local/state/cosmic-host/host.sock`, and
---- the page and each `--to` get them too. `cosmic docs page` describes the lines there.
+--- With `--page` or `--to`, the page and each `--to` also get each socket `NAME.sock` in the private folder
+--- `~/.local/state/cosmic-host/sockets`, also one that comes later. A program of this user gives a socket there only by
+--- listening at it. `cosmic docs page` describes the lines of `--to`.
 ---
 ---     cosmic machine --listen computer.sock
 ---     cosmic machine home.db --socket computer.sock
