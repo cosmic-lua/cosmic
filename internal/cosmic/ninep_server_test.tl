@@ -86,7 +86,10 @@ local function served(tmp: string, does: function(Net.Address, Held))
                 held.written[#held.written + 1] = data
                 return true
               end,
-              close = function() held.open = held.open - 1 end,
+              close = function(_: boolean): true
+                held.open = held.open - 1
+                return true
+              end,
             }
           end,
         }
@@ -284,6 +287,8 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     -- The attach name says which part of the tree is the root.
     is_refused(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/none", 0 })), 2)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "/body", 0 })).type == ninep.Rattach)
+    -- The root is its own parent, so the walk comes no further than the first name.
+    assert(#ask(ninep.walk(1, 1, 5, { "..", "event" })).qids == 1)
     assert(ask(ninep.encode(ninep.Tlopen, 1, { 1, 0 })).type == ninep.Rlopen)
     assert(ask(ninep.encode(ninep.Tread, 1, { 1, 1, 100 })):str(1) == "ello\n")
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)
@@ -305,6 +310,38 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     assert(other:write("GET / HTTP/1.1\r\n\r\n"))
     assert(other:read() == false)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
+  end)
+end
+
+local function test_a_question_that_was_not_sent_differs_from_one_without_an_answer()
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local address = listener.address
+    local _ = Poll.spawn(function()
+      -- It answers the version and the attach, and ends at the question.
+      local conn <close> = assert(listener:accept())
+      local frames = ninep.frames()
+      for step = 1, 2 do
+        local message = frames:next(ninep.MSIZE)
+        while message == false do
+          local data = conn:read()
+          assert(data ~= nil and data ~= false)
+          frames:feed(data)
+          message = frames:next(ninep.MSIZE)
+        end
+        assert(message ~= nil)
+        local version = ninep.encode(ninep.Rversion, message.tag, { 8192, ninep.VERSION })
+        assert(conn:write(if step == 1 then version else ninep.encode(ninep.Rattach, message.tag, { ninep.QTDIR, 0, 1 }) end))
+      end
+      assert(conn:read() ~= nil)
+      assert(listener:close())
+    end)
+    -- No process has this number, which macOS asks for.
+    local tree = ninep_client.new(address, 99999999)
+    local none, _, errno = tree:look("/body")
+    assert(none == nil and errno == sys.ECONNRESET, tostring(errno))
+    local still, why, refused = tree:look("/body")
+    assert(still == nil and refused == sys.ECONNREFUSED and why == "the program that serves these files has ended", tostring(refused))
   end)
 end
 

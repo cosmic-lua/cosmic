@@ -73,11 +73,17 @@ local class Scratch
   end
 end
 
---- Flushes `fd` to storage. When fsync returns EINVAL or EOPNOTSUPP (for a device, a FIFO, or a filesystem without
---- sync), this succeeds because there is nothing to flush.
+--- Whether `errno` says that the file or its filesystem has no such call. macOS has ENOTSUP for that, a number of its own:
+--- its fsync of a pipe without a name gives it, such as the output of a program that another reads.
+local function is_unsupported(errno: integer): boolean
+  return errno == sys.EOPNOTSUPP or sys.errno_name(errno) == "ENOTSUP"
+end
+
+--- Flushes `fd` to storage. When fsync returns EINVAL or that it is not supported (for a device, a FIFO, or a filesystem
+--- without sync), this succeeds because there is nothing to flush.
 local function flush(fd: integer): (true) | (false, string, integer)
   local ok, why, errno = sys.fsync(fd)
-  if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
+  if ok or errno == sys.EINVAL or is_unsupported(errno) then return true end
   return false, why, errno
 end
 
@@ -970,7 +976,7 @@ end
 --- or written through. Instead, the call fails with EEXIST (`why.errno == sys.EEXIST`) and removes the temporary
 --- file. The file gets `mode` (default 0644, less the umask). Both the bytes and the name are synced, because the
 --- first write of `path` is the last and a file left empty by a power loss would stay empty. If the file system
---- supports neither a non-replacing rename nor a hard link (EPERM, EOPNOTSUPP, EXDEV), the file is created
+--- supports neither a non-replacing rename nor a hard link (EPERM, EOPNOTSUPP or ENOTSUP, EXDEV), the file is created
 --- exclusively in place and removed if the write fails. Returns true, or nil and a [`Failure`] that names `path` and
 --- the errno.
 function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
@@ -989,7 +995,7 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
     local moved, move_why, move_errno = sys.rename_new(temporary, path)
     if moved then return keep_new(path) end
     why, errno = move_why, move_errno
-    if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
+    if errno == sys.EPERM or is_unsupported(errno) or errno == sys.EXDEV then
       local _, _ = sys.unlink(temporary)
       return exclusive_write(path, data, mode)
     end
@@ -1352,6 +1358,20 @@ function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Fai
   if refused ~= nil then return nil, refused end
   local environment = if opts ~= nil then opts.environment else nil end
   local base, base_trouble = xdg_base(environment, "XDG_DATA_HOME", ".local/share", "data")
+  if base == nil then
+    return nil, base_trouble
+  end
+  return own_dir(base, { name }, opts)
+end
+
+--- Returns `$XDG_STATE_HOME/<name>`, or `$HOME/.local/state/<name>` when `XDG_STATE_HOME` is unset, empty or not
+--- absolute, for what a program keeps from one run to the next, such as logs, histories and the sockets it listens at.
+--- Creates and checks the directory as [`Fs.data_dir`] does, with the same `name`, `opts` and failures.
+function Fs.state_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Failure)
+  local refused = refused_name(name)
+  if refused ~= nil then return nil, refused end
+  local environment = if opts ~= nil then opts.environment else nil end
+  local base, base_trouble = xdg_base(environment, "XDG_STATE_HOME", ".local/state", "state")
   if base == nil then
     return nil, base_trouble
   end

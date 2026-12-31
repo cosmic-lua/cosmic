@@ -50,6 +50,15 @@ local function test_a_shell_uses_the_files(tmp: string)
           return nil, Failure.new("no such command")
         end
         return { write = refuse, append = refuse }
+      elseif path == "mail" then
+        return { open = function(_: Directory.How): Directory.Open
+          return {
+            write = function(_: string): true return true end,
+            close = function(_: boolean): nil, Failure
+              return nil, Failure.new("nobody wants this")
+            end,
+          }
+        end }
       elseif path == "bad" then
         return { names = function(): nil, Failure return nil, Failure.new("no list today") end }
       elseif path == "event" or path == "over" then
@@ -79,6 +88,8 @@ local function test_a_shell_uses_the_files(tmp: string)
     prints("read line < w/event; echo got $line; cat w/event w/over", "got one\none\ntwo\n0")
     prints("echo x > w/ctl", "sh: no such command\n1")
     prints("echo x | tee w/ctl", "x\ntee: no such command\n1")
+    prints("echo x > w/mail || echo refused", "sh: nobody wants this\nrefused\n0")
+    prints("cp copy w/mail", "cp: w/mail: nobody wants this\n1")
     prints("cp copy w/ctl", "cp: w/ctl: no such command\n1")
     prints("echo x >> w/ctl; echo $?", "sh: echo: no such command\n1\n0")
     prints("exec 3> w/ctl; echo x >&3; exec 3>&-; echo $?", "sh: no such command\n1\n0")

@@ -630,7 +630,7 @@ local function test_a_snippet_queries_the_sessions_through_the_agent()
   local context: Tools.Context = { cwd = dir, worker = w, db = db, session = id }
   local code = [[
 local Host = require("cosmic.agent.host")
-local rows = Host.history("SELECT tool, text, 1.5 AS r, NULL AS z, ?1 AS here FROM outputs ORDER BY id")
+local rows = Host.history("SELECT tool, text, 1.5 AS r, NULL AS z, ?1 AS here FROM outputs ORDER BY number")
 local row = assert(rows[1])
 print(row["tool"], row["text"], row["r"], row["z"] == require("cosmic.json").null, row["here"])
 local refused, why = pcall(Host.history, "DELETE FROM outputs")
@@ -639,8 +639,8 @@ for _, statement in ipairs({ "VACUUM INTO 'COPY'", "ATTACH 'KEPT' AS b" }) do
   local copied, copy_why = pcall(Host.history, statement)
   print("refused", not copied, tostring(copy_why))
 end
-local hit = assert(Host.history("SELECT rowid AS id, snippet(outputs_fts, 0, '>>', '<<', '...', 64) AS s " ..
-  "FROM outputs_fts WHERE outputs_fts MATCH '\"haystack\"'")[1])
+local hit = assert(Host.history("SELECT outputs.id, snippet(outputs_fts, 0, '>>', '<<', '...', 64) AS s " ..
+  "FROM outputs_fts JOIN outputs ON number = outputs_fts.rowid WHERE outputs_fts MATCH '\"haystack\"'")[1])
 print("found", hit["id"], hit["s"])
 local again = Host.history("SELECT count(*) AS n FROM outputs")
 return assert(again[1])["n"]
@@ -655,7 +655,7 @@ return assert(again[1])["n"]
   assert(ran.text:find("true\thost: history: not authorized", 1, true) ~= nil and ran.text:find("refuses a write", 1, true) ~= nil,
     ran.text)
   assert(ran.text:find("Returned: 2", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("found\t" .. tostring(found) .. "\ta needle in the >>haystack<<", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("found\t" .. found .. "\ta needle in the >>haystack<<", 1, true) ~= nil, ran.text)
   local _, refusals = ran.text:gsub("refused\ttrue\t[^\n]*refuses an ATTACH", "")
   assert(refusals == 2 and not assert(Fs.status(copy)).exists, ran.text)
   local big = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
@@ -694,13 +694,13 @@ local function test_a_snippet_reads_a_kept_output_by_its_id()
     is_error = false }))
   local context: Tools.Context = { cwd = dir, worker = w, db = db, session = id }
   local code = "local Host = require(\"cosmic.agent.host\")\n" ..
-    "print(#Host.output(" .. tostring(kept) .. "))\n" ..
-    "print(Host.output(" .. tostring(big) .. ") == string.rep(\"x\\1\", 300000))\n" ..
-    "local _, why = pcall(Host.output, " .. tostring(big + 1) .. ")\nprint(tostring(why))\n"
+    "print(#Host.output(\"" .. kept .. "\"))\n" ..
+    "print(Host.output(\"" .. big .. "\") == string.rep(\"x\\1\", 300000))\n" ..
+    "local _, why = pcall(Host.output, \"it's\")\nprint(tostring(why))\n"
   local ran = tools_run("run", { code = code }, context)
   assert(not ran.is_error, ran.text)
   assert(ran.text:find("13\ntrue\n", 1, true) == 1, ran.text)
-  assert(ran.text:find("host: output: no output " .. tostring(big + 1) .. " in sessions.db", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("host: output: no output it's in sessions.db", 1, true) ~= nil, ran.text)
   worker_close(w)
   local _, _ = db:close()
 end
