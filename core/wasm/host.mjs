@@ -2510,6 +2510,8 @@ export class Host {
       stream.opened();
       return stream;
     }
+    // The port of a socket file, which no system has.
+    if (host && Number(port) > 65535) refuse(E.CONNREFUSED);
     if (host && LOOPBACK.test(host) && !Object.hasOwn(this.schemes, 'tcp')) refuse(E.CONNREFUSED);
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
     if (held && !handler.direct) refuse(E.ACCES);
