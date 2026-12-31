@@ -20,9 +20,8 @@
 ---                  such lines, and the commands `stop`, `clear`, `archive` and `delete`, which go on to the service
 ---     ID/cons      takes a text for the agent, and gives its answer
 ---     ID/body      the transcript, as Markdown
----     ID/status    a `NAME VALUE` on each line. `state` is `idle`, `busy`, or `asking` while a call waits for a yes.
----                  `waiting` is how many texts wait for their turn. `why` is there if the last answer failed, or was
----                  `stopped`
+---     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `waiting` is how
+---                  many texts wait for their turn. `why` is there if the last answer failed, or was `stopped`
 ---
 --- Who has `confirm` can say yes to its own calls. An agent that must not gets the folder of its conversation alone.
 ---
@@ -779,8 +778,9 @@ local function files_of(one: Talk): {string: Service.At}
     body = shows(function(): (string) | (nil, Failure) return one:body() end),
     status = shows(function(): string
       local state, why = one:status()
-      local said = ("state %s\nwaiting %d\n"):format(state, #one.asked)
-      return if why ~= nil then said .. "why " .. why:gsub("\n", " ") .. "\n" else said end
+      local said: mut {string: Json.Value} = { state = state, waiting = #one.asked }
+      if why ~= nil then said["why"] = why end
+      return assert(Json.encode(said)) .. "\n"
     end),
   }
 end
