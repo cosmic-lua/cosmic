@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 11)
+  assert(version:integer(1) == 12)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -36,9 +36,9 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 8 is made version 11, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 8 is made version 12, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
-local function test_an_older_database_is_made_version_11(tmp: string)
+local function test_an_older_database_is_made_version_12(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
   -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
@@ -48,14 +48,14 @@ local function test_an_older_database_is_made_version_11(tmp: string)
     local id = assert(Sessions.start(db, "/", "m", 0))
     assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = 200, headers = "{}", shape = "{}" }))
-    assert(db:exec("ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; " ..
+    assert(db:exec("DROP TABLE served; ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; " ..
         (if version < 7 then "ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; " else "" end) ..
         (if version < 6 then "DROP TABLE allowed; " else "" end) .. (if version < 5 then "ALTER TABLE requests DROP COLUMN summary; " else "" end) ..
         (if version < 4 then "DROP TABLE pushed; " else "" end) .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
         tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 11)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 12)
     assert(#assert(Sessions.allowed(again, id)) == 0)
     assert(assert(assert(again:rows("SELECT summary FROM requests"))[1]):integer(1) == 0)
     assert(assert(Sessions.load(again, id)).model == "m")
@@ -91,7 +91,7 @@ END;
       "INSERT INTO pushed VALUES (9, 'o/r', 'b', '" .. string.rep("1", 40) .. "'); INSERT INTO allowed (session, does, given) VALUES (9, 'pay', ''); " ..
       "INSERT INTO systems VALUES (1, x'00', 's'); " ..
       "INSERT INTO requests (session, seq, started, ms, model, effort, max_tokens, betas, system, status, headers, input_tokens, cache_read, cache_write_5m, cache_write_1h) " ..
-      "VALUES (9, 2, 1, 1, 'm', 'low', 1, '', 1, 200, '{}', 3, 1, 0, 0); PRAGMA user_version = 9"))
+      "VALUES (9, 2, 1, 1, 'm', 'low', 1, '', 1, 200, '{}', 3, 1, 0, 0); DROP TABLE served; PRAGMA user_version = 9"))
   assert(old:close())
   local db <close> = assert(Sessions.open(path))
   assert(Sessions.latest(db, "/") == "10" and Sessions.began(db, "9") == 5)
@@ -263,7 +263,7 @@ local function test_an_older_database_gets_times(tmp: string)
     assert(Sessions.request(db, id, { seq = one[1], started = one[2]!, ms = 5, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = one[3]!, headers = "{}", shape = "{}" }))
   end
-  assert(db:exec("ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; PRAGMA user_version = 6"))
+  assert(db:exec("DROP TABLE served; ALTER TABLE requests DROP COLUMN judge; ALTER TABLE requests DROP COLUMN place; ALTER TABLE messages DROP COLUMN at; ALTER TABLE messages DROP COLUMN model; PRAGMA user_version = 6"))
   assert(db:close())
   local again <close> = assert(Sessions.open(path))
   local told: mut {string} = {}
@@ -281,4 +281,25 @@ local function test_a_session_is_found_by_the_mark_of_its_first_prompt()
     { { text = first }, { text = second } }))
   assert(Sessions.fork(db, first, "/c", "m", 1))
   assert(Sessions.marked(db, "mark-1") == first and Sessions.marked(db, "mark-2") == false)
+end
+
+local function test_a_session_is_deleted_with_all_it_has(tmp: string)
+  local db <close> = assert(Sessions.open(tmp .. "/a.db"))
+  for _, id in ipairs({ "gone1", "kept1" }) do
+    assert(Sessions.start(db, "/", "m", 1, id))
+    assert(Sessions.add(db, id, { role = "user", content = "hello" }, "m"))
+    assert(Sessions.output(db, id, { tool = "run", input = "{}", text = "needle " .. id, is_error = false, call = "c1" }))
+    assert(Sessions.keep_allowed(db, id, "push", "x"))
+    assert(Sessions.keep_push(db, id, "o/r", "b", "c"))
+    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }))
+  end
+  assert(Sessions.delete(db, "gone1"))
+  assert(Sessions.began(db, "gone1") == false and Sessions.began(db, "kept1") == 1)
+  for _, name in ipairs({ "messages", "outputs", "pushed", "allowed", "served" }) do
+    local row = assert(db:one("SELECT count(*), min(session) FROM " .. name))
+    assert(row:integer(1) == 1 and row:text(2) == "kept1", name)
+  end
+  -- The index of the outputs has the other one alone.
+  assert(assert(db:one("SELECT count(*) FROM outputs_fts WHERE outputs_fts MATCH 'needle'")):integer(1) == 1)
+  assert(db:exec("INSERT INTO outputs_fts (outputs_fts) VALUES ('integrity-check')"))
 end
