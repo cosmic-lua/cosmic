@@ -8,10 +8,12 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
+local Json = require("cosmic.json")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local Programs = require("cosmic.service.programs")
 local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
 local Signal = require("cosmic.signal")
@@ -469,6 +471,28 @@ local function files(): integer
   print("in one that is gone " .. named(removed))
   local ran, refused = Child.run({ "/tmp/three" }, { timeout_ns = Clock.seconds(20) })
   print("run without its mode " .. (if ran == nil then named(refused.errno) else "allowed" end))
+  return 0
+end
+
+--- Says what `/prog` has of this program and of a child that waits, and ends that one.
+local function lists_programs(): integer
+  Poll.run(function()
+    local _ <close> = assert(Directory.serve("/prog", Programs.open()))
+    local argv, env, fds, cwd = Proc.relaunch_command({ "idle" })
+    assert(argv ~= nil, tostring(env))
+    local idler <close> = assert(Child.start(argv, { env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+    local at = "/prog/" .. tostring(idler.pid)
+    print("listed " .. tostring(#assert(Fs.list("/prog"))))
+    local own = assert(Json.decode_object(assert(Fs.read("/prog/" .. tostring(sys.getpid()) .. "/status"))))
+    local its = assert(Json.decode_object(assert(Fs.read(at .. "/status"))))
+    local words = assert(Json.array_of(its["words"]))
+    print("child " .. tostring(its["parent"] == own["pid"]) .. " " .. tostring(its["state"]) .. " " .. tostring(its["dir"]) .. " " .. tostring(words[#words]))
+    print("ns " .. assert(Fs.read(at .. "/ns")):gsub("%d%d%d%d+", "PORT"):gsub("\n", ""))
+    assert(Fs.write(at .. "/ctl", "signal 15"))
+    print("ended by " .. tostring(assert(idler:wait()).signal))
+    local _, gone = Fs.read(at .. "/status")
+    print("then " .. named(gone!.errno))
+  end)
   return 0
 end
 
@@ -1088,6 +1112,7 @@ local function main(words: {string}): integer
   end
   if word == "files" then return files() end
   if word == "serve" then return serve() end
+  if word == "programs" then return lists_programs() end
   if word == "family" then return family() end
   if word == "held" then return policies() end
   if word == "idle" then return 0 end

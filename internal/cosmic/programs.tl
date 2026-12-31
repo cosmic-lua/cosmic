@@ -1,0 +1,191 @@
+--- Internal: the programs that run on this computer, or in this page or app, for [`cosmic.service.programs`]. Linux has them
+--- in /proc, macOS says them by calls of its own, and the host of a page or an app by files of /dev/process.
+
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Mounts = require("internal.cosmic.mounts")
+local Packed = require("internal.cosmic.packed")
+local Wasm = require("internal.cosmic.wasm")
+local sys = require("cosmic.sys")
+
+--- One program.
+local record About
+  parent: integer
+  group: integer
+  --- Whether it has ended, and the program that started it has not asked how.
+  ended: boolean
+  --- The words that it was started with, and its environment then, each as NAME=VALUE. Both are empty for a program of
+  --- another user, and for one that has ended.
+  words: {string}
+  env: {string}
+  --- Its directory, if this program can know it.
+  dir?: string
+end
+
+--- What a program was started with.
+local record Start
+  words: {string}
+  env: {string}
+end
+
+--- One of the directories that a program had at its start, and from where.
+local record Mounted
+  path: string
+  --- The database of a volume; or for files that a program serves, its socket, its address or its URL, or with a slash at
+  --- the end the folder with the sockets of several.
+  from: string
+  --- The snapshot of the volume.
+  snapshot?: integer
+  --- What of the served files is there, if it is not all.
+  part?: string
+end
+
+local record programs
+  type About = About
+  type Mounted = Mounted
+end
+
+local ON_MACOS <const> = not Wasm.here and assert(sys.uname()).sysname == "Darwin"
+
+--- The parts of `text`, each before a zero.
+local function parts_of(text: string): mut {string}
+  local parts: mut {string} = {}
+  for part in text:gmatch("([^\0]*)\0") do
+    parts[#parts + 1] = part
+  end
+  return parts
+end
+
+--- The words and the environment in what macOS keeps of the start of a program: how many words there are, the path of the
+--- program, zeros, the words, and then the environment up to an empty text.
+function programs.of_macos(memory: string): Start
+  local words, env: mut {string}, mut {string} = {}, {}
+  if #memory < 4 then return { words = words, env = env } end
+  local count = string.unpack("<i4", memory)
+  local from = memory:match("^[^\0]*\0+()", 5)
+  for part in memory:gmatch("([^\0]*)\0", math.tointeger(tonumber(from)) or (#memory + 1)) do
+    if #words < count then
+      words[#words + 1] = part
+    else
+      if part == "" then break end
+      env[#env + 1] = part
+    end
+  end
+  return { words = words, env = env }
+end
+
+--- The program with the text of /proc/PID/stat, which has a name of any bytes in parentheses.
+function programs.of_linux(stat: string, words: string, env: string, dir?: string): About?
+  local state, parent, group = stat:match("^.*%) (%a) (%d+) (%d+) ")
+  if state == nil or parent == nil or group == nil then return nil end
+  return {
+    parent = assert(math.tointeger(tonumber(parent))), group = assert(math.tointeger(tonumber(group))),
+    ended = state == "Z" or state == "X", words = parts_of(words), env = parts_of(env), dir = dir,
+  }
+end
+
+--- What the host of a page or an app says to `question`.
+local function asked(question: string): (string) | (nil, Failure)
+  return Fs.read("/dev/process/" .. question)
+end
+
+--- Returns the number of each program, in no order.
+function programs.list(): ({integer}) | (nil, Failure)
+  if ON_MACOS then
+    local pids, why, errno = sys.processes()
+    if pids == nil then return nil, Failure.of_errno(errno, why) end
+    return pids
+  end
+  local pids: mut {integer} = {}
+  if Wasm.here then
+    local text, why = asked("list")
+    if text == nil then return nil, why end
+    for pid in text:gmatch("%d+") do
+      pids[#pids + 1] = math.tointeger(tonumber(pid))!
+    end
+    return pids
+  end
+  local names, why, errno = sys.readdir("/proc")
+  if names == nil then return nil, Failure.of_errno(errno, why, "/proc") end
+  for name in pairs(names) do
+    if name:find("^%d+$") ~= nil then pids[#pids + 1] = math.tointeger(tonumber(name))! end
+  end
+  return pids
+end
+
+--- Returns what the program `pid` is, or nil and a Failure with ESRCH if there is none.
+function programs.about(pid: integer): (About) | (nil, Failure)
+  if Wasm.here then
+    local text, why = asked("about:" .. tostring(pid))
+    if text == nil then return nil, why end
+    local parts = parts_of(text)
+    local count = math.tointeger(tonumber(parts[4])) or 0
+    local words, env: mut {string}, mut {string} = {}, {}
+    local dir: string? = nil
+    for i, part in ipairs(parts) do
+      if i > 4 + count then
+        env[#env + 1] = part
+        dir = part:match("^PWD=(.*)$") or dir
+      elseif i > 4 then
+        words[#words + 1] = part
+      end
+    end
+    return {
+      parent = math.tointeger(tonumber(parts[1])) or 0, group = math.tointeger(tonumber(parts[2])) or 0, ended = parts[3] == "1",
+      words = words, env = env, dir = dir,
+    }
+  elseif ON_MACOS then
+    local about, why, errno = sys.process_about(pid)
+    if about == nil then return nil, Failure.of_errno(errno, why) end
+    local memory, _ = sys.process_memory(pid)
+    local start = programs.of_macos(memory or "")
+    return { parent = about.parent, group = about.group, ended = about.ended, words = start.words, env = start.env, dir = about.dir }
+  end
+  local at = "/proc/" .. tostring(pid)
+  local stat, _ = Fs.read(at .. "/stat")
+  -- Another user's are known without these.
+  local words, _ = Fs.read(at .. "/cmdline")
+  local env, _ = Fs.read(at .. "/environ")
+  local dir, _ = sys.readlink(at .. "/cwd")
+  local about = programs.of_linux(stat or "", words or "", env or "", dir)
+  if about == nil then return nil, Failure.system(sys.ESRCH) end
+  return about
+end
+
+--- What a program with the environment `env` was handed ([`Mounts.Handed`]).
+local function handed(env: {string}): {string}
+  for _, one in ipairs(env) do
+    local text = one:match("^" .. Mounts.VARIABLE .. "=[^;]*;(.*)$")
+    if text ~= nil then return Packed.unpack(text) end
+  end
+  return {}
+end
+
+--- Returns the directory that a program with the environment `env` began in, if it is one of a volume or of served files,
+--- of which the system does not know.
+function programs.began(env: {string}): string?
+  local began = handed(env)[1]
+  return if began ~= nil and began ~= "" then began else nil end
+end
+
+--- Returns the directories that a program with the environment `env` had at its start.
+function programs.mounts(env: {string}): {Mounted}
+  local mounted: mut {Mounted} = {}
+  local fields = handed(env)
+  for i = 2, #fields - 4, 5 do
+    local path, source, snapshot, kind = fields[i]!, fields[i + 2]!, fields[i + 3]!, fields[i + 4]!
+    if kind ~= "served" then
+      mounted[#mounted + 1] = { path = path, from = source, snapshot = math.tointeger(tonumber(snapshot)), part = nil }
+      continue
+    end
+    local served = Packed.unpack(source)
+    local from, port, part = served[2] or "", served[3] or "0", served[5] or ""
+    mounted[#mounted + 1] = {
+      path = path, snapshot = nil, part = if part ~= "" then part else nil end,
+      from = if served[1] == "services" then from .. "/" elseif port ~= "0" then from .. ":" .. port else from end,
+    }
+  end
+  return mounted
+end
+
+return programs

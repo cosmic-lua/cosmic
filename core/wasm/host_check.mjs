@@ -686,6 +686,7 @@ async function parts() {
       conn.write(Buffer.from('GET /page HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
     };
     await passes('serve', asks);
+    await passes('programs');
     assert.match(page, /^HTTP\/1\.1 200 OK\r\n[^]*GET \/page from 127\.0\.0\.1$/);
     assert(ended, 'the server closed what the page asked by');
     const [, held] = await run({PWD: '/data'}, undefined, ['held'], host => {

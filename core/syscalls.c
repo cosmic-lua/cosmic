@@ -64,6 +64,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <dlfcn.h>
 #include <libproc.h>
 #include <sys/event.h>
+#include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <mach/mach.h>
 #include <arpa/inet.h>
@@ -204,7 +205,7 @@ static void release_block (void *block) {
   cosmic_free(block);
 }
 
-static int start_memory (lua_State *L) {
+static int memory_of (lua_State *L, pid_t pid) {
   struct cosmic_guard *guard = cosmic_guard_push(L, release_block);
   char *text = NULL;
   size_t used = 0;
@@ -218,16 +219,20 @@ static int start_memory (lua_State *L) {
   if (text == NULL) return cosmic_fail(L, ENOMEM);
   guard->resource = text;
   used = (size_t)argmax;
-  int ask[3] = { CTL_KERN, KERN_PROCARGS2, (int)getpid() };
+  int ask[3] = { CTL_KERN, KERN_PROCARGS2, (int)pid };
   if (sysctl(ask, 3, text, &used, NULL, 0) != 0) return cosmic_fail(L, errno);
 #else
-  int failure = cosmic_read_whole("/proc/self/environ", &text, &used);
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/environ", (int)pid);
+  int failure = cosmic_read_whole(path, &text, &used);
   if (failure != 0) return cosmic_fail(L, failure);
   guard->resource = text;
 #endif
   lua_pushlstring(L, text, used);
   return 1;
 }
+
+static int start_memory (lua_State *L) { return memory_of(L, getpid()); }
 
 #if defined(__APPLE__)
 #define PROGRAM_PATH_SIZE PROC_PIDPATHINFO_MAXSIZE
@@ -261,6 +266,61 @@ COSMIC_SYSCALL(process_path, 1) {
   if (failure != 0) return cosmic_fail(L, failure);
   lua_pushstring(L, path);
   return 1;
+}
+
+COSMIC_SYSCALL(process_memory, 1) {
+  lua_Integer pid = luaL_checkinteger(L, 1);
+  if (pid <= 0 || pid > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
+  return memory_of(L, (pid_t)pid);
+}
+
+COSMIC_SYSCALL(processes, 0) {
+#if defined(__APPLE__)
+  struct cosmic_guard *guard = cosmic_guard_push(L, release_block);
+  int room = proc_listallpids(NULL, 0);
+  if (room <= 0) return cosmic_fail(L, errno);
+  /* Some may start before the second call. */
+  size_t size = ((size_t)room + 64) * sizeof(pid_t);
+  pid_t *pids = cosmic_malloc(size);
+  if (pids == NULL) return cosmic_fail(L, ENOMEM);
+  guard->resource = pids;
+  int count = proc_listallpids(pids, (int)size);
+  if (count <= 0) return cosmic_fail(L, errno);
+  lua_newtable(L);
+  for (int i = 0, last = 0; i < count; i++) {
+    if (pids[i] <= 0) continue;
+    lua_pushinteger(L, (lua_Integer)pids[i]);
+    lua_rawseti(L, -2, ++last);
+  }
+  return 1;
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
+}
+
+COSMIC_SYSCALL(process_about, 1) {
+  lua_Integer pid = luaL_checkinteger(L, 1);
+  if (pid <= 0 || pid > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
+#if defined(__APPLE__)
+  struct proc_bsdinfo info;
+  struct proc_vnodepathinfo at;
+  errno = 0;
+  if (proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &info, (int)sizeof info) < (int)sizeof info) return cosmic_fail(L, errno != 0 ? errno : ESRCH);
+  lua_createtable(L, 0, 5);
+  lua_pushinteger(L, (lua_Integer)info.pbi_ppid);
+  lua_setfield(L, -2, "parent");
+  lua_pushinteger(L, (lua_Integer)info.pbi_pgid);
+  lua_setfield(L, -2, "group");
+  lua_pushboolean(L, info.pbi_status == SZOMB);
+  lua_setfield(L, -2, "ended");
+  if (proc_pidinfo((int)pid, PROC_PIDVNODEPATHINFO, 0, &at, (int)sizeof at) == (int)sizeof at && at.pvi_cdir.vip_path[0] != '\0') {
+    lua_pushstring(L, at.pvi_cdir.vip_path);
+    lua_setfield(L, -2, "dir");
+  }
+  return 1;
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
 }
 
 /* What this process learns of the process `pid` by asking the system

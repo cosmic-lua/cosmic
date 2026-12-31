@@ -120,6 +120,13 @@ COSMIC_SYSCALL(setenv, 2) {
   return cosmic_ok(L);
 }
 
+COSMIC_SYSCALL(unsetenv, 1) {
+  const char *name = cosmic_path(L, 1);
+  if (name == NULL) return cosmic_fail_effect(L, EINVAL);
+  if (unsetenv(name) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(environ, 0) {
   lua_newtable(L);
   char **at = COSMIC_ENVIRON;

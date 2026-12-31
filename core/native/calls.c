@@ -214,12 +214,11 @@ CALL(fd_filestat_get) (program *p, uint32_t fd, uint32_t at) {
     if (open->is == IS_FOLDER && stat(host_real(p->host, "/", real), &st) != 0) return host_errno(errno);
   } else if (fstat(system, &st) != 0) return host_errno(errno);
   /* A pipe of a program is a stream, as a socket is. */
-  else if (kind_of(open) == K_STREAM && open->path == NULL) {
-    st.st_mode = S_IFSOCK | (st.st_mode & 07777);
-    /* macOS has each connection of TCP at device 0 and inode 0, which a
-     * program takes for its own core and refuses to open. */
-    if (st.st_dev == 0 && st.st_ino == 0) st.st_dev = (dev_t)-1;
-  }
+  else if (kind_of(open) == K_STREAM && open->path == NULL) st.st_mode = S_IFSOCK | (st.st_mode & 07777);
+  /* Of a file that the host answers itself, and on macOS of each connection
+   * of TCP. A program takes device 0 and inode 0 for its own core, which it
+   * refuses to open. */
+  if (st.st_dev == 0 && st.st_ino == 0) st.st_dev = (dev_t)-1;
   return tell_stat(p, at, &st);
 }
 
