@@ -22,8 +22,9 @@ local Wasm = require("internal.cosmic.wasm")
 
 local type Message = ninep.Message
 
---- The words of a question to a server that is not there any more, so nothing was done, and of one that has no answer: the
---- server may have done it. Their errnos are ECONNREFUSED and ECONNRESET, so that a caller can tell them apart.
+--- The words of a question that did not reach the server, as it has ended, and of one that it may have done: the connection
+--- ended before the answer. Their errnos are ECONNREFUSED and ECONNRESET, so that a caller can tell them apart. A server
+--- that ended since the last question is only found by the next one, which so has the second.
 local GONE <const>, LOST <const> = "the program that serves these files has ended", "the program that serves these files ended before it answered"
 
 --- The words of a question that must wait for the one before it, from code that cannot wait as a task does.
@@ -174,6 +175,13 @@ local class Session
       self.sending = self.sending + 1
       local _ <close> = Defer.new(function() self.sending = self.sending - 1 end)
       if self.turn:acquire() == nil then return end
+      if self.gone then
+        self.turn:release()
+        for _, slot in ipairs(slots) do
+          slot.unsent = GONE
+        end
+        return
+      end
       local whole = false
       local _ <close> = Defer.new(function()
         -- After a part of a message, nothing more can be said. A kill ends the task there.
@@ -194,7 +202,7 @@ local class Session
         self:place(slot)
         frames[#frames + 1] = make(slot.tag)
       end
-      whole = self.gone or self.conn:write(table.concat(frames)) ~= nil
+      whole = self.conn:write(table.concat(frames)) ~= nil
     end)
     if self.overdue and self.sending == 0 then local _ = self:send() end
     return slots
@@ -319,7 +327,9 @@ local class Session
       local reply = slot.reply
       if reply == nil then
         over = true
-        return nil, slot.unsent or LOST, if slot.unsent ~= nil then 0 else sys.ECONNRESET end
+        local unsent = slot.unsent
+        if unsent == nil then return nil, LOST, sys.ECONNRESET end
+        return nil, unsent, if unsent == GONE then sys.ECONNREFUSED else 0 end
       end
       if reply.type == ninep.Rerror then
         over = true
@@ -434,6 +444,7 @@ local class Remote is FileTree.Open
   end
 
   function write(self, at: integer, data: string): (true) | (false, string, integer)
+    local before = self.wrote
     self.wrote = true
     local most = self.session.msize - ninep.HEAD
     local from = 1
@@ -442,7 +453,13 @@ local class Remote is FileTree.Open
       local done, why, errno = self:change(function(tag: integer): string
         return ninep.encode(ninep.Twrite, tag, { self.fid, at + from - 1, piece })
       end)
-      if not done then return false, why, errno end
+      if not done then
+        -- What was written before this piece is done.
+        if (before or from > 1) and errno == sys.ECONNREFUSED then
+          return false, LOST, sys.ECONNRESET
+        end
+        return false, why, errno
+      end
       from = from + #piece
     until from > #data
     return true
@@ -471,7 +488,8 @@ local class Remote is FileTree.Open
       end
       return true
     end
-    if self.session.gone then return false, GONE, sys.ECONNREFUSED end
+    -- What was written may be done, also if this question is not sent.
+    if self.session.gone then return false, LOST, sys.ECONNRESET end
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
     wholly(function()
       local slots = self.session:send(function(tag: integer): string
@@ -485,7 +503,10 @@ local class Remote is FileTree.Open
         self.session:free_fid(self.fid)
       end
     end)
-    if reply == nil then return false, why!, errno! end
+    if reply == nil then
+      if errno == sys.ECONNREFUSED then return false, LOST, sys.ECONNRESET end
+      return false, why!, errno!
+    end
     return true
   end
 end
@@ -522,6 +543,8 @@ local class Client is FileTree.Tree
       end))
       if reply == nil then
         session:drop()
+        -- What this is for is not sent yet.
+        if ask_errno == sys.ECONNRESET then return nil, GONE, sys.ECONNREFUSED end
         return nil, ask_why, ask_errno
       end
       agreed = reply:str(2) == version or reply:str(2) == ninep.VERSION
@@ -536,6 +559,7 @@ local class Client is FileTree.Tree
     end))
     if attached == nil then
       session:drop()
+      if attach_errno == sys.ECONNRESET then return nil, GONE, sys.ECONNREFUSED end
       return nil, attach_why, attach_errno
     end
     return session

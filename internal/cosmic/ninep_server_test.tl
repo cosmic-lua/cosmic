@@ -316,11 +316,26 @@ local function test_a_question_that_was_not_sent_differs_from_one_without_an_ans
     local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local address = listener.address
     local _ = Poll.spawn(function()
+      -- It answers the version and the attach, and ends at the question.
       local conn <close> = assert(listener:accept())
+      local frames = ninep.frames()
+      for step = 1, 2 do
+        local message = frames:next(ninep.MSIZE)
+        while message == false do
+          local data = conn:read()
+          assert(data ~= nil and data ~= false)
+          frames:feed(data)
+          message = frames:next(ninep.MSIZE)
+        end
+        assert(message ~= nil)
+        local version = ninep.encode(ninep.Rversion, message.tag, { 8192, ninep.VERSION })
+        assert(conn:write(if step == 1 then version else ninep.encode(ninep.Rattach, message.tag, { ninep.QTDIR, 0, 1 }) end))
+      end
       assert(conn:read() ~= nil)
       assert(listener:close())
     end)
-    local tree = ninep_client.new(address, sys.getpid())
+    -- No process has this number, which macOS asks for.
+    local tree = ninep_client.new(address, 99999999)
     local none, _, errno = tree:look("/body")
     assert(none == nil and errno == sys.ECONNRESET, tostring(errno))
     local still, why, refused = tree:look("/body")

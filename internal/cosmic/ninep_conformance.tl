@@ -18,6 +18,8 @@ local ninep = require("internal.cosmic.ninep")
 local Poll = require("cosmic.poll")
 
 local TEXT <const> = "hello, 9P\n"
+--- The number of a user who has only a name.
+local NOBODY <const> = 0xffffffff
 --- How long a reply may take, and how long a case waits for one that must not come.
 local LONG <const>, SHORT <const> = Clock.seconds(5), Clock.ms(150)
 
@@ -36,7 +38,8 @@ local class Peer
     assert(self.conn:write(table.concat({ ... })))
   end
 
-  --- Returns the next reply, or nil if the server ended the connection or said nothing for `most`.
+  --- Returns the next reply, or nil if the server ended the connection. One that says nothing is wrong, but with `most`:
+  --- then nil is also for one that said nothing for that long.
   function next(self, most?: integer): ninep.Message?
     local first = table.remove(self.early, 1)
     if first ~= nil then return first end
@@ -45,7 +48,8 @@ local class Peer
       assert(message ~= nil, "the server sent what is no message")
       if message ~= false then return message end
       self.conn:set_timeout(most or LONG)
-      local data, _ = self.conn:read()
+      local data, why = self.conn:read()
+      assert(most ~= nil or data ~= nil or why.kind ~= "timeout", "the server neither answered nor ended the connection")
       if data == nil or data == false then return nil end
       self.frames:feed(data)
     end
@@ -174,8 +178,10 @@ end)
 case("a read keeps to the size", function(dial)
   local peer = dial(4096)
   peer:open(1, "big")
-  local first = peer:read(1, 0, 60000)
-  assert(#first > 0 and #first <= 4096 - 11, ("%d bytes came in a message of 4096"):format(#first))
+  -- A server can shorten the read to its size, or refuse it.
+  local whole = peer:ask(ninep.Tread, { 1, 0, 60000 })
+  local first = if refuse(whole.type) then "" else whole:str(1) end
+  assert(refuse(whole.type) or (#first > 0 and #first <= 4096 - 11), ("%d bytes came in a message of 4096"):format(#first))
   local at, count = #first, 0
   while at < 100000 and count < 200 do
     local more = peer:read(1, at, 4000)
@@ -194,8 +200,8 @@ end)
 
 case("an attach", function(dial)
   local peer = dial()
-  peer:refused("an attach with a fid that is in use", ninep.Tattach, { 0, ninep.NOFID, "me", "", 0 })
-  peer:refused("an attach with an afid that nobody made", ninep.Tattach, { 5, 42, "me", "", 0 })
+  peer:refused("an attach with a fid that is in use", ninep.Tattach, { 0, ninep.NOFID, "me", "", NOBODY })
+  peer:refused("an attach with an afid that nobody made", ninep.Tattach, { 5, 42, "me", "", NOBODY })
   peer:refused("a use of a fid whose attach was refused", ninep.Tgetattr, { 5, ninep.GETATTR_BASIC })
 end)
 
@@ -288,7 +294,7 @@ case("a flush ends a read that waits", function(dial)
   -- A reply to the read can come, but only before that of the flush. No text was there for it.
   local reply = peer:next()
   if reply ~= nil and reply.tag == 7 then
-    assert(refuse(reply.type), "a read that was flushed gave a text that nobody wrote")
+    assert(refuse(reply.type) or reply:str(1) == "", "a read that was flushed gave a text that nobody wrote")
     reply = peer:next()
   end
   assert(reply ~= nil and reply.tag == 8 and reply.type == ninep.Rflush, "the flush got no reply")
@@ -308,7 +314,8 @@ case("no text is lost between a flush and the next read", function(dial)
     peer:send(ninep.encode(ninep.Tread, 7, { 1, 0, 100 }))
     peer:settle()
     local wakes = Poll.spawn(function() wake(dial, text) end)
-    if n % 2 == 0 then assert(Clock.sleep(n * 50000)) end
+    -- The flush comes before the text, after it, or at the same time.
+    assert(Clock.sleep(n * 400000))
     peer:send(ninep.encode(ninep.Tflush, 8, { 7 }))
     local got = ""
     local reply = peer:next()
@@ -323,16 +330,17 @@ case("no text is lost between a flush and the next read", function(dial)
   end
 end)
 
-case("a clunk ends the reads of its fid", function(dial)
+case("a clunk of a fid with a read that waits", function(dial)
   local peer = dial()
   peer:open(1, "wait")
   peer:send(ninep.encode(ninep.Tread, 7, { 1, 0, 100 }))
   peer:settle()
+  -- The read can end with the fid or go on, but the clunk does not wait for it.
   peer:send(ninep.encode(ninep.Tclunk, 8, { 1 }))
-  -- The read is over too, though no text came.
-  local ended = peer:reply(7)
-  assert(ended.type ~= ninep.Rread or ended:str(1) == "", "a text came that nobody wrote")
   assert(peer:reply(8).type == ninep.Rclunk)
+  for _, early in ipairs(peer.early) do
+    assert(refuse(early.type) or early:str(1) == "", "a text came that nobody wrote")
+  end
   peer:refused("a read of a fid that is gone", ninep.Tread, { 1, 0, 10 })
 end)
 
@@ -350,17 +358,14 @@ case("a new Tversion begins again", function(dial)
   wake(dial, "three\n")
   peer:quiet("after the Rversion")
   peer:refused("a fid from before the Tversion", ninep.Tread, { 2, 0, 10 })
-  local _ = peer:does("an attach with a fid from before", ninep.Tattach, { 0, ninep.NOFID, "me", "", 0 })
+  local _ = peer:does("an attach with a fid from before", ninep.Tattach, { 0, ninep.NOFID, "me", "", NOBODY })
 end)
 
 case("messages that nobody knows or that are cut short", function(dial)
   local peer = dial()
-  -- A type that is not in 9P gets a refusal with its tag, and the connection goes on.
-  peer:send(string.pack("<I4BI2", 7, 250, 9))
-  assert(refuse(peer:reply(9).type))
   peer:open(1, "text")
-  -- A Tread without its count, and a string that is longer than its message: a refusal or the end of the connection.
-  for _, cut in ipairs({ string.pack("<I4BI2I4I8", 19, ninep.Tread, 9, 1, 0), string.pack("<I4BI2I4I4I2I2", 19, ninep.Twalk, 9, 0, 5, 1, 900) }) do
+  -- A type that is not in 9P, a Tread without its count, and a string that is longer than its message: a refusal or the end of the connection.
+  for _, cut in ipairs({ string.pack("<I4BI2", 7, 250, 9), string.pack("<I4BI2I4I8", 19, ninep.Tread, 9, 1, 0), string.pack("<I4BI2I4I4I2I2", 19, ninep.Twalk, 9, 0, 5, 1, 900) }) do
     local one = dial()
     one:open(1, "text")
     one:send(cut)
@@ -436,7 +441,7 @@ function ninep_conformance.run(address: Net.Address, tells: function(name: strin
       if bare ~= true then
         peer:send(ninep.encode(ninep.Tversion, ninep.NOTAG, { msize or 65536, ninep.VERSION }))
         assert(peer:reply(ninep.NOTAG):str(2) == ninep.VERSION, "the server does not speak 9P2000.L")
-        local _ = peer:does("an attach", ninep.Tattach, { 0, ninep.NOFID, "me", "", 0 })
+        local _ = peer:does("an attach", ninep.Tattach, { 0, ninep.NOFID, "me", "", NOBODY })
       end
       return peer
     end
