@@ -58,7 +58,11 @@ local function namespace(pid: integer): (string) | (nil, Failure)
   if about == nil then return nil, why end
   local lines: mut {string} = {}
   for i, mounted in ipairs(programs.mounts(about.env)) do
-    lines[i] = assert(Json.encode_any({ ...mounted, path = String.as_utf8(mounted.path), from = String.as_utf8(mounted.from) })) .. "\n"
+    local part = mounted.part
+    lines[i] = assert(Json.encode_any({
+      ...mounted, path = String.as_utf8(mounted.path), from = String.as_utf8(mounted.from),
+      part = if part ~= nil then String.as_utf8(part) else nil end,
+    })) .. "\n"
   end
   return table.concat(lines)
 end
