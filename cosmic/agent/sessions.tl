@@ -65,6 +65,10 @@
 ---                   came before those. A message that holds a `clear`
 ---                   block marks that a request sends only what follows
 ---
+--- A conversation that an agent service answers ([`cosmic.agent.files`]) has a row in `served` too: the service, its name for
+--- the conversation (talk), how much of its log is in `messages` (read, in bytes), how many texts have no whole answer yet
+--- (owed), why the last answer failed (why), and the settings (JSON).
+---
 --- An older database upgrades when opened. Upgrades are one-way: an older cosmic refuses a newer database.
 ---
 --- Ask, chat and rpc start a session. --continue resumes the newest session in the working directory,
@@ -149,6 +153,24 @@ local record Sessions
     role: string
     --- Its pieces, in order.
     parts: {Sessions.Part}
+  end
+
+  --- A conversation that an agent service answers ([`cosmic.agent.files`]).
+  record Served
+    --- The session's id.
+    id: string
+    --- The service.
+    service: string
+    --- What the service calls the conversation.
+    talk: string
+    --- How many bytes of the service's log the session has.
+    read: integer
+    --- How many texts were sent to the service that have no whole answer yet.
+    owed: integer
+    --- Why the last answer failed; nil for one that did not.
+    why?: string
+    --- The settings, by name.
+    settings: {string: string}
   end
 
   --- One tool call's output, as [`Sessions.output`] keeps it.
@@ -300,6 +322,12 @@ ALTER TABLE requests ADD COLUMN place INTEGER REFERENCES systems (id);
 ALTER TABLE requests ADD COLUMN judge INTEGER NOT NULL DEFAULT 0;
 ]]
 
+--- What version 11 adds: the conversations that an agent service answers.
+local SERVED <const> = [[
+CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
+  read INTEGER NOT NULL, owed INTEGER NOT NULL, why TEXT, settings TEXT NOT NULL);
+]]
+
 --- The schema, one step per version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -407,7 +435,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- Runs in one IMMEDIATE transaction, so another run that opened the database at the same time waits for the lock
   -- and finds the schema ready.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, JUDGED, ids_as_text, SERVED })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) run alongside a writer once the file is known to be ours. A database
   -- busy past the wait may refuse the switch, which is not an error.
@@ -565,6 +593,33 @@ function Sessions.latest(db: Sqlite.Handle, cwd: string): (string | false) | (ni
   local row = rows[1]
   if row == nil then return false end
   return row:text(1)
+end
+
+--- Keeps what `served` says, in place of what was kept for its session.
+function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
+  local why = served.why
+  return db:run([[INSERT INTO served (session, service, talk, read, owed, why, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+    ON CONFLICT (session) DO UPDATE SET service = ?2, talk = ?3, read = ?4, owed = ?5, why = ?6, settings = ?7]],
+    { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = served.owed },
+      if why ~= nil then { text = why } else {} end, { text = assert(Json.encode_any(served.settings)) } })
+end
+
+--- Returns the sessions that an agent service answers, the oldest first.
+function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
+  local rows, why = db:rows("SELECT session, service, talk, read, owed, why, settings FROM served ORDER BY rowid")
+  if rows == nil then return nil, why end
+  local out: mut {Sessions.Served} = {}
+  for _, row in ipairs(rows) do
+    local settings: mut {string: string} = {}
+    local kept, garbled = Json.decode_object(row:text(7))
+    if kept == nil then return nil, garbled end
+    for name, value in pairs(kept) do
+      if value is string then settings[name] = value end
+    end
+    out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), owed = row:integer(5),
+      why = if row:null(6) then nil else row:text(6) end, settings = settings }
+  end
+  return out
 end
 
 --- Returns the number of messages in session `id`.
