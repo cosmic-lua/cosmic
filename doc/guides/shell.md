@@ -110,6 +110,31 @@ Input pasted with a newline, input that arrives all at once, and
 continuation lines go to the shell. `set -o nowords` or
 `cosmic sh -o nowords` restricts the prompt to commands.
 
+## commands served as files
+
+`os` runs a command through the files of [`cosmic.service.commands`],
+as in Inferno. It uses the commands of the machine that you are on, at
+`/cmd`. `-m` names the place of another computer's commands, once they
+are mounted there ([`Directory.mount`]):
+
+```text
+os uname -a
+os -d /src make 2>errors | tail
+os -m /n/pi/cmd uptime
+```
+
+Input, output and errors go through, and the status is that of the
+command, or 128 and the number of the signal that ended it. If the
+command cannot start, the status is 126, or 127 if it is not there. Ctrl-C ends the command.
+
+The words go as they are, with no shell there: write
+`os sh -c 'ls | wc -l'` for one. `os cosmic` runs the cosmic of the
+program that serves the commands. The command has no terminal, so an
+editor does not work.
+
+`os` reads its input even if the command does not. In a loop such as
+`while read name`, use `os -n`, which leaves the input to the loop.
+
 ## a key or a password
 
 `read -s` reads a line and shows nothing of it, so a secret is neither in the
@@ -142,5 +167,7 @@ page's environment lacks a feature, the command reports it: files have
 no links or owners, there is no `umask`, and `ps` and `free` have
 nothing to read.
 
+[`cosmic.service.commands`]: ../../cosmic/service/commands.tl
 [`cosmic.volume`]: ../../cosmic/volume.tl
+[`Directory.mount`]: ../../cosmic/directory.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl

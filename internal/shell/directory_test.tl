@@ -1,5 +1,6 @@
 --- Holds that the shell uses the files that a program serves ([`cosmic.directory`]), and tells what is refused.
 
+local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
@@ -75,6 +76,14 @@ local function test_a_shell_uses_the_files(tmp: string)
         return { names = function(): {string} return {} end }
       elseif path == "bad" then
         return { names = function(): nil, Failure return nil, Failure.new("no list today") end }
+      elseif path == "never" then
+        return { open = function(_: Directory.How): Directory.Open
+          return { read = function(_: integer, _: integer): (string) | (nil, Failure)
+            local slept, why = Clock.sleep(Clock.minutes(10))
+            if slept == nil then return nil, why end
+            return ""
+          end }
+        end }
       elseif path == "event" or path == "over" then
         return {
           open = function(_: Directory.How): Directory.Open
@@ -114,6 +123,7 @@ local function test_a_shell_uses_the_files(tmp: string)
     prints("mkdir w/places/two", "mkdir: w/places/two: no two here\n1")
     prints("rmdir w/places/one", "rmdir: w/places/one: no one here\n1")
     prints("mv w/places/one w/places/two", "mv: w/places/one to w/places/two: places/one is not two\n1")
+    prints("timeout 0.1 cat w/never; echo $?", "124\n0")
     prints("{ echo x; echo y; } > w/ctl || echo refused", "sh: no such command\nrefused\n0")
   end)
 end
