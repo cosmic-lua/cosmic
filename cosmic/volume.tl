@@ -311,7 +311,7 @@ local function inherit(text: string)
   end)
   local directory = fields[1]
   if directory ~= nil and directory ~= "" then
-    local there, why, errno = sys.chdir(directory)
+    local there, why, errno = volume_calls.begin_in(directory)
     -- In a locked volume, the process stays in the directory where the system started it, where no files can be
     -- created.
     if not there and not (locked and errno == sys.EACCES) then error(why) end
