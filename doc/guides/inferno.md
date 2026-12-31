@@ -74,7 +74,7 @@ those of [`cosmic sh`](shell.md). After `pctl forkns`, an `@{}` changes
 names and its directory for itself alone:
 
 ```text
-@{pctl forkns; unmount /n/laptop; make}
+@{pctl forkns; unmount /n/laptop; cosmic program.tl}
 @{
     pctl forkns
     bind /mnt/acme /tmp/ns/mnt/acme

@@ -3,6 +3,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Descriptor = require("internal.shell.descriptor")
+local type Environment = require("internal.shell.environment")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -21,6 +22,8 @@ local interface Host
   directory: function(Host): string
   --- The path that a system call takes for `name`, which starts from that directory if it is relative.
   place: function(Host, name: string): string
+  --- The mounts of the shell, if it has changed its own.
+  mut names?: Environment.Names
   --- A variable, or nil.
   get: function(Host, string): string?
   --- The variables a program is given.

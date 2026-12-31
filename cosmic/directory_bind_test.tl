@@ -135,3 +135,16 @@ local function test_what_a_program_becomes_has_its_names(tmp: string)
   local at = prepared(tmp)
   says(at, { "bind", "@/a", "@/ns/a", "bind", "@/ns", "/", "cd", "/a/in", "become", "cwd", "cat", "g", "ls", "/" }, { "/a/in", "in a", "a" })
 end
+
+--- A link in a directory with one name leads to what the new names have.
+local function test_a_link_leads_to_the_new_names(tmp: string)
+  local at = prepared(tmp)
+  both(at, { "bind", "@/a/in", "@/b" }, { "cat", "@/a/far/g", "real", "@/a/far/g", "ls", "@/a/far", "cat", "@/a/near" }, { "in a", "@/b/g", "g", "in a" })
+end
+
+--- The name that a bind gave is not removed or moved, as its directory has another one.
+local function test_a_bound_name_is_not_removed(tmp: string)
+  local at = prepared(tmp)
+  says(at, { "bind", "@/a/in", "@/b", "remove", "@/b", "clear", "@/b", "move", "@/b", "@/c", "move", "@/ns", "@/b", "cat", "@/a/in/g", "move", "@/b/g", "@/b/h", "ls", "@/a/in" },
+    { "Resource busy", "@/b: Resource busy", "@/b: rename to @/c: Resource busy", "@/ns: rename to @/b: Resource busy", "in a", "h" })
+end

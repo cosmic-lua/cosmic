@@ -559,7 +559,7 @@ end
 --- `path` with no link in it, or as it is where it cannot be known.
 local function real(path: string): string
   local at, _ = sys.realpath(path)
-  return if at ~= nil then Environment.shown(at) else path end
+  return Environment.shown(at or path)
 end
 
 local function cd(shell: Shell, command: Command): integer
@@ -663,7 +663,7 @@ local BUILTINS: {string: Shells.Builtin} = {
   read = read, getopts = getopts, set = set, trap = trap, kill = kill, cd = cd, bind = bind, unmount = unmount,
   pwd = function(shell: Shell, command: Command): integer
     local options = command:options("LP")
-    command.out:write((if options:has("P") then real(shell.cwd) else shell.cwd end) .. "\n")
+    command.out:write((if options:has("P") then real(shell:place(shell.cwd)) else shell.cwd end) .. "\n")
     return 0
   end,
   echo = function(_: Shell, command: Command): integer

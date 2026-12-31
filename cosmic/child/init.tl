@@ -4226,6 +4226,10 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     return refuse("start: " .. (if opts.cwd ~= nil then "cwd" else "the current directory" end) ..
         " is in a mounted volume, which a program under a policy does not have: name another in cwd")
   end
+  -- It finds the directories of the system by the system's names.
+  if policy ~= nil and mounted ~= nil and opts.cwd ~= nil then
+    opts = { ...opts, cwd = mounted.first_name(opts.cwd!) }
+  end
   local held: Held?
   if policy ~= nil then
     local made: Held?

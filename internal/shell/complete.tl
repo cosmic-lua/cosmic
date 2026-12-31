@@ -80,7 +80,7 @@ end
 function Complete.programs(shell: Shells.Shell): {string: boolean}
   local names: mut {string: boolean} = {}
   for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
-    local found, _ = Fs.list(dir)
+    local found, _ = Fs.list(shell:place(dir))
     for _, name in ipairs(found or {}) do
       names[name] = true
     end

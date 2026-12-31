@@ -73,7 +73,7 @@ starts after them. A subshell, a part of a pipeline and `sh` each change
 their own names alone, so `( )` gives a program fewer:
 
 ```text
-(unmount /n/laptop; make)
+(unmount /n/laptop; cosmic program.tl)
 
 ( bind /mnt/acme /tmp/ns/mnt/acme     # to keep only some, name them
   bind /home /tmp/ns/home             # in a new directory,

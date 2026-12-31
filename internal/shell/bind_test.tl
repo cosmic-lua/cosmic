@@ -35,6 +35,28 @@ new/deep/f
 yes
 DIR/new/deep/f
 in
+$ mkdir a b; ln -s x a/l; echo in > a/x; ln -s b to; bind a b; cat to/x; cat b/l; realpath b/new; readlink -f to/new; realpath -m b/n/o; cd b; pwd -P; realpath l
+in
+in
+DIR/b/new
+DIR/b/new
+DIR/b/n/o
+DIR/b
+DIR/b/x
+$ mkdir a b; echo in > a/x; bind a b; rm -r b; ls a; mv b c; rmdir b; ls b
+rm: b: Resource busy
+x
+mv: b to c: Resource busy
+rmdir: b: Resource busy
+x
+$ mkdir a; (bind a n/d; ls n); (bind a n/e; ls n); (bind a r/a; bind r /; ls -a / | cat); ls -a /.cosmic-mount
+d
+e
+.
+..
+a
+ls: /.cosmic-mount: No such file or directory
+[1]
 $ bind nope b
 bind: nope at b: No such file or directory
 [1]
