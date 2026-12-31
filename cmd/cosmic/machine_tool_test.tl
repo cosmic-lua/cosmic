@@ -447,3 +447,13 @@ local function test_the_tailnet_as_files(tmp: string)
   assert(client.said["sh:1"] == "ctl\nevent\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
   assert(client.said["sh:2"]!:find("ctl takes up, down, logout and exit NAME, not reboot", 1, true) ~= nil, client.said["sh:2"])
 end
+
+--- The programs of a machine see each other, start commands, and have the services of this computer.
+local function test_programs_commands_and_services_as_files(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local client <close> = machine(tmp)
+  client:ask({ id = "sh", start = { words = { "sh", "-c",
+    'ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; grep -c /prog /prog/$$/ns; ls /n | head -c 0' } } })
+  assert(client:status("sh") == 0, client.said["sh:2"])
+  assert(client.said["sh:1"] == "ctl\nns\nstatus\n1\n1\n", client.said["sh:1"])
+end

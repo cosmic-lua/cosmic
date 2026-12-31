@@ -1,6 +1,7 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
 local Clock = require("cosmic.clock")
+local Commands = require("cosmic.service.commands")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
@@ -11,6 +12,8 @@ local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Programs = require("cosmic.service.programs")
+local Service = require("cosmic.service")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
@@ -133,31 +136,52 @@ local function offer(given: {string}): (true) | (nil, Failure)
   return true
 end
 
---- The tailnet as files, for the programs of this machine.
-local class Networks
-  mut served?: Directory.Served
+--- What the programs of this machine have as files.
+local class Offered
+  mut served: mut {Directory.Served}
 
-  --- Serves the tailnet of this computer at /net/tailnet, in a task of [`Poll.run`]. A machine whose policy lets it have no
-  --- socket goes on without these files, and says so.
-  function open(self)
-    -- The host of a page puts the tailnet of the page there. A machine in a machine has the one of that machine.
-    if Wasm.here or Fs.stat("/net/tailnet") ~= nil then return end
-    local served, why = Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect)))
+  --- Puts what `make` returns at `path`, or says why it cannot.
+  function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
+    -- A machine in a machine has the files of that one.
+    if Fs.stat(path) ~= nil then return end
+    local served, why = make()
     if served == nil then
-      bare.err("cosmic: machine: no /net/tailnet: " .. bare.escape(why.message, { strict_utf8 = true }))
+      bare.err("cosmic: machine: no " .. path .. ": " .. bare.escape(why.message, { strict_utf8 = true }))
+      return
     end
-    self.served = served
+    self.served[#self.served + 1] = served
+  end
+
+  --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them.
+  function open(self)
+    self:put("/cmd", function(): (Directory.Served) | (nil, Failure)
+      return Directory.serve("/cmd", Commands.open())
+    end)
+    self:put("/prog", function(): (Directory.Served) | (nil, Failure)
+      return Directory.serve("/prog", Programs.open())
+    end)
+    self:put("/n", function(): (Directory.Served) | (nil, Failure)
+      local folder, why = Service.sockets()
+      if folder == nil then return nil, why end
+      return Directory.mount_services("/n", folder)
+    end)
+    -- The host of a page puts the tailnet of the page there.
+    if Wasm.here then return end
+    self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
+      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect)))
+    end)
   end
 
   function close(self)
-    local served = self.served
-    if served ~= nil then served:close() end
+    for _, served in ipairs(self.served) do
+      served:close()
+    end
   end
 end
 
 --- Serves a machine to each client that connects to the socket file `path`, until a signal arrives. All of them have the
 --- files of this process. Only this user can connect. Returns nil and a Failure if it cannot listen there.
-local function listen(path: string, networks: Networks): (true) | (nil, Failure)
+local function listen(path: string, offered: Offered): (true) | (nil, Failure)
   local open: mut {Net.Conn: true} = {}
   return Net.serve{
     listeners = { Net.unix(path) },
@@ -169,10 +193,10 @@ local function listen(path: string, networks: Networks): (true) | (nil, Failure)
       local _, _ = Machine.serve(conn, conn)
     end,
     on_start = function(): true
-      networks:open()
+      offered:open()
       return true
     end,
-    on_end = function() networks:close() end,
+    on_end = function() offered:close() end,
     on_ready = function(_: {Net.Address}, _: Net.Server)
       bare.err("cosmic: machine: listening at " .. bare.escape(path, { strict_utf8 = true }))
     end,
@@ -231,9 +255,9 @@ local function run(read: verb_spec.Read): integer
     local home, homeless = live_in(file, key)
     if home == nil then return undone(homeless) end
   end
-  local networks: Networks = { served = nil }
+  local shares: Offered = { served = {} }
   if at ~= nil then
-    local served, unserved = listen(at, networks)
+    local served, unserved = listen(at, shares)
     return if served ~= nil then bare.ok else undone(unserved) end
   end
   if port ~= nil and page ~= nil then
@@ -242,10 +266,10 @@ local function run(read: verb_spec.Read): integer
     end
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, {
       on_start = function(): true
-        networks:open()
+        shares:open()
         return true
       end,
-      on_end = function() networks:close() end,
+      on_end = function() shares:close() end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
   end
@@ -254,8 +278,8 @@ local function run(read: verb_spec.Read): integer
   local guard <close> = assert(Signal.guard())
   local troubles: mut {Failure} = {}
   Poll.run(function()
-    networks:open()
-    local _ <close> = Defer.new(function() networks:close() end)
+    shares:open()
+    local _ <close> = Defer.new(function() shares:close() end)
     local serving = Poll.spawn(function()
       local ok, why = Machine.serve(requests, events)
       if ok == nil then troubles[#troubles + 1] = why end
