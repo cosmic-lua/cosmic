@@ -55,9 +55,9 @@ local function wholly(does: function())
 end
 
 --- Whether a refused connect says only that the queue of the process `server` is full, as macOS has it. Elsewhere it says
---- that nobody listens.
+--- that nobody listens. Nothing tells the two apart where `server` is 0, a process that is not known.
 local function is_busy(server: integer): boolean
-  if Wasm.here or not require("cosmic.sandbox").on_macos() then return false end
+  if server == 0 or Wasm.here or not require("cosmic.sandbox").on_macos() then return false end
   local alive, _, errno = sys.kill(server, 0)
   return alive or errno ~= sys.ESRCH
 end
@@ -495,7 +495,7 @@ end
 
 local class Client is FileTree.Tree
   address: Net.Address
-  --- The process that serves.
+  --- The process that serves; 0 for one that is not known.
   server: integer
   mut session?: Session
   --- The permission bits of the steady files that were read. The next open asks for such a file's bytes at once, and not
@@ -712,7 +712,7 @@ end
 ninep_client.parks = parks
 ninep_client.wholly = wholly
 
---- Returns the tree that the process `server` serves at `address`. Nothing is asked before the first call.
+--- Returns the tree that the process `server` serves at `address`, 0 for one that is not known. Nothing is asked before the first call.
 function ninep_client.new(address: Net.Address, server: integer): FileTree.Tree
   local made: Client = {
     address = address, server = server, session = nil, steady = {},
