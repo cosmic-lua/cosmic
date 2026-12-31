@@ -48,7 +48,7 @@ local record Mounted
   same: function(one: integer, other: integer): boolean
   --- What is left to read of the descriptor `fd`, which stays where it is in its file.
   rest: function(fd: integer): (string) | (nil, string)
-  --- Whether the path `cwd`, or this process's directory where that is nil, is in a mount.
+  --- Whether the path `cwd`, or this process's directory where that is nil, is in a volume or is served.
   within: function(cwd?: string): boolean
   --- What a program that is started in the directory `cwd`, or in this process's where that is nil, needs to have the
   --- same volumes at the same places.
@@ -79,13 +79,13 @@ end
 
 Mounts.VARIABLE = "COSMIC_VOLUMES"
 
---- The path by which a function of [`cosmic.sys`] finds the system's own `path`, or another one of [`Mounts.first_name`].
+--- Returns the path by which a function of [`cosmic.sys`] finds the system's own `path`, or another one of [`Mounts.first_name`].
 function Mounts.first(path: string): string
   local mounted = Mounts.now
   return if mounted ~= nil then mounted.first(path) else path end
 end
 
---- The path of the absolute `path` that no bind changes ([`Mounted.first_name`]).
+--- Returns the path of the absolute `path` that no bind changes ([`Mounted.first_name`]).
 function Mounts.first_name(path: string): string
   local mounted = Mounts.now
   return if mounted ~= nil then mounted.first_name(path) else path end

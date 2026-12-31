@@ -860,7 +860,7 @@ end
 local nothing: Files? = nil
 local placeholders = 0
 
---- A directory that nothing is in: it refuses a change, as what is written there would be lost.
+--- Returns a directory that nothing is in. It refuses a change, because what is written there would be lost.
 function Module.placeholder(): VolumeFiles
   placeholders = placeholders + 1
   local db = nothing or assert(Sqlite.memory({ schema = Files }))

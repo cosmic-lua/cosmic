@@ -1,7 +1,8 @@
 --- The child of cosmic/directory_bind_test.tl, a main for [`Fake.build`], because a new root holds for the rest of a process. Each
 --- word is a step: "bind", "unmount", "cd", "cwd", "ls", "cat", "put", "mkdir", "real", "volume" (mounts a database at a
 --- directory), "memory" (mounts a volume in memory), "keep" (opens a database and writes a row), "row" (writes one more to
---- it and prints how many there are), "serve" (serves files at a directory), "start" (starts the program that is named), "become"
+--- it and prints how many there are), "serve" (serves files at a directory), "start" (starts the program that is named), "held"
+--- (starts `pwd` in a directory, under a policy that gives the second one), "move", "remove" and "clear" (rename, rmdir and remove a tree), "become"
 --- (is replaced by this program) and "run" (starts this program). The last two hand it the rest of the words. A step that is
 --- refused prints why.
 
@@ -98,6 +99,22 @@ local function steps(words: {string})
     elseif step == "start" then
       local ran, why = Child.run({ word() }, { stdout = "capture", timeout_ns = Clock.seconds(30) })
       print(if ran ~= nil then ran.stdout else tostring(why) end)
+    elseif step == "held" then
+      local cwd = word()
+      local ran, why = Child.run({ "/bin/pwd" }, {
+        cwd = cwd, policy = { grants = { { profile = "system" }, { path = word(), letters = "r" } } }, stdout = "capture", timeout_ns = Clock.seconds(30),
+      })
+      print(if ran ~= nil then (ran.stdout!:gsub("\n", "")) else tostring(why) end)
+    elseif step == "move" then
+      local from = word()
+      local done, why = Fs.rename(from, word())
+      if done == nil then print(tostring(why)) end
+    elseif step == "remove" then
+      local done, why = sys.rmdir(word())
+      if not done then print(why) end
+    elseif step == "clear" then
+      local done, why = Fs.remove_tree(word())
+      if done == nil then print(tostring(why)) end
     elseif step == "become" then
       assert(Fs.stdout:sync())
       error(tostring(Proc.exec(own(words, at))))
