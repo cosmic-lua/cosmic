@@ -271,4 +271,7 @@ function Module.read(text: string, before?: Page, draw?: Markdown.Draw, stale?: 
   return { document = document, blocks = blocks }
 end
 
+--- Returns the block that shows `node`, as `read` makes it, for a node that a program made itself.
+function Module.draw(node: Markdown.Node, draw?: Markdown.Draw): Block return drawn(node, draw) end
+
 return Module

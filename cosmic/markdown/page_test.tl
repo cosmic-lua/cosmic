@@ -95,6 +95,11 @@ local function test_what_a_program_draws_stands_as_a_whole()
   assert(page:source({ block = 1, offset = 2 }, { block = 1, offset = 2 }) == nil, "a cursor holds nothing")
 end
 
+local function test_a_program_draws_a_node_of_its_own()
+  local block = Page.draw({ kind = "code_block", offset = 1, length = 3, kids = { { kind = "text", offset = 1, length = 3, kids = {}, text = "a<b" } } })
+  assert(Html.raw(block.html) == "<pre><code>a&lt;b</code></pre>\n" and block.shown == "a<b\n" and #block.runs == 1)
+end
+
 local function test_a_stale_block_is_drawn_again()
   local n = 0
   local function draw(node: Markdown.Node): {Markdown.Piece}?
