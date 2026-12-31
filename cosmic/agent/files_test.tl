@@ -4,12 +4,13 @@ local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Files = require("cosmic.agent.files")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
-local Service = require("cosmic.agent.service")
+local AgentService = require("cosmic.agent.service")
 local Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
@@ -17,6 +18,8 @@ local Test = require("cosmic.test")
 local _ = require("internal.build.agent_files_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
+
+local type Answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
 
 --- A machine with its service.
 local record Machine
@@ -29,10 +32,14 @@ local record Machine
 end
 
 --- Runs `body` with a machine whose agent `echo` answers with `answer`.
-local function machine(tmp: string, answer: Service.Answer, body: function(Machine))
+local function machine(tmp: string, answer: Answers, body: function(Machine))
   Poll.run(function()
     local socket = Net.unix(tmp .. "/s.sock")
-    local service = assert(Directory.listen(socket, Service.files(answer)))
+    local function serve(): AgentService.Conversations, Directory.Served
+      local talks = AgentService.new({ answers = answer }, tmp .. "/kept")
+      return talks, assert(Directory.listen(socket, talks.at))
+    end
+    local talks, service = serve()
     local mount <close> = assert(Directory.mount(tmp .. "/n", socket))
     local function start(): Files.Set, Directory.Served
       local agents = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/home", service = function(_: string): string
@@ -51,12 +58,15 @@ local function machine(tmp: string, answer: Service.Answer, body: function(Machi
       end,
       forget = function()
         service:close()
-        service = assert(Directory.listen(socket, Service.files(answer)))
+        assert(Fs.remove_tree(tmp .. "/kept"))
+        talks.close()
+        talks, service = serve()
       end,
     })
     served:close()
     agents:close()
     service:close()
+    talks.close()
     assert(not mount.closed)
   end)
 end
@@ -80,17 +90,17 @@ local function ask(talk: string, text: string): string
 end
 
 local function test_a_conversation_is_kept_with_its_calls(tmp: string)
-  machine(tmp, function(text: string, reply: function(string), talk: Service.Talk)
-    reply("Let me ")
-    reply("look.")
-    talk:call("c1", "run", { code = text })
-    talk:result("c1", "two\nfiles")
-    reply("Two files, says " .. (talk.settings["model"] or "nobody"))
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("Let me "))
+    assert(turn:reply("look."))
+    assert(turn:call("c1", "run", { code = turn.text }))
+    assert(turn:result("c1", "two\nfiles", false))
+    return turn:reply("Two files, says " .. (turn.settings["model"] or "nobody"))
   end, function(m: Machine)
     local talk = begin(m.at, "echo/tiny")
     assert(Fs.read(talk .. "/status") == "waits\n")
     assert(Fs.read(talk .. "/body") == "")
-    assert(ask(talk, "What is\nhere?\n") == "Let me look.Two files, says tiny")
+    assert(ask(talk, "What is\nhere?") == "Let me look.Two files, says tiny")
     local body = "> What is\n> here?\n\nLet me look.\n\n```call\nrun {\"code\":\"What is\\nhere?\"}\n```\n\n```result\ntwo\nfiles\n```\n\nTwo files, says tiny\n"
     for _ = 1, 2 do
       has(talk .. "/body", body)
@@ -112,13 +122,13 @@ end
 --- What an agent does while the machine is gone is there once, also what it said in part before.
 local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
   local goes_on: mut {Channel.Queue<boolean>} = {}
-  machine(tmp, function(text: string, reply: function(string), talk: Service.Talk)
-    reply("one ")
-    talk:call("c1", "run", text)
-    talk:result("c1", "ok")
-    reply("two ")
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("one "))
+    assert(turn:call("c1", "run", turn.text))
+    assert(turn:result("c1", "ok", false))
+    assert(turn:reply("two "))
     assert(goes_on[1]!:receive() == true)
-    reply("three")
+    return turn:reply("three")
   end, function(m: Machine)
     goes_on[1] = Channel.new({ capacity = 2 })
     local talk = begin(m.at, "echo")
@@ -144,13 +154,14 @@ local function test_the_machine_stops_in_the_middle_of_an_answer(tmp: string)
 end
 
 local function test_a_failure_has_its_reason(tmp: string)
-  local over: mut {Channel.Queue<boolean>} = {}
-  machine(tmp, function(text: string, reply: function(string))
-    reply("so far")
-    if text == "wait" then assert(over[1]!:receive() == true) end
-    error("no more words", 0)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(turn:reply("so far"))
+    if turn.text == "wait" then
+      local slept, why = Clock.sleep(Clock.seconds(30))
+      if slept == nil then return nil, why end
+    end
+    return nil, Failure.new("no more words")
   end, function(m: Machine)
-    over[1] = Channel.new({ capacity = 1 })
     -- Nobody answers without a model.
     local talk = m.at .. "/" .. assert(assert(Fs.read(m.at .. "/new/ctl")):match("^id (%w+)"))
     assert(Fs.write(talk .. "/cons", "hello"))
@@ -162,16 +173,9 @@ local function test_a_failure_has_its_reason(tmp: string)
     assert(tostring(why):find("no more words", 1, true) ~= nil, tostring(why))
     has(talk .. "/status", "failed no more words\n")
     has(talk .. "/body", "> hello\n\nso far\n")
+    -- A service that has the conversation no more.
     assert(Fs.write(talk .. "/cons", "wait"))
     local cons = assert(Fs.open_read(talk .. "/cons"))
-    assert(cons:read(100) == "so far")
-    assert(Fs.write(talk .. "/ctl", "stop\n"))
-    local _, stopped = cons:read(100)
-    assert(tostring(stopped):find("stopped", 1, true) ~= nil, tostring(stopped))
-    assert(cons:close())
-    -- A service that starts again and has forgotten the conversation.
-    assert(Fs.write(talk .. "/cons", "wait"))
-    cons = assert(Fs.open_read(talk .. "/cons"))
     assert(cons:read(100) == "so far")
     m.forget()
     local _, lost = cons:read(100)
@@ -179,7 +183,43 @@ local function test_a_failure_has_its_reason(tmp: string)
     assert(cons:close())
     local body = assert(Fs.read(talk .. "/body"))
     assert(body:sub(-#"> wait\n\nso far\n") == "> wait\n\nso far\n", body)
-    assert(over[1]!:send(true))
+  end)
+end
+
+--- Waits until the file at `path` says `want`.
+local function comes(path: string, want: string)
+  while Fs.read(path) ~= want do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
+local function test_a_question_and_a_stop(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local allowed, words = turn:question("c1", "run", { line = "ls" })
+    if allowed == nil then return nil, Failure.new("cancelled") end
+    return turn:reply(if allowed then "yes" else "no, " .. words end)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(Fs.write(talk .. "/cons", "one"))
+    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    -- The question is there again after a start.
+    m.again(function() end)
+    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    assert(Fs.write(talk .. "/ctl", "deny c1 not now\n"))
+    has(talk .. "/cons", "no, not now")
+    -- A stop ends the answer, and drops what waits.
+    assert(Fs.write(talk .. "/cons", "two"))
+    assert(Fs.write(talk .. "/cons", "three"))
+    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    has(talk .. "/cons", "")
+    comes(talk .. "/status", "stopped\n")
+    assert(Fs.write(talk .. "/cons", "four"))
+    comes(talk .. "/status", "asks c1 run {\"line\":\"ls\"}\n")
+    assert(Fs.write(talk .. "/ctl", "allow c1\n"))
+    has(talk .. "/cons", "yes")
+    comes(talk .. "/status", "done\n")
+    has(talk .. "/body", "> one\n\nno, not now\n\n> two\n\n> four\n\nyes\n")
   end)
 end
 
@@ -188,11 +228,12 @@ local function test_a_machine_that_is_killed(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.agent_files_child_fake"))
   Poll.run(function()
     local goes_on: Channel.Queue<boolean> = Channel.new({ capacity = 1 })
-    local service <close> = assert(Directory.listen(Net.unix(tmp .. "/s.sock"), Service.files(function(_: string, reply: function(string))
-      reply("before")
+    local talks = AgentService.new({ answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+      assert(turn:reply("before"))
       assert(goes_on:receive() == true)
-      reply(" after")
-    end)))
+      return turn:reply(" after")
+    end }, tmp .. "/kept")
+    local service <close> = assert(Directory.listen(Net.unix(tmp .. "/s.sock"), talks.at))
     local first <close> = assert(Child.start({ program, tmp .. "/agents.db", tmp .. "/agent", tmp .. "/s.sock", "ask" }, { stdout = "stream", timeout_ns = Clock.seconds(30) }))
     local lines = Stream.lines(assert(first.stdout_stream))
     local id, _ = lines:next()
@@ -202,5 +243,6 @@ local function test_a_machine_that_is_killed(tmp: string)
     local second = assert(Child.run({ program, tmp .. "/agents.db", tmp .. "/agent", tmp .. "/s.sock", "read" }, { stdout = "capture", timeout_ns = Clock.seconds(30) }))
     assert(second.stdout == tostring(id) .. "\n> tell me\n\nbefore after\n\n", second.stdout)
     service:close()
+    talks.close()
   end)
 end

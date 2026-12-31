@@ -1,0 +1,148 @@
+--- The parts of [`cosmic.service`], and a service at a socket.
+
+local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Service = require("cosmic.service")
+local sys = require("cosmic.sys")
+
+local READS <const>: Directory.How = { reads = true, writes = false, appends = false, empties = false }
+
+local function opened(at: Service.At, path: string): Directory.Open
+  return assert(assert(assert(at(path)).open)(READS))
+end
+
+--- Reads `open` to its end, a few bytes at a time.
+local function all_of(open: Directory.Open): string
+  local out = ""
+  while true do
+    local part = assert(assert(open.read)(#out, 3))
+    if part == "" then return out end
+    out = out .. part
+  end
+end
+
+local function test_a_folder_has_fixed_entries_and_found_ones()
+  local text = Service.file({ read = function(): string return "x" end })
+  local at = Service.folder({ b = text, a = Service.folder({ deep = text }) }, {
+    names = function(): {string} return { "found" } end,
+    find = function(name: string): Service.At?
+      return if name == "found" or name == "hidden" then text else nil end
+    end,
+  })
+  local names = assert(assert(assert(at("")).names)())
+  assert(table.concat(names, " ") == "a b found", table.concat(names, " "))
+  for _, path in ipairs({ "b", "a/deep", "found", "hidden" }) do
+    assert(assert(at(path)).read ~= nil, path)
+  end
+  for _, path in ipairs({ "c", "a/c", "b/deep", "found/deep" }) do
+    assert(at(path) == nil, path)
+  end
+end
+
+local function test_a_log_gives_the_bytes_from_an_offset_and_waits_at_its_end()
+  Poll.run(function()
+    local log = Service.log()
+    for _, piece in ipairs({ "one", "", "two", "three" }) do
+      assert(log:append(piece))
+    end
+    assert(log:read(0, 100) == "onetwothree")
+    assert(log:read(2, 3) == "etw")
+    assert(log:read(6, 2) == "th")
+    local late: string? = nil
+    local reader = Poll.spawn(function() late = assert(log:read(11, 100)) end)
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(late == nil, "a read at the end waits")
+    assert(log:append("four"))
+    assert(reader:join())
+    assert(late == "four", late)
+    log:finish()
+    assert(log:read(15, 100) == "")
+    local failed = Service.log()
+    failed:finish(Failure.new("no more"))
+    local none, why = failed:read(0, 1)
+    assert(none == nil and tostring(why) == "no more")
+  end)
+end
+
+local function test_a_kept_log_has_the_same_bytes_again(tmp: string)
+  Poll.run(function()
+    local log = assert(Service.kept_log(tmp .. "/log"))
+    assert(log:append("a\n"))
+    assert(log:append("b\n"))
+    local again = assert(Service.kept_log(tmp .. "/log"))
+    assert(again:append("c\n"))
+    assert(again:read(2, 100) == "b\nc\n")
+    assert(Fs.read(tmp .. "/log") == "a\nb\nc\n")
+  end)
+end
+
+local function test_a_control_file_takes_lines_and_says_what_is_now()
+  local took: mut {string} = {}
+  local at = Service.control(function(): string return "took " .. tostring(#took) .. "\n" end,
+    function(name: string, value: string): (true) | (nil, Failure)
+      if name == "bad" then return nil, Failure.new("no such command: bad") end
+      took[#took + 1] = name .. "=" .. value
+      return true
+    end)
+  local open = opened(at, "")
+  assert(all_of(open) == "took 0\n")
+  local write = assert(open.write)
+  assert(write("model  opus 5 \n\nstop"))
+  assert(table.concat(took, ",") == "model=opus 5,stop=", table.concat(took, ","))
+  -- The next read has what is there now.
+  assert(all_of(open) == "took 2\n")
+  local refused, why = write("one\nbad\ntwo\n")
+  assert(refused == nil and tostring(why) == "no such command: bad")
+  assert(#took == 3, "the lines after a refused one are not taken")
+end
+
+local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
+  Poll.run(function()
+    local last: Service.Log? = nil
+    local at = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
+      local log = Service.log()
+      assert(log:append(text:upper()))
+      log:finish()
+      last = log
+      return log
+    end, function(): Service.Log? return last end)
+    assert(all_of(opened(at, "")) == "", "nothing was asked yet")
+    local open = opened(at, "")
+    local write, close = assert(open.write), assert(open.close)
+    assert(write("he"))
+    assert(write("llo"))
+    assert(last == nil, "a text is whole at the read")
+    assert(all_of(open) == "HELLO")
+    assert(write("again"))
+    assert(all_of(open) == "AGAIN")
+    assert(write("closed"))
+    close()
+    assert(all_of(opened(at, "")) == "CLOSED")
+  end)
+end
+
+local function test_a_service_runs_until_a_signal(tmp: string)
+  local socket = Net.unix(tmp .. "/x.sock")
+  local ended = false
+  Poll.run(function()
+    local client = Poll.spawn(function()
+      local mount <close> = assert(Directory.mount(tmp .. "/x", socket))
+      while not assert(Fs.status(tmp .. "/x.sock")).exists do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      assert(Fs.read(tmp .. "/x/note") == "hello")
+      mount:close()
+      assert(sys.kill(sys.getpid(), sys.SIGTERM))
+    end)
+    assert(Service.run("x", function(): Service.At
+      return Service.folder({ note = Service.file({ read = function(): string return "hello" end }) })
+    end, function() ended = true end, socket))
+    assert(client:join())
+  end)
+  assert(ended)
+  assert(not assert(Fs.status(tmp .. "/x.sock")).exists, "the socket goes with the service")
+end

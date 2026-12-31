@@ -1358,9 +1358,9 @@ function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Fai
   return own_dir(base, { name }, opts)
 end
 
---- Returns `$XDG_STATE_HOME/<name>`, or `$HOME/.local/state/<name>` when `XDG_STATE_HOME` is unset, empty or not absolute,
---- for what a program keeps between runs and can lose, such as logs, and for the sockets that it listens at. The rest is
---- as in [`Fs.data_dir`].
+--- Returns `$XDG_STATE_HOME/<name>`, or `$HOME/.local/state/<name>` when `XDG_STATE_HOME` is unset, empty or not
+--- absolute, for what a program keeps from one run to the next, such as logs, histories and the sockets it listens at.
+--- Creates and checks the directory as [`Fs.data_dir`] does, with the same `name`, `opts` and failures.
 function Fs.state_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Failure)
   local refused = refused_name(name)
   if refused ~= nil then return nil, refused end

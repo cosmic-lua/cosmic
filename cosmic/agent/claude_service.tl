@@ -1,0 +1,188 @@
+--- @public
+--- Serves Claude Code as files, with its own sign-in ([`cosmic.agent.service`]). Run it on the computer that has Claude
+--- Code:
+---
+---     cosmic -e 'require("cosmic.agent.claude_service").run()'
+---
+--- Each text starts a process of Claude Code, which continues the conversation that Claude Code stores. So each setting
+--- counts from the next text, and a conversation goes on after the service starts again.
+---
+--- - `model` and `effort` take the words of the options `--model` and `--effort`. Without one, Claude Code chooses.
+--- - `tools own` gives Claude Code its tools, by its own settings. If these make it ask before a call, the log has a
+---   `question`, and the call waits for `allow` or `deny`. `tools none` leaves it with words alone.
+--- - `dir` is the folder that it works in. Without one, it is the folder where the service was started.
+---
+--- TODO: take `tools machine` once a service can mount the machine at a second socket.
+---
+--- https://code.claude.com/docs/en/headless describes most lines of the streams.
+
+local AgentService = require("cosmic.agent.service")
+local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
+local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local Program = require("cosmic.agent.program")
+local Retold = require("cosmic.agent.retold")
+local Stream = require("cosmic.stream")
+
+local type Object = {string: Json.Value}
+local object = Retold.object
+
+local record ClaudeService
+end
+
+--- Starts the words after the first one in the folder that the first one names, or here if it is "".
+local IN_FOLDER <const>: {string} = { "sh", "-c", 'if [ -n "$1" ]; then cd -- "$1" || exit; fi; shift; exec "$@"', "sh" }
+local WORDS <const>: {string} = { "claude", "-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
+  "--include-partial-messages" }
+--- Its own tools. A question about a call comes on the standard output. Nobody can answer the questions of the tool
+--- AskUserQuestion there, so Claude Code asks in its answer.
+local OWN <const>: {string} = { "--permission-prompt-tool=stdio", "--disallowedTools=AskUserQuestion" }
+--- No tools. It would still put a file in the place of `@/path` in a text, so `Read` is denied too.
+local NONE <const>: {string} = { "--tools=", "--strict-mcp-config", "--disable-slash-commands", '--settings={"permissions":{"deny":["Read"]}}' }
+
+--- Returns the text of a tool's result.
+local function text_of(content?: Json.Value): string
+  if content is string then return content end
+  local out: mut {string} = {}
+  for _, item in ipairs(Json.array_of(content) or {}) do
+    local part = object(item)
+    out[#out + 1] = Json.string_of(part["text"]) or ("[" .. (Json.string_of(part["type"]) or "something") .. "]")
+  end
+  return table.concat(out, "\n")
+end
+
+local function send(program: Program.Running, line: Object): (true) | (nil, Failure)
+  local text, why = Json.encode(line)
+  if text == nil then return nil, why end
+  return program:write(text .. "\n")
+end
+
+--- Returns the words that start Claude Code for `turn`.
+local function words_for(turn: AgentService.Turn): {string}
+  local words: mut {string} = table.move(IN_FOLDER, 1, #IN_FOLDER, 1, {})
+  words[#words + 1] = turn.settings["dir"] or ""
+  table.move(WORDS, 1, #WORDS, #words + 1, words)
+  local kind = if turn.settings["tools"] == "own" then OWN else NONE end
+  table.move(kind, 1, #kind, #words + 1, words)
+  local model, effort = turn.settings["model"] or "", turn.settings["effort"] or ""
+  if model ~= "" then words[#words + 1] = "--model=" .. model end
+  if effort ~= "" then words[#words + 1] = "--effort=" .. effort end
+  if turn.memory ~= "" then words[#words + 1] = "--resume=" .. turn.memory end
+  return words
+end
+
+--- Puts what a line of Claude Code or of the tools says in the log.
+local function tell(turn: AgentService.Turn, content?: Json.Value): (true) | (nil, Failure)
+  for _, item in ipairs(Json.array_of(content) or {}) do
+    local block = object(item)
+    local told, why: true?, Failure? = true, nil
+    if block["type"] == "tool_use" then
+      told, why = turn:call(Json.string_of(block["id"]) or "", Json.string_of(block["name"]) or "", object(block["input"]))
+    elseif block["type"] == "tool_result" then
+      told, why = turn:result(Json.string_of(block["tool_use_id"]) or "", text_of(block["content"]), block["is_error"] == true)
+    end
+    if told == nil then return nil, why! end
+  end
+  return true
+end
+
+--- Asks about the call in `line`, and gives Claude Code the answer.
+local function ask(turn: AgentService.Turn, program: Program.Running, line: Object)
+  local request = object(line["request"])
+  local id = Json.string_of(request["tool_use_id"]) or Json.string_of(line["request_id"]) or ""
+  local input = object(request["input"])
+  local allowed, words = turn:question(id, Json.string_of(request["tool_name"]) or "", input)
+  -- The turn ended first.
+  if allowed == nil then return end
+  local answer: Object = if allowed then { behavior = "allow", updatedInput = input }
+    else { behavior = "deny", message = if words ~= "" then words else "The user does not allow this call." end } end
+  -- If Claude Code is gone, the next read says so.
+  local _, _ = send(program, { type = "control_response", response = { subtype = "success", request_id = Json.string_of(line["request_id"]) or "", response = answer } })
+end
+
+--- Reads the lines of `program` until the answer is over.
+local function follow(turn: AgentService.Turn, program: Program.Running): (true) | (nil, Failure)
+  local lines = Stream.lines(program, math.maxinteger)
+  local asking: mut {string: Poll.Task} = {}
+  local _ended <close> = Defer.new(function()
+    for _, task in pairs(asking) do
+      task:cancel()
+    end
+  end)
+  local replied = false
+  local stored = turn.memory
+  while true do
+    local text, why = lines:next()
+    if text == nil then return nil, why end
+    if text == false then
+      return nil, Failure.new("Claude Code ended: " .. program:last_words())
+    end
+    local line = Json.decode_object(text)
+    -- The words of an agent that this one started are its own.
+    if line == nil or line["parent_tool_use_id"] is string then continue end
+    local kind = line["type"]
+    local told, untold: true?, Failure? = true, nil
+    if kind == "stream_event" then
+      local event = object(line["event"])
+      local piece = Json.string_of(object(event["delta"])["text"])
+      if event["type"] == "content_block_start" and object(event["content_block"])["type"] == "text" and replied then
+        told, untold = turn:reply("\n\n")
+      elseif event["type"] == "content_block_delta" and piece ~= nil then
+        replied = true
+        told, untold = turn:reply(piece)
+      end
+    elseif kind == "assistant" then
+      -- Claude Code stores the conversation from here on.
+      local session = Json.string_of(line["session_id"])
+      if session ~= nil and session ~= stored then
+        stored = session
+        told, untold = turn:remember(session)
+      end
+      if told ~= nil then told, untold = tell(turn, object(line["message"])["content"]) end
+    elseif kind == "user" then
+      told, untold = tell(turn, object(line["message"])["content"])
+    elseif kind == "control_request" and object(line["request"])["subtype"] == "can_use_tool" then
+      -- Other calls go on meanwhile.
+      asking[Json.string_of(line["request_id"]) or ""] = Poll.spawn(function()
+        ask(turn, program, line)
+      end)
+    elseif kind == "control_cancel_request" then
+      local task = asking[Json.string_of(line["request_id"]) or ""]
+      if task ~= nil then task:cancel() end
+    elseif kind == "result" then
+      local said = Json.string_of(line["result"]) or ""
+      if line["is_error"] == true then
+        local first = Json.string_of((Json.array_of(line["errors"]) or {})[1])
+        return nil, Failure.new(if said ~= "" then said else first or "Claude Code reported an error" end)
+      end
+      -- A command of Claude Code, such as /context, gives its text only here.
+      if replied then return true end
+      return turn:reply(said)
+    end
+    if told == nil then return nil, untold! end
+  end
+end
+
+--- Returns the agent that answers with Claude Code, which `start` starts ([`Program.here`]).
+function ClaudeService.agent(start: Program.Start): AgentService.Agent
+  return {
+    settings = { tools = "own" },
+    tools = { "own" },
+    answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+      local program, why = start(words_for(turn))
+      if program == nil then return nil, Failure.within(why, "Claude Code did not start") end
+      local _closed <close> = Defer.new(function() local _, _ = program:close() end)
+      local sent, unsent = send(program, { type = "user", message = { role = "user", content = Json.array({ { type = "text", text = turn.text } }) } })
+      if sent == nil then return nil, unsent end
+      return follow(turn, program)
+    end,
+  }
+end
+
+--- Serves Claude Code of this computer at the socket of the service `claude`, until a signal comes.
+function ClaudeService.run(): (true) | (nil, Failure)
+  return AgentService.run("claude", ClaudeService.agent(Program.here))
+end
+
+return ClaudeService

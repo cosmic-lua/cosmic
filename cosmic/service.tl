@@ -1,0 +1,305 @@
+--- Programs that offer what they do as files at a socket. [`cosmic.directory`] asks one function what is at a path. This
+--- module has the parts that most of these functions are made of, and runs the program that serves them.
+---
+---     local function clock(): Service.At
+---       local ticks = Service.log()
+---       return Service.folder({
+---         ctl = Service.control(function(): string return "zone UTC\n" end, function(name: string, _: string): (true) | (nil, Failure)
+---           return nil, Failure.new("no such command: " .. name)
+---         end),
+---         ticks = Service.file(ticks:file()),
+---       })
+---     end
+---     assert(Service.run("clock", clock))
+---
+--- Each part is a [`Service.At`], the function that [`Directory.serve`] and [`Directory.listen`] take. So a part can be
+--- tested alone, and one part can be a folder in another.
+---
+--- - [`Service.folder`] is a folder with fixed names, and others that it finds when it is asked.
+--- - [`Service.log`] is a text that only grows. A reader at its end waits for more. [`Service.kept_log`] keeps it in a file.
+--- - [`Service.control`] is a file of commands and settings, one on each line.
+--- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
+--- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
+
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Signal = require("cosmic.signal")
+
+--- A text that only grows. Many can read it at the same time, each at its own pace.
+local class Log
+  --- The text in the pieces that it came in.
+  pieces: mut {string}
+  --- The offset of the first byte of each piece.
+  starts: mut {integer}
+  --- The number of its bytes.
+  mut size: integer
+  --- Whether it has ended.
+  mut over: boolean
+  --- Why it failed, if it did.
+  mut why?: Failure
+  --- Where it is kept, if it is.
+  path?: string
+  --- Wakes the readers that wait.
+  grown: Poll.Notifier
+
+  --- Adds `text`, and wakes the readers that wait. Returns nil and a Failure if the text cannot be written to the log's
+  --- file. The readers have it even then. Raises if the log has ended.
+  function append(self, text: string): (true) | (nil, Failure)
+    if self.over then error("service: a log that has ended takes no more", 2) end
+    if text == "" then return true end
+    self.pieces[#self.pieces + 1] = text
+    self.starts[#self.starts + 1] = self.size
+    self.size = self.size + #text
+    self.grown:notify_all()
+    local path = self.path
+    if path == nil then return true end
+    return Fs.append(path, text, 0x180)
+  end
+
+  --- Ends the log. A reader that has all of it then finds its end, or fails with `why`. A second call does nothing.
+  function finish(self, why?: Failure)
+    if self.over then return end
+    self.over, self.why = true, why
+    self.grown:notify_all()
+  end
+
+  --- Returns at most `count` bytes from the offset `at`. At the end it waits for more, and returns "" once the log has
+  --- ended. Returns nil and a Failure if the log failed, or if the wait is cancelled.
+  function read(self, at: integer, count: integer): (string) | (nil, Failure)
+    while at >= self.size do
+      if self.over then
+        local why = self.why
+        if why ~= nil then return nil, why end
+        return ""
+      end
+      local woken, why = self.grown:wait()
+      if woken == nil then return nil, why end
+    end
+    -- The last piece that starts at `at` or before it.
+    local low, high = 1, #self.starts
+    while low < high do
+      local middle = (low + high + 1) // 2
+      if self.starts[middle]! <= at then low = middle else high = middle - 1 end
+    end
+    local out: mut {string} = {}
+    local left = count
+    local skip = at - self.starts[low]!
+    for i = low, #self.pieces do
+      if left <= 0 then break end
+      local part = self.pieces[i]!:sub(skip + 1, skip + left)
+      out[#out + 1] = part
+      left, skip = left - #part, 0
+    end
+    return table.concat(out)
+  end
+
+  --- Returns the log as a file. A read at an offset gives the bytes from there, so a reader that was away goes on where
+  --- it stopped.
+  function file(self): Directory.File
+    return { open = function(_: Directory.How): Directory.Open
+      return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+        return self:read(at, count)
+      end }
+    end }
+  end
+end
+
+local record Service
+  --- Says what is at a path within a part, "" for the part itself. Returns nil if nothing is there.
+  type At = function(path: string): Directory.File?
+
+  --- A text that only grows, as [`Service.log`] makes it.
+  type Log = Log
+
+  --- The entries of a folder that change while it is served.
+  record Others
+    --- Returns their names, for a listing.
+    names: function(): ({string}) | (nil, Failure)
+    --- Returns the entry `name`, or nil if there is none. It can find one that `names` leaves out.
+    find: function(name: string): At?
+  end
+end
+
+--- Returns the part that is the one file `file`.
+function Service.file(file: Directory.File): Service.At
+  return function(path: string): Directory.File?
+    return if path == "" then file else nil end
+  end
+end
+
+--- Returns a folder. `entries` are the parts in it by their names, and `others` are those that come and go.
+---
+---     Service.folder({ version = Service.file({ read = function(): string return "1\n" end }) })
+function Service.folder(entries: {string: Service.At}, others?: Service.Others): Service.At
+  local fixed: mut {string} = {}
+  for name in pairs(entries) do
+    fixed[#fixed + 1] = name
+  end
+  table.sort(fixed)
+  local folder: Directory.File = { names = function(): ({string}) | (nil, Failure)
+    local names = table.move(fixed, 1, #fixed, 1, {})
+    if others ~= nil then
+      local more, why = others.names()
+      if more == nil then return nil, why end
+      table.move(more, 1, #more, #names + 1, names)
+    end
+    return names
+  end }
+  return function(path: string): Directory.File?
+    if path == "" then return folder end
+    local name, rest = path:match("^([^/]+)/?(.*)$")
+    if name == nil then return nil end
+    local entry = entries[name]
+    if entry == nil and others ~= nil then entry = others.find(name) end
+    if entry == nil then return nil end
+    return entry(rest or "")
+  end
+end
+
+local function new_log(path?: string): Log
+  return { pieces = {}, starts = {}, size = 0, over = false, why = nil, path = path, grown = Poll.notifier() }
+end
+
+--- Returns a new, empty log, in a task of [`Poll.run`].
+function Service.log(): Service.Log
+  return new_log()
+end
+
+--- Returns the log that is kept in the file `path`, in a task of [`Poll.run`]. It starts with what the file has, and
+--- each piece is added to the file. So it has the same bytes at the same offsets after the program starts again. Returns
+--- nil and a Failure if the file is there and cannot be read.
+function Service.kept_log(path: string): (Service.Log) | (nil, Failure)
+  local log = new_log(path)
+  local there, unknown = Fs.status(path)
+  if there == nil then return nil, unknown end
+  if not there.exists then return log end
+  local text, why = Fs.read(path)
+  if text == nil then return nil, why end
+  if text ~= "" then
+    log.pieces[1], log.starts[1], log.size = text, 0, #text
+  end
+  return log
+end
+
+--- Returns a file of settings and commands. A read gives the text of `says`. Each line that is written calls `takes`
+--- with its first word and with the rest of the line. The write fails with the first Failure of `takes`, and the lines
+--- after that one are not taken. Each write has whole lines, as `echo model opus > ctl` writes them.
+function Service.control(says: function(): string, takes: function(name: string, value: string): (true) | (nil, Failure)): Service.At
+  return Service.file({ open = function(_: Directory.How): Directory.Open
+    -- A program that writes and then reads has an offset after its own words, so the file counts for it.
+    local text: string? = nil
+    local given = 0
+    return {
+      read = function(_: integer, count: integer): string
+        local now = text or says()
+        text = now
+        local part = now:sub(given + 1, given + count)
+        given = given + #part
+        return part
+      end,
+      write = function(data: string): (true) | (nil, Failure)
+        text, given = nil, 0
+        for line in data:gmatch("[^\n]+") do
+          local name, value = line:match("^%s*(%S+)%s*(.-)%s*$")
+          if name ~= nil then
+            local taken, why = takes(name, value or "")
+            if taken == nil then return nil, why end
+          end
+        end
+        return true
+      end,
+    }
+  end })
+end
+
+--- Returns a file that takes a text and gives an answer. What a program writes is one text, which is whole when the
+--- program reads from the file or closes it. `asks` then takes the text, and returns the log that will have the answer.
+--- The program reads that log to its end, and can then write the next text. A program that has written nothing reads
+--- the log that `last` returns, or nothing if there is none.
+function Service.exchange(asks: function(text: string): (Service.Log) | (nil, Failure), last: function(): Service.Log?): Service.At
+  return Service.file({ open = function(_: Directory.How): Directory.Open
+    local pieces: mut {string} = {}
+    local answer: Service.Log? = nil
+    local given = 0
+    local function ask(): (true) | (nil, Failure)
+      if #pieces == 0 then return true end
+      local text = table.concat(pieces)
+      pieces = {}
+      local log, why = asks(text)
+      if log == nil then return nil, why end
+      answer, given = log, 0
+      return true
+    end
+    return {
+      read = function(_: integer, count: integer): (string) | (nil, Failure)
+        local asked, unasked = ask()
+        if asked == nil then return nil, unasked end
+        local log = answer or last()
+        if log == nil then return "" end
+        answer = log
+        local part, why = log:read(given, count)
+        if part == nil then return nil, why end
+        given = given + #part
+        return part
+      end,
+      write = function(data: string): true
+        if data ~= "" then pieces[#pieces + 1] = data end
+        return true
+      end,
+      close = function() local _, _ = ask() end,
+    }
+  end })
+end
+
+--- Returns the path of the socket for the service `name`: `srv/NAME.sock` in the folder `cosmic` of [`Fs.state_dir`],
+--- which is `~/.local/state/cosmic`. Makes the folders. Returns nil and a Failure if they cannot be made.
+function Service.socket(name: string): (string) | (nil, Failure)
+  local state, why = Fs.state_dir("cosmic")
+  if state == nil then return nil, why end
+  local made, unmade = Fs.mkdirs(state .. "/srv", 0x1c0)
+  if made == nil then return nil, unmade end
+  return state .. "/srv/" .. name .. ".sock"
+end
+
+--- Listens at `address`, or else at [`Service.socket`] of `name`, and serves what `make` returns until SIGHUP, SIGINT or
+--- SIGTERM comes. It then closes the socket and returns true. Returns nil and a Failure if it cannot listen, such as when
+--- another service already listens there. `make` runs in a task of [`Poll.run`]. `ends` is called last, to end the tasks
+--- that the service started, and this call waits until they have ended.
+function Service.run(name: string, make: function(): Service.At, ends?: function(), address?: Net.Address): (true) | (nil, Failure)
+  local trouble: Failure? = nil
+  Poll.within(function()
+    local guard, unguarded = Signal.guard()
+    if guard == nil then
+      trouble = unguarded
+      return
+    end
+    local _held <close> = guard
+    local at = address
+    if at == nil then
+      local path, why = Service.socket(name)
+      if path == nil then
+        trouble = why
+        return
+      end
+      at = Net.unix(path)
+    end
+    local files, why = Directory.listen(at, make(), { stale = "replace" })
+    if files == nil then
+      trouble = why
+    else
+      local signal, unwaited = guard:wait()
+      if signal == nil and unwaited.kind ~= "cancelled" then trouble = unwaited end
+      files:close()
+    end
+    if ends ~= nil then ends() end
+    local _, _ = guard:release()
+  end)
+  local why = trouble
+  if why ~= nil then return nil, why end
+  return true
+end
+
+return Service
