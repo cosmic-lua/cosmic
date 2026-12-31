@@ -11,8 +11,8 @@
 --- The files:
 ---
 ---     index        a JSON object on each line for a conversation: `id`, `model`, `dir`, and what its `status` has
----     new/         `ctl` and `cons`, as below. The first write to an open one begins a conversation, and the open file is of
----                  that one from then on. So who writes `model NAME` to `ctl` reads the id there. Before that, it is empty.
+---     new/ctl      begins a conversation at the first write to it, and the open file is the `ctl` of that one from then on.
+---                  So who writes `model NAME` reads the id there. Before that, it is empty.
 ---     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too.
 ---     ID/ctl       `id ID`, then the settings, one `NAME VALUE` on each line. Takes such lines, and the commands
 ---                  `stop`, `clear`, `archive`, `allow CALL` and `deny CALL WORDS`, which go on to the service
@@ -94,6 +94,8 @@ local record Asked
   answer: Service.Log
   --- Whether the service has it, or can have it.
   mut sent: boolean
+  --- Whether an earlier run of this program sent it, if it came that far.
+  recalled: boolean
 end
 
 --- The service of `model`, and the model's name there; "" for none.
@@ -245,7 +247,7 @@ local class Talk
       answer:finish(if kept.ending ~= nil then Failure.new(kept.ending!) else nil end)
     end
     for _, text in ipairs(kept.asked) do
-      local asked: Asked = { text = text, answer = Service.log(), sent = true }
+      local asked: Asked = { text = text, answer = Service.log(), sent = true, recalled = true }
       self.asked[#self.asked + 1] = asked
       self.last = asked.answer
     end
@@ -305,7 +307,7 @@ local class Talk
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
     -- Before the text goes: if this program ends now, the next one looks for the answer.
-    asked.sent = true
+    asked.sent, self.archived = true, false
     local noted, unnoted = self:keep(self.kept!)
     if noted == nil then return nil, unnoted end
     local sent, unsent = Fs.write(there .. "/cons", asked.text)
@@ -318,21 +320,21 @@ local class Talk
   function ask(self, text: string): (Service.Log) | (nil, Failure)
     if self.closed then return nil, Failure.new("the conversations are closed") end
     self:recall()
-    self.archived = false
     -- As the service's log will have it.
-    local asked: Asked = { text = String.as_utf8(text), answer = Service.log(), sent = false }
+    local asked: Asked = { text = String.as_utf8(text), answer = Service.log(), sent = false, recalled = false }
     self.last = asked.answer
     self.asked[#self.asked + 1] = asked
     local failed: Failure? = nil
     local sending = self:spawn(function()
-      if self.turn:acquire() == nil then return end
-      local _ <close> = Defer.new(function() self.turn:release() end)
-      local why: Failure? = nil
-      -- Shielded: a text that is half sent when this program ends is neither the service's nor failed.
-      Poll.shielded(function()
-        local _, unsent = self:send(asked)
-        why = unsent
-      end)
+      local turn, why = self.turn:acquire()
+      if turn ~= nil then
+        -- Shielded: a text that is half sent when this program ends is neither the service's nor failed.
+        Poll.shielded(function()
+          local _, unsent = self:send(asked)
+          why = unsent
+        end)
+        self.turn:release()
+      end
       if why == nil then return end
       local words = tostring(why)
       for i, one in ipairs(self.asked) do
@@ -587,6 +589,13 @@ local class Talk
       self.archived = true
       return self:keep(self.kept!)
     end
+    if name == "stop" or name == "clear" then
+      -- An earlier run can have ended before the service had its text, and then no line of the log ends that one.
+      while #self.asked > 0 and self.asked[1]!.recalled do
+        table.remove(self.asked, 1)!.answer:finish(Failure.new(STOPPED))
+      end
+      return self:keep(self.kept!)
+    end
     if name ~= "allow" and name ~= "deny" then return true end
     self:answered(value:match("^%S*")!)
     return self:keep({ ...self.kept!, questions = { table.unpack(self.questions) } })
@@ -694,8 +703,8 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       talk:follow()
     end
   end
-  --- The file `name` of a conversation that begins with the first write to the open file.
-  local function fresh(name: string): Service.At
+  --- The `ctl` of a conversation that begins with the first write to the open file.
+  local function fresh(): Service.At
     return Service.file({ open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       local file: Directory.Open? = nil
       return {
@@ -707,14 +716,11 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
           if file == nil then
             local id, dry = new_id()
             if id == nil then return nil, dry end
-            local opened, unopened = files_of(add(id))[name]!("")!.open!(how)
+            local opened, unopened = files_of(add(id))["ctl"]!("")!.open!(how)
             if opened == nil then return nil, unopened end
             file = opened
           end
           return file!.write!(data)
-        end,
-        close = function(whole: boolean)
-          if file ~= nil and file!.close ~= nil then file!.close!(whole) end
         end,
       }
     end })
@@ -741,7 +747,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       end
       return table.concat(lines)
     end }),
-    new = Service.folder({ ctl = fresh("ctl"), cons = fresh("cons") }),
+    new = Service.folder({ ctl = fresh() }),
     archive = Service.folder({}, {
       names = function(): {string} return listed(true) end,
       find = function(id: string): Service.At?

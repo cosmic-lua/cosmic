@@ -360,6 +360,24 @@ local function test_a_service_that_was_killed(tmp: string)
   end)
 end
 
+--- A program that was killed between its note of a text and the sending of it: no line of the log ends that text.
+local function test_a_text_that_was_never_sent(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    return turn:reply("said " .. turn.text)
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo")
+    assert(ask(talk, "one") == "said one")
+    m.again(function()
+      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+      assert(Sessions.serve(db, { ...assert(Sessions.served(db))[1]!, asked = { "lost" } }))
+    end)
+    has(talk .. "/status", '{"status":"works"}\n')
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    has(talk .. "/status", '{"status":"done"}\n')
+    assert(ask(talk, "two") == "said two")
+  end)
+end
+
 --- What is closed while a text is on its way leaves no task: else the run would not end, or the next one would have all twice.
 local function test_a_close_while_a_text_is_sent(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
