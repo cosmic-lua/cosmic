@@ -58,7 +58,8 @@ local function works_under_policy(developer: string)
   local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
     { path = developer:match("^(.*%.app)/") or developer, letters = "rx" }, { path = work, letters = "rwxc" } }
   local agreed <const> = "/Library/Preferences/com.apple.dt.Xcode.plist"
-  if sys.stat(agreed) ~= nil then grants[#grants + 1] = { path = agreed, letters = "r" } end
+  local license, _ = sys.stat(agreed)
+  if license ~= nil then grants[#grants + 1] = { path = agreed, letters = "r" } end
   local result = assert(Child.run({ "/bin/sh", "-c", "git --version && python3 -c 'print(1)' && make" }, { cwd = work,
     policy = { grants = grants, setup = { set_env = { PATH = "/usr/bin:/bin", HOME = work }, tmp = true } },
     stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(120) }))
@@ -67,48 +68,51 @@ local function works_under_policy(developer: string)
     "the shims do not work under the documented policy: " .. tostring(result.stdout) .. tostring(result.stderr))
 end
 
-local name = ...
-if type(name) ~= "string" then
-  error("usage: bin/cosmic internal/build/write_xcrun_cases.tl NAME (on a Mac)")
-end
-if not Sandbox.on_macos() then error("only a Mac has xcrun") end
+return function(argv: {string}): integer
+  local name = argv[1]
+  if type(name) ~= "string" then
+    error("usage: bin/cosmic internal/build/write_xcrun_cases.tl NAME (on a Mac)")
+  end
+  if not Sandbox.on_macos() then error("only a Mac has xcrun") end
 
-local tools: mut {string:string} = {}
-for _, tool in ipairs(TOOLS) do
-  tools[tool] = answered({ "/usr/bin/xcrun", "--find", tool })
-end
-local case: Case = { real = {}, developer = answered({ "/usr/bin/xcode-select", "-p" }), tools = tools,
-  sdk = answered({ "/usr/bin/xcrun", "--show-sdk-path" }) }
-works_under_policy(case.developer)
+  local tools: mut {string:string} = {}
+  for _, tool in ipairs(TOOLS) do
+    tools[tool] = answered({ "/usr/bin/xcrun", "--find", tool })
+  end
+  local case: Case = { real = {}, developer = answered({ "/usr/bin/xcode-select", "-p" }), tools = tools,
+    sdk = answered({ "/usr/bin/xcrun", "--show-sdk-path" }) }
+  works_under_policy(case.developer)
 
-local real: mut {string:string} = {}
---- Records the real path of `at`, if it is there.
-local function look(at: string): string?
-  local found, _ = sys.realpath(at)
-  if found ~= nil then real[at] = found end
-  return found
-end
-for _, at in ipairs({ "/var/db/xcode_select_link", "/Applications/Xcode.app/Contents/Developer",
-    "/Library/Developer/CommandLineTools" }) do
-  local developer = look(at)
-  if developer ~= nil then
-    for _, tool in ipairs(TOOLS) do
-      local _ = look(developer .. "/usr/bin/" .. tool)
-      local _ = look(developer .. "/Toolchains/XcodeDefault.xctoolchain/usr/bin/" .. tool)
+  local real: mut {string:string} = {}
+  --- Records the real path of `at`, if it is there.
+  local function look(at: string): string?
+    local found, _ = sys.realpath(at)
+    if found ~= nil then real[at] = found end
+    return found
+  end
+  for _, at in ipairs({ "/var/db/xcode_select_link", "/Applications/Xcode.app/Contents/Developer",
+      "/Library/Developer/CommandLineTools" }) do
+    local developer = look(at)
+    if developer ~= nil then
+      for _, tool in ipairs(TOOLS) do
+        local _ = look(developer .. "/usr/bin/" .. tool)
+        local _ = look(developer .. "/Toolchains/XcodeDefault.xctoolchain/usr/bin/" .. tool)
+      end
+      local _ = look(developer .. "/SDKs/MacOSX.sdk")
+      local _ = look(developer .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk")
     end
-    local _ = look(developer .. "/SDKs/MacOSX.sdk")
-    local _ = look(developer .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk")
   end
-end
 
-local cases: mut {string:Case} = {}
-local held, _ = Fs.read(DATA)
-if held ~= nil then
-  local before: Cases = assert(Shape.decode_into(held, CASES.spec))
-  for other, one in pairs(before.cases) do
-    cases[other] = one
+  local cases: mut {string:Case} = {}
+  local held, _ = Fs.read(DATA)
+  if held ~= nil then
+    local before: Cases = assert(Shape.decode_into(held, CASES.spec))
+    for other, one in pairs(before.cases) do
+      cases[other] = one
+    end
   end
+  cases[name] = { real = real, developer = case.developer, tools = case.tools, sdk = case.sdk }
+  assert(Fs.write(DATA, assert(Json.encode_any({ cases = cases }, { layout = "expanded" })) .. "\n"))
+  print("recorded " .. name .. " in " .. DATA)
+  return 0
 end
-cases[name] = { real = real, developer = case.developer, tools = case.tools, sdk = case.sdk }
-assert(Fs.write(DATA, assert(Json.encode({ cases = cases }, { layout = "expanded" })) .. "\n"))
-print("recorded " .. name .. " in " .. DATA)
