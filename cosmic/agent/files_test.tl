@@ -522,22 +522,18 @@ local function test_a_conversation_is_deleted(tmp: string)
     comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
     local follow <close> = assert(Fs.open_read(talk .. "/follow"))
+    local first = follow:read(100000)
+    assert(first is string and first:find('"kind":"ask"', 1, true) ~= nil)
     local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
     assert(tostring(worded):find("delete takes no words", 1, true) ~= nil, tostring(worded))
     assert(Fs.write(talk .. "/ctl", "delete\n"))
     local _, why = cons:read(100)
     assert(tostring(why):find("the conversation was deleted", 1, true) ~= nil, tostring(why))
     -- Who follows it finds the end.
-    local all = ""
-    while true do
+    repeat
       local more = follow:read(100000)
-      if not (more is string) then
-        assert(more == false)
-        break
-      end
-      all = all .. more
-    end
-    assert(all:find('"kind":"question"', 1, true) ~= nil, all)
+      assert(more ~= nil)
+    until more == false
     for _ = 1, 2 do
       assert(Fs.read(talk .. "/body") == nil)
       assert(table.concat(assert(Fs.list(m.at)), " "):find(talk:sub(-8), 1, true) == nil)
