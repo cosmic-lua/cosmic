@@ -242,7 +242,7 @@ local ASKS <const> = '{"state":"asking","waiting":0}\n'
 
 local function test_a_question_and_a_stop(tmp: string)
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
-    local verdict, why = turn:question("c1", "run", { line = "ls" })
+    local verdict, why = turn:question("c1", "run", { line = "ls", xs = Json.array({ 1, Json.null }) })
     if verdict == nil then return nil, why end
     return turn:reply(if verdict.allowed then "yes" else "no, " .. verdict.words end)
   end, function(m: Machine)
@@ -257,7 +257,7 @@ local function test_a_question_and_a_stop(tmp: string)
     local _, refused = Fs.write(talk .. "/ctl", "allow c1\n")
     assert(tostring(refused):find("no such command: allow", 1, true) ~= nil, tostring(refused))
     local confirm = assert(sys.open(m.at .. "/confirm", sys.O_RDWR))
-    local line = '{"id":"c1","input":{"line":"ls"},"name":"run","talk":"' .. id .. '"}\n'
+    local line = '{"id":"c1","input":{"line":"ls","xs":[1,null]},"name":"run","talk":"' .. id .. '"}\n'
     assert(sys.read(confirm, 1000) == line)
     assert(sys.write(confirm, "deny " .. id .. " c1 not now\n"))
     has(talk .. "/cons", "no, not now")
@@ -666,6 +666,13 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
   local log: mut {string} = {}
   local goes_on: mut {string: boolean} = {}
   machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    if turn.text == "never" then
+      for _ = 1, 50 do
+        assert(Clock.sleep(Clock.ms(1)))
+        assert(turn:mcp({ jsonrpc = "2.0", id = 1, method = "ping" }) == nil)
+      end
+      return turn:reply("never")
+    end
     if turn.text == "later" then
       while goes_on[turn.text] == nil do
         if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
@@ -681,6 +688,11 @@ local function test_the_machine_holds_its_tools_while_they_are_of_use(tmp: strin
     return turn:reply("done")
   end, function(m: Machine)
     local talk = begin(m.at, "echo")
+    -- Without the setting, a machine that starts again gives no tools.
+    assert(Fs.write(talk .. "/cons", "never"))
+    m.again(function() end)
+    comes(talk .. "/status", IDLE)
+    assert(assert(Fs.read(talk .. "/cons")) == "never")
     -- For a text that waits already.
     assert(Fs.write(talk .. "/cons", "later"))
     assert(Fs.write(talk .. "/cons", "go"))

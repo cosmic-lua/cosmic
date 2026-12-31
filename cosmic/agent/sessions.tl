@@ -176,6 +176,8 @@ local record Sessions
     archived: boolean
     --- The settings, by name.
     settings: {string: string}
+    --- Whether an answer that is still to come can have the tools of this machine. `settings` counts for the next one.
+    machine: boolean
   end
 
   --- One tool call's output, as [`Sessions.output`] keeps it.
@@ -274,7 +276,7 @@ local record Sessions
 end
 
 --- The version of the schema. Raise it with each change of [`SCHEMA`].
-local VERSION <const> = 13
+local VERSION <const> = 14
 
 --- The schema of a new database. There are no steps from an older one ([`outdated`]).
 local SCHEMA <const> = [[
@@ -312,7 +314,7 @@ CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES s
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
   read INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
-  settings TEXT NOT NULL);
+  settings TEXT NOT NULL, machine INTEGER NOT NULL);
 ]]
 
 --- Refuses a database of an older version, in place of each step of [`Sqlite.Handle.migrate`].
@@ -524,18 +526,18 @@ end
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
   local ending = served.ending
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10]],
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, machine)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, machine = ?11]],
     { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
       { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
       if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
-      { integer = if served.archived then 1 else 0 end } })
+      { integer = if served.archived then 1 else 0 end }, { integer = if served.machine then 1 else 0 end } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, machine FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
@@ -544,7 +546,7 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if text is string then asked[#asked + 1] = text end
     end
     local questions: mut {{string: Json.Value}} = {}
-    for _, one in ipairs(assert(Json.decode_array(row:text(7)))) do
+    for _, one in ipairs(assert(Json.decode_array(row:text(7), { null_value = Json.null }))) do
       local question = Json.object_of(one)
       if question ~= nil then questions[#questions + 1] = question end
     end
@@ -553,7 +555,8 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if value is string then settings[name] = value end
     end
     out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), open = row:integer(5) == 1,
-      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings }
+      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings,
+      machine = row:integer(11) == 1 }
   end
   return out
 end

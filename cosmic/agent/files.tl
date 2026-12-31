@@ -291,7 +291,8 @@ local class Talk
     for _, one in ipairs(self.asked) do
       if one.sent then asked[#asked + 1] = one.text end
     end
-    return { ...kept, asked = asked, open = self.current ~= nil, archived = self.archived, settings = copy(self.settings) }
+    return { ...kept, asked = asked, open = self.current ~= nil, archived = self.archived, settings = copy(self.settings),
+      machine = has_machine(self.settings["tools"]) or (kept.machine and self:owed()) }
   end
 
   --- Keeps `kept` and what waits now.
@@ -362,7 +363,7 @@ local class Talk
       local set, unset = Fs.write(directory .. "/" .. talk .. "/ctl", table.concat(lines))
       if set == nil then return nil, unset end
     end
-    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }
+    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false }
     local db = self.options.db
     local started, why = db:transact(function(): (true) | (nil, Failure)
       local id, unmade = Sessions.start(db, self.settings["dir"] or self.options.cwd, model, Clock.now_ns() // Clock.seconds(1), self.id)
@@ -612,12 +613,15 @@ local class Talk
     if ended == nil and why.kind ~= "cancelled" then self:reopen_tools() end
   end
 
-  --- Opens the file `mcp` once the service is there again, while an answer is still to come. The answer can have the
-  --- tools of this machine also if the settings changed since it began.
+  --- Opens the file `mcp` once the service is there again, while an answer that can have the tools is still to come.
   function reopen_tools(self)
-    while self.tools == nil and self:owed() do
+    while self.tools == nil and self:owed() and self.kept!.machine do
       local opened, _ = self:open_tools()
-      if opened ~= nil then return end
+      if opened ~= nil then
+        -- The answer can have ended meanwhile.
+        self:rest_tools()
+        return
+      end
       if self:reached() then
         local there, _ = self:there(self.kept!)
         -- The service has no such file, or the conversation no more.
