@@ -33,6 +33,10 @@
 --- The setting `model` says who answers. `claude/opus` is the model `opus` of the service `claude`, and `echo` is the
 --- service `echo`. It is set before the first text. Another model of the same service can take its place later.
 ---
+--- With `tools machine`, the agent gets the tools of this machine ([`Files.Options.tools`]), also if it runs on another
+--- computer: this program opens `ID/mcp` at the service, and runs the calls. They work in [`Files.Options.cwd`], and `dir`
+--- stays the folder of the agent on its own computer. While this program is gone, the calls fail.
+---
 --- An agent service ([`cosmic.agent.service`]) answers, and works on while this program is gone. The transcript is here:
 --- each message goes to the database ([`cosmic.agent.sessions`]) once it is whole, with how far the service's log was
 --- read. When this program starts again, it reads the log from there, so it has what the service did meanwhile. While the
@@ -62,6 +66,9 @@ local String = require("cosmic.string")
 local type Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
+local Tools = require("cosmic.agent.tools")
+local ToolsServer = require("cosmic.agent.tools_server")
+local Worker = require("cosmic.agent.worker")
 
 --- The conversations of a program, as [`Files.open`] gives them.
 local class Set
@@ -89,6 +96,10 @@ local record Files
     cwd: string
     --- Returns the directory with the files of an agent service, such as `/n/claude` for `claude`.
     service: function(name: string): (string) | (nil, Failure)
+    --- What an agent with `tools machine` can use here: [`Tools.all`] if nil. They can do all that this program can.
+    tools?: {Tools.Tool}
+    --- Returns a new worker that runs the snippets of one conversation, which closes it: [`Worker.new`] if nil.
+    worker?: function(): Worker.Set
   end
 
   type Set = Set
@@ -119,6 +130,11 @@ end
 local function parts_of(model: string): string, string
   local service, rest = model:match("^([^/]+)/?(.*)$")
   return service or "", rest or ""
+end
+
+--- Returns true if the setting `tools` has the word `machine`.
+local function has_machine(tools?: string): boolean
+  return (" " .. (tools or "") .. " "):find(" machine ", 1, true) ~= nil
 end
 
 local function copy<V is Some>(of: {string: V}): mut {string: V}
@@ -217,6 +233,10 @@ local class Talk
   --- Wakes the readers of `event`, and how many wait there.
   grown: Poll.Notifier
   mut readers: integer
+  --- The file `mcp` at the service while a task takes the calls there, and the last such task.
+  mut tools?: integer
+  mut server?: Poll.Task
+  opening: Poll.Lock
   --- Whether a task reads the log, and whether none may any more.
   mut following: boolean
   mut closed: boolean
@@ -252,6 +272,7 @@ local class Talk
       task:cancel()
       local _, _ = task:join()
     end
+    self:close_tools()
   end
 
   --- How it is, and why the last answer has no normal end, as `status` and `index` have it.
@@ -305,7 +326,8 @@ local class Talk
     for _, one in ipairs(self.asked) do
       if one.sent then asked[#asked + 1] = one.text end
     end
-    return { ...kept, asked = asked, open = self.current ~= nil, archived = self.archived, settings = copy(self.settings) }
+    return { ...kept, asked = asked, open = self.current ~= nil, archived = self.archived, settings = copy(self.settings),
+      machine = has_machine(self.settings["tools"]) or (kept.machine and self:owed()) }
   end
 
   --- Keeps `kept` and what waits now.
@@ -376,7 +398,7 @@ local class Talk
       local set, unset = Fs.write(directory .. "/" .. talk .. "/ctl", table.concat(lines))
       if set == nil then return nil, unset end
     end
-    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, settled = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }
+    local made: Sessions.Served = { id = self.id, service = service, talk = talk, read = 0, settled = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false }
     local db = self.options.db
     local started, why = db:transact(function(): (true) | (nil, Failure)
       local id, unmade = Sessions.start(db, self.settings["dir"] or self.options.cwd, model, Clock.now_ns() // Clock.seconds(1), self.id)
@@ -402,6 +424,10 @@ local class Talk
     end
     local there, unknown = self:there(kept)
     if there == nil then return nil, unknown end
+    if has_machine(self.settings["tools"]) then
+      local opened, unopened = self:open_tools()
+      if opened == nil then return nil, unopened end
+    end
     -- Before the text goes: if this program ends now, the next one looks for the answer.
     asked.sent, self.archived = true, false
     local noted, unnoted = self:keep(self.kept!)
@@ -515,7 +541,14 @@ local class Talk
         local added, unadded = Sessions.add(db, self.id, message, model, at)
         if added == nil then return nil, unadded end
       end
+      local known = false
+      -- The tools of this machine store the whole of an output that they cut.
       if output ~= nil then
+        local found, unread = Sessions.points(db, self.id, output.text)
+        if found == nil then return nil, unread end
+        known = found
+      end
+      if output ~= nil and not known then
         local stored, unstored = Sessions.output(db, self.id, output)
         if stored == nil then return nil, unstored end
       end
@@ -557,7 +590,7 @@ local class Talk
 
   --- Takes a line of the log, which ends at `self.at`.
   function take(self, text: string): (true) | (nil, Failure)
-    local line, _ = Json.decode_object(text)
+    local line, _ = Json.decode_object(text, { null_value = Json.null })
     -- The service closes with a newline what it wrote in part before it ended.
     if line == nil then return true end
     local kind, words = Json.string_of(line["kind"]) or "", Json.string_of(line["text"]) or ""
@@ -616,6 +649,7 @@ local class Talk
       local failure = if why ~= nil then Failure.new(why) else nil end
       self.kept = { ...self.kept!, ending = why }
       if current ~= nil then current:finish(failure) end
+      self:rest_tools()
       return self:commit(at)
     elseif kind ~= "" then
       self:settle()
@@ -624,6 +658,80 @@ local class Talk
       self.blocks[#self.blocks + 1] = block
     end
     return true
+  end
+
+  --- Opens the file `mcp` at the service if it is not open, and has a task answer the agent's calls there.
+  function open_tools(self): (true) | (nil, Failure)
+    -- One at a time: a second open would take the file from the first.
+    local held, unheld = self.opening:acquire()
+    if held == nil then return nil, unheld end
+    local _released <close> = Defer.new(function() self.opening:release() end)
+    if self.tools ~= nil then return true end
+    local there, unknown = self:there(self.kept!)
+    if there == nil then return nil, unknown end
+    local fd, why = sys.open(there .. "/mcp", sys.O_RDWR)
+    if fd == nil then return nil, Failure.new("the tools of this machine: " .. why) end
+    if self.closed then
+      local _, _ = sys.close(fd)
+      return nil, Failure.cancelled()
+    end
+    self.tools = fd
+    self.server = self:spawn(function() self:serve_tools(fd) end)
+    return true
+  end
+
+  --- Answers the calls at `fd`, the file `mcp`, until the service or the conversation is gone or another program has the
+  --- file.
+  function serve_tools(self, fd: integer)
+    local makes = self.options.worker
+    local worker = if makes ~= nil then makes() else Worker.new() end
+    local ended, why = ToolsServer.serve(fd, { tools = self.options.tools or Tools.all(), worker = worker, cwd = self.options.cwd,
+      db = self.options.db, session = self.id, gone = function() self.tools = nil end })
+    local _, _ = sys.close(fd)
+    if ended == nil and why.kind ~= "cancelled" then self:reopen_tools() end
+  end
+
+  --- Opens the file `mcp` once the service is there again, while an answer that can have the tools is still to come.
+  function reopen_tools(self)
+    while self.tools == nil and self:owed() and self.kept!.machine do
+      local opened, _ = self:open_tools()
+      if opened ~= nil then
+        -- The answer can have ended meanwhile.
+        self:rest_tools()
+        return
+      end
+      if self:reached() then
+        local there, _ = self:there(self.kept!)
+        -- The service has no such file, or the conversation no more.
+        if there == nil or Fs.stat(there .. "/mcp") == nil then return end
+      end
+      if Clock.sleep(AGAIN) == nil then return end
+    end
+  end
+
+  --- Closes the file `mcp`, and ends the worker, if the agent has no use for them any more.
+  function rest_tools(self)
+    local function needed(): boolean
+      return self.closed or self:owed() or (has_machine(self.settings["tools"]) and not self.archived)
+    end
+    if self.tools == nil or needed() then return end
+    self:spawn(function()
+      local held, _ = self.opening:acquire()
+      if held == nil then return end
+      local _released <close> = Defer.new(function() self.opening:release() end)
+      local server = self.server
+      if server == nil or self.tools == nil or needed() then return end
+      server:cancel()
+      local joined, _ = server:join()
+      if joined ~= nil then self:close_tools() end
+    end)
+  end
+
+  --- Closes the file `mcp` if the task that was to serve it did not begin.
+  function close_tools(self)
+    local fd = self.tools
+    self.tools = nil
+    if fd ~= nil then local _, _ = sys.close(fd) end
   end
 
   --- Whether the service itself is there, and not only the directory where it is mounted at other times.
@@ -731,6 +839,7 @@ local class Talk
       if done ~= nil or why.kind == "cancelled" or not self:owed() then return end
       local words = tostring(why)
       self:fail(words)
+      self:rest_tools()
       self.kept = { ...self.kept!, ending = words }
       local now = Clock.now_ns()
       -- What the log has and a failure kept from the messages is not read again.
@@ -780,6 +889,7 @@ local class Talk
         table.remove(self.asked, 1)!.answer:finish(Failure.new(STOPPED))
       end
     end
+    self:rest_tools()
     return self:keep(self.kept!)
   end
 
@@ -841,11 +951,17 @@ local class Talk
       end
       local there, unknown = self:there(kept)
       if there == nil then return nil, unknown end
+      -- The texts that wait get the new setting too.
+      if name == "tools" and has_machine(value) and self:owed() then
+        local opened, unopened = self:open_tools()
+        if opened == nil then return nil, unopened end
+      end
       local told, untold = Fs.write(there .. "/ctl", name .. " " .. theirs .. "\n")
       if told == nil then return nil, untold end
     end
     if value == "" then self.settings[name] = nil else self.settings[name] = value end
     self.used = true
+    self:rest_tools()
     if self.kept ~= nil then return self:keep(self.kept!) end
     return true
   end
@@ -924,6 +1040,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
+      tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
     ids[#ids + 1] = id
@@ -946,6 +1063,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     if kept.open or #kept.asked > 0 or logged > kept.settled then
       talk:recall()
       talk:follow()
+      talk:spawn(function() talk:reopen_tools() end)
     end
   end
   --- The `ctl` of a new conversation, for each open.

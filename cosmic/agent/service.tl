@@ -28,6 +28,11 @@
 --- - `ID/log` has all that happened, and only grows. It ends as any file does.
 --- - `ID/event` waits: a read gives {"file":"log","size":N} on a line once the log has grown to N bytes. So open it, read `log`
 ---   to its end, and read on from there after each line of `event`. It ends if the conversation is deleted.
+--- - `ID/mcp` is for the program that gives the agent the tools of a machine, once the setting `tools` has `machine`.
+---   That program opens it to read and to write, before it writes the text, and is an MCP server: a JSON object on
+---   each line, the agent's requests in what it reads, and its answers in what it writes. A second program that opens it
+---   takes its place. A read waits, and finds the end once another program has the file. Without such a program, a call
+---   fails, and says why. [`cosmic.agent.files`] is one.
 --- - `confirm` has the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on a line for
 ---   each, where `talk` is the conversation. A program that opens it reads those that wait now, and then each new one as it
 ---   comes. After a write it reads those that still wait again. It takes `allow ID CALL` and `deny ID CALL WORDS`. The first answer counts.
@@ -68,6 +73,7 @@ local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local String = require("cosmic.string")
 local Time = require("cosmic.time")
+local ToolsFile = require("cosmic.agent.tools_file")
 
 local type Object = {string: Json.Value}
 local NONE <const>: Object = {}
@@ -218,6 +224,8 @@ local class Talk
   questions: mut {string: Question}
   --- The questions of all conversations.
   confirms: Confirms
+  --- The messages between the agent and the tools of a machine.
+  tools: ToolsFile.Pipe
   --- Whether it is being deleted, and takes no text.
   mut closing: boolean
 
@@ -355,6 +363,10 @@ local record AgentService
     result: function(self: Turn, id: string, text: string, is_error: boolean): (true) | (nil, Failure)
     --- Asks if the call `id` may go on, and waits for `allow` or `deny`. Returns nil and a Failure if the turn ends first.
     question: function(self: Turn, id: string, name: string, input: Json.Value): (Verdict) | (nil, Failure)
+    --- Sends a message of MCP to the program that has the tools of the machine (`ID/mcp`), and waits for its answer. A
+    --- message with no `id` gets an empty object. Returns nil and a Failure if no program has them, or if it goes away
+    --- first.
+    mcp: function(self: Turn, message: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
     --- Says what the answer used of one model.
     usage: function(self: Turn, usage: Usage): (true) | (nil, Failure)
   end
@@ -446,6 +458,11 @@ local class Turn is AgentService.Turn
     local noted, unnoted = self.talk:put("decision", { { "id", id }, { "allowed", question.allowed == true } })
     if noted == nil then return nil, unnoted end
     return { allowed = question.allowed == true, words = question.words }
+  end
+
+  --- Sends a message to the tools of the machine.
+  function mcp(self, message: Object): (Object) | (nil, Failure)
+    return self.talk.tools:send(message)
   end
 
   --- Puts what the answer used in the log.
@@ -590,6 +607,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
       return nil, why
     end
     talks[talk.entry.id] = nil
+    talk.tools:drop(DELETED)
     return true
   end
 
@@ -674,7 +692,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     -- Each piece of the log is a line, which has its number.
     local last = decoded(assert(entry:last()))
     local talk: Talk = { entry = entry, settings = settings, memory = Json.string_of(kept["memory"]) or "", lines = Json.integer_of(last["line"]) or 0, turn = Json.integer_of(last["turn"]) or 0,
-      waiting = {}, worker = nil, task = nil, halted = nil, last = {}, clears = 0, questions = {}, confirms = confirms, closing = false }
+      waiting = {}, worker = nil, task = nil, halted = nil, last = {}, clears = 0, questions = {}, confirms = confirms, tools = ToolsFile.new(), closing = false }
     assert(talk:recover(talk.lines == 0 or last["kind"] == "end", Json.array_of(kept["waiting"]) or {}))
     talks[entry.id] = talk
     return talk
@@ -710,6 +728,9 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
         end,
         find = function(name: string): Service.At return cons_of(talk, String.as_utf8(name)) end,
       }),
+      mcp = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+        return talk.tools:open(how)
+      end }),
       log = Service.file(talk.entry:file()),
       event = Service.file(talk.entry:event("log")),
     }

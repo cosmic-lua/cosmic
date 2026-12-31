@@ -9,6 +9,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Program = require("cosmic.agent.program")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -25,6 +26,12 @@ local BEFORE <const> = [[
 ]]
 --- The question alone.
 local QUESTION <const> = BEFORE:match("([^\n]*control_request[^\n]*\n)")!
+--- What Claude Code asks an MCP server of its Agent SDK, with a call.
+local MCP <const> = [[
+{"type":"control_request","request_id":"r2","request":{"subtype":"mcp_message","server_name":"machine","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__machine__run","input":{"code":"x"}}]},"parent_tool_use_id":null,"session_id":"s1"}
+{"type":"control_request","request_id":"r3","request":{"subtype":"mcp_message","server_name":"machine","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run","arguments":{"xs":[1,null,2]}}}}}
+]]
 local AFTER <const> = [[
 {"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":[{"type":"text","text":"a b"}],"is_error":false}]},"parent_tool_use_id":null,"session_id":"s1"}
 {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null}
@@ -64,6 +71,9 @@ local class Fake is Program.Running
       if #self.wrote == 3 then self.out = AFTER end
     elseif bytes:find("garbled", 1, true) ~= nil then
       self.out = '{"type":"result","result":"cut \\ud83d"}\n'
+    elseif self.wrote[1]!:find('"initialize"', 1, true) ~= nil then
+      if bytes:find('"type":"user"', 1, true) ~= nil then self.out = MCP end
+      if bytes:find('"r3"', 1, true) ~= nil then self.out = AFTER end
     elseif line["type"] == "control_response" then
       self.out = self.out .. AFTER
     elseif bytes:find("broken", 1, true) ~= nil then
@@ -176,5 +186,39 @@ local function test_a_line_that_cannot_be_read_fails_the_answer(tmp: string)
     assert(Fs.append(talk .. "/cons", "garbled"))
     local none, why = Fs.read(talk .. "/cons")
     assert(none == nil and tostring(why):find("a line of Claude Code", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+local function test_the_tools_of_a_machine(tmp: string)
+  served(tmp, function(talk: string, fakes: {Fake})
+    assert(Fs.append(talk .. "/ctl", "tools machine\n"))
+    assert(Fs.append(talk .. "/cons", "look"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("no machine has the tools", 1, true) ~= nil and #fakes == 0, tostring(why))
+    -- A program that only reads the files does not become the machine.
+    local read, unread = Fs.read(talk .. "/mcp")
+    assert(read == nil and tostring(unread):find("MCP server", 1, true) ~= nil, tostring(unread))
+    local fd = assert(sys.open(talk .. "/mcp", sys.O_RDWR))
+    assert(Fs.append(talk .. "/cons", "look"))
+    local asked = ""
+    while true do
+      asked = asked .. assert(sys.read(fd, 1000))
+      local ping, call = asked:match('"id":(%d+),[^\n]*"ping"'), asked:match('"id":(%d+),[^\n]*"tools/call"')
+      if call ~= nil then
+        assert(sys.write(fd, '{"jsonrpc":"2.0","id":' .. call .. ',"result":{"content":'))
+        assert(sys.write(fd, '[]}}\n'))
+        break
+      elseif ping ~= nil and asked:find("initialized", 1, true) == nil then
+        assert(sys.write(fd, '{"jsonrpc":"2.0","id":' .. ping .. ',"result":{}}\n'))
+      end
+    end
+    local answer = assert(Fs.read(talk .. "/cons"))
+    assert(answer == "Two files.", answer)
+    assert(sys.close(fd))
+    assert(asked:find('"arguments":{"xs":[1,null,2]}', 1, true) ~= nil, asked)
+    local wrote = table.concat(fakes[1]!.wrote)
+    assert(wrote:find('"mcp_response":{"id":7,"jsonrpc":"2.0","result":{"content":[]}}', 1, true) ~= nil, wrote)
+    assert(has(fakes[1]!, "--tools=") and has(fakes[1]!, "--allowedTools=mcp__machine__*"))
+    assert(assert(Fs.read(talk .. "/log")):find('"kind":"call","id":"t1","name":"run"', 1, true) ~= nil)
   end)
 end

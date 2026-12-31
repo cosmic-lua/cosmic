@@ -179,6 +179,8 @@ local record Sessions
     archived: boolean
     --- The settings, by name.
     settings: {string: string}
+    --- Whether an answer that is still to come can have the tools of this machine. `settings` counts for the next one.
+    machine: boolean
   end
 
   --- One tool call's output, as [`Sessions.output`] keeps it.
@@ -315,7 +317,7 @@ CREATE TABLE allowed (id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES s
   given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 CREATE TABLE served (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions (id), service TEXT NOT NULL, talk TEXT NOT NULL,
   read INTEGER NOT NULL, settled INTEGER NOT NULL, open INTEGER NOT NULL, asked TEXT NOT NULL, questions TEXT NOT NULL, ending TEXT, archived INTEGER NOT NULL,
-  settings TEXT NOT NULL);
+  settings TEXT NOT NULL, machine INTEGER NOT NULL);
 CREATE TABLE logs (session TEXT NOT NULL REFERENCES sessions (id), at INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (session, at));
 ]]
 
@@ -528,18 +530,18 @@ end
 --- Keeps what `served` says, in place of what was kept for its session.
 function Sessions.serve(db: Sqlite.Handle, served: Sessions.Served): (true) | (nil, Failure)
   local ending = served.ending
-  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (session) DO UPDATE SET
-    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11]],
+  return db:run([[INSERT INTO served (session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (session) DO UPDATE SET
+    service = ?2, talk = ?3, read = ?4, open = ?5, asked = ?6, questions = ?7, ending = ?8, settings = ?9, archived = ?10, settled = ?11, machine = ?12]],
     { { text = served.id }, { text = served.service }, { text = served.talk }, { integer = served.read }, { integer = if served.open then 1 else 0 end },
       { text = assert(Json.encode(Json.array(served.asked))) }, { text = assert(Json.encode(Json.array(served.questions))) },
       if ending ~= nil then { text = ending } else {} end, { text = assert(Json.encode_any(served.settings)) },
-      { integer = if served.archived then 1 else 0 end }, { integer = served.settled } })
+      { integer = if served.archived then 1 else 0 end }, { integer = served.settled }, { integer = if served.machine then 1 else 0 end } })
 end
 
 --- Returns the sessions that an agent service answers, the oldest first.
 function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure)
-  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled FROM served ORDER BY rowid")
+  local rows, why = db:rows("SELECT session, service, talk, read, open, asked, questions, ending, settings, archived, settled, machine FROM served ORDER BY rowid")
   if rows == nil then return nil, why end
   local out: mut {Sessions.Served} = {}
   for _, row in ipairs(rows) do
@@ -548,7 +550,7 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if text is string then asked[#asked + 1] = text end
     end
     local questions: mut {{string: Json.Value}} = {}
-    for _, one in ipairs(assert(Json.decode_array(row:text(7)))) do
+    for _, one in ipairs(assert(Json.decode_array(row:text(7), { null_value = Json.null }))) do
       local question = Json.object_of(one)
       if question ~= nil then questions[#questions + 1] = question end
     end
@@ -557,7 +559,8 @@ function Sessions.served(db: Sqlite.Handle): ({Sessions.Served}) | (nil, Failure
       if value is string then settings[name] = value end
     end
     out[#out + 1] = { id = row:text(1), service = row:text(2), talk = row:text(3), read = row:integer(4), settled = row:integer(11), open = row:integer(5) == 1,
-      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings }
+      asked = asked, questions = questions, ending = if row:null(8) then nil else row:text(8) end, archived = row:integer(10) == 1, settings = settings,
+      machine = row:integer(12) == 1 }
   end
   return out
 end
@@ -681,6 +684,24 @@ function Sessions.output(db: Sqlite.Handle, id: string, o: Sessions.Output): (st
       { integer = if o.is_error then 1 else 0 end }, call, { text = own } })
   if not ok then return nil, why end
   return own
+end
+
+--- Returns the line that says to the model where the whole of a result is that it reads a part of: the output `id`. It
+--- goes before the part, so a model that reads only the top does not fetch it again. Printing it whole truncates it
+--- again, so the line tells the model to inspect it in the snippet.
+function Sessions.pointer(id: string): string
+  return "[The whole output is kept as output " .. id .. ": in run, Host.output(\"" .. id ..
+    "\") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
+    "it is cut again.]\n"
+end
+
+--- Returns true if `text` begins with the line of [`Sessions.pointer`] for an output of session `id`.
+function Sessions.points(db: Sqlite.Handle, id: string, text: string): (boolean) | (nil, Failure)
+  local output = text:match("^%[The whole output is kept as output (%w+):")
+  if output == nil then return false end
+  local found, why = db:rows("SELECT 1 FROM outputs WHERE session = ?1 AND id = ?2", { { text = id }, { text = output } })
+  if found == nil then return nil, why end
+  return #found > 0
 end
 
 --- Stores `text` as the portion of output `id` that the model read, when less than the full output was shown.

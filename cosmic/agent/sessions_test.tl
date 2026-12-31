@@ -198,7 +198,7 @@ local function test_a_session_is_deleted_with_all_it_has(tmp: string)
     assert(Sessions.output(db, id, { tool = "run", input = "{}", text = "needle " .. id, is_error = false, call = "c1" }))
     assert(Sessions.keep_allowed(db, id, "push", "x"))
     assert(Sessions.keep_push(db, id, "o/r", "b", "c"))
-    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {} }))
+    assert(Sessions.serve(db, { id = id, service = "s", talk = "t", settled = 5, read = 0, open = false, asked = {}, questions = {}, ending = nil, archived = false, settings = {}, machine = false }))
     assert(Sessions.log(db, id, 0, "one\n") and Sessions.log(db, id, 4, "two\n"))
     assert(Sessions.logged(db, id) == 8 and Sessions.log_part(db, id, 2, 4) == "e\ntw")
   end
