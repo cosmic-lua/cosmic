@@ -9,9 +9,21 @@
 --- has each failure as an Rerror of 9P2000.u, which holds words and an errno. A server that does not know this version
 --- answers "unknown", and the client asks for [`ninep.VERSION`].
 
+local type Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 
+--- The bytes between a client and its server, for [`./internal/cosmic/ninep_client.tl`].
+local interface Wire
+  --- The descriptor to wait on when nothing has come.
+  fd: integer
+  --- Returns bytes that have come, "" if there are none yet, or false at the end.
+  take: function(self: Wire): string | false
+  write: function(self: Wire, data: string): (true) | (nil, Failure)
+  close: function(self: Wire)
+end
+
 local record ninep
+  type Wire = Wire
   VERSION: string
   WORDED: string
   NOTAG: integer
