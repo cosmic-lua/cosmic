@@ -787,8 +787,8 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   if run == nil or not Tools.for_model(run) then return result.text end
   -- Put the pointer to the full output first, so a model that reads only the top does not fetch it again. Printing it
   -- whole truncates it again, so the note tells the model to inspect it in the snippet.
-  local shown = "[The whole output is kept as output " .. tostring(output) .. ": in run, Host.output(" ..
-    tostring(output) .. ") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
+  local shown = "[The whole output is kept as output " .. output .. ": in run, Host.output(\"" ..
+    output .. "\") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
     "it is cut again.]\n" .. result.text
   local kept, shown_why = Sessions.shown(db, output, shown)
   if not kept then return nil, shown_why end
