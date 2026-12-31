@@ -252,7 +252,9 @@ together, so a small read is one trip of four messages. A task that
 waits for a reply is parked, and a read can wait for as long as the
 server has nothing to say. A client and a server that agree on the
 version `9P2000.L.cosmic` differ from the standard in one thing: a
-refusal carries the words of the function that refused.
+refusal carries the words of the function that refused. A web server
+can give the same files to other computers, as the bytes of a WebSocket
+([`internal/cosmic/ninep_websocket.tl`]).
 
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
@@ -2412,8 +2414,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`],
-  [`cosmic.volume`] and [`cosmic.browser`]. SSE is
+  [`cosmic.directory`], [`cosmic.service`], [`cosmic.stream`],
+  [`cosmic.template`], [`cosmic.volume`] and [`cosmic.browser`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`], and a short
   id that a person or a model names again is [`Rand.id`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
@@ -2630,6 +2632,7 @@ with the status `proposed`.
 [`cosmic.regex`]: ../cosmic/regex.tl
 [`cosmic.sandbox.policy`]: ../cosmic/sandbox/policy.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
+[`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl
 [`cosmic.stream`]: ../cosmic/stream.tl
@@ -2681,6 +2684,7 @@ with the status `proposed`.
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl
 [`internal/cosmic/ninep_server.tl`]: ../internal/cosmic/ninep_server.tl
+[`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

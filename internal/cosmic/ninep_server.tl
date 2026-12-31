@@ -16,6 +16,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
 local Poll = require("cosmic.poll")
+local type Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
 local type Message = ninep.Message
@@ -51,7 +52,11 @@ local record Lane
   mut request?: Request
   --- The path of the file; nil before the walk or attach that makes the fid, and after its clunk.
   mut path?: string
+  --- The path that its attach named. A walk to `..` goes no higher.
+  mut root: string
   mut open?: FileTree.Open
+  --- Whether the client said that what it wrote is a part, by a write at an offset below 0.
+  mut lacks: boolean
   --- Whether it was opened to be read, and to be written.
   mut reads_it: boolean
   mut writes_it: boolean
@@ -135,11 +140,11 @@ local class Session
 
   --- Lets go of the file of `lane`, which ends its reads.
   function shut(self, lane: Lane, keeps: boolean): (true) | (false, string, integer)
-    local open = lane.open
-    lane.open, lane.path, lane.entries = nil, nil, nil
+    local open, whole = lane.open, keeps and not lane.lacks
+    lane.open, lane.path, lane.entries, lane.lacks = nil, nil, nil, false
     lane.reads_it, lane.writes_it = false, false
     if open == nil then return true end
-    return open:close(keeps)
+    return open:close(whole)
   end
 
   --- Lets go of all that is open, as the connection ends or begins again, and cancels each request. Returns the tasks that
@@ -176,13 +181,13 @@ local class Session
   function walk(self, lane: Lane, message: Message)
     local from = self.lanes[message:int(1)]
     local path = if from ~= nil then from.path else nil end
-    if path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
+    if from == nil or path == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
       self:refuse(message.tag, EBADF)
       return
     end
     local qids: mut {ninep.Qid} = {}
     for _, name in ipairs(message.names) do
-      local step = stepped(path, name)
+      local step = if name == ".." and path == from.root then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
       if step ~= nil then look, why, errno = self.tree:look(step) end
       if look == nil then
@@ -197,7 +202,7 @@ local class Session
       local qid = qid_of(step!, look)
       qids[#qids + 1], path = qid, step!
     end
-    lane.path = path
+    lane.path, lane.root = path, from.root
     self:say(ninep.walked(message.tag, qids))
   end
 
@@ -221,7 +226,7 @@ local class Session
       self:failed(message.tag, why, errno)
       return
     end
-    lane.path = path
+    lane.path, lane.root = path, path
     local qid = qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
@@ -270,7 +275,7 @@ local class Session
       return
     end
     local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
-    local now = (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     local seconds, ns = now // 1000000000, now % 1000000000
     self:reply(ninep.Rgetattr, message.tag, {
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
@@ -352,6 +357,7 @@ local class Session
     elseif kind == ninep.Tlopen then
       self:open(lane, path, message)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
+      if kind == ninep.Twrite and lane.writes_it then lane.lacks = true end
       self:refuse(tag, EINVAL)
     elseif ((kind == ninep.Tread or kind == ninep.Treaddir) and not lane.reads_it) or
         (kind == ninep.Twrite and not lane.writes_it) then
@@ -517,7 +523,7 @@ local class Session
         self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, open = nil, reads_it = false, writes_it = false, version = 0, entries = nil }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, entries = nil }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }
@@ -529,8 +535,12 @@ local class Session
   end
 end
 
+--- The two directions of a connection.
+local interface Both is Stream.Reader, Stream.Writer
+end
+
 --- Sends the replies of `session` until it ends.
-local function sends(session: Session, conn: Net.Conn)
+local function sends(session: Session, conn: Stream.Writer)
   while not session.ended do
     if #session.out == 0 then
       if session.news:wait() == nil then return end
@@ -542,8 +552,8 @@ local function sends(session: Session, conn: Net.Conn)
   end
 end
 
---- Answers one connection until it ends.
-local function converse(tree: Tree, conn: Net.Conn)
+--- Serves `tree` to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
+local function converse(tree: Tree, conn: Both)
   local session: Session = {
     tree = tree, msize = ninep.LEAST, agreed = false, worded = false, lanes = {}, pending = {}, out = {},
     news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
@@ -605,7 +615,11 @@ end
 
 local record ninep_server
   type Served = Served
+  type Both = Both
+  answer: function(tree: Tree, conn: Both)
 end
+
+ninep_server.answer = converse
 
 --- Serves `tree` to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
 function ninep_server.serve(tree: Tree, listener: Net.Listener): Served
