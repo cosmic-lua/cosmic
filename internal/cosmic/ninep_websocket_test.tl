@@ -52,7 +52,10 @@ local function served(does: function(address: Net.Address, held: Held), options?
               if event == nil then return nil, why end
               return if event == false then "" else event end
             end,
-            close = function() held.open = held.open - 1 end,
+            close = function(): true
+              held.open = held.open - 1
+              return true
+            end,
           }
         end,
       }
