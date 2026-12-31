@@ -61,7 +61,7 @@ local function test_our_server_passes_every_case(tmp: string)
   Poll.run(function()
     local directory <close> = assert(Directory.serve(tmp .. "/w", files()))
     local wrong: mut {string} = {}
-    local failed = ninep_conformance.run(directory.server.listener.address, function(name: string, why: string?)
+    local failed = ninep_conformance.run(directory.server!.listener.address, function(name: string, why: string?)
       if why ~= nil then wrong[#wrong + 1] = name .. ": " .. why end
     end)
     assert(failed == 0, "\n" .. table.concat(wrong, "\n"))
