@@ -127,7 +127,9 @@ end
 
 --- A text and what it was before one change, as one string with a mark between.
 local function gen_change(src: Fuzz.Source): string
-  local whole, from, to = gen_text(src), 0, 0
+  -- Blank lines ahead, and blocks behind the change that can stay as they were.
+  local ahead, behind = if src:int(0, 3) == 0 then "\n\n" else "" end, if src:int(0, 1) == 0 then "\n\nx\n\ny\n\nz\n" else "" end
+  local whole, from, to = ahead .. gen_text(src) .. behind, 0, 0
   if src:int(0, 2) > 0 then return whole .. "\1" .. whole .. gen_text(src) end
   from = src:int(0, #whole)
   to = src:int(from, #whole)
@@ -160,6 +162,9 @@ local function fuzz_a_text_read_on_is_as_one_read_whole(): Fuzz.Target
     local before = Markdown.read(old)
     local on, whole = Markdown.read(new, before), Markdown.read(new)
     if on.text ~= new or dump(on) ~= dump(whole) then return false, "a different document" end
+    if dump(Markdown.read(old, on)) ~= dump(before) then
+      return false, "a different document on the way back"
+    end
     Fuzz.label(if #on.blocks > 1 and #before.blocks > 1 and on.blocks[1]!.node == before.blocks[1]!.node then "kept" else "read again" end)
     return true, ""
   end, requires = { "kept", "read again" } })

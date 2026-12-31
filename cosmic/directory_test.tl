@@ -357,6 +357,14 @@ local function test_no_directory_above_the_files_is_needed(tmp: string)
   end)
 end
 
+local function test_a_program_starts_in_the_served_directory(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  served(tmp, function(at: string, _: Held)
+    local ran = assert(Child.run({ program, "read", "body" }, { cwd = at .. "/1", stdout = "capture", timeout_ns = LONG }))
+    assert(ran.ok and ran.stdout == "first\n\n", tostring(ran.stderr))
+  end)
+end
+
 --- The mounts of both kinds reach a child together, in the order that they were made in.
 local function test_a_child_has_served_files_beside_an_encrypted_volume(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
