@@ -574,8 +574,8 @@ const SOON_MS = globalThis.navigator?.hardwareConcurrency === 1 ? 0 : 0.2, SERVE
 const REST_MOST_MS = 500;
 /** The most memory that a program may have had for its worker to run another: the worker may hold that memory until it does. */
 const KEPT_MOST = 64 << 20;
-/** What a wait answers a program whose machine is saved, and how long after the last one was saved another may compute before it waits, or is ended. */
-const SAVES = -1, SAVE_MS = 500;
+/** What a wait answers a program whose machine is saved. */
+const SAVES = -1;
 /** Which form an image of a machine has: another one is none. */
 const IMAGE = 1;
 /** Numbers for what several others name: `of(one)` is the place in `all` of what `tell` says of it. */
@@ -1810,7 +1810,7 @@ export class Host {
   }
   /** Saves the machine in `store`, one of its [`PrivateFiles`]. What it was goes on in a later page, by [`Host.resume`]: each program from where it waited, with
    *  its memory, what it has open, its pipes, and the files in memory. `note()`, asked once all programs stand still, gives what the page wants to know then, as JSON. What leads out of the page, such as a
-   *  connection to a server, is lost, and a read of it says so. A program that comes to no wait in `SAVE_MS` after the others is ended by SIGKILL, as all were by the end of the page:
+   *  connection to a server, is lost, and a read of it says so. A program that comes to no wait in [`Host.SAVE_MS`] after the others is ended by SIGKILL, as all were by the end of the page:
    *  one that computes, or that waits in another coroutine or under a call of C. This needs `workers`, a program by `--database`, and no mount but of `PrivateFiles`.
    *  Returns whether the machine is saved. It has ended then, and also where the storage had no space or its first program came to no wait. A page that is left has time for this while its `pagehide` handler waits. */
   async save(store, note = () => null) {
@@ -1820,7 +1820,7 @@ export class Host {
     shared.saving = true;
     shared.changed();
     for (let left, before, until; (left = [...table.values()].filter(({host}) => host && !host.image)).length > 0;) {
-      if (left.length !== before) { before = left.length; until = performance.now() + SAVE_MS; }
+      if (left.length !== before) { before = left.length; until = performance.now() + Host.SAVE_MS; }
       if (performance.now() > until) for (const {host} of left) host.stop(9);
       await new Promise(done => setTimeout(done, 1));
     }
@@ -2354,6 +2354,9 @@ export class Host {
   changed() { if (this.wake) { this.shared.owed = true; this.wake(); } }
   /** Whether the browser can pause a program inside a call of the host's (JSPI). */
   static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
+  /** How long after the last program was saved another may compute before it waits, or is ended ([`Host.save`]). On a busy computer a program gets
+   *  little of the processor, and one that would wait soon can need more than a second. */
+  static SAVE_MS = 2000;
   /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
    *  program stands still meanwhile, its tasks too, until `breaks` has the call fail. */
   async paused(ready) {

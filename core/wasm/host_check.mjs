@@ -956,6 +956,8 @@ async function disks() {
 
 /** A machine that one page saves goes on in the next, where that has the same program, files and policy and wants it, and once. `compiled` is the bare core, and `database` the program. */
 async function saves(compiled, database) {
+  // One program computes, and each save here waits that long for it.
+  Host.SAVE_MS = 500;
   const said = [];
   const held = () => [new Policy('{"paths":[{"path":"/","letters":"rwxc"}]}')];
   const page = async (word = 'saved', policies = []) => {
