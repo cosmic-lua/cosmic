@@ -72,7 +72,8 @@ function Resume.keep(got: Flags.Parsed, env: function(string): string?, dir: str
   local text, why = Json.encode({ dir = dir, argv = Resume.words(got, env, id) })
   if text ~= nil then
     local kept, unkept = Fs.write("/prog/self/resume", text .. "\n")
-    if kept ~= nil then return end
+    -- A chat that ends at once cancels this.
+    if kept ~= nil or unkept.errno == sys.EINTR then return end
     why = unkept
   end
   complain("chat: it cannot begin again by itself: " .. tostring(why))
