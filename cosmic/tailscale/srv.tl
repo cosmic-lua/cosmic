@@ -335,27 +335,38 @@ local function offered(offers: Offers?): string
   return table.concat(lines)
 end
 
---- Runs one line of `ctl`.
-local function command(control: Files.Control, offers: Offers?, verb: string, rest: string): (true) | (nil, Failure)
-  if verb == "up" then
-    local how, why = up_of(rest)
-    if how == nil then return nil, why end
-    return control:up(how)
-  elseif verb == "exit" then
-    return control:exit(rest)
-  elseif verb == "serve" then
-    return serve(offers, rest)
-  elseif verb ~= "down" and verb ~= "logout" then
-    -- A word that is no command can be a key, which nobody else should read.
-    return nil, Failure.new("ctl takes up, down, logout, exit NAME and serve NAME PORT, not " .. (verb:match("^%l+$") or "that"))
-  elseif rest ~= "" then
-    return nil, Failure.new(verb .. " takes nothing after it")
+--- Returns what `ctl` takes. `ran` is called after each line, also after one that failed.
+local function commands(control: Files.Control, offers: Offers?, ran: function()): {string: Service.Take}
+  local leaves = Service.bare(function(verb: string): (true) | (nil, Failure)
+    local done, why = nil, nil
+    if verb == "down" then done, why = control:down() else done, why = control:logout() end
+    if done == nil then return nil, why end
+    if offers ~= nil then offers:close() end
+    return true
+  end)
+  local function then_ran(take: Service.Take): Service.Take
+    return function(rest: string, verb: string): (true) | (nil, Failure)
+      local done, why = take(rest, verb)
+      ran()
+      if done == nil then return nil, why end
+      return true
+    end
   end
-  local done, why = nil, nil
-  if verb == "down" then done, why = control:down() else done, why = control:logout() end
-  if done == nil then return nil, why end
-  if offers ~= nil then offers:close() end
-  return true
+  return {
+    up = then_ran(function(rest: string, _: string): (true) | (nil, Failure)
+      local how, why = up_of(rest)
+      if how == nil then return nil, why end
+      return control:up(how)
+    end),
+    down = then_ran(leaves),
+    logout = then_ran(leaves),
+    exit = then_ran(function(rest: string, _: string): (true) | (nil, Failure)
+      return control:exit(rest)
+    end),
+    serve = then_ran(function(rest: string, _: string): (true) | (nil, Failure)
+      return serve(offers, rest)
+    end),
+  }
 end
 
 --- Returns the files of the node that `control` controls, for [`Directory.serve`]. `offers` is what `serve` in `ctl` controls, which fails
@@ -452,12 +463,9 @@ function Files.tree(control: Files.Control, offers?: Offers): Service.At
   return Service.folder({
     README = Service.readme(README),
     event = Service.file({ open = follow }),
-    ctl = Service.control(function(): string return offered(offers) end, function(verb: string, rest: string): (true) | (nil, Failure)
-      local done, why = command(control, offers, verb, rest)
+    ctl = Service.control(function(): string return offered(offers) end, commands(control, offers, function()
       last, turns = nil, turns + 1
-      if done == nil then return nil, why end
-      return true
-    end),
+    end)),
     login = shown(function(now: View): string
       return if now.login ~= "" then now.login .. "\n" else "" end
     end),

@@ -162,14 +162,7 @@ local class DiskFiles is MountedFiles.Files
   function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
     if path == "/" then return nil, refused(sys.EEXIST) end
     local done, why, errno: boolean, string?, integer? = true, nil, nil
-    if kind == "file" then
-      local open, open_why, open_errno = self.disk:create(path, READS, mode, true)
-      if open == nil then return nil, open_why, open_errno end
-      local look, look_why, look_errno = open:look()
-      local _, _ = open:close(true)
-      if look == nil then return nil, look_why, look_errno end
-      return node_of(path, look)
-    elseif kind == "dir" then
+    if kind == "dir" then
       done, why, errno = self.disk:make_directory(path, mode)
     else
       if #(target or "") > LONGEST then return nil, refused(Socket.ENAMETOOLONG) end
@@ -181,16 +174,17 @@ local class DiskFiles is MountedFiles.Files
     return node
   end
 
-  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
-    if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
-    local made, why, errno = self:make(path, "file", mode)
-    if made ~= nil then return made end
+  function open_new(self, path: string, how: Opening, mode: integer, draft: boolean): (integer) | (nil, string, integer)
+    if path == "/" or self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
+    local open, why, errno = self.disk:create(path, how, mode, true)
+    if open ~= nil then return self:hold(path, open, how.reads) end
     -- A service says which files there are. If the directory itself is not there, the rename tells that.
-    if errno ~= sys.ENOENT and errno ~= sys.EOPNOTSUPP then return nil, why, errno end
-    self.drafts[path] = drafts.new(mode)
-    local node, find_why, find_errno = self:find(path)
-    if node == nil then return nil, find_why, find_errno end
-    return node
+    if (errno ~= sys.ENOENT and errno ~= sys.EOPNOTSUPP) or not draft then
+      return nil, why, errno
+    end
+    local held = drafts.new(mode)
+    self.drafts[path] = held
+    return self:hold(path, held, how.reads)
   end
 
   --- Counts `open`, the file at `path`, as a new open file.
@@ -227,6 +221,11 @@ local class DiskFiles is MountedFiles.Files
   function whole(self, path: string, most: integer): (string) | (nil, string, integer)
     if self.disk.whole == nil then return nil, refused(sys.EOPNOTSUPP) end
     return self.disk:whole(path, most)
+  end
+
+  function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    if path == "/" then return false, refused(sys.EISDIR) end
+    return self.disk:store(path, mode, data, kept)
   end
 
   function begin_in(self, path: string): integer

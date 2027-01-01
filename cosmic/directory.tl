@@ -182,7 +182,7 @@ local record Directory
     --- seen, not what is allowed: a program that can connect to the address can have the rest. A program under a new root in a web page or its app cannot ([`Directory.bind`]). The whole if nil. An empty one is an error.
     part?: string
     --- Whether the server gives a disk, as [`cosmic.fs.srv`] does. Then programs here can make files, and have links, permission
-    --- bits, times and locks. Each file is as it is there at that moment: a write is there once the call returns. With
+    --- bits, times and locks. Each file is as it is there at that moment: a write is there once the call returns, but for a file of a service, which has it once the file is closed. With
     --- another server, no file can be made. true if `cache` is.
     disk?: boolean
     --- Whether this program keeps what it reads there in memory, for itself and for the programs that it starts. Use it for a

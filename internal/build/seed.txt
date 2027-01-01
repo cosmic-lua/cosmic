@@ -8,6 +8,7 @@ cosmic/string.tl
 internal/build/compile_fanout.tl
 internal/build/seed.tl
 internal/cosmic/digests.tl
+internal/cosmic/file_tree.tl
 internal/cosmic/library_names.tl
 internal/cosmic/measured.tl
 internal/cosmic/mounts.tl

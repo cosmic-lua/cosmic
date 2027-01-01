@@ -35,6 +35,8 @@ local class Watched
   mut fd: integer
   changes: changes.Count
   most: integer
+  --- The devices whose files change with no sign, such as that of `/proc`.
+  computed: {integer: boolean}
   mut places: mut {string: Place}
   --- The paths that each number is watched for.
   mut paths: mut {integer: mut {string: boolean}}
@@ -199,7 +201,13 @@ function name_watch.open(): (Watched) | (nil, integer)
     local limits, _, _ = sys.getrlimit(sys.RLIMIT_NOFILE)
     most = math.min(most, if limits ~= nil then limits.soft // 2 else 100 end)
   end
-  local made: Watched = { fd = fd, changes = changes.new(), most = most, places = {}, paths = {}, count = 0, reader = nil, told = nil }
+  local computed: mut {integer: boolean} = {}
+  local root, _, _ = sys.lstat("/")
+  for _, path in ipairs({ "/proc", "/sys", "/sys/fs/cgroup" }) do
+    local st, _, _ = sys.lstat(path)
+    if st ~= nil and root ~= nil and st.dev ~= root.dev then computed[st.dev] = true end
+  end
+  local made: Watched = { fd = fd, changes = changes.new(), most = most, computed = computed, places = {}, paths = {}, count = 0, reader = nil, told = nil }
   -- A mount or a bind puts other files at the paths.
   local function told() made:restart() end
   made.told = told

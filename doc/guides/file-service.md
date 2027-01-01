@@ -72,26 +72,26 @@ local function open_notes(path: string): (Service.At) | (nil, Failure)
     return table.concat(lines)
   end
 
-  local function take(name: string, value: string): (true) | (nil, Failure)
-    local sql: string
-    if name == "add" and value ~= "" then
-      sql = "INSERT INTO notes (body) VALUES (?1)"
-    elseif name == "remove" and value:find("^%d+$") ~= nil then
-      sql = "DELETE FROM notes WHERE id = CAST(?1 AS INTEGER)"
-    else
-      return nil, Failure.new("use: add TEXT, or remove NUMBER")
-    end
+  local function run(sql: string, name: string, value: string): (true) | (nil, Failure)
     local done, undone = db:run(sql, { value })
     if done == nil then return nil, undone end
     if db:changes() == 0 then return nil, Failure.new("there is no note " .. value) end
     changes:append(name .. " " .. value .. "\n")
     return true
   end
+  local function add(text: string, name: string): (true) | (nil, Failure)
+    if text == "" then return nil, Failure.new("use: add TEXT") end
+    return run("INSERT INTO notes (body) VALUES (?1)", name, text)
+  end
+  local function remove(number: string, name: string): (true) | (nil, Failure)
+    if number:find("^%d+$") == nil then return nil, Failure.new("use: remove NUMBER") end
+    return run("DELETE FROM notes WHERE id = CAST(?1 AS INTEGER)", name, number)
+  end
 
   return Service.folder({
     README = Service.readme(README),
     list = Service.file({ read = list }),
-    ctl = Service.control(function(): string return "" end, take),
+    ctl = Service.control(function(): string return "" end, { add = add, remove = remove }),
     changes = Service.file(changes:file()),
     event = Service.file(changes:event("changes")),
   })
@@ -100,8 +100,9 @@ end
 
 The state is in SQLite and not in files on the disk, so it is whole
 after a crash. A command that fails returns a [`Failure`], and its words
-reach the program that wrote to `ctl`. Name the right form there:
-`echo ad milk > ctl` then says what to write.
+reach the program that wrote to `ctl`. Name the right form there.
+[`Service.control`] itself refuses a name that it does not have:
+`echo ad milk > ctl` says which ones there are.
 
 ## test it
 
@@ -120,7 +121,7 @@ Poll.run(function()
   local line, _ = event:read(100)
   print(if line is string then String.trim(line) else "no event" end)
   local wrong, why = Fs.append(dir .. "/ctl", "ad milk\n")
-  print(wrong, tostring(why):match("use: .*"))
+  print(wrong, tostring(why):match("no such .*"))
   served:close()
   assert(Fs.remove_tree(own))
 end)
@@ -129,7 +130,7 @@ end)
 ```output
 2 call Ann
 {"file":"changes","size":36}
-nil	use: add TEXT, or remove NUMBER
+nil	no such command. Use add or remove
 ```
 
 ## run it
@@ -180,6 +181,42 @@ To serve other computers, choose what checks the caller:
 Outside a tailnet, a server at a plain `tcp://` address checks nobody,
 and others on the path can read and change the data.
 
+## serve the files you have
+
+[`cosmic.fs.srv`] serves all files that a program has by a path, with what
+is mounted there. Another program mounts them as a disk, with links, times
+and locks:
+
+```teal
+local Directory = require("cosmic.directory")
+local Fs = require("cosmic.fs")
+local FsSrv = require("cosmic.fs.srv")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+
+Poll.run(function()
+  local own = assert(Fs.mkdtemp("names-"))
+  local socket = Net.unix(own .. "/names.sock")
+  local served <close> = assert(FsSrv.listen(socket))
+  -- Another program does this, also on another computer that ssh
+  -- forwards the socket to.
+  local far <close> = assert(Directory.mount("/n/laptop", served.address, { disk = true }))
+  assert(Fs.write("/n/laptop" .. own .. "/plan", "buy bread\n"))
+  print(assert(Fs.read(own .. "/plan")))
+  far:close()
+  served:close()
+  assert(Fs.remove_tree(own))
+end)
+```
+
+```output
+buy bread
+
+```
+
+Who connects can do all that the program can do with files, so choose the
+socket with care.
+
 ## when files come and go
 
 - [`cosmic.service.collection`] keeps entries with an id each, such as
@@ -190,6 +227,7 @@ and others on the path can read and change the data.
 - For a file that no part makes, write a [`Directory.File`] with an
   `open` of its own.
 
+[`cosmic.fs.srv`]: ../../cosmic/fs/srv.tl
 [`cosmic.fs`]: ../../cosmic/fs.tl
 [`cosmic.service.collection`]: ../../cosmic/service/collection.tl
 [`cosmic.service`]: ../../cosmic/service.tl
@@ -201,6 +239,7 @@ and others on the path can read and change the data.
 [`Directory.serve`]: ../../cosmic/directory.tl
 [`Failure`]: ../../cosmic/failure.tl
 [`Service.At`]: ../../cosmic/service.tl
+[`Service.control`]: ../../cosmic/service.tl
 [`Service.exchange`]: ../../cosmic/service.tl
 [`Service.folder`]: ../../cosmic/service.tl
 [`Service.run`]: ../../cosmic/service.tl

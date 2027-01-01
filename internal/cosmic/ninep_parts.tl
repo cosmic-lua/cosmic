@@ -133,6 +133,13 @@ local class Limited is FileTree.Disk
     return self.whole_disk!:create(path, how, mode, new)
   end
 
+  function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    local why, errno = self:taken(path)
+    if errno == sys.EEXIST then return false, sys.errno_message(sys.EISDIR), sys.EISDIR end
+    if why ~= nil then return false, why, errno end
+    return self.whole_disk!:store(path, mode, data, kept)
+  end
+
   function make_directory(self, path: string, mode: integer): (true) | (false, string, integer)
     local why, errno = self:taken(path)
     if why ~= nil then return false, why, errno end

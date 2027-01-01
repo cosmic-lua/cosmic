@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Fake = require("cosmic.fake")
 local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local ninep = require("internal.cosmic.ninep")
 local ninep_limiter = require("internal.build.ninep_limiter")
@@ -57,6 +58,13 @@ local function away(volume: Volume.Open, directory: string): MountedFiles.Files
   local files = served_files.at(volume.files.served!)
   assert(volume_calls.mount(files, directory))
   return files
+end
+
+--- Asks `files` to store a file by one message.
+local function store(files: MountedFiles.Files, path: string, mode: integer, data: string, kept: boolean): integer?
+  if files.store == nil then error("these files cannot store one at once") end
+  local _, _, errno = files:store(path, mode, data, kept)
+  return errno
 end
 
 --- The pieces of a large file go a few at a time, and other tasks run between them. What they remove goes too, and they do not
@@ -228,7 +236,7 @@ local function test_a_deep_path_that_is_not_there_changes_nothing_above(tmp: str
       assert(Fs.write(tmp .. "/w" .. deep .. path, "no") == nil)
     end
     -- As where the directory goes after the program found it.
-    assert(files:make(deep .. "/missing/new", "file", 0x180) == nil and files:make(deep .. "/missing/new", "dir", 0x1c0) == nil)
+    assert(files:open_new(deep .. "/missing/new", { reads = false, writes = true, appends = false, empties = false }, 0x180, false) == nil and files:make(deep .. "/missing/new", "dir", 0x1c0) == nil)
     local unlinked, _ = files:unlink(deep .. "/missing/x")
     local set, _ = files:set(0, 0, nil, deep .. "/missing/x")
     assert(not unlinked and not set)
@@ -346,6 +354,28 @@ local function test_times_offsets_and_links_at_their_limits(tmp: string)
       assert(not made and long_errno == Socket.ENAMETOOLONG)
     end
     assert(#assert(sys.readlink(tmp .. "/w/v")) == 4095)
+  end)
+end
+
+--- Git reads a file of a served disk with one question, and follows no link there.
+local function test_git_adds_files_and_no_link(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    assert(Fs.write(tmp .. "/secret", "outside"))
+    local repo = assert(Git.init(tmp .. "/w/d"))
+    assert(Fs.mkdirs(tmp .. "/v/d/in"))
+    assert(Fs.write(tmp .. "/v/d/in/file", "text\n"))
+    assert(Fs.write(tmp .. "/v/d/empty", ""))
+    assert(Fs.symlink("in/file", tmp .. "/v/d/link"))
+    assert(Fs.symlink("in", tmp .. "/v/d/by"))
+    -- It would refuse each file, if it were read.
+    assert(Fs.write(tmp .. "/v/rules", "* filter=lfs\n"))
+    assert(Fs.symlink("../rules", tmp .. "/v/d/.gitattributes"))
+    assert(repo:add({ "in/file", "empty", "link" }))
+    local status = assert(repo:status())
+    assert(#status.staged == 3 and #status.unstaged == 0)
+    local done, why = repo:add({ "by/file" })
+    assert(done == nil and why.message:find("symbolic link", 1, true) ~= nil)
   end)
 end
 
@@ -504,6 +534,13 @@ local function test_a_part_of_a_volume(tmp: string)
       local _, _, errno = sys.open(at .. "/d/new", sys.O_WRONLY | sys.O_CREAT, 0x180)
       return errno
     end)
+    refuses("store", sys.ENOENT, function(): integer?
+      return store(all, "/d/new", 0x180, "no", false)
+    end)
+    refuses("store above", sys.EISDIR, function(): integer?
+      return store(all, "/d", 0x180, "no", false)
+    end)
+    assert(Fs.write(tmp .. "/part/stored", "in the part") and Fs.read(tmp .. "/v/d/part/stored") == "in the part")
     refuses("chmod", sys.ENOENT, function(): integer?
       local _, _, errno = sys.chmod(at .. "/d/beside", 0x1ff)
       return errno
@@ -596,6 +633,92 @@ local function test_a_part_of_a_volume(tmp: string)
   end)
 end
 
+--- A program writes a file with one message, and all else is as with a temporary file and a rename.
+local function test_a_file_is_stored_at_once(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    local files = away(volume, tmp .. "/w")
+    -- No single call makes a file, so what is there came by the message alone.
+    local asked = 0
+    for _, size in ipairs({ 0, 1, 16384, 16385, 100000 }) do
+      for _, writes in ipairs({ Fs.write, Fs.save }) do
+        asked = asked + 1
+        local data = tostring(asked):rep(size):sub(1, size)
+        assert(store(files, "/d/one", 0x1a4, data, asked % 2 == 0) == nil)
+        assert(assert(Fs.read(tmp .. "/v/d/one")) == data)
+        assert(writes(tmp .. "/w/d/two", data, 0x1b6))
+        assert(assert(Fs.read(tmp .. "/v/d/two")) == data)
+      end
+    end
+    assert((assert(sys.stat(tmp .. "/v/d/two")).mode & 0xfff) == (0x1b6 & ~0x12))
+    assert(table.concat(assert(Fs.list(tmp .. "/v/d")), " ") == "one two", "no temporary file stays")
+    -- Who has the file open keeps the old one.
+    local open = assert(sys.open(tmp .. "/w/d/two", sys.O_RDONLY))
+    assert(Fs.write(tmp .. "/w/d/two", "new"))
+    assert(#assert(sys.pread(open, 200000, 0)) == 100000 and Fs.read(tmp .. "/w/d/two") == "new")
+    assert(sys.close(open))
+    -- One message holds so many bytes and no more, and nothing ends the connection.
+    local most = ninep.MSIZE - ninep.STORE_HEAD - #"two"
+    for size = most - 1, most + 2 do
+      assert(Fs.write(tmp .. "/w/d/two", ("z"):rep(size)))
+      assert(assert(sys.stat(tmp .. "/v/d/two")).size == size)
+      assert(store(files, "/d/two", 0x180, ("z"):rep(size), false) == (if size > most then sys.EOPNOTSUPP else nil end))
+    end
+    -- More than one message holds goes by single calls, as a link does, which is replaced and not followed.
+    local long = ("y"):rep(ninep.MSIZE)
+    assert(Fs.write(tmp .. "/w/d/two", long))
+    assert(Fs.read(tmp .. "/v/d/two") == long)
+    assert(Fs.symlink("one", tmp .. "/v/d/link"))
+    assert(Fs.symlink("d", tmp .. "/v/by"))
+    assert(Fs.write(tmp .. "/w/d/link", "not a link"))
+    assert(assert(sys.lstat(tmp .. "/v/d/link")).kind == "file" and Fs.read(tmp .. "/v/d/one") ~= "not a link")
+    assert(Fs.write(tmp .. "/w/by/three", "through"))
+    assert(Fs.read(tmp .. "/v/d/three") == "through")
+    for path, errno in pairs({ ["/d"] = sys.EISDIR, ["/none/x"] = sys.ENOENT, ["/d/one/x"] = sys.ENOTDIR, ["/d/"] = sys.ENOTDIR }) do
+      local done, why = Fs.write(tmp .. "/w" .. path, "no")
+      assert(done == nil and why.errno == errno and tostring(why):find(path, 1, true) ~= nil, path .. ": " .. tostring(why))
+    end
+  end)
+end
+
+--- A connection that was lost is made again for a write too.
+local function test_a_file_is_stored_after_a_lost_connection(tmp: string)
+  served(tmp, function(volume: Volume.Open, server: volume_server.Served)
+    local listens: mut {Poll.Task: boolean} = {}
+    for task in pairs(server.server.tasks) do
+      listens[task] = true
+    end
+    local function cut(): integer
+      local ended = 0
+      for task in pairs(server.server.tasks) do
+        if listens[task] == nil then
+          task:cancel()
+          ended = ended + 1
+        end
+      end
+      return ended
+    end
+    away(volume, tmp .. "/w")
+    for _, writes in ipairs({ Fs.write, Fs.save }) do
+      assert(Fs.stat(tmp .. "/w/d"))
+      assert(cut() == 1)
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(writes(tmp .. "/w/d/x", "text"))
+      assert(Fs.read(tmp .. "/v/d/x") == "text" and Fs.remove(tmp .. "/v/d/x") ~= nil)
+    end
+    -- One that ends after the store and before the answer: the file is not stored again, as another program can have taken it.
+    local stores = 0
+    volume.files.told[#volume.files.told + 1] = function()
+      stores = stores + 1
+      local _ = cut()
+      -- The connection ends first.
+      local _, _ = Clock.sleep(Clock.ms(5))
+    end
+    local done, why = Fs.write(tmp .. "/w/d/x", "text")
+    assert(done == nil and why.errno == sys.ECONNRESET, tostring(why))
+    assert(stores == 1, tostring(stores))
+  end)
+end
+
 --- SQLite's calls wait for no task, so they do not go by the connection on which a task can be part way through a message.
 local function test_a_database_is_used_while_tasks_write_long_files(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
@@ -654,6 +777,11 @@ local function test_the_messages_of_9p2000_l(tmp: string)
     refused(17, ninep.Tlcreate, { 0, "two", 1 | ninep.O_EXCL, 0x180, 0 })
     refused(40, ninep.Tlcreate, { 0, "two", 1, 0x180, 0 })
     refused(22, ninep.Tlcreate, { 0, "a/b", 1, 0x180, 0 })
+    refused(40, ninep.Tstore, { 0, "two", 0x180, 0, "text" })
+    refused(22, ninep.Tstore, { 0, "a/b", 0x180, 0, "text" })
+    local _ = does(ninep.Tstore, { 0, "stored", 0x180, ninep.STORE_KEPT, "text" })
+    assert(Fs.read(tmp .. "/v/stored") == "text")
+    assert(Fs.remove(tmp .. "/v/stored"))
     -- The fid of the directory then stands for the file.
     assert(#ask(ninep.walk(1, 0, 3, {})).qids == 0)
     local _ = does(ninep.Tlcreate, { 3, "new", ninep.O_WRONLY, 0x180, 0 })

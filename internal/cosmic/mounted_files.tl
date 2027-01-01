@@ -73,8 +73,9 @@ local interface Files
   list: function(Files, path: string): (mut {string: sys.Kind}) | (nil, string, integer)
   --- Makes `path` a new, empty `kind`; EEXIST where something is there.
   make: function(Files, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
-  --- Makes a file that takes the place of another once it is written, by a rename.
-  make_temporary: function(Files, path: string, mode: integer): (Node) | (nil, string, integer)
+  --- Makes a new, empty file at `path` and opens it, also for what its `mode` does not permit a later open; EEXIST where something
+  --- is there. Returns its number as `open` does. A `draft` takes the place of another file once it is written, by a rename.
+  open_new: function(Files, path: string, how: FileTree.How, mode: integer, draft: boolean): (integer) | (nil, string, integer)
   --- The number that `node` has while it is open, for each call that takes an `id`.
   open: function(Files, node: Node, how: FileTree.How): (integer) | (nil, string, integer)
   --- Opens what is at `path`, a file or a directory, as `open` does what `find` found: with no question before it. Where
@@ -84,6 +85,10 @@ local interface Files
   --- Returns all bytes of the file at `path`, or the first `most`, in as few waits as possible. Returns nil and ELOOP if a link
   --- is on the way or at `path`. The field is nil if an open and reads are as fast.
   whole?: function(Files, path: string, most: integer): (string) | (nil, string, integer)
+  --- Makes a file with the bytes `data` and the permission bits `mode` at `path`, in the place of the file that is there, as a
+  --- rename does. Returns only once the disk keeps it if `kept`. ELOOP if a link is on the way or at `path`, and EOPNOTSUPP
+  --- if the other program does not do this, or not for so many bytes. The field is nil if single calls are as fast.
+  store?: function(Files, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
   --- Has the directory at `path` open as the one that this program starts in, where to ask what is there would be a wait:
   --- the program is not ready for one yet.
   begin_in?: function(Files, path: string): integer

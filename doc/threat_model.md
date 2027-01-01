@@ -200,6 +200,9 @@ out of the files.
   can connect. It refuses a parent directory that others own or can
   write. It does not check an `srv` that is there, and the socket has only
   the mode that the umask gives.
+- **All files of a program**: [`cosmic.fs.srv`] gives who connects all
+  that the program itself can do with files. That is as much as to run
+  programs as its user.
 - **The page**: `cosmic machine --page` gives a page only the services
   that `--service` names, and only after a sign-in with a key. The page
   makes the key from a passkey, and an app has its own. A new key needs
@@ -220,7 +223,11 @@ Known limits:
   [`cosmic.child.srv`], a caller runs any program with the rights of the
   one who serves it. With [`cosmic.net.unix.srv`], a caller reaches each
   socket that the server can. With `cosmic agent serve`, a caller uses
-  the person's Claude account and can have programs run.
+  the person's Claude account and can have programs run. With
+  `cosmic agent serve agent`, a caller uses the person's keys, reads the
+  conversations there, and can have an agent change files in any folder
+  that the sandbox takes as its working directory. With `claude/opus`
+  there, no sandbox holds the tools.
 - **The name of a caller is not checked.** `user` in [`Directory.At`] is
   what the client says. It counts only if every caller comes through a
   program that sets it, as `cosmic machine --page` does.
@@ -367,6 +374,7 @@ stand ([`doc/landing.md`]).
 [`cosmic.child.srv`]: ../cosmic/child/srv.tl
 [`cosmic.directory`]: ../cosmic/directory.tl
 [`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
+[`cosmic.fs.srv`]: ../cosmic/fs/srv.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
 [`cosmic.github_device`]: ../cosmic/github_device.tl
 [`cosmic.github`]: ../cosmic/github.tl

@@ -52,18 +52,18 @@ chmod 600 ~/.config/anthropic/key
 export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 ```
 
-You can also let the agent store the key. `cosmic agent key anthropic`
+You can also let the agent store the key. `cosmic keys add anthropic`
 asks for the key without showing it. It keeps the key in
 `~/.config/cosmic/keys.db`, which only you can read and the agent's
-sandboxed tools cannot. `cosmic agent key` lists which keys are set, and
-`cosmic agent key anthropic --clear` removes one. A new key does not
-replace the one that is there, so remove that one first.
-`cosmic agent key` also takes `openai`, `gemini` and `openrouter`, and
+sandboxed tools cannot. `cosmic keys` lists which keys are set, and
+`cosmic keys delete anthropic` deletes one. A new key does not
+replace the one that is there, so delete that one first.
+`cosmic keys add` also takes `openai`, `gemini` and `openrouter`, and
 the name of a host, such as `api.example.com`. The programs of
 `cosmic machine` can use all of these keys without seeing them
 ([`cosmic.factotum.srv`]).
 
-`cosmic agent key github` signs in to GitHub with a code, so the agent
+`cosmic keys add github` signs in to GitHub with a code, so the agent
 can push branches and open pull requests as you where cosmic's GitHub
 App is installed. The programs of `cosmic machine` can use this sign-in
 too, by the name `key:api.github.com`. Pass `--app ID` to use an App of yours instead, by its
@@ -74,7 +74,7 @@ before it sends anything, and exits 5:
 
 ```text
 $ cosmic agent ask 'hi'
-cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables (cosmic docs cosmic.agent.auth); or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key
+cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables (cosmic docs cosmic.agent.auth); or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic keys add
 ```
 
 `cosmic docs cosmic.agent.auth` lists the other ways to sign in: an
@@ -137,6 +137,32 @@ cat /n/claude/README
 Everyone who can connect, by the policy of the tailnet, then uses your
 Claude account, and can let Claude Code run programs on your computer
 with your rights.
+
+To have conversations with `cosmic agent` of this computer from another
+one, with the keys that are here, offer these:
+
+```text
+cosmic agent serve agent --port 5641
+```
+
+On the other computer, start one that works in a folder of this
+computer:
+
+```text
+mount tcp://mack:5641 /n/mack
+cd /n/mack
+{ read _ id; echo model opus >&0; echo tools machine >&0; echo dir /home/ann/src >&0; } <> clone
+echo 'What is in this folder?' > $id/cons
+cat $id/cons
+```
+
+Each conversation is a session of this computer, which
+`cosmic agent show` prints and `cosmic agent chat --session` continues.
+Sessions that the command line started are not in `/n/mack`. The tools have the
+sandbox of `cosmic agent ask`, and the command takes its options, such as
+`--commands`. Each caller chooses the folder. While
+`cosmic agent serve` runs too, `model claude/opus` has Claude Code
+answer. The sandbox does not hold that one. MCP servers and GitHub are not there.
 
 A computer without cosmic or a tailnet can offer its Claude Code over ssh:
 see [claude.md](claude.md).

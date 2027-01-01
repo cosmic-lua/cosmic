@@ -133,7 +133,6 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function make(self, path: string, kind: sys.Kind, _: integer, _?: string): (Node) | (nil, string, integer)
-    -- The server says which files there are, and who makes one has just asked.
     if kind == "file" then return nil, refused(sys.ENOENT) end
     local there, why, errno = self:find(path)
     if there ~= nil then return nil, refused(sys.EEXIST) end
@@ -144,10 +143,14 @@ local class ServedFiles is MountedFiles.Files
     return self:found(path)
   end
 
-  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
+  function open_new(self, path: string, how: Opening, mode: integer, draft: boolean): (integer) | (nil, string, integer)
+    -- The server says which files there are, and who makes one has just asked.
+    if not draft then return nil, refused(sys.ENOENT) end
     if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
     self.drafts[path] = drafts.new(mode)
-    return self:found(path)
+    local id, why, errno = self:open_path(path, how)
+    if id == nil then return nil, why, errno end
+    return id
   end
 
   function open(self, node: Node, how: Opening): (integer) | (nil, string, integer)
@@ -314,7 +317,7 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     here = here,
     takes_locks = false,
     device = (3 << 60) | FileTree.number_of(served or ""),
-    whole = nil, locks = nil,
+    whole = nil, store = nil, locks = nil,
     log = nil,
     source = nil,
     snapshot = nil,

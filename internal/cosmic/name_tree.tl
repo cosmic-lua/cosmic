@@ -1,7 +1,7 @@
 --- Internal: all files that this program has by a path, with what is mounted here, as a disk that
 --- [`./internal/cosmic/ninep_server.tl`] serves. Each call is one of [`cosmic.sys`], so it finds what the program itself finds.
 ---
---- No call holds the thread for long: a read of a pipe, a terminal or a file of events waits as a task does.
+--- A wait for a pipe, a terminal or a file of events is that of a task, and holds no other call up.
 
 local Clock = require("cosmic.clock")
 local FileTree = require("internal.cosmic.file_tree")
@@ -9,6 +9,7 @@ local Mounts = require("internal.cosmic.mounts")
 local name_watch = require("internal.cosmic.name_watch")
 local Number = require("cosmic.number")
 local Poll = require("cosmic.poll")
+local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
 --- An errno that [`cosmic.sys`] does not name. Each system has the same number for it.
@@ -57,7 +58,6 @@ end
 local class Opened is FileTree.Lockable
   is_dir: boolean
   fd: integer
-  path: string
   how: FileTree.How
   number: integer
   --- Whether it is a file of a disk ([`FileTree.Look`]).
@@ -74,6 +74,8 @@ local class Opened is FileTree.Lockable
   --- SQLite's lock level here, and the file that has its locks; -1 before the first one.
   mut level: integer
   mut lock_fd: integer
+  --- Whether `lock` took one.
+  mut flocked: boolean
   --- This file itself.
   mut locks?: FileTree.Lockable
 
@@ -91,8 +93,27 @@ local class Opened is FileTree.Lockable
     return nil
   end
 
+  --- Reads up to the end or `count`. A file that the system computes, such as one of `/proc`, gives only a part each time; a service
+  --- gives one event.
+  function read_whole(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local data, why, errno = sys.pread(self.fd, count, at)
+    if data == nil then return nil, why, errno end
+    if not self.on_disk or data == "" or #data == count then return data end
+    local parts: mut {string} = { data }
+    local size = #data
+    while size < count do
+      local more, _, _ = sys.pread(self.fd, count - size, at + size)
+      if more == nil or more == "" then break end
+      parts[#parts + 1] = more
+      size = size + #more
+    end
+    return table.concat(parts)
+  end
+
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
-    if self.seeks then return sys.pread(self.fd, count, at) end
+    -- A read beside this one can have closed it before this began: its number can be another file's by now.
+    if self.closed then return nil, refused(sys.EBADF) end
+    if self.seeks then return self:read_whole(at, count) end
     while true do
       if self.waits then
         local errno = self:ready(sys.POLLIN)
@@ -139,6 +160,9 @@ local class Opened is FileTree.Lockable
     local mounted = Mounts.now
     if not keeps and mounted ~= nil then mounted.cut(self.fd) end
     if not self.seeks then Poll.closing(self.fd) end
+    -- While SQLite has the file locked here, the system's close comes later, and would keep these locks until then.
+    if self.level > 0 then local _ = self:go_to(self.lock_fd, 0) end
+    if self.flocked then local _, _ = sys.flock(self.fd, "unlock") end
     if self.lock_fd >= 0 and self.lock_fd ~= self.fd then local _, _ = sys.close(self.lock_fd) end
     return sys.close(self.fd)
   end
@@ -155,7 +179,10 @@ local class Opened is FileTree.Lockable
 
   function lock(self, how: string): (boolean) | (nil, string, integer)
     local got, why, errno = sys.flock(self.fd, how, 0)
-    if got then return true end
+    if got then
+      self.flocked = how ~= "unlock"
+      return true
+    end
     if errno == sys.ETIMEDOUT then return false end
     return nil, why, errno
   end
@@ -244,16 +271,14 @@ local class Opened is FileTree.Lockable
     if self.level >= RESERVED then return true end
     local fd, no_fd, fd_errno = self:locked_by()
     if fd == nil then return nil, no_fd, fd_errno end
-    local holder, why, errno = sys.lock_holder(fd, RESERVED_BYTE, 1)
-    if holder == nil then return nil, why, errno end
-    return holder ~= 0
+    local free, why, errno = sys.lock_bytes(fd, "test", RESERVED_BYTE, 1)
+    if free then return false end
+    if errno == sys.EAGAIN then return true end
+    return nil, why, errno
   end
 end
 
 local class Names is FileTree.Disk
-  --- The devices whose files are no bytes on a disk, such as that of `/proc`: what they hold changes without a sign, and a
-  --- read can give less than there is.
-  computed: {integer: boolean}
   --- This tree itself.
   mut disk?: FileTree.Disk
   --- What tells of changes, once another program asked for them.
@@ -266,7 +291,7 @@ local class Names is FileTree.Disk
     if watch == nil then return false end
     local st, _, _ = sys.lstat(path)
     local itself = st ~= nil and (st.kind == "dir" or (st.kind == "file" and sys.WATCH_FILES_APART ~= 0))
-    if st ~= nil and self.computed[st.dev] == true then return false end
+    if st ~= nil and watch.computed[st.dev] == true then return false end
     return (path == "/" or watch:covers(FileTree.parent_of(path), true)) and (not itself or watch:covers(path, true))
   end
 
@@ -276,7 +301,7 @@ local class Names is FileTree.Disk
     if mounted ~= nil then
       local st, target, on_disk = mounted.look(path)
       if st == nil then return nil, target, on_disk, nil end
-      return look_of(st, on_disk and self.computed[st.dev] ~= true, told, target)
+      return look_of(st, on_disk, told, target)
     end
     local st, why, errno = sys.lstat(path)
     if st == nil then return nil, why, errno, nil end
@@ -286,7 +311,7 @@ local class Names is FileTree.Disk
       if read == nil then return nil, read_why, read_errno, nil end
       target = read
     end
-    return look_of(st, self.computed[st.dev] ~= true, told, target)
+    return look_of(st, true, told, target)
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
@@ -302,7 +327,7 @@ local class Names is FileTree.Disk
 
   --- Opens `path` with `flags` beside those that `how` says.
   function begin(self, path: string, how: FileTree.How, flags: integer, mode: integer): (FileTree.Open) | (nil, string, integer)
-    local all = flags | sys.O_NONBLOCK | sys.O_NOFOLLOW | (if not how.writes then sys.O_RDONLY elseif how.reads then sys.O_RDWR else sys.O_WRONLY end) |
+    local all = flags | sys.O_NONBLOCK | sys.O_NOFOLLOW | sys.O_NOCTTY | (if not how.writes then sys.O_RDONLY elseif how.reads then sys.O_RDWR else sys.O_WRONLY end) |
       (if how.writes and how.empties then sys.O_TRUNC else 0 end) | (if how.appends then sys.O_APPEND else 0 end)
     local pause = Clock.ms(1)
     local told = self:tells(path)
@@ -323,11 +348,11 @@ local class Names is FileTree.Disk
     end
     if st.kind == "dir" then
       local _, _ = sys.close(fd)
-      return FileTree.directory(look_of(st, self.computed[st.dev] ~= true, told))
+      return FileTree.directory(look_of(st, true, told))
     end
     local mounted = Mounts.now
     local given = if mounted ~= nil then mounted.given(fd) else nil end
-    local on_disk, steady, grows = self.computed[st.dev] ~= true, false, false
+    local on_disk, steady, grows = true, false, false
     if given ~= nil then
       local look, look_why, look_errno = given:look()
       if look == nil then
@@ -337,9 +362,10 @@ local class Names is FileTree.Disk
       end
       on_disk, steady, grows = look.on_disk == true, look.steady, look.grows == true
     end
+    local seeks = st.kind == "file" or st.kind == "block"
     local opened: Opened = {
-      is_dir = false, fd = fd, path = path, how = how, number = number_of(st), on_disk = on_disk and st.kind == "file", told = told, steady = steady,
-      grows = grows, seeks = st.kind == "file", waits = st.kind == "fifo", closed = false, level = 0, lock_fd = -1, locks = nil, where = nil,
+      is_dir = false, fd = fd, how = how, number = number_of(st), on_disk = on_disk and seeks, told = told, steady = steady,
+      grows = grows, seeks = seeks, waits = st.kind == "fifo", closed = false, level = 0, lock_fd = -1, flocked = false, locks = nil, where = nil,
     }
     opened.locks = opened
     return opened
@@ -400,6 +426,11 @@ local class Names is FileTree.Disk
     return sys.utimensat(path, nil, nil, seconds, ns)
   end
 
+  --- Who asks then makes the file by single calls.
+  function store(self, _: string, _: integer, _: string, _: boolean): (true) | (false, string, integer)
+    return false, refused(sys.EOPNOTSUPP)
+  end
+
   function marks(self, _: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
     return nil, refused(sys.EOPNOTSUPP)
   end
@@ -428,13 +459,9 @@ end
 
 --- Returns the files that this program has by a path, for the tasks of a [`Poll.run`]. Close it once nobody has it.
 function name_tree.new(): Names
-  local computed: mut {integer: boolean} = {}
-  local root, _, _ = sys.lstat("/")
-  for _, path in ipairs({ "/proc", "/sys", "/sys/fs/cgroup" }) do
-    local st, _, _ = sys.lstat(path)
-    if st ~= nil and root ~= nil and st.dev ~= root.dev then computed[st.dev] = true end
-  end
-  local made: Names = { computed = computed, disk = nil, watch = nil, path_of = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
+  -- A write to a pipe that nobody reads any more is then refused, and does not end this program.
+  local _, _ = process.ignore_sigpipe()
+  local made: Names = { disk = nil, watch = nil, path_of = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
   made.disk = made
   return made
 end

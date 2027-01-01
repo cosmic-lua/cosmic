@@ -986,6 +986,12 @@ local class Cache is FileTree.Disk
     return self.far:rename_new(from, to)
   end
 
+  function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    self:hold(path)
+    local _ <close> = self:forgetting("name", path)
+    return self.far:store(path, mode, data, kept)
+  end
+
   function set(self, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
     local _ <close> = self:forgetting("file", path)
     return self.far:set(path, mode, modified)
