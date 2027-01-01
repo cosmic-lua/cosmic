@@ -191,8 +191,8 @@
 --- `http_proxy` or `all_proxy` names a proxy on this machine (a `proxy`, a `run` or a sandbox), `exec` uses that
 --- proxy unless you name a node or its control server. Otherwise `exec` uses the node that `run` would use. `exec`
 --- exits 5 if the machine cannot be reached, refuses the connection, or is lost before the command ends.
---- `connect host 2676` gives a program the machine's own messages ([`cosmic.machine`]), for more than one command at
---- a time.
+--- What `machine` serves is files ([`cosmic.child.srv`]), by the protocol 9P. So where a program can reach `host`, it can also have them
+--- at a path, and start several commands at a time: `Directory.mount("/n/mack", "tcp://mack:2676")`.
 ---
 --- Without `--hostname`, each of these commands uses the last hostname given to a command whose node joined, or
 --- `cosmic-proxy` if none has. Commands for the same node find each other through a socket in its state directory
@@ -200,7 +200,6 @@
 --- @public
 
 local Flags = require("cosmic.flags")
-local Machine = require("cosmic.machine")
 
 local socket: Flags.Option = { value = "path", about = "use this daemon socket instead of the default" }
 local json: Flags.Option = { about = "print the reply as JSON" }
@@ -229,7 +228,7 @@ local function own_words(argv: {string}, from: integer, named: integer): integer
   return nil
 end
 
-local port: Flags.Option = { value = "port", about = "the machine's port on the tailnet", default = tostring(Machine.PORT) }
+local port: Flags.Option = { value = "port", about = "the machine's port on the tailnet", default = "2676" }
 
 local command: Flags.Command = {
   about = "control Tailscale or run a tailnet proxy",

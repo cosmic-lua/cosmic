@@ -70,7 +70,7 @@ Give it an input, and read how it ended:
 ]]
 
 --- The most bytes of each output that wait here for a reader.
-local AHEAD <const> = 1 << 16
+local AHEAD <const> = 1 << 20
 
 local OUTSIDE <const> = "commands: outside a task"
 
@@ -156,15 +156,15 @@ local class Command
     end
     local heard = self.listeners > 0
     local child, why = Child.start(argv, {
-      env = env, fds = fds, cwd = self.dir, timeout_ns = Child.FOREVER, ends_with_parent = true, capture_limit = AHEAD,
+      env = env, fds = fds, cwd = self.dir, timeout_ns = Child.FOREVER, ends_with_parent = true, capture_limit = 1 << 16,
       stdin = "stream", stdout = "stream", stderr = if heard then "stream" else "null" end,
     })
     if child == nil then return nil, why end
     local started = Clock.monotonic_ns()
     self.child, self.words = child, words
-    self.data = shared_stream.new(assert(child.stdout_stream))
+    self.data = shared_stream.new(shared_stream.ahead(assert(child.stdout_stream), AHEAD))
     if heard then
-      self.stderr = shared_stream.new(assert(child.stderr_stream))
+      self.stderr = shared_stream.new(shared_stream.ahead(assert(child.stderr_stream), AHEAD))
     end
     local _ = Poll.spawn(function()
       local result, unwaited = child:wait()
@@ -249,6 +249,9 @@ local class Command
 
   --- Ends the command, if it still runs.
   function close(self)
+    local data, stderr = self.data, self.stderr
+    if data ~= nil then local _, _ = data.stream:close() end
+    if stderr ~= nil then local _, _ = stderr.stream:close() end
     local child = self.child
     if child ~= nil then local _, _ = child:close() end
   end

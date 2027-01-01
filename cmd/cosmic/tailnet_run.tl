@@ -25,11 +25,11 @@ local Child = require("cosmic.child")
 local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local command_call = require("internal.cosmic.command_call")
 local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local HttpProxy = require("cosmic.http.proxy")
-local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -99,7 +99,14 @@ local record shared
   type Make = function(of: shared.Node, err: function(line: string)): Joining
   --- The maximum idle time for a tunnel belonging to the node's user; an ssh session can stay open for days.
   idle_ns: integer
+  --- The port that `machine` serves at, where it is given none.
+  PORT: integer
+  --- The capability that the tailnet's policy must grant whoever runs programs there.
+  CAPABILITY: string
 end
+
+shared.PORT = 2676
+shared.CAPABILITY = "cosmic.as/cap/machine"
 
 --- The maximum time `connect` and `exec` wait for the far side to accept the connection.
 local CONNECT_NS <const> = Clock.seconds(30)
@@ -803,8 +810,8 @@ function shared.exec(of: shared.Node?, host: string, port: integer, words: {stri
       conn:set_timeout(nil)
       runs = true
       local typed: Typed = { io = here, skip = nil }
-      local ended, why = Machine.call(conn, conn, {
-        start = { words = words }, input = if out ~= nil or can_read(0) then typed else nil end, signals = signals,
+      local ended, why = command_call.run(conn, {
+        words = { "cosmic", table.unpack(words) }, input = if out ~= nil or can_read(0) then typed else nil end, signals = signals,
         output = function(fd: integer, bytes: string): (true) | (nil, Failure)
           local put, unput = (if fd == 2 then beside else here end).write(bytes)
           if not put then return nil, Failure.new(unput) end
