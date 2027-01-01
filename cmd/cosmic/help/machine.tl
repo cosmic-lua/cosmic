@@ -13,24 +13,28 @@
 --- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
 --- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
+--- The machine has services, and mounts none of them: `/n` and `/mnt` are empty at the start. Their sockets are in `/dev/machine`. A program
+--- mounts what it wants, for itself and those that it starts: `mount /dev/machine/notes /n/notes`. These services are there:
+---
+--- - `NAME`: each one that a program of the machine serves with [`Service.run`].
+--- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
+---   tells how to use them. `cosmic agent` mounts them there itself.
+--- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:
+---   `mount /dev/machine/dump /n/dump; { echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
+---
+--- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
+--- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one.
+---
 --- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
 --- if it does not exist, and all words are the first program:
 ---
 --- - `disk.db` is its disk.
 --- - `keys.db` has its keys. They are not yours: a new machine has none.
---- - `srv` has the sockets of its services, which its programs have at `/dev/machine`.
+--- - `srv` is the folder `/dev/machine` of its programs. A machine with no name has a temporary one.
 ---
---- Such a machine mounts no service, so `/n` is empty at the start. A program mounts what it wants, for itself and those that it starts:
---- `mount /dev/machine/notes /n/notes`. These services are there:
----
---- - `NAME`: each one that a program of the machine serves with [`Service.run`].
---- - `keys`: the keys, as `/mnt/factotum` below. `cosmic agent` mounts them there itself.
---- - `dump`: the disk as it was at earlier times, as `/n/dump` below.
----
---- To give the machine a service of this computer, link its socket there:
---- `ln -s ~/.local/state/cosmic/srv/claude.sock ~/.local/state/cosmic/machines/lab/srv/claude`. Other programs of this computer
---- have the services of the machine by the same path: `mount ~/.local/state/cosmic/machines/lab/srv/notes /n/notes`. Delete the directory to
---- delete the machine.
+--- Other programs of this computer have the services of the machine there: `mount ~/.local/state/cosmic/machines/lab/srv/notes /n/notes`. You
+--- can also link a socket of this computer into the folder:
+--- `ln -s ~/.local/state/cosmic/srv/claude.sock ~/.local/state/cosmic/machines/lab/srv/claude`. Delete the directory to delete the machine.
 ---
 --- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. A
 --- machine with a name that starts in a machine without a disk sends its requests through that one's proxy, which puts its keys in
@@ -45,7 +49,7 @@
 --- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
 --- gets no key.
 ---
---- `echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at
+--- `mount /dev/machine/keys /mnt/factotum; echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at
 --- GitHub's page, and ends when you are signed in. Programs then send `key:api.github.com` in place of the token. A machine
 --- that starts after that has it in `GITHUB_TOKEN`, if you set no other credential of GitHub.
 ---
@@ -53,35 +57,29 @@
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
 ---
---- With `--keys <file>` and a disk, `/mnt/factotum` has the keys in the database `file`, and not your own keys of this computer:
+--- With `--keys <file>` and a disk, the service `keys` has the keys in the database `file`, and not your own keys of this computer:
 --- `cosmic machine --keys keys.db home.db windows.tl`. An app uses this. Other programs of this computer do not get these keys.
 ---
 --- The database is always encrypted then, because the programs may be able to read the file. Its key is 32 random bytes that the client
 --- writes to standard input, after the key of the disk if the disk is encrypted. The machine does not start if the key does not open
 --- the file.
 ---
---- No file in `/mnt/factotum` deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
+--- No file of that service deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
 --- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
---- The programs have these files, unless this computer has something at the path itself. A machine with a name has neither
---- `/n/NAME`, `/n/dump` nor `/mnt/factotum`:
+--- The programs also have these files, unless this computer has something at the path itself:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
 --- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
---- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]). A program makes a snapshot:
----   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
---- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
---- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
----   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
----   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
+---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service in `/dev/machine` to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---
 --- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
---- that is listed above, by the paths that its programs have ([`cosmic.fs.srv`]). The other machines of this computer have them at
---- `/n/NAME`. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
+--- that is listed above, by the paths that its programs have ([`cosmic.fs.srv`]). A service in `/dev/machine` is
+--- only a socket there, which another program cannot connect to. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
 --- can connect to the socket can run programs as you, by the files in `/cmd`.
 --- [The guide](../../../doc/guides/file-service.md#serve-the-files-you-have) says how another computer has the files over ssh.
 ---
@@ -129,7 +127,7 @@ local command: Flags.Command = {
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
-    { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine at /n/laptop" },
+    { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine, as the service laptop" },
     { line = "--name lab services.tl", about = "run services.tl in the machine lab, which has a disk, keys and services of its own" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },

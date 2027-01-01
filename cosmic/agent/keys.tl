@@ -52,7 +52,7 @@ Keys.FILES = "/mnt/factotum"
 --- Returns whether this program has the keys as files.
 local function has_files(): boolean
   if Fs.stat(Keys.FILES .. "/ctl") ~= nil then return true end
-  -- A machine with a name mounts no service for its programs.
+  -- A machine mounts no service for its programs.
   local socket = Service.MACHINE .. "/keys"
   if Fs.stat(socket) == nil then return false end
   local mounted, _ = Directory.mount(Keys.FILES, Net.unix(socket))

@@ -306,7 +306,7 @@ local record Service
     remove?: function(name: string): (true) | (nil, Failure)
   end
 
-  --- Where a machine with a name (`cosmic machine --name NAME`) has the sockets of its services: `/dev/machine`.
+  --- Where a `cosmic machine` has the sockets of its services: `/dev/machine`.
   MACHINE: string
 
   --- Where the files of [`Service.files`] are kept.
@@ -565,8 +565,8 @@ end
 
 --- Returns the folder with the sockets of the services:
 ---
---- - [`Service.MACHINE`] in a machine with a name;
 --- - `/srv` in a web page or its app;
+--- - [`Service.MACHINE`] in another `cosmic machine`;
 --- - else `srv` in the folder `cosmic` of [`Fs.state_dir`], which is `~/.local/state/cosmic`.
 ---
 --- Makes the folder. Returns nil and a Failure if it cannot be made.
@@ -583,7 +583,7 @@ function Service.sockets(): (string) | (nil, Failure)
   return folder
 end
 
---- Returns the path of the socket for the service `name` in [`Service.sockets`]: `NAME` in a machine with a name, a
+--- Returns the path of the socket for the service `name` in [`Service.sockets`]: `NAME` in a `cosmic machine`, a
 --- web page or its app, and else `NAME.sock`.
 function Service.socket(name: string): (string) | (nil, Failure)
   local folder, why = Service.sockets()

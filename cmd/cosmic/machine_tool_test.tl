@@ -124,7 +124,7 @@ local function test_a_machine_alone_opens_its_disk(tmp: string)
     local client <close> = machine(tmp, table.unpack(words, 2))
     assert(assert(client.child.stdin_stream):write(key))
     client:ask({ id = "sh", start = { words = { "sh", "-c",
-      "mkdir .cache; echo made > .cache/again; echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; " ..
+      "mount /dev/machine/dump /n/dump; mkdir .cache; echo made > .cache/again; echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; " ..
         "cat /n/dump/$kept note; cat /n/dump/${kept%/note}/.cache/again 2>/dev/null || echo not kept; " ..
         "cat > db.tl; cosmic db.tl; cosmic db.tl; ls" } } })
     client:types("sh", [[
@@ -327,14 +327,22 @@ local function test_the_tailnet_as_files(tmp: string)
   assert(client.said["sh:2"]!:find("no such command. Use down, exit, logout, serve or up", 1, true) ~= nil, client.said["sh:2"])
 end
 
---- The programs of a machine see each other, start commands, and have the services of this computer, also if the machine has
---- a home of its own on a disk.
+--- The programs of a machine see each other, start commands, serve files for the others, and mount the services of this computer, also if the
+--- machine has a home of its own on a disk. Nothing else is mounted, and nothing stays in the folder for temporary files.
 local function test_programs_commands_and_services_as_files(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local env = Env.all()
   env["HOME"] = tmp .. "/home"
   env["XDG_STATE_HOME"] = nil
+  env["TMPDIR"] = tmp .. "/t"
+  assert(Fs.mkdirs(tmp .. "/t"))
   assert(Fs.mkdirs(tmp .. "/home/.local/state/cosmic/srv"))
+  assert(Fs.write(tmp .. "/serve.tl", [[
+local Service = require("cosmic.service")
+assert(Service.run("own", function(): Service.At
+  return Service.folder({ it = Service.file({ read = function(): string return "its own\n" end }) })
+end))
+]]))
   Poll.run(function()
     local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/home/.local/state/cosmic/srv/notes.sock"),
       Service.folder({ today = Service.file({ read = function(): string return "a note\n" end }) })))
@@ -344,10 +352,19 @@ local function test_programs_commands_and_services_as_files(tmp: string)
       local client <close>: Client = { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
       client:ask({ id = "sh", start = { words = { "sh", "-c",
         "ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; " ..
-          "grep -c /prog /prog/$$/ns; cat /n/notes/today; cat /net/unix/clone | wc -c; cat /prog/self/ctl | grep -c \"^$$\\$\"; " ..
+          "grep -c /prog /prog/$$/ns; mount " .. tmp .. "/home/.local/state/cosmic/srv/notes.sock /n/notes; cat /n/notes/today; cat /net/unix/clone | wc -c; cat /prog/self/ctl | grep -c \"^$$\\$\"; " ..
           "echo '{\"dir\":\"/\",\"argv\":[\"notes\"]}' > /prog/self/resume; cat /prog/resume/7; cd /prog; cat [0-9]*/status | grep -c \"\\\"pid\\\":$$,\"" }, env = { COSMIC_RESUME = "7" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
       assert(client.said["sh:1"] == "ctl\nns\nresume\nstatus\n1\n1\na note\n9\n1\n{\"argv\":[\"notes\"],\"dir\":\"/\"}\n1\n", client.said["sh:1"])
+      client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl" } } })
+      client.said["sh:1"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c",
+        "until [ -e /dev/machine/own ]; do sleep 0.05; done; ls /n /mnt/factotum 2>/dev/null; mount /dev/machine/own /o; cat /o/it" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      assert(client.said["sh:1"] == "its own\n", client.said["sh:1"])
+      assert(assert(client.child.stdin_stream):close())
+      local _, _ = client.child:wait()
+      assert(next(assert(sys.readdir(tmp .. "/t"))) == nil, "the folder of the sockets stays")
     end
   end)
 end
@@ -371,11 +388,10 @@ local function test_all_files_at_one_socket(tmp: string)
       local _ <close> = assert(Directory.mount(far, Net.unix(socket), { disk = true }))
       assert(Fs.read(far .. "/machine/a") == "mine\n")
       assert(Fs.write(far .. "/machine/b", "yours\n"))
-      client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; ls /n" } } })
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      -- It does not find itself there.
-      assert(client.said["sh:1"] == "yours\ndump\nfactotum\n", client.said["sh:1"])
-      for _, name in ipairs({ "/cmd/clone", "/prog/self/status", "/mnt/factotum/README", "/n/dump/new", "/net/unix/clone", "/dev/draw" }) do
+      assert(client.said["sh:1"] == "yours\ndump\nkeys\n", client.said["sh:1"])
+      for _, name in ipairs({ "/cmd/clone", "/prog/self/status", "/net/unix/clone", "/dev/draw" }) do
         assert(Fs.stat(far .. name) ~= nil, name)
       end
       assert(assert(sys.readdir(far))["net"] == "dir" and assert(sys.readdir(far .. "/net"))["unix"] == "dir")
