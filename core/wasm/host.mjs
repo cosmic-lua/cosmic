@@ -16,7 +16,7 @@
 
 /** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
 const UNREAD_MS = 1000;
-const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INTR: 27, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, DEADLK: 16, EXIST: 20, INTR: 27, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
@@ -469,21 +469,28 @@ function seat() {
     u32(at, total);
     return 0;
   };
-  /** A sleep holds this thread alone. What is asked of descriptors too looks at them again and again, as only a sleep that cannot give the thread back does. */
+  /** A sleep holds this thread alone, and so does a wait for descriptors under a call of C: the host then says when to look again, as where the program
+   *  gives the thread back. */
   const poll = (list, to, count, at) => {
-    const view = new DataView(memory.buffer);
-    let until = Infinity, others = false;
+    const view = new DataView(memory.buffer), fds = [];
+    let until = Infinity;
     for (let one = list; one < list + 48 * count; one += 48) {
-      if (view.getUint8(one + 8) !== 0) { others = true; continue; }
+      const tag = view.getUint8(one + 8);
+      if (tag !== 0) { fds.push([view.getUint32(one + 16, true), tag === 1 ? 1 : 2]); continue; }
       const given = Number(view.getBigUint64(one + 24, true)) / 1e6, away = view.getUint32(one + 16, true) === 0 ? date() - now() : 0;
       until = Math.min(until, view.getUint16(one + 40, true) & 1 ? given - away : now() + given);
     }
+    if (fds.length === 0 && until > now()) Atomics.wait(idle, 0, 0, until - now());
     for (;;) {
-      const left = until - now();
-      if (!others && left > 0) Atomics.wait(idle, 0, 0, left);
-      const errno = polled(list, to, count, at);
-      if (errno || !others || until - now() <= 0 || new DataView(memory.buffer).getUint32(at, true) !== 1 || heap()[to + 10] !== 0) return errno;
-      Atomics.wait(idle, 0, 0, Math.min(5, until - now()));
+      const errno = polled(list, to, count, at), came = new DataView(memory.buffer).getUint32(at, true);
+      if (errno || fds.length === 0 || until <= now() || (came > 0 && heap()[to + 10] !== 0)) return errno;
+      const size = 8 * fds.length, said = new DataView(bytes.buffer, bytes.byteOffset);
+      said.setUint32(0, 16, true);
+      said.setUint32(4, fds.length, true);
+      said.setBigInt64(8, until === Infinity ? -1n : BigInt(Math.ceil(Math.max(0, until - now()) * 1e6)), true);
+      fds.forEach(([fd, events], i) => { said.setInt32(16 + 8 * i, fd, true); said.setInt16(20 + 8 * i, events, true); });
+      // A machine that is saved ends a program that waits here, but not at once.
+      if (asked('wait', [], 16 + size, 16 + size) === saves) Atomics.wait(idle, 0, 0, 5);
     }
   };
   /** Most of what a program asks is to read somewhere in a file, so the seek waits for the read, which for the program's own database needs no host. */
@@ -2358,14 +2365,17 @@ export class Host {
     });
   }
   /** Waits for what the record at `record` says, or until `moved()`, for a page that resumes the program by itself too. */
-  async wait(record, moved = () => false) {
-    this.broken = false;
+  async wait(record, moved) {
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
-    // A signal that a guard holds ends a wait for descriptors, as poll(2)'s, and no sleep, which has none.
-    const came = this.stamp, woken = () => fds !== 0 && this.stamp !== came;
-    const until = timeout < 0n ? Infinity : performance.now() + Number(timeout) / 1e6;
+    return this.waits(list, timeout < 0n ? Infinity : performance.now() + Number(timeout) / 1e6, fds !== 0, moved);
+  }
+  /** Waits until one of `list` is ready, each a descriptor and what is asked of it, or until the time `until`. `hears` says that a signal which a guard
+   *  of the program holds ends the wait too, as it does poll(2)'s, and no sleep, which has no descriptors. */
+  async waits(list, until, hears, moved = () => false) {
+    this.broken = false;
+    const came = this.stamp, woken = () => hears && this.stamp !== came;
     // What cannot be written or made now is refused where the program next asks for it.
     for (const {store} of this.mounts) {
       try { store.commit?.(); if (store.low) await store.refill(); } catch { /* as said */ }
@@ -2849,22 +2859,28 @@ export class Host {
         if (node.kind !== 'link') refuse(E.INVAL);
         u32(at, node.bytes.read(this.bytes(to, size), 0));
       },
-      // Asked by poll(2) of what is ready now, and by a sleep in C. That pauses the program, or holds the thread where it cannot be paused.
+      // Asked by poll(2) of what is ready, and by a sleep in C. A wait pauses the program, or holds its worker, which then asks again by itself. Where there is
+      // neither, a sleep holds the thread, and a wait for a descriptor is refused: nothing would come meanwhile.
       poll_oneoff: (list, to, count, at) => {
-        const view = this.view, events = [];
-        let first = null;
+        const view = this.view, asks = [];
+        let first = null, events;
         for (let i = 0; i < count; i++) {
           const one = list + 48 * i, tag = view.getUint8(one + 8), said = view.getBigUint64(one, true);
           if (tag === 0) {
             const clock = view.getUint32(one + 16, true), given = view.getBigUint64(one + 24, true);
             const until = view.getUint16(one + 40, true) & 1 ? given : now(clock) + given;
             if (!first || until < first.until) first = {clock, until, said};
-            continue;
-          }
-          const open = this.descriptors.get(view.getUint32(one + 16, true));
-          const ready = !open || open.kind !== 'stream' || (tag === 1 ? open.readable() : open.writable());
-          if (ready) events.push({said, tag, errno: !open ? E.BADF : open.failed || 0, bytes: open?.unread ?? 1, closed: open?.ended && !open.unread});
+          } else asks.push({said, tag, fd: view.getUint32(one + 16, true)});
         }
+        const look = () => {
+          events = asks.flatMap(({said, tag, fd}) => {
+            const open = this.descriptors.get(fd), ready = !open || open.kind !== 'stream' || (tag === 1 ? open.readable() : open.writable()) || open.failed;
+            return ready ? [{said, tag, errno: !open ? E.BADF : open.failed || 0, bytes: open?.unread ?? 1, closed: open?.ended && !open.unread}] : [];
+          });
+          return events.length > 0;
+        };
+        const late = () => ({said: first.said, tag: 0, errno: 0, bytes: 0, closed: false});
+        const left = () => first ? Number(first.until - now(first.clock)) / 1e6 : Infinity;
         const answer = () => {
           events.forEach(({said, tag, errno, bytes, closed}, i) => {
             const event = to + 32 * i;
@@ -2877,9 +2893,16 @@ export class Host {
           });
           u32(at, events.length);
         };
+        if (!look() && asks.length > 0 && !this.shared.worker && left() > 0) {
+          if (!this.pauses) refuse(E.DEADLK);
+          return this.waits(asks.map(({fd, tag}) => [fd, tag === 1 ? POLL_IN : POLL_OUT]), performance.now() + left(), false).then(() => {
+            if (this.stopped) throw this.stopped;
+            if (!look() && first) events.push(late());
+            answer();
+          });
+        }
         if (events.length === 0 && first) {
-          events.push({said: first.said, tag: 0, errno: 0, bytes: 0, closed: false});
-          const left = () => Number(first.until - now(first.clock)) / 1e6;
+          events.push(late());
           // One in a worker sleeps there, before it asks.
           if (this.pauses && left() > 0) return this.sleeps(left).then(answer);
           // In a Worker no clock moves while the thread is held: the sleep is over then, as it would never be.

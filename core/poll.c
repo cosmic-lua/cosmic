@@ -49,6 +49,12 @@ static int poll_answered (lua_State *L, int timeout) {
   /* An interrupted wait is treated as a wait that found nothing, so the
    * caller's loop gets to look at whatever the signal meant. */
   if (poll(fds, block->given, timeout) < 0) {
+#if defined(__wasm__)
+    /* The host has no thread to hold, and does not pause this one. */
+    if (errno == EDEADLK)
+      return luaL_error(L, "this page can have a program wait for a descriptor only in its main function or in a task of "
+                           "`cosmic.poll`, not in another coroutine or under a call of C");
+#endif
     if (errno != EINTR) return cosmic_fail(L, errno);
     for (nfds_t k = 0; k < block->given; k++) fds[k].revents = 0;
   }

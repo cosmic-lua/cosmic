@@ -680,7 +680,8 @@ async function parts() {
       if (workers) assert(locks < 60, `${locks} calls for locks`);
       await passes('halves');
     }
-    if (Host.PAUSES || workers) await passes('turns');
+    if (Host.PAUSES || workers) await passes('turns'), await passes('waits held');
+    else assert.deepEqual(await run({PWD: '/data'}, undefined, ['waits held']), [1, '']);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
     // The page's own request, once the program has printed that it waits for one.

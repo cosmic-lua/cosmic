@@ -207,6 +207,27 @@ local function two_writers(): integer
   return 0
 end
 
+--- Waits in a coroutine, which gives the thread back no more than a call of C does: for a while, and for what a child prints.
+local function waits_held(): integer
+  local argv, env, fds, cwd = Proc.relaunch_command({ "echoes" })
+  assert(argv ~= nil, tostring(env))
+  local silent, pipe = assert(sys.pipe()), assert(sys.pipe())
+  local started <close> = assert(Child.start(argv,
+    { stdin = "stream", stdout = pipe.writer, env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+  local held = coroutine.wrap(function()
+    local began = Clock.monotonic_ns()
+    local got = assert(sys.poll({ silent.reader, pipe.reader }, { sys.POLLIN, sys.POLLIN }, 30))
+    print("nothing " .. tostring(got[1]) .. " " .. tostring(got[2]) .. " " .. tostring(Clock.monotonic_ns() - began >= Clock.ms(30)))
+    for _ = 1, 3 do
+      assert(started.stdin_stream!:write("a line\n"))
+      got = assert(sys.poll({ silent.reader, pipe.reader }, { sys.POLLIN, sys.POLLIN }, -1))
+      print(tostring(got[1]) .. " " .. tostring((got[2]! & sys.POLLIN) ~= 0) .. " " .. assert(sys.read(pipe.reader, 100)):gsub("\n", ""))
+    end
+  end)
+  held()
+  return 0
+end
+
 --- How many children count in one database at a time, and how far each counts.
 local COUNTERS <const> = 3
 local COUNTS <const> = 40
@@ -1449,6 +1470,7 @@ local function main(words: {string}): integer
   if word == "halves" then return reads_after_halves() end
   if word == "halfway" then return stops_halfway() end
   if word == "counts" then return counts() end
+  if word == "waits held" then return waits_held() end
   if word == "turns" then return two_writers() end
   if word == "turn" then
     local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))
