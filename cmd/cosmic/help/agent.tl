@@ -40,7 +40,9 @@
 ---   each as a request event with `"warm": true`.
 --- - `key [name]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
 ---   sets none. The name of a host, such as `api.example.com`, keeps a key that the programs of `cosmic machine` can use
----   there ([`cosmic.factotum.srv`]). It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
+---   there ([`cosmic.factotum.srv`]). For `controlplane.tailscale.com` it is an auth key, with which this computer joins
+---   your tailnet without a sign-in ([`cmd.cosmic.help.tailscale`]). It prompts for the key
+---   without echoing it, or reads a line from standard input. At a terminal,
 ---   `key openrouter` also prints a sign-in page and accepts the code from that page instead of a key. The key goes
 ---   to `~/.config/cosmic/keys.db`, which you alone can read and the sandboxed tools cannot. A new key does not replace
 ---   the one that is there: `--clear` forgets that one first. With no name, it says which keys are set. `key github` signs in to GitHub using cosmic's GitHub App: enter the shown
