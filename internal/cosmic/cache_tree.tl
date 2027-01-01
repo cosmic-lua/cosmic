@@ -592,7 +592,9 @@ local class Cache is FileTree.Disk
       return turn
     end
     node.look = look
-    if data ~= nil then
+    -- The size of a file that the system computes, such as one in /proc, is another one than that of its bytes, and it changes with no
+    -- sign.
+    if data ~= nil and #data == look.size then
       self.bytes = self.bytes + #data - #(node.data or "")
       node.data = data
     end
