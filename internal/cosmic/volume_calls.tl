@@ -2264,6 +2264,15 @@ local function begin()
   Mounts.now = {
     holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program, rename_both = rename_both,
     first = function(path: string): string return shown(first, path) end,
+    elsewhere = function(path: string): boolean
+      -- This asks the other program nothing.
+      local files, _, _ = straight_to(path)
+      if files == nil then
+        local at, _, _ = place(path, "follow")
+        if at ~= nil then files = at.files end
+      end
+      return files ~= nil and not files.here
+    end,
     first_name = function(path: string): string
       local at, _, _ = place(path, "follow")
       if at == nil then return path end
