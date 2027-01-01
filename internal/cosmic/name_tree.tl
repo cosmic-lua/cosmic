@@ -459,7 +459,9 @@ local class Names is FileTree.Disk
     if self.watch == nil then
       local made, _ = name_watch.open()
       if made == nil then return nil, sys.EOPNOTSUPP end
-      self.watch = made
+      -- That can wait. Another question can have done it meanwhile, or the close came.
+      if self.closed or self.watch ~= nil then made:close() else self.watch = made end
+      if self.closed then return nil, sys.EINTR end
     end
     local count, changed = self.watch!.changes:since(seen)
     if count == nil then return nil, changed end
