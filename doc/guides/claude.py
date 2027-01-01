@@ -9,7 +9,7 @@ rules are those of cosmic's own service `claude`, cosmic.agent.claude_service: t
 (`README` below). The socket and the database with the conversations are in the same places too. claude.md says how another
 computer gets the files by ssh.
 """
-import argparse, asyncio, base64, contextlib, datetime, errno, hashlib, json, os, re, secrets, shutil, signal, socket, sqlite3, struct
+import argparse, asyncio, base64, contextlib, datetime, errno, functools, hashlib, json, os, re, secrets, shutil, signal, socket, sqlite3, struct
 import sys, time, urllib.parse
 from pathlib import Path
 
@@ -234,14 +234,17 @@ class Cons(Open):
     def read(self, at, count):
         self.ask()
         self.answer = self.answer or self.talk.last.get(self.name)
-        return self.read_again(at, count) if self.answer else b""
+        if not self.answer:
+            return b""
+        # A read that waits stays with the answer that it began with. Another text can be written, and asked, meanwhile.
+        self.news, self.read_again = self.answer.grown, functools.partial(self.part, self.answer, self.cursor)
+        return self.read_again(at, count)
 
-    def read_again(self, at, count):
-        # What was written since can be a part of the next text.
-        self.news = self.answer.grown
-        start = self.cursor.start(at)
-        data = self.answer.part(start, count)
-        return data and self.cursor.gives(at, data)
+    @staticmethod
+    def part(answer, cursor, at, count):
+        start = cursor.start(at)
+        data = answer.part(start, count)
+        return data and cursor.gives(at, data)
 
     def write(self, at, data):
         if data:
@@ -683,9 +686,11 @@ class Watcher:
         with open(reads) as lines:
             for number in map(int, lines):  # until the other end is gone
                 running.add(number) if number > 0 else running.discard(-number)
-        for number in running:
-            with contextlib.suppress(OSError):
-                os.killpg(number, signal.SIGKILL)
+        for number, wait in ((signal.SIGTERM, GRACE), (signal.SIGKILL, 0)):
+            for group in running:
+                with contextlib.suppress(OSError):
+                    os.killpg(group, number)
+            time.sleep(wait if running else 0)
         os._exit(0)
 
     def tell(self, number):
@@ -1289,20 +1294,20 @@ class Session:
     def read(self, tag, fid, at, count):
         data = fid.open.read(at, count)
         if data is None:
-            self.waiting[tag] = fid, asyncio.ensure_future(self.wait(tag, fid, at, count, fid.open.news.wait()))
+            self.waiting[tag] = fid, asyncio.ensure_future(self.wait(tag, at, count, fid.open.read_again, fid.open.news, fid.open.news.wait()))
         else:
             self.reply(Tread + 1, tag, struct.pack("<I", len(data)) + data)
 
-    async def wait(self, tag, fid, at, count, news):
+    async def wait(self, tag, at, count, read_again, bell, news):
         """Answers a read once there is something. Who cancels this answers in its place."""
         try:
             while True:
                 await news
-                data = fid.open.read_again(at, count)
+                data = read_again(at, count)
                 if data is not None:
                     self.reply(Tread + 1, tag, struct.pack("<I", len(data)) + data)
                     break
-                news = fid.open.news.wait()
+                news = bell.wait()
         except (Refused, sqlite3.Error) as error:
             self.refuse(tag, error)
         self.waiting.pop(tag, None)

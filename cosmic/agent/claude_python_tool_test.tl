@@ -57,6 +57,8 @@ while IFS= read -r line; do
       say '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t1"}}' ;;
   esac
 done
+# Only a signal ends it.
+exec sleep 1000
 ]]
 
 --- The two services, by name, as the words that start each.
@@ -227,8 +229,9 @@ local function test_a_stop_at_any_time_leaves_no_process(tmp: string)
     local talk = begun(at)
     for n = 0, 9 do
       assert(Fs.append(talk .. "/cons", "wait"))
-      assert(Clock.sleep(n * 500000))
+      assert(Clock.sleep(n * 1000000))
       assert(Fs.append(talk .. "/ctl", "stop\n"))
+      has('"idle"', function(): string return assert(Fs.read(talk .. "/status")) end)
     end
     assert(Fs.append(talk .. "/cons", "/context"))
     assert(Fs.read(talk .. "/cons") == "3 tokens")
