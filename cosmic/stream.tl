@@ -1177,7 +1177,7 @@ end
 ---       local far = assert(Net.dial("example.com", 80))
 ---       local _, _ = Stream.splice(near, far)
 ---     end, function(port: integer)
----       print(assert(Http.get("http://127.0.0.1:" .. tostring(port))).status)
+---       print(assert(Http.get("http://127.0.0.1:" .. tostring(port), { timeout_ns = Clock.seconds(10) })).status)
 ---     end)
 ---
 --- When one side ends what it sends, `splice` ends what the other side is sent (`shutdown("write")`) and still carries
