@@ -15,7 +15,7 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local READS <const>: Directory.How = { reads = true, writes = false, appends = false, empties = false }
 
 local function opened(at: Service.At, path: string): Directory.Open
-  return assert(assert(assert(at(path)).open)(READS))
+  return assert(assert(assert(at(path, "")).open)(READS))
 end
 
 --- Reads `open` to its end, a few bytes at a time.
@@ -36,13 +36,26 @@ local function test_a_folder_has_fixed_entries_and_found_ones()
       return if name == "found" or name == "hidden" then text else nil end
     end,
   })
-  local names = assert(assert(assert(at("")).names)())
+  local names = assert(assert(assert(at("", "")).names)())
   assert(table.concat(names, " ") == "a b found", table.concat(names, " "))
   for _, path in ipairs({ "b", "a/deep", "found", "hidden" }) do
-    assert(assert(at(path)).read ~= nil, path)
+    assert(assert(at(path, "")).read ~= nil, path)
   end
   for _, path in ipairs({ "c", "a/c", "b/deep", "found/deep" }) do
-    assert(at(path) == nil, path)
+    assert(at(path, "") == nil, path)
+  end
+end
+
+local function test_a_part_learns_who_asks()
+  local function who(_: string, user: string): Directory.File?
+    return { read = function(): string return user end }
+  end
+  local at = Service.folder({ a = Service.folder({ fixed = who }, {
+    names = function(): {string} return {} end,
+    find = function(_: string): Service.At? return who end,
+  }) })
+  for _, path in ipairs({ "a/fixed", "a/found" }) do
+    assert(assert(assert(at(path, "ann")).read)() == "ann", path)
   end
 end
 

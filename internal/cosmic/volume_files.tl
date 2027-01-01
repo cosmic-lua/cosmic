@@ -224,6 +224,8 @@ local class VolumeFiles is MountedFiles.Files
   database_locks: mut {integer: mut {integer: integer}}
   --- Whether the change that is made found files with no name for [`sweep`].
   mut unswept: boolean
+  --- Whether [`batch`] runs, whose transaction each change is then a part of.
+  mut batching: boolean
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
   --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
@@ -232,6 +234,12 @@ local class VolumeFiles is MountedFiles.Files
   --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
   function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
     if self.snapshot ~= nil then return false, refused(EROFS) end
+    if self.batching then
+      -- The batch ends with the first refusal, so this needs no savepoint. A full disk ends the transaction, which a savepoint raises for.
+      local said, errno = work(self.db)
+      if said ~= nil then return false, said, errno end
+      return true
+    end
     local refusal: Refusal = { why = "", errno = 0 }
     self.unswept = false
     local done, why = self.db:transact(function(): (true) | (nil, Failure)
@@ -248,6 +256,17 @@ local class VolumeFiles is MountedFiles.Files
     end
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
     return false, broken(why)
+  end
+
+  function batch(self, work: function(): (string, integer) | (nil)): (true) | (false, string, integer)
+    return self:change(function(_: Files): (string, integer) | (nil)
+      self.batching = true
+      local fine, said, errno = pcall(work)
+      self.batching = false
+      if not fine then error(said, 0) end
+      if said ~= nil then return said, errno end
+      return nil
+    end)
   end
 
   function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
@@ -832,7 +851,7 @@ Module.EIO = EIO
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, unswept = false, batching = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

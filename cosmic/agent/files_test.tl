@@ -1026,7 +1026,7 @@ local function test_an_image_is_copied_later(tmp: string)
     local how = "lost"
     local waits = false
     local service <close> = assert(Directory.serve(tmp .. "/n", function(path: string): Directory.File?
-      local file = talks.at(path)
+      local file = talks.at(path, "")
       if file == nil or path:find("/files/", 1, true) == nil or how == "" then return file end
       return { read = function(): (string) | (nil, Failure)
         if how == "lost" then return nil, Failure.system(sys.ECONNRESET, path) end
