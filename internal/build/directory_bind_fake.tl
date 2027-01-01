@@ -2,7 +2,8 @@
 --- word is a step: "bind", "join" (a bind after "b" or "a", with "c" or not), "unmount", "link", "dirs" (the directories in
 --- one), "watch" (waits for what a line of the shell changes), "cd", "cwd", "ls", "cat", "put", "save" (a new
 --- file, synced), "mkdir", "real", "new" (renames to a new name), "volume" (mounts a database at a directory), "memory" (mounts a volume in memory), "keep" (opens a database and writes a row), "row" (writes one more to
---- it and prints how many there are), "serve" (serves files at a directory), "start" (starts the program that is named), "held"
+--- it and prints how many there are), "serve" (serves files at a directory), "asked" (prints which
+--- of its names were asked for, and how often), "start" (starts the program that is named), "held"
 --- (starts `pwd` in a directory, under a policy that gives the second one), "move", "remove" and "clear" (rename, rmdir and remove a tree), "become"
 --- (is replaced by this program) and "run" (starts this program). The last two hand it the rest of the words. A step that is
 --- refused prints why.
@@ -22,6 +23,8 @@ local Watch = require("cosmic.watch")
 local volumes: mut {Volume.Open} = {}
 local folders: mut {Directory.Served} = {}
 local database: Sqlite.Handle? = nil
+--- How often each name was asked for in what "serve" serves.
+local asked: mut {string: integer} = {}
 
 local function own(words: {string}, from: integer): {string}
   local argv: mut {string} = { assert(Proc.executable()) }
@@ -116,6 +119,7 @@ local function steps(words: {string})
       print(if done == nil then tostring(why) else tostring(rows) end)
     elseif step == "serve" then
       local folder = assert(Directory.serve(word(), function(path: string): Directory.File?
+        asked[path] = (asked[path] or 0) + 1
         if path == "" then return { names = function(): {string} return { "body", "sub" } end } end
         if path == "sub" then return { names = function(): {string} return { "deep" } end } end
         if path == "body" or path == "sub/deep" then
@@ -124,6 +128,14 @@ local function steps(words: {string})
         return nil
       end))
       folders[#folders + 1] = folder
+    elseif step == "asked" then
+      local names: mut {string} = {}
+      for name, times in pairs(asked) do
+        if name ~= "" then names[#names + 1] = name .. " " .. tostring(times) end
+      end
+      table.sort(names)
+      print(table.concat(names, ", "))
+      asked = {}
     elseif step == "start" then
       local ran, why = Child.run({ word() }, { stdout = "capture", timeout_ns = Clock.seconds(30) })
       print(if ran ~= nil then ran.stdout else tostring(why) end)

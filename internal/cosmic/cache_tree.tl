@@ -37,6 +37,9 @@ local SMALL <const>, MOST_AHEAD <const> = 256 << 10, 2 << 20
 --- The most names in a folder for which each is looked at ahead, and the most folders that one miss asks for.
 local MOST_LOOKS <const>, MOST_FOLDERS <const> = 2000, 1000
 
+--- How many names count as one folder more.
+local NAMES_A_FOLDER <const> = 32
+
 --- Misses that are less than this apart belong to one walk of a program.
 local SOON <const> = Clock.seconds(2)
 
@@ -740,13 +743,15 @@ local class Cache is FileTree.Disk
   function walk(self, path: string, budget: Budget)
     local node = self:node(path)
     if node.walked or node.passes then return end
+    if budget.left <= 0 and not node.filled then return end
     if node.names == nil then
-      if budget.left <= 0 then return end
       budget.left = budget.left - 1
       local _, _, _ = self:list_far(path)
     end
     local names = node.names
     if names == nil then return end
+    -- Each name is a question too.
+    if not node.filled then budget.left = budget.left - node.named // NAMES_A_FOLDER end
     self:fill(path)
     local folders: mut {string} = {}
     for name, kind in pairs(names) do
@@ -763,8 +768,8 @@ local class Cache is FileTree.Disk
     if budget.left > 0 and node.names == names then node.walked = true end
   end
 
-  --- Asks ahead, as a program asked for something in the folder `path` that is not here.
-  function miss(self, path: string)
+  --- Asks ahead, as a program asked for something in the folder `path` that is not here. `listed` is whether it asked for the names.
+  function miss(self, path: string, listed: boolean)
     if self:node(path).passes then return end
     self:fill(path)
     local now = Clock.monotonic_ns()
@@ -775,9 +780,11 @@ local class Cache is FileTree.Disk
       self.folders = 16
       return
     end
+    local top = above_both(path, last)
+    -- Who looks at a folder and then in it is on the way to a file, and walks through nothing.
+    if top == last and not listed then return end
     local budget: Budget = { left = self.folders }
     self.folders = math.min(self.folders * 2, MOST_FOLDERS)
-    local top = above_both(path, last)
     local _ = self:begin(function()
       local at = path
       self:walk(at, budget)
@@ -810,7 +817,7 @@ local class Cache is FileTree.Disk
       return nil, why, errno, in_dir
     end
     local folder = FileTree.parent_of(path)
-    if path ~= "/" and not self:node(folder).filled then self:miss(folder) end
+    if path ~= "/" and not self:node(folder).filled then self:miss(folder, false) end
     return self:look_far(path)
   end
 
@@ -826,7 +833,7 @@ local class Cache is FileTree.Disk
     if node.names ~= nil then return node.names! end
     local names, why, errno = self:list_far(path)
     if names == nil then return nil, why, errno end
-    self:miss(path)
+    self:miss(path, true)
     return names
   end
 
@@ -923,7 +930,7 @@ local class Cache is FileTree.Disk
         self:wait_for(path)
         if self:absent(path) then return nil, refused(sys.ENOENT) end
         local folder = FileTree.parent_of(path)
-        if path ~= "/" and not self:node(folder).filled then self:miss(folder) end
+        if path ~= "/" and not self:node(folder).filled then self:miss(folder, false) end
         node = self:node(path)
       end
       if not self:node(FileTree.parent_of(path)).passes then self:read_beside(path) end
