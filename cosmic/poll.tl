@@ -1803,9 +1803,12 @@ local function run_tasks(loop: Loop, main: function())
   turn()
 end
 
---- Runs `main` as the first task along with every task it spawns, and returns once all have ended. If a task raises,
---- it closes the other tasks and raises that error with the task's stack beneath a message. Also raises if every
---- remaining task waits on another and none can wake. Cannot be called from within a task.
+--- Runs `main` as the first task along with every task it spawns, and returns once all have ended. A task
+--- that waits without end, such as a loop over `accept`, keeps the run going after `main` returns. End such a task
+--- with [`Poll.Task.cancel`], or close what it waits on.
+---
+--- If a task raises, it closes the other tasks and raises that error with the task's stack beneath a message. Also
+--- raises if every remaining task waits on another and none can wake. Cannot be called from within a task.
 function Poll.run(main: function())
   if ongoing.loop ~= nil then error("poll: Poll.run is already running", 2) end
   local loop: Loop = { tasks = {}, live = 0, ready = {}, watched = {}, waited = 0, spare = {}, timers = {},

@@ -17,6 +17,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local type Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -1068,6 +1069,81 @@ function Stream.copy(reader: Stream.Reader, writer: Stream.Writer): (integer) | 
     local ok, wtrouble = writer:write(chunk)
     if not ok then return nil, wtrouble end
   end
+end
+
+--- What the two directions of one [`Stream.splice`] share.
+local record Spliced
+  --- The monotonic time when either direction last moved a byte.
+  mut moved_at: integer
+  --- How long neither direction may move a byte, or nil for no limit.
+  idle_ns?: integer
+  --- The first read or write that failed.
+  mut failed?: Failure
+end
+
+--- Moves bytes from `from` to `to` until `from` ends, then ends what `to` is sent. A write that fails ends this
+--- direction alone, because a server may answer and stop reading, and the other direction still carries its answer. A
+--- read that fails closes both connections, because a broken connection is broken both ways. A read that times out
+--- goes on while either direction has moved a byte within the idle time, so a peer that only listens is not cut off.
+local function carry(from: Stream.Duplex, to: Stream.Duplex, both: Spliced)
+  while true do
+    local data, failure = from:read(chunk_size)
+    if data == false then break end
+    if data ~= nil then
+      both.moved_at = Clock.monotonic_ns()
+      local wrote, refused = to:write(data)
+      if wrote == nil then
+        both.failed = both.failed or refused
+        break
+      end
+    else
+      local idle_ns = both.idle_ns
+      if failure.kind ~= "timeout" or idle_ns == nil or Clock.monotonic_ns() - both.moved_at >= idle_ns then
+        both.failed = both.failed or failure
+        local _, _ = from:close()
+        local _, _ = to:close()
+        return
+      end
+    end
+  end
+  local _, _ = to:shutdown("write")
+end
+
+--- Carries bytes both ways between `a` and `b` until both directions end, then closes both. This is the whole work of
+--- a proxy or a port forwarder once it has the two connections:
+---
+---     Net.with_loopback(function(near: Net.Conn)
+---       local far = assert(Net.dial("example.com", 80))
+---       local _, _ = Stream.splice(near, far)
+---     end, function(port: integer)
+---       print(assert(Http.get("http://127.0.0.1:" .. tostring(port))).status)
+---     end)
+---
+--- When one side ends what it sends, `splice` ends what the other side is sent (`shutdown("write")`) and still carries
+--- the answer. A peer that never ends its own side then holds the splice, unless `idle_ns` is given: the splice ends
+--- once neither direction has moved a byte for `idle_ns` nanoseconds. With nil, it waits without limit. It replaces
+--- the timeouts of both connections.
+---
+--- Returns true if both directions ended, or nil and the first [`Failure`]: a read or write that failed, kind
+--- "timeout" after `idle_ns`, or kind "cancelled" if the calling task is cancelled. Both connections are closed
+--- however it ends, also if the calling task is killed, and no task of it stays behind to hold up [`Poll.run`].
+function Stream.splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns?: integer): (true) | (nil, Failure)
+  Poll.checked_ns(idle_ns, "stream", "idle_ns", 2)
+  local both: Spliced = { moved_at = Clock.monotonic_ns(), idle_ns = idle_ns, failed = nil }
+  Poll.within(function()
+    local _ <close> = Defer.new(function() local _, _ = a:close() end)
+    local _ <close> = Defer.new(function() local _, _ = b:close() end)
+    a:set_timeout(idle_ns)
+    b:set_timeout(idle_ns)
+    local back = Poll.spawn(function() carry(b, a, both) end)
+    local _ <close> = Defer.new(function() back:cancel() end)
+    carry(a, b, both)
+    local _, cancelled = back:join()
+    both.failed = both.failed or cancelled
+  end)
+  local failed = both.failed
+  if failed ~= nil then return nil, failed end
+  return true
 end
 
 --- Copies exactly `n` bytes from `reader` to `writer`, without reading past `n` bytes. Use this for a body whose size
