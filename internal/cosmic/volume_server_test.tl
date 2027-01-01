@@ -186,6 +186,18 @@ local function test_a_moved_directory_stays_open(tmp: string)
   end)
 end
 
+--- So is the current directory, before anything asks for it.
+local function test_the_current_directory_follows_its_renames(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    local before = assert(sys.getcwd())
+    assert(sys.chdir(tmp .. "/w/d"))
+    assert(Fs.rename(tmp .. "/v/d", tmp .. "/v/e"))
+    assert(assert(sys.getcwd()):match("/w/e$") ~= nil)
+    assert(sys.chdir(before))
+  end)
+end
+
 --- The directory that a program starts in is open from its first use on.
 local function test_a_start_directory_follows_its_renames(tmp: string)
   served(tmp, function(volume: Volume.Open, _: volume_server.Served)
@@ -198,7 +210,7 @@ local function test_a_start_directory_follows_its_renames(tmp: string)
     local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local address = listener.address
     local first = serve_at(listener)
-    local files = served_files.at(served_files.of_disk(address, 0))
+    local files = served_files.at(served_files.of_disk(address, 0, volume.files.beside!))
     assert(files.begin_in ~= nil and files.where ~= nil)
     local id = files:begin_in("/d")
     assert(files:count(id, 1))
@@ -475,24 +487,188 @@ local function test_programs_share_a_database(tmp: string)
   end)
 end
 
---- A write-ahead log needs memory that programs share, which a served database has not: only a program alone has one.
-local function test_a_log_is_for_one_program_alone(tmp: string)
+--- The same for a database with a write-ahead log, which each of them also writes back to the database.
+local function test_programs_share_a_log(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
   served(tmp, function(_: Volume.Open, _: volume_server.Served)
-    local _ = run({ program, "log", "x.db" }, tmp .. "/v/d", "")
+    local _ = run({ program, "log", "alone.db" }, tmp .. "/v/d", "")
+    local path = tmp .. "/v/d/x.db"
+    local answer = volume_database_play.answer
+    do
+      local db <close> = assert(Sqlite.open(path, { writable = true, wal = true }))
+      assert(answer(db, "SELECT journal_mode AS t FROM pragma_journal_mode") == "wal")
+      assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0); CREATE TABLE line (text TEXT);" ..
+          "INSERT INTO line SELECT printf('%0500d', value) FROM generate_series(1, 2000)"))
+      local running: mut {Child.Handle} = {}
+      for _ = 1, 3 do
+        running[#running + 1] = assert(Child.start({ program, "add", path, "20", "5" },
+          { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
+      end
+      for _ = 1, 20 do
+        assert(db:run("UPDATE counted SET n = n + 1"))
+      end
+      for _, process in ipairs(running) do
+        assert(assert(process:wait()).ok)
+      end
+      assert(answer(db, "SELECT n AS t FROM counted") == "80", answer(db, "SELECT n AS t FROM counted"))
+    end
+    local stopped = assert(Child.run({ program, "stop", path }, { stdout = "null", stderr = "inherit", timeout_ns = LONG }))
+    -- Some frames of what it did not commit are in the log.
+    assert(not stopped.ok and assert(sys.stat(path .. "-wal")).size > 100000)
+    assert(assert(Child.run({ program, "add", path, "1" }, { stdout = "null", stderr = "inherit", timeout_ns = LONG })).ok)
+    assert(not assert(Fs.status(path .. "-wal")).exists)
+    local db <close> = assert(Sqlite.open(path))
+    assert(answer(db, "SELECT n AS t FROM counted") == "81")
+    assert(answer(db, "SELECT count(*) AS t FROM line WHERE text = 'lost'") == "0")
+    assert(answer(db, "SELECT integrity_check AS t FROM pragma_integrity_check") == "ok")
   end)
+end
+
+--- The system frees the locks of a program that ends, and the server can have a last change of it still to do. Nobody writes
+--- before that is done.
+local function test_a_writer_waits_for_what_an_ended_program_asked(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    for _, wal in ipairs({ false, true }) do
+      local name = "/d/" .. tostring(wal)
+      local db <close> = assert(Sqlite.open(tmp .. "/v" .. name, { writable = true, busy_timeout_ns = 0, wal = wal }))
+      assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
+      local id = assert(sys.stat(tmp .. "/v" .. name)).ino
+      --- Takes or leaves locks as a program that ended.
+      local function ended(part: integer, takes: boolean)
+        local got, _, _ = volume.files:lock_log(id, -1000000, part, takes)
+        assert(got == true)
+      end
+      local function ended_at(level: integer)
+        local got, _, _ = volume.files:lock_database(id, -1000000, level)
+        assert(got == true)
+      end
+      local function refused(does: string): boolean
+        local done, why = db:exec(does)
+        assert(done ~= nil or why.code == Sqlite.BUSY, tostring(why))
+        return done == nil
+      end
+      if wal then
+        ended(0, true)
+      else
+        ended_at(2)
+      end
+      for _ = 1, 2 do
+        assert(refused("INSERT INTO a VALUES ('two')"))
+        -- Who reads asks nobody.
+        assert(volume_database_play.answer(db, "SELECT t FROM a") == "one")
+      end
+      ended(0, false)
+      ended_at(0)
+      assert(not refused("INSERT INTO a VALUES ('two')"))
+      -- It is the same for a program that asks the server.
+      assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
+      if wal then ended(0, true) else ended_at(2) end
+      local adding <close> = assert(Child.start({ program, "add", tmp .. "/v" .. name, "1" }, { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
+      assert(Clock.sleep(Clock.ms(150)))
+      assert(volume_database_play.answer(db, "SELECT n AS t FROM counted") == "0")
+      ended(0, false)
+      ended_at(0)
+      assert(assert(adding:wait()).ok)
+      assert(volume_database_play.answer(db, "SELECT n AS t FROM counted") == "1")
+      if wal then
+        ended(1, true)
+        local row = assert(db:one("PRAGMA wal_checkpoint(TRUNCATE)"))
+        assert(row:integer(1) == 1)
+        ended(1, false)
+        assert(assert(db:one("PRAGMA wal_checkpoint(TRUNCATE)")):integer(1) == 0)
+        -- Who closed the database last may have died as it removed the log.
+        assert(db:close())
+        ended_at(4)
+        local late <close> = assert(Sqlite.open(tmp .. "/v" .. name, { writable = true, busy_timeout_ns = 0 }))
+        local rows, why = late:rows("SELECT t FROM a")
+        assert(rows == nil and why.code == Sqlite.BUSY, tostring(why))
+        ended_at(0)
+      end
+      assert(next(volume.files.database_locks) == nil or not wal)
+    end
+    assert(next(volume.files.database_locks) == nil and next(volume.files.log_locks) == nil)
+  end)
+end
+
+--- A program that opens a database asks the server for a lock while it has the system's. A task of the server that wants
+--- the same lock lets others run meanwhile, and does not hold the only thread that can answer.
+local function test_the_server_opens_a_log_as_others_do(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    local path = tmp .. "/v/d/x.db"
+    do
+      local db <close> = assert(Sqlite.open(path, { writable = true, wal = true }))
+      assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
+    end
+    local adding <close> = assert(Child.start({ program, "again", path, "30" }, { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
+    local done: boolean = false
+    local waiting = Poll.spawn(function()
+      assert(assert(adding:wait()).ok)
+      done = true
+    end)
+    while not done do
+      local db <close> = assert(Sqlite.open(path, { writable = true }))
+      local _ = assert(db:one("SELECT n FROM counted"))
+      assert(Clock.sleep(0))
+    end
+    assert(waiting:join())
+  end)
+end
+
+--- A writer that is refused leaves nothing at the server that keeps others out.
+local function test_a_refused_lock_leaves_nothing(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    assert(Fs.write(tmp .. "/v/d/x", ""))
+    local files = away(volume, tmp .. "/w")
+    local fd = assert(files:open(assert(files:find("/d/x")), { reads = true, writes = true, appends = false, empties = false }))
+    assert(files:count(fd, 1))
+    local id = files:number_of(fd)
+    local function goes(level: integer): boolean?
+      local got, _, _ = files:lock_database(fd, 0, level)
+      return got
+    end
+    local ended, _, _ = volume.files:lock_database(id, -1000000, 1)
+    assert(ended == true and goes(4) == false and goes(0) == true)
+    local left, _, _ = volume.files:lock_database(id, -1000000, 0)
+    assert(left == true and next(volume.files.database_locks) == nil)
+    assert(files:count(fd, -1))
+  end)
+end
+
+--- The folder of the locks is gone with the volume, and one that a killed program left is no trouble.
+local function test_the_locks_leave_nothing(tmp: string)
+  local folder = tmp .. "/v.db-locks"
+  assert(Fs.mkdirs(folder))
+  assert(Fs.write(folder .. "/3-db-shm", "old"))
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    assert(volume.files.beside == assert(sys.realpath(folder)) .. "/" and #assert(Fs.list(folder)) == 0)
+    local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true, wal = true }))
+    assert(db:exec("CREATE TABLE a (t TEXT)"))
+    assert(#assert(Fs.list(folder)) > 0)
+  end)
+  assert(not assert(Fs.status(folder)).exists)
+  -- What is not a folder of this program stays, and the locks are elsewhere.
+  assert(Fs.write(folder, "mine"))
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    folder = volume.files.beside!
+    local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true }))
+    assert(db:run("INSERT INTO a VALUES ('one')"))
+    assert(#assert(Fs.list(folder)) > 0)
+  end)
+  assert(not assert(Fs.status(folder)).exists and Fs.read(tmp .. "/v.db-locks") == "mine")
 end
 
 --- A program that is given one directory of the volume has all that a disk does there, and nothing of what is beside it.
 local function test_a_part_of_a_volume(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
-  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+  served(tmp, function(volume: Volume.Open, server: volume_server.Served)
     assert(Fs.mkdirs(tmp .. "/v/d/part/in"))
     assert(Fs.write(tmp .. "/v/d/beside", "secret"))
     assert(Fs.write(tmp .. "/v/d/part/file", "text"))
     local between <close> = ninep_limiter.start(server.socket!.listener.address, { { "/d" }, { "/d/part", "/e" } })
     -- One has the whole by its names, as a program could that looks for more than it was given.
-    local all = served_files.at(served_files.of_disk(between.address, sys.getpid()))
+    local all = served_files.at(served_files.of_disk(between.address, sys.getpid(), volume.files.beside!))
     assert(volume_calls.mount(all, tmp .. "/all"))
     assert(volume_calls.bind(tmp .. "/all/d/part", tmp .. "/part"))
 
@@ -897,6 +1073,23 @@ local function test_the_messages_of_9p2000_l(tmp: string)
     assert(goes(5, 1) == ninep.LOCK_DONE and told() == ninep.LOCK_NONE)
     local _ = does(ninep.Tclunk, { 5 })
     assert(goes(3, 4) == ninep.LOCK_DONE)
+    for part = 0, 1 do
+      for _, fid in ipairs({ 3, 5 }) do
+        if fid == 5 then
+          local _ = ask(ninep.walk(1, 0, 5, { "new" }))
+          local _ = does(ninep.Tlopen, { 5, ninep.O_RDWR })
+        end
+        local function goes_to(kind: integer): integer
+          return does(ninep.Tlock, { fid, kind, 0, ninep.LOG + part, 1, 1, "" }):int(1)
+        end
+        assert(goes_to(ninep.LOCK_EXCLUSIVE) == if fid == 3 then ninep.LOCK_DONE else ninep.LOCK_BLOCKED end)
+        if fid == 5 then
+          assert(goes_to(ninep.LOCK_NONE) == ninep.LOCK_DONE and goes_to(ninep.LOCK_EXCLUSIVE) == ninep.LOCK_BLOCKED)
+          local _ = does(ninep.Tclunk, { 5 })
+        end
+      end
+    end
+    refused(22, ninep.Tlock, { 3, ninep.LOCK_SHARED, 0, ninep.LOG, 1, 1, "" })
     local st = assert(sys.stat(tmp .. "/v/new"))
     assert(Fs.read(tmp .. "/v/new") == "te" and (st.mode & 0xfff) == 0x1a4 and st.mtime == 5 and st.mtime_ns == 6)
     -- Linux truncates by a path so, and keeps the fid of a file that it moves.

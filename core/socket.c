@@ -550,7 +550,15 @@ COSMIC_SYSCALL(listen, 4) {
    * peer's `getpeername`, which a name alone, bound from the
    * directory, would not give them. */
   int stranded = 0;
-  failure = reached(owned->fd, owned, &target, true, &stranded);
+  /* A symlink at the name is taken, as Linux's bind has it: macOS's
+   * follows one that leads to no file, and would leave a socket file
+   * there that is not this socket's to remove. */
+  struct stat st;
+  if (unix_socket && fstatat(owned->directory, owned->name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode)) {
+    failure = EADDRINUSE;
+  } else {
+    failure = reached(owned->fd, owned, &target, true, &stranded);
+  }
   if (guard >= 0) close(guard);
   /* A stale socket file is removed, where asked, and the name bound
    * once more: a failed bind leaves the socket unbound. */
@@ -577,7 +585,6 @@ COSMIC_SYSCALL(listen, 4) {
    * could remove another's. A process the bind left in another
    * directory reads it back even so, from the directory the socket
    * holds, before it raises. */
-  struct stat st;
   if (failure == 0 && unix_socket) {
     if (fstatat(owned->directory, owned->name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
       failure = errno;

@@ -21,7 +21,7 @@ end
 function Module.served(reach: Mounts.Reach, served: string, base: string)
   local fields = Packed.unpack(served)
   local kind, place = fields[1], fields[2] or ""
-  if kind == "disk" then
+  if kind == "volume" then
     -- Where `base` is a directory, the server refuses what only a disk can do: see the TODO in ./internal/cosmic/ninep_parts.tl.
     Module.served(reach, place, base)
     return

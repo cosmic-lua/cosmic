@@ -290,6 +290,7 @@ int cosmic_sys_spawn (lua_State *L) {
 
 int cosmic_sys_execve (lua_State *L) {
   luaL_checkany(L, 2);
+  if (!lua_isnoneornil(L, 4)) return cosmic_fail_effect(L, ENOSYS);
   lua_settop(L, 3);
   struct program program = { .path = plain(L, 1, 1, "path"), .cwd = "", .argv = 2, .env = 3 };
   check_words(L, 2, &program);

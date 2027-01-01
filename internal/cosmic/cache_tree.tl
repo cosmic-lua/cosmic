@@ -342,6 +342,12 @@ local class Kept is FileTree.Lockable
     return locks:lock_database(level)
   end
 
+  function lock_log(self, part: integer, takes: boolean): (boolean) | (nil, string, integer)
+    local locks, why, errno = self:its_locks()
+    if locks == nil then return nil, why, errno end
+    return locks:lock_log(part, takes)
+  end
+
   function reserved(self): (boolean) | (nil, string, integer)
     local locks, why, errno = self:its_locks()
     if locks == nil then return nil, why, errno end
