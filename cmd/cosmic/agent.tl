@@ -101,6 +101,7 @@
 --- `cosmic: agent: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
+local type AgentServe = require("cmd.cosmic.agent_serve")
 local AgentGithub = require("cosmic.agent.github")
 local Ask = require("cmd.cosmic.agent_ask")
 local Auto = require("cmd.cosmic.agent_auto")
@@ -573,7 +574,7 @@ end
 
 --- Returns paths that tools cannot access, even through PATH or grants: cosmic's data and cache directories, the
 --- default and `named` MCP config directories, the stored keys file, and secret files named by the environment.
-local function kept_out(r: Run, named?: string): {string}
+local function kept_out(r: Run, here: string, named?: string): {string}
   local out: mut {string} = {}
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
   if data ~= nil then out[#out + 1] = data end
@@ -595,11 +596,11 @@ local function kept_out(r: Run, named?: string): {string}
   if keys ~= nil and real_keys ~= nil then out[#out + 1] = real_keys end
   -- Block secret files named by the environment so no requested grant can open them. Files inside the working
   -- directory are already accessible to tools.
-  local here = cwd(r)
+  local own = cwd(r)
   for _, name in ipairs({ "GITHUB_APP_KEY_FILE", "ANTHROPIC_IDENTITY_TOKEN_FILE" }) do
     local file = r.io.env(name) or ""
     if file ~= "" then
-      local real = by_real_name(if file:sub(1, 1) == "/" then file else here .. "/" .. file end)
+      local real = by_real_name(if file:sub(1, 1) == "/" then file else own .. "/" .. file end)
       if not Fs.within(real, here) then out[#out + 1] = real end
     end
   end
@@ -655,7 +656,7 @@ local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config
   end
   local executable, _ = Proc.executable()
   return { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
-    path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
+    path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, here, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
     asks = answers(r, got), person = committer(here),
     cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark }, ""
@@ -676,14 +677,13 @@ end
 
 --- Returns an error message if a file named by `got` or the environment for the agent to read is unsafe to open
 --- because a command may have planted a symlink to it, or "" otherwise. Excludes certificates ([`session_policy`]).
-local function planted_file(r: Run, got: Flags.Parsed, here: string): string
+local function planted_file(r: Run, got: Flags.Parsed, here: string, config: Policy.Config?): string
   local named: {{string}} = { { "--run-text", got.values["--run-text"] or "" },
     if got.values["--mcp"] ~= nil then { "--mcp", got.values["--mcp"] or "" } else { "the MCP config", mcp_config(r) } end,
     { "GITHUB_APP_KEY_FILE", r.io.env("GITHUB_APP_KEY_FILE") or "" },
     -- Read only when no key is given ([`Auth.from`]).
     { "ANTHROPIC_IDENTITY_TOKEN_FILE", if (r.io.env("ANTHROPIC_API_KEY") or "") == "" and
         (r.io.env("ANTHROPIC_AUTH_TOKEN") or "") == "" then r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or "" else "" end } }
-  local config, _ = config_of(r, got, here)
   -- An invalid config is reported where the policy is built.
   if config == nil then return "" end
   for _, entry in ipairs(named) do
@@ -3077,15 +3077,66 @@ local function outgoing(r: Run, _: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
 end
 
---- Serves the Claude Code of this computer as files ([`cmd.cosmic.agent_serve`]), which the other subcommands do not load.
+--- Returns what `cosmic agent serve agent` serves, with the sandbox that `got` names for the tools of each conversation.
+local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversations) | (nil, Stop)
+  local here = cwd(r)
+  local config, unfit = config_of(r, got, here)
+  if config == nil then return nil, { why = unfit, code = bare.refused } end
+  local db, why = store(r)
+  if db == nil then return nil, { why = tostring(why), code = bare.undone } end
+  return {
+    db = db, cwd = here,
+    api = function(_: string, name: string, named: string): (Agent.Options) | (nil, Failure)
+      local dir, unknown = Fs.absolute(named)
+      if dir == nil then return nil, unknown end
+      local on, unsigned = Choice.backend(r.io.env, { provider = Choice.provider(name), model = name })
+      if on == nil then return nil, unsigned end
+      -- The grants are those of the command line, wherever the conversation works.
+      local there: Policy.Config = { ...config, kept_out = kept_out(r, dir), person = committer(dir) }
+      local planted = planted_file(r, got, dir, there)
+      if planted ~= "" then return nil, Failure.new(planted) end
+      local held_to, unmade = tools_policy(dir, there)
+      if held_to == nil then return nil, unmade end
+      return { provider = on.provider, model = on.model, sign = on.sign, base_url = on.base_url, cwd = dir,
+        sandbox = if held_to == false then nil else { held_to } end, commands = got.set["--commands"] == true, build = build() }
+    end,
+    hold = function(id: string): (function()) | (nil, Failure)
+      local fd, unheld = hold_session(r, id)
+      if fd == nil then
+        return nil, Failure.new(if unheld ~= "" then unheld else "session " .. id .. " is in use by another run" end)
+      end
+      return function() local _, _ = sys.close(fd) end
+    end,
+  }
+end
+
+--- Serves the Claude Code of this computer or the conversations of `cosmic agent` as files ([`cmd.cosmic.agent_serve`]).
 local function serve(r: Run, got: Flags.Parsed): integer
-  if #got.words > 0 then
-    r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
+  local name = got.words[1] or "claude"
+  if #got.words > 1 or (name ~= "claude" and name ~= "agent") then
+    r.complain("serve: takes one word, claude or agent; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
     return bare.refused
   end
-  local served, why = require("cmd.cosmic.agent_serve").run(got.integers["--port"], function(line: string)
+  local given: AgentServe.Conversations? = nil
+  if name == "agent" then
+    local made, stop = conversations(r, got)
+    if made == nil then
+      r.complain("serve: " .. stop.why)
+      return stop.code
+    end
+    given = made
+  else
+    for _, option in ipairs({ "--sandbox", "--network", "--connect", "--grant", "--commands" }) do
+      if got.set[option] == true or got.all[option] ~= nil then
+        r.complain("serve: " .. option .. " is for `serve agent`: Claude Code has its own settings")
+        return bare.refused
+      end
+    end
+  end
+  local served, why = require("cmd.cosmic.agent_serve").run(got.integers["--port"], given, function(line: string)
     r.complain("serve: " .. line)
   end)
+  if given ~= nil then local _, _ = given.db:close() end
   if served == nil then
     r.complain("serve: " .. why.message)
     return bare.undone
@@ -3192,7 +3243,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   end
   local sub = assert(read.path[1], "Flags.dispatch refuses a line that names no subcommand")
   if io == nil then Auth.hide_secrets() end
-  local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" or sub == "model" then with_kept(given, complain) else given end
+  local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" or sub == "model" or sub == "serve" then with_kept(given, complain) else given end
   if SESSIONS[sub] == true or (sub == "model" and read.line.set["--clear"] ~= true) then
     to = with_chosen(to, complain)
   end
@@ -3221,18 +3272,23 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   -- Check before reading anything, whether or not this run is sandboxed: an earlier run's commands may have left a
   -- link. A session that is already held was checked at startup and may not be able to tell who owns a link.
   local judged = (SESSIONS[sub] == true or sub == "prompt") and to.env("COSMIC_AGENT_HELD") ~= "1"
-  local planted = if judged then planted_file(r, parsed, cwd(r)) else "" end
+  local planted = ""
+  if judged then
+    local config, _ = config_of(r, parsed, cwd(r))
+    planted = planted_file(r, parsed, cwd(r), config)
+  end
   if planted ~= "" then
     complain(sub .. ": " .. planted)
     return bare.refused
   end
   -- A session that is already held was told at startup, and `policy` lists them.
-  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" and from == nil then
+  local runs_tools = SESSIONS[sub] == true or (sub == "serve" and parsed.words[1] == "agent")
+  if runs_tools and to.env("COSMIC_AGENT_HELD") ~= "1" and from == nil then
     for _, line in ipairs(left_out(r, parsed)) do
       complain(line)
     end
   end
-  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" and
+  if runs_tools and to.env("COSMIC_AGENT_HELD") ~= "1" and
       not mark_run(r, parsed.values["--sandbox"] or "write") then
     return bare.undone
   end
