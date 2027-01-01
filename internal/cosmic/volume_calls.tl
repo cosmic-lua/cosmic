@@ -259,7 +259,7 @@ local function within(mount: Mount, path: string): string
 end
 
 --- Of the union that begins at `from` in the mounts of `space`, returns the mount that has the name that `path` begins with
---- there. If none has it, returns the one where it is made. One that cannot be asked does not have it.
+--- there, or for the directory itself the first that is there. If none has it, returns the one where it is made. One that cannot be asked does not have it.
 local function one_of(space: Space, from: integer, path: string): Mount
   local head = space.mounts[from]!
   local name = rest_of(head.directory, path):match("^/[^/]+") or "/"
@@ -286,9 +286,7 @@ local function mount_of(space: Space, path: string): Mount?
   for i, mount in ipairs(space.mounts) do
     if is_in(path, mount.directory) then
       local other = space.mounts[i + 1]
-      if other == nil or other.directory ~= mount.directory or path == mount.directory then
-        return mount
-      end
+      if other == nil or other.directory ~= mount.directory then return mount end
       return one_of(space, i, path)
     end
   end
@@ -594,7 +592,7 @@ end
 local function target_of(from: Place, to: Place, new: boolean): (Place) | (nil, string, integer)
   local mount, other = from.mount, to.mount
   if mount == nil or other == nil or mount == other or from.space ~= to.space or mount.directory ~= other.directory or
-      not is_child(from) or not is_child(to) then
+      not is_child(from) or not is_child(to) or to.dotted ~= nil or is_missing(from) then
     return to
   end
   if not is_missing(to) then
@@ -2689,6 +2687,14 @@ function VolumeCalls.unmount_at(directory: string, into?: Space): (true) | (nil,
   for _, mount in ipairs(space.mounts) do
     if not mount.way and (mount.directory == clean or mount.directory == straight) then
       whole = mount.resolved
+    end
+  end
+  if whole == nil then
+    -- A bind with an order is at what a link leads to.
+    local led, _, _ = sys.realpath(shown(space, clean))
+    local target, _ = space_of(led or clean)
+    for _, mount in ipairs(space.mounts) do
+      if not mount.way and mount.directory == target then whole = mount.resolved end
     end
   end
   local at = whole

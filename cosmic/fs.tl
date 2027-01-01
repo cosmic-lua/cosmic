@@ -938,6 +938,9 @@ function Fs.sync_dir(path: string): (true) | (nil, Failure)
   if parts ~= nil then
     -- The directories of a union, each by a name of its own.
     for _, part in ipairs(parts) do
+      -- One that is gone has no names to keep.
+      local there, _, _ = sys.stat(part)
+      if there == nil then continue end
       local ok, part_why = Fs.sync_dir(part)
       if ok == nil then return nil, part_why end
     end

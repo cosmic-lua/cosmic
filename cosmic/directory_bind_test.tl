@@ -225,6 +225,18 @@ local function test_a_refused_rename_in_a_union(tmp: string)
     "@/a/mine", "@/a/mine2", "ls", "@/own", "move", "@/a/mine2", "@/a/mine", "ls", "@/own", "cat", "@/a/f" },
     { "File exists", "@/a/mine: rename to @/a/in: Is a directory", "@/a/d: rename to @/a/f: Not a directory", "@/a/d: rename to @/a/in: Directory not empty",
       "d mine2", "d mine", "of a" })
+  both(at, { "join", "b", "@/own", "@/a" }, { "move", "@/a/none", "@/a/in", "new", "@/a/none", "@/a/f", "move", "@/a/mine", "@/a/in/." },
+    { "@/a/none: rename to @/a/in: No such file or directory", "No such file or directory", "@/a/mine: rename to @/a/in/.: Resource busy" })
+end
+
+--- A directory of a union that is gone takes nothing with it.
+local function test_a_directory_of_a_union_is_gone(tmp: string)
+  local at = prepared(tmp)
+  for _, how in ipairs({ "b", "ac" }) do
+    both(at, { "mkdir", "@/own", "join", how, "@/own", "@/a", "clear", "@/own" },
+      { "cat", "@/a/f", "ls", "@/a", "save", "@/a/n", "new text", "cat", "@/a/n", "clear", "@/a/n", "cd", "@/a", "cat", "in/g" },
+      { "of a", "f far in near", "new text", "in a" })
+  end
 end
 
 --- A file hides a directory of a later one, and a link leads to a union.
@@ -234,6 +246,7 @@ local function test_hidden_directories_and_links_to_a_union(tmp: string)
   assert(Fs.write(at .. "/own/in", "a file"))
   assert(Fs.symlink("a", at .. "/l"))
   both(at, { "join", "b", "@/own", "@/a" }, { "dirs", "@/a", "cat", "@/a/in" }, { "", "a file" })
+  both(at, { "join", "b", "@/own", "@/l" }, { "unmount", "@/l", "ls", "@/a" }, { "f far in near" })
   both(at, { "serve", "@/a/sub", "join", "a", "@/b", "@/l" }, { "ls", "@/l/sub", "ls", "@/l", "ls", "@/a" }, { "body sub", "f far in near sub", "f far in near sub" })
 end
 
