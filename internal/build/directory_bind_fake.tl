@@ -1,5 +1,5 @@
 --- The child of cosmic/directory_bind_test.tl, a main for [`Fake.build`], because a new root holds for the rest of a process. Each
---- word is a step: "bind", "unmount", "cd", "cwd", "ls", "cat", "put", "mkdir", "real", "volume" (mounts a database at a
+--- word is a step: "bind", "join" ("b" or "a", with "c" or not, and then as bind), "unmount", "link", "dirs", "watch", "cd", "cwd", "ls", "cat", "put", "mkdir", "real", "volume" (mounts a database at a
 --- directory), "memory" (mounts a volume in memory), "keep" (opens a database and writes a row), "row" (writes one more to
 --- it and prints how many there are), "serve" (serves files at a directory), "start" (starts the program that is named), "held"
 --- (starts `pwd` in a directory, under a policy that gives the second one), "move", "remove" and "clear" (rename, rmdir and remove a tree), "become"
@@ -15,6 +15,7 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
+local Watch = require("cosmic.watch")
 
 --- What stays open until the end.
 local volumes: mut {Volume.Open} = {}
@@ -41,6 +42,28 @@ local function steps(words: {string})
       local old = word()
       local done, why = Directory.bind(old, word())
       if done == nil then print(tostring(why)) end
+    elseif step == "join" then
+      local how = word()
+      local old = word()
+      local done, why = Directory.bind(old, word(), {
+        order = if how:find("b") ~= nil then "before" else "after" end, creates = how:find("c") ~= nil,
+      })
+      if done == nil then print(tostring(why)) end
+    elseif step == "link" then
+      local target = word()
+      local done, why = Fs.symlink(target, word())
+      if done == nil then print(tostring(why)) end
+    elseif step == "dirs" then
+      local found, why = sys.linked_names(word())
+      local dirs = if found ~= nil then table.move(found.dirs, 1, #found.dirs, 1, {}) else { why } end
+      table.sort(dirs)
+      print(table.concat(dirs, " "))
+    elseif step == "watch" then
+      -- What it watches, then what makes the change, by the system's own name.
+      local watch <close> = assert(Watch.open({ word() }))
+      assert(Child.run({ "/bin/sh", "-c", word() }, { timeout_ns = Clock.seconds(30) }))
+      local changed, why = watch:wait(Clock.seconds(20))
+      print(if changed ~= nil then "changed" else tostring(why) end)
     elseif step == "unmount" then
       local done, why = Directory.unmount(word())
       if done == nil then print(tostring(why)) end
