@@ -13,12 +13,17 @@ local ROOT <const>: FileTree.Look = { kind = "dir", mode = 0x16d, size = 0, stea
 local class Services is FileTree.Tree
   --- The path that the system has for it ([`Mounts.first_name`]).
   folder: string
+  --- The name of a service that is left out; nil for none.
+  without?: string
   --- The clients by the paths of the sockets.
   clients: mut {string: FileTree.Tree}
 
   --- The tree of the service that has `path`, and the path there.
   function service(self, path: string): (FileTree.Tree, string) | (nil, string, integer)
     local name, rest = path:match("^/([^/]+)(.*)$")
+    if name ~= nil and name == self.without then
+      return nil, sys.errno_message(sys.ENOENT), sys.ENOENT
+    end
     for _, ending in ipairs({ ".sock", "" }) do
       local socket = self.folder .. "/" .. (name or "") .. ending
       local there, _ = sys.stat(Mounts.first(socket))
@@ -50,7 +55,8 @@ local class Services is FileTree.Tree
     if entries == nil then return nil, why, errno end
     local names: mut {string: FileTree.Kind} = {}
     for name in pairs(entries) do
-      names[name:match("^(.+)%.sock$") or name] = "dir"
+      local service = name:match("^(.+)%.sock$") or name
+      if service ~= self.without then names[service] = "dir" end
     end
     return names
   end
@@ -97,9 +103,10 @@ end
 local record service_tree
 end
 
---- Returns the tree of the services whose sockets are in `folder`, an absolute path. Nothing is asked before the first call.
-function service_tree.new(folder: string): FileTree.Tree
-  local made: Services = { folder = folder, clients = {}, disk = nil }
+--- Returns the tree of the services whose sockets are in `folder`, an absolute path, but for the service `without`. Nothing
+--- is asked before the first call.
+function service_tree.new(folder: string, without?: string): FileTree.Tree
+  local made: Services = { folder = folder, without = without, clients = {}, disk = nil }
   return made
 end
 

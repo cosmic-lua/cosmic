@@ -50,12 +50,11 @@ local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local type Net = require("cosmic.net")
-local type Stream = require("cosmic.stream")
+local Stream = require("cosmic.stream")
 local Poll = require("cosmic.poll")
 local type Tailscale = require("cosmic.tailscale")
 local Handoff = require("internal.cosmic.handoff")
 local raw = require("internal.cosmic.socket")
-local Splice = require("internal.cosmic.splice")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
@@ -308,8 +307,6 @@ local record Serving
   --- Each accepted connection's task, from its `accept` to the end of its
   --- carrying.
   tasks: mut {Net.Conn: Poll.Task}
-  --- The tasks carrying a connection's bytes back from the child.
-  backs: mut {Poll.Task: boolean}
   --- The task accepting connections, which ends the serving.
   mut accepting?: Poll.Task
 end
@@ -478,15 +475,8 @@ local class Gate
       return true
     end
     serving.live[inside], serving.live[conn] = true, true
-    inside:set_timeout(IDLE_NS)
-    conn:set_timeout(IDLE_NS)
-    local moved = Splice.moved(IDLE_NS)
-    local back = Poll.spawn(function() Splice.carry(inside, conn, moved) end)
-    serving.backs[back] = true
-    Splice.carry(conn, inside, moved)
-    local _, _ = back:join()
-    serving.backs[back] = nil
-    local _, _ = inside:close()
+    -- A connection that breaks or idles has reached the child, so it is no failure to pass it.
+    local _, _ = Stream.splice(conn, inside, IDLE_NS)
     serving.live[inside], serving.live[conn] = nil, nil
     return true
   end
@@ -503,7 +493,7 @@ local class Gate
   function serve(self, listener: Net.Acceptor, opts?: ServeOptions)
     local accept = if opts ~= nil then opts.accept else nil end
     local whois = if opts ~= nil then opts.whois else nil end
-    local serving: Serving = { ended = false, busy = 0, live = {}, tasks = {}, backs = {} }
+    local serving: Serving = { ended = false, busy = 0, live = {}, tasks = {} }
     self.serving[serving] = true
     -- Clean up however this ends, including when the run closes its tasks on a raise. A serving left in the gate
     -- would keep a later run hearing forever.
@@ -578,9 +568,6 @@ local class Gate
     serving.ended = true
     self.serving[serving] = nil
     for _, task in pairs(serving.tasks) do
-      task:cancel()
-    end
-    for task in pairs(serving.backs) do
       task:cancel()
     end
     for conn in pairs(serving.live) do

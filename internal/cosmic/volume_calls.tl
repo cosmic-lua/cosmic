@@ -2528,6 +2528,29 @@ local function put(space: Space, mount: Mount)
   end)
 end
 
+--- Returns what [`cosmic.sys.readdir`] does for the absolute `path`, and a directory for each name there that leads to a mount, so that
+--- each name that `look` has on the way to one is listed. Fails as readdir does, if no mount is beneath `path`.
+function VolumeCalls.list(path: string): ({string: sys.Kind}) | (nil, string, integer)
+  local listed, why, errno = calls_readdir(path)
+  local at, _, _ = place(path, "follow")
+  if at == nil or (listed == nil and (errno ~= sys.ENOENT or not is_above_mount(at.space, at.whole))) then
+    if listed == nil then return nil, why, errno end
+    return listed
+  end
+  local found: mut {string: sys.Kind} = {}
+  for name, kind in pairs(listed or {}) do
+    found[name] = kind
+  end
+  local above = if at.whole == "/" then "/" else at.whole .. "/" end
+  for _, mount in ipairs(at.space.mounts) do
+    if mount.directory:sub(1, #above) == above then
+      local name = mount.directory:sub(#above + 1):match("^[^/]+")
+      if name ~= nil and found[name] == nil then found[name] = "dir" end
+    end
+  end
+  return found
+end
+
 --- Returns what [`cosmic.sys.lstat`] says of `path`, what a link there leads to ("" if it is no link), and if it is a disk's: false
 --- for a file of a service. Fails as lstat does.
 function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, string, integer)

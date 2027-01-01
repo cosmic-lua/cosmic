@@ -338,6 +338,14 @@ local function test_refuses_a_service()
   end
 end
 
+--- A machine that cannot start ends, and says why, also once some of its files are there.
+local function test_a_socket_that_cannot_be_made(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local started = Test.cosmic({ "machine", "--page", "1", "--serve", tmp .. "/none/all.sock" }, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local ended = assert(Child.run(started.argv, started.options))
+  assert(ended.code == 5 and ended.stderr!:find("none/all.sock: No such file", 1, true) ~= nil, ended.stderr)
+end
+
 --- Any other path is a file of the site.
 local function test_gives_the_site(tmp: string)
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
