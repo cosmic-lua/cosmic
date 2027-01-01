@@ -17,6 +17,7 @@ local Defer = require("cosmic.defer")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
+local ninep_parts = require("internal.cosmic.ninep_parts")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
@@ -112,6 +113,8 @@ end
 
 --- The most bytes of a user's name in a stat. A stat holds the name three times, and has to fit in a message.
 local USER_BYTES <const> = 255
+--- The most limits that one connection begins with, and their most bytes.
+local MOST_LIMITS <const>, MOST_LIMIT_BYTES <const> = 64, 1 << 20
 
 --- Returns the stat of a file with the qid `qid` that is as `look` says, by the name `name`, for a client of the user
 --- `user`.
@@ -1138,8 +1141,42 @@ local function sends(session: Session, conn: Stream.Writer)
   end
 end
 
---- Serves the files that `tree_of` gives to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
-local function converse(tree_of: TreeOf, conn: Both)
+--- Reads the limits that `conn` begins with ([`./internal/cosmic/ninep_parts.tl`]). Returns what gives the files that they
+--- leave of those of `tree_of`, and the bytes that came after them; nil if the connection ends first.
+local function limited(tree_of: TreeOf, conn: Both): (TreeOf, string) | (nil)
+  local held = ""
+  local limits: mut {string} = {}
+  local total = 0
+  while true do
+    local size = ninep_parts.size(held)
+    if size == nil then return nil end
+    if size == 0 then break end
+    if size == false then
+      local data = conn:read()
+      if data == nil or data == false then return nil end
+      held = held .. data
+    else
+      limits[#limits + 1] = held:sub(1, size)
+      -- One for each new root that the program is under: a client that sends more wants the memory.
+      total = total + size
+      if total > MOST_LIMIT_BYTES or #limits > MOST_LIMITS then return nil end
+      held = held:sub(size + 1)
+    end
+  end
+  if #limits == 0 then return tree_of, held end
+  return function(user: string): Tree
+    local tree = tree_of(user)
+    for _, limit in ipairs(limits) do
+      tree = ninep_parts.limited(tree, limit)
+    end
+    return tree
+  end, held
+end
+
+--- Serves the files that `all_of` gives to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
+local function converse(all_of: TreeOf, conn: Both)
+  local tree_of, begun = limited(all_of, conn)
+  if tree_of == nil then return end
   local session: Session = {
     tree_of = tree_of, trees = {}, msize = ninep.LEAST, agreed = false, worded = false, plain = false, lanes = {}, pending = {}, out = {},
     news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
@@ -1152,6 +1189,7 @@ local function converse(tree_of: TreeOf, conn: Both)
   end)
   local _ = Poll.spawn(function() sends(session, conn) end)
   local frames = ninep.frames()
+  if begun ~= "" then frames:feed(begun) end
   while true do
     local message = frames:next(session.msize, session.plain)
     if message == nil then return end

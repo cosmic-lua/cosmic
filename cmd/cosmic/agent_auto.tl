@@ -18,9 +18,6 @@
 --- trusts the session's own process for what the person said, because that process maintains the conversation. The
 --- decision goes back to the session, which displays it and tells the model what was refused.
 ---
---- In a desktop browser tab, the page refuses a host and asks the person. The session's own program, where no snippet
---- runs, is the judge and replies to the page over a socket ([`Auto.serve`]).
----
 --- A snippet's request to open a path to the sandbox goes out over the same pipes ([`cmd.cosmic.agent_grant`]), and
 --- the reply comes back over them.
 
@@ -34,7 +31,6 @@ local Json = require("cosmic.json")
 local Judge = require("cosmic.agent.judge")
 local Poll = require("cosmic.poll")
 local Sessions = require("cosmic.agent.sessions")
-local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -51,9 +47,6 @@ local ASKED_AT_ONCE <const> = 64
 --- input it reads.
 local MOST_DONE <const> = 200
 local MOST_DONE_GIVEN <const> = 500
-
---- Maximum length in bytes of a line from a desktop, whether a request or the person's words.
-local MOST_ASKED <const> = 4 << 20
 
 --- Maximum bytes kept from the judge's reason.
 local MOST_WHY <const> = 500
@@ -79,8 +72,6 @@ end
 local record Talk
   messages: {Json.Value}
   judge: Judge.Options
-  --- Which of the person's words `messages` omits ([`Judge.Act`]).
-  left_out?: string
   --- Records a judge request alongside the session's requests.
   keep?: function(request: Sessions.Request)
 end
@@ -91,9 +82,6 @@ local class Judged
   mut talk: function(): (Talk) | (nil, Failure)
   --- Asks the person, or nil if nobody is present.
   person?: Ask.Asker
-  --- Whether another program asks the person when the judge is unsure. When true, an unsure answer does not count as
-  --- a refusal.
-  asks_elsewhere: boolean
   --- Prefix for a note when the judge is unsure and `person` is nil.
   unsure_said: string
   --- Receives each answer from the judge once.
@@ -160,8 +148,7 @@ local class Judged
         if fresh.answer == nil then kept[key] = nil end
         fresh.told:notify_all()
       end)
-      local act: Judge.Act = { does = does, given = given, done = self.done, code = code,
-        left_out = if talk ~= nil then talk.left_out else nil end }
+      local act: Judge.Act = { does = does, given = given, done = self.done, code = code }
       local verdict: Judge.Verdict
       if talk == nil then
         verdict = { answer = "ask", why = "the conversation cannot be read: " .. tostring(talk_why), ns = 0 }
@@ -193,14 +180,14 @@ local class Judged
       elseif verdict.answer == "no" then
         self.in_a_row = self.in_a_row + 1
         self.in_all = self.in_all + 1
-      elseif self.person == nil and not self.asks_elsewhere and verdict.usage ~= nil then
+      elseif self.person == nil and verdict.usage ~= nil then
         self.in_all = self.in_all + 1
       end
       fresh.why, fresh.answer = String.as_utf8(String.cut(verdict.why, MOST_WHY)), verdict.answer
       -- Do not cache an answer left open by a fault, so the next call can try again.
       if verdict.answer == "ask" and verdict.usage == nil then kept[key] = nil end
       -- Report each reason once, no matter how often a program retries.
-      if (verdict.answer ~= "ask" or (self.person == nil and self.confirm == nil and not self.asks_elsewhere)) and self.noted[key] ~= fresh.why then
+      if (verdict.answer ~= "ask" or (self.person == nil and self.confirm == nil)) and self.noted[key] ~= fresh.why then
         self.noted[key] = fresh.why
         self.note({ does = act.does, allowed = verdict.answer == "yes",
           why = (if verdict.answer == "ask" then self.unsure_said else "" end) .. fresh.why })
@@ -280,80 +267,6 @@ local class Judged
       "End your turn and ask the user, including the target and what you would send. Auto mode reads " ..
       "their answer with your question."
   end
-end
-
---- Returns the person's `text` without the window name attached to quoted lines, which an agent may have chosen
---- (`quoted` in comment.js).
-local function own_words(text: string): string
-  return (("\n" .. text):gsub("(\n> [^\n]*)\n%([^\n]*%)", "%1"):sub(2))
-end
-
---- Those of `said` that stand in `text`, one after the other, from the one with number `from` on, and the number after the last of
---- them. One that comes after another which `text` has is in no later text.
-local function found_in(text: string, said: {string}, from: integer): ({string}, integer)
-  local out: mut {string} = {}
-  local place = 1
-  for i = from, #said do
-    local one = said[i] or ""
-    local _, last = text:find(one, place, true)
-    if one ~= "" and last ~= nil then
-      out[#out + 1] = one
-      place, from = last + 1, i + 1
-    end
-  end
-  return out, from
-end
-
---- Returns `messages` with only the person's words (preserving the message count) and whether some words may be
---- missing. When `said` is given by the page, it supplies the person's words and `messages` only gives their
---- positions; an entry in `said` that appears in no message did not reach the agent. Otherwise, the words come from
---- what `messages` attributes to the person. Words from the first `kept_before` messages, and what the agent says in
---- them, are dropped because they were read from the sessions database, which any program in the tab can write.
-local function persons(messages: {Json.Value}, kept_before: integer, said?: {string}): ({Json.Value}, boolean)
-  local out: mut {Json.Value} = {}
-  local missing = false
-  for _, one in ipairs(said or {}) do
-    missing = missing or one == ""
-  end
-  local told = 1
-  for at, item in ipairs(messages) do
-    local message = Json.object_of(item) or {}
-    local content = message["content"]
-    if message["role"] ~= "user" then
-      if at > kept_before then
-        out[#out + 1] = item
-        continue
-      end
-      local calls: mut {Json.Value} = {}
-      for _, each in ipairs(Json.array_of(content) or {}) do
-        if (Json.object_of(each) or {})["type"] ~= "text" then calls[#calls + 1] = each end
-      end
-      out[#out + 1] = { role = "assistant", content = Json.array(calls) }
-      continue
-    end
-    local texts: mut {string} = {}
-    if content is string then texts[1] = content end
-    for _, each in ipairs(Json.array_of(content) or {}) do
-      local text = Json.string_of((Json.object_of(each) or {})["text"])
-      if text ~= nil then texts[#texts + 1] = text end
-    end
-    local blocks: mut {Json.Value} = {}
-    for _, text in ipairs(texts) do
-      if at <= kept_before then
-        missing = true
-        break
-      end
-      local words: {string} = { text }
-      if said ~= nil then words, told = found_in(text, said, told) end
-      for _, one in ipairs(words) do
-        blocks[#blocks + 1] = { type = "text", text = own_words(one) }
-      end
-    end
-    -- What somebody else wrote may have answered the agent.
-    if #blocks == 0 and #texts > 0 then blocks[1] = { type = "text", text = "" } end
-    out[#out + 1] = { role = "user", content = Json.array(blocks) }
-  end
-  return out, missing
 end
 
 local record Auto
@@ -436,12 +349,11 @@ local ID_FD <const> = 201
 local NOTES_FD <const> = 202
 
 --- Returns a judge for the conversation from `talk`. `note` receives its answers, and `person` is asked when the
---- judge is unsure. Pass `own` to judge acts the session itself does ([`Judged:refusal`]), and `asks_elsewhere` for a
---- judge used by [`Auto.serve`].
-function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker, own?: Auto.Own, asks_elsewhere?: boolean): Judged
+--- judge is unsure. Pass `own` to judge acts the session itself does ([`Judged:refusal`]).
+function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker, own?: Auto.Own): Judged
   local now: Talk? = nil
   if own ~= nil then now = (talk()) end
-  return { talk = talk, note = note, person = person, asks_elsewhere = asks_elsewhere == true, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0,
+  return { talk = talk, note = note, person = person, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0,
     confirm = if own ~= nil then own.confirm else nil end,
     unsure_said = if own ~= nil then "not sure; the agent will ask you: " else "not sure, and nobody to ask: " end,
     done = if own ~= nil then own.done else {} end, over = if now ~= nil then Judge.over(now.messages) else 0 end, one = Poll.lock("auto mode judges in a task"),
@@ -602,71 +514,6 @@ function Auto.held(): Auto.Held
       return out
     end,
   }
-end
-
---- Serves requests from a desktop page on `conn` until it closes. Replies to each line
---- `{"n": 1, "does": "connect to a.example:443"}` with `{"n": 1, "answer": "yes", "why": "..."}`, handling multiple
---- requests concurrently. `talk` supplies the session's conversation.
----
---- After a line `{"tells": true}`, the page sends what the person wrote as `{"said": "..."}` before the agent
---- receives it, and only those strings count as the person's words regardless of the messages. An empty string marks
---- input that cannot be read without the agent's words. A line `{"n": 1, "gone": true}` cancels that request. The
---- judge is not asked when none of the person's words are available. The first `kept_before` messages come from an
---- earlier run and do not count either. `note` receives each yes and no once.
-function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
-  local said: mut {string} = {}
-  local tells = false
-  local judged = Auto.new(function(): (Talk) | (nil, Failure)
-    local now, why = talk()
-    if now == nil then return nil, why end
-    local messages, missing = persons(now.messages, kept_before, if tells then said else nil end)
-    return { ...now, messages = messages, left_out = if missing then "user messages from before this session resumed or in reply to the agent's questions" else nil end }
-  end, note, nil, nil, true)
-  local writing = Poll.lock("auto mode answers in a task")
-  local running: mut {integer: Poll.Task} = {}
-  local _ <close> = Defer.new(function()
-    for _, task in pairs(running) do
-      -- Not killed: the task that runs this may be cancelled itself.
-      task:cancel()
-    end
-  end)
-  local lines = Stream.lines(conn, MOST_ASKED)
-  while true do
-    local line = lines:next()
-    if not (line is string) then return end
-    local asked, _ = Json.decode_object(line)
-    if asked == nil then return end
-    local n, does, words = asked["n"], asked["does"], asked["said"]
-    if asked["tells"] == true then
-      tells = true
-      continue
-    end
-    if words is string then
-      said[#said + 1] = words
-      continue
-    end
-    if not (n is integer) then return end
-    if asked["gone"] == true then
-      local task = running[n]
-      if task ~= nil then task:cancel() end
-      continue
-    end
-    if not (does is string) then return end
-    running[n] = Poll.spawn(function()
-      local now, _ = judged.talk()
-      local found: Kept? = if now ~= nil and Judge.said(now.messages) == 0 then
-        { answer = "ask", why = "it has no messages from you to judge by", told = Poll.notifier() }
-        else judged:judge(does) end
-      if found ~= nil then
-        local taken = writing:acquire()
-        if taken ~= nil then
-          local _, _ = conn:write(assert(Json.encode({ n = n, answer = found.answer or "ask", why = found.why })) .. "\n")
-          writing:release()
-        end
-      end
-      running[n] = nil
-    end)
-  end
 end
 
 return Auto
