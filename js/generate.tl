@@ -50,6 +50,7 @@ local FIRST <const>: {string} = {
   "internal.build.pipeline", "lang.check.entry", "cmd.cosmic.verb_list", "cmd.cosmic.verb_help", "cmd.cosmic.tree_root", "cmd.cosmic.check",
   "cmd.cosmic.help.check", "cmd.cosmic.sh", "cmd.cosmic.help.sh", "internal.build.bare", "internal.build.line_editor", "internal.shell.session",
   "cmd.cosmic.machine", "cmd.cosmic.help.machine", "cmd.cosmic.run_root",
+  "internal.cosmic.volume_server", "cosmic.volume.srv",
   "internal.build.program_folder", "internal.build.load_module",
 }
 

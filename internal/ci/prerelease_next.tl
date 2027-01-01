@@ -68,9 +68,9 @@ local record RunsAnswer
 end
 local RUNS <const> = Shape.record_of("RunsAnswer")
 
---- Six hours: at most four full runs a day are started here, beside the
+--- Two hours: at most twelve full runs a day are started here, beside the
 --- daily one.
-local window <const> = 6 * 3600
+local window <const> = 2 * 3600
 
 --- How old a run may be that is re-run or published, in seconds.
 local horizon <const> = 24 * 3600

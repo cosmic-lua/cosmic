@@ -124,7 +124,8 @@ local function test_a_machine_alone_opens_its_disk(tmp: string)
     local client <close> = machine(tmp, table.unpack(words, 2))
     assert(assert(client.child.stdin_stream):write(key))
     client:ask({ id = "sh", start = { words = { "sh", "-c",
-      "echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; cat /n/dump/$kept note; " ..
+      "mkdir .cache; echo made > .cache/again; echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; " ..
+        "cat /n/dump/$kept note; cat /n/dump/${kept%/note}/.cache/again 2>/dev/null || echo not kept; " ..
         "cat > db.tl; cosmic db.tl; cosmic db.tl; ls" } } })
     client:types("sh", [[
 local Sqlite = require("cosmic.sqlite")
@@ -134,7 +135,7 @@ print(tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
 ]])
     client:ask({ id = "sh", eof = true })
     assert(client:status("sh") == 0, client.said["sh:2"])
-    assert(client.said["sh:1"] == "one\ntwo\n1\n2\ndb.tl\nnote\nown.db\n", client.said["sh:1"])
+    assert(client.said["sh:1"] == "one\ntwo\nnot kept\n1\n2\ndb.tl\nnote\nown.db\n", client.said["sh:1"])
     local second = Test.cosmic(words, { cwd = tmp, input = key, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
     local refused = assert(Child.run(second.argv, second.options))
     assert(refused.code ~= 0 and refused.stderr!:find("another program has the volume open", 1, true) ~= nil, refused.stderr)

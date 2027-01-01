@@ -591,6 +591,7 @@ end
 --- A reply can have a result for one part of the query and an error for another, so look at `errors` too. Fails if the
 --- reply has no result at all. The `code` of a Failure is then the status: 200 if GitHub refused the query, 401 if there is no token or
 --- a wrong one, and 429 if the limit of the hour is reached. It is nil if no answer came.
+--- @entry a program that shows pull requests, such as use.cosmic.as
 function Github.graphql(token: string, query: string, variables: {string: Json.Value},
                         opts: Github.Options): (Github.GraphqlReply) | (nil, Failure)
   local label = "POST /graphql"
@@ -792,6 +793,7 @@ end
 
 --- Returns the change of pull request `number` of `repo` as a patch, as `git diff` writes it. GitHub refuses one that is
 --- too large, with `code` 406.
+--- @entry a program that shows pull requests, such as use.cosmic.as
 function Github.pull_diff(token: string, repo: Github.Repository, number: integer,
                           given: Github.Options): (string) | (nil, Failure)
   return text_at(token, repo, "/pulls/" .. tostring(number), "application/vnd.github.diff", given)
@@ -799,6 +801,7 @@ end
 
 --- Returns the output of the GitHub Actions job `id` of `repo`. GitHub has it once the job has ended, and deletes it after
 --- some months. Needs a token, also for a public repository.
+--- @entry a program that shows pull requests, such as use.cosmic.as
 function Github.job_log(token: string, repo: Github.Repository, id: integer,
                         given: Github.Options): (string) | (nil, Failure)
   local log, trouble = text_at(token, repo, "/actions/jobs/" .. tostring(id) .. "/logs", "application/vnd.github+json", given)

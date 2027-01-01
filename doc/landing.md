@@ -194,7 +194,7 @@ only after the change merges and a prerelease carrying it is published.
 main publishes a prerelease, `<YYYYMMDD>-<commit>`, from its daily
 scheduled run and from a manual run of `ci` on main, not on each merge
 ([`.github/workflows/prerelease.yml`], [`internal/ci/README.md`]). A
-green push starts a manual run if none started in the last six hours.
+green push starts a manual run if none started in the last two hours.
 Because of that, the newest prerelease can be some hours behind main and
 may name a later commit than the merge's own.
 

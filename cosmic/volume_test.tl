@@ -7,6 +7,7 @@ local Hash = require("cosmic.hash")
 local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local volume_files = require("internal.cosmic.volume_files")
 local Volume = require("cosmic.volume")
 
 --- A volume in memory at `directory`.
@@ -469,6 +470,36 @@ local function test_long_names_and_far_times(tmp: string)
   assert(sys.utimensat(file, nil, nil, -5, 7))
   local st = assert(sys.stat(file))
   assert(st.mtime == -5 and st.mtime_ns == 7)
+end
+
+--- A byte that the disk changed is a failure, and not other text. A copy of a volume with no checksums has them.
+local function test_a_byte_that_the_disk_changed_fails_the_read(tmp: string)
+  for _, name in ipairs({ "new", "copied" }) do
+    local path, home = ("%s/%s.db"):format(tmp, name), tmp .. "/" .. name
+    if name == "copied" then
+      do
+        local plain <close> = assert(Sqlite.open(tmp .. "/plain.db", { writable = true }))
+        assert(plain:exec("PRAGMA user_version = 0"))
+        assert(Sqlite.hold(plain, volume_files.Files))
+      end
+      local volume <close> = assert(Volume.open(tmp .. "/plain.db"))
+      assert(volume:copy(path))
+    end
+    do
+      local volume <close> = assert(Volume.open(path, { exclusive = true }))
+      assert(volume:mount(home))
+      assert(Fs.write(home .. "/good", ("GOODBYTES "):rep(1000)))
+      assert(Fs.write(home .. "/bad", ("BADDBYTES "):rep(500) .. "ZQXJ " .. ("BADDBYTES "):rep(500)))
+    end
+    local raw = assert(Fs.read(path))
+    local at = raw:find("ZQXJ ", 1, true)!
+    assert(Fs.write(path, raw:sub(1, at - 1) .. "X" .. raw:sub(at + 1)))
+    local volume <close> = assert(Volume.open(path, { exclusive = true }))
+    assert(volume:mount(home))
+    local got, why = Fs.read(home .. "/bad")
+    assert(got == nil and why.errno == 5, tostring(why))
+    assert(Fs.read(home .. "/good") == ("GOODBYTES "):rep(1000))
+  end
 end
 
 --- A file that a program removes while it has it open is its own until it closes it, whatever other programs do.

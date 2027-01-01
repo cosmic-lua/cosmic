@@ -554,3 +554,42 @@ local function test_api_reads_an_object_with_a_capped_reply()
   local _, _ = Github.pull_state("t", enterprise, 1, { timeout_ns = far.timeout_ns, request = far.request, max_bytes = 4096 })
   assert(host[1]!.url:find("^https://git.example.com/api/v3/") ~= nil and host[1]!.max_bytes == 4096, host[1]!.url)
 end
+
+--- A result can come with errors. Without a result, the code is the one that the doc names.
+local function test_graphql_gives_the_result_and_the_errors()
+  local sent: mut {Sent} = {}
+  local replies: mut {GithubFixture.Reply} = {}
+  local opts = fake(replies, sent)
+  local function ask(status: integer, body: string, headers?: {string: string}): (Github.GraphqlReply) | (nil, Failure)
+    replies[#replies + 1] = { status = status, body = body, headers = headers }
+    return Github.graphql("t", "query { viewer { login } }", { number = 7 }, opts)
+  end
+  local got = assert(ask(200, '{"data": {"viewer": {"login": "whilp"}}, "errors": [{"type": "FORBIDDEN", "path": ["a", 1], "message": "no"}]}'))
+  assert(Json.string_of(Json.object_of(got.data["viewer"])!["login"]) == "whilp")
+  local first = got.errors[1]!
+  assert(#got.errors == 1 and first.kind == "FORBIDDEN" and first.path == "a.1" and first.message == "no", first.path)
+  assert(sent[1]!.method == "POST" and sent[1]!.url == "https://api.github.com/graphql", sent[1]!.url)
+  local function fails(code: integer, status: integer, body: string, headers?: {string: string})
+    local _, why = ask(status, body, headers)
+    assert(why ~= nil and why.code == code, tostring(why))
+  end
+  fails(200, 200, '{"data": null, "errors": [{"type": "NOT_FOUND", "message": "gone"}]}')
+  fails(200, 200, "[1]")
+  fails(429, 200, '{"errors": [{"type": "RATE_LIMITED", "message": "wait"}]}')
+  fails(429, 403, '{"message": "wait"}', { ["x-ratelimit-limit"] = "5000", ["x-ratelimit-remaining"] = "0" })
+  fails(401, 403, '{"message": "no token"}', { ["x-ratelimit-limit"] = "0", ["x-ratelimit-remaining"] = "0" })
+  fails(401, 401, '{"message": "Bad credentials"}')
+end
+
+local function test_a_diff_and_a_log_are_texts()
+  local repo = assert(Github.repository(REPO))
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = "diff --git a/a b/a\n" }, { status = 200, body = "\u{feff}line\n" },
+    { status = 406, body = '{"message": "too large"}' } }, sent)
+  assert(Github.pull_diff("t", repo, 7, opts) == "diff --git a/a b/a\n")
+  assert(Github.job_log("t", repo, 11, opts) == "line\n")
+  local _, large = Github.pull_diff("t", repo, 8, opts)
+  assert(large ~= nil and large.code == 406, tostring(large))
+  assert(sent[1]!.url:find("/pulls/7$") ~= nil and sent[1]!.headers["Accept"] == "application/vnd.github.diff", sent[1]!.url)
+  assert(sent[2]!.url:find("/actions/jobs/11/logs$") ~= nil, sent[2]!.url)
+end

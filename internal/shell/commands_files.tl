@@ -368,11 +368,8 @@ local record Copying
   instead: string
 end
 
---- Copies the bytes of a file.
-local function copy_bytes(command: Command, from: string, to: string, mode: integer, force: boolean): (true) | (nil, Failure)
-  local source, why = Fs.open_read(command:path(from))
-  if source == nil then return nil, why end
-  local input <close> = source
+--- Writes what `read` gives, up to its false, to the file `to`.
+local function put_bytes(command: Command, to: string, mode: integer, force: boolean, read: function(): (string | false) | (nil, Failure)): (true) | (nil, Failure)
   local flags = sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC
   local path = command:path(to)
   local first, _, refused = sys.open(path, flags, mode & 0x1ff)
@@ -386,13 +383,33 @@ local function copy_bytes(command: Command, from: string, to: string, mode: inte
   end
   local output <close> = Fs.from_fd(fd)
   while true do
-    local text, trouble = input:read(1048576)
+    local text, trouble = read()
     if text == nil then return nil, trouble end
     if text == false then return output:close() end
     local ok, full = output:write(text)
     if ok == nil then return nil, full end
     Flow.breathe()
   end
+end
+
+--- Copies the bytes of a file.
+local function copy_bytes(command: Command, from: string, to: string, mode: integer, force: boolean): (true) | (nil, Failure)
+  local text, refused = Commands.at_once(command:path(from))
+  if text == nil then return nil, refused end
+  if text ~= false then
+    local left: string | false = text
+    return put_bytes(command, to, mode, force, function(): (string | false) | (nil, Failure)
+      local now = left
+      left = false
+      return now
+    end)
+  end
+  local source, why = Fs.open_read(command:path(from))
+  if source == nil then return nil, why end
+  local input <close> = source
+  return put_bytes(command, to, mode, force, function(): (string | false) | (nil, Failure)
+    return input:read(1048576)
+  end)
 end
 
 --- Gives `to` the time and the bits of `at`.
