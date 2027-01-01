@@ -351,12 +351,12 @@ local class Keys
   mut closed: boolean
 
   --- Runs `work` in a transaction. No other task or process changes a key meanwhile, also if `work` waits for the network.
-  --- Leave it to the functions here.
-  function changes(self, work: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+  --- `late` is for what [`close`] waits for. Leave it to the functions here.
+  function changes(self, work: function(): (true) | (nil, Failure), late?: boolean): (true) | (nil, Failure)
     local ours, cancelled = self.turn:acquire()
     if ours == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
-    if self.closed then return nil, Failure.new(CLOSED) end
+    if self.closed and late ~= true then return nil, Failure.new(CLOSED) end
     return self.db:transact(work)
   end
 
@@ -498,7 +498,19 @@ local class Keys
   function finish_sign_in(self, host: string, code: Oauth.DeviceCode, client?: string): (true) | (nil, Failure)
     local service = assert(service_of(assert(name_of(host))))
     local app = client or service.client
-    local tokens, why = Oauth.device_tokens(service.token, code, self:asks(app))
+    -- A code gives a token once, so a cancel ends the wait only between two requests, and not before the token is kept.
+    local how = self:asks(app)
+    local send: Oauth.Request = how.request or Http.request
+    local tokens, why = Oauth.device_tokens(service.token, code, { ...how, request = function(method: string, url: string, its: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      local replies: mut {Http.Reply} = {}
+      local unsent = Failure.new(CLOSED)
+      Poll.shielded(function()
+        local got, lost = send(method, url, its)
+        if got == nil then unsent = lost else replies[1] = got end
+      end)
+      if #replies == 0 then return nil, unsent end
+      return replies[1]!
+    end })
     if tokens == nil then
       if why.kind == "cancelled" or self.closed then return nil, why end
       -- The code gives no token any more. Another process can have had it.
@@ -510,7 +522,8 @@ local class Keys
       end
       return nil, why
     end
-    local done, undone = self:changes(function(): (true) | (nil, Failure)
+    local undone: mut {Failure} = {}
+    local function kept(): (true) | (nil, Failure)
       local free, unfree = self:free(service)
       if free == nil then return nil, unfree end
       local put, unput = self.db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, 'oauth', ?2)", { service.hosts[1]!, kept_as(tokens, app) })
@@ -518,9 +531,13 @@ local class Keys
       local gone, still = self.db:run("DELETE FROM states WHERE name = ?1", { waiting_name(service) })
       if gone == nil then return nil, still end
       return true
+    end
+    Poll.shielded(function()
+      local done, failed = self:changes(kept, true)
+      if done == nil then undone[1] = failed end
     end)
     self.changed:notify_all()
-    if done == nil then return nil, undone end
+    if #undone > 0 then return nil, undone[1]! end
     return true
   end
 
@@ -700,10 +717,10 @@ local class Keys
   --- Returns `headers`, of a request to `host` with the method `method`, with the key in place of its name. This is for a
   --- program that makes the requests of others itself, such as a web page. The names of `headers` are in lower case. If there
   --- is no key, it waits as [`need`] does. But if the key is a sign-in, a GET or HEAD request gets no key and loses its
-  --- name, because anyone can read what is public. Returns nil and a Failure if [`need`] does, or if no header can carry the key.
+  --- name, because anyone can read what is public. A host that can have no key gets `headers` as they are. Returns nil and a Failure if [`need`] does, or if no header can carry the key.
   function signed(self, host: string, method: string, headers: {string: string}): ({string: string}) | (nil, Failure)
-    local name, unnamed = name_of(host)
-    if name == nil then return nil, unnamed end
+    local name, _ = name_of(host)
+    if name == nil then return headers end
     local service = service_of(name)
     local all: {string} = if service ~= nil then service.hosts else { name } end
     local bare = copied(headers)
@@ -781,14 +798,19 @@ local class Keys
   end
 
   --- Ends the proxy and closes the database. Each request that waits fails, and so does each later use of a key. It waits
-  --- for a renewal that is under way, because what gives the next token works once. A second close does nothing.
+  --- for a renewal or the last step of a sign-in that is under way, because what gives the token works once. A second close does nothing.
   function close(self): (true) | (nil, Failure)
     self.closed = true
+    local signing: mut {Poll.Task} = {}
     for task in pairs(self.signing) do
       task:cancel()
+      signing[#signing + 1] = task
     end
     -- It cannot wait in a task that is killed.
     local _, _ = pcall(Poll.shielded, function()
+      for _, task in ipairs(signing) do
+        local _, _ = task:join()
+      end
       if self.turn:acquire() ~= nil then self.turn:release() end
     end)
     local puts = self.puts

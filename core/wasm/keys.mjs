@@ -44,8 +44,8 @@ export class Keys {
     if (name !== null) keys.disk = await Disk.open(name, {wait});
     return keys;
   }
-  /** Whether nothing was ever kept. */
-  get empty() { return !this.running && !this.disk?.list().length; }
+  /** Whether nothing was ever kept. It is false after `close`, because nobody can tell then. */
+  get empty() { return !this.closed && !this.running && !this.disk?.list().length; }
   /** Returns the host of the keys when it answers. Starts it if it does not run. */
   starts() {
     if (this.closed) return Promise.reject(new Error('the keys are closed'));
@@ -65,12 +65,13 @@ export class Keys {
     host.stdin.opened();
     if (this.key) host.stdin.push(this.key.slice());
     this.host = host;
-    this.ended = host.run(this.module).then(async code => { if (!this.closed || code !== 0) throw new Error(`the program of the keys ended with status ${code}: ${await new Blob(said).text()}`); }).catch(error => {
+    this.ended = host.run(this.module).then(async code => code === 0 && this.closed ? null : new Error(`the program of the keys ended with status ${code}: ${await new Blob(said).text()}`), error => error).then(error => {
+      const why = error ?? new Error('the keys are closed');
       this.running = this.host = null;
-      reject(error);
-      for (const wait of this.waits.values()) wait.reject(error);
+      reject(why);
+      for (const wait of this.waits.values()) wait.reject(why);
       this.waits.clear();
-      if (this.closed) throw error;
+      if (this.closed && error) throw error;
     });
     // Only `close` waits for it.
     this.ended.catch(() => {});
@@ -80,6 +81,7 @@ export class Keys {
   /** Asks the program of the keys (`Page.Request` in cosmic/factotum/page.tl). `signal` ends a wait for a key. */
   async asks(what, signal) {
     await this.starts();
+    if (this.closed) throw new Error('the keys are closed');
     signal?.throwIfAborted();
     const id = String(++this.last), {promise, ...wait} = Promise.withResolvers(), cancels = () => this.tells({id: '', cancel: id});
     this.waits.set(id, wait);

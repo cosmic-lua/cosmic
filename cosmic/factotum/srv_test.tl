@@ -308,6 +308,20 @@ local function test_a_newer_sign_in_ends_the_one_that_waits(tmp: string)
   end)
 end
 
+--- A code gives a token once.
+local function test_a_close_waits_for_the_token_of_a_sign_in(tmp: string)
+  signing(tmp, { CODE, '{"access_token":"ghu_1","expires_in":28800}' }, function(keys: Factotum.Keys, at: string, sent: {string})
+    assert(Fs.write(at .. "/signin", "github.com"))
+    while #sent < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(keys:close())
+  end)
+  signing(tmp, {}, function(keys: Factotum.Keys, _: string, _: {string})
+    assert(keys:find("github.com") == "ghu_1")
+  end)
+end
+
 local function test_a_sign_in_goes_on_in_the_next_run(tmp: string)
   local TOKENS <const> = '{"access_token":"ghu_1","token_type":"bearer"}'
   signing(tmp, { CODE }, function(_: Factotum.Keys, at: string, sent: {string})

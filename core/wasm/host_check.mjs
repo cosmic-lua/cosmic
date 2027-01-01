@@ -1315,6 +1315,17 @@ async function keysOfPage() {
   gone.abort(new Error('gone'));
   await assert.rejects(sent(keys, {authorization: NAME}, undefined, {signal: gone.signal}), /gone/);
   await keys.close();
+  assert(!keys.empty, 'nobody can tell then');
+
+  // A host that can have no key gets what the program sends, and what is asked as the keys close fails.
+  keys = await Keys.open(null, options);
+  const basic = {authorization: 'Basic dTpw'};
+  assert.deepEqual((await sent(keys, basic, 'https://my_host.example/'))[0], basic);
+  await keys.close();
+  keys = await Keys.open(null, options);
+  const late = assert.rejects(keys.add(HOST, KEY), /closed/);
+  await keys.close();
+  await late;
   assert.deepEqual(faults, []);
 }
 
