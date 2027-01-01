@@ -318,10 +318,12 @@ class Handler(BaseHTTPRequestHandler):
         page, path = self.server, self.path.partition("?")[0]
         if self.elsewhere():
             return
-        if path != "/sockets" and not path.startswith("/sockets/"):
+        if path not in ("/sockets", "/services") and not path.startswith("/sockets/"):
             self.site()
         elif not any(one in page.sessions for one in self.headers.get("Cookie", "").split("; ")):
             self.answer(401, f"Sign in at {page.origin}/sign-in".encode())
+        elif path == "/services":
+            self.answer(200, b'{"services": []}', [("Content-Type", "application/json")])
         elif path == "/sockets":
             names = sorted({"computer", *page.sockets()})
             self.answer(200, json.dumps({"sockets": names}).encode(), [("Content-Type", "application/json")])
