@@ -8,7 +8,10 @@
 ---     assert(program:close())
 
 local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Mounts = require("internal.cosmic.mounts")
 local Proc = require("cosmic.proc")
 local Stream = require("cosmic.stream")
 
@@ -55,11 +58,21 @@ local class Here is Program.Running
   end
 end
 
---- Starts a program on this computer.
+--- Starts a program on this computer. It is not one of cosmic, so it finds no files on the disk of a `cosmic machine`. If HOME or the
+--- current directory is there, the program has the home folder of the computer instead, with its sign-in and its settings.
 function Program.here(words: {string}): (Program.Running) | (nil, Failure)
   local path, missing = Proc.find(words[1]!)
   if path == nil then return nil, missing end
-  local child, why = Child.start({ path, table.unpack(words, 2) }, { stdin = "stream", stdout = "stream", stderr = "stream",
+  local env = Env.all()
+  local cwd: string? = nil
+  local home, mounted = Env.get("COSMIC_HOST_HOME"), Mounts.now
+  if home ~= nil and mounted ~= nil then
+    local now = env["HOME"]
+    if now ~= nil and mounted.within(now) then env["HOME"] = home end
+    local there = Fs.stat(home)
+    if mounted.within() and there ~= nil and there.kind == "dir" then cwd = home end
+  end
+  local child, why = Child.start({ path, table.unpack(words, 2) }, { env = env, cwd = cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     timeout_ns = Child.FOREVER, ends_with_parent = true })
   if child == nil then return nil, why end
   local running: Here = { child = child, skip = nil }
