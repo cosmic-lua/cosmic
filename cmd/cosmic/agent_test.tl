@@ -741,6 +741,7 @@ local function test_a_kept_sign_in_to_github_is_a_runs_token()
   local ended = cli({ "prompt" }, {}, {})
   assert(ended.code == 0 and ended.out:find("Host.git_push", 1, true) == nil and
       ended.err:find("cosmic keys delete github", 1, true) ~= nil, ended.err)
+  assert(assert(Keys.listed(path))["github.com"] == nil, "what has ended stays")
 end
 
 --- The model's name says the provider; with no name, the first whose key is set answers, and where more than one is, a

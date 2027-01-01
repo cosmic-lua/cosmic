@@ -59,7 +59,7 @@ end
 
 local function test_what_is_refused_keeps_nothing_and_shows_no_key(tmp: string)
   local secret <const> = "sk-proj-0123456789abcdef"
-  for _, bad in ipairs({ { "add", "openai", secret }, { "add", secret }, { "add", "mine" }, { "add" }, { "delete" }, { "delete", "mine" },
+  for _, bad in ipairs({ { secret }, { secret, "openai" }, { "add", "openai", secret }, { "add", secret }, { "add", "mine" }, { "add" }, { "delete" }, { "delete", "mine" },
       { "add", "github", "--app", "my app" }, { "add", "openai", "--app", "Iv23liExample" }, { "add", "api.example.com:0" } }) do
     local refused = run(tmp, bad, secret)
     assert(refused.code == Flags.REFUSED and not refused.err:find(secret, 1, true), refused.err)
@@ -67,7 +67,7 @@ local function test_what_is_refused_keeps_nothing_and_shows_no_key(tmp: string)
   -- A name without its command says which command it needs.
   local short = run(tmp, { "openai" })
   assert(short.code == Flags.REFUSED and short.err:find("as in `cosmic keys add openai`", 1, true) ~= nil, short.err)
-  assert(run(tmp, { "ad" }).err:find("did you mean add?", 1, true) ~= nil)
+  assert(run(tmp, { "ad" }).err:find("cosmic keys add openai", 1, true) ~= nil)
   local other = run(tmp, { "add", "anthropic" }, secret)
   assert(other.code == Flags.UNDONE and not other.err:find(secret, 1, true) and not other.err:find("usage:", 1, true), other.err)
   local few = run(tmp, { "add", "api.example.com" }, "short")

@@ -35,9 +35,9 @@ local record verb
   record Io is bare.Io
     --- Reads a line from standard input. Returns nil at the end of input.
     read_line: function(): string?
-    --- Whether a person types into standard input.
+    --- Returns whether a person types into standard input.
     tty: function(): boolean
-    --- The environment variable `name`.
+    --- Returns the environment variable `name`.
     env: function(name: string): string?
   end
 end
@@ -63,7 +63,7 @@ local function row(name: string, state: string): string
   return name .. ": " .. (if state == "" then "none" else state end) .. "\n"
 end
 
---- `cosmic keys`: a line for each provider, for GitHub and for each other host that has a key.
+--- Prints a line for each provider, for GitHub and for each other host that has a key.
 local function list(path: string, io: verb.Io, complain: function(string)): integer
   local kept, why = Keys.listed(path)
   if kept == nil then
@@ -137,7 +137,7 @@ local function asked(name: string, io: verb.Io): string?, string
   return traded, ""
 end
 
---- `cosmic keys add NAME`: keeps the key for `host`, which the person calls `name`.
+--- Asks for and keeps the key for `host`, which the person calls `name`.
 local function add(path: string, name: string, host: string, app: string?, io: verb.Io, complain: function(string)): integer
   local kept, why = Keys.listed(path)
   if kept == nil then
@@ -188,10 +188,9 @@ local function run_read(read: verb_spec.Read, io: verb.Io): integer
   if command == "list" then
     local word = words[1]
     if word == nil then return list(path, io, complain) end
-    if Keys.HOSTS[word] ~= nil then
-      return refuser("name the command first, as in `cosmic keys add " .. word .. "`")
-    end
-    return refuser(if word == "" then "no such command: an empty word names none" else "no such command: " .. word .. Flags.meant(word, { "add", "delete" }) end)
+    -- The word is not in the message: it can be a key.
+    local near = Flags.nearest(word, { "add", "delete" })[1]
+    return refuser("expected add or delete before a name, as in `cosmic keys " .. (near or "add") .. " openai`")
   end
   local name = words[1]
   -- The words are not in the message: one of them can be a key.
