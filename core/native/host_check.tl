@@ -9,6 +9,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -25,8 +26,8 @@ local sys = require("cosmic.sys")
 --- How many cases run at a time.
 local AT_ONCE <const> = 4
 
---- What opens the disk of a machine, and what the machine puts into the requests of its programs.
-local DISK_KEY <const>, KEY <const> = ("k"):rep(32), "sk-of-the-person-0123456789"
+--- What opens the disk of a machine and the file of its keys, and what the machine puts into the requests of its programs.
+local DISK_KEY <const>, KEYS_KEY <const>, KEY <const> = ("k"):rep(32), ("f"):rep(32), "sk-of-the-person-0123456789"
 
 --- Why a host does not go on from an image that its key does not open.
 local UNOPENED <const> = "the image is of another key, or not whole"
@@ -163,6 +164,8 @@ local function main(words: {string}): integer
       if case.closes ~= nil then until_said(run, case.closes) end
       local _, _ = input:close()
     end)
+    -- Also if this task is killed, because its input can wait for what never comes.
+    local _ <close> = Defer.new(function() typing:kill() end)
     local beside = if case.beside ~= nil then Poll.spawn(function() case.beside!(run) end) else nil end
     local output = assert(child.stdout_stream)
     while true do
@@ -172,7 +175,6 @@ local function main(words: {string}): integer
     end
     local ended = assert(child:wait())
     if beside ~= nil then beside:kill() end
-    typing:kill()
     return ended
   end
 
@@ -278,6 +280,21 @@ local function main(words: {string}): integer
           "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" } } } }),
         after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
           prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
+      -- An app's machine, whose first program adds a key and spends it. Then the app deletes the key by another host, and the program sees that.
+      { name = "keys", tool = true, closes = '"gone"', reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,
+        words = { "machine", "--encrypted", "--keys", "/tmp/keys.db", "/tmp/machine.db", "sh", "-c",
+          "echo 'key {\"proto\":\"header\",\"host\":\"api.a.test\",\"!key\":\"" .. KEY .. "\"}' > /mnt/factotum/ctl; " ..
+            "export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test; said=$(cosmic agent ask --sandbox off hi 2>/dev/null); " ..
+            "{ read id; echo \"{\\\"said\\\":\\\"$said\\\"}\" > /dev/draw/$id/data; " ..
+            "while [ -n \"$(cat /mnt/factotum/ctl)\" ]; do sleep 0.05; done; cat /mnt/factotum/ctl && echo '{\"gone\":true}' > /dev/draw/$id/data; } < /dev/draw/new" },
+        prints = '{"id":"ID","draw":{"said":"done"}}\n{"id":"ID","draw":{"gone":true}}\n{"id":"ID","eof":true}\n', input = DISK_KEY .. KEYS_KEY,
+        options = { "--url", "tcp:api.a.test:443=127.0.0.1:" .. tostring(address.port), "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" },
+        beside = function(run: Running)
+          until_said(run, '"said"')
+          local deletes: Case = { name = "deletes", words = { "machine", "--encrypted", "--keys", "/tmp/keys.db" }, closes = '"done"',
+            input = KEYS_KEY .. '{"id":"1","delete":"api.a.test"}\n' }
+          local _ = runs(deletes, { root = run.root, said = "" }, { image = "", key = "", database = scratch .. "/tool.db" })
+        end },
       -- This program's own TLS, as the host has none.
       { name = "gets", words = { "gets", secure }, prints = "got /over by TLSv1.3\n", options = { "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" } },
     }
