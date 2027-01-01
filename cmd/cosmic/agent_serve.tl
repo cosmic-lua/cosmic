@@ -49,8 +49,8 @@ function AgentServe.keep(connect: AgentServe.Connect, offers: Offers, kept: Agen
       if why!.kind == "cancelled" then return end
       -- What listens can go on, so the offer stays.
       tell("no answer from Tailscale, trying again: " .. why!.message)
-    elseif now.backend_state == "Starting" then
-      -- It was in the tailnet, and soon is again: what listens goes on.
+    elseif now.backend_state == "Starting" or now.backend_state == "NoState" then
+      -- It can have the same addresses soon, as after its own restart: what listens goes on.
       tell("waiting for Tailscale, which starts")
     elseif now.backend_state ~= "Running" then
       local _ = offers:stop(kept.name)
@@ -86,7 +86,7 @@ function AgentServe.run(port: integer?, say: function(line: string)): (true) | (
     local keeper: Poll.Task? = nil
     if port ~= nil then
       keeper = Poll.spawn(function()
-        -- A service that cannot listen ends this before there is an offer.
+        -- A service that cannot listen mostly ends this before there is an offer.
         if Clock.sleep(Clock.ms(100)) == nil then return end
         AgentServe.keep(Tailscale.connect, offers, { name = NAME, port = port, say = say, every = Clock.seconds(5) })
       end)

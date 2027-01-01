@@ -30,9 +30,9 @@
 --- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
 ---   on standard output. A failed turn does not end the session.
 --- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
----   comes ([`cosmic.agent.claude_service`]). The programs of a `cosmic machine` here have it at `/n/claude`. `--port 5640` also offers it
----   at that port to the other machines of the tailnet of this computer, for as long as the command runs. In `cosmic sh`
----   there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
+---   comes ([`cosmic.agent.claude_service`]). The programs of a `cosmic machine` here have it at `/n/claude`.
+---   `--port 5640` also offers it at that port to the other machines of the tailnet of this computer, for as long as
+---   the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
 ---   then uses your Claude account, and can let Claude Code run programs here with your rights.
 --- - While `chat` or `rpc` waits for a line, it sends the last request again every 4.5 minutes, asking for no reply,
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs

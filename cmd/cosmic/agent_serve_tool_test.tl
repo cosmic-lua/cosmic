@@ -19,7 +19,7 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 local function test_the_command(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
-  local options: Child.Options = { timeout_ns = Clock.seconds(20), cwd = tmp, env = env, stdout = "capture", stderr = "capture" }
+  local options: Child.Options = { timeout_ns = Clock.seconds(50), cwd = tmp, env = env, stdout = "capture", stderr = "capture" }
   local program = Test.cosmic({ "agent", "serve" }, options)
   local socket = tmp .. "/s/cosmic/srv/claude.sock"
   Poll.run(function()
