@@ -151,8 +151,8 @@ single mutated byte.
 The pinned CI driver owns full-suite execution, retained output, working
 database snapshots, delayed boundaries, and artifact immutability
 checks. Every full leg (scheduled and manual runs) builds the portable
-product from a fresh tracked-source export and runs its regressions and
-the portable suite on it. A pull request, a train, and pushes to main do
+product from a fresh tracked-source export and runs its regressions on
+it. Every full Linux leg also runs the portable suite on it. A pull request, a train, and pushes to main do
 not run the portable suite. `internal/ci` documents its isolated project
 and command contracts.
 

@@ -116,7 +116,7 @@ suite and the checked narrowing run, each train runs one quarter and the
 next train runs the next quarter. If a change reaches the core's build,
 the train runs the whole checked suite
 ([`internal/ci/train_suites.tl`]). The other legs' regressions and the
-product suite run in the daily run and before a prerelease.
+product suite (on Linux) run in the daily run and before a prerelease.
 
 A pull request that changes how a program starts, spawns a child, or is
 sandboxed (the paths [`.github/workflows/macos.yml`] lists) also runs
