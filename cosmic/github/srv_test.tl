@@ -10,6 +10,7 @@ local GithubPullsFixture = require("internal.build.github_pulls_fixture")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
+local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.clock.testing")
@@ -655,4 +656,15 @@ local function test_a_query_without_a_token_is_not_signed_in()
   end }
   local _, why = Github.graphql("", "{viewer{login}}", {}, opts)
   assert(why!.code == 401 and why!.message:find("API rate limit exceeded", 1, true) ~= nil, tostring(why))
+end
+
+--- A web page and an app refuse a database with a write-ahead log that others can open too.
+local function test_the_copy_is_for_one_service_alone(tmp: string)
+  local fake = GithubPullsFixture.new()
+  served(tmp, fake, function(_: string, _: string)
+    local other = assert(Sqlite.open(tmp .. "/github.db", { busy_timeout_ns = 0 }))
+    local row, why = other:one("SELECT count(*) FROM pulls")
+    assert(row == nil and why ~= nil and why.code == Sqlite.BUSY, tostring(why))
+    local _, _ = other:close()
+  end)
 end
