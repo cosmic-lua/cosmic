@@ -6,6 +6,9 @@
 --- It needs qemu-system-x86_64, xorriso and gzip, and about 1 GB of disk. IMAGE is the image if it is here already, as the
 --- .iso.gz; without it, it is downloaded. No virtualization is needed: 9front boots in about 15 seconds without.
 ---
+--- While it runs, each user of this computer can connect to the files, and so run programs as you: they are at a port of the
+--- loopback, and nobody signs in.
+---
 --- The image is pinned by its digest. 9front.org has the newest releases alone, so a 404 means that this file needs a newer
 --- one. [`.github/workflows/ninefront.yml`] runs it by hand. A fault that it finds also gets a case in
 --- internal/cosmic/ninep_plain_test.tl or volume_server_test.tl, which run for each pull request.
@@ -71,6 +74,9 @@ local CASES <const>: {Case} = {
   { name = "a file that only grows", line = "echo one > /n/parts/log; echo two >> /n/parts/log; cat /n/parts/log", says = "one\ntwo\n" },
   { name = "a file that is not there", line = "cat /n/parts/none", has = { "file does not exist" } },
   { name = "a part as a root of its own", line = "mount /srv/parts /n/sub cmd; ls /n/sub", says = "/n/sub/README\n/n/sub/clone\n" },
+
+  { name = "a mount through a command, as with ssh", says = "glenda",
+    line = "srv -n -e 'aux/trampoline tcp!10.0.2.2!$parts' through /n/through >[2]/dev/null; cat /n/through/user" },
 
   { name = "/cmd: a command", line = "<>/n/parts/cmd/clone { id=`{read}; echo exec echo from cosmic >[1=0]; cat /n/parts/cmd/$id/data /n/parts/cmd/$id/wait }",
     has = { "from cosmic\n", '"code":0' } },
@@ -146,8 +152,9 @@ local class Guest
 
   --- Runs `line`, and returns what it printed; nil if it does not end.
   function runs(self, line: string): string?
-    -- A redirection that fails ends a line of rc, but for what is around a block.
-    self.input:write("@{" .. line .. "}; echo DO^NE\n")!
+    -- After a redirection that fails, rc leaves out the rest of the line, or of the block if it is in one.
+    local sent, _ = self.input:write("@{" .. line .. "}; echo DO^NE\n")
+    if sent == nil then return nil end
     -- The terminal shows the line first.
     if self:takes("echo DO^NE\n", CASE) == nil then return nil end
     local printed = self:takes("DONE\n", CASE)
@@ -165,38 +172,41 @@ local function becomes(check: function(): boolean): boolean
   return true
 end
 
---- Runs the case `one`, whose names with `$` are `names`. Returns why it fails; nil if it does not.
-local function judged(guest: Guest, one: Case, names: {string: string}, dir: string): string?
+--- Runs the case `one`, whose names with `$` are `names`. Returns why it fails, or nil if it does not, and whether 9front can
+--- take another one.
+local function judged(guest: Guest, one: Case, names: {string: string}, dir: string): string?, boolean
   local function filled(text: string): string
     return (text:gsub("%$(%l+)", names))
   end
   if one.interrupted == true then
-    guest.input:write(filled(one.line) .. "\n")!
+    local sent, _ = guest.input:write(filled(one.line) .. "\n")
     local pid: integer? = nil
-    if not becomes(function(): boolean
+    local started = sent ~= nil and becomes(function(): boolean
       local text, _ = Fs.read(dir .. "/pid")
       pid = if text ~= nil then math.tointeger(tonumber(text)) else nil end
       return pid ~= nil
-    end) then
-      return "the command did not start"
+    end)
+    if not started then return "the command did not start", false end
+    local pressed, _ = guest.input:write("\x7f")
+    if pressed == nil or guest:takes("term% ", CASE) == nil then
+      return "DEL does not end the read", false
     end
-    guest.input:write("\x7f")!
-    if guest:takes("term% ", CASE) == nil then return "DEL does not end the read" end
     local ended = becomes(function(): boolean
       local there, _ = sys.kill(pid!, 0)
       return not there
     end)
-    return if ended then nil else "the command still runs" end
+    return if ended then nil else "the command still runs" end, true
   end
   local said = guest:runs(filled(one.line))
-  if said == nil then return "no end, after: " .. guest.said end
-  if one.says ~= nil and said ~= filled(one.says) then return "it says: " .. said end
+  -- What the line left running would take the next ones as its input.
+  if said == nil then return "it does not end, or 9front ended. After it: " .. guest.said, false end
+  if one.says ~= nil and said ~= filled(one.says) then return "it says: " .. said, true end
   for _, part in ipairs(one.has or {}) do
     if said:find(filled(part), 1, true) == nil then
-      return ("no %q in: %s"):format(filled(part), said)
+      return ("no %q in: %s"):format(filled(part), said), true
     end
   end
-  return nil
+  return nil, true
 end
 
 --- Puts 9front's kernel and its image in `dir`.
@@ -210,8 +220,8 @@ local function fetches(dir: string, image: string?)
   Fs.write(dir .. "/plan9.ini", SETTINGS)!
 end
 
---- Serves the files, boots 9front and runs the cases. Returns the number that failed.
-local function runs_all(dir: string): integer
+--- Serves the files, boots 9front and runs the cases. Returns whether all passed.
+local function runs_all(dir: string): boolean
   local volume <close> = Volume.open(dir .. "/v.db", { exclusive = true })!
   volume:mount(dir .. "/v")!
   Fs.mkdirs(dir .. "/v/d")!
@@ -226,8 +236,7 @@ local function runs_all(dir: string): integer
   end
   local parts <close> = Directory.listen(Net.tcp("127.0.0.1", 0), Service.folder(entries))!
   local listener = Net.listen(Net.tcp("127.0.0.1", 0))!
-  local disk <close> = volume_server.serve(volume.files, listener)!
-  local _ = disk
+  local _ <close> = volume_server.serve(volume.files, listener)!
 
   local machine <close> = Child.start({
     assert(Proc.find("qemu-system-x86_64"), "qemu-system-x86_64 is not here"), "-accel", "tcg", "-cpu", "max", "-m", "1024",
@@ -250,29 +259,31 @@ local function runs_all(dir: string): integer
   local began = Clock.monotonic_ns()
   if guest:takes("term% ", START) == nil then
     print("9front did not start. It said:\n" .. guest.said)
-    return 1
+    return false
   end
   print(("9front started in %d s"):format((Clock.monotonic_ns() - began) // Clock.seconds(1)))
   local names = {
     parts = tostring(parts.server!.listener.address.port), disk = tostring(listener.address.port), dir = dir, own = tostring(sys.getpid()),
   }
-  local failed = 0
+  local passed, ran = 0, 0
   for _, one in ipairs(CASES) do
-    local why = judged(guest, one, names, dir)
-    if why ~= nil then failed = failed + 1 end
+    local why, goes_on = judged(guest, one, names, dir)
+    ran = ran + 1
+    if why == nil then passed = passed + 1 end
     print((if why == nil then "ok      " else "FAILED  " end) .. one.name .. (if why == nil then "" else "\n        " .. why end))
+    if not goes_on then break end
   end
-  print(("%d of %d cases passed"):format(#CASES - failed, #CASES))
-  return failed
+  print(("%d of %d cases passed, %d did not run"):format(passed, #CASES, #CASES - ran))
+  return passed == #CASES
 end
 
 local function main(args: {string}): integer
   local scratch <close> = Fs.scratch(Fs.temp_dir())!
   local dir = scratch.path
   fetches(dir, args[1])
-  local failed = 1
-  Poll.run(function() failed = runs_all(dir) end)
-  return if failed == 0 then 0 else 1 end
+  local passed = false
+  Poll.run(function() passed = runs_all(dir) end)
+  return if passed then 0 else 1 end
 end
 
 Proc.exit(main(arg))
