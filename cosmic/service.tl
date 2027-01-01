@@ -48,6 +48,7 @@
 --- - [`cosmic.agent.srv`] has conversations with agents as files.
 --- - [`cosmic.agent.claude_code.srv`] has the Claude Code of this computer as files.
 --- - [`cosmic.tailscale.srv`] has a tailnet as files.
+--- - [`cosmic.github.srv`] has the pull requests of GitHub as files.
 ---
 --- [`cosmic.agent.service`] is not one of these modules: a program that answers texts uses it to serve itself.
 
