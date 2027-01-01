@@ -152,7 +152,7 @@ local function test_commands(tmp: string)
     assert(Fs.append(at .. "/ctl", "exit mack\nexit\n\ndown\nlogout"))
     same(table.concat(node.asked, "\n"), "up desk tskey-1 http://127.0.0.1:8080 mkey:00\nexit mack\nexit \ndown\nlogout")
     for line, wanted in pairs({ ["exit none\ndown"] = "no machine is named none", ["down now"] = "down takes nothing", ["up secret"] = "not a word without =",
-        ["up authkye=secret"] = "not authkye", ["join authkey=secret"] = "not join", ["authkey=secret"] = "NAME, not that" }) do
+        ["up authkye=secret"] = "not authkye", ["join authkey=secret"] = "not join", ["authkey=secret"] = "PORT, not that", ["serve notes 5640"] = "services cannot be offered here" }) do
       local done, why = Fs.write(at .. "/ctl", line)
       assert(done == nil and tostring(why):find(wanted, 1, true) ~= nil, tostring(why))
       assert(tostring(why):find("secret", 1, true) == nil)
