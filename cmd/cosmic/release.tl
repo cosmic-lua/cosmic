@@ -3,7 +3,7 @@
 --- publishes for a commit on main. Each release holds `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`, then a line for
 --- each host program), and `source.json` (the commit, the digest, and the run that made it). Newer releases also hold
 --- host programs `cosmic-<system>`: the same tool without its launcher
---- (`cosmic pack --without launcher --arch <system>`).
+--- (`cosmic pack --without launcher --arch <system>`), and the library `native-host.tar.gz`, also with a line in `SHA256SUMS`.
 ---
 --- Releases are found through their tags and main's history. The API's list of releases cannot be used: it serves
 --- only the first 1000 (page 11 returns 422 or not depending on the server it reaches) and orders them by the day of
