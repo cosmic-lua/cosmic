@@ -10,6 +10,9 @@ local Syntax = require("internal.shell.syntax")
 local type Regex = require("cosmic.regex")
 local type sys = require("cosmic.sys")
 
+--- How many files of a directory `grep` asks for before it reads them.
+local AT_ONCE <const> = 16
+
 local type Command = Commands.Command
 local type Input = Commands.Input
 
@@ -957,9 +960,9 @@ function Grep.of(kind: string): function(Command): integer
       end
     end
 
-    local function visit(name: string, above: {sys.Stat})
+    local function visit(name: string, above: {sys.Stat}, known?: sys.Stat)
       if options:has("q") and found then return end
-      local there = if name ~= "-" then command:stat(name) else nil end
+      local there = if known ~= nil then known elseif name ~= "-" then command:stat(name) else nil end
       if there ~= nil and there.kind == "dir" then
         if not tree then
           if not options:has("s") then command:say(name .. ": Is a directory") end
@@ -971,13 +974,25 @@ function Grep.of(kind: string): function(Command): integer
           if one.dev == there.dev and one.ino == there.ino and one.ino ~= 0 then return end
           inner[#inner + 1] = one
         end
-        for _, one in ipairs(command:names(name) or {}) do
-          local at = command:stat(command:join(name, one), not options:has("R"))
+        local inside = command:names(name) or {}
+        local stats: {string: sys.Stat} = {}
+        for i, one in ipairs(inside) do
+          if options:has("q") and found then return end
+          if i % AT_ONCE == 1 then
+            -- Not all at once: the first file can be enough.
+            local paths: mut {string} = {}
+            for next_one = i, math.min(i + AT_ONCE - 1, #inside) do
+              paths[#paths + 1] = command:join(name, inside[next_one]!)
+            end
+            stats = command:stats(paths, not options:has("R"))
+          end
+          local path = command:join(name, one)
+          local at = stats[path]
           if at == nil then continue end
           if at.kind == "dir" then
-            if not among("\3", one) then visit(command:join(name, one), inner) end
+            if not among("\3", one) then visit(path, inner, at) end
           elseif at.kind == "file" and not among("\2", one) and (options.every["\1"] == nil or among("\1", one)) then
-            visit(command:join(name, one), inner)
+            visit(path, inner, at)
           end
         end
         return

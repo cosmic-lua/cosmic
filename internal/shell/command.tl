@@ -77,6 +77,9 @@ end
 --- What opening a named pipe to write gives while nothing reads it, on Linux and macOS alike.
 local ENXIO <const> = 6
 
+--- How many files [`Command.stats`] asks for at the same time.
+local TOGETHER <const> = 16
+
 --- How often a redirection opened each named pipe to write, by its device and inode.
 local writers: mut {string: integer} = {}
 
@@ -456,6 +459,22 @@ local class Command
     if why ~= nil then Flow.give_up(why) end
   end
 
+  --- Returns what is at each of `names`, as [`Command.stat`] has it; one that is not there is left out. It asks for some at
+  --- the same time, so that files of a program far away take a few waits and not one for each.
+  function stats(self, names: {string}, link: boolean): {string: sys.Stat}
+    local found: mut {string: sys.Stat} = {}
+    local next_one = 0
+    self:together(math.min(#names, TOGETHER), function()
+      while next_one < #names do
+        next_one = next_one + 1
+        local name = names[next_one]!
+        local at = self:stat(name, link)
+        if at ~= nil then found[name] = at end
+      end
+    end)
+    return found
+  end
+
   --- What `body` returns, or nil where it was ended after `ns`.
   function limited(self, ns: integer, body: function(): integer): integer?
     local status: integer? = nil
@@ -569,6 +588,7 @@ local class Command
     local fd = if open ~= nil and open.output == self.out then open.fd else nil end
     if fd == nil then return false end
     local to, _ = sys.fstat(fd)
+    if to == nil or to.kind ~= "file" or to.size == 0 then return false end
     local from: sys.Stat? = nil
     if name == "-" or name == "/dev/stdin" then
       local given = self.host:descriptor(0)
@@ -582,7 +602,7 @@ local class Command
     else
       from = self:stat(name)
     end
-    if to == nil or from == nil or from.kind ~= "file" or from.size == 0 or from.dev ~= to.dev or from.ino ~= to.ino then
+    if from == nil or from.dev ~= to.dev or from.ino ~= to.ino then
       return false
     end
     self:fail(name .. ": input file is output file")

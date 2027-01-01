@@ -294,15 +294,28 @@ local function ls(command: Command): integer
       end
     end
     local total = 0
+    local paths: mut {string} = {}
+    for _, one in ipairs(names) do
+      if hidden or one:sub(1, 1) ~= "." then paths[#paths + 1] = command:join(name, one) end
+    end
+    local stats = command:stats(paths, not options:has("L"))
     for _, one in ipairs(names) do
       if hidden or one:sub(1, 1) ~= "." then
-        local at, why, errno = stat(command:join(name, one), false)
+        local path = command:join(name, one)
+        local at = stats[path]
+        if at == nil then
+          -- Ask again for the cause. With -L, a link that leads nowhere is shown as the link.
+          local again, why, errno = stat(path, false)
+          if again ~= nil then
+            at = again
+          elseif errno ~= sys.ENOENT then
+            -- A mount whose server does not answer, for one. A file can also have gone since.
+            command:fail(path .. ": " .. why)
+          end
+        end
         if at ~= nil then
           list[#list + 1] = { name = one, at = at }
           total = total + ((at.size + 4095) // 4096) * 4
-        elseif errno ~= sys.ENOENT then
-          -- A mount whose server does not answer, for one. A file can also have gone since.
-          command:fail(command:join(name, one) .. ": " .. why)
         end
       end
     end
@@ -443,7 +456,7 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
     return false
   end
   local entry = command:stat(to, true)
-  local source = command:stat(from)
+  local source = if at.kind == "link" then command:stat(from) else at end
   if entry ~= nil and source ~= nil and same(source, entry) and (how.instead ~= "" or at.kind == "link") then
     -- To put a link there would be to lose the only file.
     command:fail("`" .. from .. "` and `" .. to .. "` are the same file")
