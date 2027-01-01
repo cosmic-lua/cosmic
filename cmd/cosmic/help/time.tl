@@ -28,7 +28,6 @@ local disambiguate: Flags.Option = { value = "how", about = "how to resolve a lo
 
 local command: Flags.Command = {
   about = "show, convert and calculate with times",
-  usage = "<add|between|convert|now> ...",
   examples = {
     { line = "now --zone Asia/Tokyo", about = "show the time in a zone" },
     { line = "convert 2026-03-08T12:00Z --zone America/New_York", about = "convert a time" },

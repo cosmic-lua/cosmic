@@ -18,7 +18,6 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "get a certificate from Let's Encrypt",
-  usage = "<issue|key> ...",
   examples = {
     { line = "key account.pem", about = "make a key" },
     { line = "issue --account account.pem --key site.pem --webroot /var/www --agree-tos -o chain.pem example.com", about = "get a certificate" },
