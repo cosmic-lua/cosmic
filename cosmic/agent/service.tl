@@ -1,6 +1,6 @@
 --- @public
 --- Serves an agent as files: the program that answers says how it answers one text, and this module has the
---- conversations, their files and their history. [`cosmic.agent.claude_service`] is such a service.
+--- conversations, their files and their history. [`cosmic.agent.claude_code.srv`] is such a service.
 ---
 ---     assert(AgentService.run("echo", { answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
 ---       return turn:reply("You said: " .. turn.text)

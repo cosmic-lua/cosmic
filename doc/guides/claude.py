@@ -5,7 +5,7 @@ It needs only the standard library of Python 3.9 or later, and no cosmic here:
     python3 claude.py
 
 Each conversation is a folder, and each has a Claude Code of its own, so many can work at the same time. The files and their
-rules are those of cosmic's own service `claude`, cosmic.agent.claude_service: the file README at the top says what each is
+rules are those of cosmic's own service `claude`, cosmic.agent.claude_code.srv: the file README at the top says what each is
 (`README` below). The socket and the database with the conversations are in the same places too. claude.md says how another
 computer gets the files by ssh.
 """

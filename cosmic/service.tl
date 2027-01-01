@@ -40,10 +40,12 @@
 ---
 --- - [`cosmic.proc.srv`] has the programs that run here as files.
 --- - [`cosmic.child.srv`] has the commands of this computer as files.
+--- - [`cosmic.draw.srv`] has the screen of the client as files.
 --- - [`cosmic.net.srv`] has the network as files.
 --- - [`cosmic.net.unix.srv`] has the Unix sockets of this computer as files.
 --- - [`cosmic.factotum.srv`] keeps the keys of a person, which programs can add and not read.
 --- - [`cosmic.agent.srv`] has conversations with agents as files.
+--- - [`cosmic.agent.claude_code.srv`] has the Claude Code of this computer as files.
 --- - [`cosmic.tailscale.srv`] has a tailnet as files.
 ---
 --- [`cosmic.agent.service`] is not one of these modules: a program that answers texts uses it to serve itself.
