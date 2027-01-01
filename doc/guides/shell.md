@@ -66,8 +66,8 @@ the variables: `/bin/cat /env/HOME` fails. `ls /` does not list it.
 
 ## the computer as files
 
-Each shell, and each cosmic program that it starts, has these
-directories:
+Each shell, and each cosmic program that it starts without a policy, has
+these directories:
 
 - `/prog` has the programs that run on this computer.
 - `/cmd` runs commands. [`os`](#commands-served-as-files) uses it.
@@ -77,16 +77,18 @@ directories:
 ```text
 cat /prog/README          # what each file is, and how to use it
 grep make /prog/*/status
-ls /n                     # the services
+ls /n                     # the services, once there was one
 ```
 
-They are those of `cosmic machine`. The shell has no `/mnt/factotum`, so
-only the programs of a machine can use your keys as `key:HOST`. `/prog` and `/cmd` end with the
-shell. A program that goes on after it does not have them then. Like
-`/env`, `ls /` does not list them, and `/bin/cat` does not see them. A
-directory that the computer has at one of these paths stays. Under a
-policy that lets the shell have no socket, `/prog` and `/cmd` are
-missing.
+`cosmic machine` has them too. Only its programs can use your keys as
+`key:HOST`: a shell has no `/mnt/factotum`.
+
+`/prog` and `/cmd` end with the shell. A program that goes on after it
+finds nobody there, but a new shell in that program has its own. Like
+`/env`, `ls /` does not list these directories, and `/bin/cat` does not
+see them. A directory that the computer has at one of these paths stays.
+`/prog` and `/cmd` are missing if the shell can have no socket in
+`$TMPDIR`, for example under a policy.
 
 ## other names for directories
 
@@ -150,8 +152,8 @@ be bound.
 
 ### names for every shell
 
-The names that you give a shell end with it, so a `mount` in one `cosmic sh -c` is
-gone in the next. The file `~/.config/cosmic/namespace`
+The names that you give a shell end with it, so a `mount` in one
+`cosmic sh -c` is gone in the next. The file `~/.config/cosmic/namespace`
 (`$XDG_CONFIG_HOME/cosmic/namespace`) has those that each `cosmic sh` and
 `cosmic sh --inferno` begins with. Its lines are `bind`, `mount` and
 `unmount`, as in Inferno's namespace(6):
@@ -170,8 +172,8 @@ A `mount` line does not connect, unless its `PATH` is in another mount or
 the shell starts below `PATH`. A `bind` of a directory in a mount
 connects at the start of each shell.
 
-A shell that gets names from the program that started it does not read
-the file. So `(unmount /n/notes; cosmic sh -c 'ls /n')` does not have the
+A shell that gets names from the program that started it, as from
+another shell, does not read the file. So `(unmount /n/notes; cosmic sh -c 'ls /n')` does not have the
 notes.
 
 ## jobs, signals and limits

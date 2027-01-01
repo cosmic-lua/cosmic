@@ -3,7 +3,7 @@
 --- has the files of this computer ([`internal.cosmic.computer_files`]).
 
 local configuration = require("internal.cosmic.configuration")
-local type Directory = require("cosmic.directory")
+local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
@@ -12,6 +12,13 @@ local type Shells = require("internal.shell.shell")
 local Wasm = require("internal.cosmic.wasm")
 
 local record Namespace
+  --- What a shell has from its start.
+  record Start
+    --- The files that it serves, for the caller to close.
+    files: {Directory.Served}
+    --- Whether it is to read the file of names ([`Namespace.begin`]).
+    reads: boolean
+  end
 end
 
 --- The commands that a line can be.
@@ -60,23 +67,28 @@ local function run(shell: Shells.Shell, line: string): string?
   return if shell:invoke(words, true) ~= 0 then "" else nil end
 end
 
---- Gives this program the files of this computer, in a task of [`Poll.run`]. Returns them for the caller to close. Returns nil if the
---- program that started this one gave it names ([`Mounts`]): then a shell that was started with fewer names keeps to those.
---- A path that the computer has already is kept. What a policy does not let the shell serve is missing, and the shell goes on.
-function Namespace.files(): {Directory.Served}?
-  if Mounts.now ~= nil then return nil end
+--- Gives this program the files of this computer, in a task of [`Poll.run`]. A shell that has names from the program
+--- that started it ([`Mounts`]) keeps to those and reads no file of names, so that one started with fewer has no more. It then serves only the files whose program has
+--- ended, as in a daemon that a shell left behind. A path that the computer has already is kept. What the shell cannot serve,
+--- such as under a policy, is missing, and the shell goes on.
+function Namespace.start(): Namespace.Start
+  local given = Mounts.now ~= nil
   local out: mut {Directory.Served} = {}
   -- In a page or an app, `cosmic machine` has them.
-  if Wasm.here then return out end
+  if Wasm.here then return { files = out, reads = not given } end
   -- A service can make the folder later.
   local state, _ = Fs.state_dir("cosmic", { make = false })
   for _, one in ipairs(require("internal.cosmic.computer_files").all(if state ~= nil then state .. "/srv" else nil end)) do
-    if Fs.stat(one.path) == nil then
+    -- To look at the directory itself asks nobody.
+    local there, why = Fs.stat(if given then one.path .. "/README" else one.path end)
+    if there == nil and (not given or why.errno == sys.ECONNREFUSED) then
+      -- A mount there would ask the program that has ended for the directory.
+      if given then local _, _ = Directory.unmount(one.path) end
       local served, _ = one.make()
       if served ~= nil then out[#out + 1] = served end
     end
   end
-  return out
+  return { files = out, reads = not given }
 end
 
 --- Gives `shell` the names of the file, if there is one. The shell reports each line that fails and runs the rest.

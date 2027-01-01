@@ -313,6 +313,12 @@ local function test_a_shell_has_the_files_of_the_computer()
     prints({ "sh", "-c", "cat /n/*/today; os echo hi; cat /prog/self/ctl | grep -c ." }, "milk\nhi\n1\n")
     prints({ "sh", "-c", "cosmic sh -c 'cat /n/notes/today; os echo hi; ls /prog | grep -c README'" }, "milk\nhi\n1\n")
     prints({ "sh", "--inferno", "-c", "cat /n/notes/today; os echo hi" }, "milk\nhi\n")
+    -- A signal that the shell takes and goes on after ends no later command.
+    prints({ "sh", "-c", "trap 'echo got' TERM; os echo one; kill -TERM $$; cosmic sh -c 'os echo two'; os cosmic sh -c 'sleep 0.1; echo three'; echo $?" }, "one\ngot\ntwo\nthree\n0\n")
+    -- A program can go on after its shell, and has a `/cmd` that nobody serves. A shell there has one of its own.
+    local dead <close> = assert(Directory.mount("/cmd", Net.unix(dir .. "/gone")))
+    prints({ "sh", "-c", "os echo late" }, "late\n")
+    dead:close()
     -- One that is started with fewer names keeps to those.
     prints({ "sh", "-c", "(unmount /cmd; cosmic sh -c 'ls /cmd; ls /n')" }, "ls: /cmd: No such file or directory\nnotes\n")
     -- The lines of the person's file come after them.

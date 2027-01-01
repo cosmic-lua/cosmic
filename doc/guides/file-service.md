@@ -148,7 +148,7 @@ The socket is `~/.local/state/cosmic/srv/notes.sock`. Programs have the
 files there in these ways:
 
 - `cosmic sh` and `cosmic machine` on this computer, and the cosmic
-  programs that they start, have them at `/n/notes`.
+  programs that they start without a policy, have them at `/n/notes`.
 - A Teal program calls [`Directory.mount`].
 - `cosmic machine --page 8100 --service notes` gives them to
   [the page](page.md), at `/n/notes`.

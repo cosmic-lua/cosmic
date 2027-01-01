@@ -65,9 +65,9 @@ end
 
 local open: Open = {}
 
---- The innermost open guard, or nil when none is open.
-function innermost_guard.active(): Held?
-  return open.innermost
+--- The innermost open guard, or nil when none is open, or for a wait that goes `past` it.
+function innermost_guard.active(past?: boolean): Held?
+  return if past == true then nil else open.innermost end
 end
 
 --- Makes `guard` the innermost open guard, or none with nil.

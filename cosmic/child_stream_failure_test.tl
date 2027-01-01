@@ -156,6 +156,22 @@ local function test_a_source_failure_does_not_replace_sticky_guard_cancellation(
   failed(reader, tostring(cancellation))
 end
 
+--- A child of `past_guard` is read and waited for to its end after a guard has caught a signal.
+local function test_a_child_past_the_guard_goes_on()
+  local g = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGTERM))
+  local started, why = Child.start({ "/bin/sh", "-c", "read -r line; echo \"$line\"" }, {
+    timeout_ns = Clock.seconds(20), stdin = "stream", stdout = "stream", past_guard = true })
+  assert(g:cancelled() == sys.SIGTERM)
+  local h <close> = assert(started, why)
+  assert(assert(h.stdin_stream):write("on\n"))
+  local text, unread = assert(h.stdout_stream):read()
+  local result, unwaited = h:wait()
+  local _, _ = g:release()
+  assert(text == "on\n", tostring(unread))
+  assert(result ~= nil and result.ok, tostring(unwaited))
+end
+
 --- Transient nonblocking and signal-interrupted reads retain neither
 --- failure nor EOF, so the output remains readable.
 local function test_transient_read_errors_leave_the_stream_readable()
