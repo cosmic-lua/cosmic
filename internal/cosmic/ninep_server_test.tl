@@ -215,6 +215,7 @@ local function test_a_whole_file_of_a_disk_is_one_trip(tmp: string)
       end
     end
     assert((read("link")) == long:sub(1, 6))
+    assert((read("small", -1)) == "")
     for name, errno in pairs({ ["none"] = sys.ENOENT, ["small/x"] = sys.ENOTDIR, ["d"] = sys.EISDIR }) do
       local text, why = Fs.read(tmp .. "/w/" .. name)
       local same, same_why = Fs.read(tmp .. "/v/" .. name)
@@ -229,6 +230,65 @@ local function test_a_whole_file_of_a_disk_is_one_trip(tmp: string)
     volume_calls.close(away)
     assert(volume_calls.unmount(away))
     count.passes!:cancel()
+  end)
+end
+
+--- A whole read that a cancel or the end of the connection cuts short fails. It never gives a part as the whole.
+local function test_a_whole_file_is_never_cut_short(tmp: string)
+  Poll.run(function()
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    local long = ("0123456789abcdef"):rep(3 << 18)
+    assert(Fs.write(tmp .. "/v/long", long))
+    local server <close> = assert(volume_server.serve(volume.files))
+    for i, ends in ipairs({ "cancel", "connection" }) do
+      local cut = 0
+      -- Each round ends the read after one part more of the file came.
+      for after = 1, 14 do
+        local came = 0
+        local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+        local reader: Poll.Task? = nil
+        local passes = Poll.spawn(function()
+          local near <close> = assert(listener:accept())
+          assert(listener:close())
+          local far <close> = assert(Net.connect(server.server.listener.address))
+          local asks = Poll.spawn(function()
+            while true do
+              local data = near:read()
+              if data == nil or data == false or far:write(data) == nil then return end
+            end
+          end)
+          while true do
+            local data = far:read()
+            if data == nil or data == false then break end
+            came = came + #data
+            if came > after * 800000 and reader ~= nil then
+              if ends == "connection" then break end
+              reader!:cancel()
+              reader = nil
+            end
+            if near:write(data) == nil then break end
+          end
+          asks:cancel()
+        end)
+        local away = served_files.at(served_files.of_disk(listener.address, sys.getpid()))
+        local at = ("%s/w%d-%d"):format(tmp, i, after)
+        assert(volume_calls.mount(away, at))
+        reader = Poll.spawn(function()
+          local text, _ = Fs.read(at .. "/long")
+          assert(text == nil or #text == #long, if text ~= nil then tostring(#text) else "" end)
+          if text == nil then cut = cut + 1 end
+        end)
+        local task = reader
+        local done, why = task!:join()
+        assert(done ~= nil or why!.kind == "cancelled", tostring(why))
+        passes:cancel()
+        volume_calls.close(away)
+        assert(volume_calls.unmount(away))
+      end
+      assert(cut > 5, ends .. ": " .. tostring(cut))
+    end
+    assert(Fs.read(tmp .. "/v/long", -1) == "")
   end)
 end
 
