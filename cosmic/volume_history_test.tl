@@ -6,6 +6,7 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
+local volume_files = require("internal.cosmic.volume_files")
 
 --- Every file beneath `root`, with what it is, a line for each.
 local function tree(root: string): string
@@ -132,6 +133,79 @@ local function test_nothing_is_kept_of_a_file_that_a_snapshot_leaves_out(tmp: st
     return row:text(1)
   end))
   assert(#all == 1 and all[1] == "kept", table.concat(all, "|"))
+end
+
+--- Returns how many blocks the volume has, how many kept pieces are in them, and how many have their bytes beside them.
+local function blocks(volume: Volume.Open): string
+  local row = assert(volume.files.db:one("SELECT (SELECT count(*) FROM block), count(block), count(bytes) FROM piece_was"))!
+  return ("%d %d %d"):format(row:integer(1), row:integer(2), row:integer(3))
+end
+
+local function test_what_snapshots_keep_is_packed_by_its_hash(tmp: string)
+  local home = tmp .. "/v"
+  local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+  assert(volume:mount(home))
+  local text = ("a line of text\n"):rep(3000)
+  assert(Fs.write(home .. "/one", text))
+  assert(Fs.write(home .. "/two", text))
+  assert(Fs.write(home .. "/short", "short"))
+  local trees: mut {string} = {}
+  local ids: mut {integer} = {}
+  for i = 1, 3 do
+    trees[i] = tree(home)
+    ids[i] = assert(volume:snapshot()).id
+    -- As programs write a file: another one with its name. Two of the three pieces have the same bytes each time.
+    for _, name in ipairs({ "one", "two", "short" }) do
+      assert(Fs.write(home .. "/" .. name, assert(Fs.read(home .. "/" .. name)) .. tostring(i)))
+    end
+  end
+  assert(blocks(volume) == "0 0 21", blocks(volume))
+  assert(volume:pack())
+  assert(blocks(volume) == "5 18 3", blocks(volume))
+  assert(volume:pack())
+  assert(blocks(volume) == "5 18 3", blocks(volume))
+  for i, id in ipairs(ids) do
+    local past <close> = assert(volume:at(id))
+    assert(past:mount(tmp .. "/past"))
+    assert(tree(tmp .. "/past") == trees[i])
+  end
+  local undo = assert(volume:restore(ids[1]!))
+  assert(tree(home) == trees[1])
+  ids[#ids + 1] = undo.id
+  assert(volume:pack())
+  for _, id in ipairs(ids) do
+    assert(volume:drop(id))
+  end
+  assert(blocks(volume) == "0 0 0", blocks(volume))
+end
+
+--- A volume made before it had blocks gets them when it opens, and keeps its snapshots.
+local function test_an_older_volume_gets_what_it_lacks(tmp: string)
+  local path = tmp .. "/v.db"
+  local id = 0
+  do
+    local volume <close> = assert(Volume.open(path, { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/plan", ("old "):rep(1000)))
+    id = assert(volume:snapshot()).id
+    assert(Fs.write(tmp .. "/v/plan", "new"))
+  end
+  do
+    local db <close> = assert(Sqlite.open(path, { writable = true }))
+    assert(db:exec("DROP TRIGGER block_unused; DROP INDEX piece_was_block; DROP TABLE block; ALTER TABLE piece_was DROP COLUMN block"))
+  end
+  local volume <close> = assert(Volume.open(path))
+  -- Another program that opened the old one at the same time finds that it has them, and opens it too.
+  assert(volume_files.renew(volume.files.db) == true)
+  do
+    local other <close> = assert(Sqlite.memory())
+    assert(volume_files.renew(other) == false)
+  end
+  assert(volume:pack())
+  assert(blocks(volume) == "1 1 0", blocks(volume))
+  local past <close> = assert(volume:at(id))
+  assert(past:mount(tmp .. "/past"))
+  assert(Fs.read(tmp .. "/past/plan") == ("old "):rep(1000))
 end
 
 --- An earlier snapshot that has the file needs its bytes, and they go with that snapshot.
@@ -305,7 +379,7 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
       local calls: mut {string} = {}
       repeat
         calls[#calls + 1] = ("%s %s %s %d"):format(
-          Fuzz.pick(src, { "write", "write", "put", "put", "remove", "move", "link", "cut", "take", "take", "drop", "restore" }),
+          Fuzz.pick(src, { "write", "write", "put", "put", "remove", "move", "link", "cut", "take", "take", "pack", "drop", "restore" }),
           Fuzz.pick(src, { "a", "a-wal", "b", "d/a", "d/b", "d/e/a" }), Fuzz.pick(src, { "a", "a-wal", "b", "d/a", "d/b", "e" }), src:int(0, 40000))
       until not Fuzz.more(src, #calls, 40)
       return table.concat(calls, "\n")
@@ -346,6 +420,8 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
           local _, _ = Fs.rename(file, other)
         elseif call == "link" then
           local _, _ = Fs.symlink(two, file)
+        elseif call == "pack" then
+          assert(volume:pack())
         elseif call == "take" then
           local taken = assert(volume:snapshot())
           ids[#ids + 1] = taken.id
@@ -400,7 +476,7 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
       end
       assert(volume:close())
       local db <close> = assert(Sqlite.open(path))
-      local kept = assert(db:one("SELECT (SELECT count(*) FROM file_was) + (SELECT count(*) FROM piece_was)")):integer(1)
+      local kept = assert(db:one("SELECT (SELECT count(*) FROM file_was) + (SELECT count(*) FROM piece_was) + (SELECT count(*) FROM block)")):integer(1)
       return kept == 0, tostring(kept) .. " rows are kept for no snapshot"
     end,
     requires = { "restored" },

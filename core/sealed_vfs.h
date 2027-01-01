@@ -1,6 +1,7 @@
 /*
  * The VFS that encrypts a SQLite database: every page, the write-ahead log and
  * the rollback journal reach the disk sealed under the key of the connection.
+ * With no key, each of them gets a checksum instead, which every read checks.
  */
 
 #ifndef COSMIC_SEALED_VFS_H
@@ -22,13 +23,16 @@ enum cosmic_sealed_refusal {
   COSMIC_SEALED_FINE,
   COSMIC_SEALED_OTHER_KEY,
   COSMIC_SEALED_PLAIN,
+  /* No database, or a damaged one. */
+  COSMIC_SEALED_UNKNOWN,
 };
 
-/* A sealer of `key`, registered with SQLite: under `name`, ahead of every
+/* A sealer of `key`, of COSMIC_SEAL_KEY bytes, or of checksums where that is
+ * NULL, registered with SQLite: under `name`, ahead of every
  * other, or where that is NULL under a name of its own. NULL where there is
  * no memory. Its maker holds it until cosmic_sealer_release, and each file
  * open through it holds it too; the last to let go wipes the key. */
-struct cosmic_sealer *cosmic_sealer_new (const uint8_t key[COSMIC_SEAL_KEY], const char *name);
+struct cosmic_sealer *cosmic_sealer_new (const uint8_t *key, const char *name);
 void cosmic_sealer_release (void *sealer);
 
 /* The name that SQLite knows it by. */
@@ -37,12 +41,12 @@ const char *cosmic_sealer_name (const struct cosmic_sealer *sealer);
 /* Why the last open of a database through it failed. */
 enum cosmic_sealed_refusal cosmic_sealer_refusal (const struct cosmic_sealer *sealer);
 
-/* Has the pages that `db`, main, gets from now on keep room for what a seal
- * adds, or none where `room` is false; a database that has pages keeps
- * them as they are, and only a copy by VACUUM takes this up. */
-int cosmic_sealed_room (sqlite3 *db, bool room);
+/* Has the pages that `db`, main, gets from now on keep room for what the seal
+ * of `sealer` adds, or none where that is NULL; a database that has pages
+ * keeps them as they are, and only a copy by VACUUM takes this up. */
+int cosmic_sealed_room (sqlite3 *db, const struct cosmic_sealer *sealer);
 
-/* Has every open of a sealed database that is not by a key fail with
+/* Has every open of a sealed database that is not by a sealer fail with
  * SQLITE_NOTADB, an ATTACH too, through SQLite's own VFS: SQLite would take
  * the journal or the log that a crash left beside it for an empty one, and
  * remove it. */
