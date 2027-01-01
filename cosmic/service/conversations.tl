@@ -12,7 +12,7 @@
 ---   since it opened the file. So open it before you read `index`. An `op` is `new`, `said`, `closed` or `open`. A service
 ---   that can delete a conversation says `del`. A text that came with `new` gives no `said`.
 --- - `ID/`: a folder for each conversation. The listing leaves out the closed ones, but their files are still there.
---- - `ID/said`: what was said, a line of JSON for each text, with `at` and `text`. What a program writes until it closes the
+--- - `ID/said`: what was said ([`Service.posts`] makes such a file), a line of JSON for each text, with `at` and `text`. What a program writes until it closes the
 ---   file is one more text, with `>` and with `>>`. White space alone is no text. A text for a closed conversation can open
 ---   it again or be added to it, and `event` says which. A service can also refuse it.
 --- - `ID/ctl`: a read gives the line `state open` or `state closed`, and a write takes it. A service can refuse to open some
@@ -127,6 +127,20 @@ end
 local function put(at: string, name: string, text: string)
   local done, why = Fs.append(at .. "/" .. name, text)
   if done == nil then wrong(name, ("refuses %q: %s"):format(text, tostring(why))) end
+end
+
+--- Writes each of `parts` to `name`, in one open of it.
+local function put_parts(at: string, name: string, parts: {string})
+  local fd, unopened = sys.open(at .. "/" .. name, sys.O_WRONLY | sys.O_APPEND)
+  if fd == nil then wrong(name, tostring(unopened)) end
+  local why: string? = nil
+  for _, part in ipairs(parts) do
+    local written, unwritten = sys.write(fd, part)
+    if written == nil then why = tostring(unwritten) end
+  end
+  local closed, unclosed = sys.close(fd)
+  if not closed then why = why or tostring(unclosed) end
+  if why ~= nil then wrong(name, "refuses a text in two writes: " .. why) end
 end
 
 --- Writes `text` to `name`, which must refuse it.
@@ -293,6 +307,10 @@ function Conversations.check(at: string, draft: string, timeout_ns?: integer)
   events:expect(id, "said")
   said[#said + 1] = "three"
   has_texts(at, id, said, "a write with `>`")
+  put_parts(at, id .. "/said", { "four\n", "five\n" })
+  events:expect(id, "said")
+  said[#said + 1] = "four\nfive"
+  has_texts(at, id, said, "a text in two writes")
   put(at, id .. "/said", " \n")
   has_texts(at, id, said, "white space alone")
 

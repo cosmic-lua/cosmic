@@ -29,6 +29,7 @@
 --- - [`Service.log`] is a text that only grows. Its file ends as any file does.
 --- - [`Service.event`] is the file that waits until such a text has grown. No other file of a log waits.
 --- - [`Service.control`] is a file of commands and settings, one on each line.
+--- - [`Service.posts`] is a file to which each program adds one text, such as a comment.
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
@@ -329,25 +330,38 @@ function Service.event(file: string, size: function(): integer, more: function(a
   return growth(file, size, more)
 end
 
---- Returns a file of settings and commands. A read gives the text of `says`. Each line that is written calls `takes`
+--- Returns what reads the text of `says`, which it asks for once, and what makes the next read ask again.
+local function reader_of(says: function(): (string) | (nil, Failure)): function(at: integer, count: integer): (string) | (nil, Failure), function()
+  local text: string? = nil
+  local cursor = new_cursor()
+  return function(at: integer, count: integer): (string) | (nil, Failure)
+    local now = text
+    if now == nil then
+      local said, why = says()
+      if said == nil then return nil, why end
+      now = said
+    end
+    text = now
+    local from, which = cursor:start(at)
+    local part = now:sub(from + 1, from + count)
+    cursor:gives(which, from, at, #part)
+    return part
+  end, function()
+    text = nil
+    cursor:reset()
+  end
+end
+
+--- Returns a file of settings and commands. A read gives the text of `says`, or fails as it does. Each line that is written calls `takes`
 --- with its first word and with the rest of the line. The write fails with the first Failure of `takes`, and the lines
 --- after that one are not taken. Each write has whole lines, as `echo model opus > ctl` writes them.
-function Service.control(says: function(): string, takes: function(name: string, value: string): (true) | (nil, Failure)): Service.At
+function Service.control(says: function(): (string) | (nil, Failure), takes: function(name: string, value: string): (true) | (nil, Failure)): Service.At
   return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
-    local text: string? = nil
-    local cursor = new_cursor()
+    local read, anew = reader_of(says)
     return {
-      read = function(at: integer, count: integer): string
-        local now = text or says()
-        text = now
-        local from, which = cursor:start(at)
-        local part = now:sub(from + 1, from + count)
-        cursor:gives(which, from, at, #part)
-        return part
-      end,
+      read = read,
       write = function(data: string): (true) | (nil, Failure)
-        text = nil
-        cursor:reset()
+        anew()
         for line in data:gmatch("[^\n]+") do
           local name, value = line:match("^%s*(%S+)%s*(.-)%s*$")
           if name ~= nil then
@@ -356,6 +370,29 @@ function Service.control(says: function(): string, takes: function(name: string,
           end
         end
         return true
+      end,
+    }
+  end })
+end
+
+--- Returns a file to which each program adds one text, such as the comments on something. A read gives the text of `says`,
+--- or fails as it does. All that a program writes until it closes the file is one text, in any number of writes, with `>`
+--- and with `>>`. `takes` then gets it, and a Failure of `takes` fails the close. A program that ends before that has added
+--- nothing.
+function Service.posts(says: function(): (string) | (nil, Failure), takes: function(text: string): (true) | (nil, Failure)): Service.At
+  return Service.file({ mode = 0x180, open = function(_: Directory.How): Directory.Open
+    local pieces: mut {string} = {}
+    local read, anew = reader_of(says)
+    return {
+      read = read,
+      write = function(data: string): true
+        pieces[#pieces + 1] = data
+        anew()
+        return true
+      end,
+      close = function(whole: boolean): (true) | (nil, Failure)
+        if not whole or #pieces == 0 then return true end
+        return takes(table.concat(pieces))
       end,
     }
   end })

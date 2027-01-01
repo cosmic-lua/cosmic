@@ -9,6 +9,7 @@ local GithubPullsFixture = require("internal.build.github_pulls_fixture")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.clock.testing")
 
@@ -97,7 +98,7 @@ local function test_the_listings_have_what_the_person_gave_the_app(tmp: string)
     same(assert(Fs.list(at)), '["README","o","p","status"]')
     same(assert(Fs.list(at .. "/o")), '["r","two"]')
     same(Fs.list(at .. "/o/r"), '["pull"]')
-    same(Fs.list(pulls), '["7001","index"]')
+    same(Fs.list(pulls), '["7001","index","new"]')
     -- The closed one still has its files.
     local status = object_in(pulls .. "/7002/status")
     has(status, "state merged", '"closed" true')
@@ -253,6 +254,165 @@ local function test_a_query_after_the_last_of_the_hour_is_limited()
   end }
   local _, why = Github.graphql("t", "{viewer{login}}", {}, opts)
   assert(why!.code == 429, tostring(why))
+end
+
+--- Opens `new` and `draft`, and returns the answer.
+local function begun(pulls: string, draft: string): string
+  local fd = assert(sys.open(pulls .. "/new", sys.O_RDWR))
+  assert(sys.write(fd, draft))
+  local answer = assert(sys.read(fd, 100))
+  assert(sys.close(fd))
+  return answer
+end
+
+--- Checks that a write of `text` to `path` fails with `words`.
+local function refuses(path: string, text: string, words: string)
+  local done, why = Fs.append(path, text)
+  assert(done == nil and tostring(why):find(words, 1, true) ~= nil, ("%s: %s"):format(text, tostring(why)))
+end
+
+local function test_a_pull_request_is_made_and_changed(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  served(tmp, fake, function(_: string, pulls: string)
+    same(begun(pulls, '{"head":"fix","title":"A fix","draft":true}'), [["7001\n"]])
+    local pull = assert(fake:find(7001))
+    assert(pull.head == "fix" and pull.base == "main" and pull.draft and pull.body == "")
+    -- The listing and the files have it at once, with no more questions.
+    local asked = #fake.asked
+    same(Fs.list(pulls), '["7001","index","new"]')
+    same(Fs.read(pulls .. "/7001/ctl"), [["state open\ndraft\n"]])
+    assert(Fs.write(pulls .. "/7001/title", "A better fix\n"))
+    same(Fs.read(pulls .. "/7001/title"), [["A better fix\n"]])
+    assert(Fs.write(pulls .. "/7001/body.md", "# Why\n\nNo reason.\n"))
+    same(Fs.read(pulls .. "/7001/body.md"), [["# Why\n\nNo reason.\n"]])
+    assert(Fs.append(pulls .. "/7001/said", "    code\nwords\n\n"))
+    assert(Fs.append(pulls .. "/7001/said", " \n"))
+    has(object_in(pulls .. "/7001/said"), "by text", [["me" "    code\nwords"]])
+    for _, line in ipairs({ "ready", "state closed", "state open", "draft" }) do
+      assert(Fs.append(pulls .. "/7001/ctl", line .. "\n"))
+      assert(assert(Fs.read(pulls .. "/7001/ctl")):find(line, 1, true) ~= nil, line)
+    end
+    same(#fake.asked - asked, "7")
+  end)
+end
+
+local function test_what_github_refuses_fails_in_its_words(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    refuses(pulls .. "/new", '{"head":"topic","title":"two"}', "A pull request already exists for o:topic.")
+    refuses(pulls .. "/new", '{"head":"topic"}', "title")
+    refuses(pulls .. "/new", '{"head":"x","title":"two","darft":true}', "darft")
+    local done, why = Fs.write(pulls .. "/7001/title", "\n")
+    assert(done == nil and tostring(why):find("Title can't be blank", 1, true) ~= nil, tostring(why))
+    refuses(pulls .. "/7001/ctl", "close\n", "use one of: state closed")
+    refuses(pulls .. "/9/said", "hello", "Could not resolve to a PullRequest with the number of 9.")
+    same(#fake.pulls, "1")
+    -- There is no queue for what could not be sent.
+    assert(Fs.read(pulls .. "/7001/said"))
+    fake.fails = 0
+    refuses(pulls .. "/7001/said", "hello", "no connection")
+    fake.fails = nil
+    same(#pull.texts, "0")
+    fake.fails = 401
+    refuses(pulls .. "/7001/said", "hello", "write github.com to /mnt/factotum/signin")
+  end)
+end
+
+local function test_merge_can_name_the_commit(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull, other = fake:pull("one"), fake:pull("two")
+  pull.commit = "abcdef" .. ("0"):rep(34)
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/status"))
+    local pushed = "123456" .. ("0"):rep(34)
+    pull.commit = pushed
+    refuses(pulls .. "/7001/ctl", "merge abcdef\n", "the newest commit is " .. pushed .. ", not abcdef")
+    assert(pull.state == "OPEN")
+    assert(Fs.append(pulls .. "/7001/ctl", "merge 1234\n"))
+    has(object_in(pulls .. "/7001/status"), "state merged", '"closed" true')
+    refuses(pulls .. "/7001/ctl", "state open\n", "Could not open the pull request.")
+    assert(Fs.append(pulls .. "/7002/ctl", "merge\n"))
+    assert(other.state == "MERGED")
+    same(Fs.read(pulls .. "/index"), '""')
+  end)
+end
+
+local function test_rerun_runs_each_failed_run_once(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    refuses(pulls .. "/7001/ctl", "rerun\n", "no job of GitHub Actions has failed")
+    for i, result in ipairs({ "FAILURE", "SUCCESS", "TIMED_OUT" }) do
+      pull.checks[#pull.checks + 1] = { id = i, name = result, result = result }
+    end
+    assert(Fs.append(pulls .. "/7001/ctl", "rerun\n"))
+    local posts: mut {string} = {}
+    for _, line in ipairs(fake.asked) do
+      if line:find("^POST") ~= nil then posts[#posts + 1] = line end
+    end
+    same(posts, '["POST /repos/o/r/actions/runs/900/rerun-failed-jobs"]')
+  end)
+end
+
+local function test_a_change_overtakes_an_older_question(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/title"))
+    assert(Clock.sleep(Clock.seconds(14)))
+    -- All of this is in one second, so the times of GitHub do not say what is newer.
+    pull.changed = GithubPullsFixture.now()
+    fake.way = Clock.ms(500)
+    local lister = Poll.spawn(function() assert(Fs.read(pulls .. "/index")) end)
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(Fs.append(pulls .. "/7001/said", "hello"))
+    assert(lister:join())
+    has(object_in(pulls .. "/7001/said"), "text", '"hello"')
+  end)
+end
+
+local function test_a_change_that_github_has_is_told_after_a_lost_answer(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/index"))
+    fake.loses = true
+    refuses(pulls .. "/7001/ctl", "state closed\n", "the connection was lost")
+    same(Fs.read(pulls .. "/index"), '""')
+    same(Fs.read(pulls .. "/7001/ctl"), [["state closed\nready\n"]])
+    fake.loses = true
+    refuses(pulls .. "/new", '{"head":"fix","title":"two"}', "the connection was lost")
+    has(object_in(pulls .. "/index"), "id title", '"7002" "two"')
+    -- The change is done, and only the rest of a long conversation is missing.
+    fake.page = 1
+    fake:say(pull, "one", "1")
+    fake.answers, fake.fails = 1, 0
+    assert(Fs.append(pulls .. "/7001/said", "2"))
+    fake.fails = nil
+    same(#assert(Json.decode_lines(assert(Fs.read(pulls .. "/7001/said")))), "2")
+    same(#pull.texts, "2")
+  end)
+end
+
+local function test_a_program_that_ends_does_not_stop_its_change(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local _ = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/title"))
+    local writer = Poll.spawn(function() local _, _ = Fs.append(pulls .. "/7001/ctl", "draft\n") end)
+    assert(Clock.sleep(Clock.ms(50)))
+    writer:cancel()
+    assert(Clock.sleep(Clock.ms(200)))
+    same(Fs.read(pulls .. "/7001/ctl"), [["state open\ndraft\n"]])
+  end)
 end
 
 local function test_a_query_without_a_token_is_not_signed_in()
