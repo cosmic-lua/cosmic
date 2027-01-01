@@ -12,6 +12,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
@@ -531,6 +532,143 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
     -- A client can ask for a name without a look first.
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "body", 0, 0 })), 17)
+  end)
+end
+
+--- Sends requests up to the open of the file `name` as the fid 1 with `flags`, and waits for the last reply.
+local function open_by(conn: Net.Conn, name: string, flags: integer)
+  assert(conn:write(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, ninep.VERSION }) ..
+      ninep.encode(ninep.Tattach, 1, { 0, ninep.NOFID, "", "", 0 }) .. ninep.walk(1, 0, 1, { name }) ..
+      ninep.encode(ninep.Tlopen, 1, { 1, flags })))
+  local frames = ninep.frames()
+  while true do
+    local message = frames:next(ninep.MSIZE)
+    assert(message ~= nil)
+    if message == false then
+      local data, why = conn:read()
+      assert(data ~= nil and data ~= false, tostring(why))
+      frames:feed(data)
+    elseif message.type == ninep.Rlopen then
+      return
+    end
+  end
+end
+
+--- Waits until the other end closes `conn`, without a byte.
+local function is_closed(conn: Net.Conn)
+  assert(conn:read() == false)
+end
+
+--- The listener of a network in this program, as a tailnet has: each connection has files of its own, which know the peer,
+--- and all end with the server.
+local function test_each_connection_of_a_tunnel_has_its_files()
+  local stacks = NetstackFixture.pair()
+  local said: mut {string} = {}
+  Poll.run(function()
+    local a = Poll.spawn(function() stacks.a:run() end)
+    local b = Poll.spawn(function() stacks.b:run() end)
+    local calls = 0
+    local files = Directory.serve_connections(assert(stacks.b:listen(564)), function(conn: Net.Conn): Directory.At?
+      calls = calls + 1
+      if calls == 2 then return nil end
+      if calls == 3 then error("no such luck", 0) end
+      local host = assert(conn:peer()).host!
+      return function(path: string): Directory.File?
+        return if path == "" then { names = function(): {string} return { host } end }
+          elseif path == host then { read = function(): string return host end }
+          else nil end
+      end
+    end, { on_error = function(trouble: string) said[#said + 1] = trouble end })
+    local function dial(): Net.Conn
+      return assert(stacks.a:dial("100.64.0.2", 564, { timeout_ns = LONG }))
+    end
+    local first <close> = dial()
+    open_by(first, "100.64.0.1", 0)
+    for _ = 1, 2 do
+      local none <close> = dial()
+      is_closed(none)
+    end
+    assert(#said == 1 and said[1] == "no such luck", table.concat(said, "\n"))
+    assert(not first:gone())
+    files:close()
+    is_closed(first)
+    local late, _ = stacks.a:dial("100.64.0.2", 564, { timeout_ns = LONG })
+    assert(late == nil)
+    a:cancel()
+    b:cancel()
+  end)
+end
+
+--- A connection over a limit is closed, and its place is free once another ends. One without files takes no place.
+local function test_connections_have_limits()
+  local stacks = NetstackFixture.pair()
+  local limited: {Directory.ConnectionOptions} = { { connections = 1 }, { connections_each = 1 } }
+  Poll.run(function()
+    local a = Poll.spawn(function() stacks.a:run() end)
+    local b = Poll.spawn(function() stacks.b:run() end)
+    for port, limits in ipairs(limited) do
+      local said, calls = 0, 0
+      local files <close> = Directory.serve_connections(assert(stacks.b:listen(port)), function(_: Net.Conn): Directory.At?
+        calls = calls + 1
+        if calls == 1 then return nil end
+        return function(_: string): Directory.File?
+          return { read = function(): string return "" end }
+        end
+      end, { ...limits, on_error = function(_: string) said = said + 1 end })
+      local function dial(host: string): Net.Conn
+        return assert(stacks.a:dial(host, port, { timeout_ns = LONG }))
+      end
+      local none <close> = dial("100.64.0.2")
+      is_closed(none)
+      local first = dial("100.64.0.2")
+      open_by(first, "a", 0)
+      local second <close> = dial("100.64.0.2")
+      is_closed(second)
+      assert(said == 1)
+      -- The same client has another address over IPv6.
+      local other <close> = dial("fd7a:115c:a1e0::2")
+      if limits.connections == nil then
+        open_by(other, "a", 0)
+      else
+        is_closed(other)
+      end
+      assert(first:close())
+      assert(Clock.sleep(Clock.ms(50)))
+      local third <close> = dial("100.64.0.2")
+      open_by(third, "a", 0)
+      files:close()
+    end
+    a:cancel()
+    b:cancel()
+  end)
+end
+
+--- A client that closes a file and is gone at once, with no wait for the reply, still has written it.
+local function test_a_file_closed_as_the_connection_ends_is_written()
+  Poll.run(function()
+    local wrote: mut {string} = {}
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _served <close> = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At?
+      return function(path: string): Directory.File?
+        if path == "" then return { names = function(): {string} return { "note" } end } end
+        return { write = function(data: string): true
+          wrote[#wrote + 1] = data
+          return true
+        end }
+      end
+    end)
+    for i = 1, 20 do
+      local conn = assert(Net.connect(listener.address, { timeout_ns = LONG }))
+      open_by(conn, "note", ninep.O_WRONLY)
+      assert(conn:write(ninep.encode(ninep.Twrite, 1, { 1, 0, "hello" })))
+      assert(conn:read() ~= false)
+      assert(conn:write(ninep.encode(ninep.Tclunk, 1, { 1 })))
+      assert(conn:close())
+      while #wrote < i do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      assert(wrote[i] == "hello")
+    end
   end)
 end
 
