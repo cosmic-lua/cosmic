@@ -40,6 +40,9 @@ local AHEAD <const> = 64 * 1024
 --- an entry has at most 279 bytes.
 local ROOM <const> = 4096
 
+--- How many reads for the parts of one long read are sent together.
+local TOGETHER <const> = 8
+
 --- The most that one read takes from the connection.
 local CHUNK <const> = 256 * 1024
 
@@ -130,16 +133,24 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
   end
 end
 
---- A fid that a later request closes, and whether all is there that was written to it.
+--- A fid that a later request closes, whether all is there that was written to it, and what is still to be written first.
 local record Late
   fid: integer
   keeps: boolean
+  data: string
+  at: integer
+end
+
+local function writes(fid: integer, at: integer, data: string): function(tag: integer): string
+  return function(tag: integer): string
+    return ninep.encode(ninep.Twrite, tag, { fid, at, data })
+  end
 end
 
 --- Makes the message that says, before the close of `fid`, that what was written to it is a part. 9P has no word for that:
 --- it is a write of nothing at an offset that no file has, which any server refuses and which changes nothing.
 local function part_of(fid: integer): function(tag: integer): string
-  return function(tag: integer): string return ninep.encode(ninep.Twrite, tag, { fid, -1, "" }) end
+  return writes(fid, -1, "")
 end
 
 --- A request that was sent.
@@ -257,10 +268,10 @@ local class Session
       self.late, self.overdue = {}, false
       for _, one in ipairs(late) do
         local fid = one.fid
-        if not one.keeps then
-          local mark = new_slot()
-          self:place(mark)
-          frames[#frames + 1] = part_of(fid)(mark.tag)
+        if one.data ~= "" or not one.keeps then
+          local before = new_slot()
+          self:place(before)
+          frames[#frames + 1] = (if one.keeps then writes(fid, one.at, one.data) else part_of(fid) end)(before.tag)
         end
         local slot = new_slot()
         self:place(slot)
@@ -382,9 +393,9 @@ local class Session
   end
 
   --- Closes `fid`, which no function of the server waits for, with the next request. `keeps` is false if what was
-  --- written to it is a part.
-  function clunk_later(self, fid: integer, keeps: boolean)
-    self.late[#self.late + 1] = { fid = fid, keeps = keeps }
+  --- written to it is a part. `data` is written at `at` before.
+  function clunk_later(self, fid: integer, keeps: boolean, data?: string, at?: integer)
+    self.late[#self.late + 1] = { fid = fid, keeps = keeps, data = data or "", at = at or 0 }
   end
 
   --- Waits for the replies to all of `slots`. Returns the last one, or the first refusal.
@@ -442,16 +453,27 @@ end
 --- An open file of a session.
 local class Remote is FileTree.Open
   is_dir: boolean
+  --- Whether it changes only by who has it open ([`FileTree.Look`]).
+  steady: boolean
   session: Session
   fid: integer
   mut known?: FileTree.Look
-  --- The first bytes of the file, which came with its open; nil once they may have changed.
+  --- Bytes of the file that came before they were asked for, and where they begin; nil once they may have changed.
   mut ahead?: string
+  mut ahead_at: integer
+  --- Where the last read of a steady file ended.
+  mut upto: integer
   --- Of a file that is not steady: where the reply comes to a read that went with the open, and what of it is not read.
   mut first?: Slot
   mut rest?: string
   --- Whether something was written, whose refusal the close can still tell.
   mut wrote: boolean
+  --- Whether writes are kept here until there are many, or until the close: the server does nothing with them before that.
+  gathers: boolean
+  --- Those that are kept, one after another in the file, where they begin, and how many bytes they are.
+  mut kept: mut {string}
+  mut kept_at: integer
+  mut kept_size: integer
 
   function ask(self, make: function(tag: integer): string): (Message) | (nil, string, integer)
     if self.session.gone then return nil, GONE, sys.ECONNREFUSED end
@@ -459,6 +481,8 @@ local class Remote is FileTree.Open
   end
 
   function look(self): (FileTree.Look) | (nil, string, integer)
+    local handed, hand_why, hand_errno = self:hand_over()
+    if not handed then return nil, hand_why, hand_errno end
     local known = self.known
     if known ~= nil and known.steady then return known end
     local attr, why, errno = self:ask(function(tag: integer): string
@@ -470,6 +494,8 @@ local class Remote is FileTree.Open
   end
 
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local handed, hand_why, hand_errno = self:hand_over()
+    if not handed then return nil, hand_why, hand_errno end
     local first = self.first
     if first ~= nil then
       self.first = nil
@@ -483,26 +509,65 @@ local class Remote is FileTree.Open
       return rest:sub(1, count)
     end
     local known, ahead = self.known, self.ahead
-    if ahead ~= nil and at < #ahead then return ahead:sub(at + 1, at + count) end
-    local left = count
-    if known ~= nil and known.steady then left = math.min(left, known.size - at) end
-    if left <= 0 then return "" end
-    local parts: mut {string} = {}
-    local from = at
-    while left > 0 do
+    if ahead ~= nil and at >= self.ahead_at and at < self.ahead_at + #ahead then
+      local got = ahead:sub(at - self.ahead_at + 1, at - self.ahead_at + count)
+      self.upto = at + #got
+      return got
+    end
+    if not self.steady then
+      -- It gives what it has, and a read for more could wait.
       local reply, why, errno = self:ask(function(tag: integer): string
-        return ninep.encode(ninep.Tread, tag, { self.fid, from, math.min(left, self.session.msize - ninep.HEAD) })
+        return ninep.encode(ninep.Tread, tag, { self.fid, at, math.min(count, self.session.msize - ninep.HEAD) })
       end)
-      if reply == nil then
-        -- What came is not lost: the next read fails.
+      if reply == nil then return nil, why, errno end
+      return reply:str(1)
+    end
+    -- Who reads on from where the last read ended gets as much again as it has read, so that a long file takes few waits.
+    local more = if at == self.upto then math.min(at, self.session.msize - ninep.HEAD) else 0 end
+    local data, why, errno = self:parts(at, math.min(math.max(count, more), if known ~= nil then known.size - at else math.maxinteger end))
+    if data == nil then return nil, why, errno end
+    if #data <= count then
+      self.upto = at + #data
+      return data
+    end
+    self.ahead, self.ahead_at, self.upto = data, at, at + count
+    return data:sub(1, count)
+  end
+
+  --- Returns `count` bytes of a steady file from `at` on, or those before the first that cannot be read.
+  function parts(self, at: integer, count: integer): (string) | (nil, string, integer)
+    local most = self.session.msize - ninep.HEAD
+    local parts: mut {string} = {}
+    local from, ends = at, at + count
+    while from < ends do
+      if self.session.gone then
         if #parts > 0 then break end
-        return nil, why, errno
+        return nil, GONE, sys.ECONNREFUSED
       end
-      local got = reply:str(1)
-      parts[#parts + 1] = got
-      from, left = from + #got, left - #got
-      -- One that is not steady gives what it has, and a read for the rest could wait.
-      if got == "" or known == nil or not known.steady then break end
+      local makes: mut {function(tag: integer): string} = {}
+      for start = from, math.min(ends, from + TOGETHER * most) - 1, most do
+        makes[#makes + 1] = function(tag: integer): string
+          return ninep.encode(ninep.Tread, tag, { self.fid, start, math.min(most, ends - start) })
+        end
+      end
+      local slots = self.session:send(table.unpack(makes))
+      local last, why, errno = self.session:all(slots)
+      local whole = last ~= nil
+      for _, slot in ipairs(slots) do
+        local reply = slot.reply
+        if reply == nil or reply.type ~= ninep.Rread then break end
+        local got = reply:str(1)
+        parts[#parts + 1] = got
+        local wanted = math.min(most, ends - from)
+        from = from + #got
+        if #got < wanted then
+          whole = false
+          break
+        end
+      end
+      if last == nil and #parts == 0 then return nil, why!, errno! end
+      -- What came is not lost: the next read fails.
+      if not whole then break end
     end
     return if #parts == 1 then parts[1]! else table.concat(parts) end
   end
@@ -517,15 +582,44 @@ local class Remote is FileTree.Open
   end
 
   function write(self, at: integer, data: string): (true) | (false, string, integer)
+    if self.gathers and #data <= self.session.msize - ninep.HEAD then
+      if #self.kept > 0 and (at ~= self.kept_at + self.kept_size or self.kept_size + #data > self.session.msize - ninep.HEAD) then
+        local done, why, errno = self:hand_over()
+        if not done then return false, why, errno end
+      end
+      if #self.kept == 0 then self.kept_at = at end
+      self.kept[#self.kept + 1] = data
+      self.kept_size = self.kept_size + #data
+      self.known, self.ahead = nil, nil
+      return true
+    end
+    local done, why, errno = self:hand_over()
+    if not done then return false, why, errno end
+    return self:write_now(at, data)
+  end
+
+  --- Takes what is kept, as one text, and where it begins.
+  function take_kept(self): (string, integer)
+    local data = table.concat(self.kept)
+    self.kept, self.kept_size = {}, 0
+    return data, self.kept_at
+  end
+
+  --- Sends what is kept.
+  function hand_over(self): (true) | (false, string, integer)
+    if #self.kept == 0 then return true end
+    local data, at = self:take_kept()
+    return self:write_now(at, data)
+  end
+
+  function write_now(self, at: integer, data: string): (true) | (false, string, integer)
     local before = self.wrote
     self.wrote = true
     local most = self.session.msize - ninep.HEAD
     local from = 1
     repeat
       local piece = if from == 1 and #data <= most then data else data:sub(from, from + most - 1) end
-      local done, why, errno = self:change(function(tag: integer): string
-        return ninep.encode(ninep.Twrite, tag, { self.fid, at + from - 1, piece })
-      end)
+      local done, why, errno = self:change(writes(self.fid, at + from - 1, piece))
       if not done then
         -- What was written before this piece is done.
         if (before or from > 1) and self.session.gone then
@@ -539,6 +633,8 @@ local class Remote is FileTree.Open
   end
 
   function resize(self, size: integer): (true) | (false, string, integer)
+    local handed, hand_why, hand_errno = self:hand_over()
+    if not handed then return false, hand_why, hand_errno end
     self.wrote = true
     return self:change(function(tag: integer): string
       return ninep.encode(ninep.Tsetattr, tag, { self.fid, ninep.SET_SIZE, 0, 0, 0, size, 0, 0, 0, 0 })
@@ -546,13 +642,18 @@ local class Remote is FileTree.Open
   end
 
   function sync(self): (true) | (false, string, integer)
+    local handed, hand_why, hand_errno = self:hand_over()
+    if not handed then return false, hand_why, hand_errno end
     return self:change(function(tag: integer): string
       return ninep.encode(ninep.Tfsync, tag, { self.fid })
     end)
   end
 
   function close(self, keeps: boolean): (true) | (false, string, integer)
-    if not self.wrote then
+    if not keeps and #self.kept > 0 then
+      self.kept, self.kept_size, self.wrote = {}, 0, true
+    end
+    if not self.wrote and #self.kept == 0 then
       local known = self.known
       if known ~= nil and known.steady then
         self.session:clunk_later(self.fid, true)
@@ -568,12 +669,21 @@ local class Remote is FileTree.Open
       local function clunk(tag: integer): string
         return ninep.encode(ninep.Tclunk, tag, { self.fid })
       end
-      local slots = if keeps then self.session:send(clunk) else self.session:send(part_of(self.fid), clunk) end
-      local slot = slots[#slots]!
-      reply, why, errno = self.session:all({ slot })
+      local slot = new_slot()
+      local data, at = self:take_kept()
+      if data ~= "" then
+        -- The write goes with the close. If the server refuses it, it does not take the file as whole.
+        local slots = self.session:send(writes(self.fid, at, data), clunk)
+        reply, why, errno = self.session:all(slots)
+        slot = slots[2]!
+      else
+        local slots = if keeps then self.session:send(clunk) else self.session:send(part_of(self.fid), clunk) end
+        slot = slots[#slots]!
+        reply, why, errno = self.session:all({ slot })
+      end
       if slot.unsent ~= nil then
         self.session.overdue = true
-        self.session:clunk_later(self.fid, keeps)
+        self.session:clunk_later(self.fid, keeps, data, at)
       else
         self.session:free_fid(self.fid)
       end
@@ -890,11 +1000,13 @@ local class Client is FileTree.Tree
       return nil, why, errno
     end
     local opened = replies[1]!
-    local open: Remote = {
-      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = nil, ahead = nil, first = later, rest = nil,
-      wrote = how.empties,
-    }
     local steady = opened:int(2) ~= 0
+    local open: Remote = {
+      steady = steady,
+      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = nil, ahead = nil, first = later, rest = nil,
+      wrote = how.empties, ahead_at = 0, upto = 0,
+      gathers = session.worded and not how.appends and steady, kept = {}, kept_at = 0, kept_size = 0,
+    }
     local second = replies[2]
     if second ~= nil and mode == nil then
       local look = look_of(second)

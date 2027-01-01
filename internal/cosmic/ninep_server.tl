@@ -438,6 +438,8 @@ local class Session
       if wrote then
         self:reply(ninep.Rwrite, tag, { #data })
       else
+        -- A close that was sent with the write must not take the rest for all.
+        lane.lacks = true
         self:failed(tag, why, errno)
       end
     elseif kind == ninep.Tfsync then

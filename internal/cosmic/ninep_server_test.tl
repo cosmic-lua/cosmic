@@ -169,7 +169,7 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(open:write(0, "new"))
       assert(open:close(true))
     end)
-    assert(write == "120 110 12 24 118 120 in 3", write)
+    assert(write == "120 110 12 24 118 120 in 2", write)
     assert(held.written[1] == "new")
     local names = sent(function() assert(assert(tree:list("/"))["event"] == "file") end)
     assert(names == "110 12 40 in 1", names)
@@ -199,6 +199,75 @@ local function test_a_long_file_is_read_in_two(tmp: string)
     end
     assert(reads == 2, tostring(reads) .. " reads")
     far:close()
+    count.passes!:cancel()
+  end)
+end
+
+--- Who reads a long file in small pieces waits a few times, and gets each byte once. One who reads here and there gets
+--- what was asked for.
+local function test_reads_go_ahead_of_who_reads_on(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local lines: mut {string} = {}
+    for i = 1, 1 << 17 do
+      lines[#lines + 1] = ("%015d\n"):format(i)
+    end
+    held.body = table.concat(lines)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local tree = ninep_client.new(counted(address, count), sys.getpid())
+    for _ = 1, 2 do
+      count.types, count.trips = {}, 0
+      assert(read_whole(tree, "/body") == held.body)
+      assert(count.trips <= 8, tostring(count.trips) .. " waits for 32 reads")
+    end
+    local open = assert(tree:open("/body", { reads = true, writes = true, appends = false, empties = false }))
+    for _, at in ipairs({ 1600000, 16, 0, 100, 2097140, 65536 }) do
+      assert(open:read(at, 1000) == held.body:sub(at + 1, at + 1000), tostring(at))
+    end
+    assert(open:read(0, 1 << 24) == held.body)
+    assert(open:read(#held.body, 10) == "")
+    -- What was written is there for the next read, also where that was ahead.
+    assert(open:read(0, 100))
+    assert(open:read(100, 100) and open:read(200, 100))
+    assert(open:write(300, "new"))
+    assert(open:write(303, "er"))
+    assert(open:read(299, 7) == held.body:sub(300, 300) .. "newer" .. held.body:sub(306, 306))
+    assert(open:close(true))
+    assert(held.body:sub(301, 305) == "newer" and #held.body == (1 << 21))
+    count.passes!:cancel()
+  end)
+end
+
+--- Small writes go with the close. One that the server refuses fails the close, and the program that serves the file has
+--- nothing of it.
+local function test_writes_go_with_the_close(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local tree = ninep_client.new(counted(address, count), sys.getpid())
+    local how: FileTree.How = { reads = false, writes = true, appends = false, empties = true }
+    local open = assert(tree:open("/body", how))
+    count.types = {}
+    for i = 1, 100 do
+      assert(open:write(i - 1, "x"))
+    end
+    assert(open:close(true))
+    assert(table.concat(count.types, " ") == "118 120" and held.body == ("x"):rep(100))
+    open = assert(tree:open("/body", how))
+    assert(open:write(0, "a"))
+    assert(open:write(1 << 30, "b"))
+    local done, _, errno = open:close(true)
+    assert(not done and errno == 27, tostring(errno))
+    open = assert(tree:open("/body", how))
+    assert(open:write(0, "a"))
+    assert(open:close(false))
+    assert(#held.written == 1 and held.body == ("x"):rep(100))
+    -- More than one message holds.
+    open = assert(tree:open("/body", how))
+    local piece = ("0123456789abcdef"):rep(1 << 12)
+    for i = 0, 39 do
+      assert(open:write(i * #piece, piece))
+    end
+    assert(open:close(true))
+    assert(held.body == piece:rep(40))
     count.passes!:cancel()
   end)
 end
@@ -500,13 +569,15 @@ local function test_a_write_far_out_is_refused(tmp: string)
   served(tmp, function(address: Net.Address, _: Held)
     local tree = ninep_client.new(address, sys.getpid())
     local open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = false }))
-    local done, why = open:write(1 << 50, "x")
-    assert(not done and why == "File too large", tostring(why))
     local resized, _, _ = open:resize(1 << 50)
     assert(not resized)
+    assert(open:write(1 << 50, "x"))
+    local done, why = open:sync()
+    assert(not done and why == "File too large", tostring(why))
+    -- The program that serves the file takes no part of it after that.
     assert(open:write(6, "more"))
     assert(open:close(true))
-    assert(read_whole(tree, "/body") == "hello\nmore")
+    assert(read_whole(tree, "/body") == "hello\n")
   end)
 end
 
@@ -701,7 +772,10 @@ local function test_a_killed_task_closes_its_files(tmp: string)
         assert(Clock.sleep(Clock.ms(1)))
       end
       local writes = Poll.spawn(function()
-        if sends then assert(body:write(0, ("x"):rep(1 << 20))) end
+        if sends then
+          assert(body:write(0, ("x"):rep(1 << 20)))
+          assert(body:sync())
+        end
       end)
       assert(Clock.sleep(0))
       holds:kill()
@@ -716,6 +790,7 @@ local function test_a_killed_task_closes_its_files(tmp: string)
       tasks[#tasks + 1] = Poll.spawn(function()
         if i % 2 == 0 then
           assert(body:write(0, ("x"):rep(200000)))
+          assert(body:sync())
         else
           local open = assert(tree:open("/event", { reads = true, writes = false, appends = false, empties = false }))
           local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
