@@ -30,6 +30,14 @@ local record PromptData
     input: string
   end
 
+  --- A module that each snippet has without a require, as the prompt names it.
+  record Named
+    --- The name it has in a snippet.
+    name: string
+    --- The module, as a file requires it.
+    module: string
+  end
+
   --- What `prompt_text.tmpl` renders: each list is nil where it would be empty, so its section is left out.
   record Text
     --- The tools offered to the model.
@@ -42,6 +50,8 @@ local record PromptData
     cosmic: boolean
     --- Whether a snippet may require the working directory's own modules ([`Prompt.Options`] `loads`).
     tree: boolean
+    --- The modules a snippet has without a require, beside those of cosmic ([`Prompt.Options`] `loads`).
+    named?: {Named}
     --- Whether run is offered.
     run: boolean
     --- The branch prefix a snippet pushes under (Host.git_push), where run is offered and a GitHub credential is set.

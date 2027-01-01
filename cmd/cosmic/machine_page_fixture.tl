@@ -185,7 +185,8 @@ local function told(socket: WebSocket.Socket, lines: string, last?: string): str
 end
 
 --- Returns `golden` with the answers that `host` gives now. Lines that begin with `> ` go to the socket together, and
---- the answers stand under them. Lines that begin with `#` say what follows.
+--- the answers stand under them. Lines that begin with `#` say what follows. A signal waits until the program has said
+--- something: before that, it can end a program that only starts cosmic, and `/bin/sh` tells of it.
 function Cases.answers(host: Cases.Start, tmp: string, golden: string): string
   local out: mut {string} = {}
   with(host, tmp, {}, function(page)
@@ -193,15 +194,16 @@ function Cases.answers(host: Cases.Start, tmp: string, golden: string): string
     Poll.run(function()
       local socket = assert(open(page, "computer", headers))
       local sent = ""
-      local function finish()
+      local function finish(last?: string)
         if sent == "" then return end
-        local answers = told(socket, sent)
+        local answers = told(socket, sent, last)
         out[#out + 1] = answers
         sent = ""
       end
       for line in golden:gmatch("([^\n]*)\n") do
         local words = line:match("^> (.*)$")
         if words ~= nil then
+          if words:find('"signal"', 1, true) ~= nil then finish('"output"') end
           sent = sent .. words .. "\n"
           out[#out + 1] = line
         elseif line == "" or line:sub(1, 1) == "#" then

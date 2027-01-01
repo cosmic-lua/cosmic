@@ -86,6 +86,9 @@ names and its directory for itself alone:
 }
 ```
 
+Each shell begins with the names in the file
+[`~/.config/cosmic/namespace`](shell.md#names-for-every-shell).
+
 ## faults
 
 `$status` is empty after success, and otherwise says what went wrong. A
@@ -135,7 +138,8 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - After `bind -b` or `bind -a` without `-c`, new files are made in the
   directory that was there. In Inferno they are refused.
 - `mount` takes no options, and takes the place of what was there. Its
-  address is the path of a socket or a `ws://` or `wss://` URL.
+  address is the path of a socket, or a URL: `tcp://HOST:PORT` for
+  `tcp!HOST!PORT`, `ws://` or `wss://`.
 - `unmount` takes all that is at a path. It does not take one directory
   out of several.
 - A part of a pipeline and a command with `&` have names of their own

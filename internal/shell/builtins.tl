@@ -12,6 +12,7 @@ local Fs = require("cosmic.fs")
 local Line = require("internal.shell.line")
 local Machine = require("internal.shell.machine")
 local Mounts = require("internal.cosmic.mounts")
+local ninep_address = require("internal.cosmic.ninep_address")
 local type Net = require("cosmic.net")
 local Number = require("internal.shell.arithmetic")
 local Jobs = require("internal.shell.job")
@@ -642,10 +643,10 @@ local function mount(shell: Shell, command: Command): integer
   -- A part that is empty by mistake must not be the whole.
   if part ~= nil and part:find("[^/]") == nil then command:stop("the part is empty") end
   local address: Net.Address | string = from
-  if from:lower():match("^wss?://") == nil then
-    if from:match("^%a[%w+.-]*://") ~= nil then
-      command:stop(from .. ": an address is a URL with ws:// or wss://, or the path of a service's socket")
-    end
+  if from:match("^%a[%w+.-]*://") ~= nil then
+    local trouble = ninep_address.trouble(from)
+    if trouble ~= nil then command:stop(from .. ": " .. trouble) end
+  else
     address = { kind = "unix", path = Mounts.first_name(shell:place(from)) }
   end
   local names = volume_calls.copy_names(shell.names)
