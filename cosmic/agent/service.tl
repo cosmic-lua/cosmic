@@ -734,7 +734,7 @@ function AgentService.new(agent: AgentService.Agent, path: string): (AgentServic
     }
   end
 
-  local kept, why = Collection.open(path, { "ctl" }, function(entry: Collection.Entry): {string: Service.At}
+  local kept, why = Collection.open(path, function(entry: Collection.Entry): {string: Service.At}
     return files_of(talk_of(entry))
   end, { README = Service.readme(Readmes.SERVICE), confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
     local ctl, why = assert(Service.control(function(): string return "" end, decides)("", "")).open!(how)

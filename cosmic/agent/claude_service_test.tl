@@ -108,7 +108,7 @@ local function served(tmp: string, body: function(string, {Fake}))
       return fake
     end), tmp .. "/kept.db"))
     local files <close> = assert(Directory.serve(tmp .. "/n", made.at))
-    local id = assert(Fs.read(tmp .. "/n/new/ctl")):match("^id (%w+)")!
+    local id = assert(Fs.read(tmp .. "/n/clone")):match("^id (%w+)")!
     body(tmp .. "/n/" .. id, fakes)
     made.close()
     files:close()

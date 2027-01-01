@@ -69,7 +69,7 @@ end
 
 --- Begins a conversation with the lines `settings`, and returns its directory.
 local function begin(at: string, settings: string): string
-  local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+  local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
   assert(sys.write(ctl, settings))
   local said = assert(sys.read(ctl, 100))
   assert(sys.close(ctl))

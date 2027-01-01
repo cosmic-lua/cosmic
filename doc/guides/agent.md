@@ -141,6 +141,9 @@ Everyone who can connect, by the policy of the tailnet, then uses your
 Claude account, and can let Claude Code run programs on your computer
 with your rights.
 
+A computer without cosmic or a tailnet can offer its Claude Code over ssh:
+see [claude.md](claude.md).
+
 The model's name selects the provider: any other name with a slash uses
 OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude` or
 `COSMIC_AGENT_PROVIDER` sets the provider directly. If you name no
