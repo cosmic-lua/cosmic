@@ -286,8 +286,8 @@ A program can serve a whole volume in the same way
 ([`internal/cosmic/volume_server.tl`]). The programs that it starts then
 open no database and need no key: they make, link and change files by
 asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
-them, as others change it too. Only [`Fs.read`], which wants the whole
-file at once, gets the bytes of a small one with the open. The server gives a link as it is, and the
+them, as others change it too. Only what wants the whole file at once,
+as [`Fs.read`] and a `cat` in the shell do, gets the bytes of a small one with the open. The server gives a link as it is, and the
 client follows it by its own names.
 
 The server also keeps the locks of files and those that SQLite takes of a

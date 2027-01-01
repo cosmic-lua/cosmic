@@ -294,6 +294,7 @@ local function test_the_files_of_a_served_disk_are_read(tmp: string)
     prints("cat w/none", "cat: w/none: No such file or directory\n1")
     prints("cat w/d", "cat: w/d: Is a directory\n1")
     -- What is added later is read too.
+    prints([[printf '1\n2\n' > w/q; awk '{ print; if (NR < 4) { print NR + 2 >> "w/q"; fflush("w/q") } }' w/q]], "1\n2\n3\n4\n5\n0")
     prints(": > out; tail -f w/short > out & until grep -q b out; do sleep 0.01; done; echo c >> w/short; until grep c out; do sleep 0.01; done; kill $!", "c\n0")
   end)
 end
