@@ -241,8 +241,9 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
   end)
 end
 
---- With `--no-keys`, a request keeps the name of a key that the person has, and no file or variable leads to the keys.
-local function test_a_machine_with_none_of_the_keys(tmp: string)
+--- A machine with a name does not have the keys of the person: a request keeps the name of the key, and no file or variable leads to them, also
+--- in a machine that has them.
+local function test_a_machine_with_a_name_has_not_the_keys_of_the_person(tmp: string)
   unix_socket.skip_if_refused(tmp)
   with_hosts(tmp, function(env: {string: string}, seen: {string})
     local keys = assert(Factotum.open((env["HOME"] or "") .. "/.config/cosmic/keys.db"))
@@ -256,13 +257,17 @@ local function test_a_machine_with_none_of_the_keys(tmp: string)
       return assert(child:wait())
     end
     local script = ("cosmic %s/get.tl https://api.a.test/ Authorization 'Bearer key:api.a.test'; ls /mnt/factotum /n/factotum 2>/dev/null; echo $https_proxy >&2"):format(tmp)
-    local ran = run("", { "--no-keys", "disk.db", "sh", "-c", script })
+    local ran = run("", { "--name", "a", "disk.db", "sh", "-c", script })
     assert(ran.stderr == "200 api.a.test Bearer key:api.a.test\n" .. env["https_proxy"]! .. "\n", ran.stderr)
     assert(seen[#seen] == "Bearer key:api.a.test")
-    -- A machine in one that has the keys cannot be without them.
-    local inner = run("", { "disk.db", "machine", "--no-keys", "inner.db", "sh", "-c", "echo ran" })
-    assert(inner.code == 5 and inner.stderr!:find("Start that one with --no-keys", 1, true) ~= nil, inner.stderr)
-    assert(run("", { "--no-keys", "--keys", "keys.db", "disk.db" }).code == 2)
+  end)
+  -- The input of the inner machine stays open until its program has ended.
+  with_machine(tmp, function(ask: function(...: Machine.Request): string, _: {string})
+    for _, case in ipairs({ { "--name b", "" }, { "--name b --keys k.db", "ctl\n" }, { "--keys k.db", "ctl\n" } }) do
+      local said = ask({ id = "sh", start = { words = { "sh", "-c", ("rm -f %s/ended; ls -d /mnt/factotum; { printf %s; until [ -e %s/ended ]; do sleep 0.05; done; } | " ..
+        "cosmic machine %s inner.db sh -c 'ls /mnt/factotum 2>/dev/null | grep ctl; echo ran; echo > %s/ended' 2>&1"):format(tmp, ("k"):rep(32), tmp, case[1]!, tmp) } } })
+      assert(said == "/mnt/factotum\n" .. case[2]! .. "ran\n", case[1]! .. ": " .. said)
+    end
   end)
 end
 

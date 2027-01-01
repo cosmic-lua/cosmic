@@ -50,7 +50,7 @@
 ---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
----   Other programs of this computer have them as the service `factotum`, while the first machine with your keys runs. Those of a machine with a name are only for the machines with that name.
+---   Other programs of this computer have them as the service `factotum`, while the first machine with your keys runs.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
@@ -62,12 +62,9 @@
 ---
 --- `COSMIC_SERVICES` tells the programs which folder it is. So [`Service.run`] listens there, also if the machine has a disk.
 ---
---- With `--no-keys`, the machine opens none of your keys. There is no `/mnt/factotum`, and no proxy puts a key into a request:
---- `cosmic machine --name lab --no-keys home.db services.tl`. A key that the client gives by a message still works.
----
---- The programs still have your rights, and the variables that you start the machine with, such as a token. A program that opens
---- `~/.config/cosmic/keys.db` itself has your keys, such as `cosmic agent` in a machine with no disk. `/n/factotum` can be that of another
---- machine with keys, unless you also give a `--name` that no such machine has.
+--- Your keys are a service of this computer too, so a machine with a name does not have them: it has no `/mnt/factotum`, and no proxy
+--- puts a key into a request. It can have keys of its own, with `--keys`. This keeps the names apart, and nobody out: the programs have your
+--- rights, and the variables that you start the machine with. In a machine with keys, those include its proxy.
 ---
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
@@ -91,7 +88,7 @@ local function own_words(argv: {string}, from: integer): integer?
   local slot = from
   while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
     local word = argv[slot]!
-    slot = slot + (if word == "--encrypted" or word == "--no-keys" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+    slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
   end
   if argv[slot] == "--" then return if argv[slot + 2] ~= nil then slot + 2 else nil end end
   local first = argv[slot + 1]
@@ -101,13 +98,13 @@ end
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file> | --no-keys] [--name <name>] [<file> [<word>...]]",
+  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name>] [<file> [<word>...]]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
-    { line = "--name lab --no-keys home.db services.tl", about = "the same, with its own services at /n, and none of your keys" },
+    { line = "--name lab home.db services.tl", about = "the same, with services of its own at /n, and not your keys" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
@@ -115,8 +112,7 @@ local command: Flags.Command = {
   spec = {
     ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
     ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
-    ["--name"] = { value = "name", about = "have the services of machines with this name, and not those of this computer" },
-    ["--no-keys"] = { about = "give the programs none of your keys: no /mnt/factotum, and no proxy that puts them in" },
+    ["--name"] = { value = "name", about = "have the services of machines with this name, and not those of this computer, such as your keys" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },

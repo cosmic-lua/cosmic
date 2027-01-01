@@ -188,8 +188,6 @@ local class Offered
   keys_at?: string
   --- The key of that database if the client gave both; nil for the keys of this computer.
   keys_key?: string
-  --- Whether the machine has none of the person's keys.
-  keyless: boolean
   --- The person's keys, once they are open.
   mut keys?: Factotum.Keys
   --- The services that this machine offers on the tailnet of this computer.
@@ -275,8 +273,11 @@ local class Offered
       if served == nil then return nil, why end
       self.disk_served = served
     end
+    if self.keys_key ~= nil or self.named then
+      -- In a machine, its folder has other keys: those of the person are a service of this computer. This fails if there is none.
+      local _, _ = Directory.unmount(FACTOTUM)
+    end
     if self.keys_key ~= nil then
-      -- Also if there is a folder already: that one has other keys.
       local served, why = self:opens_keys()
       if served == nil then return nil, Failure.within(why, "the keys") end
       self.served[#self.served + 1] = served
@@ -302,7 +303,7 @@ local class Offered
     self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(UNIX, Unix.open())
     end)
-    if self.keys_key == nil and not self.keyless then
+    if self.keys_key == nil and not self.named then
       self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure)
         return self:opens_keys()
       end)
@@ -364,10 +365,6 @@ local function run(read: verb_spec.Read): integer
   if keys_file ~= nil and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the page of --page has keys of its own: give it no --keys")
   end
-  local keyless = read.line.set["--no-keys"] == true
-  if keyless and keys_file ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--no-keys and --keys do not go together: give one")
-  end
   local name = read.line.values["--name"]
   if name ~= nil and (name == "" or name:find("/", 1, true) ~= nil) then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--name needs a name with no /, not " .. bare.shown(name))
@@ -393,10 +390,6 @@ local function run(read: verb_spec.Read): integer
     local bytes, unread = Stream.read_exact(requests, KEY)
     if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
     return bytes
-  end
-  if keyless and Fs.stat(FACTOTUM) ~= nil then
-    -- The proxy of that one is in the environment, with what the person has set there.
-    return undone(Failure.new("--no-keys: this program has keys at " .. FACTOTUM .. " already, as in a machine with keys. Start that one with --no-keys"))
   end
   if keys_file ~= nil and file == nil then
     local key: string? = nil
@@ -449,7 +442,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, keyless = keyless, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
+  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
   if file ~= nil then
     local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end
@@ -479,6 +472,7 @@ local function run(read: verb_spec.Read): integer
     end
     -- Also if there is one already: a machine in a machine has a client of its own.
     local screen = Draw.screen()
+    local _, _ = Directory.unmount(SCREEN)
     local drawn, undrawn = Directory.serve(SCREEN, screen:files())
     if drawn == nil then lacks(SCREEN, undrawn) end
     local _ <close> = Defer.new(function()

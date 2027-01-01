@@ -384,19 +384,19 @@ return main
       assert(client:status("sh") == 0, client.said["sh:2"])
       return client.said["sh:1"]!
     end
-    local a <close> = start({ "--no-keys", "--name", "a", "a.db" })
-    local b <close> = start({ "--no-keys", "--name=b", "b.db" })
+    local a <close> = start({ "--name", "a", "a.db" })
+    local b <close> = start({ "--name=b", "b.db" })
     assert(serves(a, "notes", "a") == "dump\nnotes\na\n", a.said["sh:1"])
     assert(serves(b, "notes", "b") == "dump\nnotes\nb\n", b.said["sh:1"])
     for _, name in ipairs({ "a", "b" }) do
       local _ <close> = assert(Directory.mount_services(tmp .. "/" .. name, srv .. "-" .. name))
       assert(Fs.read(tmp .. "/" .. name .. "/notes/who") == name .. "\n")
     end
-    local c <close> = start({ "--no-keys", "c.db" })
-    assert(serves(c, "notes", "c") == "dump\nhost\nnotes\nc\n", c.said["sh:1"])
+    local c <close> = start({ "c.db" })
+    assert(serves(c, "notes", "c") == "dump\nfactotum\nhost\nnotes\nc\n", c.said["sh:1"])
     -- A machine in a machine has names of its own too, also for the commands that it starts.
-    local d <close> = start({ "--no-keys", "--name", "d" })
-    d:ask({ id = "in", start = { words = { "sh", "-c", "sleep 20 | cosmic machine --no-keys --name e e.db sh -c 'ls /n; echo $COSMIC_SERVICES; " ..
+    local d <close> = start({ "--name", "d" })
+    d:ask({ id = "in", start = { words = { "sh", "-c", "sleep 20 | cosmic machine --name e e.db sh -c 'ls /n; echo $COSMIC_SERVICES; " ..
         "{ read id; echo exec env >&0; grep COSMIC_SERVICES /cmd/$id/data; } <> /cmd/clone' 2>&1" } } })
     d:until_said("in", 1, "dump\n" .. srv .. "-e\nCOSMIC_SERVICES=" .. srv .. "-e\n")
   end)
