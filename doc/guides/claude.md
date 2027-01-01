@@ -17,7 +17,8 @@ nohup python3 claude.py > claude.log 2>&1 &
 It listens at `~/.local/state/cosmic/srv/claude.sock`, and keeps the
 conversations in `~/.local/state/cosmic/agent/claude.db`. SIGTERM ends
 it. A conversation works in the folder where you started `claude.py`,
-until you set its `dir`.
+until you set its `dir`. `claude` must be in the `PATH` there: without
+it each text fails, and the answer says so.
 
 On your laptop:
 
