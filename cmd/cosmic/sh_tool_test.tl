@@ -329,7 +329,8 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local tool = sys.getenv("TOOL")!
 local function run(words: {string}, cwd?: string)
-  local given = { HOME = "/", PATH = "/bin", TMPDIR = sys.getenv("TMPDIR")! }
+  local dir = sys.getenv("TMPDIR")!
+  local given = { HOME = dir, PATH = "/bin", TMPDIR = dir }
   local done = assert(Child.run({ tool, table.unpack(words) }, { timeout_ns = 20000000000, env = given, cwd = cwd, stdout = "capture", stderr = "stdout" }))
   local _, _ = Fs.stdout:write(done.stdout or "")
 end
