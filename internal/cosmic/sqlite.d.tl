@@ -87,7 +87,7 @@ local record sqlite
     --- Where the caller can yield and `blocks` is not true, a step before
     --- the run's first row does not wait at a lock: it fails BUSY with
     --- `parked` set, for the caller to wait and step again.
-    --- `key`, 32 bytes, encrypts the copy that a `VACUUM INTO` makes.
+    --- `key`, 32 bytes, encrypts the copy that a `VACUUM INTO` makes, and "" gives it checksums.
     step_result: function(Statement, blocks?: boolean, key?: string): string | ExecResult
     --- As [`Statement.step_result`], with the row the statement stands on
     --- after "row": one table of two slots a column, its kind then its
@@ -276,7 +276,9 @@ local record sqlite
   --- handle checks each cell's size as it reads it, and is in SQLite's
   --- defensive mode unless `defensive` is explicitly false.
   --- `key`, 32 bytes, encrypts what is written and opens what is read; a
-  --- file under another key, or under none, is SQLITE_NOTADB.
+  --- file under another key, or under none, is SQLITE_NOTADB. "" gives a new
+  --- file checksums. A file that has them opens with them, whatever `key` is
+  --- but for 32 bytes.
   --- The outcome is captured; a path that holds a NUL is refused with
   --- SQLITE_MISUSE.
   open_result: function(path: string, writable?: boolean, immutable?: boolean, create?: boolean, defensive?: boolean, key?: string): OpenResult

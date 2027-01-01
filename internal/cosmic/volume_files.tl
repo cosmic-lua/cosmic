@@ -14,6 +14,15 @@ local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
 
+--- The part of the tables that a volume does not have if it was made before kept pieces had blocks ([`Module.renew`]).
+local BLOCKS <const> = [[
+  CREATE TABLE block (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, bytes BLOB NOT NULL) STRICT;
+  CREATE INDEX piece_was_block ON piece_was (block) WHERE block IS NOT NULL;
+  CREATE TRIGGER block_unused AFTER DELETE ON piece_was WHEN old.block IS NOT NULL BEGIN
+    DELETE FROM block WHERE id = old.block AND NOT EXISTS (SELECT 1 FROM piece_was WHERE block = old.block);
+  END;
+]]
+
 --- `path` is NULL for a file that has no name any more and may still be open. A file's bytes are in pieces of
 --- [`PIECE`] bytes: piece N of file F has the id F * 2^24 + N. The last piece holds what there is, and one that is
 --- missing or short is read as zeros up to `size`. An id is never used again.
@@ -21,9 +30,10 @@ local Waits = require("internal.cosmic.waits")
 --- A snapshot copies nothing when it is taken. The first change after it of a row that it holds puts the old row in `file_was`
 --- or `piece_was`, by triggers, for the newest snapshot alone. So a row as it was at a snapshot is the one kept for that
 --- snapshot, else for the first later one that has it, else the row of today. A kept row with no `path`, or no `bytes`,
---- says that there was none. Files with an id past `last_file` came later. The bytes of a file that had no name at the newest
+--- says that there was none. [`History.pack`] moves the bytes of a kept piece to a row of `block`, deflated, which all
+--- pieces with the same bytes share, and `block` is then its id. The last piece of it that goes takes the row with it. Files with an id past `last_file` came later. The bytes of a file that had no name at the newest
 --- snapshot are kept where an older one had it by a name, as it stands on them.
-local schema Files [[
+local schema Files = [[
   CREATE TABLE file (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT UNIQUE,
@@ -68,9 +78,11 @@ local schema Files [[
     id INTEGER NOT NULL,
     snapshot INTEGER NOT NULL,
     bytes BLOB,
+    block INTEGER,
     PRIMARY KEY (id, snapshot)
   ) STRICT;
   CREATE INDEX piece_was_snapshot ON piece_was (snapshot);
+]] .. BLOCKS .. [[
   CREATE TRIGGER file_kept_at_update BEFORE UPDATE ON file BEGIN
     INSERT INTO file_was (id, snapshot, path, kind, mode, size, modified, changed, target, directory)
       SELECT old.id, s.id, old.path, old.kind, old.mode, old.size, old.modified, old.changed, old.target, old.directory
@@ -954,6 +966,21 @@ function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
   local at = now()
   return files.db:run("INSERT INTO file (path, kind, mode, modified, changed) SELECT '/', 'dir', 493, ?1, ?1 " ..
       "WHERE NOT EXISTS (SELECT 1 FROM file WHERE path = '/')", { at })
+end
+
+--- Adds [`BLOCKS`] to the volume in `db` if it lacks them. Returns false if `db` is no volume.
+function Module.renew(db: Sqlite.Handle): (boolean) | (nil, Failure)
+  local volume = false
+  local done, why = db:transact(function(): (true) | (nil, Failure)
+    local row, unread = db:one("SELECT count(*), count(*) FILTER (WHERE name = 'block') FROM main.sqlite_schema WHERE name IN ('piece_was', 'block')")
+    if row == nil then return nil, unread! end
+    volume = row:integer(1) > 0
+    -- Another program can have added them just now.
+    if not volume or row:integer(2) > 0 then return true end
+    return db:exec("ALTER TABLE piece_was ADD COLUMN block INTEGER; " .. BLOCKS)
+  end, "immediate")
+  if not done then return nil, why end
+  return volume
 end
 
 --- The database of every [`Module.placeholder`], and how many there were.
