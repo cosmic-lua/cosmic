@@ -299,6 +299,9 @@ local record AgentService
     cost_usd?: number
     --- How many tokens the model can hold.
     context?: integer
+    --- How many tokens the conversation has after the last request of the answer: what that request read and wrote. The
+    --- other counts are sums over all requests, so they do not tell this. Only the model of that request has it.
+    held?: integer
   end
 
   --- The answer to one text. An error or a Failure ends it, and `end` in the log says why.
@@ -475,6 +478,7 @@ function AgentService.usage_fields(usage: AgentService.Usage): {{Json.Value}}
   add("cache_write", usage.cache_write)
   add("cost_usd", usage.cost_usd)
   add("context", usage.context)
+  add("held", usage.held)
   return fields
 end
 

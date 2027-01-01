@@ -38,6 +38,9 @@ local AFTER <const> = [[
 {"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":[{"type":"text","text":"a b"}],"is_error":false}]},"parent_tool_use_id":null,"session_id":"s1"}
 {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null}
 {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Two files."}},"parent_tool_use_id":null}
+{"type":"assistant","message":{"model":"claude-x","content":[],"usage":{"input_tokens":2,"cache_read_input_tokens":21000,"cache_creation_input_tokens":300,"output_tokens":1}},"parent_tool_use_id":null,"session_id":"s1"}
+{"type":"assistant","message":{"model":"claude-y","content":[],"usage":{"input_tokens":9000,"output_tokens":9}},"parent_tool_use_id":"t9","session_id":"s1"}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":98}},"parent_tool_use_id":null}
 {"type":"result","is_error":false,"result":"Two files.","session_id":"s1","modelUsage":{"claude-x":{"inputTokens":4,"outputTokens":121,"cacheReadInputTokens":35085,"cacheCreationInputTokens":8069,"costUSD":0.002,"contextWindow":1000000}}}
 ]]
 
@@ -140,7 +143,7 @@ local function test_a_text_a_call_and_a_question(tmp: string)
     local file <close> = assert(Fs.open_read(talk .. "/log"))
     local log = file:read(10000)
     if not (log is string) then error("no log") end
-    assert(log:find('"kind":"usage","model":"claude-x","input":4,"output":121,"cache_read":35085,"cache_write":8069,"cost_usd":0.002,"context":1000000}', 1, true) ~= nil, log)
+    assert(log:find('"kind":"usage","model":"claude-x","input":4,"output":121,"cache_read":35085,"cache_write":8069,"cost_usd":0.002,"context":1000000,"held":21400}', 1, true) ~= nil, log)
     assert(first.wrote[1]!:find('"text":"look"', 1, true) ~= nil)
     assert(first.wrote[2]!:find('"behavior":"allow"', 1, true) ~= nil and first.wrote[2]!:find('"command":"ls"', 1, true) ~= nil)
     assert(has(first, "--permission-prompt-tool=stdio") and not has(first, "--tools="))

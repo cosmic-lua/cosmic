@@ -62,9 +62,10 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
     question {id, name, input}       the call `id` waits for `allow` or `deny`
     decision {id, allowed}           someone wrote `allow` or `deny` for it
     result {id, text, is_error}      what the tool gave
-    usage {model, input, output, cache_read, cache_write, cost_usd, context}
+    usage {model, input, output, cache_read, cache_write, cost_usd, context, held}
                                      what the answer used of one model, in tokens and in dollars at the list price,
-                                     and how many tokens the model can hold. What is not known is left out. An
+                                     and how many tokens the model can hold. `held` is how many the conversation has
+                                     after the last request. What is not known is left out. An
                                      answer that used more models has a line for each. One that ended early can
                                      have none
     end {why}                        the answer is over. `why` is there only if it failed or was stopped
