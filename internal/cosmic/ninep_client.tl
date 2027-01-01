@@ -869,11 +869,13 @@ local class Client is FileTree.Disk
     local session, no_session, session_errno = self:connection()
     if session == nil then return nil, no_session, session_errno, nil end
     local fid = session:new_fid()
-    local makes: mut {function(tag: integer): string} = {}
     local walks = walks_of(path)
+    -- The fid of a directory on the way to a path of more names than one walk takes; 0 for the root.
+    local above = if #walks > 1 then session:new_fid() else 0 end
+    local makes: mut {function(tag: integer): string} = {}
     for i, names in ipairs(walks) do
-      makes[i] = function(tag: integer): string
-        return ninep.walk(tag, if i == 1 then 0 else fid end, fid, names)
+      makes[#makes + 1] = function(tag: integer): string
+        return ninep.walk(tag, if i == 1 then 0 else above end, if i == #walks then fid else above end, names)
       end
     end
     for _, make in ipairs({ ... }) do
@@ -888,30 +890,32 @@ local class Client is FileTree.Disk
     local settled = false
     -- A kill ends the task as it waits, and the file may be open by then.
     local _ <close> = Defer.new(function()
+      if above ~= 0 then session:clunk(above, true) end
       if not settled then session:clunk(fid, false) end
     end)
     local slots: mut {Slot} = {}
     local last, why, errno: Message?, string?, integer? = nil, nil, nil
-    local sent = 0
-    -- A walk after the first that ends early leaves the fid above `path`, where the rest must not be done.
-    if #walks > 1 then
-      sent = #walks
-      for _, slot in ipairs(session:send(table.unpack(makes, 1, math.min(sent, #makes)))) do
+    local function sends(from: integer, upto: integer)
+      for _, slot in ipairs(session:send(table.unpack(makes, math.max(from, 1), math.min(upto, #makes)))) do
         slots[#slots + 1] = slot
-      end
-      last, why, errno = session:all(slots)
-      if last ~= nil then
-        for i, names in ipairs(walks) do
-          local reply = slots[i]!.reply
-          if reply == nil or #reply.qids < #names then last = nil end
-        end
       end
     end
-    if (sent == 0 or last ~= nil) and sent < #makes then
-      for _, slot in ipairs(session:send(table.unpack(makes, math.max(sent + 1, 1)))) do
-        slots[#slots + 1] = slot
+    -- A walk that ends early leaves its fid where it was. So the last one starts only from the right directory, and makes
+    -- a fid of its own: what is sent with it is then done at `path` or refused.
+    local led = true
+    if above ~= 0 then
+      sends(1, #walks - 1)
+      last, why, errno = session:all(slots)
+      for i = 1, #walks - 1 do
+        local reply = slots[i]!.reply
+        led = led and last ~= nil and reply ~= nil and #reply.qids == #walks[i]!
       end
+    end
+    if led then
+      sends(#walks, #makes)
       last, why, errno = session:all({ table.unpack(slots, 1, math.min(needed, #slots)) })
+    else
+      last = nil
     end
     if last ~= nil and needed < #slots then
       local extra, extra_why, extra_errno = session:all({ slots[#slots]! })
@@ -921,7 +925,6 @@ local class Client is FileTree.Disk
       end
     end
     -- A walk that ends early is answered with the names that are there.
-    local first = slots[1]!.reply
     local whole = true
     -- Whether the last name that is there is a directory, and how many are not there. A file that was the root can be a
     -- directory by now.
@@ -929,7 +932,8 @@ local class Client is FileTree.Disk
     local lacks = 0
     local through_link = false
     for i, names in ipairs(walks) do
-      local reply = slots[i]!.reply
+      local slot = slots[i]
+      local reply = if slot ~= nil then slot.reply else nil end
       if not whole then
         lacks = lacks + #names
       elseif reply ~= nil and reply.type == ninep.Rwalk then
@@ -951,7 +955,8 @@ local class Client is FileTree.Disk
       settled = true
       return replies, session, fid
     end
-    if errno == sys.EINTR or (first ~= nil and first.type == ninep.Rwalk and #first.qids == #walks[1]!) then
+    local made = if slots[#walks] ~= nil then slots[#walks]!.reply else nil end
+    if errno == sys.EINTR or (made ~= nil and made.type == ninep.Rwalk and #made.qids == #walks[#walks]!) then
       -- An open that was given up can still empty the file.
       session:clunk(fid, false)
     elseif not session.gone then

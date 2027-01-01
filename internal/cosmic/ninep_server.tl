@@ -25,7 +25,7 @@ local type Message = ninep.Message
 local type Tree = FileTree.Tree
 
 --- Linux's errnos that a reply needs.
-local EPERM <const>, ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, ELOOP <const>, EPROTO <const>, EOPNOTSUPP <const> = 1, 2, 5, 9, 20, 22, 40, 71, 95
+local EPERM <const>, ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, ENAMETOOLONG <const>, ELOOP <const>, EPROTO <const>, EOPNOTSUPP <const> = 1, 2, 5, 9, 20, 22, 36, 40, 71, 95
 
 --- The words of ENOENT for a plain client. The programs of Plan 9 and Inferno look for these words: Inferno's shell goes on to
 --- its next directory of programs at them alone.
@@ -145,6 +145,11 @@ local function how_of(flags: integer): FileTree.How
     appends = (flags & ninep.O_APPEND) ~= 0,
     empties = (flags & ninep.O_TRUNC) ~= 0,
   }
+end
+
+--- Whether `path` is below the directory `root`, and is not that itself.
+local function lies_below(path: string, root: string): boolean
+  return path ~= root and (root == "/" or path:sub(1, #root + 1) == root .. "/")
 end
 
 --- Returns the files for the user of an attach.
@@ -293,7 +298,9 @@ local class Session
     local qids: mut {ninep.Qid} = {}
     local id = from.id
     for _, name in ipairs(message.names) do
-      local step = if name == ".." and path == from.root then path else stepped(path, name) end
+      -- A file that was moved out of the root has no directory above it here.
+      local top = name == ".." and not lies_below(path, from.root)
+      local step = if top then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
       if step ~= nil then look, why, errno = tree:look(step) end
       if look == nil then
@@ -539,7 +546,11 @@ local class Session
       self:refuse(tag, EOPNOTSUPP, "only the name or the size of a file can change, one at a time")
       return
     elseif renames then
-      if path == lane.root or not FileTree.is_name(name) then
+      local located, located_why, located_errno = self:locate(lane)
+      if not located then
+        self:failed(tag, located_why, located_errno)
+        return
+      elseif path == lane.root or not FileTree.is_name(name) then
         self:refuse(tag, EINVAL)
         return
       end
@@ -717,15 +728,24 @@ local class Session
     end
   end
 
+  --- Answers the Treadlink `message` with `path`, if that fits in a message.
+  function give_path(self, message: Message, path: string)
+    if #path > math.min(0xffff, self.msize - ninep.HEAD) then
+      self:refuse(message.tag, ENAMETOOLONG)
+    else
+      self:reply(ninep.Rreadlink, message.tag, { path })
+    end
+  end
+
   --- Gives what the link at `path` leads to. One of cosmic's clients gets the path, from its root, of a file that is open on a
   --- disk.
   function readlink(self, lane: Lane, tree: Tree, path: string, message: Message)
     if lane.open ~= nil and lane.id ~= nil and self.worded then
       local root = if lane.root == "/" then "" else lane.root end
-      if path ~= root and path:sub(1, #root + 1) ~= root .. "/" then
+      if path ~= lane.root and not lies_below(path, lane.root) then
         self:refuse(message.tag, ENOENT)
       else
-        self:reply(ninep.Rreadlink, message.tag, { if path == root then "/" else path:sub(#root + 1) end })
+        self:give_path(message, if path == lane.root then "/" else path:sub(#root + 1) end)
       end
       return
     end
@@ -735,7 +755,7 @@ local class Session
     elseif look.kind ~= "link" then
       self:refuse(message.tag, EINVAL)
     else
-      self:reply(ninep.Rreadlink, message.tag, { look.target or "" })
+      self:give_path(message, look.target or "")
     end
   end
 
@@ -813,12 +833,15 @@ local class Session
       return true
     end
     local open = lane.open
-    -- The others need no path.
-    local by_path = kind ~= ninep.Tclunk and kind ~= ninep.Tread and kind ~= ninep.Twrite and kind ~= ninep.Tfsync and
-      (open == nil or (kind ~= ninep.Tgetattr and kind ~= ninep.Tsetattr))
-    if by_path then
+    -- An open file can have no path any more, and these are for its bytes. A plain client reads a directory by a Tread.
+    local of_open = kind == ninep.Tclunk or kind == ninep.Twrite or kind == ninep.Tfsync or
+      (kind == ninep.Tread and not (self.plain and open ~= nil and open.is_dir)) or
+      (open ~= nil and (kind == ninep.Tgetattr or kind == ninep.Tsetattr))
+    if not of_open then
       local located, why, errno = self:locate(lane)
-      if not located then
+      -- A stat of an open file then has its last name, and `wstat` looks by itself.
+      if not located and (open == nil or (kind ~= ninep.Tstat and kind ~= ninep.Twstat)) then
+        if kind == ninep.Tremove then local _, _ = self:shut(lane, false) end
         self:failed(tag, why, errno)
         return true
       end

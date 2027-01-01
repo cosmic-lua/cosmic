@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
+local type MountedFiles = require("internal.cosmic.mounted_files")
 local ninep = require("internal.cosmic.ninep")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -43,8 +44,10 @@ local function run(argv: {string}, cwd: string, input: string): string
 end
 
 --- Mounts the volume at `directory` as a program that this one starts has it.
-local function away(volume: Volume.Open, directory: string)
-  assert(volume_calls.mount(served_files.at(volume.files.served!), directory))
+local function away(volume: Volume.Open, directory: string): MountedFiles.Files
+  local files = served_files.at(volume.files.served!)
+  assert(volume_calls.mount(files, directory))
+  return files
 end
 
 local function test_a_program_works_in_a_volume_that_only_its_parent_opens(tmp: string)
@@ -118,7 +121,7 @@ end
 --- One Twalk has at most 16 names, so a deeper path is walked in parts.
 local function test_a_deep_path_that_is_not_there_changes_nothing_above(tmp: string)
   served(tmp, function(volume: Volume.Open, _: volume_server.Served)
-    away(volume, tmp .. "/w")
+    local files = away(volume, tmp .. "/w")
     local deep = ("/d"):rep(16)
     assert(Fs.mkdirs(tmp .. "/v" .. deep .. "/real/sub"))
     assert(Fs.symlink("real", tmp .. "/v" .. deep .. "/link"))
@@ -128,8 +131,101 @@ local function test_a_deep_path_that_is_not_there_changes_nothing_above(tmp: str
     for _, path in ipairs({ "/missing/x", "/x/x", "/missing/a/b/x" }) do
       assert(Fs.write(tmp .. "/w" .. deep .. path, "no") == nil)
     end
+    -- As where the directory goes after the program found it.
+    assert(files:make(deep .. "/missing/new", "file", 0x180) == nil and files:make(deep .. "/missing/new", "dir", 0x1c0) == nil)
+    local unlinked, _ = files:unlink(deep .. "/missing/x")
+    local set, _ = files:set(0, 0, nil, deep .. "/missing/x")
+    assert(not unlinked and not set)
     assert(Fs.read(tmp .. "/w" .. deep .. "/x") == "stays")
     assert(table.concat(assert(Fs.list(tmp .. "/w" .. deep)), " ") == "link real x")
+  end)
+end
+
+--- A file is replaced by a rename, so its name is always there.
+local function test_a_deep_file_is_there_while_it_is_replaced(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    local deep = ("/d"):rep(18)
+    assert(Fs.mkdirs(tmp .. "/v" .. deep))
+    assert(Fs.write(tmp .. "/v" .. deep .. "/x", "0"))
+    local over = false
+    local writer = Poll.spawn(function()
+      while not over do
+        assert(Fs.write(tmp .. "/v" .. deep .. "/x", "1"))
+        assert(Clock.sleep(1))
+      end
+    end)
+    for _ = 1, 50 do
+      assert(Fs.stat(tmp .. "/w" .. deep .. "/x"))
+      assert(Fs.read(tmp .. "/w" .. deep .. "/x"))
+    end
+    over = true
+    local _, _ = writer:join()
+  end)
+end
+
+--- A plain client's fid stays with its file too, and its clunks and removes end it.
+local function test_plain_fids_of_moved_and_removed_files(tmp: string)
+  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+    assert(Fs.mkdirs(tmp .. "/v/part/in"))
+    assert(Fs.mkdirs(tmp .. "/v/secret/sub"))
+    assert(Fs.write(tmp .. "/v/d/its", "a"))
+    assert(Fs.write(tmp .. "/v/d/two", "b"))
+    local conn <close> = assert(Net.connect(server.socket.listener.address))
+    local frames = ninep.frames()
+    local function ask(message: string): ninep.Message
+      assert(conn:write(message))
+      while true do
+        local reply = frames:next(ninep.MSIZE, true)
+        assert(reply ~= nil, "the server sent what is no message")
+        if reply ~= false then return reply end
+        local data, _ = conn:read()
+        assert(data ~= nil and data ~= false, "the server ended the connection")
+        frames:feed(data)
+      end
+    end
+    local function does(kind: integer, values: {ninep.Value}): ninep.Message
+      local reply = ask(ninep.encode(kind, 1, values, true))
+      assert(reply.type == kind + 1, ("the type %d, %s"):format(reply.type, reply:str(1)))
+      return reply
+    end
+    local _ = does(ninep.Tversion, { 65536, ninep.PLAIN })
+    local _ = does(ninep.Tattach, { 0, ninep.NOFID, "", "" })
+    assert(#ask(ninep.walk(1, 0, 1, { "d" })).qids == 1)
+    local _ = does(ninep.Topen, { 1, 0 })
+    assert(#ask(ninep.walk(1, 0, 2, { "d", "its" })).qids == 2)
+    local _ = does(ninep.Topen, { 2, 0 })
+    assert(#ask(ninep.walk(1, 0, 3, { "d", "two" })).qids == 2)
+    assert(Fs.rename(tmp .. "/v/d", tmp .. "/v/e"))
+    assert(Fs.mkdirs(tmp .. "/v/d"))
+    local stats = assert(ninep.stats(does(ninep.Tread, { 1, 0, 4096 }):str(1)))
+    assert(#stats == 2 and stats[1]!.name == "its")
+    assert(Fs.remove(tmp .. "/v/e/its"))
+    assert(Fs.remove(tmp .. "/v/e/two"))
+    assert(assert(ninep.stats(does(ninep.Tstat, { 2 }):str(1)))[1]!.length == 1)
+    assert(ask(ninep.encode(ninep.Tremove, 1, { 3 }, true)).type == ninep.Rerror)
+    assert(#ask(ninep.walk(1, 0, 3, { "e" })).qids == 1)
+    -- A directory that leaves the part that a client has leads to nothing beside it.
+    local _ = does(ninep.Tattach, { 5, ninep.NOFID, "", "part" })
+    assert(#ask(ninep.walk(1, 5, 6, { "in" })).qids == 1)
+    assert(Fs.rename(tmp .. "/v/part/in", tmp .. "/v/secret/in"))
+    assert(#ask(ninep.walk(1, 6, 7, { "..", "sub" })).qids == 1)
+  end)
+end
+
+--- The path of a directory can be longer than a message of 9P can say.
+local function test_a_path_that_no_message_holds(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    local files = away(volume, tmp .. "/w")
+    local path = ("/" .. ("n"):rep(250)):rep(262)
+    for i = 1, 262 do
+      assert(volume.files:make(path:sub(1, i * 251), "dir", 0x1c0))
+    end
+    local id = assert(files:open(assert(files:find(path)), { reads = true, writes = false, appends = false, empties = false }))
+    assert(files.where ~= nil)
+    local where, _, errno = files:where(id)
+    assert(where == nil and errno == Socket.ENAMETOOLONG)
+    assert(assert(Fs.stat(tmp .. "/w")).kind == "dir")
   end)
 end
 

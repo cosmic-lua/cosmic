@@ -130,7 +130,7 @@ local GOING <const> = -1
 local EIO <const> = 5
 local EBUSY <const> = 16
 
---- The most bytes of what a link leads to.
+--- The maximum number of bytes in the target of a link.
 local LONGEST <const> = 4095
 local EFBIG <const> = 27
 local EROFS <const> = 30

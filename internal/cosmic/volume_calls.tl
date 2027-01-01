@@ -950,7 +950,7 @@ local function calls_lseek(fd: integer, offset: integer, whence: integer): (inte
     if node == nil then return nil, why, errno end
     base = node.size
   end
-  if base + offset < 0 then return nil, refused(sys.EINVAL) end
+  if offset > math.maxinteger - base or base + offset < 0 then return nil, refused(sys.EINVAL) end
   open.at = base + offset
   return open.at
 end

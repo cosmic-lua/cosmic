@@ -13,7 +13,7 @@ local sys = require("cosmic.sys")
 local type Node = MountedFiles.Node
 local type Opening = MountedFiles.Opening
 
---- The most bytes of what a link leads to, as [`./internal/cosmic/volume_files.tl`] has it.
+--- The maximum number of bytes in the target of a link, as [`./internal/cosmic/volume_files.tl`] has it.
 local LONGEST <const> = 4095
 
 --- How much of a program is read at once to start it.
@@ -32,8 +32,9 @@ end
 local record Handle
   --- Its path as it was opened.
   path: string
-  --- nil for the directory that this program starts in, until something asks for it: a start does not wait.
-  mut open?: FileTree.Open
+  --- nil for the directory that this program starts in, as a start does not wait. It is the one that has that path.
+  --- TODO: keep to the directory itself if another program moves it, before the programs of a machine use this.
+  open?: FileTree.Open
   reads: boolean
   mut users: integer
 end
@@ -63,17 +64,24 @@ local class DiskFiles is MountedFiles.Files
   end
 
   function held(self, id: integer): (Node) | (nil, string, integer)
-    local open, open_why, open_errno = self:opened(id)
-    if open == nil then return nil, open_why, open_errno end
+    local handle = self.handles[id]
+    if handle == nil then return nil, refused(sys.ENOENT) end
+    local open = handle.open
+    if open == nil then
+      local found, find_why, find_errno = self:find(handle.path)
+      if found == nil then return nil, find_why, find_errno end
+      return found
+    end
     local look, why, errno = open:look()
     if look == nil then return nil, why, errno end
-    return node_of(self.handles[id]!.path, look)
+    return node_of(handle.path, look)
   end
 
   function where(self, id: integer): (string) | (nil, string, integer)
-    local open, why, errno = self:opened(id)
-    if open == nil then return nil, why, errno end
-    if open.where == nil then return self.handles[id]!.path end
+    local handle = self.handles[id]
+    if handle == nil then return nil, refused(sys.ENOENT) end
+    local open = handle.open
+    if open == nil or open.where == nil then return handle.path end
     return open:where()
   end
 
@@ -168,16 +176,11 @@ local class DiskFiles is MountedFiles.Files
     return handle.open!:close(true)
   end
 
-  --- The open file `id`.
+  --- The open file `id`, to read or change it.
   function opened(self, id: integer): (FileTree.Open) | (nil, string, integer)
     local handle = self.handles[id]
-    if handle == nil then return nil, refused(sys.EBADF) end
-    local open = handle.open
-    if open ~= nil then return open end
-    local start, why, errno = self.disk:open(handle.path, READS)
-    if start == nil then return nil, why, errno end
-    handle.open = start
-    return start
+    if handle == nil or handle.open == nil then return nil, refused(sys.EBADF) end
+    return handle.open!
   end
 
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
@@ -213,9 +216,10 @@ local class DiskFiles is MountedFiles.Files
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
     local open, why, errno = self:opened(id)
     if open == nil then return nil, why, errno end
+    local reads = self.handles[id]!.reads
     local done, write_why, write_errno = open:write(at or 0, data)
     if not done then return nil, write_why, write_errno end
-    if at == nil and self.handles[id]!.reads then
+    if at == nil and reads then
       -- The next read goes on from the end. The write is done, even if a cancel ends this question.
       local look, _, _ = open:look()
       if look ~= nil then return look.size end

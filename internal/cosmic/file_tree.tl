@@ -134,7 +134,7 @@ local class Bytes
   function read(self, at: integer, count: integer): string
     local text = self:whole()
     -- `sub` would copy all of it.
-    return if at == 0 and count >= #text then text else text:sub(at + 1, at + count) end
+    return if at == 0 and count >= #text then text elseif at >= #text then "" else text:sub(at + 1, at + math.min(count, #text - at)) end
   end
 
   --- Whether `count` bytes at `at` end within `most`.
