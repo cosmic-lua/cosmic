@@ -42,9 +42,6 @@ local record Judge
     done?: {Sessions.Allowed}
     --- The code performing the action, or nil if none is known.
     code?: string
-    --- Brief note of what the person wrote that `messages` omits, so the judge knows a limit may be missing; nil if
-    --- nothing was omitted.
-    left_out?: string
   end
 
   --- The judge's verdict.
@@ -277,11 +274,6 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
     end
   end
   local out: mut {string} = {}
-  if act.left_out ~= nil then
-    local text, why = line({ left_out = act.left_out })
-    if text == nil then return nil, why end
-    out[1] = text
-  end
   local code, left_out = 0, 0
   for at, fields in ipairs(said) do
     local kept: boolean
