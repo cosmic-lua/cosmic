@@ -249,9 +249,9 @@ ninep.Trenameat = 74
 ninep.Rrenameat = 75
 ninep.Tunlinkat = 76
 ninep.Runlinkat = 77
---- These three are cosmic's own, for a disk that the version [`ninep.WORDED`] serves: a Trenameat that takes the place of
+--- These three are cosmic's own, for a tree that is a disk: a Trenameat that takes the place of
 --- nothing, a wait for a change of the disk since the last Rnews on the same fid, which the first one does not wait for, and the
---- [`FileTree.Mark`] of each file that is asked for. A Tmarks has "<i8B" for each file, its number and 1 for all that a directory
+--- [`FileTree.Mark`] of each file that is asked for, by a fid of the whole disk. ENAMETOOLONG says to ask for fewer at once. A Tmarks has "<i8B" for each file, its number and 1 for all that a directory
 --- holds, and an Rmarks "<s4s4", its name and its state.
 ninep.Trenamenew = 78
 ninep.Rrenamenew = 79

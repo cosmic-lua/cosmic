@@ -1579,6 +1579,32 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   return true
 end
 
+--- Has `queue`, at `fd`, wake no more as `files` change, and the next read tell that what it watches there is gone.
+--- Returns whether it did.
+local function unhear(fd: integer, queue: Queue, files: Files): boolean
+  local heard = queue.heard[files] == true
+  queue.heard[files], queue.woken[files] = nil, nil
+  local gone: mut {integer} = {}
+  for number, one in pairs(queue.watched) do
+    if one.files == files then gone[#gone + 1] = number end
+  end
+  for _, number in ipairs(gone) do
+    queue.watched[number] = nil
+    queue.came[#queue.came + 1] = -number
+  end
+  local news = queue.news[files]
+  if news == nil then return heard or #gone > 0 end
+  queue.news[files] = nil
+  for i, also in ipairs(watch_also.fds[fd] or {}) do
+    if also == news.fd then
+      table.remove(watch_also.fds[fd]!, i)
+      break
+    end
+  end
+  news:close()
+  return true
+end
+
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -1655,9 +1681,13 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
     ids[#ids + 1] = id
   end
   for files, news in pairs(queue.news) do
-    local changed, news_why, news_errno = news:take()
-    if changed == nil then return nil, news_why, news_errno end
-    if changed then queue.woken[files] = true end
+    local changed, _, _ = news:take()
+    if changed == nil then
+      -- Who serves them has ended. The next look at a path there says so, and the rest is told of as before.
+      local _ = unhear(fd, queue, files)
+    elseif changed then
+      queue.woken[files] = true
+    end
   end
   local asked = queue.asked
   if asked ~= nil and queue.heard[asked] == true then queue.woken[asked] = true end
@@ -2822,16 +2852,8 @@ function VolumeCalls.close(files: Files)
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do
+    if not unhear(fd, queue, files) then continue end
     local ended: mut {integer} = {}
-    for number, one in pairs(queue.watched) do
-      if one.files == files then ended[#ended + 1] = number end
-    end
-    if #ended == 0 and queue.heard[files] ~= true then continue end
-    queue.heard[files], queue.woken[files] = nil, nil
-    for _, number in ipairs(ended) do
-      queue.watched[number] = nil
-      queue.came[#queue.came + 1] = -number
-    end
     for id, those in pairs(queue.logs) do
       those[files] = nil
       if next(those) == nil then ended[#ended + 1] = id end

@@ -215,7 +215,6 @@ local function test_changes_in_a_served_volume(tmp: string)
       assert(watch:wait(Clock.seconds(8)))
     end
     assert(assert(handle:wait()).ok)
-    told(watch, file, "the last write")
     -- Who waits in a program with no tasks is told too.
     local watching = assert(Child.start({ program, tmp .. "/v/file", "watches" }, { stdin = "null", stdout = "stream", timeout_ns = LONG }))
     assert(watching.stdout_stream!:read() == "watches\n")
@@ -223,9 +222,17 @@ local function test_changes_in_a_served_volume(tmp: string)
     assert(Fs.write(tmp .. "/v/file", "new"))
     assert(assert(watching:wait()).ok)
     told(watch, file, "a write of the program that serves it")
+    -- What another disk has is still told of once the server has ended.
+    local mixed <close> = assert(Watch.open({ file, tmp .. "/own" }))
     server:close()
     local lost, why = watch:wait(LONG)
-    assert(lost == nil and why.errno == sys.ECONNRESET, tostring(why))
+    assert(lost == nil and why.errno == sys.ECONNREFUSED, tostring(why))
+    assert(Fs.write(tmp .. "/own", "a"))
+    assert(assert(mixed:wait(LONG))[1] == tmp .. "/own")
+    assert(volume_calls.unmount(away))
+    told(mixed, file, "the unmount")
+    assert(Fs.write(tmp .. "/own", "b"))
+    told(mixed, tmp .. "/own", "a change after the unmount")
   end)
 end
 

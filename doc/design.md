@@ -293,8 +293,8 @@ a program that opens a database there with `exclusive` can have a
 write-ahead log for it. No other program can have the volume's file open:
 the server would not see its locks.
 
-It tells of changes too, for [`cosmic.watch`]. Each program that watches
-has one more connection to it, with a question that the server answers
+It tells of changes too, for [`cosmic.watch`]. Each watch has one more
+connection to it, with a question that the server answers
 once its volume has changed. The program then asks for the marks of the
 files that it watches, as it does with a volume of its own.
 

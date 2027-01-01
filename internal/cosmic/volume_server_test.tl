@@ -103,6 +103,21 @@ local function test_what_another_program_changes_is_seen_at_once(tmp: string)
     assert(files:rename("/d/from", "/d/free", true))
     assert(files:rename("/d/free", "/d/taken", false))
     assert(Fs.read(tmp .. "/v/d/taken") == "a")
+    -- The marks of files whose paths do not fit in one reply.
+    local deep = "/d"
+    for _ = 1, 12 do
+      deep = deep .. "/" .. ("n"):rep(250)
+    end
+    assert(Fs.mkdirs(tmp .. "/v" .. deep))
+    local ids: mut {integer: boolean} = {}
+    for i = 1, 400 do
+      assert(Fs.write(tmp .. "/v" .. deep .. "/" .. tostring(i), ""))
+      ids[assert(files:find(deep .. "/" .. tostring(i))).id] = false
+    end
+    local marks = assert(files:marks(ids))
+    for id in pairs(ids) do
+      assert(marks[id]!.name:sub(1, #deep) == deep)
+    end
     -- Only one makes a file that must be new.
     local made = assert(sys.open(tmp .. "/w/d/new", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180))
     local again, _, errno = sys.open(tmp .. "/v/d/new", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180)
@@ -444,6 +459,13 @@ local function test_the_messages_of_9p2000_l(tmp: string)
     end
     local _ = does(ninep.Tversion, { 65536, ninep.VERSION })
     local _ = does(ninep.Tattach, { 0, ninep.NOFID, "", "", 0 })
+    -- The second wait for a change has no tag of its own.
+    local _ = does(ninep.Tnews, { 0 })
+    assert(conn:write(ninep.encode(ninep.Tnews, 7, { 0 })))
+    local again = ask(ninep.encode(ninep.Tnews, 7, { 0 }))
+    assert(again.type == ninep.Rlerror and again:int(1) == 22)
+    assert(ask(ninep.encode(ninep.Tflush, 2, { 7 })).tag == 7 and ask("").type == ninep.Rflush)
+    assert(ask(ninep.encode(ninep.Tmarks, 1, { 0, string.pack("<i8B", 1, 0) })).tag == 1)
     local walked = ask(ninep.walk(1, 0, 1, { "link" }))
     assert(walked.qids[1]!.type == ninep.QTSYMLINK)
     assert(does(ninep.Tgetattr, { 1, ninep.GETATTR_BASIC }):int(5) == (ninep.S_IFLNK | 0x1ff))
@@ -506,5 +528,7 @@ local function test_the_messages_of_9p2000_l(tmp: string)
       kinds[#kinds + 1] = ("%s %d"):format(entry.name, entry.type)
     end
     assert(table.concat(kinds, ",") == "d 4,link 10,new 8,two 10", table.concat(kinds, ","))
+    -- This one ends with the connection.
+    assert(conn:write(ninep.encode(ninep.Tnews, 7, { 0 })))
   end)
 end

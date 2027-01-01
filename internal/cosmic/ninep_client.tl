@@ -17,6 +17,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
 local Poll = require("cosmic.poll")
+local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
@@ -1211,10 +1212,11 @@ local class Client is FileTree.Disk
       order[#order + 1] = id
     end
     local marks: mut {integer: FileTree.Mark} = {}
-    for first = 1, #order, MARKS do
+    local first, most = 1, MARKS
+    while first <= #order do
       local session, no_session, session_errno = self:connection()
       if session == nil then return nil, no_session, session_errno end
-      local last = math.min(first + MARKS - 1, #order)
+      local last = math.min(first + most - 1, #order)
       local parts: mut {string} = {}
       for i = first, last do
         parts[#parts + 1] = string.pack("<i8B", order[i]!, if ids[order[i]!] == true then 1 else 0 end)
@@ -1222,12 +1224,18 @@ local class Client is FileTree.Disk
       local reply, why, errno = session:all(session:send(function(tag: integer): string
         return ninep.encode(ninep.Tmarks, tag, { 0, table.concat(parts) })
       end))
-      if reply == nil then return nil, why, errno end
+      if reply == nil then
+        if errno ~= Socket.ENAMETOOLONG or last == first then return nil, why, errno end
+        -- Their paths are too long for one reply.
+        most = (last - first + 1) // 2
+        continue
+      end
       local text, at = reply:str(1), 1
       for i = first, last do
         local name, state, after = string.unpack("<s4s4", text, at)
         marks[order[i]!], at = { name = name, state = state }, after
       end
+      first = last + 1
     end
     return marks
   end

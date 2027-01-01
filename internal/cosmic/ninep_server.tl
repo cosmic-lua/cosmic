@@ -817,7 +817,7 @@ local class Session
     end
   end
 
-  --- Gives the marks of the files that `message` lists, in the same order.
+  --- Gives the marks of the files that `message` lists, in the same order. Their paths are those of the whole disk.
   function marks(self, disk: FileTree.Disk, message: Message)
     local text, tag = message:str(2), message.tag
     if #text % 9 ~= 0 then
@@ -965,7 +965,7 @@ local class Session
     elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tunlinkat or kind == ninep.Trenameat or
         kind == ninep.Trenamenew then
       self:names(tree, path, message)
-    elseif kind == ninep.Tmarks and tree.disk ~= nil then
+    elseif kind == ninep.Tmarks and tree.disk ~= nil and lane.root == "/" then
       self:marks(tree.disk!, message)
     elseif kind == ninep.Tnews and tree.disk ~= nil and tree.disk!.counted ~= nil then
       local disk = tree.disk!
@@ -1146,6 +1146,12 @@ local class Session
     elseif #message.values == 0 then
       -- One of a type that is not known has no fid here.
       self:refuse(message.tag, EOPNOTSUPP)
+      return
+    end
+    -- A wait for a change whose tag another request took would not end with the connection.
+    local before = self.pending[message.tag]
+    if before ~= nil and before.message.type == ninep.Tnews then
+      self:refuse(message.tag, EINVAL)
       return
     end
     local makes = message.type == ninep.Tattach or message.type == ninep.Twalk
