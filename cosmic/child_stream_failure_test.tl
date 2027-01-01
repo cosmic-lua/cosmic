@@ -160,15 +160,17 @@ end
 local function test_a_child_past_the_guard_goes_on()
   local g = assert(Signal.guard())
   assert(sys.kill(sys.getpid(), sys.SIGTERM))
-  local started, why = Child.start({ "/bin/sh", "-c", "read -r line; echo \"$line\"" }, {
+  local script = 'local sys = require("cosmic.sys"); assert(sys.write(1, assert(sys.read(0, 3))))'
+  local program = Test.cosmic({ "-e", script }, {
     timeout_ns = Clock.seconds(20), stdin = "stream", stdout = "stream", past_guard = true })
+  local started, why = Child.start(program.argv, program.options)
   assert(g:cancelled() == sys.SIGTERM)
   local h <close> = assert(started, why)
   assert(assert(h.stdin_stream):write("on\n"))
   local text, unread = assert(h.stdout_stream):read()
   local result, unwaited = h:wait()
   local _, _ = g:release()
-  assert(text == "on\n", tostring(unread))
+  assert(text == "on\n", tostring(text) .. tostring(unread))
   assert(result ~= nil and result.ok, tostring(unwaited))
 end
 
