@@ -372,8 +372,10 @@ local class VolumeFiles is MountedFiles.Files
     return names
   end
 
-  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
-    return self:make(path, "file", mode)
+  function open_new(self, path: string, _: MountedFiles.Opening, mode: integer, _: boolean): (integer) | (nil, string, integer)
+    local node, why, errno = self:make(path, "file", mode)
+    if node == nil then return nil, why, errno end
+    return node.id
   end
 
   function open(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)
@@ -434,7 +436,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Makes a file with the bytes `data` at `path`, in the place of the file that is there. Who has that one open keeps it.
   function replace(self, path: string, mode: integer, data: string): (true) | (false, string, integer)
-    return self:change(function(db: Files): (string, integer) | (nil)
+    return self:change({ path }, nil, function(db: Files): (string, integer) | (nil)
       if #data > (PIECE << PIECE_BITS) then return refused(EFBIG) end
       local at = now()
       local there, find_why, find_errno = self:find(path)

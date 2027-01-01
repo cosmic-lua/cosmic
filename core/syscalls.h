@@ -1339,7 +1339,7 @@ COSMIC_SYSCALL(lock_holder, 3);
  * --- Only the close of this open file, or "unlock", releases it. It is never waited for: EAGAIN if another lock is in the way. An exclusive lock needs a descriptor open for
  * --- writing and a shared one a descriptor open for reading, EBADF otherwise. ENOSYS in a web page.
  * ---@param fd integer the descriptor, open on the file to lock
- * ---@param how string "exclusive", "shared" or "unlock"
+ * ---@param how string "exclusive", "shared" or "unlock", or "test", which takes none: EAGAIN if another has a lock there, this process's own of `F_SETLK` included
  * ---@param start integer the first byte, from the file's start
  * ---@param length integer how many bytes, 0 for all from `start` on
  * ---@return boolean ok false on failure

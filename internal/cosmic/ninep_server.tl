@@ -375,7 +375,7 @@ local class Session
       return
     end
     lane.path, lane.root, lane.tree, lane.user = path, path, tree, user
-    lane.id, lane.root_id = look.id, look.id
+    lane.id, lane.root_id, lane.is_link = look.id, look.id, false
     local qid = self:qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
