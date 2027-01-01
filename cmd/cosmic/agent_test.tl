@@ -21,6 +21,7 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local agent = require("cmd.cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local Factotum = require("cosmic.service.factotum")
 local Keys = require("cosmic.agent.keys")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
@@ -544,13 +545,26 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   home = scratch()
   local secret <const> = "sk-proj-0123456789abcdef"
   local kept = cli({ "key", "openai" }, {}, {}, { " " .. secret .. " " })
-  assert(kept.code == 0 and kept.out:find("agent-keys.json", 1, true) ~= nil and not (kept.out .. kept.err):find(secret, 1, true),
+  assert(kept.code == 0 and kept.out:find("keys.db", 1, true) ~= nil and not (kept.out .. kept.err):find(secret, 1, true),
     kept.out .. kept.err)
-  assert(assert(Fs.read(home .. "/.config/cosmic/agent-keys.json")) == '{"openai":"' .. secret .. '"}\n')
+  -- A host has one key, which nothing replaces.
+  local again = cli({ "key", "openai" }, {}, {}, { secret .. "9" })
+  assert(again.code == Flags.UNDONE and again.err:find("cosmic agent key openai --clear", 1, true) ~= nil, again.err)
+  assert(assert(Keys.unset(home .. "/.config/cosmic/keys.db", function(_: string): string?
+    return nil
+  end))["OPENAI_API_KEY"] == secret)
   local listed = cli({ "key" }, KEYED, {})
   assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. home ..
-      "/.config/cosmic/agent-keys.json\ngemini: none\nopenrouter: none\ngithub: none", listed.out)
+      "/.config/cosmic/keys.db\ngemini: none\nopenrouter: none\ngithub: none", listed.out)
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
+  -- A key of another host is for the programs of a machine.
+  assert(cli({ "key", "Api.example.com:443" }, {}, {}, { "a-key-of-any-form" }).code == 0)
+  local hosts = cli({ "key" }, {}, {}).out
+  assert(hosts:find("github: none\napi.example.com: kept in ", 1, true) ~= nil, hosts)
+  assert(cli({ "key", "Api.example.com:443" }, {}, {}, {}).err:find("has a key already", 1, true) ~= nil)
+  assert(cli({ "key", "api.example.com", "--clear" }, {}, {}).code == 0)
+  local short = cli({ "key", "api.example.com" }, {}, {}, { "short" })
+  assert(short.code == Flags.UNDONE and short.err:find("it is not 16 to", 1, true) ~= nil, short.err)
   assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none")
   for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
       { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
@@ -738,10 +752,10 @@ local function test_a_kept_sign_in_to_github_is_a_runs_token()
   local app <const> = "Iv23liExample"
   local sign_in = assert(Json.encode({ client = app,
     token = GithubDevice.encode({ token = "ghu_0123456789", refresh = "ghr_0123456789" }) }))
-  local path = assert(Keys.path(function(name: string): string?
+  local path = assert(Factotum.path(function(name: string): string?
     return if name == "HOME" then home else nil end
   end))
-  assert(Keys.keep(path, Keys.GITHUB, sign_in))
+  assert(Keys.change_sign_in(path, function(_: string): string return sign_in end))
   local listed = cli({ "key" }, {}, {})
   assert(listed.out:find("github: signed in, kept in ", 1, true) ~= nil and listed.out:find("ghu_", 1, true) == nil, listed.out)
   local by_env = cli({ "key" }, { GITHUB_TOKEN = "t" }, {})
@@ -752,8 +766,8 @@ local function test_a_kept_sign_in_to_github_is_a_runs_token()
   local own = cli({ "prompt" }, { GITHUB_APP_CLIENT_ID = "c" }, {})
   assert(own.code == Flags.UNDONE and own.err:find("GITHUB_APP_KEY_FILE", 1, true) ~= nil, own.err)
   -- One that ended is told, and the run goes on without.
-  assert(Keys.keep(path, Keys.GITHUB, assert(Json.encode({ client = app,
-    token = GithubDevice.encode({ token = "ghu_0123456789", expires_at = 1000 }) }))))
+  local over = assert(Json.encode({ client = app, token = GithubDevice.encode({ token = "ghu_0123456789", expires_at = 1000 }) }))
+  assert(Keys.change_sign_in(path, function(_: string): string return over end))
   local ended = cli({ "prompt" }, {}, {})
   assert(ended.code == 0 and ended.out:find("Host.git_push", 1, true) == nil and
       ended.err:find("cosmic agent key github", 1, true) ~= nil, ended.err)
@@ -811,7 +825,7 @@ local function test_the_model_or_the_keys_choose_the_provider()
 
   -- A kept key signs too, after any that the environment holds, and no program that the tools start is given it.
   for provider, key in pairs({ anthropic = "sk-ant-0123456789abcdef", openrouter = "sk-or-v1-0123456789abcdef" }) do
-    assert(Keys.keep(home .. "/.config/cosmic/agent-keys.json", provider, key))
+    assert(Keys.add(home .. "/.config/cosmic/keys.db", Keys.HOSTS[provider]!, key))
   end
   url, by = asked({ "ask", "x" }, {})
   assert(by == "sk-ant-0123456789abcdef " .. Models.id("opus"), by)
@@ -826,8 +840,8 @@ local function test_the_model_or_the_keys_choose_the_provider()
   -- No grant gives the tools the file, nor the one that a link in its place leads to.
   local elsewhere = scratch()
   assert(cli({ "policy", "--grant", elsewhere .. ":r" }, {}, {}).code == 0)
-  assert(Fs.rename(home .. "/.config/cosmic/agent-keys.json", elsewhere .. "/keys.json"))
-  assert(Fs.symlink(elsewhere .. "/keys.json", home .. "/.config/cosmic/agent-keys.json"))
+  assert(Fs.rename(home .. "/.config/cosmic/keys.db", elsewhere .. "/keys.json"))
+  assert(Fs.symlink(elsewhere .. "/keys.json", home .. "/.config/cosmic/keys.db"))
   for _, dir in ipairs({ home .. "/.config", elsewhere }) do
     local policed = cli({ "policy", "--grant", dir .. ":r" }, {}, {})
     assert(policed.code ~= 0, policed.out)

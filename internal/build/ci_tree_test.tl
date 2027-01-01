@@ -96,6 +96,8 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["internal/build/observed_verdicts_tool_test.tl"] = { GITHUB_ACTIONS = true },
   ["internal/build/check_memo_test.tl"] = { GITHUB_ACTIONS = true },
   ["cosmic/env.tl"] = { GITHUB_ACTIONS = true },
+  -- It hands the variables in as a table.
+  ["cosmic/agent/keys_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true },
   -- `cosmic git` reads the token where a person runs it; its test hands one in. Its help names the variable.
   ["cmd/cosmic/git.tl"] = { GITHUB_TOKEN = true },
   ["cmd/cosmic/help/git.tl"] = { GITHUB_TOKEN = true },

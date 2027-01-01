@@ -53,11 +53,15 @@ export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 ```
 
 You can also let the agent store the key. `cosmic agent key anthropic`
-asks for the key without showing it. It writes the key to a file that
-only you can read and that the agent's sandboxed tools cannot.
-`cosmic agent key` lists which keys are set, and
-`cosmic agent key anthropic --clear` removes one. `cosmic agent key`
-also takes `openai`, `gemini` and `openrouter`.
+asks for the key without showing it. It keeps the key in
+`~/.config/cosmic/keys.db`, which only you can read and the agent's
+sandboxed tools cannot. `cosmic agent key` lists which keys are set, and
+`cosmic agent key anthropic --clear` removes one. A new key does not
+replace the one that is there, so remove that one first.
+`cosmic agent key` also takes `openai`, `gemini` and `openrouter`, and
+the name of a host, such as `api.example.com`. The programs of
+`cosmic machine` can use all of these keys without seeing them
+([`cosmic.service.factotum`]).
 
 `cosmic agent key github` signs in to GitHub with a code, so the agent
 can push branches and open pull requests as you where cosmic's GitHub
@@ -856,6 +860,7 @@ to the host's root, so do this only on a machine you can lose.
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
+[`cosmic.service.factotum`]: ../../cosmic/service/factotum.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.check`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl

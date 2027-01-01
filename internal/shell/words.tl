@@ -6,6 +6,7 @@ local Choice = require("cosmic.agent.choice")
 local Clock = require("cosmic.clock")
 local Complete = require("internal.shell.complete")
 local Defer = require("cosmic.defer")
+local Factotum = require("cosmic.service.factotum")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Keys = require("cosmic.agent.keys")
@@ -53,12 +54,12 @@ local class Prompt
       if (env[Keys.VARIABLES[provider] or ""] or "") ~= "" then self.on = true end
     end
     if not self.on and Auth.from(get, "") ~= nil then self.on = true end
-    local path = Keys.path(get)
+    local path = Factotum.path(get)
     if self.on or path == nil then return end
-    local kept, _ = Keys.read(path)
+    local kept, _ = Keys.listed(path)
     if kept == nil then return end
     for _, provider in ipairs(Keys.PROVIDERS) do
-      if kept[provider] ~= nil then self.on = true end
+      if kept[Keys.HOSTS[provider]!] == "header" then self.on = true end
     end
   end
 
