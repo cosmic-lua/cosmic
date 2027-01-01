@@ -246,7 +246,7 @@ local LIST <const> = [[query($owner: String!, $name: String!, $after: String) { 
     pageInfo { hasNextPage endCursor } nodes { ...Fields ]] .. RECENT .. " } } } }\n" .. FIELDS
 
 local DETAIL <const> = [[
-fragment Detail on PullRequest { ...Fields body mergeable baseRefOid
+fragment Detail on PullRequest { ...Fields body mergeable baseRefOid ]] .. RECENT .. [[
   talk: timelineItems(first: 100, after: $talk, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
     pageInfo { hasNextPage endCursor } ]] .. ITEMS .. [[ }
   all: statusCheckRollup { contexts(first: 100, after: $checks) { pageInfo { hasNextPage endCursor } nodes {
@@ -260,8 +260,6 @@ local ONE <const> = [[query($owner: String!, $name: String!, $number: Int!, $tal
 
 --- The most pull requests that one query of [`Client.some`] names.
 local SOME <const> = 50
---- How many of the newest texts a [`Pull`] has.
-local RECENTLY <const> = 30
 
 --- What the count of a state means for the whole. Every other state has not ended.
 local ENDED <const>: {string: string} = {
@@ -305,14 +303,14 @@ local function said_of(items: {Item}): mut {Said}
   return out
 end
 
-local function pull_of(node: Node, recent: {Said}, checks_why: string?): Pull
-  local review = node.reviewDecision
+local function pull_of(node: Node, checks_why: string?): Pull
+  local review, recent = node.reviewDecision, node.recent
   return {
     key = node.id, number = node.number, title = node.title, open = node.state == "OPEN", draft = node.isDraft,
     merged = node.state == "MERGED", at = node.createdAt, changed = node.updatedAt, edited = node.lastEditedAt,
     by = login_of(node.author), url = node.url, head = node.headRefName, base = node.baseRefName, commit = node.headRefOid,
     review = if review ~= nil then review:lower() else nil end, checks = checks_of(node.counts), checks_why = checks_why,
-    recent = recent,
+    recent = if recent ~= nil then said_of(recent.nodes) else {} end,
   }
 end
 
@@ -349,6 +347,11 @@ local function lacking(what: string, errors: {Github.GraphqlError}): (nil, Failu
   return nil, Failure.coded("github: " .. (if first ~= nil then first.message else what .. " is not in the reply" end), 200)
 end
 
+--- Returns the Failure for a reply that is not as GitHub describes it.
+local function misfit(unfit: Failure): Failure
+  return Failure.coded("github: " .. unfit.message, 200)
+end
+
 --- A detail of which there may be more pages.
 local record Part
   detail: Detail
@@ -364,9 +367,9 @@ end
 local function part_of(value: Json.Value?, errors: {Github.GraphqlError}): (Part) | (nil, Failure)
   if value == nil then return lacking("the pull request", errors) end
   local node, unfit = NODE:into(value)
-  if node == nil then return nil, Failure.within(unfit, "github") end
+  if node == nil then return nil, misfit(unfit) end
   local more, unfit_more = MORE:into(value)
-  if more == nil then return nil, Failure.within(unfit_more, "github") end
+  if more == nil then return nil, misfit(unfit_more) end
   local said = said_of(more.talk.nodes)
   local checks: mut {Check} = {}
   local all = more.all
@@ -377,7 +380,7 @@ local function part_of(value: Json.Value?, errors: {Github.GraphqlError}): (Part
   end
   return {
     detail = {
-      pull = pull_of(node, {}, checks_refused(errors)), body = (more.body:gsub("\r\n", "\n")),
+      pull = pull_of(node, checks_refused(errors)), body = (more.body:gsub("\r\n", "\n")),
       mergeable = if more.mergeable == "MERGEABLE" then true elseif more.mergeable == "CONFLICTING" then false else nil end,
       base_commit = more.baseRefOid, said = said, checks = checks,
     },
@@ -385,10 +388,22 @@ local function part_of(value: Json.Value?, errors: {Github.GraphqlError}): (Part
   }
 end
 
+--- Returns `why`, with the code 503 if it has none because no answer came.
+local function unanswered(why: Failure): Failure
+  return if why.code ~= nil then why else Failure.coded(why.message, 503) end
+end
+
 --- What asks GitHub, for the person whose token it has.
 local class Client
   token: string
   opts: Github.Options
+
+  --- Sends `query` with `variables`. The `code` of a Failure is 503 if no answer came.
+  function ask(self, query: string, variables: {string: Json.Value}): (Github.GraphqlReply) | (nil, Failure)
+    local reply, why = Github.graphql(self.token, query, variables, self.opts)
+    if reply == nil then return nil, unanswered(why) end
+    return reply
+  end
 
   --- Returns the open pull requests of `repo`.
   function list(self, repo: Github.Repository): (Listed) | (nil, Failure)
@@ -397,16 +412,15 @@ local class Client
     while true do
       local variables: mut {string: Json.Value} = { owner = repo.owner, name = repo.name }
       if after ~= nil then variables["after"] = after end
-      local reply, why = Github.graphql(self.token, LIST, variables, self.opts)
+      local reply, why = self:ask(LIST, variables)
       if reply == nil then return nil, why end
       local value = reply.data["repository"]
       if value == nil then return lacking("the repository", reply.errors) end
       local got, unfit = REPOSITORY:into(value)
-      if got == nil then return nil, Failure.within(unfit, "github") end
+      if got == nil then return nil, misfit(unfit) end
       local refused = checks_refused(reply.errors)
       for _, node in ipairs(got.pullRequests.nodes) do
-        local recent = node.recent
-        local pull = pull_of(node, if recent ~= nil then said_of(recent.nodes) else {} end, refused)
+        local pull = pull_of(node, refused)
         pulls[#pulls + 1] = pull
       end
       after = next_of(got.pullRequests.pageInfo)
@@ -426,8 +440,8 @@ local class Client
       for i = first, math.min(first + SOME - 1, #numbers) do
         asked[#asked + 1] = ("p%d: pullRequest(number: %d) { ...Fields %s }"):format(numbers[i]!, numbers[i]!, RECENT)
       end
-      local reply, why = Github.graphql(self.token, "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { " ..
-          table.concat(asked, " ") .. " } }\n" .. FIELDS, { owner = repo.owner, name = repo.name }, self.opts)
+      local reply, why = self:ask("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { " ..
+          table.concat(asked, " ") .. " } }\n" .. FIELDS, { owner = repo.owner, name = repo.name })
       if reply == nil then return nil, why end
       local repository = Json.object_of(reply.data["repository"])
       if repository == nil then return lacking("the repository", reply.errors) end
@@ -436,9 +450,8 @@ local class Client
         local value = repository["p" .. tostring(numbers[i]!)]
         if value ~= nil then
           local node, unfit = NODE:into(value)
-          if node == nil then return nil, Failure.within(unfit, "github") end
-          local recent = node.recent
-          local pull = pull_of(node, if recent ~= nil then said_of(recent.nodes) else {} end, refused)
+          if node == nil then return nil, misfit(unfit) end
+          local pull = pull_of(node, refused)
           pulls[#pulls + 1] = pull
         end
       end
@@ -453,7 +466,7 @@ local class Client
     local variables: mut {string: Json.Value} = { owner = repo.owner, name = repo.name, number = number }
     local asks_talk, asks_checks = true, true
     while true do
-      local reply, why = Github.graphql(self.token, ONE, variables, self.opts)
+      local reply, why = self:ask(ONE, variables)
       if reply == nil then return nil, why end
       local part, unread = part_of((Json.object_of(reply.data["repository"]) or {})["pullRequest"], reply.errors)
       if part == nil then return nil, unread end
@@ -465,11 +478,7 @@ local class Client
       local talk, later = part.talk, part.checks
       asks_talk, asks_checks = asks_talk and talk ~= nil, asks_checks and later ~= nil
       if not asks_talk and not asks_checks then
-        local recent: mut {Said} = {}
-        for i, text in ipairs(said) do
-          if i > #said - RECENTLY then recent[#recent + 1] = text end
-        end
-        return { ...part.detail, pull = { ...part.detail.pull, recent = recent }, said = said, checks = checks }
+        return { ...part.detail, said = said, checks = checks }
       end
       if talk ~= nil then variables["talk"] = talk end
       if later ~= nil then variables["checks"] = later end
@@ -478,7 +487,7 @@ local class Client
 
   --- Returns the login of the person, and how many points are left in this hour.
   function person(self): (string, integer) | (nil, Failure)
-    local reply, why = Github.graphql(self.token, "{ viewer { login } rateLimit { remaining } }", {}, self.opts)
+    local reply, why = self:ask("{ viewer { login } rateLimit { remaining } }", {})
     if reply == nil then return nil, why end
     local login = Json.string_of((Json.object_of(reply.data["viewer"]) or {})["login"])
     if login == nil then return lacking("the login", reply.errors) end
@@ -510,7 +519,7 @@ local class Client
     local page = 1
     while true do
       local reply, why = Github.api("GET", ("%s?per_page=100&page=%d"):format(path, page), self.token, self.opts)
-      if reply == nil then return nil, why end
+      if reply == nil then return nil, unanswered(why) end
       local list = Json.array_of(reply[name]) or {}
       for _, value in ipairs(list) do
         out[#out + 1] = Json.object_of(value) or {}

@@ -84,12 +84,14 @@ local KEPT <const> = Clock.hours(24 * 30)
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]). `object` is a [`GithubPulls.Pull`] and `detail` a
 --- [`GithubPulls.Detail`]. `seen` is when `detail` came, and `fresh` is that time too, or 0 if it changed since then.
---- `diff_of` names the commits that `diff` is the change of.
+--- `diff_of` names the commits that `diff` is the change of. `given` has the repositories that
+--- the person gave the app, as `owner/name`.
 local STEPS <const>: {Sqlite.Migration} = { [[
 CREATE TABLE repositories (name TEXT PRIMARY KEY, object TEXT NOT NULL, listed INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 CREATE TABLE pulls (repository TEXT NOT NULL, number INTEGER NOT NULL, open INTEGER NOT NULL, object TEXT NOT NULL,
   detail TEXT, seen INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, diff_of TEXT, diff BLOB,
   PRIMARY KEY (repository, number)) STRICT;
+CREATE TABLE given (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 ]] }
 
 local type Pull = GithubPulls.Pull
@@ -124,10 +126,16 @@ local record Flight
   ended: Poll.Notifier
 end
 
+--- Returns whether what came at `ns` must be asked for again. A time to come is from a clock that was set back.
+local function is_old(ns: integer): boolean
+  local age = Clock.now_ns() - ns
+  return age < 0 or age >= FRESH
+end
+
 --- Returns whether GitHub gave no answer, so that the copy is the best there is.
 local function unreachable(why: Failure): boolean
   local code = why.code
-  return why.kind ~= "cancelled" and (code == nil or code == 429 or code >= 500)
+  return code ~= nil and (code == 429 or code >= 500)
 end
 
 --- Returns `why` for a person, who may need to sign in.
@@ -204,8 +212,7 @@ local class Copy
   db: Sqlite.Handle
   --- The requests that are under way, by what they are for.
   flights: mut {string: Flight}
-  --- The repositories that the person gave the app, as `owner/name`, and when GitHub said so.
-  mut given: {string}
+  --- When GitHub said which repositories the person gave the app.
   mut given_at: integer
   --- The text of the file `status` at the top, and when GitHub said so.
   mut person: string
@@ -245,7 +252,10 @@ local class Copy
     if row == nil and unread ~= nil then return nil, unread end
     local before = if row ~= nil then row:text(1) else nil end
     if before ~= nil and assert(Shape.decode_into(before, PULL.spec)).changed > pull.changed then
-      return true
+      if detail == nil then return true end
+      -- What is older is better than nothing. The next read asks again.
+      return self.db:run("UPDATE pulls SET detail = ?3, seen = ?4, fresh = 0 WHERE repository = ?1 AND number = ?2 AND detail IS NULL",
+        { name, { integer = pull.number }, assert(Json.encode_any(detail)), { integer = Clock.now_ns() } })
     end
     local object = assert(Json.encode_any(pull))
     local open = if pull.open then 1 else 0 end
@@ -300,7 +310,7 @@ local class Copy
   function open_pulls(self, name: string, repo: Github.Repository): ({Pull}) | (nil, Failure)
     local listed, unread = self:listed(name)
     if listed == nil then return nil, unread end
-    if Clock.now_ns() - listed >= FRESH then
+    if is_old(listed) then
       local done, why = self:once(name, function(): (true) | (nil, Failure)
         return self:list(name, repo)
       end)
@@ -326,7 +336,7 @@ local class Copy
   function detail(self, name: string, repo: Github.Repository, number: integer): (Detail, integer) | (nil, Failure)
     local old, old_seen, fresh = self:kept(name, number)
     if old == nil then return nil, old_seen end
-    if old ~= false and Clock.now_ns() - fresh < FRESH then return old, old_seen end
+    if old ~= false and not is_old(fresh) then return old, old_seen end
     local done, why = self:once(("%s#%d"):format(name, number), function(): (true) | (nil, Failure)
       local detail, unasked = self.client:one(repo, number)
       if detail == nil then return nil, unasked end
@@ -363,25 +373,43 @@ local class Copy
 
   --- Returns the repositories that the person gave the app, as `owner/name`.
   function repositories(self): ({string}) | (nil, Failure)
-    if Clock.now_ns() - self.given_at >= FRESH then
-      local done, why = self:once("", function(): (true) | (nil, Failure)
+    local asked, why: true?, Failure? = true, nil
+    if is_old(self.given_at) then
+      asked, why = self:once("", function(): (true) | (nil, Failure)
         local names, unasked = self.client:repositories()
         if names == nil then return nil, unasked end
-        self.given, self.given_at = names, Clock.now_ns()
+        local kept, unkept = self.db:transact(function(): (true) | (nil, Failure)
+          local cleared, uncleared = self.db:run("DELETE FROM given")
+          if cleared == nil then return nil, uncleared end
+          for _, name in ipairs(names) do
+            local put, unput = self.db:run("INSERT OR IGNORE INTO given (name) VALUES (?1)", { name })
+            if put == nil then return nil, unput end
+          end
+          return true
+        end)
+        if kept == nil then return nil, unkept end
+        self.given_at = Clock.now_ns()
         return true
       end)
-      if done == nil and (self.given_at == 0 or not unreachable(why)) then
-        return nil, for_person(why)
-      end
     end
-    return self.given
+    local names, unread = self.db:map("SELECT name FROM given ORDER BY name", {}, function(row: Sqlite.Row): string
+      return row:text(1)
+    end)
+    if names == nil then return nil, unread end
+    if why ~= nil and asked == nil and (#names == 0 or not unreachable(why)) then
+      return nil, for_person(why)
+    end
+    return names
   end
 
   --- Returns the file `status` at the top.
   function status(self): (string) | (nil, Failure)
-    if Clock.now_ns() - self.person_at >= FRESH then
+    if is_old(self.person_at) then
       local login, left = self.client:person()
-      if login == nil then return nil, left end
+      if login == nil then
+        if self.person_at > 0 and unreachable(left) then return self.person end
+        return nil, left
+      end
       self.person_at = Clock.now_ns()
       self.person = line_of({ login = login, left = left, seen = time_text(self.person_at) })
     end
@@ -542,7 +570,7 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
   end
   local copy: Copy = {
     client = GithubPulls.client(given.token or TOKEN, { timeout_ns = ANSWER, request = given.request }),
-    db = db, flights = {}, given = {}, given_at = 0, person = "", person_at = 0,
+    db = db, flights = {}, given_at = 0, person = "", person_at = 0,
   }
   return {
     at = Service.folder({
@@ -562,7 +590,7 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
         return out
       end,
       find = function(owner: string): Service.At?
-        return if owner:find("^%w[%w-]*$") ~= nil then owner_folder(copy, owner) else nil end
+        return if owner:find("^%w[%w_-]*$") ~= nil then owner_folder(copy, owner) else nil end
       end,
     }),
     close = function(): (true) | (nil, Failure) return db:close() end,

@@ -298,7 +298,7 @@ function Github.repository(url: string, enterprise?: {string}): (Github.Reposito
   if host == nil or path == nil or not known then
     return refuse("not a " .. where .. " repository URL: " .. shown)
   end
-  local owner, name = path:match("^([%w%-]+)/([%w%-_.]+)/*$")
+  local owner, name = path:match("^([%w%-_]+)/([%w%-_.]+)/*$")
   if owner == nil or name == nil then
     return refuse("not a " .. where .. " repository URL: " .. shown)
   end
@@ -589,7 +589,8 @@ end
 
 --- Sends `query` with `variables` to GitHub's GraphQL API and returns the reply. GitHub answers no query without a token.
 --- A reply can have a result for one part of the query and an error for another, so look at `errors` too. Fails if the
---- reply has no result at all. The `code` of a Failure is then the status: 200 if GitHub refused the query, and 401 if there is no token or a wrong one.
+--- reply has no result at all. The `code` of a Failure is then the status: 200 if GitHub refused the query, 401 if there is no token or
+--- a wrong one, and 429 if the limit of the hour is reached. It is nil if no answer came.
 function Github.graphql(token: string, query: string, variables: {string: Json.Value},
                         opts: Github.Options): (Github.GraphqlReply) | (nil, Failure)
   local label = "POST /graphql"
@@ -597,13 +598,19 @@ function Github.graphql(token: string, query: string, variables: {string: Json.V
   if response == nil then return nil, trouble end
   if response.status ~= 200 then
     local refusal = Github.refusal(label, response)
-    -- A request without a token gets 403, and a limit of 0 requests.
-    local none = response.status == 403 and response.headers["x-ratelimit-limit"] == "0"
-    return nil, if none then Failure.coded(refusal.message, 401) else refusal end
+    -- A request without a token gets 403 and a limit of 0 requests. One after the last of the hour can get 403 too.
+    local limit, left = response.headers["x-ratelimit-limit"], response.headers["x-ratelimit-remaining"]
+    if response.status == 403 and limit == "0" then
+      return nil, Failure.coded(refusal.message, 401)
+    end
+    if response.status == 403 and left == "0" then
+      return nil, Failure.coded(refusal.message, 429)
+    end
+    return nil, refusal
   end
   local reply, bad = Json.decode_object(response.body)
   if reply == nil then
-    return refuse(label .. ": the reply is not a JSON object: " .. tostring(bad))
+    return nil, Failure.coded("github: " .. label .. ": the reply is not a JSON object: " .. tostring(bad), 200)
   end
   local errors: mut {Github.GraphqlError} = {}
   local words: mut {string} = {}
@@ -619,7 +626,9 @@ function Github.graphql(token: string, query: string, variables: {string: Json.V
   end
   local data = Json.object_of(reply["data"])
   if data == nil then
-    return nil, Failure.coded("github: " .. label .. ": " .. (if #words > 0 then table.concat(words, ": ") else "no data" end), 200)
+    local first = errors[1]
+    local code = if first ~= nil and first.kind == "RATE_LIMITED" then 429 else 200 end
+    return nil, Failure.coded("github: " .. label .. ": " .. (if first ~= nil then table.concat(words, ": ") else "no data" end), code)
   end
   return { data = data, errors = errors }
 end

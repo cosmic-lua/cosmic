@@ -3,7 +3,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local Github = require("cosmic.github")
+local type Github = require("cosmic.github")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Time = require("cosmic.time")
@@ -51,7 +51,7 @@ local class Fake
   pulls: mut {Pull}
   --- What was asked, a line for each request.
   asked: mut {string}
-  --- The status that each request gets instead of an answer, or 0 for no connection.
+  --- The status that each request gets instead of an answer, 0 for no connection, or 200 for a reply that nobody can read.
   mut fails?: integer
   --- Whether the token may not read checks.
   mut no_checks: boolean
@@ -73,11 +73,6 @@ local class Fake
     local said: Text = { key = ("T%d_%d"):format(pull.number, #pull.texts + 1), at = now(), by = by, text = text, state = state }
     pull.texts[#pull.texts + 1] = said
     pull.changed = now()
-  end
-
-  --- Returns the options of the service that asks this fake.
-  function options(self): Github.Options
-    return { timeout_ns = Clock.seconds(30), request = self:requests() }
   end
 
   --- Returns what answers requests.
@@ -217,12 +212,11 @@ local class Fake
       headRefName = pull.head, headRefOid = pull.commit, baseRefName = pull.base, baseRefOid = ("b"):rep(40), mergeable = "MERGEABLE",
       author = { login = "me" }, recent = { nodes = Json.array(texts) }, talk = self:page_of(texts, variables["talk"]),
     }
-    local edited = pull.edited
-    if edited ~= nil then out["lastEditedAt"] = edited end
-    if #pull.checks > 0 and not self.no_checks then
-      out["counts"] = { contexts = { checkRunCountsByState = Json.array(counts) } }
-      out["all"] = { contexts = self:page_of(contexts, variables["checks"]) }
-    end
+    -- GitHub gives null for what is not there.
+    out["lastEditedAt"], out["reviewDecision"] = pull.edited or Json.null, Json.null
+    local checks = #pull.checks > 0 and not self.no_checks
+    out["counts"] = if checks then { contexts = { checkRunCountsByState = Json.array(counts) } } else Json.null end
+    out["all"] = if checks then { contexts = self:page_of(contexts, variables["checks"]) } else Json.null end
     return out
   end
 end

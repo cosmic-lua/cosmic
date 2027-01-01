@@ -169,6 +169,7 @@ local function test_the_copy_is_read_while_github_cannot_be_reached(tmp: string)
   local seen = ""
   served(tmp, fake, function(_: string, pulls: string)
     assert(Fs.read(pulls .. "/index"))
+    assert(Fs.list(pulls .. "/../../.."))
     seen = assert(Json.string_of(object_in(pulls .. "/7001/status")["seen"]))
   end)
   -- Also by a service that starts later.
@@ -180,7 +181,13 @@ local function test_the_copy_is_read_while_github_cannot_be_reached(tmp: string)
       same(object_in(pulls .. "/index")["id"], '"7001"')
       assert(Fs.read(pulls .. "/8/title") == nil)
     end
-    -- An answer that refuses is an answer.
+    same(assert(Fs.list(pulls .. "/../../..")), '["README","o","p","status"]')
+    -- An answer that refuses or that cannot be read is an answer.
+    fake.fails = 200
+    for _, name in ipairs({ "7001/title", "index" }) do
+      local _, unread = Fs.read(pulls .. "/" .. name)
+      assert(tostring(unread):find("Bad luck", 1, true) == nil and tostring(unread):find("no data", 1, true) ~= nil, tostring(unread))
+    end
     fake.fails = 403
     local _, why = Fs.read(pulls .. "/7001/title")
     assert(tostring(why):find("Bad luck", 1, true) ~= nil, tostring(why))
@@ -189,6 +196,19 @@ local function test_the_copy_is_read_while_github_cannot_be_reached(tmp: string)
       local _, unsigned = Fs.read(pulls .. "/" .. name)
       assert(tostring(unsigned):find("write github.com to /mnt/factotum/signin", 1, true) ~= nil, tostring(unsigned))
     end
+  end)
+end
+
+local function test_a_server_of_github_behind_the_list_is_read(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local pull = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Clock.sleep(Clock.seconds(2)))
+    pull.changed = GithubPullsFixture.now()
+    assert(Fs.read(pulls .. "/index"))
+    pull.changed = pull.at
+    same(Fs.read(pulls .. "/7001/title"), [["one\n"]])
   end)
 end
 
@@ -224,6 +244,15 @@ local function test_all_but_the_checks_is_read_without_permission_for_them(tmp: 
     local _, why = Fs.read(pulls .. "/7001/checks/index")
     assert(tostring(why):find("GitHub does not give the checks: Resource not accessible by integration", 1, true) ~= nil, tostring(why))
   end)
+end
+
+local function test_a_query_after_the_last_of_the_hour_is_limited()
+  local reply: Http.Reply = { status = 200, body = '{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}', headers = {} }
+  local opts: Github.Options = { timeout_ns = Clock.seconds(1), request = function(_: string, _: string, _: Http.RequestOptions): Http.Reply
+    return reply
+  end }
+  local _, why = Github.graphql("t", "{viewer{login}}", {}, opts)
+  assert(why!.code == 429, tostring(why))
 end
 
 local function test_a_query_without_a_token_is_not_signed_in()
