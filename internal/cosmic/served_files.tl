@@ -3,6 +3,7 @@
 --- ([`./internal/cosmic/ninep_client.tl`]).
 
 local disk_files = require("internal.cosmic.disk_files")
+local drafts = require("internal.cosmic.drafts")
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local type Net = require("cosmic.net")
@@ -16,38 +17,6 @@ local type Opening = MountedFiles.Opening
 
 local function refused(errno: integer): string, integer
   return sys.errno_message(errno), errno
-end
-
---- A new file that has no place among the served ones until a rename gives its bytes to one of them. It is open as any
---- other is, but nobody else sees it.
-local class Draft is FileTree.Open
-  is_dir: boolean
-  mode: integer
-  bytes: FileTree.Bytes
-
-  function look(self): (FileTree.Look) | (nil, string, integer)
-    return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true }
-  end
-
-  function read(self, at: integer, count: integer): (string) | (nil, string, integer)
-    return self.bytes:read(at, count)
-  end
-
-  function write(self, at: integer, data: string): (true) | (false, string, integer)
-    return self.bytes:write(at, data)
-  end
-
-  function resize(self, size: integer): (true) | (false, string, integer)
-    return self.bytes:resize(size)
-  end
-
-  function sync(self): (true) | (false, string, integer)
-    return true
-  end
-
-  function close(self, _: boolean): (true) | (false, string, integer)
-    return true
-  end
 end
 
 --- The directory that a program starts in, as the program that started this one had it.
@@ -94,17 +63,15 @@ local class ServedFiles is MountedFiles.Files
   --- The number every [`sys.Stat`] of a file here has as its device.
   device: integer
   tree: FileTree.Tree
-  drafts: mut {string: Draft}
+  drafts: mut {string: drafts.Draft}
   handles: mut {integer: Handle}
   mut last: integer
-  --- Whether the directory closes, before the programs closed its files.
-  mut ended: boolean
 
   function node_of(self, path: string, look: FileTree.Look): Node
     local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
     return {
       id = FileTree.number_of(path), path = path, kind = look.kind, mode = look.mode, size = look.size, modified = now,
-      changed = now, target = look.target or "",
+      changed = now, target = look.target or "", on_disk = false,
     }
   end
 
@@ -179,7 +146,7 @@ local class ServedFiles is MountedFiles.Files
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
     if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
-    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, where = nil, locks = nil }
+    self.drafts[path] = drafts.new(mode)
     return self:found(path)
   end
 
@@ -208,6 +175,19 @@ local class ServedFiles is MountedFiles.Files
     return self.last
   end
 
+  function given(self, id: integer): FileTree.Open?
+    local handle = self.handles[id]
+    return if handle ~= nil then handle.open else nil end
+  end
+
+  function cut(self, id: integer)
+    local handle = self.handles[id]
+    if handle ~= nil and handle.lost == nil then
+      local why, errno = refused(sys.ECONNRESET)
+      handle.lost = { why = why, errno = errno }
+    end
+  end
+
   function settle(self, id: integer): (true) | (false, string, integer)
     local handle = self.handles[id]
     if handle == nil then return true end
@@ -221,7 +201,7 @@ local class ServedFiles is MountedFiles.Files
     if handle.users > 0 then return true end
     self.handles[id] = nil
     local lost = handle.lost
-    local done, why, errno = handle.open:close(lost == nil and not self.ended)
+    local done, why, errno = handle.open:close(lost == nil)
     if not done then return false, why, errno end
     if lost ~= nil then return false, lost.why, lost.errno end
     return true
@@ -290,21 +270,8 @@ local class ServedFiles is MountedFiles.Files
   function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
     local draft = self.drafts[from]
     if draft == nil then return self.tree:rename(from, to) end
-    local done, why, errno: boolean, string?, integer? = false, nil, nil
-    -- The file is emptied by the open, so a cancel must not come between that and the close.
-    ninep_client.wholly(function()
-      local open, open_why, open_errno = self.tree:open(to, { reads = false, writes = true, appends = false, empties = true })
-      if open == nil then
-        why, errno = open_why, open_errno
-        return
-      end
-      local text = draft.bytes:whole()
-      local wrote, write_why, write_errno: boolean, string?, integer? = true, nil, nil
-      if text ~= "" then wrote, write_why, write_errno = open:write(0, text) end
-      done, why, errno = open:close(wrote)
-      if not wrote then done, why, errno = false, write_why, write_errno end
-    end)
-    if not done then return false, why!, errno! end
+    local done, why, errno = drafts.give(draft, self.tree, to)
+    if not done then return false, why, errno end
     self.drafts[from] = nil
     return true
   end
@@ -358,7 +325,6 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     listen = nil,
     drafts = {},
     handles = {},
-    ended = false,
     where = nil,
     last = 0,
   }
@@ -383,9 +349,9 @@ local function address_of(fields: {string}): (Net.Address | string, integer)
   return address, math.tointeger(tonumber(fields[4])) or 0
 end
 
---- What names the disk that the process `server` serves at `address`, for other processes.
-function Module.of_disk(address: Net.Address, server: integer): string
-  return Packed.pack({ "disk", named(address, server) })
+--- What names the disk that the process `server` serves at `address`, or its `part`, for other processes.
+function Module.of_disk(address: Net.Address | string, server: integer, part?: string): string
+  return Packed.pack({ "disk", named(address, server, part) })
 end
 
 --- The files of `tree`, which this process, whose number is `server`, serves at `address` to others.
@@ -414,8 +380,9 @@ function Module.at(served: string): MountedFiles.Files
   local fields = Packed.unpack(served)
   if fields[1] == "services" then return Module.services(fields[2]!) end
   if fields[1] == "disk" then
-    local address, server = address_of(Packed.unpack(fields[2]!))
-    return disk_files.new(ninep_client.disk(address, server), served)
+    local named_disk = Packed.unpack(fields[2]!)
+    local address, server = address_of(named_disk)
+    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served)
   end
   local address, server = address_of(fields)
   return Module.away(address, server, fields[5])

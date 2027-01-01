@@ -19,6 +19,8 @@ local record Node
   modified: integer
   changed: integer
   target: string
+  --- false if it is a file of a service, and not of a disk ([`FileTree.Look`]). true if nil.
+  on_disk?: boolean
 end
 
 --- An open file, as the owner of a lock.
@@ -86,6 +88,10 @@ local interface Files
   begin_in?: function(Files, path: string): integer
   --- Counts a descriptor of the open file `id` more, or less where `by` is -1.
   count: function(Files, id: integer, by: integer): (true) | (false, string, integer)
+  --- The open file `id` as the program that serves it gives it. The field is nil for a volume.
+  given?: function(Files, id: integer): FileTree.Open?
+  --- Has the close of the open file `id` tell the program that serves it that what was written is a part. nil for a volume.
+  cut?: function(Files, id: integer)
   --- Hands on what was written to the open file `id`, where that waits for its close.
   settle: function(Files, id: integer): (true) | (false, string, integer)
   unlink: function(Files, path: string): (true) | (false, string, integer)

@@ -2425,6 +2425,26 @@ local function put(space: Space, mount: Mount)
   end)
 end
 
+--- As [`Mounts.Mounted`] has `look`.
+function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, string, integer)
+  local at, why, errno = place(path, "keep")
+  if at == nil then return nil, why, errno end
+  local files, node = at.files, at.node
+  if files ~= nil then
+    if node == nil then return nil, refused(sys.ENOENT) end
+    return files:stat(node), node.target, node.on_disk ~= false
+  end
+  local st, stat_why, stat_errno = real.lstat(at.path)
+  if st == nil then return nil, stat_why, stat_errno end
+  local target = ""
+  if st.kind == "link" then
+    local read, read_why, read_errno = real.readlink(at.path)
+    if read == nil then return nil, read_why, read_errno end
+    target = read
+  end
+  return st, target, true
+end
+
 --- Puts these functions in place of the system's, if they are not.
 local function begin()
   if Mounts.now ~= nil then return end
@@ -2457,6 +2477,21 @@ local function begin()
         names_there[#names_there + 1] = shown(first, if mount.files == nil then mount.base else first_name(inner) end)
       end
       return names_there
+    end,
+    look = VolumeCalls.look,
+    given = function(fd: integer): FileTree.Open?
+      local open = opened[fd]
+      if open == nil or open.files.given == nil then return nil end
+      return open.files:given(open.id)
+    end,
+    cut = function(fd: integer)
+      local open = opened[fd]
+      if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
+    end,
+    database_lock = function(fd: integer): string?
+      local open = opened[fd]
+      local locks = if open ~= nil then open.files.locks else nil end
+      return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
     end,
   }
 end
@@ -2942,7 +2977,7 @@ function VolumeCalls.mounted(directory: string): Files?
   return if at ~= nil and at.path == "/" then at.files else nil end
 end
 
---- Ends every descriptor of `files`. The number stays taken until its holder closes it, so none is given out twice.
+--- Ends every descriptor of `files`. What was written by one and not taken yet is a part. The number stays taken until its holder closes it, so none is given out twice.
 function VolumeCalls.close(files: Files)
   local open: mut {integer} = {}
   for fd, one in pairs(opened) do
@@ -2951,7 +2986,10 @@ function VolumeCalls.close(files: Files)
   for _, fd in ipairs(open) do
     local one = opened[fd]
     opened[fd] = nil
-    if one ~= nil then local _, _, _ = release(one) end
+    if one ~= nil then
+      if files.cut ~= nil then files:cut(one.id) end
+      local _, _, _ = release(one)
+    end
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do

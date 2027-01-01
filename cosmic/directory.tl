@@ -68,6 +68,7 @@ local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local type MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
 local ninep_address = require("internal.cosmic.ninep_address")
 local ninep_client = require("internal.cosmic.ninep_client")
@@ -84,7 +85,7 @@ local type WebSocket = require("cosmic.http.websocket")
 --- A directory that is served or mounted. Hold it in a `<close>` variable, or close it with `close`.
 local class Served
   --- The files at a path of this program; nil for those of [`Directory.listen`]. Leave them to the calls of this class.
-  files?: served_files.ServedFiles
+  files?: MountedFiles.Files
   --- What answers the programs that have the files; nil for a mount. Leave it to `close`.
   server?: ninep_server.Served
   --- The socket, where [`Directory.serve`] made one.
@@ -99,7 +100,6 @@ local class Served
     self.closed = true
     local files, server = self.files, self.server
     if files ~= nil then
-      files.ended = true
       volume_calls.close(files)
       local _ = volume_calls.unmount(files)
     end
@@ -176,6 +176,10 @@ local record Directory
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
     --- seen, not what is allowed: a program that can connect to the address can have the rest. A program under a new root in a web page or its app cannot ([`Directory.bind`]). The whole if nil. An empty one is an error.
     part?: string
+    --- Whether the server gives a disk, as [`cosmic.fs.srv`] does. Then programs here can make files, and have links, permission
+    --- bits, times and locks. Each file is as it is there at that moment: a write is there once the call returns. With
+    --- another server, no file can be made.
+    disk?: boolean
   end
 
   --- What [`Directory.bind`] takes.
@@ -701,7 +705,7 @@ local function system_path(path: string): string
 end
 
 --- Mounts `files`, which other programs serve, at `directory`.
-local function mounted(files: served_files.ServedFiles, directory: string): (Directory.Served) | (nil, Failure)
+local function mounted(files: MountedFiles.Files, directory: string): (Directory.Served) | (nil, Failure)
   local done, why, errno = volume_calls.mount(files, directory, true)
   if not done then return nil, Failure.of_errno(errno, why, directory) end
   return { files = files, server = nil, socket = nil, closed = false }
@@ -744,6 +748,9 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
       local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
       named = { ...address, path = if Wasm.here then system_path(whole) else whole end }
     end
+  end
+  if options ~= nil and options.disk == true then
+    return mounted(served_files.at(served_files.of_disk(named, 0, part)), directory)
   end
   return mounted(served_files.away(named, 0, part), directory)
 end
