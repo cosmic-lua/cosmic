@@ -1054,6 +1054,7 @@ local class Talk
         local ran, failed = starts(self.id)
         if ran == nil then coming.why = failed end
         coming.over = true
+        if self.coming == coming then self.coming = nil end
         self.came:notify_all()
       end)
     end
@@ -1062,7 +1063,6 @@ local class Talk
       if woken == nil and unwoken.kind ~= "timeout" then return nil, unwoken end
       if stopped ~= nil and stopped() then return nil, Failure.new(STOPPED) end
     end
-    if self.coming == coming then self.coming = nil end
     if self.held ~= nil then return self.held! end
     local why = coming.why
     return nil, Failure.new("the program of the agent ended" .. (if why ~= nil then ": " .. tostring(why) else "" end))
@@ -1360,9 +1360,8 @@ local class Talk
     return held
   end
 
-  --- Returns the tools of the program that has the loop, for a model with an API, and the client that has asked for them. Returns false
-  --- if none has it and this program cannot start one.
-  function machine_tools(self, stopped: function(): boolean): (Theirs | false) | (nil, Failure)
+  --- As [`window`], once that program has said what tools it has.
+  function ready(self, stopped: function(): boolean): (Held | false) | (nil, Failure)
     local tries = 0
     while true do
       tries = tries + 1
@@ -1370,29 +1369,35 @@ local class Talk
       if held == false then return false end
       if held == nil then return nil, unready end
       local found, unfound = held.client:start(stopped)
-      if found == nil then
-        if unfound.kind ~= "timeout" and not held.client.closed then return nil, unfound end
-        -- One that is gone or does not answer has the loop no more.
-        if self.held == held then self:drop_loop() end
-        if tries == 3 or stopped() then return nil, unfound end
-        continue
-      end
-      local out: mut {Tools.Tool} = {}
-      for i, tool in ipairs(found) do
-        -- Another program can have the loop by the time of a call.
-        out[i] = { ...tool, run = function(input: Tools.Object, context: Tools.Context): Tools.Result
-          local now, lost = self:window(context.stopped or stopped)
-          if now == false then
-            return { text = tool.name .. ": no window shows this conversation now, and its tools are gone", is_error = true }
-          end
-          if now == nil then
-            return { text = tool.name .. ": " .. tostring(lost), is_error = true }
-          end
-          return now.client:call(tool.name, input, context)
-        end }
-      end
-      return { tools = out, client = held.client }
+      if found ~= nil then return held end
+      if unfound.kind ~= "timeout" and not held.client.closed then return nil, unfound end
+      -- One that is gone or does not answer has the loop no more.
+      if self.held == held then self:drop_loop() end
+      if tries == 3 or stopped() then return nil, unfound end
     end
+  end
+
+  --- Returns the tools of the program that has the loop, for a model with an API, and the client that has asked for them. Returns false
+  --- if none has it and this program cannot start one.
+  function machine_tools(self, stopped: function(): boolean): (Theirs | false) | (nil, Failure)
+    local held, unready = self:ready(stopped)
+    if held == false then return false end
+    if held == nil then return nil, unready end
+    local out: mut {Tools.Tool} = {}
+    for i, tool in ipairs(held.client.found or {}) do
+      -- Another program can have the loop by the time of a call.
+      out[i] = { ...tool, run = function(input: Tools.Object, context: Tools.Context): Tools.Result
+        local now, lost = self:ready(context.stopped or stopped)
+        if now == false then
+          return { text = tool.name .. ": no window shows this conversation now, and its tools are gone", is_error = true }
+        end
+        if now == nil then
+          return { text = tool.name .. ": " .. tostring(lost), is_error = true }
+        end
+        return now.client:call(tool.name, input, context)
+      end }
+    end
+    return { tools = out, client = held.client }
   end
 
   --- Has the API answer `text`.

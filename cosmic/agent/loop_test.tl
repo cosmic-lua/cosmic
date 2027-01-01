@@ -295,6 +295,36 @@ local function test_a_stop_while_a_program_starts(tmp: string)
   end, 500)
 end
 
+--- A start that fails after a stop is no answer for the next text.
+local function test_a_start_that_fails_after_a_stop(tmp: string)
+  local starts = 0
+  Poll.run(function()
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/",
+      api = function(_: string, _: string): (Agent.Options) | (nil, Failure)
+        return { model = "opus", sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/" }
+      end,
+      loop = function(_: string): (true) | (nil, Failure)
+        starts = starts + 1
+        assert(Clock.sleep(Clock.ms(60)))
+        return nil, Failure.new("start " .. tostring(starts))
+      end,
+      service = function(name: string): (string) | (nil, Failure) return nil, Failure.new(name) end }))
+    local served <close> = assert(Directory.serve(tmp .. "/agent", agents.at))
+    local talk <const> = tmp .. "/agent/" .. begin(tmp .. "/agent", "model opus\ntools machine\n")
+    assert(Fs.write(talk .. "/cons", "a"))
+    while starts == 0 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    idle(talk)
+    assert(Clock.sleep(Clock.ms(100)))
+    assert(Fs.write(talk .. "/cons", "b"))
+    local none, why = Fs.read(talk .. "/cons")
+    assert(none == nil and tostring(why):find("start 2", 1, true) ~= nil, tostring(why))
+    assert(not served.closed)
+  end)
+end
+
 --- Another program has the database for a time, while an answer ends and a setting changes.
 local function test_a_database_that_another_program_has(tmp: string)
   local replies: mut {Json.Value} = {}
