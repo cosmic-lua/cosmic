@@ -25,7 +25,7 @@ local type Message = ninep.Message
 local type Tree = FileTree.Tree
 
 --- Linux's errnos that a reply needs.
-local EPERM <const>, ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, ENAMETOOLONG <const>, ELOOP <const>, EPROTO <const>, EOPNOTSUPP <const> = 1, 2, 5, 9, 20, 22, 36, 40, 71, 95
+local EPERM <const>, ENOENT <const>, EINTR <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, ENAMETOOLONG <const>, ELOOP <const>, EPROTO <const>, EOPNOTSUPP <const> = 1, 2, 4, 5, 9, 20, 22, 36, 40, 71, 95
 
 --- The words of ENOENT for a plain client. The programs of Plan 9 and Inferno look for these words: Inferno's shell goes on to
 --- its next directory of programs at them alone.
@@ -81,6 +81,8 @@ local record Lane
   mut version: integer
   --- Whether no read of the open file waits, so that the lane can answer it.
   mut prompt: boolean
+  --- The count of changes that its last Rnews told of.
+  mut seen: integer
   --- The entries of an open directory, made at its first Treaddir.
   mut entries?: {ninep.Entry}
   --- The stats of an open directory, made at a plain client's read at 0, how many of them it has, and their bytes.
@@ -673,7 +675,8 @@ local class Session
   function names(self, tree: Tree, path: string, message: Message)
     local kind, tag = message.type, message.tag
     local name, to = message:str(2), message:str(4)
-    local target = if kind == ninep.Trenameat then self.lanes[message:int(3)] else nil end
+    local renames = kind == ninep.Trenameat or kind == ninep.Trenamenew
+    local target = if renames then self.lanes[message:int(3)] else nil end
     if target ~= nil then
       local located, located_why, located_errno = self:locate(target)
       if not located then
@@ -683,16 +686,16 @@ local class Session
     end
     local target_path = if target ~= nil then target.path else nil end
     -- What another user has is no place for a file of this one.
-    if kind == ninep.Trenameat and (target_path == nil or target!.tree ~= tree) then
+    if renames and (target_path == nil or target!.tree ~= tree) then
       self:refuse(tag, EBADF)
       return
     end
-    if not FileTree.is_name(name) or (kind == ninep.Trenameat and not FileTree.is_name(to)) then
+    if not FileTree.is_name(name) or (renames and not FileTree.is_name(to)) then
       self:refuse(tag, EINVAL)
       return
     end
     local disk = tree.disk
-    if kind == ninep.Tsymlink and disk == nil then
+    if (kind == ninep.Tsymlink or kind == ninep.Trenamenew) and disk == nil then
       self:refuse(tag, EOPNOTSUPP)
       return
     end
@@ -709,6 +712,8 @@ local class Session
       done, why, errno = disk:take_away(at, if (flags & ninep.REMOVE_TREE) ~= 0 then "tree" elseif (flags & ninep.REMOVE_DIR) ~= 0 then "dir" else "file" end)
     elseif kind == ninep.Tunlinkat then
       done, why, errno = tree:remove(at)
+    elseif kind == ninep.Trenamenew then
+      done, why, errno = disk!:rename_new(at, stepped(target_path!, to)!)
     else
       done, why, errno = tree:rename(at, stepped(target_path!, to)!)
     end
@@ -724,7 +729,7 @@ local class Session
       local qid = qid_of(at, look or { kind = if kind == ninep.Tmkdir then "dir" else "link" end, mode = 0, size = 0, steady = false })
       self:reply(kind + 1, tag, { qid.type, qid.version, qid.path })
     else
-      self:reply(if kind == ninep.Tunlinkat then ninep.Runlinkat else ninep.Rrenameat end, tag, {})
+      self:reply(kind + 1, tag, {})
     end
   end
 
@@ -806,6 +811,37 @@ local class Session
       self:reply(ninep.Rsetattr, tag, {})
     else
       self:failed(tag, why!, errno!)
+    end
+  end
+
+  --- Gives the marks of the files that `message` lists, in the same order.
+  function marks(self, disk: FileTree.Disk, message: Message)
+    local text, tag = message:str(2), message.tag
+    if #text % 9 ~= 0 then
+      self:refuse(tag, EINVAL)
+      return
+    end
+    local order, ids: mut {integer}, mut {integer: boolean} = {}, {}
+    local at = 1
+    while at <= #text do
+      local id, whole, after = string.unpack("<i8B", text, at)
+      order[#order + 1], ids[id], at = id, whole ~= 0, after
+    end
+    local marks, why, errno = disk:marks(ids)
+    if marks == nil then
+      self:failed(tag, why, errno)
+      return
+    end
+    local parts: mut {string} = {}
+    for _, id in ipairs(order) do
+      local mark = marks[id]!
+      parts[#parts + 1] = string.pack("<s4s4", mark.name, mark.state)
+    end
+    local all = table.concat(parts)
+    if #all > self.msize - ninep.HEAD then
+      self:refuse(tag, ENAMETOOLONG)
+    else
+      self:reply(ninep.Rmarks, tag, { all })
     end
   end
 
@@ -923,8 +959,24 @@ local class Session
       self:readlink(lane, tree, path, message)
     elseif kind == ninep.Tsetattr then
       self:setattr(lane, tree, path, message)
-    elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
+    elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tunlinkat or kind == ninep.Trenameat or
+        kind == ninep.Trenamenew then
       self:names(tree, path, message)
+    elseif kind == ninep.Tmarks and tree.disk ~= nil then
+      self:marks(tree.disk!, message)
+    elseif kind == ninep.Tnews and tree.disk ~= nil and tree.disk!.counted ~= nil then
+      local disk = tree.disk!
+      request.reading = Poll.spawn(function()
+        local _ <close> = Defer.new(function() self:finish(request) end)
+        local count = if disk.counted ~= nil then disk:counted(lane.seen) else nil end
+        if count == nil then
+          self:refuse(tag, EINTR)
+        else
+          lane.seen = count
+          self:reply(ninep.Rnews, tag, {})
+        end
+      end)
+      return false
     elseif kind == ninep.Tread and message:int(2) == ninep.BEGINNING and self.worded and open ~= nil and lane.version ~= 0 and
         lane.reads_it then
       self:read_now(open, message, 0)
@@ -1101,7 +1153,7 @@ local class Session
         self:refuse(message.tag, EBADF)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, seen = -1, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }

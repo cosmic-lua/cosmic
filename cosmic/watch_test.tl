@@ -7,9 +7,12 @@ local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
+local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_server = require("internal.cosmic.volume_server")
 local Watch = require("cosmic.watch")
 local _ = require("internal.build.watch_child_fake")
 
@@ -192,6 +195,37 @@ local function test_changes_in_memory(tmp: string)
     assert(not waiting:has_ended())
     assert(Fs.write(tmp .. "/v/other/new", "a"))
     assert(waiting:join(LONG))
+  end)
+end
+
+--- Another program serves the files: it tells of each change, whoever makes it.
+local function test_changes_in_a_served_volume(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.watch_child_fake"))
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/v"))
+    local server = assert(volume_server.serve(volume.files))
+    local away = served_files.at(volume.files.served!)
+    assert(volume_calls.mount(away, tmp .. "/w"))
+    changes(tmp .. "/w")
+    local file = tmp .. "/w/file"
+    local watch <close> = assert(Watch.open({ file }))
+    local handle = assert(Child.start({ program, tmp .. "/v/file", "100" }, { stdin = "null", stdout = "null", timeout_ns = LONG }))
+    while Fs.read(file) ~= "100" do
+      assert(watch:wait(Clock.seconds(8)))
+    end
+    assert(assert(handle:wait()).ok)
+    told(watch, file, "the last write")
+    -- Who waits in a program with no tasks is told too.
+    local watching = assert(Child.start({ program, tmp .. "/v/file", "watches" }, { stdin = "null", stdout = "stream", timeout_ns = LONG }))
+    assert(watching.stdout_stream!:read() == "watches\n")
+    assert(Fs.write(tmp .. "/v/other/x", "beside"))
+    assert(Fs.write(tmp .. "/v/file", "new"))
+    assert(assert(watching:wait()).ok)
+    told(watch, file, "a write of the program that serves it")
+    server:close()
+    local lost, why = watch:wait(LONG)
+    assert(lost == nil and why.errno == sys.ECONNRESET, tostring(why))
   end)
 end
 

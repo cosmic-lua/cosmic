@@ -15,6 +15,7 @@ local volume_tree = require("internal.cosmic.volume_tree")
 --- A volume that is served.
 local class Served
   files: volume_files.VolumeFiles
+  tree: volume_tree.VolumeTree
   server: ninep_server.Served
   --- nil where the caller has the listener.
   socket?: private_socket.Private
@@ -22,6 +23,7 @@ local class Served
   --- Ends the connections. The programs that have the files cannot use them any more. A second close does nothing.
   function close(self)
     self.files.served = nil
+    self.tree:close()
     local tasks: mut {Poll.Task} = {}
     for task in pairs(self.server.tasks) do
       tasks[#tasks + 1] = task
@@ -63,7 +65,7 @@ function volume_server.serve(files: volume_files.VolumeFiles, listener?: Net.Lis
   local server = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf? return tree_of end, at, { on_error = function(_: string)
   end })
   files.served = served_files.of_disk(at.address, sys.getpid())
-  return { files = files, server = server, socket = socket }
+  return { files = files, tree = tree, server = server, socket = socket }
 end
 
 return volume_server

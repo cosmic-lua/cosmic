@@ -27,15 +27,6 @@ local record Holder
   mut lock: integer
 end
 
---- What a file was at one moment, for a watch to compare.
-local record Mark
-  --- Its path; "" once it has none.
-  name: string
-  --- What stands for its bytes and its mode, or for the names in a directory and the files there. Each change makes
-  --- another of it.
-  state: string
-end
-
 local interface Files
   --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
   --- nobody but this process has.
@@ -59,13 +50,14 @@ local interface Files
   --- Whether a file here can be locked, and can be a database: one of a volume or of a served disk.
   takes_locks: boolean
 
-  --- Called after each change of files that nobody but this process has. [`./internal/cosmic/volume_calls.tl`] sets it, for
-  --- those who watch.
-  mut told?: function()
+  --- Each is called after a change of files that nobody but this process has, for those who watch.
+  told: mut {function()}
+  --- Makes a connection that tells of each change; nil for files that no other program serves as a disk.
+  listen?: function(Files): (FileTree.News) | (nil, string, integer)
 
   --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
   --- cannot be watched is refused.
-  marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
+  marks: function(Files, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
   --- What is at `path`, or nil and ENOENT. After ENOENT, a last value says if the directory that `path` would be in is
   --- there; nil where that is not known.
   find: function(Files, path: string): (Node) | (nil, string, integer, boolean?)
@@ -121,7 +113,7 @@ end
 
 local record MountedFiles
   type Node = Node
-  type Mark = Mark
+  type Mark = FileTree.Mark
   type Holder = Holder
   type Opening = FileTree.How
   type Files = Files

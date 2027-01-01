@@ -248,13 +248,19 @@ local class VolumeFiles is MountedFiles.Files
       return nil, Failure.new(said)
     end)
     if done then
-      local told = self.told
-      if told ~= nil then told() end
+      self:tell()
       if self.unswept then self:sweep() end
       return true
     end
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
     return false, broken(why)
+  end
+
+  --- Has those who watch know of a change.
+  function tell(self)
+    for _, told in ipairs(self.told) do
+      told()
+    end
   end
 
   function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
@@ -846,7 +852,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

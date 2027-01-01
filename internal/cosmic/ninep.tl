@@ -64,6 +64,12 @@ local record ninep
   Rrenameat: integer
   Tunlinkat: integer
   Runlinkat: integer
+  Trenamenew: integer
+  Rrenamenew: integer
+  Tnews: integer
+  Rnews: integer
+  Tmarks: integer
+  Rmarks: integer
   Tversion: integer
   Rversion: integer
   Tattach: integer
@@ -243,6 +249,16 @@ ninep.Trenameat = 74
 ninep.Rrenameat = 75
 ninep.Tunlinkat = 76
 ninep.Runlinkat = 77
+--- These three are cosmic's own, for a disk that the version [`ninep.WORDED`] serves: a Trenameat that takes the place of
+--- nothing, a wait for a change of the disk since the last Rnews on the same fid, which the first one does not wait for, and the
+--- [`FileTree.Mark`] of each file that is asked for. A Tmarks has "<i8B" for each file, its number and 1 for all that a directory
+--- holds, and an Rmarks "<s4s4", its name and its state.
+ninep.Trenamenew = 78
+ninep.Rrenamenew = 79
+ninep.Tnews = 80
+ninep.Rnews = 81
+ninep.Tmarks = 82
+ninep.Rmarks = 83
 ninep.Tversion = 100
 ninep.Rversion = 101
 ninep.Tattach = 104
@@ -349,6 +365,9 @@ local FORMATS <const>: {integer: string} = {
   [50] = "<I4", [51] = "<",
   [52] = "<I4BI4I8I8I4s2", [53] = "<B",
   [54] = "<I4BI8I8I4s2", [55] = "<BI8I8I4s2",
+  [78] = "<I4s2I4s2", [79] = "<",
+  [80] = "<I4", [81] = "<",
+  [82] = "<I4s4", [83] = "<s4",
   [72] = "<I4s2I4I4", [73] = "<BI4I8",
   [74] = "<I4s2I4s2", [75] = "<",
   [76] = "<I4s2I4", [77] = "<",

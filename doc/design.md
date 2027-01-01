@@ -290,6 +290,11 @@ a program that opens a database there with `exclusive` can have a
 write-ahead log for it. No other program can have the volume's file open:
 the server would not see its locks.
 
+It tells of changes too, for [`cosmic.watch`]. Each program that watches
+has one more connection to it, with a question that the server answers
+once its volume has changed. The program then asks for the marks of the
+files that it watches, as it does with a volume of its own.
+
 A client can give `cosmic machine` a person's API keys
 ([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
 https hosts through its proxy on the loopback. The program sends
@@ -317,7 +322,9 @@ machine.
 stream that the host fills. A mounted volume adds its files to the same
 queue. The system tells of a write to the volume's log, whoever makes
 it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
-file's time of change, which moves on with every change.
+file's time of change, which moves on with every change. No queue of the
+system can hold a connection, so a watcher waits for those of served
+volumes beside it ([`internal/cosmic/watch_also.tl`]).
 
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
@@ -2751,6 +2758,7 @@ with the status `proposed`.
 [`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`internal/cosmic/volume_server.tl`]: ../internal/cosmic/volume_server.tl
+[`internal/cosmic/watch_also.tl`]: ../internal/cosmic/watch_also.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.computes`]: ../lang/computes.tl

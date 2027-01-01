@@ -1,8 +1,7 @@
 --- Internal: the files of a disk that another program serves ([`FileTree.Disk`]), for
 --- [`./internal/cosmic/volume_calls.tl`]. They do all that a volume's own files do
---- ([`./internal/cosmic/volume_files.tl`]), but for watches. Nothing of a file is kept here: others change it too. The
---- server keeps the locks.
---- TODO: have the server tell of changes, before the programs of a machine use this in place of a volume.
+--- ([`./internal/cosmic/volume_files.tl`]). Nothing of a file is kept here: others change it too. The server keeps the
+--- locks, and tells of changes.
 
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
@@ -286,8 +285,13 @@ local class DiskFiles is MountedFiles.Files
     return open:resize(size)
   end
 
-  function marks(self, _: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
-    return nil, refused(sys.EOPNOTSUPP)
+  function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
+    return self.disk:marks(ids)
+  end
+
+  function listen(self): (FileTree.News) | (nil, string, integer)
+    if self.disk.listen == nil then return nil, refused(sys.EOPNOTSUPP) end
+    return self.disk:listen()
   end
 
   function unlink(self, path: string): (true) | (false, string, integer)
@@ -307,10 +311,9 @@ local class DiskFiles is MountedFiles.Files
     return false, why, errno
   end
 
-  --- Moves `from` to `to`. Who wants a `new` name has looked if one is there.
-  --- TODO: have the server refuse a name that another program takes meanwhile, before the programs of a machine use this.
-  function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
+  function rename(self, from: string, to: string, new: boolean): (true) | (false, string, integer)
     if from == "/" or to == "/" then return false, refused(EBUSY) end
+    if new then return self.disk:rename_new(from, to) end
     local done, why, errno = self.disk:rename(from, to)
     if not done then return false, why, errno end
     return true
@@ -377,7 +380,7 @@ end
 function disk_files.new(disk: FileTree.Disk, served: string): MountedFiles.Files
   local made: DiskFiles = {
     disk = disk, served = served, here = false, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
-    log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = nil,
+    log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
     handles = {}, last = 0,
   }
   return made

@@ -3,6 +3,7 @@
 
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
+local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local type volume_files = require("internal.cosmic.volume_files")
 
@@ -110,6 +111,11 @@ end
 
 local class VolumeTree is FileTree.Disk
   files: VolumeFiles
+  --- How many changes there were, and where a task waits for the next.
+  mut count: integer
+  news: Poll.Notifier
+  --- What `files` calls after each.
+  told: function()
   --- The tree itself.
   mut disk?: FileTree.Disk
 
@@ -202,6 +208,31 @@ local class VolumeTree is FileTree.Disk
     return self.files:rename(from, to, false)
   end
 
+  function rename_new(self, from: string, to: string): (true) | (false, string, integer)
+    return self.files:rename(from, to, true)
+  end
+
+  function marks(self, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
+    return self.files:marks(ids)
+  end
+
+  function counted(self, seen: integer): integer?
+    while self.count == seen do
+      if self.news:wait() == nil then return nil end
+    end
+    return self.count
+  end
+
+  --- Has `files` tell it of changes no more.
+  function close(self)
+    for i, told in ipairs(self.files.told) do
+      if told == self.told then
+        table.remove(self.files.told, i)
+        return
+      end
+    end
+  end
+
   function path_of(self, id: integer): (string) | (nil, string, integer)
     return path_of(self.files, id)
   end
@@ -214,12 +245,20 @@ local class VolumeTree is FileTree.Disk
 end
 
 local record volume_tree
+  type VolumeTree = VolumeTree
 end
 
---- Returns the tree of `files`.
-function volume_tree.new(files: VolumeFiles): FileTree.Disk
-  local made: VolumeTree = { files = files, disk = nil }
-  made.disk = made
+--- Returns the tree of `files`, for the tasks of a [`Poll.run`].
+function volume_tree.new(files: VolumeFiles): volume_tree.VolumeTree
+  local tree: VolumeTree? = nil
+  local function told()
+    local its = tree!
+    its.count = its.count + 1
+    its.news:notify_all()
+  end
+  local made: VolumeTree = { files = files, disk = nil, count = 0, news = Poll.notifier(), told = told, listen = nil }
+  tree, made.disk = made, made
+  files.told[#files.told + 1] = told
   return made
 end
 

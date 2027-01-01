@@ -22,6 +22,7 @@ local Poll = require("cosmic.poll")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
+local watch_also = require("internal.cosmic.watch_also")
 local Fs = require("cosmic.fs")
 
 local type Node = MountedFiles.Node
@@ -79,6 +80,8 @@ local record Queue
   mut last: integer
   --- The volumes whose last commits are in a file that the queue tells of, by its number there.
   mut logs: mut {integer: mut {Files: boolean}}
+  --- The disks that other programs serve, each with the connection that tells of its changes.
+  news: mut {Files: FileTree.News}
   --- The volumes that are heard, and of them those that changed since they were looked at.
   heard: mut {Files: boolean}
   woken: mut {Files: boolean}
@@ -897,6 +900,10 @@ local function calls_close(fd: integer): (true) | (false, string, integer)
       local _, _ = sys.watch_remove(fd, id)
     end
     queues[fd] = nil
+    watch_also.fds[fd] = nil
+    for _, news in pairs(queue.news) do
+      news:close()
+    end
   end
   if open == nil then return real.close(fd) end
   opened[fd] = nil
@@ -1532,6 +1539,9 @@ local function calls_dup2(fd: integer, to: integer): (true) | (false, string, in
   return true
 end
 
+--- The volumes that nobody but this process has, and that wake the queues here.
+local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
+
 --- Has `queue`, at `fd`, wake as `files` change.
 local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, string, integer)
   -- What a snapshot holds never changes.
@@ -1547,8 +1557,16 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
     local those = queue.logs[id] or {}
     those[files] = true
     queue.logs[id] = those
-  elseif files.told == nil then
-    files.told = function()
+  elseif files.listen ~= nil then
+    local news, why, errno = files:listen()
+    if news == nil then return nil, why, errno end
+    queue.news[files] = news
+    local also = watch_also.fds[fd] or {}
+    also[#also + 1] = news.fd
+    watch_also.fds[fd] = also
+  elseif hearing[files] == nil then
+    hearing[files] = true
+    files.told[#files.told + 1] = function()
       for one, other in pairs(queues) do
         if other.heard[files] == true then
           other.woken[files] = true
@@ -1567,7 +1585,7 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, asked = nil, came = {} }
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
   queues[fd] = queue
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
@@ -1635,6 +1653,11 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
   local ids = queue.came
   for _, id in ipairs(got) do
     ids[#ids + 1] = id
+  end
+  for files, news in pairs(queue.news) do
+    local changed, news_why, news_errno = news:take()
+    if changed == nil then return nil, news_why, news_errno end
+    if changed then queue.woken[files] = true end
   end
   local asked = queue.asked
   if asked ~= nil and queue.heard[asked] == true then queue.woken[asked] = true end

@@ -296,6 +296,19 @@ local class Session
     return slots
   end
 
+  --- Takes what has come, and waits for nothing.
+  function drain(self)
+    while not self.gone do
+      local data = self.wire:take()
+      if data == "" then return end
+      if data == false then
+        self:drop()
+      else
+        self:deliver(data)
+      end
+    end
+  end
+
   --- Gives each message in `data` to who waits for it.
   function deliver(self, data: string)
     self.frames:feed(data)
@@ -812,6 +825,34 @@ local function ahead_of(session: Session): integer
   return math.min(AHEAD, session.msize - ninep.HEAD)
 end
 
+local function asks_news(tag: integer): string
+  return ninep.encode(ninep.Tnews, tag, { 0 })
+end
+
+--- A connection on which one question waits for the next change.
+local class News is FileTree.News
+  fd: integer
+  session: Session
+  mut slot: Slot
+
+  function take(self): (boolean) | (nil, string, integer)
+    self.session:drain()
+    if self.session.gone then return nil, LOST, sys.ECONNRESET end
+    local reply = self.slot.reply
+    if reply == nil then return false end
+    if reply.type ~= ninep.Rnews then return nil, refused(sys.EOPNOTSUPP) end
+    self.slot = self.session:send(asks_news)[1]!
+    return true
+  end
+
+  function close(self)
+    self.session:drop()
+  end
+end
+
+--- The maximum number of files in one Tmarks.
+local MARKS <const> = 1000
+
 --- Whether the caller is one of SQLite's calls ([`ninep_client.apart`]).
 local apart = false
 
@@ -1157,6 +1198,56 @@ local class Client is FileTree.Disk
   end
 
   function rename(self, from: string, to: string): (true) | (false, string, integer)
+    return self:move(ninep.Trenameat, from, to)
+  end
+
+  function rename_new(self, from: string, to: string): (true) | (false, string, integer)
+    return self:move(ninep.Trenamenew, from, to)
+  end
+
+  function marks(self, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
+    local order: mut {integer} = {}
+    for id in pairs(ids) do
+      order[#order + 1] = id
+    end
+    local marks: mut {integer: FileTree.Mark} = {}
+    for first = 1, #order, MARKS do
+      local session, no_session, session_errno = self:connection()
+      if session == nil then return nil, no_session, session_errno end
+      local last = math.min(first + MARKS - 1, #order)
+      local parts: mut {string} = {}
+      for i = first, last do
+        parts[#parts + 1] = string.pack("<i8B", order[i]!, if ids[order[i]!] == true then 1 else 0 end)
+      end
+      local reply, why, errno = session:all(session:send(function(tag: integer): string
+        return ninep.encode(ninep.Tmarks, tag, { 0, table.concat(parts) })
+      end))
+      if reply == nil then return nil, why, errno end
+      local text, at = reply:str(1), 1
+      for i = first, last do
+        local name, state, after = string.unpack("<s4s4", text, at)
+        marks[order[i]!], at = { name = name, state = state }, after
+      end
+    end
+    return marks
+  end
+
+  function listen(self): (FileTree.News) | (nil, string, integer)
+    local session, no_session, session_errno = self:begun()
+    if session == nil then return nil, no_session, session_errno end
+    local heard = false
+    local _ <close> = Defer.new(function()
+      if not heard then session:drop() end
+    end)
+    local first, why, errno = session:all(session:send(asks_news))
+    if first == nil then return nil, why, errno end
+    local news: News = { fd = session.wire.fd, session = session, slot = session:send(asks_news)[1]! }
+    heard = true
+    return news
+  end
+
+  --- Gives what is at `from` the path `to`, by a request of the type `kind`.
+  function move(self, kind: integer, from: string, to: string): (true) | (false, string, integer)
     local parent, name = FileTree.parent_of(to), FileTree.name_of(to)
     local done, why, errno = false, "", 0
     wholly(function()
@@ -1168,7 +1259,7 @@ local class Client is FileTree.Disk
       local moved, move_why, move_errno = self:change(from, function(tag: integer, from_fid: integer, old: string): string
         -- After a lost connection the fid would be another file there, or none: no file has this one.
         local its = if self:its_session() == session then fid else ninep.NOFID end
-        return ninep.encode(ninep.Trenameat, tag, { from_fid, old, its, name })
+        return ninep.encode(kind, tag, { from_fid, old, its, name })
       end)
       session:clunk_later(fid, true)
       if moved then
@@ -1231,7 +1322,7 @@ end
 local function client(address: Net.Address | string, server: integer, part: string, on_disk: boolean): Client
   return {
     address = address, server = server, part = part, on_disk = on_disk, session = nil, aside = nil,
-    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil, path_of = nil,
+    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil, path_of = nil, counted = nil,
   }
 end
 
