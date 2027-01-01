@@ -595,7 +595,12 @@ runs nothing.
 - **the daily scheduled run** and **a manual run** of main (or a manual
   run with `macos`) run all four legs whole (the native suite,
   credential proofs, assemble, regressions, portable suite, attestation
-  and product) and both phases of the `checked` job whole. The gate
+  and product) and both phases of the `checked` job whole. macOS's leg
+  skips the portable suite (`COSMIC_CI_PORTABLE_SUITE=skip`), which runs
+  the native suite's tests again on the product, and runs the rest as two
+  parallel jobs. A prerelease waits longest for macOS: the leg took 53 minutes
+  as one job with that suite, and the Linux legs 13 to 19. Only the job
+  with the native suite saves the leg's verdicts and compiles. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes. A prerelease is tested on all four legs and
   is some hours behind main (`prerelease-next`).
@@ -672,8 +677,10 @@ matrix holds:
   halves of `alpine-x86_64`'s suite.
 - For a push to main: `check` and the three Linux legs' suites, each
   whole.
-- For the daily run and a manual run of main or with `macos`: all four
-  legs whole.
+- For the daily run and a manual run of main or with `macos`: the three
+  Linux legs whole, and macOS's leg as two parallel jobs,
+  `macos-aarch64` (the native suite) and `macos-aarch64-product`
+  (assemble, regressions, attestation and product).
 - For any other manual run: every leg except macOS.
 
 A pull request does not wait about 20 s for `jobs`: ci.yml spells out

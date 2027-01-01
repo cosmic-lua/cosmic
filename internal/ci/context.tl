@@ -23,6 +23,8 @@ local record Context
     "COSMIC_CI_CHECKED_SUITE"
     --- "skip" leaves the fixed-point regression out.
     "COSMIC_CI_FIXED_POINT"
+    --- "skip" leaves the portable suite out of the `portable` phase.
+    "COSMIC_CI_PORTABLE_SUITE"
     --- "skip" leaves the layout check to another job.
     "COSMIC_CI_FORMAT"
     --- The file that lists the paths the layout check is narrowed to.
