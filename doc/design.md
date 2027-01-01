@@ -288,7 +288,9 @@ client reads a database ahead, because nobody else can write it. SQLite's
 calls cannot wait for a task, so they have a connection of their own. The
 program that serves must not hold its thread at a lock, as `db:exec` does:
 the other program lets go of it by a message that only a task here can
-take. `db:run` and `db:transact` let the tasks run. Only
+take. `db:run` and `db:transact` let the tasks run. An `ATTACH` needs a
+whole path where tasks write meanwhile, as the current directory is asked
+for on the tasks' connection. Only
 a program that opens a database there with `exclusive` can have a
 write-ahead log for it. No other program can have the volume's file open:
 the server would not see its locks.
