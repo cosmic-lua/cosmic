@@ -124,6 +124,8 @@ local class Kept is FileTree.Lockable
   mut live?: FileTree.Open
   --- What opens it there, for a file that is kept in pieces: one that is missing can then still be read once the file has no name.
   mut opening?: Poll.Task
+  --- Whether a program has bytes of it from this open.
+  mut given: boolean
   --- Whether it may have changed since, so that `live` answers.
   mut moved: boolean
   --- The piece that a program reads next if it reads on, and how many it then gets.
@@ -147,6 +149,11 @@ local class Kept is FileTree.Lockable
       self.live = open
       return true
     end
+    if look ~= nil and look.kind == "file" and self.opening ~= nil and not self.given and self.live == nil and self.cache.kept[self] ~= nil then
+      -- Another file has the name since the open here, and no program has bytes of the one before. This is as if the open came now.
+      self.live, self.moved = open, true
+      return true
+    end
     local _, _, _ = open:close(true)
     if look == nil then return nil, look_why, look_errno end
     return self.live ~= nil
@@ -157,7 +164,6 @@ local class Kept is FileTree.Lockable
     local opening = self.opening
     if opening ~= nil and ninep_client.parks() then
       local _, _ = opening:join()
-      self.opening = nil
     end
     return self:opens_now()
   end
@@ -233,6 +239,7 @@ local class Kept is FileTree.Lockable
         if found == nil then return nil, why, errno end
         piece = found
       end
+      self.given = true
       local from, to = math.max(at - number * PIECE, 0), at + count - number * PIECE
       parts[#parts + 1] = if from == 0 and to >= #piece then piece else piece:sub(from + 1, to) end
       -- The file was made shorter meanwhile.
@@ -882,7 +889,7 @@ local class Cache is FileTree.Disk
   function opened(self, path: string, node: Node, turn: integer, look: FileTree.Look, data: string?, live: FileTree.Open?): FileTree.Open
     local open: Kept = {
       is_dir = look.kind == "dir", cache = self, path = path, node = node, turn = turn, number = look.id or 0, its = look,
-      data = data, locks = nil, live = live, opening = nil, moved = false, nameless = false, next_piece = 0, stride = 1,
+      data = data, locks = nil, live = live, opening = nil, given = false, moved = false, nameless = false, next_piece = 0, stride = 1,
     }
     open.locks = open
     self.kept[open] = true

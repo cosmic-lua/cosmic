@@ -260,10 +260,11 @@ end
 
 --- A long file that is open keeps its bytes as another takes its place, also those that were not read yet.
 local function test_a_long_file_is_replaced_while_it_is_open(tmp: string)
-  cached(tmp, function(cache: cache_tree.Cache, _: Link)
+  cached(tmp, function(cache: cache_tree.Cache, link: Link)
     assert(Fs.write(tmp .. "/v/d/long", ("a"):rep(3 << 20)))
     soon(function(): boolean return cache:look("/d/long") ~= nil end)
     local open = assert(cache:open("/d/long", READS))
+    rest(link)
     assert(Fs.write(tmp .. "/v/d/long", ("b"):rep(3 << 20)))
     soon(function(): boolean return text(cache, "/d/long"):sub(1, 1) == "b" end)
     assert(assert(open:read(2 << 20, 10)) == "aaaaaaaaaa")
