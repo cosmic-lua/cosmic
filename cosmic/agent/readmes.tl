@@ -98,7 +98,7 @@ A conversation can change to another model of the same service, or from one mode
 A model with an API has the tools of `own`, of `machine`, of both or none. `own` is those of the computer of this service,
 which work in `dir`. With both, the names of those of `machine` begin with `machine_`. Its answer ends if this service ends.
 An agent service works on. The calls of `machine` work in the folder of the program that has `ID/loop`. They fail while there
-is none. If this service can start none, a model with an API has the tools of `own` then.
+is none. If this service can start none, a model with an API has those of `own` from the next text on, and is told so.
 
 A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
 behind one that does. The model gets it after the call that runs, and the calls after that one are left out. The answer to

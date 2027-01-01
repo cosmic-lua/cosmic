@@ -15,6 +15,8 @@ local ToolsServer = require("cosmic.agent.tools_server")
 
 --- How often a call looks whether the person stopped it.
 local LOOKS <const> = Clock.ms(50)
+--- How long a server has to say what tools it has. One that says nothing is a computer that sleeps, or a connection that is gone.
+local LONGEST_START <const> = Clock.seconds(5)
 local GONE <const> = "the program that has these tools is gone"
 --- A call that was cut off.
 local CUT <const> = GONE .. ". It can have done a part of this call"
@@ -29,6 +31,8 @@ local class Client
   --- What the server said at the start, once it was asked.
   mut found?: {Tools.Tool}
   mut told: string
+  --- The folder of the calls.
+  mut cwd: string
   starting: Poll.Lock
 
   --- Takes a message of the server.
@@ -47,7 +51,8 @@ local class Client
   end
 
   --- Returns the result of a request. `stopped` is asked meanwhile, and ends the request if it returns true.
-  function asks(self, method: string, params: Tools.Object, stopped: function(): boolean): (Tools.Object) | (nil, Failure)
+  --- Fails with the kind "timeout" after `most` nanoseconds.
+  function asks(self, method: string, params: Tools.Object, stopped: function(): boolean, most?: integer): (Tools.Object) | (nil, Failure)
     if self.closed then return nil, Failure.new(GONE) end
     self.last = self.last + 1
     local id = self.last
@@ -61,12 +66,16 @@ local class Client
       Poll.shielded(function() self.send(assert(Json.encode(message))) end)
     end)
     self.send(assert(Json.encode({ jsonrpc = "2.0", id = id, method = method, params = params })))
+    local began = Clock.monotonic_ns()
     while true do
       local message, why = wait:receive(LOOKS)
       if message == false then return nil, Failure.new(CUT) end
       if message == nil then
         if why.kind ~= "timeout" then return nil, why end
         if stopped() then return nil, Failure.new("stopped") end
+        if most ~= nil and Clock.monotonic_ns() - began > most then
+          return nil, Failure.timeout("the program that has these tools does not answer")
+        end
         continue
       end
       answered = true
@@ -85,20 +94,21 @@ local class Client
     if held == nil then return nil, unheld end
     local _released <close> = Defer.new(function() self.starting:release() end)
     if self.found ~= nil then return self.found! end
-    local begun, unbegun = self:asks("initialize", { protocolVersion = "2025-06-18", clientInfo = { name = ToolsServer.OWN, version = "1" } }, stopped)
+    local begun, unbegun = self:asks("initialize", { protocolVersion = "2025-06-18", clientInfo = { name = ToolsServer.OWN, version = "1" } }, stopped, LONGEST_START)
     if begun == nil then return nil, unbegun end
-    local listed, unlisted = self:asks("tools/list", {}, stopped)
+    local listed, unlisted = self:asks("tools/list", {}, stopped, LONGEST_START)
     if listed == nil then return nil, unlisted end
     local out: mut {Tools.Tool} = {}
     for i, one in ipairs(Json.array_of(listed["tools"]) or {}) do
       local tool = Retold.object(one)
       local name = Json.string_of(tool["name"]) or ""
-      out[i] = { name = name, snippet = "", guidelines = {}, description = Json.string_of(tool["description"]) or "",
+      out[i] = { name = name, snippet = Json.string_of(Retold.object(tool["_meta"])[ToolsServer.SNIPPET]) or "", guidelines = {}, description = Json.string_of(tool["description"]) or "",
         schema = Retold.object(tool["inputSchema"]),
         run = function(input: Tools.Object, context: Tools.Context): Tools.Result
           return self:call(name, input, context)
         end }
     end
+    self.cwd = Json.string_of(Retold.object(begun["_meta"])[ToolsServer.CWD]) or ""
     self.told = Json.string_of(begun["instructions"]) or ""
     self.found = out
     return out
@@ -106,9 +116,11 @@ local class Client
 
   --- Runs the tool `name` there.
   function call(self, name: string, input: Tools.Object, context: Tools.Context): Tools.Result
-    local result, why = self:asks("tools/call", { name = name, arguments = input }, context.stopped or function(): boolean
-      return false
-    end)
+    local stopped = context.stopped or function(): boolean return false end
+    -- The server is told first that this is cosmic.
+    local ready, unready = self:start(stopped)
+    if ready == nil then return { text = name .. ": " .. tostring(unready), is_error = true } end
+    local result, why = self:asks("tools/call", { name = name, arguments = input }, stopped)
     if result == nil then return { text = name .. ": " .. tostring(why), is_error = true } end
     local words: mut {string} = {}
     local images: mut {Attachment.Item} = {}
@@ -145,7 +157,7 @@ end
 
 --- Returns the client of a server that gets what `send` takes. Give what the server says to `hears`.
 function ToolsClient.new(send: function(line: string)): ToolsClient.Client
-  return { send = send, waits = {}, last = 0, closed = false, found = nil, told = "", starting = Poll.lock("tools_client: a call outside a task") }
+  return { send = send, waits = {}, last = 0, closed = false, found = nil, told = "", cwd = "", starting = Poll.lock("tools_client: a call outside a task") }
 end
 
 return ToolsClient

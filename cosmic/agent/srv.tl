@@ -114,6 +114,8 @@ local SETTINGS <const>: {string} = { "model", "effort", "tools", "dir" }
 
 --- Why an answer ended that `stop` ended, as the service's log has it.
 local STOPPED <const> = "stopped"
+--- How often a wait for a program looks whether the person stopped the answer.
+local LOOKS <const> = Clock.ms(50)
 local DELETED <const> = "the conversation was deleted"
 --- Why an answer of an API ended that this program did not end.
 local ENDED <const> = "the machine stopped before the end of the answer"
@@ -147,6 +149,8 @@ local MACHINE <const> = "machine_"
 --- What such an agent is told.
 local WHERE <const> = "The tools whose names begin with " .. MACHINE .. " run on another computer than your other ones: a cosmic machine, where the person " ..
   "works. Its files, programs and folders are not those of this computer. There, the tools have no sandbox."
+--- What an agent is told that has the tools of this program in place of those of `machine`.
+local AWAY <const> = "The tools of the person's own machine are not here now, as no window there shows this conversation. Your tools run on this computer."
 
 local function copy<V is Some>(of: {string: V}): mut {string: V}
   local out: mut {string: V} = {}
@@ -219,6 +223,19 @@ local function markdown(kept: {Sessions.Kept}, files: {string: boolean}): string
     end
   end
   return if #out == 0 then "" else table.concat(out, "\n\n") .. "\n" end
+end
+
+--- The tools of the program that has the loop, and the client that has asked for them.
+local record Theirs
+  tools: {Tools.Tool}
+  client: ToolsClient.Client
+end
+
+--- The start of a program that is to have the loop.
+local record Coming
+  --- Whether the program has ended, and why if it failed.
+  mut over: boolean
+  mut why?: Failure
 end
 
 --- A program that has the loop of a conversation.
@@ -309,6 +326,8 @@ local class Talk
   writing: Poll.Lock
   --- The program that has the loop, what tells that one came, and the lock of the task that starts one.
   mut held?: Held
+  --- The start of such a program that has not come yet.
+  mut coming?: Coming
   came: Poll.Notifier
   starting: Poll.Lock
   --- The number of the last line in the log that this program wrote for an API, and of its last text.
@@ -725,6 +744,11 @@ local class Talk
   function first(self): string, string
     if self.began_at ~= "" then return self.began_at, self.began_with end
     local start, _ = self:part(0, 65536)
+    while start ~= nil and start:find("\n", 1, true) == nil do
+      local more, _ = self:part(#start, 1048576)
+      if more == nil or more == "" then break end
+      start = start .. more
+    end
     local at = (start or ""):match('"at":"([^"]+)"')
     if start == nil or at == nil then return "", "" end
     local line = Json.decode_object(start:match("^[^\n]*")!)
@@ -1004,8 +1028,8 @@ local class Talk
     if held ~= nil then held.close() end
   end
 
-  --- Returns the loop. Starts one if no program has it.
-  function loop(self): (Held) | (nil, Failure)
+  --- Returns the loop. Starts one if no program has it. `stopped` is asked while that one comes.
+  function loop(self, stopped?: function(): boolean): (Held) | (nil, Failure)
     local locked, cancelled = self.starting:acquire()
     if locked == nil then return nil, cancelled end
     local _released <close> = Defer.new(function() self.starting:release() end)
@@ -1022,18 +1046,25 @@ local class Talk
       end)
       return self:holds(ends_of(back, there), function() there:close() end, true)
     end
-    local over, why: boolean, Failure? = false, nil
-    self:spawn(function()
-      local ran, failed = starts(self.id)
-      if ran == nil then why = failed end
-      over = true
-      self.came:notify_all()
-    end)
-    while self.held == nil and not over do
-      local woken, unwoken = self.came:wait()
-      if woken == nil then return nil, unwoken end
+    -- After a stop, the program of before can still come.
+    local coming: Coming = self.coming or { over = false, why = nil }
+    if self.coming == nil then
+      self.coming = coming
+      self:spawn(function()
+        local ran, failed = starts(self.id)
+        if ran == nil then coming.why = failed end
+        coming.over = true
+        self.came:notify_all()
+      end)
     end
+    while self.held == nil and not coming.over do
+      local woken, unwoken = self.came:wait(if stopped ~= nil then LOOKS else nil end)
+      if woken == nil and unwoken.kind ~= "timeout" then return nil, unwoken end
+      if stopped ~= nil and stopped() then return nil, Failure.new(STOPPED) end
+    end
+    if self.coming == coming then self.coming = nil end
     if self.held ~= nil then return self.held! end
+    local why = coming.why
     return nil, Failure.new("the program of the agent ended" .. (if why ~= nil then ": " .. tostring(why) else "" end))
   end
 
@@ -1042,7 +1073,7 @@ local class Talk
     local held: Held = { link = link, close = close, started = started, calls = {}, client = ToolsClient.new(function(line: string)
       link.send(assert(Json.encode({ mcp = line })))
     end) }
-    self.held = held
+    self.held, self.coming = held, nil
     self.came:notify_all()
     self:spawn(function()
       while true do
@@ -1322,36 +1353,46 @@ local class Talk
 
   --- Returns the other program that has the loop, for a model with an API. Returns false if none has it and this program cannot
   --- start one: the tools in this program are those of `own`, with what [`Files.Options.api`] says of them.
-  function window(self): (Held | false) | (nil, Failure)
-    if self.options.loop ~= nil then return self:loop() end
+  function window(self, stopped: function(): boolean): (Held | false) | (nil, Failure)
+    if self.options.loop ~= nil then return self:loop(stopped) end
     local held = self.held
     if held == nil or held.started then return false end
     return held
   end
 
-  --- Returns the tools of the program that has the loop, for a model with an API, and what that one tells the agent. Returns no tools if
-  --- none has it and this program cannot start one.
-  function machine_tools(self, stopped: function(): boolean): ({Tools.Tool}, string) | (nil, Failure)
-    local held, unready = self:window()
-    if held == false then return {}, "" end
-    if held == nil then return nil, unready end
-    local found, unfound = held.client:start(stopped)
-    if found == nil then return nil, unfound end
-    local out: mut {Tools.Tool} = {}
-    for i, tool in ipairs(found) do
-      -- Another program can have the loop by the time of a call.
-      out[i] = { ...tool, run = function(input: Tools.Object, context: Tools.Context): Tools.Result
-        local now, lost = self:window()
-        if now == false then
-          return { text = tool.name .. ": no window shows this conversation now, and its tools are gone", is_error = true }
-        end
-        if now == nil then
-          return { text = tool.name .. ": " .. tostring(lost), is_error = true }
-        end
-        return now.client:call(tool.name, input, context)
-      end }
+  --- Returns the tools of the program that has the loop, for a model with an API, and the client that has asked for them. Returns false
+  --- if none has it and this program cannot start one.
+  function machine_tools(self, stopped: function(): boolean): (Theirs | false) | (nil, Failure)
+    local tries = 0
+    while true do
+      tries = tries + 1
+      local held, unready = self:window(stopped)
+      if held == false then return false end
+      if held == nil then return nil, unready end
+      local found, unfound = held.client:start(stopped)
+      if found == nil then
+        if unfound.kind ~= "timeout" and not held.client.closed then return nil, unfound end
+        -- One that is gone or does not answer has the loop no more.
+        if self.held == held then self:drop_loop() end
+        if tries == 3 or stopped() then return nil, unfound end
+        continue
+      end
+      local out: mut {Tools.Tool} = {}
+      for i, tool in ipairs(found) do
+        -- Another program can have the loop by the time of a call.
+        out[i] = { ...tool, run = function(input: Tools.Object, context: Tools.Context): Tools.Result
+          local now, lost = self:window(context.stopped or stopped)
+          if now == false then
+            return { text = tool.name .. ": no window shows this conversation now, and its tools are gone", is_error = true }
+          end
+          if now == nil then
+            return { text = tool.name .. ": " .. tostring(lost), is_error = true }
+          end
+          return now.client:call(tool.name, input, context)
+        end }
+      end
+      return { tools = out, client = held.client }
     end
-    return out, held.client.told
   end
 
   --- Has the API answer `text`.
@@ -1372,20 +1413,30 @@ local class Talk
     local commands = made.commands
     local own = has_word(settings["tools"], "own")
     if has_machine(settings["tools"]) then
-      local theirs, told = self:machine_tools(stopped)
-      if theirs == nil then return nil, told end
-      if #theirs == 0 then
+      local found, unfound = self:machine_tools(stopped)
+      if found == nil then return nil, unfound end
+      if found == false then
         own = true
+        where = (where or Prompt.where(dir)) .. "\n\n" .. AWAY
       elseif own then
-        where = (where or Prompt.where(dir)) .. "\n\n" .. WHERE .. (if told ~= "" then "\n\n" .. told else "" end)
-        for _, tool in ipairs(theirs) do
-          tools[#tools + 1] = { ...tool, name = MACHINE .. tool.name, description = "In the cosmic machine of the person: " .. tool.description }
+        where = (where or Prompt.where(dir)) .. "\n\n" .. WHERE .. " They work in the folder " .. found.client.cwd .. "." .. (if found.client.told ~= "" then "\n\n" .. found.client.told else "" end)
+        for _, tool in ipairs(found.tools) do
+          tools[#tools + 1] = { ...tool, name = MACHINE .. tool.name, description = "In the cosmic machine of the person: " .. tool.description,
+            run = function(input: Tools.Object, context: Tools.Context): Tools.Result
+              local result = tool.run(input, context)
+              -- The line before the part of a long output ([`Sessions.pointer`]) names the tool that can read the whole.
+              return { ...result, text = (result.text:gsub("^(%[The whole output is kept as output %w+: in )run,", "%1" .. MACHINE .. "run,")) }
+            end }
         end
       else
-        if told ~= "" then system, where = told, "" end
+        if found.client.told ~= "" then
+          system, where = found.client.told, ""
+        else
+          where = "The tools run in a cosmic machine, where the person works, in the folder " .. found.client.cwd .. "."
+        end
         -- The program with the loop runs them as it likes.
         commands = true
-        for i, tool in ipairs(theirs) do
+        for i, tool in ipairs(found.tools) do
           tools[i] = tool
         end
       end
@@ -1795,7 +1846,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), changes = changes, readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      drafts = {}, answering = false, halted = nil, clears = false, steering = false, learned = {}, began_at = "", began_with = "", ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, answering = false, halted = nil, clears = false, steering = false, learned = {}, coming = nil, began_at = "", began_with = "", ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
     ids[#ids + 1] = id

@@ -44,7 +44,7 @@ local function who(name: string): Tools.Tool
     end }
 end
 
-local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine), slow?: boolean, alone?: boolean)
+local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine), slow?: integer, alone?: boolean)
   Poll.run(function()
     local api = agent_fixture.api(replies)
     local at <const> = tmp .. "/agent"
@@ -65,7 +65,7 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
           send = api.send }
       end,
       loop = if alone == true then nil else function(id: string): (true) | (nil, Failure)
-        if slow == true and Clock.sleep(Clock.ms(60)) == nil then
+        if slow ~= nil and Clock.sleep(Clock.ms(slow)) == nil then
           return nil, Failure.cancelled()
         end
         return run(id, "service", true)
@@ -206,6 +206,7 @@ local function test_a_program_that_comes_late(tmp: string)
     assert(Fs.write(talk .. "/cons", "never"))
     assert(Fs.write(talk .. "/ctl", "stop\n"))
     idle(talk)
+    assert(Clock.sleep(Clock.ms(100)))
     assert(assert(Fs.read(talk .. "/body")):find("never", 1, true) == nil)
     -- A window that comes first keeps the loop.
     assert(Fs.write(talk .. "/cons", "a"))
@@ -226,7 +227,7 @@ local function test_a_program_that_comes_late(tmp: string)
     idle(m.at .. "/" .. other)
     assert(Clock.sleep(Clock.ms(100)))
     m.window(other, "last")()
-  end, true)
+  end, 60)
 end
 
 --- Returns the names of the tools in a request.
@@ -263,7 +264,35 @@ local function test_a_model_with_the_tools_of_both_computers(tmp: string)
     local index = assert(Json.decode_object(assert(Fs.read(m.at .. "/index"))))
     assert(index["text"] == "a" and (Json.string_of(index["began"]) or ""):match("^%d%d%d%d%-") ~= nil)
     assert(#m.began == 1)
-  end, false, true)
+  end, nil, true)
+end
+
+--- The program that the service starts never comes, or comes after a stop.
+local function test_a_stop_while_a_program_starts(tmp: string)
+  local text_reply = agent_fixture.text_reply
+  machine(tmp, { call({ wait = true }), call({ answer = "done" }), text_reply("two") }, function(_: AgentService.Turn): (true) | (nil, Failure)
+    return nil, Failure.new("nobody asks this")
+  end, function(m: Machine)
+    local id = begin(m.at, "model opus\ntools machine\n")
+    local talk <const> = m.at .. "/" .. id
+    local ends = m.window(id, "window")
+    assert(Fs.write(talk .. "/cons", string.rep("long ", 20000)))
+    while assert(Fs.read(talk .. "/log")):find('"input":{"wait":true}', 1, true) == nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- The call that the new program gets ends the turn there too.
+    ends()
+    assert(Fs.read(talk .. "/cons") == "done")
+    local index = assert(Json.decode_object(assert(Fs.read(m.at .. "/index"))))
+    assert(#(Json.string_of(index["text"]) or "") == 200)
+    assert(Fs.write(talk .. "/cons", "b"))
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    local began <const> = Clock.monotonic_ns()
+    idle(talk)
+    assert(Clock.monotonic_ns() - began < Clock.ms(450), "the stop waits for the program")
+    says(talk, "c", "two")
+    assert(table.concat(m.began, " ") == "window service service", table.concat(m.began, " "))
+  end, 500)
 end
 
 --- Another program has the database for a time, while an answer ends and a setting changes.
