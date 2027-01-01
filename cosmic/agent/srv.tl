@@ -87,6 +87,10 @@ local record Files
     loop?: function(id: string): (true) | (nil, Failure)
     --- What the loop of this program has ([`Loop.Options.api`]).
     api?: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
+    --- Takes the session `id` before an API answers in it, or it is cleared or deleted, and returns what gives it back. Another
+    --- program can use the sessions of `db` too ([`cosmic.agent`]). Returns nil and a Failure if one has this session. If nil, no
+    --- other program does.
+    hold?: function(id: string): (function()) | (nil, Failure)
     --- As [`Loop.Options.tools`].
     tools?: {Tools.Tool}
     --- As [`Loop.Options.worker`].
@@ -1257,12 +1261,24 @@ local class Talk
     return self:put("end", if why ~= nil then { { "why", String.as_utf8(why) } } else {} end)
   end
 
+  --- Takes the session from other programs ([`Files.Options.hold`]), and returns what gives it back.
+  function take_session(self): (function()) | (nil, Failure)
+    local hold = self.options.hold
+    if hold == nil then return function() end end
+    return hold(self.id)
+  end
+
   --- Has the API answer the first text that waits, unless it was stopped.
   function answer(self)
     local one = self.asked[1]!
     self.halted = one.dropped
     local begun, unbegun = self:begin_answer()
     local why: string? = if begun == nil then tostring(unbegun) else self.halted end
+    local free, taken = self:take_session()
+    if free == nil then why = why or tostring(taken) end
+    local _frees <close> = Defer.new(function()
+      if free ~= nil then free() end
+    end)
     if why == nil then
       local held, unready = self:loop()
       if held == nil then
@@ -1286,7 +1302,7 @@ local class Talk
         end
       end
     end
-    if self.clears then
+    if self.clears and free ~= nil then
       self.clears = false
       local _, _ = ApiAnswers.clear(self.options.db, self.id)
     end
@@ -1411,6 +1427,17 @@ local class Talk
     end
     local here = kept.service == ""
     local done, undone: true?, Failure? = true, nil
+    -- The answer that runs has the session already.
+    local free: (function())? = nil
+    local _frees <close> = Defer.new(function()
+      local frees = free
+      if frees ~= nil then frees() end
+    end)
+    if here and not self.answering and (name == "clear" or name == "delete") then
+      local mine, taken = self:take_session()
+      if mine == nil then return nil, taken end
+      free = mine
+    end
     if here then
       if name == "stop" or name == "clear" then done, undone = self:halt(name == "clear") end
     else
@@ -1426,11 +1453,13 @@ local class Talk
       -- Before the database: the task that reads the log writes there.
       self.deleted = true
       Poll.shielded(function() self:close() end)
-      local deleted, undeleted = Sessions.delete(self.options.db, self.id)
+      local deleted, undeleted: true?, Failure? = nil, nil
+      if here and free == nil then free, undeleted = self:take_session() end
+      if undeleted == nil then deleted, undeleted = Sessions.delete(self.options.db, self.id) end
       if deleted == nil then
         self.closed, self.deleted = false, false
         if here then local _, _ = self:recover() elseif self:owed() then self:follow() end
-        return nil, undeleted
+        return nil, undeleted!
       end
       self:gone()
       return true

@@ -58,7 +58,10 @@ local function test_a_conversation(tmp: string)
   local env = Test.environment()
   env["HOME"], env["XDG_STATE_HOME"], env["ANTHROPIC_API_KEY"] = home, state, "k"
   env["XDG_CACHE_HOME"], env["XDG_DATA_HOME"] = nil, nil
-  local code = 'local Fs = require("cosmic.fs") print(Fs.write("here", "x")) print((Fs.write("' .. base .. '/there", "x")))'
+  assert(Fs.mkdirs(base .. "/given"))
+  assert(Fs.write(base .. "/given/note", "granted"))
+  local code = 'local Fs = require("cosmic.fs") print(Fs.write("here", "x")) print((Fs.write("' .. base .. '/there", "x"))) print(Fs.read("' ..
+    base .. '/given/note"))'
   local replies: {Json.Value} = {
     { content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } }, stop_reason = "tool_use" },
     agent_fixture.text_reply("Done.") }
@@ -72,7 +75,7 @@ local function test_a_conversation(tmp: string)
       body = agent_fixture.streamed(assert(Json.encode(if reply ~= nil then reply else agent_fixture.text_reply("More.") end))) }
   end }, function(address: Net.Address)
     env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
-    local program = Test.cosmic({ "agent", "serve", "agent" },
+    local program = Test.cosmic({ "agent", "serve", "agent", "--grant", "given:r" },
       { timeout_ns = Clock.seconds(100), cwd = base, env = env, stdout = "capture", stderr = "capture" })
     local child <close> = assert(Child.start(program.argv, program.options))
     local socket = state .. "/cosmic/srv/agent.sock"
@@ -92,6 +95,11 @@ local function test_a_conversation(tmp: string)
         assert(said == "Done.", tostring(why) .. "\n" .. log)
         assert(assert(Fs.read(work .. "/here")) == "x", log)
         assert(Fs.stat(base .. "/there") == nil, "the tools left the folder of the conversation: " .. log)
+        -- A grant is one of the folder where the command runs, not of the conversation's.
+        assert(log:find("granted", 1, true) ~= nil, log)
+        -- A second service ends, and changes nothing of what the first one has.
+        local second = assert(Child.run(program.argv, program.options))
+        assert(second.code == Flags.UNDONE and second.stderr!:find("Address in use", 1, true) ~= nil, second.stderr)
         -- The command line has the session too, and the two do not use it at once.
         local data = home .. "/.local/share/cosmic/agent/"
         do
@@ -104,9 +112,16 @@ local function test_a_conversation(tmp: string)
         assert(Fs.write(talk .. "/cons", "And now?"))
         said, why = Fs.read(talk .. "/cons")
         assert(said == nil and assert(Fs.read(talk .. "/log")):find("is in use by another run", 1, true) ~= nil, tostring(said))
+        for _, command in ipairs({ "clear", "delete" }) do
+          local done, _ = Fs.write(talk .. "/ctl", command .. "\n")
+          assert(done == nil, command .. " changed a session that another run has")
+        end
         assert(sys.close(lock))
         assert(Fs.write(talk .. "/cons", "And now?"))
         assert(assert(Fs.read(talk .. "/cons")) == "More.")
+        assert(Fs.write(talk .. "/ctl", "clear\n"))
+        assert(Fs.write(talk .. "/ctl", "delete\n"))
+        assert(Fs.stat(talk) == nil)
       end
       -- No agent service `claude` runs here.
       local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^id (%w+)")!
@@ -127,6 +142,7 @@ end
 local function test_what_it_refuses(tmp: string)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
   for line, words in pairs({ ["codex"] = "claude or agent", ["--commands"] = "--commands is for `serve agent`",
+      ["--sandbox read"] = "--sandbox is for `serve agent`", ["claude --grant .:r"] = "--grant is for `serve agent`",
       ["agent --grant .:q"] = "letters must be from rwxc" }) do
     local argv: mut {string} = { "agent", "serve" }
     for word in line:gmatch("%S+") do

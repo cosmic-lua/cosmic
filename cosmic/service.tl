@@ -495,15 +495,23 @@ function Service.run(name: string, make: function(): (Service.At) | (nil, Failur
       end
       at = Net.unix(path)
     end
+    -- Before `make`: it can change what a program that serves here already has.
+    local listener, why = Net.listen(at, { stale = "replace" })
+    if listener == nil then
+      trouble = why
+      return
+    end
     local part, unmade = make()
     if part == nil then
       trouble = unmade
+      local _, _ = listener:close()
       return
     end
-    local files, why = Directory.listen(at, part, { stale = "replace" })
-    if files == nil then
-      trouble = why
-    else
+    do
+      local files = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At
+        return part
+      end, { on_error = function(_: string)
+      end })
       local signal, unwaited = guard:wait()
       if signal == nil and unwaited.kind ~= "cancelled" then trouble = unwaited end
       files:close()

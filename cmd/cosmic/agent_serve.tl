@@ -10,7 +10,6 @@ local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
-local Loop = require("cosmic.agent.loop")
 local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
@@ -40,9 +39,9 @@ local record AgentServe
     db: Sqlite.Handle
     --- The folder of a conversation that names none.
     cwd: string
-    --- As [`Loop.Options.api`].
+    --- As [`Files.Options.api`].
     api: function(id: string, model: string, dir: string): (Agent.Options) | (nil, Failure)
-    --- Takes the session `id`, so that no other run of `cosmic agent` has it, and returns what gives it back.
+    --- As [`Files.Options.hold`].
     hold: function(id: string): (function()) | (nil, Failure)
   end
 end
@@ -74,12 +73,7 @@ function AgentServe.conversations(given: AgentServe.Conversations): (true) | (ni
   return Service.run(CONVERSATIONS, function(): (Service.At) | (nil, Failure)
     local made, unmade = Files.open({ db = given.db, cwd = given.cwd,
       service = service_at,
-      loop = function(id: string): (true) | (nil, Failure)
-        local free, taken = given.hold(id)
-        if free == nil then return nil, taken end
-        local _frees <close> = Defer.new(free)
-        return Loop.hold(SERVICES .. "/" .. CONVERSATIONS, { id = id, db = given.db, cwd = given.cwd, leaves = true, api = given.api })
-      end })
+      api = given.api, hold = given.hold })
     if made == nil then return nil, unmade end
     set = made
     return made.at
