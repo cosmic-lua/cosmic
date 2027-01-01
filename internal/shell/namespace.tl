@@ -1,6 +1,7 @@
 --- The names of directories that each `cosmic sh` begins with, from a file of `bind`, `mount` and `unmount` lines, as
 --- Inferno's namespace(6) has them. So a mount is there for the next shell too, not only for the one that made it.
 
+local configuration = require("internal.cosmic.configuration")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
@@ -12,17 +13,6 @@ end
 
 --- The commands that a line can be.
 local LINES <const>: {string: boolean} = { bind = true, mount = true, unmount = true }
-
---- Returns the path of the file in the configuration directory of the person, or nil if `env` has no home directory.
-function Namespace.path(env: function(string): string?): string?
-  local base = env("XDG_CONFIG_HOME") or ""
-  if base:sub(1, 1) ~= "/" then
-    local home = env("HOME") or ""
-    if home:sub(1, 1) ~= "/" then return nil end
-    base = home .. "/.config"
-  end
-  return base .. "/cosmic/namespace"
-end
 
 --- Returns the words of `line`, none if it is empty or a comment. A word with a blank or a `#` in it stands in quotes, `'a b'`, and `''`
 --- is a quote there. Returns nil and the reason if a quote has no end.
@@ -61,20 +51,22 @@ local function run(shell: Shells.Shell, line: string): string?
   for i = 2, #words do
     local word = words[i]!
     local whole = word:sub(1, 1) == "/" or (name == "mount" and (i == 4 or (i == 2 and word:find("://", 1, true) ~= nil)))
-    if not whole then return "`" .. word .. "` is no whole path: begin it with /" end
+    if not whole then return "`" .. word .. "` is not an absolute path: begin it with /" end
   end
   return if shell:invoke(words, true) ~= 0 then "" else nil end
 end
 
 --- Gives `shell` the names of the file. Does nothing if there is no file, or if the program that started this one gave it names
---- ([`Mounts`]): then a shell that was started with fewer names keeps to those. A line that fails is told, and the others still run.
+--- ([`Mounts`]): then a shell that was started with fewer names keeps to those. The shell reports each line that fails and runs the rest.
 function Namespace.begin(shell: Shells.Shell)
   if Mounts.now ~= nil then return end
-  local path = Namespace.path(Env.get)
+  local path = configuration.path(Env.get, "namespace")
   if path == nil then return end
   local text, why = Fs.read(path)
   if text == nil then
-    if why.errno ~= sys.ENOENT and why.errno ~= sys.ENOTDIR then shell:say(why.message) end
+    if why.errno ~= sys.ENOENT and why.errno ~= sys.ENOTDIR then
+      shell:say(path .. ": " .. why.message)
+    end
     return
   end
   local number = 0

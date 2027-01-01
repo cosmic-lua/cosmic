@@ -528,7 +528,14 @@ function Session.run(request: Session.Request): integer
       end
     end
     status = shell:finish(function(): integer
-      Namespace.begin(shell)
+      -- A line of the file can wait for a server.
+      local cut, left = attended(shell, function() Namespace.begin(shell) end)
+      local ends = if left ~= nil then left.status elseif cut then 130 else nil end
+      if ends == 130 and request.interactive and not shell.session.ended then
+        newline(shell)
+      elseif ends ~= nil then
+        return ends
+      end
       local text = request.text
       local body = request.body
       if body == nil and text == nil and request.file ~= nil then
