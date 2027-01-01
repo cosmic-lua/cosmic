@@ -555,7 +555,7 @@ local function test_api_reads_an_object_with_a_capped_reply()
   assert(host[1]!.url:find("^https://git.example.com/api/v3/") ~= nil and host[1]!.max_bytes == 4096, host[1]!.url)
 end
 
---- A result can come with errors. Each way in which GitHub gives no result has a code of its own.
+--- A result can come with errors. Without a result, the code is the one that the doc names.
 local function test_graphql_gives_the_result_and_the_errors()
   local sent: mut {Sent} = {}
   local replies: mut {GithubFixture.Reply} = {}
