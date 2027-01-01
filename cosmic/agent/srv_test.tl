@@ -541,8 +541,14 @@ local function test_two_questions(tmp: string)
     waits_for("a2")
     m.again(function() end)
     waits_for("a2")
+    local event <close> = assert(Fs.open_read(m.at .. "/event"))
     assert(Fs.write(m.at .. "/confirm", allow .. " a2\n"))
     has(talk .. "/cons", "over")
+    -- `event` tells of an answer to a question from before the start.
+    for _, state in ipairs({ "works", "idle" }) do
+      local line = assert(sys.read(event.fd, 4096))
+      assert(line == ('{"id":"%s","op":"state","state":"%s"}\n'):format(talk:sub(-8), state), line)
+    end
   end)
 end
 
@@ -1146,7 +1152,9 @@ local function test_event_tells_the_state_and_the_files(tmp: string)
     assert(Fs.write(talk .. "/files/todo", "- [x] one\n"))
     local told = ""
     while told:find("todo", 1, true) == nil do
-      told = told .. assert(sys.read(event.fd, 4096))
+      local line = assert(sys.read(event.fd, 4096))
+      -- One of `status` can be left: that can say `idle` before its line comes.
+      if line ~= '{"file":"status"}\n' then told = told .. line end
     end
     -- One line for the two writes of a file, if they came before the read.
     assert(told == '{"file":"files/a b"}\n{"file":"files/todo"}\n', told)
@@ -1155,6 +1163,13 @@ local function test_event_tells_the_state_and_the_files(tmp: string)
     becomes('{"loop":true,"state":"idle","waiting":0}\n')
     assert(sys.close(loop))
     becomes(IDLE)
+    -- A loop that came and went between two reads: the reader can have seen `status` meanwhile.
+    loop = assert(sys.open(talk .. "/loop", sys.O_RDWR))
+    assert(sys.close(loop))
+    while assert(Fs.read(talk .. "/status")) ~= IDLE do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(sys.read(event.fd, 4096) == '{"file":"status"}\n')
     assert(sys.rmdir(talk))
     local line = assert(sys.read(all.fd, 4096))
     assert(line == ('{"id":"%s","op":"del"}\n'):format(id), line)

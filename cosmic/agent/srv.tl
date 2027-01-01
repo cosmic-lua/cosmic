@@ -265,10 +265,8 @@ end
 local record Seen
   --- The size of the log.
   mut logged: integer
-  --- The text of `status`.
-  mut status: string
-  --- [`Talk.writes_of_files`].
-  mut files: integer
+  --- [`Talk.touches`].
+  mut touches: integer
 end
 
 local class Talk
@@ -312,9 +310,9 @@ local class Talk
   --- The text of `status`, and the state in it, as the readers of `event` were told.
   mut told: string
   mut told_state: string
-  --- How many files were written, and for each file which of these writes was its last one.
-  mut writes_of_files: integer
-  files_written: mut {string: integer}
+  --- How many changes `status` and the files in `files/` had, and for each of these files which change was its last one.
+  mut touches: integer
+  touched: mut {string: integer}
   --- Is told what happens to the conversation.
   changes: Service.Changes
   --- The files that came before the first text, which the database has no session for yet.
@@ -408,10 +406,17 @@ local class Talk
     local text, state = self:status_text()
     if text == self.told then return end
     self.told = text
-    self.grown:notify_all()
+    self:touch("status")
     if state == self.told_state then return end
     self.told_state = state
-    if self.used then self.changes:tell(self.id, "state", { state = state }) end
+    self.changes:tell(self.id, "state", { state = state })
+  end
+
+  --- Tells the readers of `event` that the file `name` of the conversation has changed.
+  function touch(self, name: string)
+    self.touches = self.touches + 1
+    self.touched[name] = self.touches
+    self.grown:notify_all()
   end
 
   --- Has `question` wait for a yes, in `confirm` too.
@@ -502,6 +507,7 @@ local class Talk
     for _, question in ipairs(kept.questions) do
       self:asks(question)
     end
+    self:changed()
   end
 
   --- The directory of the conversation at its service.
@@ -603,6 +609,7 @@ local class Talk
     if newer ~= false then return newer end
     local put, unput = Sessions.write_file(db, self.id, name, theirs)
     if put == nil then return nil, unput end
+    self:touch("files/" .. name)
     return theirs
   end
 
@@ -616,9 +623,7 @@ local class Talk
       local written, why = Sessions.write_file(self.options.db, self.id, name, bytes)
       if written == nil then return nil, why end
     end
-    self.writes_of_files = self.writes_of_files + 1
-    self.files_written[name] = self.writes_of_files
-    self.grown:notify_all()
+    self:touch("files/" .. name)
     return true
   end
 
@@ -747,9 +752,9 @@ local class Talk
       end
       self.ending = words
       if self.kept ~= nil then local _, _ = self:keep() end
-      self:changed()
       failed = Failure.new(words)
       asked.answer:finish(failed)
+      self:changed()
     end)
     local joined, cancelled = sending:join()
     if joined == nil then return nil, cancelled end
@@ -808,7 +813,7 @@ local class Talk
 
   --- Returns what a program that opens `event` now knows.
   function seen(self): Seen
-    return { logged = self.logged, status = self.told, files = self.writes_of_files }
+    return { logged = self.logged, touches = self.touches }
   end
 
   --- Waits for a change that is not in `seen`, also by what other programs send to the service, and returns the line of
@@ -823,20 +828,16 @@ local class Talk
         return assert(Json.encode({ file = "log", size = self.logged })) .. "\n"
       end
       if self.deleted then return "" end
-      if self.told ~= seen.status then
-        seen.status = self.told
-        return '{"file":"status"}\n'
-      end
-      -- The first write that the reader does not know.
+      -- The first change that the reader does not know.
       local first: string? = nil
-      for name, number in pairs(self.files_written) do
-        if number > seen.files and (first == nil or number < self.files_written[first]!) then
+      for name, number in pairs(self.touched) do
+        if number > seen.touches and (first == nil or number < self.touched[first]!) then
           first = name
         end
       end
       if first ~= nil then
-        seen.files = self.files_written[first]!
-        return assert(Json.encode({ file = "files/" .. first })) .. "\n"
+        seen.touches = self.touched[first]!
+        return assert(Json.encode({ file = first })) .. "\n"
       end
       if self.kept ~= nil then self:follow() end
       local woken, why = self.grown:wait()
@@ -1635,9 +1636,9 @@ local class Talk
       self.following = false
       if done ~= nil or why.kind == "cancelled" or not self:owed() then return end
       local words = tostring(why)
+      self.ending = words
       self:fail(words)
       self:rest_tools()
-      self.ending = words
       local now = Clock.now_ns()
       -- What the log has and a failure kept from the messages is not read again.
       self.at, self.taken = self.at + self.logged - self.taken, self.logged
@@ -1716,6 +1717,7 @@ local class Talk
       if undeleted == nil then deleted, undeleted = Sessions.delete(self.options.db, self.id) end
       if deleted == nil then
         self.closed, self.deleted = false, false
+        self:changed()
         if here then local _, _ = self:recover() elseif self:owed() then self:follow() end
         return nil, undeleted!
       end
@@ -1752,7 +1754,6 @@ local class Talk
     self:asks_no_more()
     if current ~= nil then current:finish(Failure.new(why)) end
     self:drop(#self.asked, Failure.new(why))
-    self:changed()
   end
 
   --- Sends `verdict`, which is `allow` or `deny`, for the call `id` to the service, with the words after it.
@@ -1924,7 +1925,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       id = id, options = options, settings = if kept ~= nil then copy(kept.settings) else {} end, kept = kept,
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
-      at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), told = "", told_state = "", writes_of_files = 0, files_written = {}, changes = changes, readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
+      at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), told = "", told_state = "", touches = 0, touched = {}, changes = changes, readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
       drafts = {}, answering = false, halted = nil, clears = false, steering = false, learned = {}, coming = nil, began_at = "", began_with = "", ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     made.told, made.told_state = made:status_text()
