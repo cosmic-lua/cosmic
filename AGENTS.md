@@ -11,6 +11,8 @@ agent. Keep it short. Details live in:
 - [`doc/writing.md`]: prose, comments and TODOs.
 - [`doc/c.md`]: the core's C.
 - [`doc/design.md`]: the build.
+- [`doc/guides/file-service.md`]: programs that serve files over 9P
+  (modules `cosmic.X.srv`), at `/n/NAME` and `/mnt`.
 - [`doc/decisions/`]: decisions, including
   [`doc/decisions/0001-friction-triage.md`].
 
@@ -170,6 +172,7 @@ unblocks: run `bin/cosmic todos list '"cosmic-driver.pin"'`
 [`doc/decisions/0001-friction-triage.md`]: doc/decisions/0001-friction-triage.md
 [`doc/decisions/`]: doc/decisions/README.md
 [`doc/design.md`]: doc/design.md
+[`doc/guides/file-service.md`]: doc/guides/file-service.md
 [`doc/landing.md`]: doc/landing.md
 [`doc/markers.md`]: doc/markers.md
 [`doc/testing.md`]: doc/testing.md

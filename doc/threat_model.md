@@ -2,7 +2,7 @@
 
 This document states what cosmic promises to hold against an attacker,
 what it trusts to do so, and where each promise ends. It covers the
-sandbox, TLS and the cache of test verdicts. [`doc/design.md`] explains
+sandbox, services and keys, TLS, and the cache of test verdicts. [`doc/design.md`] explains
 how each is built, and [`doc/crypto.md`] lists the algorithms.
 
 ## who attacks
@@ -187,6 +187,51 @@ runs a script unsandboxed: the sandbox is opt-in.
   host's loopback, and a token keeps other users out. A process of the
   same user can read the token.
 
+## services and keys
+
+A program can serve files to others over 9P ([`cosmic.directory`],
+[`cosmic.service`]). What a service lets its callers do is its own
+choice. cosmic decides who can connect, and keeps the secrets of keys
+out of the files.
+
+- **A service with a name**: [`Service.run`] listens at a Unix socket in
+  `~/.local/state/cosmic/srv`. cosmic creates that directory with mode
+  0700, so no other user but root can connect.
+- **The page**: `cosmic machine --page` gives a page only the services
+  that `--service` names, and only after a sign-in with a passkey.
+- **The person's keys**: [`cosmic.factotum.srv`] gives no secret back in
+  any file. A program sends `key:HOST`, and a proxy on the loopback puts
+  the key into an https request to that host alone. The proxy has a
+  password, because every user of the computer can reach its port. A
+  program can add a key for a host that has none. It cannot replace or
+  delete one through the files.
+- **Messages**: A client and a server of 9P take any bytes from the
+  other side as data. A message that is not valid is refused.
+
+Known limits:
+
+- **Whoever connects has all of the service.** With the service of
+  [`cosmic.child.srv`], a caller runs any program with the rights of the
+  one who serves it. With [`cosmic.net.unix.srv`], a caller reaches each
+  socket that the server can. With `cosmic agent serve`, a caller uses
+  the person's Claude account and can have programs run.
+- **The name of a caller is not checked.** `user` in [`Directory.At`] is
+  what the client says. It counts only if every caller comes through a
+  program that sets it, as `cosmic machine --page` does.
+- **`tcp://` is open.** A server at a plain TCP address checks nobody,
+  and anyone on the path can read and change the data. Use a tailnet, a
+  `wss://` address, or ssh. On a tailnet, the policy of the tailnet
+  decides who connects.
+- **A key can be used by every program that has the proxy.** The
+  programs of a `cosmic machine` have it. A program can do all at the
+  host that the key allows, and a host that shows the key in its answer
+  gives it to the program.
+- **The keys are not encrypted on disk.** `~/.config/cosmic/keys.db` has
+  mode 0600. Any unsandboxed program of the same user can read it.
+- **Hidden names keep nobody out.** `bind`, `unmount` and `mount` change
+  what a program finds by a path. A program that is not sandboxed can
+  still connect to a socket by its path.
+
 ## TLS
 
 A verified connection (the default) talks to a server that holds a key
@@ -285,6 +330,9 @@ cosmic test --list internal/build/declared_key_test.tl internal/build/shared_ver
   `child_seatbelt`, `promises`, `grants` or `relay`, and beneath
   cosmic/sandbox and cosmic/relay. Many start a real program under a
   policy and check that a refused act fails.
+- **Services and keys**: tests beside each module (`service`,
+  `directory`, `srv` and `machine_keys`), and fuzz properties for the
+  messages of 9P (`ninep_fuzz`).
 - **TLS and certificates**: more than 60 tests (`tls`, `x509` and
   `http_chosen_roots`), against cosmic's own server and client. The HTTP
   client and server have hundreds more.
@@ -307,12 +355,18 @@ stand ([`doc/landing.md`]).
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/declarations_test.tl`]: ../core/declarations_test.tl
 [`core/sandbox_rules.c`]: ../core/sandbox_rules.c
+[`cosmic.child.srv`]: ../cosmic/child/srv.tl
+[`cosmic.directory`]: ../cosmic/directory.tl
+[`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
 [`cosmic.github_device`]: ../cosmic/github_device.tl
 [`cosmic.github`]: ../cosmic/github.tl
+[`cosmic.net.unix.srv`]: ../cosmic/net/unix/srv.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
+[`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
+[`Directory.At`]: ../cosmic/directory.tl
 [`doc/crypto.md`]: crypto.md
 [`doc/design.md`]: design.md
 [`doc/landing.md`]: landing.md
@@ -325,3 +379,4 @@ stand ([`doc/landing.md`]).
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl
 [`internal/cosmic/start_files.tl`]: ../internal/cosmic/start_files.tl
 [`Sandbox.restrict`]: ../cosmic/sandbox/init.tl
+[`Service.run`]: ../cosmic/service.tl
