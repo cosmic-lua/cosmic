@@ -261,6 +261,9 @@ b
 c
 e
 q
+$ mkdir w; cd w; echo b > b; echo e > e; touch -d 2001-01-01 e; mv -u b e; cat e; ls
+b
+e
 $ ln -f a a; cp -lf a a; cp -sf a a; head -1 a; ln -s a l; cp -P l a; head -1 a; cp l a; head -1 a; cp -a l m; readlink m
 ln: `a` and `a` are the same file
 cp: `a` and `a` are the same file
