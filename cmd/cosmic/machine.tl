@@ -11,7 +11,7 @@ local Failure = require("cosmic.failure")
 local Files = require("cosmic.tailscale.srv")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local FsSrv = require("cosmic.fs.srv")
+local type FsSrv = require("cosmic.fs.srv")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Offers = require("cosmic.tailscale.offers")
@@ -294,7 +294,10 @@ local class Offered
     local sockets = self.sockets
     if sockets ~= nil then
       self:put("/n", function(): (Directory.Served) | (nil, Failure)
-        return Directory.mount_services("/n", sockets)
+        -- Not the machine itself: a walk through `/n` would not end.
+        local all_at = self.all_at
+        local own = if all_at ~= nil and Fs.dirname(all_at) == sockets then name_of(all_at) else nil end
+        return Directory.mount_services("/n", sockets, { without = own })
       end)
     end
     if disk ~= nil then
@@ -330,7 +333,8 @@ local class Offered
     if opened == nil then return nil, why end
     local path = self.all_at
     if path == nil then return true end
-    local all, unserved = FsSrv.listen(Net.unix(path), { stale = "replace" })
+    -- The machine in a page loads each module over the network, and seldom needs this one.
+    local all, unserved = require("cosmic.fs.srv").listen(Net.unix(path), { stale = "replace" })
     if all == nil then return nil, unserved end
     self.all = all
     return true
@@ -469,7 +473,15 @@ local function run(read: verb_spec.Read): integer
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, services, {
-      on_start = function(): (true) | (nil, Failure) return shares:start() end,
+      on_start = function(): (true) | (nil, Failure)
+        local started, why = shares:start()
+        if started == nil then
+          -- `on_end` is not called then, and the tasks of what is there already would go on.
+          shares:close()
+          return nil, why
+        end
+        return true
+      end,
       on_end = function() shares:close() end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end

@@ -54,11 +54,11 @@
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---
---- `--serve <name>` also gives all files of the machine to your other programs as the service `NAME`: its disk and all that is
---- listed above, by the paths that its programs have ([`cosmic.fs.srv`]). Another machine of this computer has them at `/n/NAME`. So has the machine itself, and a walk
---- through its `/n` does not end. NAME can also
---- be the path, with a `/`, of the socket. Who can connect to the socket can run programs as you, by the files in `/cmd`.
---- ssh leads another computer to it, and [the guide](../../../doc/guides/file-service.md#who-can-use-it) says how for Plan 9.
+--- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
+--- that is listed above, by the paths that its programs have ([`cosmic.fs.srv`]). The other machines of this computer have them at
+--- `/n/NAME`. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
+--- can connect to the socket can run programs as you, by the files in `/cmd`.
+--- [The guide](../../../doc/guides/file-service.md#serve-the-files-you-have) says how another computer has the files over ssh.
 ---
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.

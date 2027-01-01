@@ -75,7 +75,7 @@ local CASES <const>: {Case} = {
   { name = "all files of a machine", line = "srv -nc tcp!10.0.2.2!$mack mack /n/mack >[2]/dev/null; ls -d /n/mack/^(cmd machine net prog); ls /n/mack/net",
     says = "/n/mack/cmd\n/n/mack/machine\n/n/mack/net\n/n/mack/prog\n/n/mack/net/tailnet\n/n/mack/net/unix\n" },
   { name = "a part as a root of its own", line = "mount /srv/mack /n/sub cmd; ls /n/sub", says = "/n/sub/README\n/n/sub/clone\n" },
-  { name = "a file of this computer", line = "cmp /n/mack$dir/kernel /n/mack$dir/kernel; cat /n/mack$dir/plan9.ini", has = { "user=glenda" } },
+  { name = "a file of this computer", line = "wc -c /n/mack$dir/kernel; cat /n/mack$dir/plan9.ini", says = " $size /n/mack$dir/kernel\n" .. SETTINGS },
   { name = "/cmd: a command", line = "<>/n/mack/cmd/clone { id=`{read}; echo exec echo from cosmic >[1=0]; cat /n/mack/cmd/$id/data /n/mack/cmd/$id/wait }",
     has = { "from cosmic\n", '"code":0' } },
   { name = "/cmd: its input", line = "<>/n/mack/cmd/clone { id=`{read}; echo exec sort >[1=0]; {echo b; echo a} > /n/mack/cmd/$id/data; cat /n/mack/cmd/$id/data }",
@@ -281,6 +281,7 @@ local function runs_all(dir: string): boolean
   print(("9front started in %d s"):format((Clock.monotonic_ns() - began) // Clock.seconds(1)))
   local names = {
     parts = tostring(parts.server!.listener.address.port), mack = tostring(listener.address.port), dir = dir, own = tostring(mack.pid),
+    size = tostring(Fs.stat(dir .. "/kernel")!.size),
   }
   local passed, ran = 0, 0
   for _, one in ipairs(CASES) do

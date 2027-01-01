@@ -352,7 +352,7 @@ local function test_programs_commands_and_services_as_files(tmp: string)
   end)
 end
 
---- Another program has all files of the machine by the paths that its programs have, and the machine has them as its service too.
+--- Another program has all files of the machine by the paths that its programs have.
 local function test_all_files_at_one_socket(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local env = Env.all()
@@ -371,9 +371,10 @@ local function test_all_files_at_one_socket(tmp: string)
       local _ <close> = assert(Directory.mount(far, Net.unix(socket), { disk = true }))
       assert(Fs.read(far .. "/machine/a") == "mine\n")
       assert(Fs.write(far .. "/machine/b", "yours\n"))
-      client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; if [ -d /n/all ]; then cat /n/all/machine/b; fi" } } })
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; ls /n" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:1"] == "yours\n" .. (if serve == "all" then "yours\n" else "" end), client.said["sh:1"])
+      -- It does not find itself there.
+      assert(client.said["sh:1"] == "yours\ndump\nfactotum\n", client.said["sh:1"])
       for _, name in ipairs({ "/cmd/clone", "/prog/self/status", "/mnt/factotum/README", "/n/dump/new", "/net/unix/clone", "/dev/draw" }) do
         assert(Fs.stat(far .. name) ~= nil, name)
       end
