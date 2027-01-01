@@ -1,8 +1,11 @@
 --- Internal: the snapshots of a [`cosmic.volume`], over the tables that [`./internal/cosmic/volume_files.tl`] keeps for them.
 
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
+local Waits = require("internal.cosmic.waits")
 
 local type Files = volume_files.Files
 local type VolumeFiles = volume_files.VolumeFiles
@@ -38,6 +41,15 @@ end
 
 --- The row of `file_was` that tells what a file was at the snapshot ?1: the first kept from there on.
 local KEPT <const> = "snapshot >= ?1 AND NOT EXISTS (SELECT 1 FROM file_was e WHERE e.id = w.id AND e.snapshot >= ?1 AND e.snapshot < w.snapshot)"
+
+--- The bytes of a kept piece `w`, in a block or not; NULL where there was none.
+local BYTES <const> = "coalesce(w.bytes, inflate((SELECT b.bytes FROM block b WHERE b.id = w.block)))"
+
+--- Kept pieces of fewer bytes stay as they are: the row of a block and its hash take about 80 bytes.
+local SMALL <const> = 256
+
+--- How many pieces one transaction packs. Other programs wait meanwhile.
+local PACKED_AT_ONCE <const> = 16
 
 --- Whether there is a snapshot `id`.
 local function known(db: Files, id: integer): (true) | (nil, Failure)
@@ -123,6 +135,54 @@ function History.drop(db: Files, id: integer): (true) | (nil, Failure)
   end)
 end
 
+--- Packs at most [`PACKED_AT_ONCE`] kept pieces after the row `last` of `piece_was`, in one transaction. Returns the row to go on
+--- after, or false if there are no more.
+local function pack_some(db: Files, last: integer): (integer | false) | (nil, Failure)
+  local at: integer | false = false
+  local done, why = db:transact(function(): (true) | (nil, Failure)
+    local rows, unread = db:rows("SELECT rowid, sha256(bytes) FROM piece_was WHERE rowid > ?1 AND bytes IS NOT NULL AND length(bytes) >= ?2 ORDER BY rowid LIMIT ?3",
+      { last, SMALL, PACKED_AT_ONCE })
+    if rows == nil then return nil, unread end
+    for _, row in ipairs(rows) do
+      local id = row:integer(1)
+      local values: {Sqlite.Param} = { id, Sqlite.blob(row:bytes(2)) }
+      for _, statement in ipairs({
+          "INSERT INTO block (hash, bytes) SELECT ?2, deflate(bytes) FROM piece_was WHERE rowid = ?1 AND NOT EXISTS (SELECT 1 FROM block WHERE hash = ?2)",
+          "UPDATE piece_was SET bytes = NULL, block = (SELECT id FROM block WHERE hash = ?2) WHERE rowid = ?1",
+      }) do
+        local put, unput = db:run(statement, values)
+        if not put then return nil, unput end
+      end
+      at = id
+    end
+    return true
+  end)
+  if not done then return nil, why end
+  return at
+end
+
+--- Moves what the snapshots keep into blocks, in short transactions, and lets other tasks run between them. It stops where `closed`
+--- returns true.
+function History.pack(files: VolumeFiles, closed: function(): boolean): (true) | (nil, Failure)
+  local last = 0
+  while not closed() do
+    local began = Clock.monotonic_ns()
+    local at, why = pack_some(files.db, last)
+    if at == nil then return nil, why end
+    if at == false then return true end
+    last = at
+    if files.locks ~= nil then
+      -- Other programs look for the lock only now and then, so it must be free for as long as it was held.
+      local slept, unslept = Clock.sleep(Clock.monotonic_ns() - began)
+      if slept == nil then return nil, unslept end
+    else
+      local give_way = Waits.give_way
+      if give_way ~= nil then give_way() end
+    end
+  end
+  return true
+end
+
 --- What differs between the snapshot `id` and now, by path.
 function History.changes(db: Files, id: integer): ({Change}) | (nil, Failure)
   local there, absent = known(db, id)
@@ -198,7 +258,7 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
     for _, statement in ipairs({
         "CREATE TEMP TABLE file_then AS SELECT id, path, kind, mode, size, modified, changed, target, directory FROM file_was w WHERE w." .. KEPT ..
           " AND w.id <= (SELECT last_file FROM snapshot WHERE id = ?1)",
-        "CREATE TEMP TABLE piece_then AS SELECT id, bytes FROM piece_was w WHERE w." .. KEPT:gsub("file_was", "piece_was") ..
+        "CREATE TEMP TABLE piece_then AS SELECT id, " .. BYTES .. " AS bytes FROM piece_was w WHERE w." .. KEPT:gsub("file_was", "piece_was") ..
           " AND w.id >> 24 <= (SELECT last_file FROM snapshot WHERE id = ?1)",
         "INSERT INTO file_then (id) SELECT id FROM file WHERE path IS NOT NULL AND id > (SELECT last_file FROM snapshot WHERE id = ?1)",
     }) do
@@ -255,8 +315,8 @@ local function views_of(db: Files, id: integer, ending: string): (true) | (nil, 
         AND w.id <= (SELECT last_file FROM snapshot WHERE id = ?1);
     CREATE TEMP VIEW piece@ending AS
       SELECT id, bytes FROM main.piece p WHERE NOT EXISTS (SELECT 1 FROM piece_was w WHERE w.id = p.id AND w.snapshot >= ?1)
-      UNION ALL SELECT id, bytes FROM piece_was w WHERE w.@pieces AND bytes IS NOT NULL;
-  ]]):gsub("@(%l+)", { columns = columns, kept = KEPT, pieces = (KEPT:gsub("file_was", "piece_was")), ending = ending }):gsub("%?1", tostring(id))
+      UNION ALL SELECT id, @bytes FROM piece_was w WHERE w.@pieces AND (bytes IS NOT NULL OR block IS NOT NULL);
+  ]]):gsub("@(%l+)", { columns = columns, kept = KEPT, pieces = (KEPT:gsub("file_was", "piece_was")), bytes = BYTES, ending = ending }):gsub("%?1", tostring(id))
   return db:exec(views)
 end
 
