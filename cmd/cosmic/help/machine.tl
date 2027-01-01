@@ -13,10 +13,10 @@
 --- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
 --- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
---- The machine has services, and mounts none of them: `/n` and `/mnt` are empty at the start. Their sockets are in `/dev/machine`. A program
+--- The machine has services, and mounts none of them, at `/n` or elsewhere. Their sockets are in `/dev/machine`. A program
 --- mounts what it wants, for itself and those that it starts: `mount /dev/machine/notes /n/notes`. These services are there:
 ---
---- - `NAME`: each one that a program of the machine serves with [`Service.run`].
+--- - `NAME`: each one that a program of the machine serves with [`Service.run`]. In a page or its app, they are in `/srv`.
 --- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
 ---   tells how to use them. `cosmic agent` mounts them there itself.
 --- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:

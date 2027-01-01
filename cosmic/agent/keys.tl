@@ -8,7 +8,7 @@
 --- programs do not inherit them. With `--sandbox off`, tools run with the user's permissions and can read the file.
 --- Environment variables take precedence over the kept keys.
 ---
---- A program of `cosmic machine` has the keys as files ([`Keys.FILES`]), and gets no secret: it sends `key:HOST`, and the
+--- A program of `cosmic machine` has the keys as the service `keys`, which the functions here mount at [`Keys.FILES`], and gets no secret: it sends `key:HOST`, and the
 --- machine puts the key in.
 ---
 ---     local path = assert(Factotum.path(Env.get))
@@ -37,7 +37,7 @@ local record Keys
   PROVIDERS: {string}
   --- Name of the GitHub sign-in ([`Factotum.GITHUB`]); not a model provider.
   GITHUB: string
-  --- Where a program of `cosmic machine` has the keys as files.
+  --- Where the functions here mount the service `keys` of a `cosmic machine`: `/mnt/factotum`. They use what is there already.
   FILES: string
 end
 
@@ -67,9 +67,10 @@ local function goes_home(provider: string, env: function(string): string?): bool
   return url ~= nil and url.scheme == "https" and (url.port or 443) == 443 and url.host:lower() == Keys.HOSTS[provider]
 end
 
---- Returns where [`Keys.add`] keeps a key: [`Keys.FILES`], or the database `path`.
+--- Returns where [`Keys.add`] keeps a key: the service `keys` of the machine, [`Keys.FILES`], or the database `path`.
 function Keys.place(path: string): string
-  return if has_files() then Keys.FILES else path end
+  if not has_files() then return path end
+  return if Fs.stat(Service.MACHINE .. "/keys") ~= nil then Service.MACHINE .. "/keys" else Keys.FILES end
 end
 
 --- Calls `work` with the keys in the database `path`, and closes them. Returns nil and a Failure if the database cannot be

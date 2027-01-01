@@ -362,7 +362,12 @@ end))
         "until [ -e /dev/machine/own ]; do sleep 0.05; done; ls /n /mnt/factotum 2>/dev/null; mount /dev/machine/own /o; cat /o/it" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
       assert(client.said["sh:1"] == "its own\n", client.said["sh:1"])
-      assert(assert(client.child.stdin_stream):close())
+      -- By the end of its input, or by a signal.
+      if words[2] == nil then
+        assert(assert(client.child.stdin_stream):close())
+      else
+        assert(client.child:stop())
+      end
       local _, _ = client.child:wait()
       assert(next(assert(sys.readdir(tmp .. "/t"))) == nil, "the folder of the sockets stays")
     end
@@ -442,7 +447,7 @@ return main
       says(client, "mount /dev/machine/host /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
         "the computer\n" .. name .. "\n" .. name .. "\n")
       says(client, "mount /dev/machine/keys /keys; echo 'key {\"proto\":\"header\",\"host\":\"" .. name .. ".test\",\"!key\":\"0123456789abcdef\"}' > /keys/ctl; cat /keys/ctl; cosmic keys | tail -n 1",
-        ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /mnt/factotum\n'):format(name, name))
+        ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /dev/machine/keys\n'):format(name, name))
       local _ <close> = assert(Directory.mount(tmp .. "/" .. name, Net.unix(state .. "/machines/" .. name .. "/srv/notes")))
       assert(Fs.read(tmp .. "/" .. name .. "/who") == name .. "\n")
     end

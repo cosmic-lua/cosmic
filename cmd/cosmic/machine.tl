@@ -202,7 +202,9 @@ local class Offered
   mut disk_served?: volume_server.Served
   mut dump?: Dump.Open
   --- The folder with the sockets of the services of the machine. Nil in another machine, whose services its programs then have.
-  sockets?: string
+  mut sockets?: string
+  --- Whether that folder is one for this run alone, which `open` makes and `close` removes.
+  temporary: boolean
   --- Whether the machine has a name.
   named: boolean
   --- The database of the person's keys.
@@ -231,9 +233,9 @@ local class Offered
     return true
   end
 
-  --- Puts what `make` returns at `path`, or says why it cannot. `own` says that a machine with a name does not share these files.
+  --- Puts what `make` returns at `path`, or says why it cannot. `own` says that a machine with services of its own does not share these files.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure), own?: boolean)
-    if own == true and self.named then
+    if own == true and self.sockets ~= nil then
       self:hides(path)
     elseif Fs.stat(path) ~= nil then
       -- A machine in a machine has the files of that one.
@@ -305,6 +307,11 @@ local class Offered
       if served == nil then return nil, why end
       self.disk_served = served
     end
+    if self.temporary then
+      local folder, why = Fs.mkdtemp("cosmic-machine-")
+      if folder == nil then lacks(MACHINE, why) end
+      self.sockets = folder
+    end
     self:put(COMMANDS, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(COMMANDS, Commands.open())
     end, true)
@@ -359,6 +366,8 @@ local class Offered
     if offers ~= nil then offers:close() end
     if self.dump ~= nil then self.dump!.close() end
     if self.disk_served ~= nil then self.disk_served!:close() end
+    local sockets = self.sockets
+    if self.temporary and sockets ~= nil then local _, _ = Fs.remove_tree(sockets) end
   end
 end
 
@@ -451,20 +460,12 @@ local function run(read: verb_spec.Read): integer
   local keys = if page ~= nil then page.keys(Env.get) else nil end
   local sockets: string? = nil
   local directory: string? = nil
-  local temporary: string? = nil
-  local _ <close> = Defer.new(function()
-    local made = temporary
-    if made ~= nil then local _, _ = Fs.remove_tree(made) end
-  end)
+  -- A machine with no disk in another one has the services of that one. A page has no keys and no disk here.
+  local temporary = name == nil and (file ~= nil or (not Wasm.here and Fs.stat(MACHINE) == nil))
   if name ~= nil then
     local own, nowhere = directory_of(name)
     if own == nil then return undone(nowhere) end
     directory, file, sockets = own, own .. "/disk.db", own .. "/srv"
-  elseif file ~= nil or (not Wasm.here and Fs.stat(MACHINE) == nil) then
-    -- A page has no keys and no disk here.
-    local folder, nowhere = Fs.mkdtemp("cosmic-machine-")
-    if folder == nil then lacks(MACHINE, nowhere) end
-    temporary, sockets = folder, folder
   end
   local all_at: string? = nil
   if serve ~= nil then
@@ -492,7 +493,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
+  local shares: Offered = { served = {}, sockets = sockets, temporary = temporary, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if file ~= nil then
     local home, homeless = live_in(file, disk_key, name ~= nil)
     if home == nil then return undone(homeless) end
