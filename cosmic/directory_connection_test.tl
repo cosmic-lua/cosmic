@@ -476,3 +476,28 @@ local function test_a_wrong_use_of_connect_ns_raises(tmp: string)
     assert(said:find("in a coroutine that is no task", 1, true) ~= nil, said)
   end)
 end
+
+--- A call that waits as its mount closes does not connect again.
+local function test_a_mount_that_closes_ends_what_waits(tmp: string)
+  Poll.run(function()
+    local address = Net.unix(tmp .. "/s.sock")
+    local opens = 0
+    local server <close> = assert(Directory.listen(address, function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return { "slow" } end } end
+      return { open = function(_: Directory.How): Directory.Open
+        opens = opens + 1
+        local _, _ = Clock.sleep(LONG)
+        return {}
+      end }
+    end))
+    local mount <close> = assert(Directory.mount(tmp .. "/w", address))
+    local task = Poll.spawn(function()
+      assert(Fs.read(tmp .. "/w/slow") == nil)
+    end)
+    wait_for(function(): boolean return opens == 1 end)
+    mount:close()
+    assert(task:join(Clock.seconds(10)))
+    assert(opens == 1, "it asked again")
+    server:close()
+  end)
+end
