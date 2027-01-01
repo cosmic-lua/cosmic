@@ -45,7 +45,8 @@ local record ToolsServer
   record Link
     --- Returns the next message, or nil at the end or if the task is cancelled.
     receive: function(): string?
-    send: function(text: string)
+    --- Sends the answer to the request `id`.
+    send: function(text: string, id: Json.Value)
   end
 end
 
@@ -81,7 +82,7 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
   local calling = Poll.lock("tools_server: a call outside a task")
 
   local function answer(id: Json.Value, field: string, value: Json.Value)
-    link.send(assert(Json.encode({ jsonrpc = "2.0", id = id, [field] = value })))
+    link.send(assert(Json.encode({ jsonrpc = "2.0", id = id, [field] = value })), id)
   end
 
   --- Runs the call that `params` describe.
