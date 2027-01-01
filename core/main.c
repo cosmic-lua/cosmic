@@ -377,7 +377,7 @@ static int late_call (lua_State *L) {
   }
   lua_insert(L, 1);
   lua_callk(L, lua_gettop(L) - 1, LUA_MULTRET, 0, late_ended);
-  return lua_gettop(L);
+  return late_ended(L, LUA_OK, 0);
 }
 
 /* Has the calls that take a path mount what the program was given when one
