@@ -512,7 +512,7 @@ runs nothing.
   would land while trains waited for one. A failure that appears only on
   macOS is caught by main's next full run and holds up the prerelease.
   Beside the daily run, a green push to main starts a full run if none
-  started in the last six hours (`prerelease-next`).
+  started in the last two hours (`prerelease-next`).
 
   The checked suite and the checked narrowing suite repeat the native
   suite's tests on slower builds. A train runs one of four shares of

@@ -295,7 +295,7 @@
     # request that changes what macos.yml lists runs its suite there. The daily
     # scheduled run runs all four legs, as does a manual run of main
     # (prerelease-next starts one after a green push where none started in
-    # six hours) or one that asks for it (`macos`), so any other failure only
+    # two hours) or one that asks for it (`macos`), so any other failure only
     # macOS shows is met there, after the change landed, and holds up the
     # prerelease.
     platform: {
