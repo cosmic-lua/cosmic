@@ -17,7 +17,10 @@ local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local WebSocket = require("cosmic.http.websocket")
 
-Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
+-- The files alone: with a whole directory granted, an older Linux refuses the sockets of a mounted connection.
+Test.policy{ loopback = { "127.0.0.1" }, grants = {
+  { path = "testdata/tls/a.pem", letters = "r" }, { path = "testdata/tls/a.key", letters = "r" }, { path = "testdata/tls/ca.pem", letters = "r" },
+} }
 
 local WITHIN <const> = Clock.seconds(20)
 
@@ -184,6 +187,14 @@ local function test_files_are_mounted_through_a_proxy(tmp: string)
                   with({ https_proxy = scheme .. "://" .. at }, function()
                     local _mounted <close> = assert(Directory.mount(tmp .. "/far", url))
                     assert(assert(Fs.read(tmp .. "/far/note")) == LONG)
+                    local held: Directory.Served
+                    if url:sub(1, 3) == "tcp" then
+                      held = assert(Directory.mount_connection(tmp .. "/held", assert(Net.dial("node.a.test", 564))))
+                    else
+                      held = assert(Directory.mount_websocket(tmp .. "/held", assert(WebSocket.connect(url))))
+                    end
+                    local _held <close> = held
+                    assert(assert(Fs.read(tmp .. "/held/note")) == LONG)
                   end)
                 end))
                 assert(asked[1] == "node.a.test " .. tostring(url:match("%d+")), asked[1])

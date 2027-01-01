@@ -1033,8 +1033,8 @@ local record Connection
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
 
-  --- Returns the descriptor to wait on for `stream`, which is that of its carrier if it is over another connection, or nil if
-  --- `stream` is no connection of this module, or has none.
+  --- Returns the descriptor at which the bytes of `stream` come, for [`take`]. That is the one of its carrier if it is over
+  --- another connection of this module. Returns nil if `stream` is no connection of this module, or if something else carries it.
   descriptor: function(stream: Stream.Duplex): integer?
 
   --- Returns what has come on a `stream` that has a descriptor, "" if nothing has, or false at the end. It never waits,
@@ -1094,9 +1094,8 @@ end
 
 function Connection.descriptor(stream: Stream.Duplex): integer?
   if not (stream is SocketConn) then return nil end
-  if stream.fd >= 0 then return stream.fd end
   local carrier = stream.carrier
-  return if carrier ~= nil then Connection.descriptor(carrier) else nil end
+  return if carrier ~= nil then Connection.descriptor(carrier) else stream.fd end
 end
 
 function Connection.take(stream: Stream.Duplex): string | false

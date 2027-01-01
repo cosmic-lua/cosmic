@@ -61,8 +61,10 @@
 --- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
 --- a socket that has a name, and a program there puts them at a path with [`Directory.mount`]. For a program on another
 --- computer, [`Directory.accept`] serves them over a WebSocket of a web server, and [`Directory.serve_connections`] on the
---- connections of any listener, such as one of a tailnet, with files that can depend on who connects.
+--- connections of any listener, such as one of a tailnet, with files that can depend on who connects. A program that has a connection
+--- already mounts the files at its other end with [`Directory.mount_connection`] or [`Directory.mount_websocket`].
 
+local Clock = require("cosmic.clock")
 local cache_tree = require("internal.cosmic.cache_tree")
 local Defer = require("cosmic.defer")
 local disk_files = require("internal.cosmic.disk_files")
@@ -93,6 +95,8 @@ local class Served
   server?: ninep_server.Served
   --- The socket, if [`Directory.serve`] or a mount with a cache made one.
   socket?: private_socket.Private
+  --- Ends the connections of a mount; nil for any other, and for [`Directory.mount_services`]. Leave it to `close`.
+  hang_up?: function()
   --- The cache of a mount. Leave it to `close`.
   cache?: cache_tree.Cache
   --- Whether it is closed.
@@ -104,6 +108,9 @@ local class Served
     if self.closed then return end
     self.closed = true
     local files, server = self.files, self.server
+    -- First, as what closes the files would wait behind a write that the other end does not take.
+    local hang_up = self.hang_up
+    if hang_up ~= nil then hang_up() end
     if files ~= nil then
       volume_calls.close(files)
       local _ = volume_calls.unmount(files)
@@ -121,6 +128,9 @@ end
 
 --- Its number on each system.
 local EFBIG <const> = 27
+
+--- How long [`Directory.mount_connection`] waits for the server to answer, unless it is told otherwise.
+local CONNECT_NS <const> = Clock.seconds(30)
 
 local record Directory
   --- A directory that is served or mounted, as each function here gives it.
@@ -186,6 +196,10 @@ local record Directory
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
     --- seen, not what is allowed: a program that can connect to the address can have the rest. A program under a new root in a web page or its app cannot ([`Directory.bind`]). The whole if nil. An empty one is an error.
     part?: string
+    --- Connects before the mount returns, and waits at most this many nanoseconds for the server to answer. If it does not,
+    --- or `part` is not there, the mount fails and nothing is mounted. So a program learns of a wrong address there, and not
+    --- at its first use of a file. If nil, the mount does not connect, so the server can start later. With it, a coroutine that is no task of [`Poll.run`] cannot mount.
+    connect_ns?: integer
     --- Whether the server gives a disk, as [`cosmic.fs.srv`] does. Then programs here can make files, and have links, permission
     --- bits, times and locks. Each file is as it is there at that moment: a write is there once the call returns, but for a file of a service, which has it once the file is closed. With
     --- another server, no file can be made. true if `cache` is.
@@ -203,6 +217,14 @@ local record Directory
     --- - A file that is open here while another program renames it on a disk of [`cosmic.fs.srv`] keeps the bytes that it had.
     --- - At most 256 MiB of files are kept.
     cache?: boolean
+  end
+
+  --- What [`Directory.mount_connection`] and [`Directory.mount_websocket`] take.
+  record MountConnectionOptions
+    --- As [`MountOptions`] has it.
+    part?: string
+    --- How many nanoseconds the mount waits at most for the server to answer. 30 seconds if nil.
+    connect_ns?: integer
   end
 
   --- What [`Directory.mount_services`] takes.
@@ -627,10 +649,10 @@ local function by_user(at: Directory.At, conn?: Net.Conn): ninep_server.TreeOf
   end
 end
 
---- Serves the files of `at` to every connection of `listener`.
-local function serve_all(at: Directory.At, listener: Net.Listener): ninep_server.Served
+--- Serves to every connection of `listener` the files that `trees_of` gives for it.
+local function serve_all(trees_of: function(conn: Net.Conn): ninep_server.TreeOf, listener: Net.Listener): ninep_server.Served
   return ninep_server.serve(function(conn: Net.Conn): ninep_server.TreeOf?
-    return by_user(at, conn)
+    return trees_of(conn)
   end, listener, { on_error = function(_: string)
   end })
 end
@@ -650,7 +672,9 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
     socket:close()
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  return { files = files, server = serve_all(at, listener), socket = socket, cache = nil, closed = false }
+  return { files = files, server = serve_all(function(conn: Net.Conn): ninep_server.TreeOf
+    return by_user(at, conn)
+  end, listener), socket = socket, hang_up = nil, cache = nil, closed = false }
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
@@ -661,7 +685,9 @@ function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  return { files = nil, server = serve_all(at, listener), socket = nil, cache = nil, closed = false }
+  return { files = nil, server = serve_all(function(conn: Net.Conn): ninep_server.TreeOf
+    return by_user(at, conn)
+  end, listener), socket = nil, hang_up = nil, cache = nil, closed = false }
 end
 
 --- Serves files to each connection of `listener`, as [`Directory.listen`] has it, in tasks of [`Poll.run`]. `at_of` is called
@@ -691,11 +717,11 @@ function Directory.serve_connections(listener: Net.Acceptor, at_of: function(con
       local _, _ = Fs.stderr:write("directory: " .. trouble .. "\n")
     end,
   })
-  return { files = nil, server = server, socket = nil, cache = nil, closed = false }
+  return { files = nil, server = server, socket = nil, hang_up = nil, cache = nil, closed = false }
 end
 
 --- Serves the files of `at` to the other end of `conn` until it ends, in a task of [`Poll.run`], for a program that accepts
---- its connections itself. The caller closes `conn`.
+--- its connections itself. The caller closes `conn`. The other end mounts them with [`Directory.mount_connection`].
 function Directory.answer(conn: Net.Conn, at: Directory.At)
   ninep_server.answer(by_user(at, conn), conn)
 end
@@ -743,32 +769,58 @@ local function system_path(path: string): string
   return Mounts.first_name(whole)
 end
 
---- Mounts `files`, which other programs serve, at `directory`.
-local function mounted(files: MountedFiles.Files, directory: string): (Directory.Served) | (nil, Failure)
+--- Returns `part`, "" for the whole. Raises at the caller of its caller if it is no path.
+local function part_of(part: string?): string
+  if part == nil then return "" end
+  -- A part that is empty by mistake must not be the whole.
+  if part:find("[^/]") == nil then
+    error("directory: the part of a mount is empty", 3)
+  end
+  for name in part:gmatch("[^/]+") do
+    if not FileTree.is_name(name) then
+      error("directory: '" .. name .. "' is no name in a part", 3)
+    end
+  end
+  return part
+end
+
+--- Mounts `files`, which other programs serve, at `directory`. `hang_up` ends the connections to those.
+local function mounted(files: MountedFiles.Files, directory: string, hang_up?: function()): (Directory.Served) | (nil, Failure)
   local done, why, errno = volume_calls.mount(files, directory, true)
   if not done then return nil, Failure.of_errno(errno, why, directory) end
-  return { files = files, server = nil, socket = nil, cache = nil, closed = false }
+  return { files = files, server = nil, socket = nil, hang_up = hang_up, cache = nil, closed = false }
 end
 
 --- Mounts the disk at `address` at `directory` through a cache. The programs that this one starts ask the cache.
-local function mounted_through_cache(directory: string, address: Net.Address | string, part: string?): (Directory.Served) | (nil, Failure)
+--- With `connect_ns`, the server must answer in that time.
+local function mounted_through_cache(directory: string, address: Net.Address | string, part: string, connect_ns: integer?): (Directory.Served) | (nil, Failure)
   if not Poll.in_task() then
     error("directory: Directory.mount with a cache outside a task of Poll.run", 3)
   end
+  local far = ninep_client.disk(address, 0, part)
+  local function hang_up() ninep_client.hang_up(far) end
+  if connect_ns ~= nil then
+    local reached, unreached = ninep_client.reach(far, connect_ns, directory)
+    if reached == nil then return nil, unreached end
+  end
   local socket, why = private_socket.listen()
-  if socket == nil then return nil, why end
-  local cache = cache_tree.new(ninep_client.disk(address, 0, part))
+  if socket == nil then
+    hang_up()
+    return nil, why
+  end
+  local cache = cache_tree.new(far)
   local listener = socket.listener
   local files = disk_files.new(cache, served_files.of_disk(listener.address, sys.getpid()), true)
   local done, mount_why, errno = volume_calls.mount(files, directory, true)
   if not done then
     socket:close()
+    hang_up()
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
   local server = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf?
     return function(_: string): FileTree.Tree return cache end
   end, listener, { on_error = function(_: string) end })
-  return { files = files, server = server, socket = socket, cache = cache, closed = false }
+  return { files = files, server = server, socket = socket, hang_up = hang_up, cache = cache, closed = false }
 end
 
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
@@ -787,35 +839,114 @@ end
 ---     print(assert(Fs.read("/tmp/notes/today")))
 ---     local far <close> = assert(Directory.mount("/tmp/far", "wss://notes.example.com/files"))
 ---     local near <close> = assert(Directory.mount("/tmp/near", "tcp://notes.example.com:564"))
+---     local checked <close> = assert(Directory.mount("/tmp/checked", "tcp://notes.example.com:564", { connect_ns = Clock.seconds(5) }))
 function Directory.mount(directory: string, address: Net.Address | string, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
-  local part = if options ~= nil then options.part else nil end
-  -- A part that is empty by mistake must not be the whole.
-  if part ~= nil and part:find("[^/]") == nil then
-    error("directory: the part of a mount is empty", 2)
-  end
-  for name in (part or ""):gmatch("[^/]+") do
-    if not FileTree.is_name(name) then
-      error("directory: '" .. name .. "' is no name in a part", 2)
-    end
-  end
+  local part = part_of(if options ~= nil then options.part else nil end)
+  local connect_ns = if options ~= nil then options.connect_ns else nil end
+  Poll.checked_ns(connect_ns, "directory", "connect_ns", 2)
   local named = address
   if address is string then
     local trouble = ninep_address.trouble(address)
     if trouble ~= nil then error("directory: " .. trouble, 2) end
   else
     local path = address.path
-    -- A program that this one starts can have another directory.
-    if path ~= nil and (Wasm.here or path:sub(1, 1) ~= "/") then
+    -- A program that this one starts can have another directory, or have bound another one there.
+    if path ~= nil then
       local whole = if path:sub(1, 1) == "/" then path else assert(sys.getcwd()) .. "/" .. path end
-      named = { ...address, path = if Wasm.here then system_path(whole) else whole end }
+      named = { ...address, path = if Wasm.here then system_path(whole) else Mounts.first_name(whole) end }
     end
   end
   if options ~= nil and options.cache == true then
-    return mounted_through_cache(directory, named, part)
-  elseif options ~= nil and options.disk == true then
-    return mounted(served_files.at(served_files.of_disk(named, 0, part)), directory)
+    return mounted_through_cache(directory, named, part, connect_ns)
   end
-  return mounted(served_files.away(named, 0, part), directory)
+  local mounting = served_files.mounting(named, part, options ~= nil and options.disk == true)
+  local function hang_up() ninep_client.hang_up(mounting.tree) end
+  if connect_ns ~= nil then
+    local _, in_main = coroutine.running()
+    if not in_main and not Poll.in_task() then
+      error("directory: connect_ns of Directory.mount in a coroutine that is no task", 2)
+    end
+    local reached, why = ninep_client.reach(mounting.tree, connect_ns, directory)
+    if reached == nil then return nil, why end
+  end
+  local mount, why = mounted(mounting.files, directory, hang_up)
+  if mount == nil then
+    hang_up()
+    return nil, why
+  end
+  return mount
+end
+
+--- Mounts what is at the other end of a connection at `directory`, as [`Directory.mount_connection`] has it.
+local function mounted_over(directory: string, there: ninep_client.Over, connect_ns: integer): (Directory.Served) | (nil, Failure)
+  local tree = there.tree
+  local done = false
+  local opened: private_socket.Private? = nil
+  local _ <close> = Defer.new(function()
+    if done then return end
+    there.hang_up()
+    local socket = opened
+    if socket ~= nil then socket:close() end
+  end)
+  local reached, why = ninep_client.reach(tree, connect_ns, directory)
+  if reached == nil then return nil, why end
+  local socket, unheard = private_socket.listen()
+  if socket == nil then return nil, unheard end
+  opened = socket
+  local listener = socket.listener
+  local function tree_of(_: string): FileTree.Tree return tree end
+  local files = served_files.new(tree, listener.address, sys.getpid())
+  local mounts, mount_why, errno = volume_calls.mount(files, directory, true)
+  if not mounts then return nil, Failure.of_errno(errno, mount_why, directory) end
+  done = true
+  return {
+    files = files, server = serve_all(function(_: Net.Conn): ninep_server.TreeOf return tree_of end, listener), socket = socket,
+    hang_up = there.hang_up, cache = nil, closed = false,
+  }
+end
+
+--- Puts the files that the other end of `conn` serves at `directory`, as [`Directory.mount`] has it, in a task of
+--- [`Poll.run`]. It is for a program that makes its connection itself, such as to a node of a tailnet, or that got it from
+--- another program. The other end calls [`Directory.answer`], or is another server of 9P2000.L. Nothing may have been read from
+--- `conn` that belongs to the files.
+---
+--- The mount has `conn` from then on. It closes `conn` as the mount closes, or if this fails, and sets no limit to how long `conn`
+--- waits. It fails if the server does not answer. Once the connection ends, each call for a file
+--- fails: close the mount, and mount a new connection.
+---
+--- No file can be made there, as without `disk` of [`Directory.MountOptions`].
+---
+--- The programs that this one starts have the files through this program, while it runs. So the server sees one client,
+--- and one `user` for all. If `conn` is no socket of the system, as one of a tailnet, only the tasks of this program can use
+--- the files, and not a coroutine that a task made.
+---
+---     local conn = assert(node:dial("notes", 564))
+---     local notes <close> = assert(Directory.mount_connection("/tmp/notes", conn))
+---     print(assert(Fs.read("/tmp/notes/today")))
+function Directory.mount_connection(directory: string, conn: Net.Conn, options?: Directory.MountConnectionOptions): (Directory.Served) | (nil, Failure)
+  if not Poll.in_task() then
+    error("directory: Directory.mount_connection outside a task of Poll.run", 2)
+  end
+  local part = part_of(if options ~= nil then options.part else nil end)
+  local connect_ns = if options ~= nil then options.connect_ns else nil end
+  Poll.checked_ns(connect_ns, "directory", "connect_ns", 2)
+  return mounted_over(directory, ninep_client.tree_over(conn, part), connect_ns or CONNECT_NS)
+end
+
+--- Puts the files that the other end of `socket` serves at `directory`, as [`Directory.mount_connection`] has it. The other end
+--- calls [`Directory.accept`]. `socket` is an end of a WebSocket that the program made itself, as with [`WebSocket.client`] over
+--- a connection of its own. [`Directory.mount`] with a URL makes one itself.
+---
+---     local socket = assert(WebSocket.client(conn, "notes.example.com", "/files"))
+---     local notes <close> = assert(Directory.mount_websocket("/tmp/notes", socket))
+function Directory.mount_websocket(directory: string, socket: WebSocket.Socket, options?: Directory.MountConnectionOptions): (Directory.Served) | (nil, Failure)
+  if not Poll.in_task() then
+    error("directory: Directory.mount_websocket outside a task of Poll.run", 2)
+  end
+  local part = part_of(if options ~= nil then options.part else nil end)
+  local connect_ns = if options ~= nil then options.connect_ns else nil end
+  Poll.checked_ns(connect_ns, "directory", "connect_ns", 2)
+  return mounted_over(directory, ninep_client.tree_over_websocket(socket, part), connect_ns or CONNECT_NS)
 end
 
 --- Puts the files of each service whose socket is in `folder` at `directory/NAME`, for this program and those that it
