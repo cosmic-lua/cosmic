@@ -15,6 +15,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local volume_server = require("internal.cosmic.volume_server")
+local watch_also = require("internal.cosmic.watch_also")
 
 -- A worker's filter refuses to watch files unless it can hold a root of its own.
 Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" }, timeout = 60 }
@@ -193,6 +194,40 @@ local function test_a_disk_that_another_program_serves_tells_through_this_one(gi
       soon(function(): boolean return text(cache, file) == wants end)
     end
     cache:close()
+    mount:close()
+  end)
+end
+
+--- Two tasks that ask for files of one served disk at the same time get one connection, and one number for one file.
+local function test_tasks_that_watch_a_served_disk_at_once_share_what_tells(given: string)
+  local tmp = assert(sys.realpath(given))
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/f", "one"))
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    local mount <close> = assert(Directory.mount(tmp .. "/m", listener.address, { disk = true }))
+    local fd = assert(sys.watch_open())
+    local ids: mut {integer: boolean} = {}
+    local tasks: mut {Poll.Task} = {}
+    for _ = 1, 3 do
+      tasks[#tasks + 1] = Poll.spawn(function() ids[assert(sys.watch_add(fd, tmp .. "/m/f", true))] = true end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    local id = assert(next(ids))
+    assert(next(ids, id) == nil and #assert(watch_also.fds[fd]) == 1)
+    assert(Fs.write(tmp .. "/v/f", "two"))
+    local told = false
+    soon(function(): boolean
+      for _, one in ipairs(assert(sys.watch_read(fd))) do
+        told = told or math.abs(one) == id
+      end
+      return told
+    end)
+    assert(sys.close(fd))
     mount:close()
   end)
 end

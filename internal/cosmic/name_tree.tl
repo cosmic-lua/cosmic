@@ -12,6 +12,7 @@ local Number = require("cosmic.number")
 local Poll = require("cosmic.poll")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
+local volume_calls = require("internal.cosmic.volume_calls")
 
 --- An errno that [`cosmic.sys`] does not name. Each system has the same number for it.
 local ENXIO <const> = 6
@@ -158,8 +159,7 @@ local class Opened is FileTree.Lockable
 
   function close(self, keeps: boolean): (true) | (false, string, integer)
     self.closed = true
-    local mounted = Mounts.now
-    if not keeps and mounted ~= nil then mounted.cut(self.fd) end
+    if not keeps then volume_calls.cut(self.fd) end
     if not self.seeks then Poll.closing(self.fd) end
     -- While SQLite has the file locked here, the system's close comes later, and would keep these locks until then.
     if self.level > 0 then local _ = self:go_to(self.lock_fd, 0) end
@@ -190,8 +190,7 @@ local class Opened is FileTree.Lockable
 
   --- Returns the open file of another program that has the locks, or nil if the locks are those of a file here.
   function away(self): FileTree.Open?
-    local mounted = Mounts.now
-    return if mounted ~= nil then mounted.given(self.fd) else nil end
+    return volume_calls.given(self.fd)
   end
 
   --- Returns the descriptor of the file that has SQLite's locks. It is the database itself, but for one in a volume.
@@ -199,7 +198,7 @@ local class Opened is FileTree.Lockable
     if self.lock_fd >= 0 then return self.lock_fd end
     local mounted = Mounts.now
     if mounted ~= nil and mounted.holds(self.fd) then
-      local beside = mounted.database_lock(self.fd)
+      local beside = volume_calls.database_lock(self.fd)
       if beside == nil then return nil, refused(sys.EOPNOTSUPP) end
       local fd, why, errno = sys.open(mounted.first(beside), sys.O_RDWR | sys.O_CREAT, 0x180)
       if fd == nil then return nil, why, errno end
@@ -290,29 +289,19 @@ local class Names is FileTree.Disk
   function tells(self, path: string): boolean
     local watch = self.watch
     if watch == nil then return false end
+    -- The folder first: a file that comes in between is then told of.
+    local told = path == "/" or watch:covers(FileTree.parent_of(path), true)
     local st, _, _ = sys.lstat(path)
     local itself = st ~= nil and (st.kind == "dir" or (st.kind == "file" and (sys.WATCH_FILES_APART ~= 0 or st.nlink > 1)))
     if st ~= nil and watch.computed[st.dev] == true then return false end
-    return (path == "/" or watch:covers(FileTree.parent_of(path), true)) and (not itself or watch:covers(path, true))
+    return told and (not itself or watch:covers(path, true))
   end
 
   function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
     local told = self:tells(path)
-    local mounted = Mounts.now
-    if mounted ~= nil then
-      local st, target, on_disk = mounted.look(path)
-      if st == nil then return nil, target, on_disk, nil end
-      return look_of(st, on_disk, told, target)
-    end
-    local st, why, errno = sys.lstat(path)
-    if st == nil then return nil, why, errno, nil end
-    local target = ""
-    if st.kind == "link" then
-      local read, read_why, read_errno = sys.readlink(path)
-      if read == nil then return nil, read_why, read_errno, nil end
-      target = read
-    end
-    return look_of(st, true, told, target)
+    local st, target, on_disk = volume_calls.look(path)
+    if st == nil then return nil, target, on_disk, nil end
+    return look_of(st, on_disk, told, target)
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
@@ -351,13 +340,12 @@ local class Names is FileTree.Disk
       local _, _ = sys.close(fd)
       return FileTree.directory(look_of(st, true, told))
     end
-    local mounted = Mounts.now
-    local given = if mounted ~= nil then mounted.given(fd) else nil end
+    local given = volume_calls.given(fd)
     local on_disk, steady, grows = true, false, false
     if given ~= nil then
       local look, look_why, look_errno = given:look()
       if look == nil then
-        if mounted ~= nil then mounted.cut(fd) end
+        volume_calls.cut(fd)
         local _, _ = sys.close(fd)
         return nil, look_why, look_errno
       end

@@ -1,7 +1,6 @@
 --- Internal: what code that hands a descriptor or a directory to C, or to a program, asks about a mounted
 --- [`cosmic.volume`] without requiring that module. [`./internal/cosmic/volume_calls.tl`] sets this while one is mounted.
 
-local type FileTree = require("internal.cosmic.file_tree")
 local type page_policy = require("internal.cosmic.page_policy")
 local sys = require("cosmic.sys")
 
@@ -86,16 +85,6 @@ local record Mounted
   first_name: function(path: string): string
   --- The paths by which a function of [`cosmic.sys`] finds each directory of the union at `path`; nil if there is none.
   union: function(path: string): {string}?
-  --- Returns what [`cosmic.sys.lstat`] says of `path`, what a link there leads to ("" if it is no link), and if it is a disk's:
-  --- false for a file of a service. Fails as lstat does.
-  look: function(path: string): (sys.Stat, string, boolean) | (nil, string, integer)
-  --- Returns what the descriptor `fd` is open to, as the program that serves it gives it. Returns nil if no other program or function gives it.
-  given: function(fd: integer): FileTree.Open?
-  --- Has the close of `fd` tell the program that serves it that what was written is a part.
-  cut: function(fd: integer)
-  --- Returns the path, for [`first`], of the file that has SQLite's locks for the database `fd`, which is in a volume. Returns
-  --- nil for a volume that only this process has, and for a file of no volume.
-  database_lock: function(fd: integer): string?
 end
 
 local record Mounts

@@ -52,6 +52,8 @@ local class Watched
   --- The paths that each number is watched for.
   mut paths: mut {integer: mut {string: boolean}}
   mut count: integer
+  --- How often this began again.
+  mut restarts: integer
   --- When this last began again for want of room.
   mut began?: integer
   mut reader?: Poll.Task
@@ -61,6 +63,7 @@ local class Watched
   --- Has the queue tell of each change of `path`. Returns its number, or an errno.
   function add(self, path: string): (integer) | (nil, integer)
     for _ = 1, TRIES do
+      if self.fd < 0 then return nil, sys.EBADF end
       local id, _, errno = sys.watch_add(self.fd, path, true)
       if id == nil then return nil, errno end
       if sys.WATCH_FILES_APART == 0 or id > 0xffffffff then return id end
@@ -88,6 +91,7 @@ local class Watched
       return true
     end
     local parent = FileTree.parent_of(path)
+    local restarts = self.restarts
     if self.fd < 0 or (path ~= "/" and not self:covers(parent, false)) then return false end
     if self.count >= self.most then
       self:full()
@@ -117,7 +121,7 @@ local class Watched
     -- A call for a file that a program serves waits, and other tasks run.
     if self.places[path] ~= nil then return self:covers(path, asked) end
     local above = self.places[parent]
-    if self.fd < 0 or (path ~= "/" and above == nil) then return false end
+    if self.fd < 0 or self.restarts ~= restarts or (path ~= "/" and above == nil) then return false end
     for _, id in ipairs(ids) do
       local paths = self.paths[id] or {}
       paths[path] = true
@@ -165,7 +169,7 @@ local class Watched
     for id in pairs(self.paths) do
       local _, _, _ = sys.watch_remove(self.fd, id)
     end
-    self.places, self.paths, self.count = {}, {}, 0
+    self.places, self.paths, self.count, self.restarts = {}, {}, 0, self.restarts + 1
     self.changes:add(nil)
   end
 
@@ -189,9 +193,11 @@ local class Watched
       if place.asked then
         all[#all + 1] = { path = path, what = if place.is_dir then "folder" else "file" end }
       end
+      -- What another program serves tells of itself, and a question to it can wait for as long as that program does nothing.
+      local mounted = Mounts.now
       local children: mut {string} = {}
       for child in pairs(place.children) do
-        children[#children + 1] = child
+        if mounted == nil or not mounted.elsewhere(child) then children[#children + 1] = child end
       end
       for _, child in ipairs(children) do
         local its = self.places[child]
@@ -261,7 +267,7 @@ function name_watch.open(): (Watched) | (nil, integer)
     local st, _, _ = sys.lstat(path)
     if st ~= nil and root ~= nil and st.dev ~= root.dev then computed[st.dev] = true end
   end
-  local made: Watched = { fd = fd, changes = changes.new(), most = most, computed = computed, places = {}, paths = {}, count = 0, began = nil, reader = nil, told = nil }
+  local made: Watched = { fd = fd, changes = changes.new(), most = most, computed = computed, places = {}, paths = {}, count = 0, restarts = 0, began = nil, reader = nil, told = nil }
   -- A mount or a bind puts other files at the paths.
   local function told() made:restart() end
   made.told = told

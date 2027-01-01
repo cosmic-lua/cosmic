@@ -1566,6 +1566,12 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   elseif files.listen ~= nil then
     local news, why, errno = files:listen()
     if news == nil then return nil, why, errno end
+    -- Another task can have done this meanwhile, or closed the queue.
+    if queue.heard[files] == true or queues[fd] ~= queue then
+      news:close()
+      if queue.heard[files] == true then return true end
+      return nil, refused(sys.EBADF)
+    end
     queue.news[files] = news
     local also = watch_also.fds[fd] or {}
     also[#also + 1] = news.fd
@@ -1613,6 +1619,14 @@ local function unhear(fd: integer, queue: Queue, files: Files): boolean
   return true
 end
 
+--- Returns the number by which `queue` tells of the file `id` of `files`, or nil.
+local function watched_as(queue: Queue, files: Files, id: integer): integer?
+  for number, one in pairs(queue.watched) do
+    if one.files == files and one.id == id then return number end
+  end
+  return nil
+end
+
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -1624,19 +1638,18 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
   if not heard then return nil, hear_why, hear_errno end
-  local number: integer? = nil
-  for id, one in pairs(queue.watched) do
-    if one.files == files and one.id == node.id then number = id end
-  end
-  local before = if number ~= nil then queue.watched[number] else nil end
-  if number ~= nil and (before!.whole or not whole) then return number end
+  local first_number = watched_as(queue, files, node.id)
+  if first_number ~= nil and (queue.watched[first_number]!.whole or not whole) then return first_number end
   local marks, mark_why, mark_errno = files:marks({ [node.id] = whole })
   if marks == nil then return nil, mark_why, mark_errno end
   local mark = marks[node.id]!
   if mark.name == "" then return nil, refused(sys.ENOENT) end
+  -- Another task can have added it meanwhile.
+  local number = watched_as(queue, files, node.id)
   if number ~= nil then
+    local before = queue.watched[number]!
     -- Its name stays the one that was told of.
-    before!.whole, before!.mark = true, { name = before!.mark.name, state = mark.state }
+    if whole and not before.whole then before.whole, before.mark = true, { name = before.mark.name, state = mark.state } end
     return number
   end
   queue.last = queue.last + 1
@@ -2423,7 +2436,8 @@ local function put(space: Space, mount: Mount)
   end)
 end
 
---- As [`Mounts.Mounted`] has `look`.
+--- Returns what [`cosmic.sys.lstat`] says of `path`, what a link there leads to ("" if it is no link), and if it is a disk's: false
+--- for a file of a service. Fails as lstat does.
 function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -2449,6 +2463,27 @@ function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, str
     target = read
   end
   return st, target, true
+end
+
+--- Returns what the descriptor `fd` is open to, as the program that serves it gives it. Returns nil if no other program or function gives it.
+function VolumeCalls.given(fd: integer): FileTree.Open?
+  local open = opened[fd]
+  if open == nil or open.files.given == nil then return nil end
+  return open.files:given(open.id)
+end
+
+--- Has the close of `fd` tell the program that serves it that what was written is a part.
+function VolumeCalls.cut(fd: integer)
+  local open = opened[fd]
+  if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
+end
+
+--- Returns the path, for `first` of [`Mounts.Mounted`], of the file that has SQLite's locks for the database `fd`, which is in a
+--- volume. Returns nil for a volume that only this process has, and for a file of no volume.
+function VolumeCalls.database_lock(fd: integer): string?
+  local open = opened[fd]
+  local locks = if open ~= nil then open.files.locks else nil end
+  return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
 end
 
 --- Puts these functions in place of the system's, if they are not.
@@ -2502,21 +2537,6 @@ local function begin()
         names_there[#names_there + 1] = shown(first, if mount.files == nil then mount.base else first_name(inner) end)
       end
       return names_there
-    end,
-    look = VolumeCalls.look,
-    given = function(fd: integer): FileTree.Open?
-      local open = opened[fd]
-      if open == nil or open.files.given == nil then return nil end
-      return open.files:given(open.id)
-    end,
-    cut = function(fd: integer)
-      local open = opened[fd]
-      if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
-    end,
-    database_lock = function(fd: integer): string?
-      local open = opened[fd]
-      local locks = if open ~= nil then open.files.locks else nil end
-      return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
     end,
   }
 end
