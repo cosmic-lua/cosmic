@@ -1376,6 +1376,10 @@ local function test_a_snippet_has_a_named_module_without_a_require()
   assert(shown(broken):find("lib/window.tl:3", 1, true) ~= nil, shown(broken))
   local apart = under("return { s = \"Window.count\" }")
   assert(apart["ok"] == true, shown(apart))
+  local repair = under("Host.write(\"lib/window.tl\", \"-- Window.count\\nlocal record W\\nend\\nfunction W.count(): integer " ..
+      "return 3 end\\nreturn W\\n\")")
+  assert(repair["ok"] == true, shown(repair))
+  assert(value_text(under("return { n = Window.count() }")) == "{\"n\":3}")
   worker_close(w)
 end
 

@@ -101,9 +101,9 @@ local record Worker
     commands?: boolean
     --- Sources a snippet may load code from, beside Host and its MCP modules: "cosmic" for the standard library, and
     --- a directory for the modules in that tree (for example, `require("util")` reads its `util.tl`, and "." is the
-    --- working directory). `NAME=MODULE` names a module that each snippet has without a require, as it has Fs: with
-    --- "Window=lib.window", `Window.list()` calls that module's function. Another source must give the module, and a
-    --- file still requires it. {} loads no modules and no other code, since a snippet never has `load`, `loadfile` or
+    --- working directory). `NAME=MODULE` names a module of these sources, not of an MCP server, that each
+    --- snippet has without a require: with "Window=lib.window", `Window.list()` calls that module's function. A file
+    --- still requires it. {} loads no modules and no other code, since a snippet never has `load`, `loadfile` or
     --- `dofile`. Defaults to [`Worker.MODULES`]. A run whose modules differ from the running worker's starts a new
     --- worker.
     modules?: {string}

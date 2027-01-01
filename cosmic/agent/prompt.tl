@@ -35,7 +35,7 @@ local record Prompt
     modules?: string
     --- Where a snippet loads code from, matching the agent's `modules` ([`Worker.Options`]). Defaults to
     --- [`Worker.MODULES`]. Without `cosmic`, the prompt lists no `cosmic.*` modules; with `.`, it says a snippet may
-    --- require modules from the working directory.
+    --- require modules from the working directory; for a `NAME=MODULE`, it says a snippet has NAME without a require.
     loads?: {string}
     --- Branch prefix for the agent's GitHub forge (cosmic.agent.github) when a credential is set. When set, the
     --- prompt explains how a snippet pushes and opens a pull request. Nil when no GitHub credential is set.
