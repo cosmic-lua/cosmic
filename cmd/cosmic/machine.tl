@@ -11,6 +11,7 @@ local Failure = require("cosmic.failure")
 local Files = require("cosmic.tailscale.srv")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local type FsSrv = require("cosmic.fs.srv")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
 local Offers = require("cosmic.tailscale.offers")
@@ -134,6 +135,15 @@ local function name_of(path: string): string
   return file:match("^(.+)%.sock$") or file
 end
 
+--- Returns the path of the socket that `given` names: a path if it has a `/`, or else the name of a service.
+local function socket_of(given: string): (string) | (nil, Failure)
+  if given:find("/", 1, true) ~= nil then return from_root(given) end
+  if given == "" or given == "." or given == ".." then
+    return nil, Failure.new("--serve needs a name for the service, or the path of its socket, not " .. bare.shown(given))
+  end
+  return Service.socket(given)
+end
+
 --- Returns the services `given` for a page by name, from the sockets of this computer, or from
 --- what this process has at `/cmd` and `/net/unix`. Returns nil and a Failure for one that a page cannot have.
 local function shared(given: {string}): ({string: machine_page.Given}) | (nil, Failure)
@@ -194,6 +204,9 @@ local class Offered
   mut keys?: Factotum.Keys
   --- The services that this machine offers on the tailnet of this computer.
   mut offers?: Offers
+  --- The path of the socket where other programs have all files of this machine; nil if none was asked for.
+  all_at?: string
+  mut all?: FsSrv.Served
 
   --- Puts what `make` returns at `path`, or says why it cannot. `of_name` says that the files depend on the folder of the sockets.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure), of_name?: boolean)
@@ -293,7 +306,10 @@ local class Offered
     local sockets = self.sockets
     if sockets ~= nil then
       self:put("/n", function(): (Directory.Served) | (nil, Failure)
-        return Directory.mount_services("/n", sockets)
+        -- Not the machine itself: a walk through `/n` would not end.
+        local all_at = self.all_at
+        local own = if all_at ~= nil and Fs.dirname(all_at) == sockets then name_of(all_at) else nil end
+        return Directory.mount_services("/n", sockets, { without = own })
       end, true)
     end
     if disk ~= nil then
@@ -322,7 +338,22 @@ local class Offered
     return true
   end
 
+  --- Puts all files in place as `open` does, and then gives them to who connects at `all_at`. Returns nil and a Failure if `open` does,
+  --- or if this program cannot listen there.
+  function start(self): (true) | (nil, Failure)
+    local opened, why = self:open()
+    if opened == nil then return nil, why end
+    local path = self.all_at
+    if path == nil then return true end
+    -- The machine in a page loads each module over the network, and seldom needs this one.
+    local all, unserved = require("cosmic.fs.srv").listen(Net.unix(path), { stale = "replace" })
+    if all == nil then return nil, unserved end
+    self.all = all
+    return true
+  end
+
   function close(self)
+    if self.all ~= nil then self.all!:close() end
     for _, served in ipairs(self.served) do
       served:close()
     end
@@ -393,6 +424,10 @@ local function run(read: verb_spec.Read): integer
     if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
     return bytes
   end
+  local serve = read.line.values["--serve"]
+  if serve ~= nil and keys_file ~= nil and file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys without a disk runs no machine: give it no --serve")
+  end
   if keys_file ~= nil and file == nil then
     local key: string? = nil
     if encrypted then
@@ -429,6 +464,13 @@ local function run(read: verb_spec.Read): integer
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
+  local all_at: string? = nil
+  if serve ~= nil then
+    -- Before the home changes to that of the disk. With a name, it is a service of that name.
+    local socket, nowhere = socket_of(serve)
+    if socket == nil then return undone(nowhere) end
+    all_at = socket
+  end
   local disk_key, keys_key, keys_at: string?, string?, string?
   if encrypted then
     local key, unread = given_key("the disk")
@@ -446,7 +488,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, shared = of_computer, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
+  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, shared = of_computer, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if file ~= nil then
     local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end
@@ -457,7 +499,15 @@ local function run(read: verb_spec.Read): integer
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
     local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, services, {
-      on_start = function(): (true) | (nil, Failure) return shares:open() end,
+      on_start = function(): (true) | (nil, Failure)
+        local started, why = shares:start()
+        if started == nil then
+          -- `on_end` is not called then, and the tasks of what is there already would go on.
+          shares:close()
+          return nil, why
+        end
+        return true
+      end,
       on_end = function() shares:close() end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
@@ -469,7 +519,7 @@ local function run(read: verb_spec.Read): integer
   local status: integer = bare.ok
   Poll.run(function()
     local _ <close> = Defer.new(function() shares:close() end)
-    local opened, unopened = shares:open()
+    local opened, unopened = shares:start()
     if opened == nil then
       troubles[1] = unopened
       return

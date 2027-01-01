@@ -407,6 +407,37 @@ return main
   end
 end
 
+--- Another program has all files of the machine by the paths that its programs have.
+local function test_all_files_at_one_socket(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Env.all()
+  env["HOME"] = tmp .. "/home"
+  env["XDG_STATE_HOME"] = nil
+  assert(Fs.mkdirs(tmp .. "/home"))
+  Poll.run(function()
+    for serve, socket in pairs({ ["all"] = tmp .. "/home/.local/state/cosmic/srv/all.sock", ["./own.sock"] = tmp .. "/own.sock" }) do
+      local started = Test.cosmic({ "machine", "--serve", serve, "disk.db" }, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+      local child = assert(Child.start(started.argv, started.options))
+      local client <close>: Client = { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
+      -- A program starts after all files are in place.
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "echo mine > a" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      local far = tmp .. "/far"
+      local _ <close> = assert(Directory.mount(far, Net.unix(socket), { disk = true }))
+      assert(Fs.read(far .. "/machine/a") == "mine\n")
+      assert(Fs.write(far .. "/machine/b", "yours\n"))
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; ls /n" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      -- It does not find itself there.
+      assert(client.said["sh:1"] == "yours\ndump\nfactotum\n", client.said["sh:1"])
+      for _, name in ipairs({ "/cmd/clone", "/prog/self/status", "/mnt/factotum/README", "/n/dump/new", "/net/unix/clone", "/dev/draw" }) do
+        assert(Fs.stat(far .. name) ~= nil, name)
+      end
+      assert(assert(sys.readdir(far))["net"] == "dir" and assert(sys.readdir(far .. "/net"))["unix"] == "dir")
+    end
+  end)
+end
+
 --- The first program is given by words. Its machine has only what is drawn on its output, and ends with its status.
 local function test_the_first_program_comes_by_words(tmp: string)
   unix_socket.skip_if_refused(tmp)

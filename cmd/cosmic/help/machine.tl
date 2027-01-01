@@ -55,6 +55,12 @@
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---
+--- `--serve <name>` also gives all files of the machine to your other programs, as the service with that name: its disk and all
+--- that is listed above, by the paths that its programs have ([`cosmic.fs.srv`]). The other machines of this computer have them at
+--- `/n/NAME`, or with `--name` only those with that name. The name can also be the path, with a `/`, of a socket, such as `./laptop.sock`. It cannot be on the disk of a machine. Who
+--- can connect to the socket can run programs as you, by the files in `/cmd`.
+--- [The guide](../../../doc/guides/file-service.md#serve-the-files-you-have) says how another computer has the files over ssh.
+---
 --- With `--name <name>`, the machine has service names of its own: two machines with different names can each run a service `notes`.
 --- Their sockets are in `~/.local/state/cosmic/srv-NAME`, and `/n`, `/net/tailnet` and `--service` use only those. Machines with the same
 --- name share them. A program outside of the machine finds them with [`Service.sockets`]. Without `--name`, a machine shares the
@@ -98,13 +104,14 @@ end
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name>] [<file> [<word>...]]",
+  usage = "[--encrypted] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name>] [<file> [<word>...]]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
     { line = "--name lab home.db services.tl", about = "the same, with services of its own at /n, and not your keys" },
+    { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine at /n/laptop" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
@@ -115,6 +122,7 @@ local command: Flags.Command = {
     ["--name"] = { value = "name", about = "have the services of machines with this name, and not those of this computer, such as your keys" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
+    ["--serve"] = { value = "name", about = "give all files of the machine to your other programs, as the service with this name or at the path of a socket" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },
   },
 }

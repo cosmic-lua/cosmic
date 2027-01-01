@@ -204,6 +204,8 @@ out of the files.
 - **All files of a program**: [`cosmic.fs.srv`] gives who connects all
   that the program itself can do with files. That is as much as to run
   programs as its user.
+  `cosmic machine --serve NAME` does this for a machine, as a service with
+  that name.
 - **The page**: `cosmic machine --page` gives a page only the services
   that `--service` names, and only after a sign-in with a key. The page
   makes the key from a passkey, and an app has its own. A new key needs

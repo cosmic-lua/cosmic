@@ -223,6 +223,18 @@ buy bread
 
 ```
 
+`cosmic machine --serve laptop home.db` serves all files of a machine in
+this way, as the service `laptop`: its disk, `/cmd`, `/prog`, `/n`,
+`/mnt/factotum` and the rest. Who can connect can run programs as you.
+Two machines that are both served in this way find each other in `/n`, so
+a walk through all of it does not end.
+
+9front has them by ssh as above, and `-c` lets it make files:
+
+```text
+srv -nc -e 'ssh ann@mack nc -U .local/state/cosmic/srv/laptop.sock' laptop /n/laptop
+```
+
 Who connects can do all that the program can do with files, so choose the
 socket with care.
 
