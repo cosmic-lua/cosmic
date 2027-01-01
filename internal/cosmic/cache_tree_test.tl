@@ -313,6 +313,20 @@ local function test_a_close_during_a_rename_leaves_nothing_open(tmp: string)
   end)
 end
 
+--- With more names than are kept, all are forgotten, also while the server tells of changes.
+local function test_names_are_forgotten_if_there_are_too_many(tmp: string)
+  cached(tmp, function(cache: cache_tree.Cache, link: Link)
+    assert(cache:list("/d"))
+    rest(link)
+    assert(cache.hearing and cache.count > 0)
+    cache.count = cache.count + 1000000
+    assert(cache:look("/d/one"))
+    rest(link)
+    assert(cache.hearing and cache.count > 0 and cache.count < 1000000 + 10, tostring(cache.count))
+    assert(next(cache.root.children) ~= nil and cache.root.children["d"]!.names == nil)
+  end)
+end
+
 --- After a quiet time the server is asked if it is there. A refusal says that it is.
 local function test_a_refused_check_ends_nothing(tmp: string)
   Poll.run(function()

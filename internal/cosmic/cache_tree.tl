@@ -542,6 +542,7 @@ local class Cache is FileTree.Disk
 
   --- Has the server tell of its changes, if it can, and finds if it still does.
   function ready(self)
+    if self.count > MOST_NAMES then self:wipe(self.root) end
     if self.hearing then
       if Clock.monotonic_ns() - self.heard_at <= QUIET then return end
       if self.checking:under_way() then
@@ -562,7 +563,6 @@ local class Cache is FileTree.Disk
       return
     end
     if self.deaf or self.closed then return end
-    if self.count > MOST_NAMES then self:wipe(self.root) end
     if self.listening == nil then
       local its: Poll.Task? = nil
       its = self:begin(function()
@@ -609,7 +609,7 @@ local class Cache is FileTree.Disk
       self:wipe(self.root)
       return turn
     end
-    node.look = look
+    node.look, node.passes = look, false
     -- The size of a file that the system computes, such as one in /proc, is another one than that of its bytes, and it changes with no
     -- sign.
     if data ~= nil and #data == look.size then
@@ -688,8 +688,12 @@ local class Cache is FileTree.Disk
     local node = self:node(path)
     if node.filled or node.passes then return end
     node.filled = true
-    node.filling = self:begin(function()
-      local _ <close> = Defer.new(function() node.filling = nil end)
+    local its: Poll.Task? = nil
+    its = self:begin(function()
+      -- Another can have begun since.
+      local _ <close> = Defer.new(function()
+        if node.filling == its then node.filling = nil end
+      end)
       if node.names == nil then local _, _, _ = self:list_far(path) end
       local tasks: mut {Poll.Task} = {}
       if node.names ~= nil and node.named <= MOST_LOOKS then
@@ -704,6 +708,7 @@ local class Cache is FileTree.Disk
         local _, _ = task:join()
       end
     end)
+    node.filling = its
   end
 
   --- Asks for the folder `path` and those below it, for as many as `budget` has.
