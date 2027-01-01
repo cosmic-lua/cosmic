@@ -276,21 +276,22 @@ local function inherit(text: string)
   local keys = keys_in(pipe or "")
   local at = 1
   local locked = false
-  for i = 2, #fields - 5, 6 do
+  for i = 2, #fields - 6, 7 do
     local directory, resolved, path = fields[i]!, fields[i + 1]!, fields[i + 2]!
     local snapshot, kind, base = fields[i + 3]!, fields[i + 4]!, fields[i + 5]!
+    local creates = fields[i + 6] == "c"
     if kind == "first" then
       -- The volumes so far are only where the databases of the others lie.
       volume_calls.begin_anew()
       continue
     elseif kind == "served" then
-      volume_calls.adopt(served_files.at(path), directory, resolved, base)
+      volume_calls.adopt(served_files.at(path), directory, resolved, base, creates)
       continue
     elseif kind == "system" then
-      volume_calls.adopt(nil, directory, resolved, path)
+      volume_calls.adopt(nil, directory, resolved, path, creates)
       continue
     elseif kind == "empty" then
-      volume_calls.adopt(volume_files.placeholder(), directory, resolved)
+      volume_calls.adopt(volume_files.placeholder(), directory, resolved, "/", creates)
       continue
     end
     local key: string? = nil
@@ -318,7 +319,7 @@ local function inherit(text: string)
       end
       inherited[path .. ":" .. snapshot] = volume
     end
-    volume_calls.adopt(volume.files, directory, resolved, base)
+    volume_calls.adopt(volume.files, directory, resolved, base, creates)
   end
   volume_calls.lead()
   local directory = fields[1]

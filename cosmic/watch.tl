@@ -26,7 +26,7 @@
 ---
 --- - A write through a memory map, a change that another machine makes on a network file system, and one through another
 ---   name of a file (a hard link) in a watched directory or through a link that is a name there.
---- - A volume that is mounted over a path later, or taken from it: watch once the volumes are mounted.
+--- - A volume that is mounted over a path later, or taken from it, and a bind there: watch once the volumes are mounted.
 --- - On Linux, that a directory was removed, and what is made at its name after that, for as long as a program has the old
 ---   one open or as its current directory.
 --- - On macOS, a write to a file in a watched directory that this user may not read.
@@ -37,6 +37,7 @@
 --- each user (ENOSPC, EMFILE), and macOS takes a descriptor for each file.
 
 local Failure = require("cosmic.failure")
+local Mounts = require("internal.cosmic.mounts")
 local Poll = require("cosmic.poll")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
@@ -64,6 +65,8 @@ local record Place
   mut adding: {integer: boolean}
   --- Whether nothing is there. What is watched then is the last directory of the path that is there.
   mut missing: boolean
+  --- Whether a directory on the way is a union.
+  mut joined: boolean
   --- Whether it changed and that was not told yet.
   mut came: boolean
   --- Whether what is watched may no longer be what the path leads to.
@@ -116,6 +119,29 @@ local class Watcher
       end
       return nil, Failure.of_errno(errno, why, place.name)
     end
+    --- As `add`, for each directory of the union at `path`, and for the files in each that the system tells of apart.
+    --- Returns the number of the first one.
+    local function add_all(path: string, files: boolean): (integer) | (nil, Failure)
+      local mounted = Mounts.now
+      local parts = if mounted ~= nil then mounted.union(path) else nil end
+      local first: integer? = nil
+      for _, part in ipairs(parts or { path }) do
+        local id, why = add(part, true, first == nil)
+        if id == nil then return nil, why end
+        first = first or id
+        -- A volume, whose numbers are above the system's, tells of the files in a directory.
+        if not files or id == 0 or sys.WATCH_FILES_APART == 0 or id > 0xffffffff then continue end
+        local names, _, _ = sys.readdir(part)
+        for name, kind in pairs(names or {}) do
+          if kind == "file" then
+            local file, file_why = add((if part == "/" then "" else part end) .. "/" .. name, true, false)
+            if file == nil then return nil, file_why end
+          end
+        end
+      end
+      return first or 0
+    end
+    place.joined = false
     --- True where the whole path was followed, and false where that has to begin again.
     local function follow(): (boolean) | (nil, Failure)
       local parts: mut {string} = {}
@@ -136,12 +162,18 @@ local class Watcher
         -- One on the way may be a directory that this user may pass but not read.
         local added, add_why = add(path, false, false)
         if added == nil then return nil, add_why end
+        -- A name that comes in one directory of a union can hide that of another.
+        if Mounts.now ~= nil and at <= #parts and Mounts.now!.union(path) ~= nil then
+          local all, all_why = add_all(path, false)
+          if all == nil then return nil, all_why end
+          place.joined = true
+        end
         local st, why, errno = sys.lstat(path)
         if st == nil and errno ~= sys.ENOENT and errno ~= sys.ENOTDIR then
           return nil, Failure.of_errno(errno, why, place.name)
         end
         if st == nil then
-          local waits, wait_why = add(if above == "" then "/" else above end, true, true)
+          local waits, wait_why = add_all(if above == "" then "/" else above end, false)
           if waits == nil then return nil, wait_why end
           local came, _, _ = sys.lstat(path)
           place.missing = true
@@ -171,19 +203,10 @@ local class Watcher
         end
       end
       local path = if above == "" then "/" else above end
-      local added, add_why = add(path, true, true)
+      local added, add_why = add_all(path, true)
       if added == nil then return nil, add_why end
       if added == 0 then return false end
       place.missing = false
-      -- A volume, whose numbers are above the system's, tells of the files in a directory.
-      if sys.WATCH_FILES_APART == 0 or added > 0xffffffff then return true end
-      local names, _, _ = sys.readdir(path)
-      for name, kind in pairs(names or {}) do
-        if kind == "file" then
-          local file, file_why = add(above .. "/" .. name, true, false)
-          if file == nil then return nil, file_why end
-        end
-      end
       return true
     end
     place.stale = true
@@ -269,7 +292,9 @@ local class Watcher
           place.came = true
         end
       end
-      if place.came and (place.missing or sys.WATCH_FILES_APART ~= 0) then place.stale = true end
+      if place.came and (place.missing or place.joined or sys.WATCH_FILES_APART ~= 0) then
+        place.stale = true
+      end
     end
     local trouble: Failure? = nil
     self.unsure = false
@@ -380,7 +405,7 @@ function Watch.open(paths: {string}): (Watch.Watcher) | (nil, Failure)
       if here == nil then return nil, Failure.of_errno(errno, why, name) end
       path = here .. "/" .. name
     end
-    places[i] = { name = name, path = path, held = {}, adding = {}, came = false, missing = false, stale = true }
+    places[i] = { name = name, path = path, held = {}, adding = {}, came = false, missing = false, joined = false, stale = true }
   end
   local fd, why, errno = sys.watch_open()
   if fd == nil then return nil, Failure.of_errno(errno, why) end

@@ -64,8 +64,9 @@ local interface Files
   --- The mark of each file in `ids`, all of one moment, and of what a directory holds where it is true there. One that
   --- cannot be watched is refused.
   marks: function(Files, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
-  --- What is at `path`, or nil and ENOENT.
-  find: function(Files, path: string): (Node) | (nil, string, integer)
+  --- What is at `path`, or nil and ENOENT. After ENOENT, a last value says if the directory that `path` would be in is
+  --- there; nil where that is not known.
+  find: function(Files, path: string): (Node) | (nil, string, integer, boolean?)
   --- The open file `id`, which may have lost its name; ENOENT where it is gone for good.
   held: function(Files, id: integer): (Node) | (nil, string, integer)
   stat: function(Files, node: Node): sys.Stat

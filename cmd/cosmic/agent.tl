@@ -3046,8 +3046,24 @@ local function outgoing(r: Run, _: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
 end
 
+--- Serves the Claude Code of this computer as files ([`cmd.cosmic.agent_serve`]), which the other subcommands do not load.
+local function serve(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
+    return bare.refused
+  end
+  local served, why = require("cmd.cosmic.agent_serve").run(got.integers["--port"], function(line: string)
+    r.complain("serve: " .. line)
+  end)
+  if served == nil then
+    r.complain("serve: " .. why.message)
+    return bare.undone
+  end
+  return bare.ok
+end
+
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
-  ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
+  ask = ask, chat = chat, resume = resume, rpc = rpc, serve = serve, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker, outgoing = outgoing, key = key, model = model,
 }
 

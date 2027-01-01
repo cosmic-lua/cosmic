@@ -61,6 +61,8 @@ local record Mounted
   --- The path of the absolute `path` that no bind changes: the system's own, but for one in a volume. It is told to the
   --- system itself, to `first`, and to other programs.
   first_name: function(path: string): string
+  --- The paths by which a function of [`cosmic.sys`] finds each directory of the union at `path`; nil if there is none.
+  union: function(path: string): {string}?
 end
 
 local record Mounts

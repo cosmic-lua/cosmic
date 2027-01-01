@@ -118,6 +118,25 @@ Claude Code answers, and `cosmic agent` still runs the tools and keeps
 the session. The session itself then runs without a sandbox, because
 Claude Code needs its own files; the tools keep theirs.
 
+To use the Claude Code of this computer from another one, offer it on
+your tailnet:
+
+```text
+cosmic agent serve --port 5640
+```
+
+The offer lasts as long as the command runs. In `cosmic sh` on the other
+computer, mount it and read its `README`:
+
+```text
+mount tcp://mack:5640 /n/claude
+cat /n/claude/README
+```
+
+Everyone who can connect, by the policy of the tailnet, then uses your
+Claude account, and can let Claude Code run programs on your computer
+with your rights.
+
 The model's name selects the provider: any other name with a slash uses
 OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude` or
 `COSMIC_AGENT_PROVIDER` sets the provider directly. If you name no
