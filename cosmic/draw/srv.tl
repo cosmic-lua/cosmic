@@ -38,8 +38,8 @@ Draws on the screen of a person, and tells what the person does there.
     ID/data      a write draws: one JSON object on each line, a message to the screen. A read waits for what the person
                  does, and gives it in the same form. It ends when the screen is gone
 
-The screen shows what the newest id draws. Once no program has a file of an id open, the id is gone. What the messages
-say is between the program and the screen.
+The screen decides which id it shows, such as the first that draws. Once no program has a file of an id open, the id is
+gone. What the messages say is between the program and the screen.
 
 # Example
 

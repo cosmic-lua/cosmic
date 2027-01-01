@@ -25,7 +25,7 @@
 ---     {"id": "k3f9a2xq", "draw": {"kind": "tag", "text": "home.md Get"}}
 ---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
 ---
---- These are JSON as they are, without base64. The client shows what the newest `id` draws. When that program has closed its
+--- These are JSON as they are, without base64. The client decides which `id` it shows. When a program that drew has closed its
 --- files, the client gets `eof`, and when the client sends `eof`, the program reads the end.
 ---
 --- A client can also name the services that the person signs in to, so that no program gets their tokens ([`Machine.Service`]).
