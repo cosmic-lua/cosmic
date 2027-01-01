@@ -179,7 +179,21 @@ local function carry(near: Net.Conn, folder: string, path: string): (true) | (ni
 
   local ctl, unopened = open("clone", sys.O_RDWR)
   if ctl == nil then return nil, unopened end
-  local _ctl <close> = Defer.new(function() close(ctl) end)
+  -- A task of its own ends the connection, because a task that is killed, as this one is by a signal, cannot wait for its turn
+  -- to say so. A write that waits for the far end goes on until then.
+  local over = false
+  local ends = Poll.notifier()
+  local _ = Poll.spawn(function()
+    while not over do
+      local _, _ = ends:wait()
+    end
+    local _, _ = sys.write(ctl, "hangup\n")
+    close(ctl)
+  end)
+  local _ctl <close> = Defer.new(function()
+    over = true
+    ends:notify_all()
+  end)
   local id, unread, read_errno = sys.read(ctl, 100)
   if id == nil then return nil, Failure.of_errno(read_errno, unread, folder .. "/clone") end
   local data = (id:match("^%S+") or "") .. "/data"
@@ -200,12 +214,8 @@ local function carry(near: Net.Conn, folder: string, path: string): (true) | (ni
       local got, _ = near:read()
     until got == nil or got == false
   end)
-  -- A write that waits for the far end goes on until the connection ends. This does not wait for the task, because nothing
-  -- can in a task that is killed.
-  local _asks <close> = Defer.new(function()
-    asks:cancel()
-    local _, _ = sys.write(ctl, "hangup\n")
-  end)
+  -- This does not wait for the task, because nothing can in a task that is killed.
+  local _asks <close> = Defer.new(function() asks:cancel() end)
   local answer = Stream.from_fd(from)
   while true do
     local got, lost = answer:read()
