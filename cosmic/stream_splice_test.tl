@@ -206,7 +206,8 @@ local function test_a_killed_splice_aborts_its_connections()
 end
 
 --- The server answers without reading the upload, and closes. The client, which reads only after it has sent all, gets
---- the whole answer: closing on the unread upload would reset its connection.
+--- the whole answer: closing on the unread upload would reset its connection. The answer fits in the buffers of the
+--- connections, of 128 KiB on macOS: with a longer one, each end would wait for the other to read.
 local function test_an_upload_cut_short_gets_its_whole_answer()
   local dir = assert(Fs.mkdtemp("cosmic-stream-splice-"))
   local front <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
@@ -219,13 +220,13 @@ local function test_an_upload_cut_short_gets_its_whole_answer()
     Poll.spawn(function() local _, _ = Stream.splice(a, b) end)
     Poll.spawn(function()
       assert(Test.chunk(far, 1000) ~= "")
-      assert(far:write(string.rep("A", 1000000)))
+      assert(far:write(string.rep("A", 100000)))
       assert(far:close())
     end)
     assert(near:write(string.rep("u", 30000000)))
     assert(near:shutdown("write"))
     local answer = assert(Stream.read_all(near))
-    assert(#answer == 1000000, #answer)
+    assert(#answer == 100000, #answer)
   end)
   assert(Fs.remove_tree(dir))
 end
