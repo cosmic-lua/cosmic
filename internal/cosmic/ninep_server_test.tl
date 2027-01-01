@@ -200,7 +200,7 @@ local function test_a_whole_file_of_a_disk_is_one_trip(tmp: string)
     local server <close> = assert(volume_server.serve(volume.files))
     local count: Count = { types = {}, trips = 0, passes = nil }
     local address = counted(server.server.listener.address, count)
-    local away = served_files.at(served_files.of_disk(address, sys.getpid()))
+    local away = served_files.at(served_files.of_disk(address, sys.getpid(), volume.files.beside!))
     assert(volume_calls.mount(away, tmp .. "/w"))
     local function read(name: string, most?: integer): (string, integer)
       count.trips = 0
@@ -275,7 +275,7 @@ local function test_a_whole_file_is_never_cut_short(tmp: string)
           end
           asks:cancel()
         end)
-        local away = served_files.at(served_files.of_disk(listener.address, sys.getpid()))
+        local away = served_files.at(served_files.of_disk(listener.address, sys.getpid(), volume.files.beside!))
         local at = ("%s/w%d-%d"):format(tmp, i, after)
         assert(volume_calls.mount(away, at))
         reader = Poll.spawn(function()

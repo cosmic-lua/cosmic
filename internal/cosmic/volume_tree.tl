@@ -92,6 +92,9 @@ local class Opened is FileTree.Lockable
 
   function close(self, _: boolean): (true) | (false, string, integer)
     local _, _, _ = self.files:lock(self.id, self.holder, "unlock")
+    for part = 0, 1 do
+      local _, _, _ = self.files:lock_log(self.id, self.key, part, false)
+    end
     local _, _, _ = self.files:lock_database(self.id, self.key, 0)
     return self.files:count(self.id, -1)
   end
@@ -106,6 +109,10 @@ local class Opened is FileTree.Lockable
 
   function lock_database(self, level: integer): (boolean) | (nil, string, integer)
     return self.files:lock_database(self.id, self.key, level)
+  end
+
+  function lock_log(self, part: integer, takes: boolean): (boolean) | (nil, string, integer)
+    return self.files:lock_log(self.id, self.key, part, takes)
   end
 
   function reserved(self): (boolean) | (nil, string, integer)
