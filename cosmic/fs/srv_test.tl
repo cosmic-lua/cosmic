@@ -9,6 +9,7 @@ local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local FsSrv = require("cosmic.fs.srv")
 local Net = require("cosmic.net")
+local ninep = require("internal.cosmic.ninep")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
@@ -240,10 +241,26 @@ local function test_what_a_lost_client_wrote_is_a_part(tmp: string)
       end }
     end))
     local conn = assert(Net.connect(listener.address))
-    local over = ninep_client.over(conn)
-    local open = assert(over.tree:open(assert(Fs.absolute(tmp)) .. "/svc/text", { reads = false, writes = true, appends = false, empties = true }))
-    assert(open:write(0, ("x"):rep(3 << 20)))
-    over.hang_up()
+    local session = assert(ninep_client.over(conn))
+    local names: mut {string} = {}
+    for name in (assert(Fs.absolute(tmp)) .. "/svc/text"):gmatch("[^/]+") do
+      names[#names + 1] = name
+    end
+    assert(session:all(session:send(
+      function(tag: integer): string
+        return ninep.encode(ninep.Tversion, tag, { ninep.MSIZE, ninep.WORDED })
+      end,
+      function(tag: integer): string
+        return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", "", sys.geteuid() })
+      end,
+      function(tag: integer): string return ninep.walk(tag, 0, 1, names) end,
+      function(tag: integer): string
+        return ninep.encode(ninep.Tlopen, tag, { 1, ninep.O_WRONLY | ninep.O_TRUNC })
+      end,
+      function(tag: integer): string
+        return ninep.encode(ninep.Twrite, tag, { 1, 0, ("x"):rep(1000) })
+      end)))
+    session:drop()
     assert(answering:join())
     assert(text == "old", "a part was taken for the whole")
   end)

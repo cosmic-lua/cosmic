@@ -551,6 +551,15 @@ local class Session
   end
 end
 
+--- Returns a connection by `wire` on which nothing is asked yet.
+local function session_on(wire: Wire): Session
+  return {
+    wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, worded = false, root_is_dir = true, slots = {}, free_tags = {}, last_tag = 0,
+    free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
+    turn = Poll.lock(BUSY), sending = 0, overdue = false,
+  }
+end
+
 --- Where the names of `path` begin and end in walks of [`ninep.WALKS`] names; one of no name for the root.
 local function walks_of(path: string): {{string}}
   local walks: mut {mut {string}} = { {} }
@@ -990,11 +999,7 @@ local class Client is FileTree.Disk
       wire:close()
       return nil, GONE, sys.ECONNREFUSED
     end
-    local session: Session = {
-      wire = wire, pid = sys.getpid(), frames = ninep.frames(), msize = ninep.LEAST, worded = false, root_is_dir = true, slots = {}, free_tags = {}, last_tag = 0,
-      free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
-      turn = Poll.lock(BUSY), sending = 0, overdue = false,
-    }
+    local session = session_on(wire)
     self.early = session
     local _ <close> = Defer.new(function() self.early = nil end)
     local function attach_as(name: string): (function(tag: integer): string)
@@ -1555,6 +1560,9 @@ local function client(address: Net.Address | string, server: integer, part: stri
 end
 
 local record ninep_client
+  type Session = Session
+  type Slot = Slot
+
   --- The tree at the other end of a connection.
   record Over
     tree: FileTree.Tree
@@ -1589,7 +1597,15 @@ function ninep_client.disk(address: Net.Address | string, server: integer, part?
   return client(address, server, part or "", true)
 end
 
---- Connects `tree`, one of [`ninep_client.new`] or [`ninep_client.over`], and asks for its root. Returns nil and a Failure
+--- Returns a connection by `conn`, in a task of [`Poll.run`], for a caller that sends its messages itself, the Tversion first. It can
+--- so send together what the calls of a tree send one after another.
+function ninep_client.over(conn: Net.Conn): (Session) | (nil, string, integer)
+  local wire, why, errno = piped(conn)
+  if wire == nil then return nil, why, errno end
+  return session_on(wire)
+end
+
+--- Connects `tree`, one of [`ninep_client.new`] or [`ninep_client.tree_over`], and asks for its root. Returns nil and a Failure
 --- about `path` if that is refused, or takes longer than `timeout_ns`. Not in a coroutine that a task made.
 function ninep_client.reach(tree: FileTree.Tree, timeout_ns: integer, path: string): (true) | (nil, Failure)
   if not (tree is Client) then return true end
@@ -1644,7 +1660,7 @@ local function over(stream: Stream.Duplex, part: string, held: function(): (Wire
 end
 
 --- Returns what is served at the other end of `conn`, in a task of [`Poll.run`]: the `part` of it, "" for the whole.
-function ninep_client.over(conn: Net.Conn, part?: string): ninep_client.Over
+function ninep_client.tree_over(conn: Net.Conn, part?: string): ninep_client.Over
   return over(conn, part or "", function(): (Wire) | (nil, string, integer)
     -- How long the program waits for one answer says nothing of files that are quiet.
     conn:set_timeout(nil)
@@ -1653,8 +1669,8 @@ function ninep_client.over(conn: Net.Conn, part?: string): ninep_client.Over
   end)
 end
 
---- Returns what is served at the other end of `socket`, as [`ninep_client.over`] does.
-function ninep_client.over_websocket(socket: WebSocket.Socket, part: string): ninep_client.Over
+--- Returns what is served at the other end of `socket`, as [`ninep_client.tree_over`] does.
+function ninep_client.tree_over_websocket(socket: WebSocket.Socket, part: string): ninep_client.Over
   return over(socket.conn, part, function(): (Wire) | (nil, string, integer)
     local sockets = require("internal.cosmic.ninep_websocket")
     local wire = sockets.client(socket)

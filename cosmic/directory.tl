@@ -924,7 +924,7 @@ function Directory.mount_connection(directory: string, conn: Net.Conn, options?:
   local part = part_of(if options ~= nil then options.part else nil end)
   local connect_ns = if options ~= nil then options.connect_ns else nil end
   Poll.checked_ns(connect_ns, "directory", "connect_ns", 2)
-  return mounted_over(directory, ninep_client.over(conn, part), connect_ns or CONNECT_NS)
+  return mounted_over(directory, ninep_client.tree_over(conn, part), connect_ns or CONNECT_NS)
 end
 
 --- Puts the files that the other end of `socket` serves at `directory`, as [`Directory.mount_connection`] has it. The other end
@@ -940,7 +940,7 @@ function Directory.mount_websocket(directory: string, socket: WebSocket.Socket, 
   local part = part_of(if options ~= nil then options.part else nil end)
   local connect_ns = if options ~= nil then options.connect_ns else nil end
   Poll.checked_ns(connect_ns, "directory", "connect_ns", 2)
-  return mounted_over(directory, ninep_client.over_websocket(socket, part), connect_ns or CONNECT_NS)
+  return mounted_over(directory, ninep_client.tree_over_websocket(socket, part), connect_ns or CONNECT_NS)
 end
 
 --- Puts the files of each service whose socket is in `folder` at `directory/NAME`, for this program and those that it
