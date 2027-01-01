@@ -109,6 +109,10 @@ local class PageStream is Connection.Carrier
     return nil, Failure.new(self.url .. " has no user here")
   end
 
+  function peer_process(self): (integer) | (nil, Failure)
+    return nil, Failure.new(self.url .. " has no process here")
+  end
+
   --- What poll(2) says happened to it.
   function state(self): integer
     if not self.open then return sys.POLLHUP end

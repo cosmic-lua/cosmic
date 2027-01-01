@@ -668,7 +668,12 @@ local function reserve(): (integer) | (nil, string, integer)
   return real.open("/dev/null", sys.O_RDONLY)
 end
 
-local function attach(open: Open): (integer) | (nil, string, integer)
+--- Gives a descriptor to the open file `id` of `files`.
+local function attach(files: Files, id: integer, how: MountedFiles.Opening, directory: boolean): (integer) | (nil, string, integer)
+  local open: Open = {
+    files = files, id = id, directory = directory, reads = how.reads, writes = how.writes, appends = how.appends, at = 0, users = 1,
+    holder = { lock = -1 },
+  }
   local fd, why, errno = reserve()
   local _, _ = open.files:count(open.id, 1)
   if fd == nil then
@@ -702,45 +707,32 @@ local function open_node(files: Files, path: string, node: Node?, flags: integer
     (nil, string, integer)
   local access = flags & (sys.O_WRONLY | sys.O_RDWR)
   local writes = access ~= sys.O_RDONLY
-  local there = node
-  if there == nil then
-    if (flags & sys.O_CREAT) == 0 then return nil, refused(sys.ENOENT) end
-    local made, why, errno = files:make(path, "file", masked(mode or 0x1a4))
-    if made == nil then
-      -- Another program made it first.
-      if errno ~= sys.EEXIST or (flags & sys.O_EXCL) ~= 0 then return nil, why, errno end
-      local again, again_why, again_errno = files:find(path)
-      if again == nil then return nil, again_why, again_errno end
-      there = again
-    else
-      there = made
-    end
-  elseif (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0 then
-    return nil, refused(sys.EEXIST)
-  end
-  if there.kind == "link" then return nil, refused(sys.ELOOP) end
   local how: MountedFiles.Opening = {
     reads = access ~= sys.O_WRONLY and names ~= true,
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
-    empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
+    empties = (flags & sys.O_TRUNC) ~= 0 and writes,
   }
+  local there = node
+  if there == nil then
+    if (flags & sys.O_CREAT) == 0 then return nil, refused(sys.ENOENT) end
+    local id, why, errno = files:open_new(path, how, masked(mode or 0x1a4), false)
+    if id ~= nil then return attach(files, id, how, false) end
+    -- Another program made it first.
+    if errno ~= sys.EEXIST or (flags & sys.O_EXCL) ~= 0 then return nil, why, errno end
+    local again, again_why, again_errno = files:find(path)
+    if again == nil then return nil, again_why, again_errno end
+    there = again
+  elseif (flags & sys.O_CREAT) ~= 0 and (flags & sys.O_EXCL) ~= 0 then
+    return nil, refused(sys.EEXIST)
+  end
+  if there.kind == "link" then return nil, refused(sys.ELOOP) end
   if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
     return nil, refused(sys.EISDIR)
   end
   local id, open_why, open_errno = files:open(there, how)
   if id == nil then return nil, open_why, open_errno end
-  return attach({
-    files = files,
-    id = id,
-    directory = there.kind == "dir",
-    reads = how.reads,
-    writes = writes,
-    appends = how.appends,
-    at = 0,
-    users = 1,
-    holder = { lock = -1 },
-  })
+  return attach(files, id, how, there.kind == "dir")
 end
 
 --- Whether `name` is the name of one file, and no way to another directory.
@@ -864,10 +856,7 @@ local function open_straight(files: Files, path: string, flags: integer, mode: i
   if files.open_path == nil then error("volume_calls: files that have no open_path") end
   local id, is_dir, errno = files:open_path(path, how, makes)
   if id == nil then return nil, is_dir, errno end
-  local fd, why, attach_errno = attach({
-    files = files, id = id, directory = is_dir, reads = how.reads, writes = writes, appends = how.appends, at = 0, users = 1,
-    holder = { lock = -1 },
-  })
+  local fd, why, attach_errno = attach(files, id, how, is_dir)
   if fd == nil then return nil, why, attach_errno end
   return fd
 end
@@ -934,9 +923,10 @@ local function calls_open_temporary(given: string, mode?: integer): (sys.Tempora
     -- One beside a name with no room for more takes the place of its last bytes.
     local dropped = if too_long(path .. ending) then math.min(#ending, #(path:match("[^/]*$") or "")) else 0 end
     local kept = -dropped - 1
-    local made, make_why, make_errno = files:make_temporary(at.path:sub(1, kept) .. ending, masked(mode or 0x1a4))
-    if made ~= nil then
-      local fd, open_why, open_errno = open_node(files, at.path:sub(1, kept) .. ending, made, sys.O_RDWR, nil)
+    local how: MountedFiles.Opening = { reads = true, writes = true, appends = false, empties = false }
+    local id, make_why, make_errno = files:open_new(at.path:sub(1, kept) .. ending, how, masked(mode or 0x1a4), true)
+    if id ~= nil then
+      local fd, open_why, open_errno = attach(files, id, how, false)
       if fd == nil then return nil, open_why, open_errno end
       return { fd = fd, path = path:sub(1, kept) .. ending }
     end
@@ -2035,6 +2025,8 @@ local function uninstall()
 end
 
 local record VolumeCalls
+  --- What [`VolumeCalls.look`] gives for a directory above a mount that is not there.
+  mut way?: Files
   type Names = Space
   --- Where a bind puts a directory among those that are at the same name.
   enum Order
@@ -2464,6 +2456,56 @@ local function put(space: Space, mount: Mount)
     if a.directory ~= b.directory then return a.directory < b.directory end
     return a.turn < b.turn
   end)
+end
+
+--- Returns what [`cosmic.sys.lstat`] says of `path`, what a link there leads to ("" if it is no link), and if it is a disk's: false
+--- for a file of a service. Fails as lstat does.
+function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, string, integer)
+  local at, why, errno = place(path, "keep")
+  if at == nil then return nil, why, errno end
+  local files, node = at.files, at.node
+  if files ~= nil and node ~= nil then
+    return files:stat(node), node.target, node.on_disk ~= false
+  end
+  local st, stat_why, stat_errno: sys.Stat?, string?, integer? = nil, sys.errno_message(sys.ENOENT), sys.ENOENT
+  if files == nil then st, stat_why, stat_errno = real.lstat(at.path) end
+  if st == nil and stat_errno == sys.ENOENT and is_above_mount(at.space, at.whole) then
+    -- A mount needs no directory above it. Who walks to it a name at a time finds one.
+    local way = VolumeCalls.way or volume_files.placeholder()
+    VolumeCalls.way = way
+    local root, root_why, root_errno = way:find("/")
+    if root == nil then return nil, root_why, root_errno end
+    return way:stat(root), "", true
+  end
+  if st == nil then return nil, stat_why!, stat_errno! end
+  local target = ""
+  if st.kind == "link" then
+    local read, read_why, read_errno = real.readlink(at.path)
+    if read == nil then return nil, read_why, read_errno end
+    target = read
+  end
+  return st, target, true
+end
+
+--- Returns what the descriptor `fd` is open to, as the program that serves it gives it. Returns nil if no other program or function gives it.
+function VolumeCalls.given(fd: integer): FileTree.Open?
+  local open = opened[fd]
+  if open == nil or open.files.given == nil then return nil end
+  return open.files:given(open.id)
+end
+
+--- Has the close of `fd` tell the program that serves it that what was written is a part.
+function VolumeCalls.cut(fd: integer)
+  local open = opened[fd]
+  if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
+end
+
+--- Returns the path, for `first` of [`Mounts.Mounted`], of the file that has SQLite's locks for the database `fd`, which is in a
+--- volume. Returns nil for a volume that only this process has, and for a file of no volume.
+function VolumeCalls.database_lock(fd: integer): string?
+  local open = opened[fd]
+  local locks = if open ~= nil then open.files.locks else nil end
+  return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
 end
 
 --- Puts these functions in place of the system's, if they are not.
@@ -3002,7 +3044,7 @@ function VolumeCalls.mounted(directory: string): Files?
   return if at ~= nil and at.path == "/" then at.files else nil end
 end
 
---- Ends every descriptor of `files`. The number stays taken until its holder closes it, so none is given out twice.
+--- Ends every descriptor of `files`. What was written by one and not taken yet is a part. The number stays taken until its holder closes it, so none is given out twice.
 function VolumeCalls.close(files: Files)
   local open: mut {integer} = {}
   for fd, one in pairs(opened) do
@@ -3011,7 +3053,10 @@ function VolumeCalls.close(files: Files)
   for _, fd in ipairs(open) do
     local one = opened[fd]
     opened[fd] = nil
-    if one ~= nil then local _, _, _ = release(one) end
+    if one ~= nil then
+      if files.cut ~= nil then files:cut(one.id) end
+      local _, _, _ = release(one)
+    end
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do

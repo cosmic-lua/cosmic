@@ -61,15 +61,14 @@ local function test_a_child_is_there_until_it_ends(tmp: string)
   end)
 end
 
---- A program writes how it begins again at `self`, and its starter finds that by the label, also after the files were served
+--- A program writes how it begins again at its number, and its starter finds that by the label, also after the files were served
 --- anew.
 local function test_how_a_program_begins_again(tmp: string)
   assert(Env.set("XDG_STATE_HOME", tmp .. "/state"))
   local prog = tmp .. "/prog"
   local record_ <const> = '{"argv":["edit","a b"],"dir":"/home"}\n'
   local script = "local Fs, sys = require('cosmic.fs'), require('cosmic.sys')\n" ..
-    "assert(Fs.read('" .. prog .. "/self/ctl') == tostring(sys.getpid()) .. '\\n')\n" ..
-    "print(Fs.write('" .. prog .. "/self/resume', assert(arg)[1]!))\n"
+    "print(Fs.write('" .. prog .. "/' .. tostring(sys.getpid()) .. '/resume', assert(arg)[1]!))\n"
   local function run(text: string, label?: string): string
     local argv, env, fds = Proc.relaunch_command({ "-e", script, text })
     assert(argv ~= nil, tostring(env))
@@ -112,6 +111,7 @@ local function test_what_the_systems_say()
   local about = assert(programs.of_linux("7 (a) R 1 (b)) Z 3 5 5 0 -1", "a\0b c\0", "A=b\0", nil))
   assert(about.parent == 3 and about.group == 5 and about.ended and about.words[2] == "b c" and about.env[1] == "A=b")
   assert(programs.of_linux("", "", "") == nil)
+  assert(programs.own_number("Pid:\t70\nNSpid:\t70\t12\t1\nNSpgid:\t70\t9\n") == "1" and programs.own_number("Pid:\t70\n") == nil)
 end
 
 local function test_the_mounts_of_an_environment()
