@@ -14,6 +14,7 @@ local Help = require("internal.shell.help")
 local Json = require("cosmic.json")
 local type LineEditor = require("internal.build.line_editor")
 local Machine = require("internal.shell.machine")
+local Namespace = require("internal.shell.namespace")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Programs = require("internal.shell.programs")
@@ -527,6 +528,7 @@ function Session.run(request: Session.Request): integer
       end
     end
     status = shell:finish(function(): integer
+      Namespace.begin(shell)
       local text = request.text
       local body = request.body
       if body == nil and text == nil and request.file ~= nil then

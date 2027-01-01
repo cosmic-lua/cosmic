@@ -61,6 +61,8 @@ Names of directories
                    its socket, or a URL with ws:// or wss://
   unmount path     takes what is mounted there
   @{pctl forkns; bind a b; cmd}          for these commands alone
+  Each shell begins with the bind, mount and unmount lines of the file
+  ~/.config/cosmic/namespace; a mount typed here ends with this shell.
 
 Numbers: the operator is last.
   n=${expr $n 1 +}     + - x / %    '>' '<' '>=' '<=' '==' '!='

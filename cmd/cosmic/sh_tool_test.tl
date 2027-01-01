@@ -196,6 +196,31 @@ local function test_inferno_is_a_shell_of_sh()
   assert(ended(on).code == 7)
 end
 
+--- Each shell begins with the lines of a file, but one that is given names keeps to those.
+local function test_a_file_has_the_names_of_each_shell()
+  local dir = Fs.temp_dir()
+  assert(Fs.mkdirs(dir .. "/a b"))
+  assert(Fs.mkdirs(dir .. "/config/cosmic"))
+  assert(Fs.write(dir .. "/a b/f", "text\n"))
+  local function prints(words: {string}, text: string)
+    local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, env = { XDG_CONFIG_HOME = dir .. "/config" }, stdout = "capture", stderr = "stdout" })
+    local result = assert(Child.run(program.argv, program.options))
+    assert(result.stdout == text, result.stdout)
+  end
+  local file = dir .. "/config/cosmic/namespace"
+  prints({ "sh", "-c", "ls n" }, "ls: n: No such file or directory\n")
+  assert(Fs.write(file, "# names\n\nbind '" .. dir .. "/a b' '" .. dir .. "/n/it''s' # one\n"))
+  prints({ "sh", "-c", "cat n/*/f; ls n" }, "text\nit's\n")
+  prints({ "sh", "--inferno", "-c", "cat n/*/f" }, "text\n")
+  prints({ "sh", "-c", "(unmount n/it\\'s; cosmic sh -c 'ls n'); cosmic sh -c 'ls n'" }, "ls: n: No such file or directory\nit's\n")
+  assert(Fs.write(file, "ls /\nbind a /b\nbind 'a /b\nbind /nope-1 /b\nmount a://b /c\nbind '" .. dir .. "/a b' " .. dir .. "/n"))
+  local at = "sh: " .. file .. ":"
+  prints({ "sh", "-c", "echo $?; cat n/f" }, at .. "1: a line begins with bind, mount or unmount, not `ls`\n" ..
+      at .. "2: `a` is no whole path: begin it with /\n" .. at .. "3: a quote has no end\n" ..
+      "bind: /nope-1 at /b: No such file or directory\n" .. at .. "4: this line failed\n" ..
+      "mount: a://b: an address is a URL with ws:// or wss://, or the path of a service's socket\n" .. at .. "5: this line failed\n0\ntext\n")
+end
+
 --- A program has the mounts of the part of the shell that starts it, and its directory by the name there.
 local function test_a_program_has_the_names_of_its_shell()
   local dir = Fs.temp_dir()

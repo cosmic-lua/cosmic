@@ -85,6 +85,9 @@ names and its directory for itself alone:
 }
 ```
 
+Each shell begins with the names in the file
+[`~/.config/cosmic/namespace`](shell.md#names-for-every-shell).
+
 ## faults
 
 `$status` is empty after success, and otherwise says what went wrong. A
