@@ -73,13 +73,14 @@ class Bell:
 
 
 class Folder:
-    def __init__(self, names, find, modified=time.time_ns):
-        self.names, self.find, self.modified = names, find, modified
+    def __init__(self, names, find, modified=time.time_ns, remove=None):
+        self.names, self.find, self.modified, self.remove = names, find, modified, remove
 
 
-def folder(entries, names=list, find=lambda name: None, modified=time.time_ns):
-    """Returns a folder with `entries`, and with those that come and go."""
-    return Folder(lambda: [*entries, *names()], lambda name: entries.get(name) or find(name), modified)
+def folder(entries, names=list, find=lambda name: None, modified=time.time_ns, remove=None):
+    """Returns a folder with `entries`, and with those that come and go. `remove` deletes one of these."""
+    return Folder(lambda: [*entries, *names()], lambda name: entries.get(name) or find(name), modified,
+                  remove and (lambda name: remove(None if name in entries else name)))
 
 
 class File:
@@ -281,6 +282,26 @@ class Event(Open):
         return given
 
 
+class Changes(Open):
+    """Gives what happens to the conversations from the open on, a line for each change."""
+
+    def __init__(self, service):
+        self.service, self.rest, self.news = service, b"", service.changed
+        self.given, self.last = b"", None
+        service.followers.add(self)
+
+    def read(self, at, count):
+        # As in Cursor: a read at the same offset as the last one did not get what that gave.
+        if at == self.last:
+            self.rest = self.given + self.rest
+        self.given, self.rest = self.rest[:count], self.rest[count:]
+        self.last = at if self.given else None
+        return self.given or None
+
+    def close(self, whole):
+        self.service.followers.discard(self)
+
+
 class Question:
     """A call that waits for a yes."""
 
@@ -463,6 +484,12 @@ class Talk:
         if not self.kept:
             self.db.execute("INSERT INTO entries (id, made, used) VALUES (?, ?, ?)", (self.id, self.used, self.used))
             self.kept = True
+            self.service.tell(self.id, "new")
+
+    def away(self, archived):
+        """Puts the conversation in the archive, or takes it out."""
+        if self.db.execute("UPDATE entries SET archived = ? WHERE id = ? AND archived <> ?", (archived, self.id, archived)).rowcount:
+            self.service.tell(self.id, "closed" if archived else "open")
 
     def save(self):
         self.keep()
@@ -523,7 +550,7 @@ class Talk:
 
     @staticmethod
     def ask_line(text, name):
-        return "ask", {"text": text, **({"from": name} if name else {})}
+        return "ask", {"text": text, **({"by": name} if name else {})}
 
     def ask(self, text, name):
         """Returns the Answer to `text`, which comes after the texts before it."""
@@ -537,7 +564,8 @@ class Talk:
         self.waiting.append(one)
         try:
             self.save()
-            self.db.execute("UPDATE entries SET used = ?, archived = 0 WHERE id = ?", (now, self.id))
+            self.db.execute("UPDATE entries SET used = ? WHERE id = ?", (now, self.id))
+            self.away(0)
         except sqlite3.Error:
             self.waiting.remove(one)
             raise
@@ -591,6 +619,8 @@ class Talk:
                 self.db.execute("ROLLBACK")
             raise
         self.deleted, self.size = True, 0
+        if self.kept:
+            self.service.tell(self.id, "del")
         self.halt(DELETED)
         self.tools.drop(DELETED)
         self.grown.ring()
@@ -598,10 +628,10 @@ class Talk:
     # The files.
 
     def says(self):
-        return f"id {self.id}\n" + "".join(f"{name} {self.settings[name]}".strip() + "\n" for name in SETTINGS)
+        return f"{self.id}\n" + "".join(f"{name} {self.settings[name]}".strip() + "\n" for name in SETTINGS)
 
     def takes(self, name, value):
-        if name in ("stop", "clear", "archive", "delete"):
+        if name in ("stop", "clear", "archive"):
             if value:
                 raise Refused(f"{name} takes nothing after it, and nothing was done")
             if name == "stop":
@@ -616,14 +646,12 @@ class Talk:
                     self.clears, self.memory = before
                     raise
                 self.halt(STOPPED)
-            elif name == "archive":
-                self.keep()
-                self.db.execute("UPDATE entries SET archived = 1 WHERE id = ?", (self.id,))
             else:
-                self.delete()
+                self.keep()
+                self.away(1)
             return
         if name not in SETTINGS:
-            raise Refused("no such command. Use archive, clear, delete, dir, effort, model, stop or tools")
+            raise Refused("no such command. Use archive, clear, dir, effort, model, stop or tools")
         if name == "tools" and value != "none":
             words = list(dict.fromkeys(value.split()))
             for word in words:
@@ -703,12 +731,32 @@ class Service:
     def __init__(self, path, watcher):
         self.watcher = watcher
         self.db, self.talks, self.questions, self.asked, self.numbers, self.ending = open_database(path), {}, [], Bell(), 0, False
+        self.followers, self.changed = set(), Bell()
         self.root = folder({
             "README": text_file(lambda: README, lambda: len(README.encode())),
-            "archive": folder({}, lambda: self.names(1), lambda id: self.is_archived(id) and self.find(id)),
+            "archive": folder({}, lambda: self.names(1), lambda id: self.is_archived(id) and self.find(id), remove=self.remove_archived),
+            "event": File(lambda reads, writes, empties: Changes(self), 0o444),
             "confirm": File(lambda reads, writes, empties: Confirm(self)),
             "clone": File(lambda reads, writes, empties: self.begin().ctl().opens(reads, writes, empties)),
-        }, lambda: self.names(0), self.find)
+        }, lambda: self.names(0), self.find, remove=self.remove)
+
+    def tell(self, id, op):
+        for one in self.followers:
+            one.rest += encoded({"id": id, "op": op}) + b"\n"
+        self.changed.ring()
+
+    def remove(self, id):
+        if not id:
+            raise refused(errno.EPERM)
+        talk = self.talk(id)
+        if not talk:
+            raise refused(errno.ENOENT)
+        talk.delete()
+
+    def remove_archived(self, id):
+        if id and not self.is_archived(id):
+            raise refused(errno.ENOENT)
+        self.remove(id)
 
     def names(self, archived):
         return [id for id, in self.db.execute("SELECT id FROM entries WHERE archived = ? ORDER BY made", (archived,))]
@@ -1073,7 +1121,7 @@ class Turn:
 VERSION, WORDED = "9P2000.L", "9P2000.L.cosmic"
 LEAST, MOST, HEAD = 4096, (1 << 20) + 4096, 24
 NOFID = 0xFFFFFFFF
-Rlerror, Tlopen, Tgetattr, Tsetattr, Treaddir, Tfsync = 7, 12, 24, 26, 40, 50
+Rlerror, Tlopen, Tgetattr, Tsetattr, Treaddir, Tfsync, Tunlinkat = 7, 12, 24, 26, 40, 50, 76
 Tversion, Tattach, Rerror, Tflush, Twalk, Tread, Twrite, Tclunk = 100, 104, 107, 108, 110, 116, 118, 120
 FIELDS = {Tlopen: "<II", Tgetattr: "<IQ", Tsetattr: "<IIIIIqqqqq", Treaddir: "<IqI", Tread: "<IqI", Twrite: "<IqI", Tclunk: "<I", Tfsync: "<I"}
 
@@ -1157,6 +1205,8 @@ class Session:
                 self.attach(tag, body)
             elif kind == Twalk:
                 self.walk(tag, body)
+            elif kind == Tunlinkat:
+                self.remove(tag, body)
             elif kind in FIELDS:
                 number, *fields = struct.unpack_from(FIELDS[kind], body)
                 if number not in self.fids:
@@ -1211,6 +1261,21 @@ class Session:
         else:
             self.fids[new] = Fid(path, fid.root)
         self.reply(Twalk + 1, tag, struct.pack("<H", len(qids)) + b"".join(qids))
+
+    def remove(self, tag, body):
+        number, = struct.unpack_from("<I", body)
+        name, at = unpacked(body, 4)
+        if at + 4 != len(body):
+            raise Garbled
+        if number not in self.fids:
+            raise refused(errno.EBADF)
+        node = self.find(self.fids[number].path)
+        if not isinstance(node, Folder):
+            raise refused(errno.ENOTDIR)
+        if not node.remove:
+            raise refused(errno.EPERM)
+        node.remove(name)
+        self.reply(Tunlinkat + 1, tag)
 
     def answer(self, kind, tag, number, fid, fields, data):
         if kind == Tclunk:
@@ -1402,7 +1467,7 @@ An agent that answers texts: each conversation with it is a folder.
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn
-    ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `from`. A later read gives
+    ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `by`. A later read gives
                  the answer to the last text of that name, so writers that share a conversation do not get each
                  other's answers. Nothing checks the name
     ID/mcp       for the program that gives the agent the tools of a machine, once the setting `tools` has `machine`.
@@ -1420,18 +1485,22 @@ An agent that answers texts: each conversation with it is a folder.
     ID/log       all that happened, a JSON object on each line. It only grows, and ends as any file does
     ID/event     a read waits until `log` has grown to N bytes, and gives {"file":"log","size":N} on a line. It ends if
                  the conversation is deleted
+    event        a read waits for the next change of a conversation, and gives {"id":ID,"op":"new"} on a line. An `op` is
+                 `new`, `del`, `closed` after `archive`, and `open` once a text has brought it back
     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
                  line, where `talk` is the conversation. A read then waits for the next call. Takes `allow ID CALL` and
                  `deny ID CALL WORDS`. The first answer counts. After a write, a read gives the calls that still wait
                  again
+
+`rm -r ID` ends the answer, and deletes the conversation with its log. It cannot be undone. What the agent itself keeps
+elsewhere stays.
 
 A read of `event` or `confirm` waits, so a `grep -r` over them does not end. A conversation goes on when nobody reads. It
 has one answer at a time, and more texts wait for their turn.
 
 # The lines of ID/ctl
 
-A read gives `id ID`, then a line `NAME VALUE` for each setting, with no VALUE if it has none. A write takes the same
-lines. A setting counts from the next answer that begins, also for a text that waits.
+A read gives the id, then a line `NAME VALUE` for each setting, with no VALUE if it has none. A write takes such lines too, without the id. A setting counts from the next answer that begins, also for a text that waits.
 
     model NAME      the model that answers, in the agent's own words. The agent chooses if it is empty
     effort NAME     how much the agent thinks, in its own words for that
@@ -1444,14 +1513,12 @@ A write takes these commands too, which have no words:
     stop            ends the answer. The texts that wait get none
     clear           ends the answer as `stop` does, and the agent forgets the conversation. The log keeps it
     archive         takes the conversation out of the listing. The next text brings it back
-    delete          ends the answer, and removes the conversation with its log. It cannot be undone. What the
-                    agent itself keeps elsewhere stays
 
 # The lines of ID/log
 
 Each has `line` (from 1), `turn` (the number of the text that it is about, from 1), `at` (the time) and `kind`:
 
-    ask {text, from}                 a text for the agent, once its turn comes. `from` is there if the writer gave a
+    ask {text, by}                   a text for the agent, once its turn comes. `by` is there if the writer gave a
                                      name. A text that `stop` took away is here too, with an `end` right after it
     reply {text}                     a piece of the answer
     call {id, name, input}           the agent uses a tool
@@ -1469,7 +1536,7 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
 
 Start a conversation, and ask. Open `clone` once, to read the id and to write the settings:
 
-    { read _ id; echo effort high >&0; } <> clone
+    { read id; echo effort high >&0; } <> clone
     echo 'What is in this folder?' > $id/cons
     cat $id/cons
 

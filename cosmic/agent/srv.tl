@@ -104,7 +104,7 @@ end
 local AGAIN <const> = Clock.seconds(1)
 
 --- The commands of `ctl`, which take no words, and its settings.
-local COMMANDS <const>: {string} = { "stop", "clear", "archive", "delete" }
+local COMMANDS <const>: {string} = { "stop", "clear", "archive" }
 local SETTINGS <const>: {string} = { "model", "effort", "tools", "dir" }
 
 --- Why an answer ended that `stop` ended, as the service's log has it.
@@ -267,6 +267,8 @@ local class Talk
   --- Wakes the readers of `event`, and how many wait there.
   grown: Poll.Notifier
   mut readers: integer
+  --- Is told what happens to the conversation.
+  changes: Service.Changes
   --- The files that came before the first text, which the database has no session for yet.
   mut drafts: mut {string: string}
   --- Whether a task reads the log, and whether none may any more.
@@ -450,14 +452,14 @@ local class Talk
     if directory == nil then return nil, unknown end
     local ctl, unread = Fs.read(directory .. "/clone")
     if ctl == nil then return nil, Failure.within(unread, "the agent service " .. service) end
-    local talk = ctl:match("^id (%S+)")
+    local talk = ctl:match("^(%S+)\n")
     if talk == nil then
       return nil, Failure.new("the agent service " .. service .. " gave the new conversation no id")
     end
     -- A conversation that did not begin here must not stay there.
     local begun = false
     local _ <close> = Defer.new(function()
-      if not begun then local _, _ = Fs.write(directory .. "/" .. talk .. "/ctl", "delete\n") end
+      if not begun then local _, _ = sys.rmdir(directory .. "/" .. talk) end
     end)
     local lines: mut {string} = {}
     for name, value in pairs(self.settings) do
@@ -530,7 +532,7 @@ local class Talk
   --- Keeps `bytes` as the file `name`. Before the first text, only this program has it.
   function write_file(self, name: string, bytes: string): (true) | (nil, Failure)
     if self.deleted then return nil, Failure.new(DELETED) end
-    self.used = true
+    self:use()
     if self.kept == nil then
       self.drafts[name] = bytes
       return true
@@ -620,7 +622,8 @@ local class Talk
       if opened == nil then return nil, unopened end
     end
     -- Before the text goes: if this program ends now, the next one looks for the answer.
-    asked.sent, self.archived = true, false
+    asked.sent = true
+    self:put_away(false)
     local noted, unnoted = self:keep()
     if noted == nil then return nil, unnoted end
     local sent, unsent = Fs.write(there .. "/cons", asked.text)
@@ -635,7 +638,7 @@ local class Talk
       return nil, Failure.new(if self.deleted then DELETED else "the conversations are closed" end)
     end
     self:recall()
-    self.used = true
+    self:use()
     -- As the service's log will have it.
     local asked: Asked = { text = String.as_utf8(text), answer = Service.log(), sent = false, recalled = false, dropped = nil }
     self.last = asked.answer
@@ -1205,7 +1208,8 @@ local class Talk
 
   --- Has the API answer `asked` once its turn comes.
   function queue(self, asked: Asked): (true) | (nil, Failure)
-    asked.sent, self.archived = true, false
+    asked.sent = true
+    self:put_away(false)
     local noted, unnoted = self:keep()
     if noted == nil then return nil, unnoted end
     if self.answering then return true end
@@ -1413,16 +1417,37 @@ local class Talk
     end)
   end
 
-  --- Has the service do the command `name` of `ctl`. What becomes of it is in the log.
+  --- Puts the conversation in the listing, if it is not there.
+  function use(self)
+    if self.used then return end
+    self.used = true
+    self.changes:tell(self.id, "new")
+  end
+
+  --- Puts the conversation in the archive, or takes it out.
+  function put_away(self, archived: boolean)
+    if self.archived == archived then return end
+    self.archived = archived
+    if self.used then self.changes:tell(self.id, if archived then "closed" else "open" end) end
+  end
+
+  --- Has the service do the command `name` of `ctl`, or the deletion of the conversation if it is `delete`. What becomes of it is in the log.
   function command(self, name: string): (true) | (nil, Failure)
     self:recall()
     local turn, cancelled = self.turn:acquire()
     if turn == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
+    -- Another program can have deleted it meanwhile.
+    if self.deleted then
+      return nil, if name == "delete" then Failure.system(sys.ENOENT, self.id) else Failure.new(DELETED) end
+    end
     local kept = self.kept
     if kept == nil then
       if name == "delete" then self:gone() end
-      self.archived = name == "archive" or self.archived
+      if name == "archive" then
+        self:use()
+        self:put_away(true)
+      end
       return true
     end
     local here = kept.service == ""
@@ -1443,7 +1468,12 @@ local class Talk
     else
       local there, why = self:there(kept)
       if there == nil then return nil, why end
-      done, undone = Fs.write(there .. "/ctl", name .. "\n")
+      if name == "delete" then
+        local _, words, errno = sys.rmdir(there)
+        if errno ~= nil then done, undone = nil, Failure.of_errno(errno, words, there) end
+      else
+        done, undone = Fs.write(there .. "/ctl", name .. "\n")
+      end
     end
     if name == "delete" then
       -- The service can have deleted it before.
@@ -1466,7 +1496,7 @@ local class Talk
     end
     if done == nil then return nil, undone! end
     if name == "archive" then
-      self.archived = true
+      self:put_away(true)
     elseif not here and (name == "stop" or name == "clear") then
       -- An earlier run can have ended before the service had its text, and then no line of the log ends that one.
       while #self.asked > 0 and self.asked[1]!.recalled do
@@ -1480,6 +1510,7 @@ local class Talk
   --- Ends all that goes on in it, once it is deleted. Those who read an answer are told.
   function gone(self)
     self.deleted = true
+    if self.used then self.changes:tell(self.id, "del") end
     self.drafts = {}
     Poll.shielded(function() self:close() end)
     self:fail(DELETED)
@@ -1536,6 +1567,7 @@ local class Talk
     local turn, cancelled = self.turn:acquire()
     if turn == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
+    if self.deleted then return nil, Failure.new(DELETED) end
     local kept = self.kept
     if kept ~= nil and kept.service == "" then
       local fits, unfit = self:fits(name, value)
@@ -1560,7 +1592,7 @@ local class Talk
       if told == nil then return nil, untold end
     end
     if value == "" then self.settings[name] = nil else self.settings[name] = value end
-    self.used = true
+    self:use()
     self:rest_tools()
     if self.kept ~= nil then return self:keep() end
     return true
@@ -1604,7 +1636,7 @@ local function files_of(one: Talk): {string: Service.At}
         lines[#lines + 1] = name .. " " .. value .. "\n"
       end
       table.sort(lines)
-      return "id " .. one.id .. "\n" .. table.concat(lines)
+      return one.id .. "\n" .. table.concat(lines)
     end, takes),
     loop = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       return one:open_loop(how)
@@ -1656,13 +1688,14 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
   local talks: mut {string: Talk} = {}
   local ids: mut {string} = {}
   local confirms = AgentService.confirms()
+  local changes = Service.changes()
   local function add(id: string, kept?: Sessions.Served, logged?: integer): Talk
     local read = if kept ~= nil then kept.read else 0 end
     local made: Talk = {
       id = id, options = options, settings = if kept ~= nil then copy(kept.settings) else {} end, kept = kept,
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
-      at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
+      at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), changes = changes, readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
       drafts = {}, answering = false, halted = nil, clears = false, steering = false, ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
@@ -1729,6 +1762,11 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     local talk = talks[id]
     return if talk ~= nil and not talk.deleted then Service.folder(files_of(talk)) else nil end
   end
+  local function remove(id: string): (true) | (nil, Failure)
+    local talk = talks[id]
+    if talk == nil or talk.deleted then return nil, Failure.system(sys.ENOENT, id) end
+    return talk:command("delete")
+  end
   local at = Service.folder({
     README = Service.readme(Readmes.CONVERSATIONS),
     index = Service.file({ read = function(): string
@@ -1742,6 +1780,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       end
       return table.concat(lines)
     end }),
+    event = Service.file(changes:event()),
     clone = fresh(),
     confirm = confirm,
     archive = Service.folder({}, {
@@ -1750,8 +1789,13 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
         local talk = talks[id]
         return if talk ~= nil and talk.archived then find(id) else nil end
       end,
+      remove = function(id: string): (true) | (nil, Failure)
+        local talk = talks[id]
+        if talk ~= nil and not talk.archived then return nil, Failure.system(sys.ENOENT, id) end
+        return remove(id)
+      end,
     }),
-  }, { names = function(): {string} return listed(false) end, find = find })
+  }, { names = function(): {string} return listed(false) end, find = find, remove = remove })
   return { at = at, ends = close_all }
 end
 

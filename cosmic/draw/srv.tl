@@ -33,7 +33,7 @@ Draws on the screen of a person, and tells what the person does there.
 
 # Files
 
-    new          each open takes a new id, and opens the `ctl` of that id
+    clone        each open takes a new id, and opens the `ctl` of that id
     ID/ctl       a read gives the id
     ID/data      a write draws: one JSON object on each line, a message to the screen. A read waits for what the person
                  does, and gives it in the same form. It ends when the screen is gone
@@ -45,7 +45,7 @@ gone. What the messages say is between the program and the screen.
 
 Draw one message, and wait for the first answer:
 
-    { read id; echo '{"kind":"ready"}' > $id/data; head -n 1 $id/data; } < new
+    { read id; echo '{"kind":"ready"}' > $id/data; head -n 1 $id/data; } < clone
 ]]
 
 --- What the person does, for the program that draws.
@@ -177,7 +177,7 @@ local class Screen
           if drew then self.gone(id) end
         end,
       }
-    end, "new")
+    end)
   end
 end
 

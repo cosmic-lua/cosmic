@@ -73,7 +73,7 @@ local function begin(at: string, settings: string): string
   assert(sys.write(ctl, settings))
   local said = assert(sys.read(ctl, 100))
   assert(sys.close(ctl))
-  return at .. "/" .. assert(said:match("^id (%w+)\n"))
+  return at .. "/" .. assert(said:match("^(%w+)\n"))
 end
 
 --- Returns the kinds of the lines in the log of `talk`, each with its `text`, `name` or `why`. Checks the numbers of the lines.
@@ -259,7 +259,7 @@ local function test_a_conversation_is_deleted_while_the_api_answers(tmp: string)
     local talk = begin(m.at, "model opus\ntools machine\n")
     assert(Fs.write(talk .. "/cons", "wait"))
     waits(function(): boolean return log_of(talk):find("call say", 1, true) ~= nil end)
-    assert(Fs.write(talk .. "/ctl", "delete\n"))
+    assert(Fs.remove_tree(talk))
     assert(Fs.stat(talk .. "/ctl") == nil and assert(Fs.read(m.at .. "/index")) == "")
     m.again()
     assert(Fs.stat(talk .. "/ctl") == nil)
