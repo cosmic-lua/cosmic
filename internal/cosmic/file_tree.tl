@@ -146,6 +146,9 @@ local interface Disk is Tree
   --- Waits until the disk has had another count of changes than `seen`, and returns that; nil if the calling task is
   --- cancelled. nil in a program that asks another one.
   counted?: function(Disk, seen: integer): integer?
+  --- Returns all bytes of the file at `path`, or the first `most`, as an open, reads to the end and a close do, but with fewer
+  --- waits. The field is nil in the program that serves the disk.
+  whole?: function(Disk, path: string, most: integer): (string) | (nil, string, integer)
   --- As [`FileTree.News`] says; nil in the program that serves the disk.
   listen?: function(Disk): (News) | (nil, string, integer)
 end

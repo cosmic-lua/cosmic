@@ -78,6 +78,9 @@ local interface Files
   --- nothing is there, makes a file with the permission bits `makes`, if that is given and a program can make files here.
   --- ELOOP where a link is on the way or at `path`, which must be followed first. Nil where `find` is as fast.
   open_path?: function(Files, path: string, how: FileTree.How, makes?: integer): (integer, boolean) | (nil, string, integer)
+  --- Returns all bytes of the file at `path`, or the first `most`, in as few waits as possible. Returns nil and ELOOP if a link
+  --- is on the way or at `path`. The field is nil if an open and reads are as fast.
+  whole?: function(Files, path: string, most: integer): (string) | (nil, string, integer)
   --- Has the directory at `path` open as the one that this program starts in, where to ask what is there would be a wait:
   --- the program is not ready for one yet.
   begin_in?: function(Files, path: string): integer

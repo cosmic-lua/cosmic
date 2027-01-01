@@ -1344,6 +1344,42 @@ local class Client is FileTree.Disk
     return false, why, errno
   end
 
+  --- Returns all bytes of the file at `path`, or the first `most`. It asks for the open, the size and the beginning together, so
+  --- a small file takes one wait, and a longer file two. Returns nil and why if the file cannot be read to its end.
+  function whole(self, path: string, most: integer): (string) | (nil, string, integer)
+    local asked = 0
+    local replies, session, fid = self:walked_again(path, true, false, function(tag: integer, fid: integer): string
+      return ninep.encode(ninep.Tlopen, tag, { fid, 0 })
+    end, asks, function(tag: integer, fid: integer): string
+      local its = self:its_session()
+      asked = math.min(math.max(most, 0), if its ~= nil then ahead_of(its) else ninep.LEAST - ninep.HEAD end)
+      return ninep.encode(ninep.Tread, tag, { fid, 0, asked })
+    end)
+    if replies == nil then return nil, session, fid end
+    local data = replies[3]!:str(1)
+    -- A disk gives all that it has up to the end.
+    if #data < asked or #data >= most then
+      session:clunk(fid, true)
+      return data
+    end
+    local open = self:opened(session, fid, { reads = true, writes = false, appends = false, empties = false }, replies[1]!, replies[2]!)
+    local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
+    local parts: mut {string} = { data }
+    local at, size = #data, replies[2]!:int(10)
+    while at < most do
+      -- One byte more than there should be, so that the same answer tells of the end.
+      local count = math.min(math.max(size - at + 1, asked), most - at)
+      local more, why, errno = open:read(at, count)
+      if more == nil then return nil, why, errno end
+      parts[#parts + 1] = more
+      at = at + #more
+      -- A read that gives less than that did not always find the end: the connection can be lost, or the task cancelled. The
+      -- next read says so.
+      if more == "" or (at == size and #more < count) then break end
+    end
+    return table.concat(parts)
+  end
+
   --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
   function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0

@@ -651,6 +651,12 @@ end
 --- With `max_bytes`, it reads at most that many bytes. For a growing file (such as a log another process appends to),
 --- it returns the bytes up to `max_bytes` instead of reading forever.
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
+  local mounted = Mounts.now
+  if mounted ~= nil then
+    local whole, whole_why, whole_errno = mounted.whole(path, max_bytes or math.maxinteger)
+    if whole ~= nil then return whole end
+    if whole_why ~= "" then return nil, Failure.of_errno(whole_errno, whole_why, path) end
+  end
   local held <close>: Descriptor = { fd = -1 }
   local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then

@@ -197,6 +197,11 @@ local class DiskFiles is MountedFiles.Files
     return self:hold(path, open, how.reads), open.is_dir
   end
 
+  function whole(self, path: string, most: integer): (string) | (nil, string, integer)
+    if self.disk.whole == nil then return nil, refused(sys.EOPNOTSUPP) end
+    return self.disk:whole(path, most)
+  end
+
   function begin_in(self, path: string): integer
     return self:hold(path, nil, false)
   end
