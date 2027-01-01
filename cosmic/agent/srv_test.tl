@@ -1153,8 +1153,8 @@ local function test_event_tells_the_state_and_the_files(tmp: string)
     local told = ""
     while told:find("todo", 1, true) == nil do
       local line = assert(sys.read(event.fd, 4096))
-      -- One of `status` can be left: that can say `idle` before its line comes.
-      if line ~= '{"file":"status"}\n' then told = told .. line end
+      -- Lines of the answer can be left: `status` can say `idle` before its line comes.
+      if line:find('^{"file":"files/') ~= nil then told = told .. line end
     end
     -- One line for the two writes of a file, if they came before the read.
     assert(told == '{"file":"files/a b"}\n{"file":"files/todo"}\n', told)

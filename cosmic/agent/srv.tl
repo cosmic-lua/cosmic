@@ -983,6 +983,8 @@ local class Talk
       self.ending = why
       if current ~= nil then current:finish(failure) end
       self:rest_tools()
+      -- The commit can wait for an image, or fail.
+      self:changed()
       return self:commit(at)
     elseif kind ~= "" then
       self:settle()
@@ -1639,6 +1641,7 @@ local class Talk
       self.ending = words
       self:fail(words)
       self:rest_tools()
+      self:changed()
       local now = Clock.now_ns()
       -- What the log has and a failure kept from the messages is not read again.
       self.at, self.taken = self.at + self.logged - self.taken, self.logged
