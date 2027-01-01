@@ -121,9 +121,10 @@ end
 local MOST <const> = 8
 --- A step whose larger side takes less is not judged: what is measured there is the start of a call.
 local LEAST_NS <const> = 400000
---- Past this the next size is not read: load does not make a step of this length 8 times too long twice, and a square
---- would take seconds there.
+--- Past this the next size is not read, as a square would take seconds there. The step is timed `AGAIN` times more in its place: a
+--- busy machine made one of 4 times look like 8.7 twice.
 local LONG_NS <const> = 100000000
+local AGAIN <const> = 3
 --- The sizes an input may start at, in bytes. A quick scan in C shows its square only among the larger ones.
 local SIZES <const> = { "2048", "2048", "8192", "32768" }
 --- A step of more than this many times is no square (16 times): the smaller input was refused at its start, or the larger
@@ -143,6 +144,10 @@ local function outgrows(reader: Reader, build: function(integer): string, size: 
     if most < LEAST_NS or most <= MOST * least then return nil end
     least, most = math.min(least, cost(reader, text)), math.min(most, cost(reader, larger))
     if most <= MOST * least or (most > JUMP * least and most >= LONG_NS) then return nil end
+    for _ = 1, if most >= LONG_NS then AGAIN else 0 end do
+      least, most = math.min(least, cost(reader, text)), math.min(most, cost(reader, larger))
+      if most <= MOST * least then return nil end
+    end
     said = said .. (", %d us for %d"):format(most // 1000, #larger)
     if most >= LONG_NS then break end
     text, least = larger, most
@@ -164,8 +169,8 @@ local function in_proportion(name: string, readers: {Reader}): Fuzz.Target
   return Fuzz.target({
     name = name,
     cost = 5,
-    -- The readers in Teal read some 700 KB for an input that is judged at every size.
-    budget = 500000000,
+    -- The readers in Teal read some 700 KB for an input that is judged at every size, and more where a long step is timed again.
+    budget = 1500000000,
     gen = function(src: Fuzz.Source): string
       local at = src:int(1, #readers)
       local reader = Array.at(readers, at)
