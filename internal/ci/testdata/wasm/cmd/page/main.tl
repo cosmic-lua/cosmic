@@ -482,7 +482,7 @@ local function lists_programs(): integer
   Poll.run(function()
     assert(Env.set("XDG_STATE_HOME", "/tmp/state"))
     local _ <close> = assert(Directory.serve("/prog", Programs.open()))
-    local argv, env, fds, cwd = Proc.relaunch_command({ "idle" })
+    local argv, env, fds, cwd = Proc.relaunch_command({ "waits", "idle" })
     assert(argv ~= nil, tostring(env))
     local named_env: mut {string: string} = { [Programs.LABEL] = "one" }
     for name, value in pairs(env!) do
@@ -1201,6 +1201,11 @@ local function main(words: {string}): integer
   if word == "family" then return family() end
   if word == "held" then return policies() end
   if word == "idle" then return 0 end
+  if word == "waits" then
+    -- It lives until a signal ends it.
+    local _, _ = Clock.sleep(Clock.seconds(20))
+    return 0
+  end
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
