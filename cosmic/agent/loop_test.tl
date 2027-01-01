@@ -253,7 +253,7 @@ local function test_a_model_with_the_tools_of_both_computers(tmp: string)
     assert(log:find('"id":"t","text":"own"', 1, true) ~= nil and log:find('"id":"u","text":"window"', 1, true) ~= nil, log)
     assert(names(m.sent[1]!) == "who machine_who", names(m.sent[1]!))
     local system = assert(Json.encode(m.sent[1]!["system"]!))
-    assert(system:find("begin with machine_", 1, true) ~= nil and system:find("You are in the window.", 1, true) ~= nil, system)
+    assert(system:find("begin with machine_", 1, true) ~= nil and system:find("without machine_.\\n\\nYou are in the window.", 1, true) ~= nil, system)
     ends()
     -- Nothing here can start another program, so the model has what this computer has.
     says(talk, "b", "two")

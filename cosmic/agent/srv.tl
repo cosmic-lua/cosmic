@@ -1424,7 +1424,7 @@ local class Talk
         own = true
         where = (where or Prompt.where(dir)) .. "\n\n" .. AWAY
       elseif own then
-        where = (where or Prompt.where(dir)) .. "\n\n" .. WHERE .. " They work in the folder " .. found.client.cwd .. "." .. (if found.client.told ~= "" then "\n\n" .. found.client.told else "" end)
+        where = (where or Prompt.where(dir)) .. "\n\n" .. WHERE .. " They work in the folder " .. found.client.cwd .. "." .. (if found.client.told ~= "" then "\n\nWhat follows is about them, and names them without " .. MACHINE .. ".\n\n" .. found.client.told else "" end)
         for _, tool in ipairs(found.tools) do
           tools[#tools + 1] = { ...tool, name = MACHINE .. tool.name, description = "In the cosmic machine of the person: " .. tool.description,
             run = function(input: Tools.Object, context: Tools.Context): Tools.Result
