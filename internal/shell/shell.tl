@@ -49,6 +49,8 @@ end
 local record Launch
   argv: {string}
   cwd: string
+  --- The mounts it starts with; nil for those of this program.
+  names?: Environment.Names
   env: {string: string}
   streams: {integer: Flow.Open}
   --- Whether it is a job's, which is beside the terminal.
@@ -64,7 +66,7 @@ local record Session
   --- Starts a program and waits for it: its status, or nil where there is none of that name.
   launch: function(Launch): integer?
   --- Where a program of that name is, or nil.
-  find: function(name: string, path: string, cwd: string): string?
+  find: function(name: string, path: string, cwd: string, names?: Environment.Names): string?
   --- Whether files are marked as programs.
   marked: boolean
   --- Whether `name`, typed with no words after it, is the page's: its `install` keeps the page, and a file's needs words.
@@ -211,6 +213,9 @@ local class Shell is Environment.Variables
   mut args: {string}
   mut name: string
   mut cwd: string
+  --- Its mounts, once it has changed them. Nothing changes these: `bind` and `unmount` put a changed copy in their place, so a
+  --- part of the shell keeps what it began with.
+  mut names?: Environment.Names
   mut status: integer
   --- What each descriptor is open to, held once for each.
   mut fds: mut {integer: Flow.Open}
@@ -801,7 +806,7 @@ local class Shell is Environment.Variables
     end
     return {
       session = self.session, builtins = if own == true then self.commands else self.builtins end, commands = self.commands, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
-      options = options, args = self.args, name = self.name, cwd = self.cwd, status = self.status, fds = fds, traps = traps,
+      options = options, args = self.args, name = self.name, cwd = self.cwd, names = self.names, status = self.status, fds = fds, traps = traps,
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
       pid = if own == true then Jobs.shells + self.session.shells else self.pid end, parent = if own == true then self.pid else self.parent end,
@@ -1320,7 +1325,7 @@ local class Shell is Environment.Variables
       end
       if #argv == 1 then return if kept then 0 else self:checked(1) end end
       local program = argv[2] or ""
-      if self.builtins[program] == nil and self.applet(program) == nil and self.session.find(program, self:get("PATH") or "", self.cwd) == nil then
+      if self.builtins[program] == nil and self.applet(program) == nil and self.session.find(program, self:get("PATH") or "", self.cwd, self.names) == nil then
         local status = self:invoke(Commands.after(argv, 1), true)
         if self.interactive then return status end
         Flow.leave(status)
@@ -1460,9 +1465,9 @@ local class Shell is Environment.Variables
     local typed: mut {string} = Commands.after(argv, 0)
     -- The system has no `/env` that the path of a program could go through.
     if name:find("/", 1, true) ~= nil and self:whole(name):find("/env", 1, true) ~= nil then
-      typed[1] = self:place(name)
+      typed[1] = Environment.passed(self, self:whole(name))
     end
-    local status = self.session.launch({ argv = typed, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
+    local status = self.session.launch({ argv = typed, cwd = self.cwd, names = self.names, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
       last = ends == true and next(self.session.jobs) == nil })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
@@ -1602,7 +1607,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
   end
   return {
     session = session, builtins = start.builtins, commands = start.commands, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
-    options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
+    options = start.options, args = start.args, name = start.name, cwd = start.cwd, names = nil, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
     locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, last = false, beside_terminal = false,
   }

@@ -89,6 +89,8 @@ local function test_a_file_is_opened_with_no_look_before_it(tmp: string)
     assert(asks("cat w/d/a", "d/a") == once)
     assert(asks("cd w; cat ./d/a", "d/a") == once)
     assert(asks("echo x > w/d/a", "d/a") == once)
+    -- A shell with mounts of its own asks no more.
+    assert(asks("mkdir -p v; bind w v; cat v/d/a", "d/a") == once)
     -- What goes to a file of the system cannot be one that is served.
     assert(asks("echo x > own; cat w/d/a >> own", "d/a") == once)
     -- A file is no directory: what is in it is not asked for.

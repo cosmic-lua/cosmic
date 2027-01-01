@@ -198,6 +198,8 @@ local class Inferno
   mut given: {string: string}
   --- Whether the variables changed since.
   mut stale: boolean
+  --- Whether `pctl forkns` ran in the innermost `@`.
+  mut forked: boolean
 
   type Command = function(Inferno, {Value}): string
   type Giver = function(Inferno, {Value}): {Value}
@@ -606,7 +608,7 @@ local class Inferno
       scope = { vars = vars, parent = scope, options = options }
     end
     local child: Inferno = {
-      base = base, commands = self.commands, givers = self.givers, scope = scope or self.scope, status = self.status, given = {}, stale = true,
+      base = base, commands = self.commands, givers = self.givers, scope = scope or self.scope, status = self.status, given = {}, stale = true, forked = false,
     }
     local status = ""
     local ok, trouble = pcall(function()
@@ -759,7 +761,7 @@ local class Inferno
     local instead = INSTEAD[name]
     local code = self:outside(function(): integer
       local base = self.base
-      if instead ~= nil and base.builtins[name] == nil and base.applet(name) == nil and base.session.find(name, base:get("PATH") or "", base.cwd) == nil then
+      if instead ~= nil and base.builtins[name] == nil and base.applet(name) == nil and base.session.find(name, base:get("PATH") or "", base.cwd, base.names) == nil then
         base:say(name .. ": this shell has no `" .. name .. "`; " .. instead)
         return 127
       end
@@ -889,7 +891,7 @@ end
 --- A shell that runs its programs by `base`, whose variables it takes.
 function Shell.new(base: Shells.Shell, commands: {string: Shell.Command}, givers: {string: Shell.Giver}): Shell.Inferno
   local shell: Inferno = {
-    base = base, commands = commands, givers = givers, scope = { vars = {}, parent = nil, options = {} }, status = "", given = {}, stale = true,
+    base = base, commands = commands, givers = givers, scope = { vars = {}, parent = nil, options = {} }, status = "", given = {}, stale = true, forked = false,
   }
   for name, held in pairs(base.vars) do
     local value = held.value

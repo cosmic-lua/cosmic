@@ -965,7 +965,13 @@ local class Talk
       return self.closed or self:owed() or (has_machine(self.settings["tools"]) and not self.archived)
     end
     local runs = self.held
-    if runs ~= nil and runs.started and not self:owed() then self:drop_loop() end
+    if runs ~= nil and not self:owed() then
+      -- No answer waits for a call any more. A loop that ends late must not close the file, which the next answer uses.
+      for id in pairs(runs.calls) do
+        runs.calls[id] = nil
+      end
+      if runs.started then self:drop_loop() end
+    end
     if self.tools == nil or needed() then return end
     self:spawn(function()
       local held, _ = self.opening:acquire()

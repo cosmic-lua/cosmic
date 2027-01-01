@@ -3,6 +3,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Descriptor = require("internal.shell.descriptor")
+local type Environment = require("internal.shell.environment")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -23,6 +24,8 @@ local interface Host
   directory: function(Host): string
   --- The path that a system call takes for `name`, which starts from that directory if it is relative.
   place: function(Host, name: string): string
+  --- The mounts of the shell, if it has changed its own.
+  mut names?: Environment.Names
   --- A variable, or nil.
   get: function(Host, string): string?
   --- The variables a program is given.
@@ -586,18 +589,23 @@ local class Command
 
   --- What is at `name`, or nil where nothing is.
   function stat(self, name: string, link?: boolean): sys.Stat?
-    local path = self:path(name)
-    if link == true then
-      local found, _ = Fs.lstat(path)
-      return found
-    end
-    local found, _ = Fs.stat(path)
+    local found, _, _ = self:look(name, link)
     return found
   end
 
   --- What `at`, which is at `name`, leads to: itself where it is no link, and nil where it leads to nothing.
   function behind(self, name: string, at: sys.Stat?): sys.Stat?
     return if at ~= nil and at.kind == "link" then self:stat(name) else at end
+  end
+
+  --- Returns what is at `name`. Returns nil, the reason and an errno if it finds nothing there, or if a server does not answer.
+  function look(self, name: string, link?: boolean): (sys.Stat) | (nil, string, integer)
+    local ask = if link == true then sys.lstat else sys.stat end
+    local found, why, errno = ask(self:path(name))
+    if found ~= nil then return found end
+    -- The command was stopped while the server had not answered.
+    if errno == sys.EINTR then Flow.give_up(Failure.of_errno(errno, why)) end
+    return nil, why, errno
   end
 
   --- The files `names`, open together, or its own input where there are none; one that cannot be opened is left out.
