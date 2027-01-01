@@ -22,7 +22,10 @@ local TlsFixture = require("internal.build.tls_fixture")
 local WebSocket = require("cosmic.http.websocket")
 local _ = require("internal.build.directory_child_fake")
 
-Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls/", letters = "r" } }, requires = { "unix_socket" } }
+-- Files and not their directory: on an older Linux, a test that sees a directory of the computer can make no Unix socket.
+Test.policy{ loopback = { "127.0.0.1" }, grants = {
+  { path = "testdata/tls/a.pem", letters = "r" }, { path = "testdata/tls/a.key", letters = "r" }, { path = "testdata/tls/ca.pem", letters = "r" },
+} }
 
 local LONG <const> = Clock.seconds(30)
 
