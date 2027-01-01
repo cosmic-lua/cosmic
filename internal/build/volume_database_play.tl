@@ -15,13 +15,13 @@ function volume_database_play.answer(db: Sqlite.Handle, sql: string): string
 end
 
 --- Runs each line of `input`, a connection (1 or 2) and a statement, on the database x.db in `directory`, and returns all
---- that the connections answered.
-function volume_database_play.play(directory: string, input: string): string
+--- that the connections answered. With `key`, the database is encrypted.
+function volume_database_play.play(directory: string, input: string, key?: string): string
   local answer = volume_database_play.answer
   assert(Fs.mkdirs(directory))
   local path = directory .. "/x.db"
-  local one <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
-  local two <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
+  local one <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0, key = key }))
+  local two <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0, key = key }))
   -- Wait for no disk: the answers are the same, and a busy one takes longer than the test may.
   assert(one:exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 2; CREATE TABLE a (k INTEGER PRIMARY KEY, t TEXT)"))
   assert(two:exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 2"))

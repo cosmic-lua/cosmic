@@ -291,8 +291,9 @@ local record sqlite
     --- `flags` has the SQLite flags for writing (2), making (4) and only making (16). It answers -2 where a file is to be made
     --- and nothing can be.
     open: function(fd: integer, flags: integer, at: integer, path: string): integer?
-    --- "r" for a file that nothing changes, "m" for one of this process alone, and "s" with the path of a file that takes
-    --- its locks for others.
+    --- "r" for a file that nothing changes, and "m" for one whose locks are only those of `lock`. "s" and the path of a file
+    --- of the system that takes its locks. "b" and such a path for a file of which who writes needs those of `lock` and
+    --- [`log_lock`] too.
     beside: function(fd: integer): string?
     close: function(fd: integer): boolean
     read: function(fd: integer, count: integer, at: integer): string?
@@ -300,8 +301,13 @@ local record sqlite
     truncate: function(fd: integer, size: integer): boolean
     sync: function(fd: integer): boolean
     size: function(fd: integer): integer?
-    --- Goes to the lock level `level` of SQLite, for a file of this process alone; 0 where another has it.
+    --- Goes to the lock level `level` of SQLite; 0 where another has it.
     lock: function(fd: integer, level: integer): integer?
+    --- Takes the lock to write the write-ahead log of the database (`part` 0), or to write it back (1), if `takes` is 1;
+    --- 0 where another has it. Lets go of it if `takes` is 0.
+    log_lock: function(fd: integer, part: integer, takes: integer): integer?
+    --- Says whether nobody else changes the bytes of the file that are read from now on.
+    steady: function(fd: integer, steady: integer): boolean
     --- Whether some connection means to write, as 1 or 0.
     reserved: function(fd: integer): integer?
     --- Whether `path` is another file by now, as 1 or 0.

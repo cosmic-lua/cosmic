@@ -17,6 +17,9 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.fs_srv_fake")
+local served_files = require("internal.cosmic.served_files")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_server = require("internal.cosmic.volume_server")
 
 -- A worker's filter refuses to watch files unless it can hold a root of its own.
 Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" } }
@@ -161,6 +164,50 @@ local function test_locks_of_who_serves_and_of_a_lost_client(given: string)
     server:close()
     assert(Clock.sleep(Clock.ms(50)))
     assert(here:exec("INSERT INTO t VALUES (2); COMMIT"))
+  end)
+end
+
+--- A program that reads a database of a served volume tells that to no server: who serves that program's files has to look for
+--- the same locks.
+local function test_locks_of_who_reads_a_served_volume(given: string)
+  local tmp = assert(Fs.absolute(given))
+  Poll.run(function()
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    local disk <close> = assert(volume_server.serve(volume.files))
+    local here <close> = assert(Sqlite.open(tmp .. "/v/t.db", { writable = true, create = true, busy_timeout_ns = 0 }))
+    assert(here:exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x); INSERT INTO t VALUES (1)"))
+    -- The same disk, as the programs that this one starts have it.
+    local away = served_files.at(volume.files.served!)
+    assert(volume_calls.mount(away, tmp .. "/w"))
+    local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0)))
+    local tree = ninep_client.disk(server.address, 0)
+    local file = assert(tree:open(tmp .. "/w/t.db", { reads = true, writes = true, appends = false, empties = false }))
+    local locks = file.locks!
+    assert(here:exec("BEGIN; SELECT * FROM t"))
+    assert(locks:lock_database(1) == true and locks:lock_database(2) == true)
+    assert(locks:lock_database(4) == false, "it can write while another program reads")
+    assert(here:exec("COMMIT"))
+    -- A reader that asks for all and is refused keeps no other reader out.
+    assert(locks:lock_database(0) == true and here:exec("BEGIN; SELECT * FROM t") ~= nil)
+    assert(locks:lock_database(1) == true and locks:lock_database(4) == false)
+    local other <close> = assert(Sqlite.open(tmp .. "/v/t.db", { busy_timeout_ns = 0 }))
+    assert(runs(other, "SELECT * FROM t"))
+    assert(here:exec("COMMIT") and locks:lock_database(2) == true)
+    assert(locks:lock_database(4) == true)
+    assert(not runs(here, "SELECT * FROM t"))
+    assert(locks:lock_database(1) == true and runs(here, "SELECT * FROM t"))
+    assert(locks:lock_database(2) == true and not runs(here, "BEGIN IMMEDIATE"))
+    assert(file:close(true))
+    -- The close is told to the server with no wait for an answer.
+    while not runs(here, "BEGIN IMMEDIATE") do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(here:exec("COMMIT"))
+    volume_calls.close(away)
+    assert(volume_calls.unmount(away))
+    server:close()
+    disk:close()
   end)
 end
 
