@@ -671,10 +671,11 @@ Codes.catalog = {
   },
   {
     code = "literal_spread", rule = "a copy has the fields its record declares",
-    why = "`{ ...r, field = v }` varies a record whose fields are fixed by copying the fields it declares: the spread " ..
-      "is the first and only one, and its source is a record value that is not nilable and not a literal; an array, a " ..
-      "map or a class has no declared fields to copy, and a record with an array part would lose the array",
-    fix = "spread one record value first, and write the fields that differ after it",
+    why = "`{ ...r, field = v }` varies a record whose fields are fixed by copying the fields it declares, or a map by " ..
+      "copying its entries: the spread " ..
+      "is the first and only one, and its source is a record or a map that is not nilable and not a literal; an array " ..
+      "or a class has no declared fields to copy, and a record with an array part would lose the array",
+    fix = "spread one record or map first, and write the fields that differ after it",
   },
   {
     code = "arms_differ", rule = "arms and elements join to a common type",

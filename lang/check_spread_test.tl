@@ -96,7 +96,6 @@ local function test_a_spread_of_a_value_that_is_no_record_is_refused_and_says_wh
   refused("local s = \"x\"\nlocal c: Config = { ...s, port = 1 }\n", "literal_spread", "`s` is `string`")
   refused("local xs: {integer} = { 1 }\nlocal c = { ...xs }\n", "literal_spread", "`xs` is `{integer}`")
   refused("local xs: {integer} = { 1 }\nlocal c: {integer} = { ...xs }\n", "literal_spread")
-  refused("local m: {string: integer} = {}\nlocal c = { ...m }\n", "literal_spread", "`m` is `{string: integer}`")
   refused("local c = { ...base.port }\n", "literal_spread")
   refused("local c = { ...nil }\n", "nil_not_allowed")
   refused("local c: Config = { ...{ host = \"x\", port = 1, retries = 1 }, port = 2 }\n", "literal_spread", "a table literal")
@@ -139,6 +138,22 @@ local function test_a_record_is_spread_only_as_itself_or_where_the_wanted_type_a
   refused("local o: Other = { host = \"a\", port = 1, retries = 3, note = nil }\nlocal c: Config = { ...o }\n", "not_assignable",
     "`o` is `Other`, where `Config` is wanted", head)
   assert(codes_of("local u: Config | string = { ...base, port = 2 }\nprint(u)\n", head) == "")
+end
+
+local function test_a_spread_of_a_map_is_a_map()
+  local head = HEAD .. "local m: {string: integer} = { a = 1 }\n"
+  assert(codes_of("local c: {string: integer} = { ...m, b = 2, [\"c d\"] = 3 }\nprint(c[\"a\"])\n", head) == "")
+  assert(codes_of("local c: mut {string: integer} = { ...m }\nc[\"b\"] = 2\n", head) == "", "the copy is a new table")
+  assert(codes_of("local c: {string: integer | string} = { ...m, b = \"x\" }\nprint(c[\"a\"])\n", head) == "")
+  assert(codes_of("local function f(c: {string: integer}?): integer\n  return if c ~= nil then c[\"a\"] or 0 else 0 end\nend\nprint(f({ ...m, b = 3 }))\n", head) == "")
+  refused("local c: {string: integer} = { ...m, b = \"x\" }\n", "not_assignable", nil, head)
+  refused("local c: {string: string} = { ...m }\n", "not_assignable", "as the source of a spread", head)
+  refused("local c: Config = { ...m }\n", "literal_spread", "makes a map", head)
+  refused("local c: {integer} = { ...m }\n", "literal_spread", "makes a map", head)
+  refused("local c: {string: integer} = { ...m, 1 }\n", "literal_shape", nil, head)
+  refused("local c: {string: integer} = { ...m, b = nil }\n", "nil_not_allowed", nil, head)
+  refused("local c: {string: integer} = { ...m, b = 1, b = 2 }\n", "literal_repeated", nil, head)
+  refused("local c: {string: integer} = { b = 1, ...m }\n", "literal_spread", "first item", head)
 end
 
 -- what runs --------------------------------------------------------------------------------------------------------
@@ -204,4 +219,17 @@ local function test_the_source_is_copied_before_an_override_runs_that_changes_it
   local head = "local record Cell\n  mut n: integer\n  mut m: integer\nend\nlocal r: Cell = { n = 0, m = 2 }\n" ..
     "local function bump(): integer\n  r.m = 99\n  return 1\nend\n"
   prints("local c: Cell = { ...r, n = bump() }\nprint(c.n, c.m, r.m)\n", "1\t2\t99", head)
+end
+
+local function test_the_entries_of_a_map_are_copied_and_the_items_after_them_win()
+  local head = HEAD .. "local m: mut {string: integer} = { a = 1, b = 2 }\n"
+  prints("local n = 3\nlocal c: {string: integer} = { ...m, b = n, [\"c d\"] = 4 }\nprint(c[\"a\"], c[\"b\"], c[\"c d\"], m[\"b\"])\n", "1\t3\t4\t2", head)
+  prints("local c = { ...m }\nm[\"a\"] = 9\nprint(c[\"a\"], c[\"b\"])\n", "1\t2", head)
+  prints("local k: {integer: string} = { [1] = \"x\", [7] = \"y\" }\nlocal c: {integer: string} = { ...k, [7] = \"z\", [8] = \"w\" }\nprint(c[1], c[7], c[8])\n", "x\tz\tw", head)
+end
+
+local function test_the_map_is_copied_before_the_items_run_in_the_order_written()
+  prints("local m: mut {string: integer} = { a = 1 }\nlocal function at(n: string): string\n  print(n)\n  m[\"a\"] = 5\n  return n\nend\n" ..
+      "local function source(): {string: integer}\n  print(\"source\")\n  return m\nend\n" ..
+      "local c: {string: integer} = { ...source(), [at(\"k\")] = #at(\"val\"), z = #at(\"last\") }\nprint(c[\"a\"], c[\"k\"], c[\"z\"])\n", "source,k,val,last,1\t3\t4")
 end

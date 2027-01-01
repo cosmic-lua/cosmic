@@ -272,6 +272,8 @@ local record Declarations
     --- The declaration or alias each binding that names one stands for, by the id of the binding
     --- ([`Scopes.Var.id`]): what a name used as a value ([`Fs.read`]) stands for.
     entries: {integer: Entry}
+    --- The binding of the module that each record `local record Win is Came` extends, by the id of the record's node.
+    extended: {integer: integer}
   end
 
   --- A module as the program knows it.
@@ -432,8 +434,10 @@ Declarations.catalog = {
   {
     code = "super_not_interface", rule = "only an interface is listed",
     why = "the relation takes a type below a named type of another declaration only if that is an interface it " ..
-      "lists, so a record, class or enum after `is` could never be used as what it names",
-    fix = "list an interface here, or declare <name> as an interface",
+      "lists, so a record, class or enum after `is` could never be used as what it names. The one record that can stand " ..
+      "there is what a required module returns: a record at the top level of a module extends it",
+    fix = "list an interface here, declare <name> as an interface, or extend a module: `local Came = require(...)`, then " ..
+      "`local record Win is Came`",
   },
   {
     code = "super_cycle", rule = "a declaration does not list itself",
@@ -784,6 +788,10 @@ local record Ctx
   --- those whose signature was lowered with the declaration.
   statics: mut {Decl: mut {Ast.Function}}
   static_done: mut {integer: boolean}
+  --- The binding of the module that a record extends, by the id of the record's node.
+  extended: mut {integer: integer}
+  --- The fields that a record takes in from the module it extends, and that the module's table has.
+  taken: mut {Decl: {string: boolean}}
 end
 
 --- The steps that others call before they are written.
@@ -2395,6 +2403,7 @@ local function note_absent(ctx: Ctx)
       end
       for _, f in ipairs(body.fields) do
         local known = (given[decl] or {})[f.name]
+        if (ctx.taken[decl] or {})[f.name] == true then known = true end
         if known ~= true and f.omittable ~= true and not nilable(f.type) then
           local names: mut {string: boolean} = ctx.program.absent[decl] or {}
           names[f.name] = known == nil
@@ -2405,12 +2414,115 @@ local function note_absent(ctx: Ctx)
   end
 end
 
---- Lowers the supers of a declaration: interfaces, none of which lists the declaration.
-local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName})
+--- Returns the binding of the required module that `s` names, and what that module returns, when `s` stands after
+--- `is` in a record that extends it: a record without type parameters at the top level of a module, `s` is the name of
+--- the `require`, and the module returns a record without type parameters.
+local function extended_by(ctx: Ctx, node: Ast.Node, s: Ast.TypeName): integer?, Entry?
+  if node.kind ~= "Record" or #s.path ~= 1 or #typeparams_of(node) > 0 then
+    return nil, nil
+  end
+  local vid = ctx.scoped.resolved[s.id]
+  local v = if vid ~= nil then ctx.scoped.vars[vid] else nil end
+  local entry = ctx.entry_of[base_of(node).id]
+  if vid == nil or v == nil or v.module == "" or v.module == ctx.module or entry == nil or entry.module ~= ctx.module or
+      #entry.names ~= 1 then
+    return nil, nil
+  end
+  local info = known_module(ctx, v.module)
+  local export = if info ~= nil then info.export else nil end
+  local decl = if export ~= nil then export.decl else nil end
+  if decl == nil or decl.kind ~= "record" or (decl.arity or 0) ~= 0 then
+    return nil, nil
+  end
+  return vid, export
+end
+
+--- Gives each record of the module that extends a required one the types declared inside that one: `Win.Window` is
+--- `Came.Window`, unless `Win` declares a `Window` itself.
+local function extend_types(ctx: Ctx)
+  local entries = ctx.program.entries
+  for _, node in ipairs(ctx.input.chunk.body.stats) do
+    local supers: {Ast.TypeName} = {}
+    if (node.kind == "Record") then
+      supers = node.supers
+    end
+    for _, s in ipairs(supers) do
+      local _, came = extended_by(ctx, node, s)
+      local entry = ctx.entry_of[base_of(node).id]
+      if came ~= nil and entry ~= nil then
+        local own: mut {string: boolean} = {}
+        for _, m in ipairs(members_of(node)) do
+          local binding = name_of(m)
+          if binding ~= nil then
+            own[binding.name] = true
+          end
+        end
+        local from, to = entry_key(came.module, came.names) .. ".", entry_key(entry.module, entry.names) .. "."
+        local found: mut {string: Entry} = {}
+        for key, held in pairs(entries) do
+          if key:sub(1, #from) == from and own[key:match("^[^.]*", #from + 1) or ""] ~= true then
+            found[to .. key:sub(#from + 1)] = held
+          end
+        end
+        for key, held in pairs(found) do
+          entries[key] = held
+        end
+      end
+    end
+  end
+end
+
+--- Adds to `build` what the record that it extends has and it does not declare itself: fields, and the functions that
+--- statements add to the table.
+local function extend(ctx: Ctx, build: Build, came: Entry, written_params: mut {string: {string}})
+  local program, decl = ctx.program, build.decl
+  local other = assert(came.decl, "`extended_by` gives an entry with a declaration")
+  local body = other.body
+  if body == nil then
+    return
+  end
+  local absent: {string: boolean} = if came.instance == true then {} else program.absent[other] or {} end
+  local taken: mut {string: boolean} = {}
+  for name, params in pairs(program.params[other] or {}) do
+    if build.overloads[name] == nil then
+      written_params[name] = params
+    end
+  end
+  for _, f in ipairs(body.fields) do
+    if build.overloads[f.name] == nil then
+      build.overloads[f.name] = false
+      build.first_of[f.name] = build.node
+      build.fields[#build.fields + 1] = f
+      taken[f.name] = absent[f.name] == nil
+    end
+  end
+  if build.array == nil then
+    build.array, build.array_mut = body.array, body.array_mut
+  end
+  if came.instance ~= true then
+    local statics: mut {string: Types.Field} = {}
+    for name, f in pairs(program.statics[other] or {}) do
+      if build.overloads[name] == nil then
+        statics[name] = f
+      end
+    end
+    program.statics[decl] = statics
+  end
+  ctx.taken[decl] = taken
+end
+
+--- Lowers the supers of a declaration: interfaces, none of which lists the declaration. Returns the module that a
+--- record extends.
+local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName}): Entry?
+  local extended: Entry? = nil
   for _, s in ipairs(supers) do
     local t = lower_name(ctx, s)
     ctx.types[s.id] = t
-    if (t.tag == "named") and t.decl.kind == "interface" then
+    local binding, came = extended_by(ctx, build.node, s)
+    if binding ~= nil and came ~= nil and extended == nil then
+      extended = came
+      ctx.extended[base_of(build.node).id] = binding
+    elseif (t.tag == "named") and t.decl.kind == "interface" then
       local through = Types.listing_cycle(build.decl, { t })
       if through == nil then
         build.supers[#build.supers + 1] = t
@@ -2429,10 +2541,13 @@ local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName})
       local what = if t.tag == "named" then KIND_WORDS[t.decl.kind] or "type" else "type" end
       report_at(ctx, "super_not_interface", s, quoted(build.decl.name) .. " lists " .. quoted(show(ctx, t)) ..
           ", which is " .. (if what == "interface" then "an " else "a " end) .. what .. ", and only an interface can follow `is`",
-        "list an interface here" .. (if (t.tag == "named") then ", or declare " .. quoted(t.decl.name) .. " as an interface" else "" end),
+        "list an interface here" .. (if (t.tag == "named") then ", or declare " .. quoted(t.decl.name) .. " as an interface" else "" end) ..
+          ". A record at the top level of a module can also extend what one required module returns: " ..
+          "`local Came = require(...)`, then `local record " .. build.decl.name .. " is Came`",
         { show(ctx, t) })
     end
   end
+  return extended
 end
 
 --- Gives the declaration its body, and queues the checks that read other bodies.
@@ -2584,7 +2699,7 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
   if (node.kind == "Record") or (node.kind == "Interface") or (node.kind == "Class") then
     supers = node.supers
   end
-  lower_supers(ctx, build, supers)
+  local extended = lower_supers(ctx, build, supers)
   if (node.kind == "Class") and node.schema ~= nil then
     schema_body(ctx, build, node)
   end
@@ -2622,6 +2737,9 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
     elseif DECLARATIONS[m.kind] == true then
       kids[#kids + 1] = m
     end
+  end
+  if extended ~= nil then
+    extend(ctx, build, extended, written_params)
   end
   -- A `function R.m(...)` statement adds the fixed field `m` to `R` when used as a value. If `R` already declares
   -- `m`, the statement implements that field. An instance of `R` has no such field.
@@ -3709,7 +3827,7 @@ local function new_ctx(program: Program, input: Declarations.Input, lowering: bo
     tokens = input.chunk.tokens, scoped = input.scoped, decl_file = input.dialect == "decl", info = info,
     frames = {}, entry_of = {}, by_binding = {}, types = {}, decls = {}, aliases = {}, errors = info.errors,
     unions = {}, uses = {}, tainted = {}, alias_depth = 0, collections = 0, kids = {}, lowering = lowering, checks = {},
-    bounds = {}, unbounded = {}, statics = {}, static_done = {},
+    bounds = {}, unbounded = {}, statics = {}, static_done = {}, extended = {}, taken = {},
   }
 end
 
@@ -3801,7 +3919,8 @@ function Declarations.forget(self: Program, modules: {string}): boolean
     self.modules[name] = nil
   end
   for key, entry in pairs(self.entries) do
-    if owner_in(held, entry.module) then
+    -- The entry of a type taken in from an extended module has the name of this one in its key alone.
+    if owner_in(held, entry.module) or owner_in(held, key:match("^[^\0]*") or "") then
       self.entries[key] = nil
     end
   end
@@ -3854,7 +3973,7 @@ local function lower_declared(ctx: Ctx): Declarations.Lowered
   retry_waiting(program)
   return {
     module = ctx.module, errors = in_order(ctx.errors), decls = ctx.decls, types = ctx.types, aliases = ctx.aliases,
-    export = ctx.info.export, entries = ctx.by_binding,
+    export = ctx.info.export, entries = ctx.by_binding, extended = ctx.extended,
   }
 end
 
@@ -3898,6 +4017,9 @@ local class Made is Declarations.Program
         end
       end
     until not found or #ctxs == 1
+    for _, ctx in ipairs(ctxs) do
+      extend_types(ctx)
+    end
     local out: mut {Declarations.Lowered} = {}
     for i, ctx in ipairs(ctxs) do
       out[i] = lower_declared(ctx)
