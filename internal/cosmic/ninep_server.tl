@@ -479,8 +479,8 @@ local class Session
     }, message)
   end
 
-  --- Makes a file or a directory in the directory of `lane`, which then stands for it, open. Only a disk has files made. It
-  --- gives more permission to no one than the directory does, as 9P2000 has it.
+  --- Makes a file or a directory in the directory of `lane`, which then stands for it, open. Only a disk has files made. Its
+  --- bits are masked by those of the directory as open(5) of Plan 9 says: the read and write bits of a file, all of a directory.
   function create(self, lane: Lane, tree: Tree, path: string, message: Message)
     local name, tag, disk = message:str(2), message.tag, tree.disk
     local bits, mode = message:int(3), message:int(4)
