@@ -241,7 +241,7 @@ function programs.mounts(env: {string}): {Mounted}
       continue
     end
     local served = Packed.unpack(source)
-    if served[1] == "disk" then served = Packed.unpack(served[2] or "") end
+    if served[1] == "volume" then served = Packed.unpack(served[2] or "") end
     local from, port, part = served[2] or "", served[3] or "0", served[5] or ""
     mounted[#mounted + 1] = {
       path = path, snapshot = nil, part = if part == "" then below elseif below ~= nil then part .. "/" .. below else part end,

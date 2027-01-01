@@ -1821,6 +1821,69 @@ local function first_name(at: Place): string
   return at.whole
 end
 
+local record VolumeCalls
+  --- What [`VolumeCalls.look`] gives for a directory above a mount that is not there.
+  mut way?: Files
+  type Names = Space
+  --- Where a bind puts a directory among those that are at the same name.
+  enum Order
+    "before"
+    "after"
+  end
+end
+
+--- Removes the files that took SQLite's locks in `folder`, which nobody uses now, and the folder if nothing else is there.
+function VolumeCalls.remove_locks(folder: string)
+  local st, _, _ = real.lstat(folder)
+  if st == nil or st.kind ~= "dir" then return end
+  local there, _, _ = real.readdir(folder)
+  for name in pairs(there or {}) do
+    if name:find("^%d+%-db$") ~= nil or name:find("^%d+%-db%-shm$") ~= nil then
+      local _, _ = real.unlink(folder .. "/" .. name)
+    end
+  end
+  local _, _ = real.rmdir(folder)
+end
+
+--- Makes the folder for the locks of a volume whose log is `log`, beside its file: what cleans the directory for temporary
+--- files would take the locks of a program that runs. Returns nil if this program cannot have a folder of its own there.
+function VolumeCalls.make_locks(log: string): string?
+  local at, _, _ = place(Mounts.first(log:sub(1, -#"-wal" - 1)) .. "-locks", "keep")
+  -- SQLite opens the files itself, and does not find them in a volume.
+  if at == nil or at.files ~= nil then return nil end
+  -- A program that was killed can have left some.
+  VolumeCalls.remove_locks(at.path)
+  local made, _, _ = real.mkdir(at.path, 0x1c0)
+  if made then return at.path end
+  local st, _, _ = real.lstat(at.path)
+  local own = st ~= nil and st.kind == "dir" and st.uid == sys.geteuid() and (st.mode & 0x12) == 0
+  return if own then at.path else nil end
+end
+
+--- Returns what the names begin with of the files that take SQLite's locks for `files` ([`MountedFiles.Files`]), which can be
+--- "". The first call for a volume that no other program opens makes a folder for them. A volume in memory has no file, and
+--- needs the folder only if this process `serves` it. All programs must lock in the same way, so the answer stays as it is.
+function VolumeCalls.beside(files: Files, serves: boolean): string
+  local known = files.beside
+  if known ~= nil then return known end
+  local folder: string? = nil
+  local log = files.log
+  -- The programs of a page have no memory in common, and no locks.
+  if not Wasm.here and (serves or log ~= nil) then
+    if log ~= nil then folder = VolumeCalls.make_locks(log) end
+    if folder == nil then
+      local at, _, _ = place(Fs.temp_dir(), "follow")
+      if at ~= nil and at.files == nil then
+        local made, _, _ = real.mkdtemp(at.path .. "/cosmic-locks-XXXXXX")
+        folder = made
+      end
+    end
+  end
+  local prefix = if folder ~= nil then folder .. "/" else "" end
+  files.beside = prefix
+  return prefix
+end
+
 --- The file calls of SQLite, for a database that is a file of a volume. `path` is given what the program says, and the others
 --- what `path` answered.
 local databases: Raw.FileCalls = {
@@ -1848,13 +1911,20 @@ local databases: Raw.FileCalls = {
   beside = function(fd: integer): string?
     local open = opened[fd]
     if open == nil then return nil end
-    local locks = open.files.locks
-    if open.files.snapshot ~= nil then return "r" end
-    return if locks == nil then "m" else "s" .. locks .. tostring(open.id) .. "-db" end
+    local files = open.files
+    if files.snapshot ~= nil then return "r" end
+    if files.locks ~= nil then return "s" .. files.locks! .. tostring(open.id) .. "-db" end
+    local at = VolumeCalls.beside(files, false)
+    return if at == "" then "m" else "b" .. at .. tostring(files:number_of(open.id)) .. "-db" end
   end,
   close = function(fd: integer): boolean
     local open = opened[fd]
-    if open ~= nil then local _, _, _ = open.files:lock_database(open.id, fd, 0) end
+    if open ~= nil then
+      for part = 0, 1 do
+        local _, _, _ = open.files:lock_log(open.id, fd, part, false)
+      end
+      local _, _, _ = open.files:lock_database(open.id, fd, 0)
+    end
     local name = names[fd]
     closed = if open ~= nil and name ~= nil then { files = open.files, id = open.files:number_of(open.id), path = name } else nil end
     names[fd] = nil
@@ -1890,6 +1960,17 @@ local databases: Raw.FileCalls = {
     if open.files.snapshot ~= nil then return 1 end
     local got, _, _ = open.files:lock_database(open.id, fd, level)
     return if got == nil then nil elseif got then 1 else 0 end
+  end,
+  log_lock = function(fd: integer, part: integer, takes: integer): integer?
+    local open = opened[fd]
+    if open == nil then return nil end
+    local got, _, _ = open.files:lock_log(open.id, fd, part, takes == 1)
+    return if got == nil then nil elseif got then 1 else 0 end
+  end,
+  steady = function(fd: integer, steady: integer): boolean
+    local open = opened[fd]
+    if open ~= nil and open.files.steady ~= nil then open.files:steady(open.id, steady == 1) end
+    return true
   end,
   reserved = function(fd: integer): integer?
     local open = opened[fd]
@@ -2059,17 +2140,6 @@ local function uninstall()
   sys.watch_read = real.watch_read -- checked: field_fixed
 end
 
-local record VolumeCalls
-  --- What [`VolumeCalls.look`] gives for a directory above a mount that is not there.
-  mut way?: Files
-  type Names = Space
-  --- Where a bind puts a directory among those that are at the same name.
-  enum Order
-    "before"
-    "after"
-  end
-end
-
 --- Whether `fd` is a file of a volume.
 local function held(fd: integer): boolean
   return opened[fd] ~= nil
@@ -2134,7 +2204,7 @@ end
 --- The path of the socket, or of the folder of sockets, by which another program serves `files`; nil if it has none.
 local function socket_of(files: Files): string?
   local fields = Packed.unpack(files.served or "")
-  if fields[1] == "disk" then fields = Packed.unpack(fields[2] or "") end
+  if fields[1] == "volume" then fields = Packed.unpack(fields[2] or "") end
   return if fields[1] == "unix" or fields[1] == "services" then fields[2] else nil end
 end
 
@@ -2562,11 +2632,15 @@ function VolumeCalls.cut(fd: integer)
 end
 
 --- Returns the path, for `first` of [`Mounts.Mounted`], of the file that has SQLite's locks for the database `fd`, which is in a
---- volume. Returns nil for a volume that only this process has, and for a file of no volume.
+--- volume. Returns nil for a volume that only this process has, for a file of no volume, and where only the program that
+--- serves the file has its locks.
 function VolumeCalls.database_lock(fd: integer): string?
   local open = opened[fd]
-  local locks = if open ~= nil then open.files.locks else nil end
-  return if open ~= nil and locks ~= nil then locks .. tostring(open.id) .. "-db" else nil end
+  if open == nil then return nil end
+  local files = open.files
+  if files.locks ~= nil then return files.locks! .. tostring(open.id) .. "-db" end
+  local prefix = if files.here then nil else files.beside end
+  return if prefix ~= nil and prefix ~= "" then prefix .. tostring(files:number_of(open.id)) .. "-db" else nil end
 end
 
 --- Puts these functions in place of the system's, if they are not.
@@ -3119,6 +3193,10 @@ function VolumeCalls.close(files: Files)
       if files.cut ~= nil then files:cut(one.id) end
       local _, _, _ = release(one)
     end
+  end
+  local prefix = files.beside
+  if files.here and prefix ~= nil and prefix ~= "" then
+    VolumeCalls.remove_locks(prefix:sub(1, -2))
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do

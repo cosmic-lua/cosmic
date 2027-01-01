@@ -300,6 +300,10 @@ local class ServedFiles is MountedFiles.Files
     return nil, refused(sys.EOPNOTSUPP)
   end
 
+  function lock_log(self, _: integer, _: integer, _: integer, _: boolean): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
   function reserved(self, _: integer): (boolean) | (nil, string, integer)
     return nil, refused(sys.EOPNOTSUPP)
   end
@@ -320,7 +324,7 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
   return {
     tree = tree,
     served = served,
-    here = here,
+    here = here, beside = "", steady = nil,
     takes_locks = false,
     device = (3 << 60) | FileTree.number_of(served or ""),
     whole = nil, store = nil, locks = nil,
@@ -358,9 +362,11 @@ local function address_of(fields: {string}): (Net.Address | string, integer)
   return address, math.tointeger(tonumber(fields[4])) or 0
 end
 
---- What names the disk that the process `server` serves at `address`, or its `part`, for other processes.
-function Module.of_disk(address: Net.Address | string, server: integer, part?: string): string
-  return Packed.pack({ "disk", named(address, server, part) })
+--- What names the disk that the process `server` serves at `address`, or its `part`, for other processes. `beside` is as
+--- [`MountedFiles.Files`] has it. The first word was "disk" for programs that knew only the server's locks: one of those finds
+--- no files here, and cannot write a database while others read it.
+function Module.of_disk(address: Net.Address | string, server: integer, beside: string, part?: string): string
+  return Packed.pack({ "volume", named(address, server, part), beside })
 end
 
 --- The files of `tree`, which this process, whose number is `server`, serves at `address` to others.
@@ -389,7 +395,7 @@ end
 function Module.mounting(address: Net.Address | string, part: string, disk: boolean): Module.Mounting
   if disk then
     local tree = ninep_client.disk(address, 0, part)
-    return { files = disk_files.new(tree, Module.of_disk(address, 0, part), false), tree = tree }
+    return { files = disk_files.new(tree, Module.of_disk(address, 0, "", part), false, ""), tree = tree }
   end
   local files = Module.away(address, 0, part)
   return { files = files, tree = files.tree }
@@ -399,10 +405,10 @@ end
 function Module.at(served: string): MountedFiles.Files
   local fields = Packed.unpack(served)
   if fields[1] == "services" then return Module.services(fields[2]!, fields[3]) end
-  if fields[1] == "disk" then
+  if fields[1] == "volume" then
     local named_disk = Packed.unpack(fields[2]!)
     local address, server = address_of(named_disk)
-    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served, false)
+    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served, false, fields[3] or "")
   end
   local address, server = address_of(fields)
   return Module.away(address, server, fields[5])
