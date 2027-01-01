@@ -344,6 +344,34 @@ local function test_the_first_program_comes_by_words(tmp: string)
   local result = assert(child:wait())
   assert(result.code == 3, result.stderr)
   assert(result.stderr!:find("^/machine\n{.*\"n\":1.*}\nstored\n$") ~= nil, result.stderr)
+  -- It may end first, and has its own status.
+  local first, _ = start("exit 7")
+  local _ <close> = first
+  local own = assert(first:wait())
+  assert(own.code == 7 and own.stderr == "", own.stderr)
+  -- It stores its state after a client that is gone as a whole, and that said so once nothing drew.
+  local left = Test.cosmic({ "machine", "disk.db", "sh", "-c", draws .. "sleep 0.3; echo kept > kept; exit 3" },
+    { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local alone <close> = assert(Child.start(left.argv, left.options))
+  assert(Stream.lines(assert(alone.stdout_stream)):next() is string)
+  assert(assert(alone.stdin_stream):close())
+  assert(assert(alone.stdout_stream):close())
+  assert(assert(alone:wait()).code == 3)
+  local reads, said = start("exec cat kept")
+  local _ <close> = reads
+  assert(said:next() == false)
+  assert(assert(reads:wait()).stderr == "kept\n")
+  -- A client that reads no more holds nothing once its input has ended.
+  local pipe = assert(sys.pipe())
+  local flood = Test.cosmic({ "machine", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/new]] },
+    { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
+  local unread <close> = assert(Child.start(flood.argv, flood.options))
+  assert(sys.close(pipe.writer))
+  assert(Poll.readable(pipe.reader, Clock.seconds(10)))
+  assert(Clock.sleep(Clock.ms(300)))
+  assert(assert(unread.stdin_stream):close())
+  assert(assert(unread:wait()).code == 128 + sys.SIGKILL)
+  assert(sys.close(pipe.reader))
   -- One that draws nothing ends with the client, and so does one whose client says what is no act.
   local silent, _ = start("sleep 1000")
   local _ <close> = silent
@@ -354,4 +382,21 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(wrong.stdin_stream):write('{"id":"1","start":{"words":["sh"]}}\n'))
   local refused = assert(wrong:wait())
   assert(refused.code == 5 and refused.stderr!:find("a line of the client", 1, true) ~= nil, refused.stderr)
+end
+
+--- The words of the first program begin after the file, and no word is left out without a complaint.
+local function test_where_the_first_program_begins(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  for _, words in ipairs({ { "disk.db", "--", "-e", "error('ran')" }, { "--", "disk.db", "-e", "error('ran')" }, { "--site=x", "disk.db", "sh", "-c", "echo ran >&2" },
+      { "disk.db", "--site", "x", "sh" }, { "--page", "8100", "disk.db", "sh" } }) do
+    local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, stdin = "stream", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+    local child <close> = assert(Child.start(started.argv, started.options))
+    local ran = assert(child:wait())
+    local line = table.concat(words, " ")
+    if words[2] == "--site" or words[1] == "--page" then
+      assert(ran.code == 2, line .. ": " .. ran.stderr!)
+    else
+      assert(ran.code ~= 2 and ran.stderr!:find("ran", 1, true) ~= nil, line .. ": " .. ran.stderr!)
+    end
+  end
 end

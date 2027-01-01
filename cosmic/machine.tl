@@ -59,6 +59,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
+local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
 local record Machine
@@ -488,15 +489,20 @@ end
 ---     {"id": "k3f9a2xq", "eof": true}
 ---
 --- When `input` ends, the screen is gone: each program that draws reads the end, and can store its state. The first program has 5 seconds to
---- end then, or none if nothing draws. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
+--- end then, or none if nothing has drawn. It is the same if `input` fails. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
 --- another line. The streams must wait as those of [`Machine.serve`] do. On Linux this process can no longer be dumped or traced by its
 --- user from then on ([`sys.dumpable`]).
 function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {string}, screen: Draw.Screen): (integer) | (nil, Failure)
   local _, _ = sys.dumpable(0)
+  -- A client that is gone must not end this process before its program has stored its state.
+  local ignored, unignored = process.ignore_sigpipe()
+  if not ignored then return nil, Failure.new(unignored) end
   local argv, env, fds = Proc.relaunch_command(words, Env.all(), nil, false)
   if argv == nil then return nil, env end
   local turn = Poll.lock("machine: outside a task")
+  local drew = false
   shows(screen, function(text: string)
+    drew = true
     if turn:acquire() == nil then return end
     local _ <close> = Defer.new(function() turn:release() end)
     -- A client that is gone ends `input` too.
@@ -511,17 +517,17 @@ function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {strin
   local hearing = Poll.spawn(function()
     local heard, why = hears(input, screen)
     if heard == nil then trouble = why end
-    local draws = next(screen.acts) ~= nil
     screen:close()
-    if draws then local _, _ = Clock.sleep(GRACE_NS) end
+    if drew then local _, _ = Clock.sleep(GRACE_NS) end
     local _, _ = child:stop(sys.SIGKILL)
   end)
   local result, why = child:wait()
+  -- Before the cancel, which is a failure of the read.
+  local unheard = trouble
   Poll.shielded(function()
     hearing:cancel()
     ended(hearing)
   end)
-  local unheard = trouble
   if unheard ~= nil then return nil, unheard end
   if result == nil then return nil, why end
   return Child.shell_status(result)

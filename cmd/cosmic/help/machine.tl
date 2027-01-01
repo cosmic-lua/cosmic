@@ -8,7 +8,9 @@
 ---
 --- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
 --- with its status. Then standard output has only what programs draw, and standard input what the person does there
---- ([`Machine.host`]). What the first program writes goes to standard error.
+--- ([`Machine.host`]). What the first program writes goes to standard error. Once standard input ends, a
+--- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
+--- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
@@ -59,10 +61,11 @@ local Flags = require("cosmic.flags")
 --- Returns the index of the first word after the file, for the first program. Returns nil if there is none.
 local function own_words(argv: {string}, from: integer): integer?
   local slot = from
-  while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" do
+  while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
     local word = argv[slot]!
     slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
   end
+  if argv[slot] == "--" then return if argv[slot + 2] ~= nil then slot + 2 else nil end end
   local first = argv[slot + 1]
   if first == nil or (first:sub(1, 1) == "-" and first ~= "--") then return nil end
   return if first ~= "--" then slot + 1 elseif argv[slot + 2] ~= nil then slot + 2 else nil end

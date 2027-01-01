@@ -56,7 +56,7 @@ local PIECE <const> = if Wasm.here then 64 << 10 else 512 end
 --- Standard output, written only when a write does not wait, so a slow client stops no request.
 local class Events is Stream.Writer
   output: Stream.Writer
-  --- Whether a signal has arrived, after which no one needs to read.
+  --- Whether the machine ends, after which no one needs to read.
   mut over: boolean
 
   function write(self, bytes: string): (true) | (nil, Failure)
@@ -66,7 +66,7 @@ local class Events is Stream.Writer
         local ready, why = Poll.writable(1)
         if ready == nil then return nil, why end
       end
-      if self.over then return nil, Failure.new("a signal ends the machine") end
+      if self.over then return nil, Failure.new("the machine ends") end
       local put, trouble = self.output:write(bytes:sub(at, at + PIECE - 1))
       if put == nil then return nil, trouble end
     end
@@ -291,7 +291,10 @@ local function serve_keys(path: string, key: string?, requests: Requests): (true
 end
 
 local function run(read: verb_spec.Read): integer
-  local file, program = read.line.words[1], read.line.rest or {}
+  local file, given, program = read.line.words[1], read.line.words[2], read.line.rest or {}
+  if given ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the options come before the file: " .. bare.shown(given) .. " is after one")
+  end
   local encrypted = read.line.set["--encrypted"] == true
   local keys_file = read.line.values["--keys"]
   if keys_file ~= nil and (file ~= nil or read.line.integers["--page"] ~= nil) then
@@ -398,6 +401,9 @@ local function run(read: verb_spec.Read): integer
     end)
     local _, _ = serving:join()
     watching:cancel()
+    -- What an ended program drew is out. What is left waits for a client that does not read.
+    events.over = true
+    Poll.closing(1)
   end)
   local why = troubles[1]
   if why == nil then return status end
