@@ -141,7 +141,9 @@ beside it. `cp` and `mv` take that file along to the new name, in place
 of any marks there. If `-n`, `-u` or `-i` leaves a file as it was, its
 marks stay too, so `cp -u` does not copy a new comment on an old text.
 `cp -l` and `cp -s` take no marks along, and `rm` leaves them where they
-are.
+are. A program that serves files can show a name that has no content
+yet. If a read of the marks says that they are not there, they stay out
+of the copy.
 
 In a mounted [`cosmic.volume`], such as the disk of `cosmic machine`,
 `mv` gives both files their new names in one change, or moves neither.

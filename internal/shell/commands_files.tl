@@ -349,11 +349,22 @@ end
 --- that file along.
 local MARKS <const> = ".marks.svg"
 
+--- Returns whether a read of the file `name` says that it is not there. A program that serves files can show a name that has no content
+--- yet, so that it can be written.
+local function is_empty_name(command: Command, name: string): boolean
+  local source, why = Fs.open_read(command:path(name))
+  if source == nil then return why.errno == sys.ENOENT end
+  local input <close> = source
+  local text, trouble = input:read(1)
+  return text == nil and trouble.errno == sys.ENOENT
+end
+
 --- Returns the file with the marks of `from`, to go along to `to`. Returns nil if there is none, or if it is `to`.
 local function marks_of(command: Command, from: string, to: string): string?
   local marks = bare(from) .. MARKS
   local at, leads_to = command:stat(marks, true), command:stat(marks)
   if at == nil or leads_to == nil or leads_to.kind == "dir" then return nil end
+  if leads_to.kind == "file" and is_empty_name(command, marks) then return nil end
   local target = command:stat(to, true)
   return if target ~= nil and same(target, at) then nil else marks end
 end
