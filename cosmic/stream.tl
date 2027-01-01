@@ -17,6 +17,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local type Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -1079,6 +1080,163 @@ function Stream.copy(reader: Stream.Reader, writer: Stream.Writer): (integer) | 
     local ok, wtrouble = writer:write(chunk)
     if not ok then return nil, wtrouble end
   end
+end
+
+--- How long a splice reads and drops what a side still sends once the other side takes nothing, and how long closing
+--- each connection may take.
+local LINGER_NS <const> = Clock.seconds(5)
+
+--- One direction of a [`Stream.splice`].
+local record Way
+  --- The task that carries it, which the other direction may cancel.
+  mut task?: Poll.Task
+  --- Whether its source has sent everything.
+  mut ended: boolean
+  --- Whether its target refused a write, so that what it reads is dropped.
+  mut drops: boolean
+end
+
+--- What the two directions of one [`Stream.splice`] share.
+local record Spliced
+  --- The monotonic time when either direction last moved a byte.
+  mut moved_at: integer
+  --- How long neither direction may move a byte, or nil for no limit.
+  idle_ns?: integer
+  --- The first read or write that failed.
+  mut failed?: Failure
+end
+
+--- Ends what `side` is sent, then reads and drops what it sends until it ends or [`LINGER_NS`] passes. A connection that
+--- closes with unread bytes is reset, and then `side` loses the end of what it was sent.
+local function drain(side: Stream.Duplex)
+  side:set_timeout(LINGER_NS)
+  local _, _ = side:shutdown("write")
+  local deadline = Clock.monotonic_ns() + LINGER_NS
+  while true do
+    local left = deadline - Clock.monotonic_ns()
+    if left <= 0 then return end
+    side:set_timeout(left)
+    local data, _ = side:read(chunk_size)
+    if data == nil or data == false then return end
+  end
+end
+
+--- Carries `way`, the bytes from `from` to `to`, until `from` ends, then ends what `to` is sent. `other` is the
+--- opposite direction. A side may answer and stop reading, so a refused write leaves `other` running. A broken read is
+--- the end of `from` both ways, but `to` still gets what it was sent. A timeout aborts both connections.
+local function carry(from: Stream.Duplex, to: Stream.Duplex, both: Spliced, way: Way, other: Way)
+  local idle_ns = both.idle_ns
+  local function cancel_other()
+    local task = other.task
+    if task ~= nil then task:cancel() end
+  end
+  local function timed_out(failure: Failure)
+    both.failed = both.failed or failure
+    cancel_other()
+    local _, _ = from:abort()
+    local _, _ = to:abort()
+  end
+  while true do
+    from:set_timeout(if idle_ns ~= nil then math.max(both.moved_at + idle_ns - Clock.monotonic_ns(), 0) else nil end)
+    local data, failure = from:read(chunk_size)
+    if data == false then break end
+    if data == nil then
+      -- The other direction or the splice's own end cancelled this one.
+      if failure.kind == "cancelled" then return end
+      if failure.kind ~= "timeout" then
+        both.failed = both.failed or failure
+        cancel_other()
+        drain(to)
+        return
+      end
+      if idle_ns == nil or Clock.monotonic_ns() - both.moved_at >= idle_ns then
+        return timed_out(failure)
+      end
+    elseif not way.drops then
+      both.moved_at = Clock.monotonic_ns()
+      to:set_timeout(idle_ns)
+      local wrote, refused = to:write(data)
+      if wrote ~= nil then
+        both.moved_at = Clock.monotonic_ns()
+      elseif refused.kind == "cancelled" then
+        return
+      elseif refused.kind == "timeout" then
+        return timed_out(refused)
+      else
+        both.failed = both.failed or refused
+        if other.ended then
+          drain(from)
+          return
+        end
+        way.drops = true
+      end
+    end
+  end
+  way.ended = true
+  if other.drops then
+    cancel_other()
+    drain(to)
+  else
+    local _, _ = to:shutdown("write")
+  end
+end
+
+--- Carries bytes both ways between `a` and `b` until both directions end, then closes both. This is the whole work of
+--- a proxy or a port forwarder once it has the two connections:
+---
+---     Net.with_loopback(function(near: Net.Conn)
+---       local far = assert(Net.dial("example.com", 80))
+---       local _, _ = Stream.splice(near, far)
+---     end, function(port: integer)
+---       print(assert(Http.get("http://127.0.0.1:" .. tostring(port), { timeout_ns = Clock.seconds(10) })).status)
+---     end)
+---
+--- When one side ends what it sends, `splice` ends what the other side is sent (`shutdown("write")`) and still carries
+--- the answer. A side that never ends then holds the splice, and so does a connection that cannot be half closed (one
+--- of a mounted `/net`), unless `idle_ns` is given. With it, the splice ends once neither direction has moved a byte
+--- for `idle_ns` nanoseconds, or once a write has waited that long. With nil, there is no limit. Once one side breaks,
+--- the other side is read for at most five seconds more. `splice` replaces the timeouts of both connections.
+---
+--- Returns true if both directions ended, or nil and the first [`Failure`]: a read or write that failed, kind "timeout"
+--- after `idle_ns`, or kind "cancelled" if the calling task is cancelled. A side that breaks may still have answered,
+--- and the other side then has that answer. No connection or task is left however `splice` ends, also if the calling
+--- task is killed, so nothing of it holds up [`Poll.run`]. Both connections are aborted after a timeout, a cancel or a
+--- kill, and closed otherwise. Raises in a coroutine that a task made, where [`Poll.spawn`] raises.
+function Stream.splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns?: integer): (true) | (nil, Failure)
+  Poll.checked_ns(idle_ns, "stream", "idle_ns", 2)
+  local both: Spliced = { moved_at = Clock.monotonic_ns(), idle_ns = idle_ns, failed = nil }
+  Poll.within(function()
+    local closed = false
+    -- Aborted and not closed, because closing may wait to send what is queued, and a killed task cannot wait.
+    local _ <close> = Defer.new(function()
+      if not closed then local _, _ = a:abort() end
+    end)
+    local _ <close> = Defer.new(function()
+      if not closed then local _, _ = b:abort() end
+    end)
+    local there: Way = { task = nil, ended = false, drops = false }
+    local back: Way = { task = nil, ended = false, drops = false }
+    local going = Poll.spawn(function() carry(a, b, both, there, back) end)
+    local _ <close> = Defer.new(function() going:cancel() end)
+    local coming = Poll.spawn(function() carry(b, a, both, back, there) end)
+    local _ <close> = Defer.new(function() coming:cancel() end)
+    there.task, back.task = going, coming
+    for _, task in ipairs({ going, coming }) do
+      local joined, cancelled = task:join()
+      if not joined then
+        both.failed = both.failed or cancelled
+        return
+      end
+    end
+    a:set_timeout(LINGER_NS)
+    b:set_timeout(LINGER_NS)
+    local _, _ = a:close()
+    local _, _ = b:close()
+    closed = true
+  end)
+  local failed = both.failed
+  if failed ~= nil then return nil, failed end
+  return true
 end
 
 --- Copies exactly `n` bytes from `reader` to `writer`, without reading past `n` bytes. Use this for a body whose size

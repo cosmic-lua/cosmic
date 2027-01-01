@@ -227,6 +227,12 @@ local record Directory
     connect_ns?: integer
   end
 
+  --- What [`Directory.mount_services`] takes.
+  record ServicesOptions
+    --- The name of a service that `directory` does not have, such as one that serves `directory` itself. Nil for none.
+    without?: string
+  end
+
   --- What [`Directory.bind`] takes.
   record BindOptions
     --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
@@ -950,9 +956,9 @@ end
 ---
 ---     local all <close> = assert(Directory.mount_services("/n", "/srv"))
 ---     print(assert(Fs.read("/n/agent/status")))
-function Directory.mount_services(directory: string, folder: string): (Directory.Served) | (nil, Failure)
+function Directory.mount_services(directory: string, folder: string, options?: Directory.ServicesOptions): (Directory.Served) | (nil, Failure)
   local whole = if folder:sub(1, 1) == "/" then folder else assert(sys.getcwd()) .. "/" .. folder end
-  return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end), directory)
+  return mounted(served_files.services(if Wasm.here then system_path(whole) else Mounts.first_name(whole) end, if options ~= nil then options.without else nil end), directory)
 end
 
 --- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and

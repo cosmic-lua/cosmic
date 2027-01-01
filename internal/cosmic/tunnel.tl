@@ -1,8 +1,8 @@
 --- The two-way byte tunnel of the proxies cosmic runs: the sandbox's relay
 --- ([`internal.cosmic.relay_server`]) and the general proxy
 --- ([`cosmic.net.proxy`]). Each may pass what a side sends through a
---- [`Tunnel.Filter`]. Unlike the two ways of [`internal.cosmic.splice`],
---- which end apart, a tunnel ends whole once either way fails.
+--- [`Tunnel.Filter`]. Unlike the two ways of [`Stream.splice`], which
+--- end apart, a tunnel ends whole once either way fails.
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
