@@ -378,7 +378,8 @@ local class Machine
       self.seen_file = true
       self:shared("FILENAME").value = name
       self:shared("FNR").value = 0.0
-      local open = self.command:begin(name)
+      -- A program can add lines to the file that it reads.
+      local open = self.command:begin(name, true)
       if open == nil then
         self.status = 2
         continue
@@ -520,7 +521,7 @@ local class Machine
         source = self:command_source(name)
       else
         if name ~= "-" and self.command:stat(name) == nil then return nil end
-        local open = self.command:begin(name)
+        local open = self.command:begin(name, true)
         if open == nil or open.input == nil then return nil end
         source = { input = open.input, drop = dropping(open) }
       end

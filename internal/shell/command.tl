@@ -159,13 +159,38 @@ local function open_fifo(path: string, flags: integer, there: sys.Stat): (Flow.O
   end
 end
 
+--- The most bytes that [`at_once`] gives: what the server of a disk sends with its answer to an open.
+local AT_ONCE <const> = 65536
+
+--- Returns all that is in the file at `path` if another program serves it and it is short: to ask for that is one question,
+--- and to open it, read it and close it is four. Returns false for any other file, and nil and why if it cannot be read.
+local function at_once(path: string): (string | false) | (nil, Failure)
+  local mounted = Mounts.now
+  if mounted == nil then return false end
+  local text, why, errno = mounted.whole(path, AT_ONCE)
+  if text ~= nil then
+    if #text < AT_ONCE then return text end
+    return false
+  end
+  if why == "" then return false end
+  local refused = Failure.of_errno(errno, why)
+  -- The command was stopped while the program that serves the file had not answered.
+  if errno == sys.EINTR then Flow.give_up(refused) end
+  return nil, refused
+end
+
 --- Opens the file `name`, at `path`, as the redirection `op` does ("<", ">", ">>", "<>", or ">!" for a file that must be
---- new); nil and why it cannot.
-local function open_file(host: Host, name: string, path: string, op: string): (Flow.Open) | (nil, Failure)
+--- new); nil and why it cannot. With `once`, the file is read once from its start to its end, so it need not stay open.
+local function open_file(host: Host, name: string, path: string, op: string, once?: boolean): (Flow.Open) | (nil, Failure)
   local special = device(host, name, op)
   if special ~= nil then return special end
   if path == "" then return nil, Failure.system(sys.ENOENT) end
   host:ready()
+  if once == true then
+    local text, refused = at_once(path)
+    if text == nil then return nil, refused end
+    if text ~= false then return Flow.reader(Flow.text(text)) end
+  end
   local flags = sys.O_RDONLY
   if op == ">!" then
     flags = sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL
@@ -394,9 +419,10 @@ local class Command
     return if name == "" then "" else self.host:place(name) end
   end
 
-  --- Opens `name` to read, "-" for its input. It says why it cannot, and returns nil.
-  function open(self, name: string): Flow.Input?
-    local opened = self:begin(name)
+  --- Opens `name` to read, "-" for its input. It says why it cannot, and returns nil. With `follows`, what is added to the
+  --- file later can be read too.
+  function open(self, name: string, follows?: boolean): Flow.Input?
+    local opened = self:begin(name, follows)
     return if opened ~= nil then opened.input else nil end
   end
 
@@ -416,9 +442,9 @@ local class Command
   end
 
   --- Opens `name` to read, as [`Command.open`] does; one that opens many lets go of each.
-  function begin(self, name: string): Flow.Open?
+  function begin(self, name: string, follows?: boolean): Flow.Open?
     if name == "-" then return Flow.reader(self.input) end
-    local opened, why = open_file(self.host, name, self:path(name), "<")
+    local opened, why = open_file(self.host, name, self:path(name), "<", follows ~= true)
     if opened == nil then
       self:fail(name .. ": " .. why.message)
       return nil
@@ -720,10 +746,12 @@ local record Commands
   type Command = Command
   type Applet = Applet
   type Applets = Applets
-  open_file: function(Host, string, string, string): (Flow.Open) | (nil, Failure)
+  open_file: function(Host, string, string, string, once?: boolean): (Flow.Open) | (nil, Failure)
+  at_once: function(string): (string | false) | (nil, Failure)
 end
 
 Commands.open_file = open_file
+Commands.at_once = at_once
 
 --- The words of `list` after the first `count`.
 function Commands.after(list: {string}, count: integer): mut {string}
