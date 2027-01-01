@@ -178,6 +178,14 @@ To serve other computers, choose what checks the caller:
   such as one of [`cosmic.tailnet`]. Its function sees who connects, and
   returns the files for that caller.
 
+[9front](https://9front.org) and other systems with plain 9P2000 can use the
+files too. ssh signs in, so `-n` leaves out the sign-in of 9P, which
+cosmic does not have:
+
+```text
+srv -n -e 'ssh ann@mack nc -U .local/state/cosmic/srv/notes.sock' notes /n/notes
+```
+
 Outside a tailnet, a server at a plain `tcp://` address checks nobody,
 and others on the path can read and change the data.
 

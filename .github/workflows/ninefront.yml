@@ -1,0 +1,47 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script is Teal (internal/ci/README.md).
+{
+  name: "ninefront",
+
+  # 9front, booted in QEMU, uses the files that cosmic serves over plain
+  # 9P2000 (test/interop/ninefront.tl). An integration test run by hand
+  # (Will, 2027-01-01): `gh workflow run ninefront.yml --ref <branch>`, or the
+  # Actions tab. No pull request, push or schedule starts it.
+  "on": {
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  concurrency: {
+    group: "ninefront-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    interop: {
+      if: "github.repository == 'cosmic-lua/cosmic'",
+      "runs-on": "ubuntu-24.04",
+      # The tool is built from nothing: about ten minutes.
+      "timeout-minutes": 40,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "install QEMU",
+          run: "sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends qemu-system-x86 xorriso",
+        },
+        {
+          name: "boot the tool",
+          run: "bin/zig build boot",
+        },
+        {
+          name: "run 9front",
+          run: "bin/cosmic test/interop/ninefront.tl",
+        },
+      ],
+    },
+  },
+}
