@@ -17,6 +17,7 @@ local no_dash <const>: {string:string} = {
   ["agent resume --mcp"] = "the agent reads its prompt from standard input",
   ["agent rpc --mcp"] = "rpc speaks over standard input and output",
   ["lsp --socket"] = "a Unix socket to listen on, not a file to read",
+  ["machine --keys"] = "a SQLite database, changed in place",
   ["release get -o"] = "an executable, renamed into place once verified",
   ["release launcher -o"] = "an executable, renamed into place once verified",
   ["release pin -o"] = "an executable, renamed into place once verified",

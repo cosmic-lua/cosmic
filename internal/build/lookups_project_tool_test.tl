@@ -253,7 +253,7 @@ local function test_a_call_through_a_class_value_is_a_use_of_the_method_it_calls
       assert(use:match(": cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil or
           use:match(": internal%.cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil or
           -- a link in a doc comment
-          use:match(": link cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil, use)
+          use:match(": link cosmic%.[%w_.]+ [%w_]*[.:]?add\n$") ~= nil, use)
     else
       of_the_project[#of_the_project + 1] = use
     end

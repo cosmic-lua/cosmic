@@ -6,6 +6,12 @@
 --- have it at `/machine`, their home and the directory they start in. Without a file, they have the files of the
 --- directory where the machine was started.
 ---
+--- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
+--- with its status. Then standard output has only what programs draw, and standard input what the person does there
+--- ([`Machine.host`]). What the first program writes goes to standard error. Once standard input ends, a
+--- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
+--- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
+---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
@@ -29,7 +35,7 @@
 --- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
---- - `/mnt/factotum`: your keys, without the secrets, but not in a page: `cat /mnt/factotum/README` tells how to use them.
+--- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
 ---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
@@ -44,21 +50,41 @@
 --- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, at `/n/unix`: it can then connect to each one that you
 --- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
+---
+--- `--keys <file>` runs no programs. It gives a web page the keys in the database `file` by messages ([`cosmic.factotum.page`]).
+--- `keys.mjs` starts it, in a part of the page that no program of the page can read. With `--encrypted`, the key of the file is the first
+--- 32 bytes of standard input.
 --- @public
 
 local Flags = require("cosmic.flags")
 
+--- Returns the index of the first word after the file, for the first program. Returns nil if there is none.
+local function own_words(argv: {string}, from: integer): integer?
+  local slot = from
+  while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
+    local word = argv[slot]!
+    slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+  end
+  if argv[slot] == "--" then return if argv[slot + 2] ~= nil then slot + 2 else nil end end
+  local first = argv[slot + 1]
+  if first == nil or (first:sub(1, 1) == "-" and first ~= "--") then return nil end
+  return if first ~= "--" then slot + 1 elseif argv[slot + 2] ~= nil then slot + 2 else nil end
+end
+
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [<file>]",
+  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
+    { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
+  rest = own_words,
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
+    ["--keys"] = { value = "file", about = "serve the keys in this database to a web page, and run no programs" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },

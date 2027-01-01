@@ -250,7 +250,9 @@ async function tool() {
   const slow = (word, late) => { if (late.length) { const why = `${word} loads parts that a page does not wait for (${late}): FIRST of js/generate.tl lacks a module`; if (process.env.GITHUB_REF === 'refs/heads/main') console.log(why); else assert.fail(why); } };
   const runs = [[['--version'], 0, /^cosmic /], [['-e', 'print(1 + 1)'], 0, /^2$/m], [['good.tl'], 3, /^ran\t42$/m], [['check', 'good.tl'], 0, /./], [['check', 'bad.tl'], 1, /integer/],
     [['sh', '-i'], 0, /hello/, 'echo hello\nexit\n'],
-    [['machine'], 0, /"output":"Mgo=".*"exit":0/s, '{"id":"1","start":{"words":["-e","print(1 + 1)"]}}\n', /"(exit|error)"/]];
+    [['machine'], 0, /"output":"Mgo=".*"exit":0/s, '{"id":"1","start":{"words":["-e","print(1 + 1)"]}}\n', /"(exit|error)"/],
+    // The first program, by words: it draws, and stores what it has once the page's input has ended.
+    [['machine', '/m.db', 'sh', '-c', `{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; read x < /dev/draw/$id/data; echo $PWD; exit 3; } < /dev/draw/new`], 3, /^{"id":"(\w+)","draw":{"kind":"ready"}}\n\/machine\n{"id":"\1","eof":true}\n$/, '', /"draw"/]];
   for (const [words, code, says, input, last] of runs) { assert.equal(await run(words, input, last), code, said); assert.match(said, says); slow(words[0], late); }
   // The last program of a shell takes its place, with its number, streams and directory, where the shell has nothing to do after it.
   const pid = 'cosmic -e \'print(require("cosmic.proc").pid(), require("cosmic.env").get("X"), require("cosmic.sys").getcwd())\'';

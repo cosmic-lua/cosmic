@@ -56,7 +56,7 @@ local PIECE <const> = if Wasm.here then 64 << 10 else 512 end
 --- Standard output, written only when a write does not wait, so a slow client stops no request.
 local class Events is Stream.Writer
   output: Stream.Writer
-  --- Whether a signal has arrived, after which no one needs to read.
+  --- Whether the machine ends, after which no one needs to read.
   mut over: boolean
 
   function write(self, bytes: string): (true) | (nil, Failure)
@@ -66,7 +66,7 @@ local class Events is Stream.Writer
         local ready, why = Poll.writable(1)
         if ready == nil then return nil, why end
       end
-      if self.over then return nil, Failure.new("a signal ends the machine") end
+      if self.over then return nil, Failure.new("the machine ends") end
       local put, trouble = self.output:write(bytes:sub(at, at + PIECE - 1))
       if put == nil then return nil, trouble end
     end
@@ -272,18 +272,61 @@ local class Offered
   end
 end
 
+--- Serves the keys in the database file `path` to a page, until standard input ends. `key` decrypts the file.
+local function serve_keys(path: string, key: string?, requests: Requests): (true) | (nil, Failure)
+  local events: Events = { output = Stream.to_fd(1), over = false }
+  local troubles: mut {Failure} = {}
+  Poll.run(function()
+    local keys, unopened = require("cosmic.factotum.srv").open(path, { key = key })
+    if keys == nil then
+      troubles[1] = unopened
+      return
+    end
+    local Page = require("cosmic.factotum.page")
+    -- Each user of a computer reaches its loopback. That of a page is for this program alone.
+    local served, why = Page.serve(requests, events, keys, if Wasm.here then Net.tcp("127.0.0.1", Page.PORT) else nil end)
+    if served == nil then troubles[#troubles + 1] = why end
+    local closed, unclosed = keys:close()
+    if closed == nil then troubles[#troubles + 1] = unclosed end
+  end)
+  local trouble = troubles[1]
+  if trouble ~= nil then return nil, trouble end
+  return true
+end
+
 local function run(read: verb_spec.Read): integer
-  local file, given = read.line.words[1], read.line.words[2]
+  local file, given, program = read.line.words[1], read.line.words[2], read.line.rest or {}
   if given ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes one file, given also " .. bare.shown(given))
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the options come before the file: " .. bare.shown(given) .. " is after one")
   end
   local encrypted = read.line.set["--encrypted"] == true
-  if encrypted and file == nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk")
+  local keys_file = read.line.values["--keys"]
+  if keys_file ~= nil and (file ~= nil or read.line.integers["--page"] ~= nil) then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys serves no machine: give it no disk and no --page")
+  end
+  if #program > 0 and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
+  end
+  if encrypted and file == nil and keys_file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
   local function undone(why: Failure): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
+  end
+  local requests: Requests = { input = Stream.from_fd(0), skip = nil }
+  --- Reads the key from standard input. It is not in a variable or an argument, which the programs of the machine can read.
+  local function given_key(of: string): (string | false) | (nil, Failure)
+    if not encrypted then return false end
+    local bytes, unread = Stream.read_exact(requests, KEY)
+    if bytes == nil then return nil, Failure.new("no key of " .. of .. ": " .. unread.message) end
+    return bytes
+  end
+  if keys_file ~= nil then
+    local key, unread = given_key("the keys")
+    if key == nil then return undone(unread) end
+    local served, unserved = serve_keys(keys_file, if key == false then nil else key end, requests)
+    return if served ~= nil then bare.ok else undone(unserved) end
   end
   local port = read.line.integers["--page"]
   local wanted_services = read.line.all["--service"] or {}
@@ -295,7 +338,6 @@ local function run(read: verb_spec.Read): integer
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
-  local requests: Requests = { input = Stream.from_fd(0), skip = nil }
   local sockets: string? = nil
   if Fs.stat("/n") == nil then
     -- Before the home changes to that of the disk.
@@ -309,16 +351,9 @@ local function run(read: verb_spec.Read): integer
   local keys_at = if Wasm.here then nil else require("cosmic.factotum.srv").path(Env.get) end
   local shares: Offered = { served = {}, sockets = sockets, offers = nil, keys_at = keys_at, keys = nil }
   if file ~= nil then
-    -- Not by a variable or an argument, which the programs of the machine can read.
-    local key: string? = nil
-    if encrypted then
-      local given_key, unread = Stream.read_exact(requests, KEY)
-      if given_key == nil then
-        return undone(Failure.new("no key of the disk: " .. unread.message))
-      end
-      key = given_key
-    end
-    local home, homeless = live_in(file, key)
+    local key, unread = given_key("the disk")
+    if key == nil then return undone(unread) end
+    local home, homeless = live_in(file, if key == false then nil else key end)
     if home == nil then return undone(homeless) end
   end
   if port ~= nil and page ~= nil then
@@ -338,6 +373,7 @@ local function run(read: verb_spec.Read): integer
   -- A signal ends the programs first, and then this one.
   local guard <close> = assert(Signal.guard())
   local troubles: mut {Failure} = {}
+  local status: integer = bare.ok
   Poll.run(function()
     shares:open()
     local _ <close> = Defer.new(function() shares:close() end)
@@ -349,6 +385,15 @@ local function run(read: verb_spec.Read): integer
       if drawn ~= nil then drawn:close() end
     end)
     local serving = Poll.spawn(function()
+      if #program > 0 then
+        local code, why = Machine.host(requests, events, program, screen)
+        if code == nil then
+          troubles[#troubles + 1] = why
+        else
+          status = code
+        end
+        return
+      end
       local ok, why = Machine.serve(requests, events, shares.keys, screen)
       if ok == nil then troubles[#troubles + 1] = why end
     end)
@@ -360,9 +405,14 @@ local function run(read: verb_spec.Read): integer
     end)
     local _, _ = serving:join()
     watching:cancel()
+    if #program > 0 then
+      -- What an ended program drew is out. What is left waits for a client that does not read.
+      events.over = true
+      Poll.closing(1)
+    end
   end)
   local why = troubles[1]
-  if why == nil then return 0 end
+  if why == nil then return status end
   if guard:count() > 0 then return bare.undone end
   return undone(why)
 end
@@ -371,7 +421,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },

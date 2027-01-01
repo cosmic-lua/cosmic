@@ -34,16 +34,19 @@
 ---
 ---     {"id": "", "key": {"host": "api.example.com", "value": "sk-..."}}
 ---
---- A client that makes the requests of its programs itself, such as a web page, asks for the key of each one ([`Machine.Asked`]).
+--- A web page makes the requests of its programs itself, and puts the keys in with [`cosmic.factotum.page`].
 ---
 --- Bytes are base64-encoded, because a program may write any byte. Programs run in the machine's directory and with
 --- its environment. The machine ends when its request stream ends. All running programs end with the machine, except
 --- processes left in the background by a shell on this computer.
 ---
+--- A client that only shows what programs draw needs none of this but `draw`, `act` and `eof`: [`Machine.host`] starts its first program.
+---
 --- To run commands of this computer from another one, or by files, see [`cosmic.child.srv`].
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local type Draw = require("cosmic.draw.srv")
@@ -56,9 +59,18 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
+local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
 local record Machine
+  --- What the person did, for a program that draws: a line that [`Machine.host`] reads.
+  record Act
+    --- The program's id, which each line that it draws has.
+    id: string
+    --- A JSON object.
+    act: any
+  end
+
   --- A program to start.
   record Start
     --- The words after `cosmic`.
@@ -123,40 +135,6 @@ local record Machine
     key?: string
   end
 
-  --- A request over https that the client makes itself, because its programs reach the network through the client and not
-  --- through the machine. A web page is such a client: only its browser has connections. The machine that signs must not be
-  --- the one that runs the programs if anything of that one, such as a saved copy of its memory, is within their reach.
-  ---
-  --- Programs of a machine in a page get no key: the machine only answers what the client asks about.
-  ---
-  --- The machine answers with a [`Machine.Signed`], or with an `error` if there is no key for the name that a header has.
-  record Asked
-    --- The whole address.
-    url: string
-    --- Its method, such as `GET`.
-    method: string
-    --- Its headers. The machine needs only those that can carry a key ([`Machine.Key`]).
-    headers: {string: string}
-    --- The body, which the machine needs only for a POST to an address of a [`Machine.Service`].
-    body?: string
-  end
-
-  --- What the client does with a request that it asked about.
-  record Signed
-    --- The headers to send, by lowercased name, with the key in place of its name.
-    headers: {string: string}
-    --- The answer for the program, if the request must not be sent.
-    answer?: Machine.Answer
-  end
-
-  --- An answer in place of the host's.
-  record Answer
-    --- The HTTP status.
-    status: integer
-    --- A JSON text.
-    body: string
-  end
-
   --- What a client asks of the program `id`; one of the other fields is set. Requests for a program that has ended
   --- are ignored, because the client may not know it has ended yet.
   record Request
@@ -176,11 +154,9 @@ local record Machine
     key?: Machine.Key
     --- A service that the person can sign in to, with `id` as for `key`.
     service?: Machine.Service
-    --- A request to put a key into. It is of no program: `id` is only the name of the event that answers it.
-    sign?: Machine.Asked
   end
 
-  --- What happened to the program `id`: one of `output`, `eof`, `draw`, `exit`, `error`, `sign_in` and `signed` is there.
+  --- What happened to the program `id`: one of `output`, `eof`, `draw`, `exit`, `error` and `sign_in` is there.
   record Event
     --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
@@ -199,17 +175,20 @@ local record Machine
     error?: string
     --- What to store of a sign-in. `id` is "".
     sign_in?: Machine.SignIn
-    --- What to do with the request of `sign`.
-    signed?: Machine.Signed
   end
 
 end
+
+local ACT <const> = Shape.record_of("Machine.Act")
 
 local REQUEST <const> = Shape.record_of("Machine.Request")
 
 --- Maximum bytes buffered per output for a client that stops reading, beyond what is already in flight. This holds
 --- back a flooding program so a signal takes effect soon.
 local AHEAD <const> = 1 << 16
+
+--- How long the first program may go on once its client is gone.
+local GRACE_NS <const> = Clock.seconds(5)
 
 --- The exit status of a program that cannot start, as in a shell.
 local CANNOT_START <const> = 126
@@ -239,6 +218,19 @@ local function tried(asks: function(): (true) | (nil, Failure)): (true) | (nil, 
   local trouble = troubles[1]
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Lets `screen` show what programs draw as lines of [`Machine.Event`], which `send` takes.
+local function shows(screen: Draw.Screen, send: function(lines: string))
+  screen.draws = function(id: string, drawn: {string})
+    local events: mut {string} = {}
+    for i, line in ipairs(drawn) do
+      -- The line is JSON already, and can be long.
+      events[i] = '{"id":"' .. id .. '","draw":' .. line .. "}\n"
+    end
+    send(table.concat(events))
+  end
+  screen.gone = function(id: string) send('{"id":"' .. id .. '","eof":true}\n') end
 end
 
 local class Kernel
@@ -359,14 +351,14 @@ local class Kernel
   function take(self, request: Machine.Request): (true) | (nil, Failure)
     local start, input, signal, eof = request.start, request.input, request.signal, request.eof
     local act, screen = request.act, self.screen
-    local key, service, sign = request.key, request.service, request.sign
+    local key, service = request.key, request.service
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, act ~= nil, key ~= nil, service ~= nil, sign ~= nil }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, act ~= nil, key ~= nil, service ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal, eof, act, key, service and sign")
+      return nil, Failure.new("a request has one of start, input, signal, eof, act, key and service")
     end
     if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
@@ -398,21 +390,6 @@ local class Kernel
         if key ~= nil then return keys:keep(key.host, key.value) end
         local its = service!
         return keys:serve({ name = its.name, host = its.host, code = its.code, token = its.token, how = its.how, state = its.state })
-      end)
-    elseif sign ~= nil then
-      local keys, why = self:opened()
-      if keys == nil then return nil, why end
-      -- It may wait for the service, and other requests go on meanwhile.
-      keys:runs(function()
-        local ok, unsigned = tried(function(): (true) | (nil, Failure)
-          local signed, bad = keys:sign({ url = sign.url, method = sign.method, headers = sign.headers, body = sign.body })
-          if signed == nil then return nil, bad end
-          local answer = signed.answer
-          self:tell({ id = request.id, signed = { headers = signed.headers,
-            answer = if answer ~= nil then { status = answer.status, body = answer.body } else nil end } })
-          return true
-        end)
-        if ok == nil then self:tell({ id = request.id, error = unsigned.message }) end
       end)
     elseif one ~= nil then
       one.input:close()
@@ -450,17 +427,7 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factot
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
     local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, own = own, screen = screen, refusing = nil }
-    if screen ~= nil then
-      screen.draws = function(id: string, drawn: {string})
-        local events: mut {string} = {}
-        for i, line in ipairs(drawn) do
-          -- The line is JSON already, and can be long.
-          events[i] = '{"id":"' .. id .. '","draw":' .. line .. "}\n"
-        end
-        kernel:send(table.concat(events))
-      end
-      screen.gone = function(id: string) kernel:tell({ id = id, eof = true }) end
-    end
+    if screen ~= nil then shows(screen, function(text: string) kernel:send(text) end) end
     -- If this task is killed, only this ends the keys, whose tasks would go on.
     local _ <close> = Defer.new(function()
       local keys = kernel.keys
@@ -489,6 +456,82 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factot
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Gives `screen` each line of `input` ([`Machine.Act`]), until `input` ends.
+local function hears(input: Stream.Reader, screen: Draw.Screen): (true) | (nil, Failure)
+  local lines = Stream.lines(input, math.maxinteger)
+  for line in lines:each() do
+    -- It can hold a null, which its program must get.
+    local act, unread = Shape.decode_into(line, ACT.spec, { null_value = Json.null })
+    if act == nil then return nil, Failure.within(unread, "a line of the client") end
+    local text, unsaid = Json.encode_any(act.act)
+    if text == nil then return nil, unsaid end
+    if text:sub(1, 1) ~= "{" then
+      return nil, Failure.new("a line of the client: act is a JSON object")
+    end
+    screen:act(act.id, text)
+  end
+  local trouble = lines:failure()
+  if trouble ~= nil then return nil, trouble end
+  return true
+end
+
+--- Hosts `cosmic` with `words` for a client that shows a person what is drawn at `screen`, and returns its exit
+--- status, as a shell has it. The program reads nothing from its standard input, and what it writes goes to the standard
+--- error of this process. It starts others by itself, or through `/cmd` ([`cosmic.child.srv`]).
+---
+--- `output` gets a line for each message that a program draws, and one when such a program is gone. Each line of `input` is what the
+--- person did ([`Machine.Act`]):
+---
+---     {"id": "k3f9a2xq", "draw": {"kind": "tag", "text": "home.md Get"}}
+---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
+---     {"id": "k3f9a2xq", "eof": true}
+---
+--- When this returns, every program is gone, also one that has had no `eof`. When `input` ends, the screen is gone: each program that draws reads the end, and can store its state. The first program has 5 seconds to
+--- end then, or none if nothing has drawn or opened the screen. It is the same if `input` fails. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
+--- another line. The streams must wait as those of [`Machine.serve`] do. On Linux this process can no longer be dumped or traced by its
+--- user from then on ([`sys.dumpable`]).
+function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {string}, screen: Draw.Screen): (integer) | (nil, Failure)
+  local _, _ = sys.dumpable(0)
+  -- A client that is gone must not end this process before its program has stored its state.
+  local ignored, unignored = process.ignore_sigpipe()
+  if not ignored then return nil, Failure.new(unignored) end
+  local argv, env, fds = Proc.relaunch_command(words, Env.all(), nil, false)
+  if argv == nil then return nil, env end
+  local turn = Poll.lock("machine: outside a task")
+  local drew = false
+  shows(screen, function(text: string)
+    drew = true
+    if turn:acquire() == nil then return end
+    local _ <close> = Defer.new(function() turn:release() end)
+    -- A client that is gone ends `input` too.
+    local _, _ = output:write(text)
+  end)
+  local started, unstarted = Child.start(argv, {
+    env = env, fds = fds, timeout_ns = Child.FOREVER, ends_with_parent = true, stdin = "null", stdout = 2, stderr = "inherit",
+  })
+  if started == nil then return nil, unstarted end
+  local child <close> = started
+  local trouble: Failure? = nil
+  local hearing = Poll.spawn(function()
+    local heard, why = hears(input, screen)
+    if heard == nil then trouble = why end
+    local draws = drew or next(screen.acts) ~= nil
+    screen:close()
+    if draws then local _, _ = Clock.sleep(GRACE_NS) end
+    local _, _ = child:stop(sys.SIGKILL)
+  end)
+  local result, why = child:wait()
+  -- Before the cancel, which is a failure of the read.
+  local unheard = trouble
+  Poll.shielded(function()
+    hearing:cancel()
+    ended(hearing)
+  end)
+  if unheard ~= nil then return nil, unheard end
+  if result == nil then return nil, why end
+  return Child.shell_status(result)
 end
 
 return Machine

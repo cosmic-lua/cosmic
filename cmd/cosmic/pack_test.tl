@@ -392,6 +392,7 @@ local function test_a_page_gets_what_it_runs_the_program_from(tmp: string)
   assert(assert(Fs.read(tmp .. "/again/worker_http.mjs")):find("export class Incoming", 1, true) ~= nil)
   assert(assert(Fs.read(tmp .. "/again/passkey.mjs")):find("export async function askPasskey", 1, true) ~= nil)
   assert(assert(Fs.read(tmp .. "/again/keys.mjs")):find("export class Keys", 1, true) ~= nil)
+  assert(assert(Fs.read(tmp .. "/again/disk.mjs")):find("export class Disk", 1, true) ~= nil)
   -- An app has the site's own files beside those of cosmic, and lists what a server gives.
   assert(Fs.mkdirs(tmp .. "/app/css"))
   assert(Fs.write(tmp .. "/app/css/a b.css", "p {}"))
