@@ -307,13 +307,14 @@ local function start(asked: Shells.Launch): integer?
   local mounted = Mounts.now
   for fd, open in pairs(launch.streams) do
     local input, output = open.input, open.output
-    -- The program cannot have a file of a mounted volume itself. [`Child.start`] handles its input, output and errors.
-    local own = if fd > 2 and open.fd ~= nil and mounted ~= nil and mounted.holds(open.fd) then nil else open.fd end
+    -- Only this process has a file of a mounted volume open, so the program has no such descriptor. [`Child.start`] gives it
+    -- pipes for the first three.
+    if fd > 2 and open.fd ~= nil and mounted ~= nil and mounted.holds(open.fd) then continue end
     local at: integer? = nil
-    if input ~= nil and (output == nil or (own == nil and fd == 0)) then
-      at = passage:reads(input, own)
+    if input ~= nil and (output == nil or (open.fd == nil and fd == 0)) then
+      at = passage:reads(input, open.fd)
     elseif output ~= nil then
-      at = passage:writes(output, own)
+      at = passage:writes(output, open.fd)
     end
     if at == nil then continue end
     if fd <= 2 then standard[fd] = at elseif fds[fd] == nil then fds[fd] = at end
