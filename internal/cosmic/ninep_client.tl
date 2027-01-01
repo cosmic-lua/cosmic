@@ -11,8 +11,8 @@
 --- mounted that another program than cosmic serves.
 
 local Clock = require("cosmic.clock")
-local Defer = require("cosmic.defer")
 local Connection = require("internal.cosmic.connection")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
@@ -83,15 +83,15 @@ local function is_busy(server: integer): boolean
   return alive or errno ~= sys.ESRCH
 end
 
---- The bytes of a socket, or of a WebSocket that a browser has.
+--- The bytes of a socket, of a WebSocket that a browser has, or of a connection through a proxy's TLS.
 local class Plain is Wire
   conn: Net.Conn
   fd: integer
   carried: boolean
 
   function take(self): string | false
-    -- Over TLS, the session has the bytes.
-    if self.conn.session ~= nil then return Connection.take(self.conn) end
+    -- Over TLS, its own or that of a proxy, the descriptor has the records.
+    if self.conn.session ~= nil or self.conn.fd < 0 then return Connection.take(self.conn) end
     local data, _, errno = sys.read(self.fd, CHUNK)
     if data ~= nil then return if data == "" then false else data end end
     return if errno == sys.EAGAIN or errno == sys.EINTR then "" else false end
@@ -106,8 +106,16 @@ local class Plain is Wire
   end
 end
 
-local function plain(conn: Net.Conn): Wire
-  local wire: Plain = { conn = conn, fd = conn.fd, carried = false }
+--- Returns the bytes of `conn`. Returns nil and a [`Failure`], and closes `conn`, if it has no descriptor.
+local function plain(conn: Net.Conn): (Wire) | (nil, Failure)
+  -- In a web page, `conn` has the descriptor itself.
+  local fd = if conn.fd >= 0 then conn.fd else Connection.descriptor(conn) end
+  if fd == nil then
+    local _, _ = conn:close()
+    -- TODO: take the bytes as [`piped`] does, once the task of a mount does not hold its run open.
+    return nil, Failure.new("files cannot be mounted over a connection that another computer makes with its /net")
+  end
+  local wire: Plain = { conn = conn, fd = fd, carried = false }
   return wire
 end
 
@@ -175,10 +183,10 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
       local host, port = require("internal.cosmic.ninep_address").tcp(address)
       if host == nil then return nil, port, 0 end
       local conn, why = require("cosmic.net").dial(host, port, { connect_ns = Clock.seconds(30) })
-      if conn ~= nil then wire = plain(conn) else failed = why end
+      if conn ~= nil then wire, failed = plain(conn) else failed = why end
     elseif Pages.browser then
       local conn, why = Pages.connect(address, Clock.seconds(30))
-      if conn ~= nil then wire = plain(conn) else failed = why end
+      if conn ~= nil then wire, failed = plain(conn) else failed = why end
     else
       local socket, why = require("internal.cosmic.ninep_websocket").connect(address)
       if socket ~= nil then
@@ -205,7 +213,7 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
   end
   while true do
     local conn, why = Connects.connect(address)
-    if conn ~= nil then return plain(conn) end
+    if conn ~= nil then return plain(conn)! end
     if why.kind == "cancelled" then return nil, refused(sys.EINTR) end
     if why.errno == sys.EMFILE then return nil, why.message, why.errno end
     if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
@@ -1640,8 +1648,8 @@ function ninep_client.over(conn: Net.Conn, part?: string): ninep_client.Over
   return over(conn, part or "", function(): (Wire) | (nil, string, integer)
     -- How long the program waits for one answer says nothing of files that are quiet.
     conn:set_timeout(nil)
-    if conn.carrier == nil then return plain(conn) end
-    return piped(conn)
+    if not conn:turns() then return piped(conn) end
+    return plain(conn)!
   end)
 end
 

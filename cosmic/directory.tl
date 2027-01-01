@@ -820,7 +820,8 @@ end
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
 --- program and those that it starts. `address` can also be a URL. `tcp://HOST:PORT` is a server at a host with a name, which each
 --- connection looks up ([`Net.dial`]). For the files of [`Directory.accept`], it is a `ws://` or `wss://` URL, which
---- [`WebSocket.connect`] opens, or in a web page the browser. The programs that this one starts can read the URL.
+--- [`WebSocket.connect`] opens, or in a web page the browser. Both go through the proxy that the environment names
+--- (`https_proxy` or `all_proxy`). The programs that this one starts can read the URL.
 ---
 --- What is there already is hidden meanwhile, and the directories above it need not be there. Each program connects at its
 --- first use of a file. While nobody listens at `address`, each call for a file fails; once somebody does again, the

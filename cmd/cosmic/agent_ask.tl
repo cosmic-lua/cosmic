@@ -165,7 +165,7 @@ function Ask.through(host: string, port: integer): Child.Approval?
   local proxy, _ = Url.parse(Env.get("https_proxy") or "")
   local at = if proxy ~= nil then proxy.port else nil end
   if proxy == nil or at == nil then return nil end
-  local conn, _ = Net.dial(proxy.host, at)
+  local conn, _ = Net.dial(proxy.host, at, { proxy = false })
   if conn == nil then return nil end
   local held <close> = conn
   held:set_timeout(ANSWER_NS)
