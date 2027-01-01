@@ -494,7 +494,7 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
       assert(reply.type == ninep.Rlerror and reply:int(1) == errno, ("%d %d"):format(reply.type, reply:int(1)))
     end
     is_refused(ask(ninep.encode(ninep.Tclunk, 1, { 1 })), 71)
-    assert(ask(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, "9P2000" })):str(2) == "unknown")
+    assert(ask(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, "9P1999" })):str(2) == "unknown")
     local version = ask(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, "9P2000.L" }))
     assert(version:int(1) == 8192 and version:str(2) == "9P2000.L")
     -- The attach name says which part of the tree is the root.
