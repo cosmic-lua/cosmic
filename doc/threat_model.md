@@ -222,7 +222,11 @@ Known limits:
   socket that the server can. `cosmic machine` and each `cosmic sh` serve
   commands so to what they start, at a socket in a directory that only
   the user can enter. With `cosmic agent serve`, a caller uses
-  the person's Claude account and can have programs run.
+  the person's Claude account and can have programs run. With
+  `cosmic agent serve agent`, a caller uses the person's keys, reads the
+  conversations there, and can have an agent change files in any folder
+  that the sandbox takes as its working directory. With `claude/opus`
+  there, no sandbox holds the tools.
 - **The name of a caller is not checked.** `user` in [`Directory.At`] is
   what the client says. It counts only if every caller comes through a
   program that sets it, as `cosmic machine --page` does.
