@@ -192,7 +192,7 @@ local function tail(given: Command): integer
     end
   end
   for _, name in ipairs(if #options.words == 0 then { "-" } else options.words end) do
-    local input = command:open(name)
+    local input = command:open(name, options:has("f") or options:has("F"))
     if input ~= nil then
       inputs[#inputs + 1] = input
       show(input, name)

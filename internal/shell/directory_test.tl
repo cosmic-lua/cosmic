@@ -4,9 +4,14 @@ local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
+local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Session = require("internal.shell.session")
 local Test = require("cosmic.test")
+local Volume = require("cosmic.volume")
+local served_files = require("internal.cosmic.served_files")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_server = require("internal.cosmic.volume_server")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -262,5 +267,33 @@ local function test_what_comes_out_of_a_file_of_events_is_there_at_once(tmp: str
     end))
     local got = sh(tmp, "cat w/event | { read line; echo got $line > w/heard; cat; }")
     assert(got == "two\n0", got)
+  end)
+end
+
+--- A short file of a served disk is read with one question, and a longer one is opened.
+local function test_the_files_of_a_served_disk_are_read(tmp: string)
+  local function prints(line: string, wanted: string)
+    local got = sh(tmp, line)
+    assert(got == wanted, ("%s\n  must print: %q\n  prints:     %q"):format(line, wanted, got))
+  end
+  Poll.run(function()
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    local _ <close> = assert(volume_server.serve(volume.files))
+    assert(volume_calls.mount(served_files.at(volume.files.served!), tmp .. "/w"))
+    assert(Fs.mkdirs(tmp .. "/v/d"))
+    assert(Fs.write(tmp .. "/v/short", "a\nb\n"))
+    assert(Fs.write(tmp .. "/v/empty", ""))
+    assert(Fs.symlink("short", tmp .. "/v/link"))
+    for _, size in ipairs({ 65535, 65536, 65537, 200000 }) do
+      local name = "long" .. tostring(size)
+      assert(Fs.write(tmp .. "/v/" .. name, ("x"):rep(size)))
+      prints(("cat w/%s | wc -c; wc -c < w/%s; cp w/%s w/copy; cmp w/%s w/copy"):format(name, name, name, name), ("%d\n%d\n0"):format(size, size))
+    end
+    prints("cat w/short w/empty w/link; grep b w/short w/link; cp w/empty w/copy; cat w/copy", "a\nb\na\nb\nw/short:b\nw/link:b\n0")
+    prints("cat w/none", "cat: w/none: No such file or directory\n1")
+    prints("cat w/d", "cat: w/d: Is a directory\n1")
+    -- What is added later is read too.
+    prints(": > out; tail -f w/short > out & until grep -q b out; do sleep 0.01; done; echo c >> w/short; until grep c out; do sleep 0.01; done; kill $!", "c\n0")
   end)
 end
