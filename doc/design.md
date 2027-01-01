@@ -287,7 +287,10 @@ On a computer, the person's own keys are a service,
 proxy of the same kind, which asks the database at each connection. All
 programs of the machine have the variables of that proxy. A machine that
 gets keys from its client starts another proxy, which has both kinds of
-keys and does not go through the first one.
+keys and does not go through the first one. The service also signs the
+person in to GitHub by OAuth's device flow, when a program writes the
+host to its file `signin`. It renews the token when a connection needs
+it, in a transaction, so that only one process renews.
 
 The client can also name services that the person signs in to
 ([`internal/cosmic/machine_sign_ins.tl`]). A program then makes the

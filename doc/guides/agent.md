@@ -65,7 +65,8 @@ the name of a host, such as `api.example.com`. The programs of
 
 `cosmic agent key github` signs in to GitHub with a code, so the agent
 can push branches and open pull requests as you where cosmic's GitHub
-App is installed. Pass `--app ID` to use an App of yours instead, by its
+App is installed. The programs of `cosmic machine` can use this sign-in
+too, by the name `key:api.github.com`. Pass `--app ID` to use an App of yours instead, by its
 client id, with device flow on.
 
 A key in the environment comes first. With no key, the agent stops

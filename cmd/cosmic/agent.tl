@@ -120,7 +120,6 @@ local KeyWords = require("cmd.cosmic.agent_key_words")
 local Factotum = require("cosmic.factotum.srv")
 local Keys = require("cosmic.agent.keys")
 local Oauth = require("cosmic.oauth")
-local GithubSignIn = require("cosmic.agent.github_sign_in")
 local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Child = require("cosmic.child")
@@ -2778,29 +2777,23 @@ local function mark_run(r: Run, mode: string): boolean
   return true
 end
 
---- `cosmic agent key github`: signs in to GitHub by code and saves the sign-in to `path`. Uses the GitHub App with
---- client id `given`, or cosmic's own.
+--- `cosmic agent key github`: signs in to GitHub by code, and keeps the sign-in with the person's keys. Uses the GitHub App
+--- with client id `given`, or cosmic's own.
 local function github_key(r: Run, path: string, given?: string): integer
-  local client = given or GithubSignIn.CLIENT
-  if not GithubSignIn.is_client(client) then
+  if given ~= nil and (#given < 8 or #given > 100 or given:find("[^%w.]") ~= nil) then
     r.complain("key: --app takes the client id of a GitHub App, such as Iv23li... " ..
         "(one of yours from https://github.com/settings/apps, with device flow enabled and write access to Contents and Pull requests)")
     return bare.refused
   end
-  local got, refused = GithubSignIn.ask(client, { timeout_ns = Clock.seconds(30) }, function(code: string, url: string)
+  local signed, refused = Keys.sign_in(path, function(code: string, url: string)
     r.io.err(KeyWords.code(code) .. url .. KeyWords.WAITS)
-  end)
-  if got == nil then
+  end, given)
+  if signed == nil then
     r.complain("key: " .. tostring(refused) .. "; nothing is kept")
     return bare.undone
   end
-  local saved, unsaved = Keys.change_sign_in(path, function(_: string): string return got end)
-  if saved == nil then
-    r.complain("key: " .. tostring(unsaved))
-    return bare.undone
-  end
-  return bare.written(r.complain, r.io.out("Signed in, kept in " .. path .. ". Agents push branches and open pull requests as you, " ..
-      "where the App is installed" .. (if client == GithubSignIn.CLIENT then ": " .. GithubSignIn.INSTALL else "." end) ..
+  return bare.written(r.complain, r.io.out("Signed in, kept in " .. Keys.place(path) .. ". Agents push branches and open pull requests as you, " ..
+      "where the App is installed" .. (if given == nil then ": " .. Factotum.GITHUB.install else "." end) ..
       "\nThe agent's sandboxed tools cannot read it.\n"))
 end
 
@@ -2823,11 +2816,6 @@ local function key(r: Run, got: Flags.Parsed): integer
       r.complain("key: " .. tostring(why))
       return bare.undone
     end
-    local signed, unread = Keys.sign_in(path)
-    if signed == nil then
-      r.complain("key: " .. tostring(unread))
-      return bare.undone
-    end
     local place = Keys.place(path)
     local named: mut {string: boolean} = {}
     for name, host in pairs(Keys.HOSTS) do
@@ -2844,9 +2832,9 @@ local function key(r: Run, got: Flags.Parsed): integer
       lines[#lines + 1] = KeyWords.row(name, if (r.io.env(variable) or "") ~= "" then "set by " .. variable
         elseif kept[Keys.HOSTS[name]!] ~= nil then "kept in " .. place else "" end)
     end
-    lines[#lines + 1] = KeyWords.row(Keys.GITHUB, if (r.io.env("GITHUB_TOKEN") or "") ~= "" then "set by GITHUB_TOKEN"
+    lines[#lines + 1] = KeyWords.row(Keys.GITHUB, if (r.io.env("GITHUB_TOKEN") or "") ~= "" and r.io.env("GITHUB_TOKEN") ~= Factotum.GITHUB.value then "set by GITHUB_TOKEN"
       elseif (r.io.env("GITHUB_APP_CLIENT_ID") or "") ~= "" then "set by GITHUB_APP_CLIENT_ID"
-      elseif signed ~= "" then "signed in, kept in " .. path else "" end)
+      elseif kept[Keys.HOSTS["github"]!] == "oauth" then "signed in, kept in " .. place else "" end)
     for _, host in ipairs(others) do
       lines[#lines + 1] = KeyWords.row(host, "kept in " .. place)
     end
@@ -2867,12 +2855,7 @@ local function key(r: Run, got: Flags.Parsed): integer
       r.complain("key: " .. tostring(why))
       return bare.undone
     end
-    local there = kept[host] ~= nil
-    if provider == Keys.GITHUB then
-      local signed, _ = Keys.sign_in(path)
-      there = signed ~= "" or kept[host] == "header"
-    end
-    if there then
+    if kept[host] ~= nil then
       r.complain(KeyWords.there(provider))
       return bare.undone
     end
@@ -3111,24 +3094,6 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   worker = worker, outgoing = outgoing, key = key, model = model,
 }
 
---- Returns a GitHub token from the sign-in saved in `path`. If the token expires soon, refreshes it and saves it to
---- `path` first, because it holds the credential needed for the next refresh.
-local function github_token(path: string): (string) | (nil, Failure)
-  -- Read without locking when nothing needs to be written; the directory may be read-only.
-  local now, _ = Keys.sign_in(path)
-  local lasting = GithubSignIn.lasting(now or "")
-  if lasting ~= nil then return lasting end
-  local token = ""
-  local kept, why = Keys.change_sign_in(path, function(before: string): (string) | (nil, Failure)
-    local got, refused = GithubSignIn.fresh(before, { timeout_ns = Clock.seconds(10) })
-    if got == nil then return nil, refused end
-    token = got.token
-    return got.kept
-  end)
-  if kept == nil then return nil, why end
-  return token
-end
-
 --- Returns `io` with `env` supplying the keys saved by `cosmic agent key` for any provider without a credential in
 --- `io.env`. They are not added to the process environment, so child processes do not inherit them, even under
 --- `--sandbox off`.
@@ -3170,12 +3135,12 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
   local function github(): string?
     if asked then return token end
     asked = true
-    local got, refused = github_token(path)
-    if got == nil then
-      complain(tostring(refused) .. "; this run goes on without GitHub (cosmic agent key github --clear, then cosmic agent key github signs in again)")
+    local got, refused = Keys.github(path)
+    if got == nil or got == false then
+      complain((if got == nil then tostring(refused) else "the sign-in to GitHub has ended" end) .. "; this run goes on without GitHub (cosmic agent key github --clear, then cosmic agent key github signs in again)")
     end
-    token = got
-    return got
+    token = if got == nil or got == false then nil else got end
+    return token
   end
   return { ...io, env = function(name: string): string?
     if name == KEPT then return table.concat(names, " ") end

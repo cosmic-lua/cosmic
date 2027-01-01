@@ -207,7 +207,7 @@ Known limits:
   `COSMIC_CA_ROOTS` widens the default to every root in Mozilla's store.
   Whoever sets the program's environment chooses what it trusts.
 - **Some clients are classical by default:** [`cosmic.github`],
-  [`cosmic.github_device`], and [`cosmic.tailnet`] to its DERP relays. A
+  [`cosmic.github_device`], the sign-in of [`cosmic.factotum.srv`], and [`cosmic.tailnet`] to its DERP relays. A
   recording of such a session is open to a future quantum computer when
   the server offers no hybrid.
 - **A caller can turn checks off.** `verify = false` checks no chain and
@@ -307,6 +307,7 @@ stand ([`doc/landing.md`]).
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/declarations_test.tl`]: ../core/declarations_test.tl
 [`core/sandbox_rules.c`]: ../core/sandbox_rules.c
+[`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
 [`cosmic.github_device`]: ../cosmic/github_device.tl
 [`cosmic.github`]: ../cosmic/github.tl

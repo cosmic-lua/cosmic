@@ -226,6 +226,14 @@ local class Offered
     for name, value in pairs(env) do
       assert(sys.setenv(name, value))
     end
+    local tokens, unread = keys:tokens()
+    if tokens == nil then return nil, unread end
+    -- A credential that the person set comes first.
+    if (Env.get("GITHUB_TOKEN") or "") .. (Env.get("GH_TOKEN") or "") .. (Env.get("GITHUB_APP_CLIENT_ID") or "") == "" then
+      for name, value in pairs(tokens) do
+        assert(sys.setenv(name, value))
+      end
+    end
     self:shares(keys)
     return served
   end
