@@ -256,7 +256,7 @@ local record machine_page
   type Given = Given
   --- What the server calls as it starts and ends ([`Server.ServeSpec`]).
   record Hooks
-    on_start: function(): true
+    on_start: function(): (true) | (nil, Failure)
     on_end: function()
   end
 end

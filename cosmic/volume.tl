@@ -70,6 +70,7 @@ local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Measured = require("internal.cosmic.measured")
+local type MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
 local Packed = require("internal.cosmic.packed")
 local served_files = require("internal.cosmic.served_files")
@@ -78,6 +79,9 @@ local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
 local volume_history = require("internal.cosmic.volume_history")
 local Wasm = require("internal.cosmic.wasm")
+
+--- How long an open with [`Volume.OpenOptions.exclusive`] waits for a program that ends now and still has the volume.
+local TAKEN <const> = 2000000000
 
 --- Count of in-memory volumes this process created, used to tell their files apart.
 local in_memory = 0
@@ -88,6 +92,8 @@ local class Open
   files: volume_files.VolumeFiles
   --- Whether the volume is closed.
   mut closed: boolean
+  --- Whether another object has the database too, and closes it.
+  borrows: boolean
 
   --- Mounts the volume's root at `directory`, an absolute path, for this process. The parent directory must exist.
   --- `directory` itself does not need to exist; if it does, it is hidden while the volume is mounted. A volume can be
@@ -139,12 +145,15 @@ local class Open
   end
 
   --- Returns the volume as it was at snapshot `id`, which you can mount beside the current volume to read. Any write
-  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. Fails on an in-memory
-  --- volume and on one opened with [`OpenOptions.exclusive`].
+  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. That of a volume in memory, or
+  --- of one opened with [`OpenOptions.exclusive`], can be read until this volume is closed, and by this process alone.
   function at(self, id: integer): (Volume.Open) | (nil, Failure)
     local source = self.files.source
     if source == nil then
-      return nil, Failure.new("a volume in memory, or opened with `exclusive`, is not shown as it was: restore the snapshot")
+      if self.closed then return nil, Failure.new("the volume is closed") end
+      local files, missing = volume_history.beside(self.files, id)
+      if files == nil then return nil, missing end
+      return { files = files, closed = false, borrows = true }
     end
     local key = self.files.key
     local db, why = Sqlite.open(Mounts.first(source), { writable = true, schema = volume_files.Files, key = key })
@@ -156,7 +165,7 @@ local class Open
     end
     -- Give the snapshot a distinct device number so its files are not mistaken for today's, whatever number they
     -- share.
-    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id, key), closed = false }
+    return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id, key), closed = false, borrows = false }
   end
 
   --- Writes a copy of the whole volume, including its snapshots, to the new file `path`, as of one moment
@@ -171,9 +180,11 @@ local class Open
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
+    if self.borrows and self.files.snapshot == nil then return true end
     volume_calls.close(self.files)
     local _ = volume_calls.unmount(self.files)
     self.files.key = nil
+    if self.borrows then return volume_history.leave(self.files) end
     return self.files.db:close()
   end
 
@@ -181,6 +192,9 @@ local class Open
     local _, _ = self:close()
   end
 end
+
+--- The volumes that no other program can open, by their files, which [`Volume.mounted`] finds.
+local own: mut {MountedFiles.Files: Open} = setmetatable({}, { __mode = "k" })
 
 local record Volume
   --- An open volume returned by [`Volume.open`].
@@ -212,7 +226,9 @@ local function volume_of(db: volume_files.Files, path: string?, log: string?, de
     local _, _ = db:close()
     return nil, why
   end
-  return { files = files, closed = false }
+  local volume: Open = { files = files, closed = false, borrows = false }
+  if path == nil then own[files] = volume end
+  return volume
 end
 
 --- Opens the volume in the database file `path`, creating it if it does not exist. Refuses a database used for
@@ -221,8 +237,15 @@ end
 function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (nil, Failure)
   local key = if opts ~= nil then opts.key else nil end
   local alone = opts ~= nil and opts.exclusive == true
-  local opened, why = Sqlite.open(path, { writable = true, exclusive = alone, schema = volume_files.Files, key = key })
-  if opened == nil then return nil, why end
+  local opened, why = Sqlite.open(path, {
+    writable = true, exclusive = alone, schema = volume_files.Files, key = key, busy_timeout_ns = if alone then TAKEN else nil end,
+  })
+  if opened == nil then
+    if alone and why.code == Sqlite.BUSY then
+      return nil, Failure.coded("another program has the volume open", Sqlite.BUSY, nil, nil, path)
+    end
+    return nil, why
+  end
   local db = opened
   local function refused(trouble: Failure): (nil, Failure)
     local _, _ = db:close()
@@ -260,11 +283,17 @@ function Volume.memory(): (Volume.Open) | (nil, Failure)
 end
 
 --- Opens the volume that is mounted at `directory` once more, such as one that this program has from its parent, with its key. Close
---- it, as one of [`Volume.open`]: the mount stays. Returns nil and a Failure if no volume is mounted there, if it is locked, or
---- if it belongs to one process alone (in memory, or opened with [`OpenOptions.exclusive`]).
+--- it, as one of [`Volume.open`]: the mount stays. Returns nil and a Failure if no volume is mounted there, or if it is locked.
+---
+--- A volume that belongs to this process alone (in memory, or opened with [`OpenOptions.exclusive`]) cannot be opened twice. For
+--- one of those, the volume returned uses the open one, and ends with it.
 function Volume.mounted(directory: string): (Volume.Open) | (nil, Failure)
   local files = volume_calls.mounted(directory)
   local source = if files ~= nil then files.source else nil end
+  local alone = if files ~= nil then own[files] else nil end
+  if alone ~= nil and not alone.closed then
+    return { files = alone.files, closed = false, borrows = true }
+  end
   if files == nil or source == nil then
     return nil, Failure.new("no volume with a file of its own is mounted here", directory)
   end
@@ -336,7 +365,7 @@ local function inherit(text: string)
       -- A volume's file can lie inside another volume that is locked.
       if opened == nil and not bare and not locked then error(why) end
       locked = locked or opened == nil
-      volume = opened or { files = volume_files.locked(path, id), closed = false }
+      volume = opened or { files = volume_files.locked(path, id), closed = false, borrows = false }
       if opened ~= nil and id ~= nil then
         local past = assert(volume:at(id))
         assert(volume:close())

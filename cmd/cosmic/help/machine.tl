@@ -4,7 +4,8 @@
 ---
 --- If you pass a file, it is the machine's disk: a volume ([`cosmic.volume`]), created if it does not exist. Programs
 --- have it at `/machine`, their home and the directory they start in. Without a file, they have the files of the
---- directory where the machine was started.
+--- directory where the machine was started. On a computer, only the machine opens the file, and gives its files to the programs: no
+--- other program, and no second machine, can open it meanwhile.
 ---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
@@ -29,6 +30,8 @@
 --- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]), but not with `--listen`. It is always that of this
 ---   machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
+--- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), but not in a page. A program makes a snapshot:
+---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, but not in a page: `cat /mnt/factotum/README` tells how to use them.
 ---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
