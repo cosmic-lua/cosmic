@@ -648,7 +648,8 @@ end
 ---
 --- This says what a program finds by its paths, not what it may do: it can still connect to the socket of a service, whose
 --- name is the system's, and a program that is not cosmic's, or that a policy holds, finds all that the system has. To
---- start one under a policy, `old` must have the directories of the system that it needs, such as `/usr` and `/lib`.
+--- start one under a policy, `old` must have the directories of the system that it needs, such as `/usr` and `/lib`,
+--- by their own names, and the one it starts in.
 ---
 --- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
 ---
