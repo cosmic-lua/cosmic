@@ -10,7 +10,8 @@
 ---
 --- - `clone`: each open of it takes a new id, and opens the `ctl` of that id.
 --- - `ID/ctl`: a read gives the id. A write of `connect PATH` connects to the socket at that path, which begins with `/`, and
----   fails if nobody listens there. An id connects once: open `clone` again for another connection.
+---   fails if nobody listens there. An id connects once: open `clone` again for another connection. A write of `hangup` ends the connection at
+---   once, also for a program that waits for the other end to take its bytes.
 --- - `ID/data`: opens after `connect`. A read gives what the other end says, and a write goes to it. The other end sees that
 ---   no more comes when the last program that had `data` open to write closes it, and nobody can open it to write after that.
 ---   So a shell that writes more than once keeps it open: `exec 3> data`.
@@ -78,7 +79,11 @@ local class Link
   --- Takes one line of `ctl`.
   function take(self, name: string, value: string): (true) | (nil, Failure)
     if name == "connect" then return self:connect(value) end
-    return nil, Failure.new("ctl takes connect, not " .. name)
+    if name == "hangup" then
+      self:close()
+      return true
+    end
+    return nil, Failure.new("ctl takes connect and hangup, not " .. name)
   end
 
   --- Opens `data`.
@@ -187,15 +192,27 @@ local function carry(near: Net.Conn, folder: string, path: string): (true) | (ni
   if to == nil then return nil, mute end
   local asks = Poll.spawn(function()
     local _to <close> = Defer.new(function() close(to) end)
-    local _, _ = Stream.copy(near, Stream.to_fd(to))
+    if Stream.copy(near, Stream.to_fd(to)) ~= nil then return end
+    -- The next write of the near program fails, and it can still read the answer. A write that waits for room goes on only
+    -- once what came before it is taken.
+    local _, _ = near:shutdown("read")
+    repeat
+      local got, _ = near:read()
+    until got == nil or got == false
   end)
-  -- This does not wait for the task, because nothing can in a task that is killed.
-  local _asks <close> = Defer.new(function() asks:cancel() end)
-  local answered, why = Stream.copy(Stream.from_fd(from), near)
-  if answered == nil then
+  -- A write that waits for the far end goes on until the connection ends. This does not wait for the task, because nothing
+  -- can in a task that is killed.
+  local _asks <close> = Defer.new(function()
+    asks:cancel()
+    local _, _ = sys.write(ctl, "hangup\n")
+  end)
+  local answer = Stream.from_fd(from)
+  while true do
+    local got, lost = answer:read()
+    if got == nil then return nil, lost end
+    if got == false then break end
     -- The near program may leave before it has the whole answer.
-    if why.errno == sys.EPIPE or why.errno == sys.ECONNRESET then return true end
-    return nil, why
+    if near:write(got) == nil then return true end
   end
   local _, _ = near:shutdown("write")
   local _, _ = asks:join()

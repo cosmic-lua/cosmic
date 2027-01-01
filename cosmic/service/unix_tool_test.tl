@@ -100,10 +100,11 @@ local function relayed(tmp: string, unix: string, at: string, does: function(nea
   local started = Test.cosmic({ tmp .. "/relay.tl" }, { cwd = tmp, stderr = "capture", timeout_ns = PATIENCE })
   local relay = assert(Child.start(started.argv, started.options))
   local last = Clock.monotonic_ns() + Clock.seconds(8)
-  while Fs.stat(near_at) == nil and Clock.monotonic_ns() < last do
-    assert(Clock.sleep(Clock.ms(5)))
-  end
   local near, why = Net.connect(Net.unix(near_at))
+  while near == nil and Clock.monotonic_ns() < last do
+    assert(Clock.sleep(Clock.ms(5)))
+    near, why = Net.connect(Net.unix(near_at))
+  end
   if near ~= nil then
     local _ <close> = near
     near:set_timeout(PATIENCE)
@@ -156,12 +157,70 @@ local function test_a_relay_goes_on_after_the_far_end_is_silent(tmp: string)
   end)
 end
 
+--- A signal ends a relay whose far end takes no bytes.
+local function test_a_relay_ends_as_it_waits_to_write(tmp: string)
+  served(tmp, function(unix: string, listener: Net.Listener, at: string)
+    local far: Net.Conn? = nil
+    local said = relayed(tmp, unix, at, function(near: Net.Conn)
+      far = assert(listener:accept(PATIENCE))
+      near:set_timeout(Clock.seconds(1))
+      assert(near:write(("x"):rep(8 << 20)) == nil, "somebody takes the bytes")
+    end)
+    assert(said == "", said)
+    assert(assert(far):close())
+  end)
+end
+
+--- A program learns that the far end takes no more, and still has its answer.
+local function test_a_relay_says_that_nobody_reads(tmp: string)
+  served(tmp, function(unix: string, listener: Net.Listener, at: string)
+    local said = relayed(tmp, unix, at, function(near: Net.Conn)
+      local far <close> = assert(listener:accept(PATIENCE))
+      assert(far:shutdown("read"))
+      local put, why = near:write(("x"):rep(8 << 20))
+      assert(put == nil and why.kind ~= "timeout", tostring(why))
+      assert(far:write("answer"))
+      assert(near:read() == "answer")
+    end)
+    assert(said == "", said)
+  end)
+end
+
+--- An answer that is cut off is not a whole one.
+local function test_a_relay_says_that_the_files_are_gone(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  Poll.run(function()
+    local files <close> = assert(Directory.serve(tmp .. "/unix", Unix.open()))
+    local listener <close> = assert(Net.listen(Net.unix(tmp .. "/far.sock")))
+    local said = relayed(tmp, tmp .. "/unix", tmp .. "/far.sock", function(near: Net.Conn)
+      local far <close> = assert(listener:accept(PATIENCE))
+      assert(far:write("part"))
+      assert(near:read() == "part")
+      files:close()
+      assert(near:read() == false)
+    end)
+    assert(said:find("^unix: ") ~= nil, said)
+  end)
+end
+
 local function test_a_relay_says_why_nobody_answers(tmp: string)
   served(tmp, function(unix: string, _: Net.Listener, _: string)
     local said = relayed(tmp, unix, tmp .. "/none.sock", function(near: Net.Conn)
       assert(near:read() == false)
     end)
     assert(said:find("none.sock", 1, true) ~= nil, said)
+  end)
+end
+
+local function test_hangup_ends_the_connection(tmp: string)
+  served(tmp, function(unix: string, listener: Net.Listener, at: string)
+    local ctl = clone(unix)
+    assert(sys.write(ctl, "connect " .. at .. "\n"))
+    local far <close> = assert(listener:accept(PATIENCE))
+    far:set_timeout(PATIENCE)
+    assert(sys.write(ctl, "hangup\n"))
+    assert(far:read() == false)
+    assert(sys.close(ctl))
   end)
 end
 
