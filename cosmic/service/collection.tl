@@ -263,7 +263,7 @@ local record Collection
 end
 
 --- Opens the collection in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are
---- missing. `files` says which files an entry has. One of them is `ctl`, which `clone` opens: it must have the function `open` ([`Directory.File`]). `beside` are
+--- missing. `files` says which files an entry has. They must include `ctl`, which `clone` opens. `ctl` must have the function `open` ([`Directory.File`]), or an open of `clone` raises. `beside` are
 --- parts of the service itself, by names that are no ids: with no digit, say. Returns nil and a Failure if the database cannot be opened, or if it is not one of this
 --- module.
 function Collection.open(path: string, files: Collection.Files, beside?: {string: Service.At}): (Collection.Open) | (nil, Failure)
@@ -342,6 +342,7 @@ function Collection.open(path: string, files: Collection.Files, beside?: {string
     }
   end
 
+  --- Returns the file `clone`: each open of it begins an entry, and opens the `ctl` of that entry.
   local function clone(inner: string, user: string): Directory.File?
     if inner ~= "" then return nil end
     return { mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
