@@ -23,8 +23,8 @@
 --- One function says what is at a path, and what is there says by its functions what it can do ([`Directory.File`]). A
 --- call that it has no function for is refused, and the file's permission bits say so, but for one with `open`.
 ---
---- - `read` is called once for each time that a program opens the file to read it or to change a part of it, which so sees
----   one moment of it.
+--- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it, and for
+---   each open that writes and keeps what is there.
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
 ---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
