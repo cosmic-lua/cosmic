@@ -45,8 +45,8 @@
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
 --- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
---- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), but not in a page. A program makes a snapshot:
----   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself.
+--- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]). A program makes a snapshot:
+---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
 ---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
