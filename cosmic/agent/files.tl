@@ -91,7 +91,7 @@ local type Worker = require("cosmic.agent.worker")
 --- The conversations of a program, as [`Files.open`] gives them.
 local class Set
   --- What is at a path, for [`Directory.serve`].
-  at: function(path: string): Directory.File?
+  at: Service.At
   --- Ends the tasks that read the logs, and waits for them.
   ends: function()
 
@@ -243,8 +243,8 @@ local record Held
   close: function()
   --- Whether it is there only while an answer is to come.
   mut started: boolean
-  --- Whether it has calls of an agent that answers elsewhere.
-  mut calls: boolean
+  --- The requests of an agent that answers elsewhere that it has not answered, by their ids.
+  calls: mut {string: boolean}
   --- Why each answer ended, or "".
   ended: Channel.Queue<string>
 end
@@ -310,6 +310,8 @@ local class Talk
   mut answering: boolean
   mut halted?: string
   mut clears: boolean
+  --- Whether one answer ends now, and the next one begins without an end of the loop.
+  mut steering: boolean
   --- Why the last answer has no normal end.
   mut ending?: string
   --- The lock of the writes to the database.
@@ -878,8 +880,6 @@ local class Talk
       self:asks_no_more()
       local failure = if why ~= nil then Failure.new(why) else nil end
       self.ending = why
-      local held = self.held
-      if held ~= nil then held.calls = false end
       if current ~= nil then current:finish(failure) end
       self:rest_tools()
       return self:commit(at)
@@ -922,7 +922,12 @@ local class Talk
       local held, _ = self:loop()
       -- Without a loop, the service is told that the tools are gone.
       if held == nil then break end
-      held.calls = true
+      local message, _ = Json.decode_object(line)
+      if message ~= nil and message["id"] ~= nil then
+        held.calls[tostring(message["id"])] = true
+      elseif message ~= nil and message["method"] == "notifications/cancelled" then
+        held.calls[tostring((Json.object_of(message["params"]) or {})["requestId"])] = nil
+      end
       held.link.send(assert(Json.encode({ mcp = line })))
     end
     local cancelled = Clock.sleep(0) == nil
@@ -1030,7 +1035,7 @@ local class Talk
 
   --- Has the program at `link` run the loop. `close` ends the link.
   function holds(self, link: Loop.Link, close: function(), started: boolean): Held
-    local held: Held = { link = link, close = close, started = started, calls = false, ended = Channel.new() }
+    local held: Held = { link = link, close = close, started = started, calls = {}, ended = Channel.new() }
     self.held = held
     self.came:notify_all()
     self:spawn(function()
@@ -1046,7 +1051,7 @@ local class Talk
       if self.held == held then self.held = nil end
       -- The calls that it was at have no answer. The service is told so by the end of the file.
       local server = self.server
-      if held.calls and server ~= nil then
+      if next(held.calls) ~= nil and server ~= nil then
         server:cancel()
         local _, _ = server:join()
         self:reopen_tools()
@@ -1108,6 +1113,7 @@ local class Talk
       end
       self:says(kind, fields)
     elseif line ~= nil then
+      held.calls[tostring(message["id"])] = nil
       local fd = self.tools
       if fd ~= nil then Loop.link(fd).send(line) end
     elseif message["leaves"] == true then
@@ -1335,6 +1341,8 @@ local class Talk
   --- Begins the answers to the texts that came meanwhile, and returns them.
   function steers(self): {string}
     local out: mut {string} = {}
+    self.steering = true
+    local _ <close> = Defer.new(function() self.steering = false end)
     while self.halted == nil do
       local next_one = self.asked[1]
       -- One with an image waits: the model gets images only with a text of their own.
@@ -1344,7 +1352,8 @@ local class Talk
       local done, why = self:end_answer()
       if done ~= nil then done, why = self:begin_answer() end
       if done == nil then self.halted = tostring(why) end
-      out[#out + 1] = next_one.text
+      -- A stop can come while the lines are written.
+      if self.halted == nil then out[#out + 1] = next_one.text end
     end
     return out
   end
@@ -1360,13 +1369,14 @@ local class Talk
     for _, one in ipairs(self.asked) do
       one.dropped = one.dropped or STOPPED
     end
-    if self.current ~= nil then
+    local answers = self.current ~= nil or self.steering
+    if answers then
       self.halted = self.halted or STOPPED
       self:tell_stop()
     end
     if not clears then return true end
     -- The answer that runs can still add a message, and is cleared again at its end. This program can end before that.
-    self.clears = self.current ~= nil
+    self.clears = answers
     return ApiAnswers.clear(self.options.db, self.id)
   end
 
@@ -1652,7 +1662,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
       turn = Poll.lock("a conversation is used outside a task"), asked = {}, last = nil, current = nil, following = false,
       closed = false, deleted = false, archived = kept ~= nil and kept.archived, used = kept ~= nil,
       at = read, blocks = {}, words = {}, began = nil, logged = logged or 0, taken = if kept ~= nil then kept.settled else 0 end, grown = Poll.notifier(), readers = 0, questions = {}, confirms = confirms, confirming = {}, tasks = {},
-      drafts = {}, answering = false, halted = nil, clears = false, ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
+      drafts = {}, answering = false, halted = nil, clears = false, steering = false, ending = if kept ~= nil then kept.ending else nil end, writing = Poll.lock("a conversation is used outside a task"), held = nil, came = Poll.notifier(), starting = Poll.lock("a conversation is used outside a task"), lines = 0, turns = 0, tools = nil, server = nil, opening = Poll.lock("a conversation is used outside a task"),
     }
     talks[id] = made
     ids[#ids + 1] = id
@@ -1689,7 +1699,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     return Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       local id, dry = Rand.id()
       if id == nil then return nil, dry end
-      return files_of(add(id))["ctl"]!("")!.open!(how)
+      return files_of(add(id))["ctl"]!("", "")!.open!(how)
     end })
   end
   local decides = Service.control(function(): string return "" end, function(name: string, value: string): (true) | (nil, Failure)
@@ -1704,7 +1714,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     return talk:decide(name, call, words or "")
   end)
   local confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-    local ctl, unopened = assert(decides("")).open!(how)
+    local ctl, unopened = assert(decides("", "")).open!(how)
     if ctl == nil then return nil, unopened end
     return confirms:open(assert(ctl.write))
   end })

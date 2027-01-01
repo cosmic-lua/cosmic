@@ -24,7 +24,7 @@
 ---     {"stored":true}         a message is in the database
 ---     {"steers":true}         asks which texts came meanwhile
 ---     {"ended":true,"why":W}  the answer is over. `why` is "" if it did not fail
----     {"mcp":LINE}            the answer to a message
+---     {"mcp":LINE,"id":ID}    the answer to the request ID
 
 local type Agent = require("cosmic.agent")
 local ApiAnswers = require("cosmic.agent.api_answers")
@@ -201,7 +201,7 @@ function Loop.serve(link: Loop.Link, files: Loop.FilesOf, options: Loop.Options)
               local one, _ = lines:receive()
               return if one is string then one else nil end
             end,
-            send = function(said: string) send({ mcp = said }) end,
+            send = function(said: string, number: Json.Value) send({ mcp = said, id = number }) end,
           }, { tools = options.tools or Tools.all(), worker = makes(), cwd = options.cwd, db = options.db, session = options.id })
         end)
       end

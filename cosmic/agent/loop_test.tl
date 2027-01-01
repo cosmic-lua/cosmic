@@ -212,6 +212,37 @@ local function test_a_program_that_comes_late(tmp: string)
   end, true)
 end
 
+--- A stop that comes while the lines between two answers wait for the database.
+local function test_a_stop_between_two_answers(tmp: string)
+  local text_reply = agent_fixture.text_reply
+  machine(tmp, { text_reply("one"), text_reply("never said") }, function(_: AgentService.Turn): (true) | (nil, Failure)
+    return nil, Failure.new("nobody asks this")
+  end,
+    function(m: Machine)
+      local id = begin(m.at, "model opus\n")
+      local talk <const> = m.at .. "/" .. id
+      local link = Loop.link(assert(sys.open(talk .. "/loop", sys.O_RDWR)))
+      assert(Fs.write(talk .. "/cons", "a"))
+      assert(assert(link.receive()):find('"answer"', 1, true) ~= nil)
+      assert(Fs.write(talk .. "/cons", "b"))
+      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+      local stop: Poll.Task? = nil
+      assert(db:transact(function(): true
+        link.send('{"steers":true}')
+        assert(Clock.sleep(Clock.ms(10)))
+        stop = Poll.spawn(function() assert(Fs.write(talk .. "/ctl", "stop\n")) end)
+        assert(Clock.sleep(Clock.ms(10)))
+        return true
+      end))
+      assert(stop!:join())
+      local said = assert(link.receive()) .. assert(link.receive())
+      assert(said:find('{"stop":true}', 1, true) ~= nil and said:find('{"steer":[]}', 1, true) ~= nil, said)
+      link.send('{"ended":true,"why":""}')
+      idle(talk)
+      assert(assert(Fs.read(talk .. "/status")):find('"why":"stopped"', 1, true) ~= nil)
+    end)
+end
+
 --- Another program has the database for a time, while an answer ends and a setting changes.
 local function test_a_database_that_another_program_has(tmp: string)
   local replies: mut {Json.Value} = {}

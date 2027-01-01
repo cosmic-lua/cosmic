@@ -10,12 +10,12 @@ local Test = require("cosmic.test")
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Returns the files that the cases need.
-local function files(): function(path: string): Directory.File?
+local function files(): Directory.At
   local readers: mut {Channel.Queue<string>} = {}
   local function text(its: string): Directory.File
     return { read = function(): string return its end }
   end
-  return function(path: string): Directory.File?
+  return function(path: string, _: string): Directory.File?
     if path == "" then
       return { names = function(): {string} return { "text", "big", "wait", "wake", "dir" } end }
     elseif path == "text" or path == "dir/inner" then
