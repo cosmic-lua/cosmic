@@ -9,6 +9,7 @@ local ninep = require("internal.cosmic.ninep")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
+local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
@@ -17,6 +18,9 @@ local volume_calls = require("internal.cosmic.volume_calls")
 local volume_server = require("internal.cosmic.volume_server")
 
 Test.policy{ loopback = { "127.0.0.1" } }
+
+--- Its number on each system.
+local EFBIG <const> = 27
 
 local LONG <const> = Clock.seconds(30)
 
@@ -93,6 +97,66 @@ local function test_what_another_program_changes_is_seen_at_once(tmp: string)
   end)
 end
 
+--- An open directory is the same one after another program gave it a new name.
+local function test_a_moved_directory_stays_open(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    assert(Fs.write(tmp .. "/v/d/x", "its own"))
+    local dir = assert(sys.open_dir(tmp .. "/w/d"))
+    assert(Fs.rename(tmp .. "/v/d", tmp .. "/v/e"))
+    assert(Fs.mkdirs(tmp .. "/v/d"))
+    assert(Fs.write(tmp .. "/v/d/x", "another"))
+    assert(sys.unlinkat(dir, "x"))
+    assert(Fs.read(tmp .. "/v/d/x") == "another" and not assert(Fs.status(tmp .. "/v/e/x")).exists)
+    assert(Fs.remove_tree(tmp .. "/v/e"))
+    local gone, _, errno = sys.openat(dir, "new", sys.O_WRONLY | sys.O_CREAT, 0x180)
+    assert(gone == nil and errno == sys.ENOENT)
+    assert(sys.close(dir))
+  end)
+end
+
+--- One Twalk has at most 16 names, so a deeper path is walked in parts.
+local function test_a_deep_path_that_is_not_there_changes_nothing_above(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    local deep = ("/d"):rep(16)
+    assert(Fs.mkdirs(tmp .. "/v" .. deep .. "/real/sub"))
+    assert(Fs.symlink("real", tmp .. "/v" .. deep .. "/link"))
+    assert(Fs.write(tmp .. "/v" .. deep .. "/x", "stays"))
+    assert(Fs.write(tmp .. "/w" .. deep .. "/link/sub/x", "through"))
+    assert(Fs.read(tmp .. "/v" .. deep .. "/real/sub/x") == "through")
+    for _, path in ipairs({ "/missing/x", "/x/x", "/missing/a/b/x" }) do
+      assert(Fs.write(tmp .. "/w" .. deep .. path, "no") == nil)
+    end
+    assert(Fs.read(tmp .. "/w" .. deep .. "/x") == "stays")
+    assert(table.concat(assert(Fs.list(tmp .. "/w" .. deep)), " ") == "link real x")
+  end)
+end
+
+local function test_times_offsets_and_links_at_their_limits(tmp: string)
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    away(volume, tmp .. "/w")
+    assert(Fs.write(tmp .. "/v/a", "text"))
+    for _, seconds in ipairs({ -9300000000, 9300000000, -1 }) do
+      assert(sys.utimensat(tmp .. "/w/a", 0, 0, seconds, 1))
+      local there, here = assert(sys.stat(tmp .. "/w/a")), assert(sys.stat(tmp .. "/v/a"))
+      assert(there.mtime == here.mtime and there.mtime_ns == here.mtime_ns)
+    end
+    local fd = assert(sys.open(tmp .. "/w/a", sys.O_RDWR))
+    assert(sys.pread(fd, 100, math.maxinteger - 10) == "")
+    assert(sys.lseek(fd, math.maxinteger - 1, sys.SEEK_SET))
+    local wrote, _, errno = sys.write(fd, "far")
+    assert(wrote == nil and errno == EFBIG)
+    assert(sys.close(fd))
+    for _, side in ipairs({ "/v", "/w" }) do
+      assert(sys.symlink(("x"):rep(4095), tmp .. side .. side))
+      local made, _, long_errno = sys.symlink(("x"):rep(4096), tmp .. side .. "/long")
+      assert(not made and long_errno == Socket.ENAMETOOLONG)
+    end
+    assert(#assert(sys.readlink(tmp .. "/w/v")) == 4095)
+  end)
+end
+
 --- A lock that holds for one program alone is none, so it is refused.
 local function test_a_lock_is_refused(tmp: string)
   served(tmp, function(volume: Volume.Open, _: volume_server.Served)
@@ -161,7 +225,14 @@ local function test_the_messages_of_9p2000_l(tmp: string)
     local _ = does(ninep.Tfsync, { 3 })
     local st = assert(sys.stat(tmp .. "/v/new"))
     assert(Fs.read(tmp .. "/v/new") == "te" and (st.mode & 0xfff) == 0x1a4 and st.mtime == 5 and st.mtime_ns == 6)
+    -- Linux truncates by a path so, and keeps the fid of a file that it moves.
+    assert(#ask(ninep.walk(1, 0, 4, { "new" })).qids == 1)
+    local _ = does(ninep.Tsetattr, { 4, ninep.SET_SIZE, 0, 0, 0, 1, 0, 0, 0, 0 })
+    local _ = does(ninep.Trenameat, { 0, "new", 0, "newer" })
+    assert(does(ninep.Tgetattr, { 4, ninep.GETATTR_BASIC }):int(10) == 1)
+    local _ = does(ninep.Trenameat, { 0, "newer", 0, "new" })
     local _ = does(ninep.Tlopen, { 0, ninep.O_DIRECTORY })
+    assert(does(ninep.Treaddir, { 0, math.maxinteger, 4096 }):str(1) == "")
     local kinds: mut {string} = {}
     for _, entry in ipairs(assert(ninep.entries(does(ninep.Treaddir, { 0, 0, 4096 }):str(1)))) do
       kinds[#kinds + 1] = ("%s %d"):format(entry.name, entry.type)

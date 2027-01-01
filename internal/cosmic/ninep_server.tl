@@ -64,6 +64,9 @@ local record Lane
   mut path?: string
   --- The path that its attach named. A walk to `..` goes no higher.
   mut root: string
+  --- The numbers of both files on a disk, where the fid stays with its file as that is moved; nil for any other tree.
+  mut id?: integer
+  mut root_id?: integer
   --- The files for the user that its attach named; nil before that.
   mut tree?: Tree
   --- The name of that user.
@@ -253,8 +256,34 @@ local class Session
     return tasks
   end
 
+  --- Has the paths of `lane` be those that its files have now.
+  function locate(self, lane: Lane): (true) | (false, string, integer)
+    local tree = lane.tree
+    local disk = if tree ~= nil then tree.disk else nil end
+    if disk == nil or disk.path_of == nil or lane.path == nil then return true end
+    local id, root_id = lane.id, lane.root_id
+    if id ~= nil then
+      local path, why, errno = disk:path_of(id)
+      if path == nil then return false, why, errno end
+      lane.path = path
+    end
+    if root_id ~= nil then
+      local root, why, errno = disk:path_of(root_id)
+      if root == nil then return false, why, errno end
+      lane.root = root
+    end
+    return true
+  end
+
   function walk(self, lane: Lane, message: Message)
     local from = self.lanes[message:int(1)]
+    if from ~= nil then
+      local located, why, errno = self:locate(from)
+      if not located then
+        self:failed(message.tag, why, errno)
+        return
+      end
+    end
     local path = if from ~= nil then from.path else nil end
     local tree = if from ~= nil then from.tree else nil end
     if from == nil or path == nil or tree == nil or (from ~= lane and lane.path ~= nil) or (from == lane and lane.open ~= nil) then
@@ -262,6 +291,7 @@ local class Session
       return
     end
     local qids: mut {ninep.Qid} = {}
+    local id = from.id
     for _, name in ipairs(message.names) do
       local step = if name == ".." and path == from.root then path else stepped(path, name) end
       local look, why, errno: FileTree.Look?, string?, integer? = nil, "", sys.EINVAL
@@ -277,9 +307,10 @@ local class Session
         return
       end
       local qid = self:qid_of(step!, look)
-      qids[#qids + 1], path = qid, step!
+      qids[#qids + 1], path, id = qid, step!, look.id
     end
     lane.path, lane.root, lane.tree, lane.user = path, from.root, tree, from.user
+    lane.id, lane.root_id = id, from.root_id
     self:say(ninep.walked(message.tag, qids))
   end
 
@@ -307,6 +338,7 @@ local class Session
       return
     end
     lane.path, lane.root, lane.tree, lane.user = path, path, tree, user
+    lane.id, lane.root_id = look.id, look.id
     local qid = self:qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
@@ -373,6 +405,7 @@ local class Session
     lane.reads_it, lane.writes_it = how.reads, how.writes
     lane.open, lane.version = open, if look.steady then last_version else 0 end
     lane.prompt = look.steady or look.on_disk == true
+    lane.id = look.id
     local qid = self:qid_of(path, look, lane.version)
     self:reply(message.type + 1, message.tag, { qid.type, qid.version, qid.path, self.msize - ninep.HEAD })
   end
@@ -615,7 +648,7 @@ local class Session
     local room = math.min(message:int(3), self.msize - ninep.HEAD)
     local parts: mut {string} = {}
     local used = 0
-    for i = math.max(message:int(2), 0) + 1, #entries do
+    for i = math.min(math.max(message:int(2), 0), #entries) + 1, #entries do
       local packed = ninep.entry(entries[i]!)
       if used + #packed > room then break end
       parts[#parts + 1] = packed
@@ -624,12 +657,19 @@ local class Session
     self:reply(ninep.Rreaddir, message.tag, { table.concat(parts) })
   end
 
-  --- Makes, removes or renames a name in the directory at `path`. Only a disk has links and modes, and takes care what it
-  --- removes.
+  --- Makes, removes or renames a name in the directory at `path`. Only a disk has links and modes, and checks whether the
+  --- name that it removes is a file or a directory.
   function names(self, tree: Tree, path: string, message: Message)
     local kind, tag = message.type, message.tag
     local name, to = message:str(2), message:str(4)
     local target = if kind == ninep.Trenameat then self.lanes[message:int(3)] else nil end
+    if target ~= nil then
+      local located, located_why, located_errno = self:locate(target)
+      if not located then
+        self:failed(tag, located_why, located_errno)
+        return
+      end
+    end
     local target_path = if target ~= nil then target.path else nil end
     -- What another user has is no place for a file of this one.
     if kind == ninep.Trenameat and (target_path == nil or target!.tree ~= tree) then
@@ -677,8 +717,18 @@ local class Session
     end
   end
 
-  --- Gives what the link at `path` leads to.
-  function readlink(self, tree: Tree, path: string, message: Message)
+  --- Gives what the link at `path` leads to. One of cosmic's clients gets the path, from its root, of a file that is open on a
+  --- disk.
+  function readlink(self, lane: Lane, tree: Tree, path: string, message: Message)
+    if lane.open ~= nil and lane.id ~= nil and self.worded then
+      local root = if lane.root == "/" then "" else lane.root end
+      if path ~= root and path:sub(1, #root + 1) ~= root .. "/" then
+        self:refuse(message.tag, ENOENT)
+      else
+        self:reply(ninep.Rreadlink, message.tag, { if path == root then "/" else path:sub(#root + 1) end })
+      end
+      return
+    end
     local look, why, errno = tree:look(path)
     if look == nil then
       self:failed(message.tag, why, errno)
@@ -689,7 +739,7 @@ local class Session
     end
   end
 
-  --- Sets the size, the mode or the time of the file of `lane`. Nobody gives a file away.
+  --- Sets the size, the mode or the time of the file of `lane`. A change of the owner is refused.
   function setattr(self, lane: Lane, tree: Tree, path: string, message: Message)
     local tag, what, open, disk = message.tag, message:int(2), lane.open, tree.disk
     local function sets(bit: integer): boolean return (what & bit) ~= 0 end
@@ -697,7 +747,7 @@ local class Session
     local mode = if sets(ninep.SET_MODE) then message:int(3) & 0xfff else nil end
     local modified: integer? = nil
     if sets(ninep.SET_MTIME_GIVEN) then
-      modified = message:int(9) * 1000000000 + message:int(10)
+      modified = FileTree.time(message:int(9), message:int(10))
     elseif sets(ninep.SET_MTIME) then
       modified = assert(sys.clock_gettime(sys.CLOCK_REALTIME))
     end
@@ -707,13 +757,24 @@ local class Session
     elseif (sets(ninep.SET_UID) and message:int(4) ~= sys.geteuid()) or (sets(ninep.SET_GID) and message:int(5) ~= sys.getegid()) then
       self:refuse(tag, EPERM)
       return
-    elseif (resizes and open == nil) or (disk == nil and not resizes) then
+    elseif disk == nil and (open == nil or not resizes) then
       self:refuse(tag, EOPNOTSUPP)
       return
     end
     local done, why, errno: boolean, string?, integer? = true, nil, nil
     -- Linux has the times set with the size. Without a disk, every time is now.
-    if resizes then done, why, errno = open!:resize(message:int(6)) end
+    if resizes and open ~= nil then
+      done, why, errno = open:resize(message:int(6))
+    elseif resizes then
+      -- Linux truncates a file by its name so.
+      local one, open_why, open_errno = tree:open(path, { reads = false, writes = true, appends = false, empties = false })
+      if one == nil then
+        done, why, errno = false, open_why, open_errno
+      else
+        done, why, errno = one:resize(message:int(6))
+        local _, _ = one:close(true)
+      end
+    end
     if done and disk ~= nil and (mode ~= nil or modified ~= nil) then
       if open ~= nil and open.set ~= nil then
         done, why, errno = open:set(mode, modified)
@@ -751,7 +812,18 @@ local class Session
       self:walk(lane, message)
       return true
     end
-    local path, open, tree = lane.path, lane.open, lane.tree
+    local open = lane.open
+    -- The others need no path.
+    local by_path = kind ~= ninep.Tclunk and kind ~= ninep.Tread and kind ~= ninep.Twrite and kind ~= ninep.Tfsync and
+      (open == nil or (kind ~= ninep.Tgetattr and kind ~= ninep.Tsetattr))
+    if by_path then
+      local located, why, errno = self:locate(lane)
+      if not located then
+        self:failed(tag, why, errno)
+        return true
+      end
+    end
+    local path, tree = lane.path, lane.tree
     if path == nil or tree == nil then
       self:refuse(tag, EBADF)
     elseif kind == ninep.Tclunk then
@@ -779,7 +851,7 @@ local class Session
     elseif kind == ninep.Tlcreate and tree.disk ~= nil then
       self:create_file(lane, tree.disk!, path, message)
     elseif kind == ninep.Treadlink then
-      self:readlink(tree, path, message)
+      self:readlink(lane, tree, path, message)
     elseif kind == ninep.Tsetattr then
       self:setattr(lane, tree, path, message)
     elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
@@ -952,7 +1024,7 @@ local class Session
         self:refuse(message.tag, EBADF)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", id = nil, root_id = nil, tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, prompt = false, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }

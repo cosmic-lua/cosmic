@@ -179,7 +179,7 @@ local class ServedFiles is MountedFiles.Files
 
   function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
     if self.drafts[path] ~= nil then return nil, refused(sys.EEXIST) end
-    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil }
+    self.drafts[path] = { is_dir = false, mode = mode, bytes = FileTree.bytes(""), set = nil, where = nil }
     return self:found(path)
   end
 
@@ -202,7 +202,7 @@ local class ServedFiles is MountedFiles.Files
   end
 
   function begin_in(self, path: string): integer
-    local start: Start = { is_dir = true, set = nil }
+    local start: Start = { is_dir = true, set = nil, where = nil }
     self.last = self.last + 1
     self.handles[self.last] = { path = path, open = start, reads = false, users = 0, lost = nil }
     return self.last
@@ -351,6 +351,7 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     drafts = {},
     handles = {},
     ended = false,
+    where = nil,
     last = 0,
   }
 end

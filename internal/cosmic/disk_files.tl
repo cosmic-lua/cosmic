@@ -7,10 +7,14 @@
 
 local FileTree = require("internal.cosmic.file_tree")
 local MountedFiles = require("internal.cosmic.mounted_files")
+local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 
 local type Node = MountedFiles.Node
 local type Opening = MountedFiles.Opening
+
+--- The most bytes of what a link leads to, as [`./internal/cosmic/volume_files.tl`] has it.
+local LONGEST <const> = 4095
 
 --- How much of a program is read at once to start it.
 local CHUNK <const> = 1 << 20
@@ -18,16 +22,18 @@ local CHUNK <const> = 1 << 20
 --- Its number is the same on each system that cosmic runs on.
 local EBUSY <const> = 16
 
+local READS <const>: Opening = { reads = true, writes = false, appends = false, empties = false }
+
 local function refused(errno: integer): string, integer
   return sys.errno_message(errno), errno
 end
 
 --- An open file.
 local record Handle
-  --- Its path as it was opened, or as this process moved it since.
-  mut path: string
-  --- nil for the directory that this program starts in.
-  open?: FileTree.Open
+  --- Its path as it was opened.
+  path: string
+  --- nil for the directory that this program starts in, until something asks for it: a start does not wait.
+  mut open?: FileTree.Open
   reads: boolean
   mut users: integer
 end
@@ -57,17 +63,18 @@ local class DiskFiles is MountedFiles.Files
   end
 
   function held(self, id: integer): (Node) | (nil, string, integer)
-    local handle = self.handles[id]
-    if handle == nil then return nil, refused(sys.ENOENT) end
-    local open = handle.open
-    if open == nil then
-      local found, find_why, find_errno = self:find(handle.path)
-      if found == nil then return nil, find_why, find_errno end
-      return found
-    end
+    local open, open_why, open_errno = self:opened(id)
+    if open == nil then return nil, open_why, open_errno end
     local look, why, errno = open:look()
     if look == nil then return nil, why, errno end
-    return node_of(handle.path, look)
+    return node_of(self.handles[id]!.path, look)
+  end
+
+  function where(self, id: integer): (string) | (nil, string, integer)
+    local open, why, errno = self:opened(id)
+    if open == nil then return nil, why, errno end
+    if open.where == nil then return self.handles[id]!.path end
+    return open:where()
   end
 
   function stat(self, node: Node): sys.Stat
@@ -94,7 +101,7 @@ local class DiskFiles is MountedFiles.Files
     if path == "/" then return nil, refused(sys.EEXIST) end
     local done, why, errno: boolean, string?, integer? = true, nil, nil
     if kind == "file" then
-      local open, open_why, open_errno = self.disk:create(path, { reads = true, writes = false, appends = false, empties = false }, mode, true)
+      local open, open_why, open_errno = self.disk:create(path, READS, mode, true)
       if open == nil then return nil, open_why, open_errno end
       local look, look_why, look_errno = open:look()
       local _, _ = open:close(true)
@@ -103,6 +110,7 @@ local class DiskFiles is MountedFiles.Files
     elseif kind == "dir" then
       done, why, errno = self.disk:make_directory(path, mode)
     else
+      if #(target or "") > LONGEST then return nil, refused(Socket.ENAMETOOLONG) end
       done, why, errno = self.disk:link(path, target or "")
     end
     if not done then return nil, why!, errno! end
@@ -160,11 +168,16 @@ local class DiskFiles is MountedFiles.Files
     return handle.open!:close(true)
   end
 
-  --- The open file `id`, to read or change its bytes.
+  --- The open file `id`.
   function opened(self, id: integer): (FileTree.Open) | (nil, string, integer)
     local handle = self.handles[id]
-    if handle == nil or handle.open == nil then return nil, refused(sys.EBADF) end
-    return handle.open!
+    if handle == nil then return nil, refused(sys.EBADF) end
+    local open = handle.open
+    if open ~= nil then return open end
+    local start, why, errno = self.disk:open(handle.path, READS)
+    if start == nil then return nil, why, errno end
+    handle.open = start
+    return start
   end
 
   function read(self, id: integer, at: integer, count: integer): (string) | (nil, string, integer)
@@ -174,7 +187,7 @@ local class DiskFiles is MountedFiles.Files
   end
 
   function copy(self, node: Node, to: integer): (true) | (nil, string, integer)
-    local open, why, errno = self.disk:open(node.path or "/", { reads = true, writes = false, appends = false, empties = false })
+    local open, why, errno = self.disk:open(node.path or "/", READS)
     if open == nil then return nil, why, errno end
     local at = 0
     while true do
@@ -238,16 +251,11 @@ local class DiskFiles is MountedFiles.Files
   end
 
   --- Moves `from` to `to`. Who wants a `new` name has looked if one is there.
-  --- TODO: have the server refuse a name that another program takes meanwhile: 9P2000.L's Trenameat has no flag for it.
+  --- TODO: have the server refuse a name that another program takes meanwhile, before the programs of a machine use this.
   function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
     if from == "/" or to == "/" then return false, refused(EBUSY) end
     local done, why, errno = self.disk:rename(from, to)
     if not done then return false, why, errno end
-    for _, handle in pairs(self.handles) do
-      if handle.path == from or handle.path:sub(1, #from + 1) == from .. "/" then
-        handle.path = to .. handle.path:sub(#from + 1)
-      end
-    end
     return true
   end
 

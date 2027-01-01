@@ -21,6 +21,15 @@ local function look_of(node: Node): FileTree.Look
   }
 end
 
+--- The path that the file `id` has now.
+local function path_of(files: VolumeFiles, id: integer): (string) | (nil, string, integer)
+  local node, why, errno = files:held(id)
+  if node == nil then return nil, why, errno end
+  local path = node.path
+  if path == nil then return nil, refused(sys.ENOENT) end
+  return path
+end
+
 --- An open file or directory, which stays the same one if it gets another name or loses it.
 local class Opened is FileTree.Open
   is_dir: boolean
@@ -50,7 +59,13 @@ local class Opened is FileTree.Open
     return self.files:resize(self.id, size)
   end
 
+  function where(self): (string) | (nil, string, integer)
+    return path_of(self.files, self.id)
+  end
+
   --- Has the disk keep all that was written. The database's log holds it.
+  --- TODO: use full_fsync where the client asked for that, once a program on macOS uses a served volume: a Tfsync does not say
+  --- which.
   function sync(self): (true) | (false, string, integer)
     local log = self.files.log
     if log == nil then return true end
@@ -159,6 +174,10 @@ local class VolumeTree is FileTree.Disk
 
   function rename(self, from: string, to: string): (true) | (false, string, integer)
     return self.files:rename(from, to, false)
+  end
+
+  function path_of(self, id: integer): (string) | (nil, string, integer)
+    return path_of(self.files, id)
   end
 
   function set(self, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)

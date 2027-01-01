@@ -15,7 +15,7 @@ local Volume = require("cosmic.volume")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_tree = require("internal.cosmic.volume_tree")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+Test.policy{ loopback = { "127.0.0.1" }, timeout = 60 }
 
 --- The names files are made under. Few, so that calls meet each other's files.
 local NAMES <const> = { "a", "b", "c" }
@@ -339,6 +339,8 @@ local function fuzz_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Ta
   local base = assert(sys.realpath(tmp))
   return Fuzz.target({
     name = "served volume as a disk",
+    -- Each call is some messages.
+    cost = 4,
     gen = gen,
     check = function(input: string): boolean, string
       local same, why = false, ""

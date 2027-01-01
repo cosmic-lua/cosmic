@@ -118,7 +118,7 @@ local class Environments is FileTree.Tree
     if shell == nil then return nil, name, errno end
     if name == "" then
       if how.writes then return nil, refused(sys.EISDIR) end
-      local directory: Value = { is_dir = true, shell = shell, name = "", appends = false, bytes = FileTree.bytes(""), unsent = false, set = nil }
+      local directory: Value = { is_dir = true, shell = shell, name = "", appends = false, bytes = FileTree.bytes(""), unsent = false, set = nil, where = nil }
       return directory
     end
     if name:find("/", 1, true) ~= nil then return nil, refused(sys.ENOTDIR) end
@@ -126,7 +126,7 @@ local class Environments is FileTree.Tree
     if value == nil and not how.writes then return nil, refused(sys.ENOENT) end
     local opened: Value = {
       is_dir = false, shell = shell, name = name, appends = how.appends,
-      bytes = FileTree.bytes(if how.empties then "" else value or "" end), unsent = how.writes and (how.empties or value == nil), set = nil,
+      bytes = FileTree.bytes(if how.empties then "" else value or "" end), unsent = how.writes and (how.empties or value == nil), set = nil, where = nil,
     }
     return opened
   end

@@ -9,6 +9,7 @@ local Failure = require("cosmic.failure")
 local Measured = require("internal.cosmic.measured")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
+local Socket = require("internal.cosmic.socket")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
@@ -128,6 +129,9 @@ local GOING <const> = -1
 --- Errnos that Linux, macOS and WASI's libc agree on, or that [`cosmic.sys`] does not name.
 local EIO <const> = 5
 local EBUSY <const> = 16
+
+--- The most bytes of what a link leads to.
+local LONGEST <const> = 4095
 local EFBIG <const> = 27
 local EROFS <const> = 30
 
@@ -358,6 +362,8 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Makes `path` a new, empty `kind`; EEXIST where something is there.
   function make(self, path: string, kind: sys.Kind, mode: integer, target?: string): (Node) | (nil, string, integer)
+    -- As Linux has it. 9P has no place for one of 64 KiB.
+    if target ~= nil and #target > LONGEST then return nil, refused(Socket.ENAMETOOLONG) end
     local made: Node? = nil
     local done, said, code = self:change(function(db: Files): (string, integer) | (nil)
       local there, find_why, find_errno = self:find(path)
@@ -696,8 +702,8 @@ local class VolumeFiles is MountedFiles.Files
       local node, held_why, held_errno = self:held(id)
       if node == nil then return held_why, held_errno end
       local start = at or node.size
+      if start > (PIECE << PIECE_BITS) - #data then return refused(EFBIG) end
       ends = start + #data
-      if ends > (PIECE << PIECE_BITS) then return refused(EFBIG) end
       local base = id << PIECE_BITS
       local place = start
       while place < ends do
@@ -830,7 +836,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

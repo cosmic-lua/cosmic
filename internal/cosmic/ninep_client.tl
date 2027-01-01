@@ -464,8 +464,8 @@ local function look_of(attr: Message): FileTree.Look
     mode = mode & 0xfff,
     size = attr:int(10),
     steady = attr:int(3) ~= 0,
-    modified = attr:int(15) * 1000000000 + attr:int(16),
-    changed = attr:int(17) * 1000000000 + attr:int(18),
+    modified = FileTree.time(attr:int(15), attr:int(16)),
+    changed = FileTree.time(attr:int(17), attr:int(18)),
     id = attr:int(4),
     nameless = attr:int(8) == 0,
   }
@@ -569,7 +569,7 @@ local class Remote is FileTree.Open
   function parts(self, at: integer, count: integer): (string) | (nil, string, integer)
     local most = self.session.msize - ninep.HEAD
     local parts: mut {string} = {}
-    local from, ends = at, at + count
+    local from, ends = at, at + math.min(count, math.maxinteger - at)
     local together = TOGETHER
     while from < ends do
       if self.session.gone then
@@ -577,7 +577,7 @@ local class Remote is FileTree.Open
         return nil, GONE, sys.ECONNREFUSED
       end
       local makes: mut {function(tag: integer): string} = {}
-      for start = from, math.min(ends, from + together * most) - 1, most do
+      for start = from, from + math.min(ends - from, together * most) - 1, most do
         makes[#makes + 1] = function(tag: integer): string
           return ninep.encode(ninep.Tread, tag, { self.fid, start, math.min(most, ends - start) })
         end
@@ -700,6 +700,14 @@ local class Remote is FileTree.Open
 
   function set(self, mode: integer?, modified: integer?): (true) | (false, string, integer)
     return self:change(function(tag: integer): string return sets(tag, self.fid, mode, modified) end)
+  end
+
+  function where(self): (string) | (nil, string, integer)
+    local reply, why, errno = self:ask(function(tag: integer): string
+      return ninep.encode(ninep.Treadlink, tag, { self.fid })
+    end)
+    if reply == nil then return nil, why, errno end
+    return reply:str(1)
   end
 
   function sync(self): (true) | (false, string, integer)
@@ -882,8 +890,29 @@ local class Client is FileTree.Disk
     local _ <close> = Defer.new(function()
       if not settled then session:clunk(fid, false) end
     end)
-    local slots = session:send(table.unpack(makes))
-    local last, why, errno = session:all({ table.unpack(slots, 1, math.min(needed, #slots)) })
+    local slots: mut {Slot} = {}
+    local last, why, errno: Message?, string?, integer? = nil, nil, nil
+    local sent = 0
+    -- A walk after the first that ends early leaves the fid above `path`, where the rest must not be done.
+    if #walks > 1 then
+      sent = #walks
+      for _, slot in ipairs(session:send(table.unpack(makes, 1, math.min(sent, #makes)))) do
+        slots[#slots + 1] = slot
+      end
+      last, why, errno = session:all(slots)
+      if last ~= nil then
+        for i, names in ipairs(walks) do
+          local reply = slots[i]!.reply
+          if reply == nil or #reply.qids < #names then last = nil end
+        end
+      end
+    end
+    if (sent == 0 or last ~= nil) and sent < #makes then
+      for _, slot in ipairs(session:send(table.unpack(makes, math.max(sent + 1, 1)))) do
+        slots[#slots + 1] = slot
+      end
+      last, why, errno = session:all({ table.unpack(slots, 1, math.min(needed, #slots)) })
+    end
     if last ~= nil and needed < #slots then
       local extra, extra_why, extra_errno = session:all({ slots[#slots]! })
       -- Without a reply, the wait was cancelled or the connection ended.
@@ -1148,7 +1177,7 @@ end
 local function client(address: Net.Address | string, server: integer, part: string, on_disk: boolean): Client
   return {
     address = address, server = server, part = part, on_disk = on_disk, session = nil,
-    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil,
+    making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil, path_of = nil,
   }
 end
 
@@ -1167,8 +1196,8 @@ function ninep_client.new(address: Net.Address | string, server: integer, part?:
 end
 
 --- As [`ninep_client.new`], for a disk, which one of cosmic's programs serves.
-function ninep_client.disk(address: Net.Address | string, server: integer, part?: string): FileTree.Disk
-  return client(address, server, part or "", true)
+function ninep_client.disk(address: Net.Address | string, server: integer): FileTree.Disk
+  return client(address, server, "", true)
 end
 
 return ninep_client

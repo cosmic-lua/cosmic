@@ -9,6 +9,7 @@
 
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
+local FileTree = require("internal.cosmic.file_tree")
 local layout = require("internal.cosmic.artifact_layout")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
@@ -415,6 +416,16 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
   return { files = files, path = inner, node = node, slashed = slashed, whole = whole, mount = mount, space = space, passed = passed }
 end
 
+--- The path that the open file `id` of `files` has now; ENOENT once it has none.
+local function path_now(files: Files, id: integer): (string) | (nil, string, integer)
+  if files.where ~= nil then return files:where(id) end
+  local node, why, errno = files:held(id)
+  if node == nil then return nil, why, errno end
+  local path = node.path
+  if path == nil then return nil, refused(sys.ENOENT) end
+  return path
+end
+
 --- The path of the current directory.
 local function here(): (string) | (nil, string, integer)
   local at = inside
@@ -422,15 +433,15 @@ local function here(): (string) | (nil, string, integer)
   if mount == nil then return outside end
   local path: string? = nil
   if at ~= nil then
-    local node, why, errno = at.files:held(at.id)
-    if node == nil then return nil, why, errno end
-    path = node.path
+    local now, why, errno = path_now(at.files, at.id)
+    if now == nil then return nil, why, errno end
+    path = now
   else
     local current, why, errno = real.getcwd()
     if current == nil then return nil, why, errno end
     path = current
   end
-  if path == nil or not is_in(path, mount.base) then return nil, refused(sys.ENOENT) end
+  if not is_in(path, mount.base) then return nil, refused(sys.ENOENT) end
   return joined(mount.resolved, rest_of(mount.base, path))
 end
 
@@ -703,23 +714,18 @@ local function beside(open: Open, name: string): (string) | (nil, string, intege
   if not is_name(name) then return nil, refused(sys.EINVAL) end
   if not open.directory then return nil, refused(sys.ENOTDIR) end
   if #name > 255 then return nil, refused(Socket.ENAMETOOLONG) end
-  local node, why, errno = open.files:held(open.id)
-  if node == nil then return nil, why, errno end
-  local path = node.path
-  if path == nil then return nil, refused(sys.ENOENT) end
+  local path, why, errno = path_now(open.files, open.id)
+  if path == nil then return nil, why, errno end
   return if path == "/" then "/" .. name else path .. "/" .. name end
 end
 
---- The time that a call gives, in nanoseconds; nil where it leaves the time as it is. One before 1677 or after 2262, which
---- they do not count, is the nearest that they do, as on a disk of macOS.
+--- The time that a call gives, in nanoseconds; nil where it leaves the time as it is.
 local function given_time(seconds: integer?, ns: integer?): integer?
   if ns ~= nil and (seconds == nil or ns < 0 or ns > 999999999) then
     error("nanoseconds must be 0 to 999999999 and require seconds", 3)
   end
   if seconds == nil then return nil end
-  if seconds >= math.maxinteger // 1000000000 then return math.maxinteger end
-  if seconds <= math.mininteger // 1000000000 + 1 then return math.mininteger end
-  return seconds * 1000000000 + (ns or 0)
+  return FileTree.time(seconds, ns or 0)
 end
 
 --- Checks that `at` is the name that a bind gave a directory. As in Plan 9, it is neither removed nor moved: that would be
@@ -1114,11 +1120,9 @@ end
 local function calls_remove_held(fd: integer, path: string): (true) | (false, string, integer)
   local open = opened[fd]
   if open == nil then return real.remove_held(fd, path) end
-  local node, why, errno = open.files:held(open.id)
-  if node == nil then return false, why, errno end
-  local named = node.path
-  if named == nil then return false, refused(sys.ENOENT) end
-  if node.kind == "dir" then return open.files:rmdir(named) end
+  local named, why, errno = path_now(open.files, open.id)
+  if named == nil then return false, why, errno end
+  if open.directory then return open.files:rmdir(named) end
   return open.files:unlink(named)
 end
 

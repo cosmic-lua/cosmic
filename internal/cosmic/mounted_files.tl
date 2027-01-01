@@ -73,6 +73,8 @@ local interface Files
   find: function(Files, path: string): (Node) | (nil, string, integer, boolean?)
   --- The open file `id`, which may have lost its name; ENOENT where it is gone for good.
   held: function(Files, id: integer): (Node) | (nil, string, integer)
+  --- The path that the open file `id` has now, where `held` gives the one that it was opened by; nil where it does not.
+  where?: function(Files, id: integer): (string) | (nil, string, integer)
   stat: function(Files, node: Node): sys.Stat
   --- The names in the directory `path` and what each is.
   list: function(Files, path: string): (mut {string: sys.Kind}) | (nil, string, integer)

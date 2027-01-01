@@ -64,6 +64,9 @@ local interface Open
   close: function(Open, keeps: boolean): (true) | (false, string, integer)
   --- Sets what is given: the permission bits, and when it changed last. nil where neither can be set.
   set?: function(Open, mode: integer?, modified: integer?): (true) | (false, string, integer)
+  --- The path that the file has now, which another program can change; ENOENT once it has none. nil where a path stands
+  --- for a file.
+  where?: function(Open): (string) | (nil, string, integer)
 end
 
 local interface Tree
@@ -99,6 +102,9 @@ local interface Disk is Tree
   take_away: function(Disk, path: string, what: Removal): (true) | (false, string, integer)
   --- As [`Open.set`], for what is at `path`.
   set: function(Disk, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
+  --- The path that the file with the number `id` of [`Look`] has now; ENOENT where it has none. nil in a program that asks
+  --- another one.
+  path_of?: function(Disk, id: integer): (string) | (nil, string, integer)
 end
 
 --- Its number on each system.
@@ -206,7 +212,7 @@ end
 
 --- An open directory, of which `look` is known.
 function FileTree.directory(look: Look): Open
-  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil }
+  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil }
   return open
 end
 
@@ -230,6 +236,14 @@ end
 --- The name of `path` in its directory, "" for the root.
 function FileTree.name_of(path: string): string
   return path:match("([^/]*)$") or ""
+end
+
+--- The time `seconds` and `ns` since 1970 in nanoseconds. One before 1677 or after 2262 is the nearest that they count, as
+--- on a disk of macOS.
+function FileTree.time(seconds: integer, ns: integer): integer
+  if seconds >= math.maxinteger // 1000000000 then return math.maxinteger end
+  if seconds <= math.mininteger // 1000000000 + 1 then return math.mininteger end
+  return seconds * 1000000000 + math.min(math.max(ns, 0), 999999999)
 end
 
 --- A number for the file at `path`, the same in every program.
