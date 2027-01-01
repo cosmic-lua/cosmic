@@ -1,6 +1,7 @@
 --- Keys as files ([`cosmic.factotum.srv`]).
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Directory = require("cosmic.directory")
 local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
@@ -217,7 +218,7 @@ local TOLD <const> = '{"host":"github.com","code":"AB-12","url":"https://github.
 local function signing(tmp: string, replies: mut {string | integer}, body: function(Factotum.Keys, string, {string}))
   Poll.run(function()
     local sent: mut {string} = {}
-    local keys = assert(Factotum.open(tmp .. "/keys.db", function(_: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    local keys = assert(Factotum.open(tmp .. "/keys.db", { request = function(_: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       local form = how.body
       sent[#sent + 1] = url .. " " .. (if form is string then form else "" end)
       -- As a service does, it answers later.
@@ -227,7 +228,7 @@ local function signing(tmp: string, replies: mut {string | integer}, body: funct
       if reply is integer then return { status = reply, headers = {}, body = "" } end
       local status, rest = reply:match("^(%d+) (.*)$")
       return { status = math.tointeger(tonumber(status)) or 200, headers = {}, body = rest or reply }
-    end))
+    end }))
     local files <close> = assert(Directory.serve(tmp .. "/factotum", keys.at))
     body(keys, tmp .. "/factotum", sent)
     files:close()
@@ -288,7 +289,7 @@ local function test_a_sign_in_that_cannot_start_fails_the_write(tmp: string)
 end
 
 local function test_a_newer_sign_in_ends_the_one_that_waits(tmp: string)
-  signing(tmp, { CODE, CODE:gsub("AB", "CD"), '{"error":"access_denied"}' }, function(keys: Factotum.Keys, at: string, _: {string})
+  signing(tmp, { CODE, '{"error":"access_denied"}', CODE:gsub("AB", "CD") }, function(keys: Factotum.Keys, at: string, _: {string})
     assert(Fs.write(at .. "/signin", "github.com"))
     local first <close> = assert(Fs.open_read(at .. "/signin"))
     assert(told(first) == TOLD)
@@ -296,10 +297,29 @@ local function test_a_newer_sign_in_ends_the_one_that_waits(tmp: string)
     local part, why = first:read(1000)
     assert(part == nil and why.message:find("a newer sign-in", 1, true) ~= nil, why!.message)
     local second <close> = assert(Fs.open_read(at .. "/signin"))
-    assert(told(second):find("CD-12", 1, true) ~= nil)
+    -- The person can have the first code, so it is the same one, until the service refuses it.
+    assert(told(second) == TOLD)
     part, why = second:read(1000)
     assert(part == nil and why.message:find("cancelled", 1, true) ~= nil, why!.message)
     assert(keys:find("github.com") == false)
+    assert(Fs.write(at .. "/signin", "github.com"))
+    local third <close> = assert(Fs.open_read(at .. "/signin"))
+    assert(told(third):find("CD-12", 1, true) ~= nil)
+  end)
+end
+
+local function test_a_sign_in_goes_on_in_the_next_run(tmp: string)
+  local TOKENS <const> = '{"access_token":"ghu_1","token_type":"bearer"}'
+  signing(tmp, { CODE }, function(_: Factotum.Keys, at: string, sent: {string})
+    assert(Fs.write(at .. "/signin", "github.com"))
+    assert(#sent == 1)
+  end)
+  signing(tmp, { TOKENS }, function(keys: Factotum.Keys, at: string, sent: {string})
+    assert(Fs.write(at .. "/signin", "github.com"))
+    local signin <close> = assert(Fs.open_read(at .. "/signin"))
+    assert(told(signin) == TOLD and told(signin):find("signed_in", 1, true) ~= nil)
+    assert(#sent == 1 and sent[1]!:find("dc-hush", 1, true) ~= nil)
+    assert(keys:find("github.com") == "ghu_1" and keys:state("sign-in github.com") == false)
   end)
 end
 
@@ -379,6 +399,69 @@ local function test_a_cancelled_task_closes_after_the_renewal(tmp: string)
     local again = assert(Factotum.open(tmp .. "/keys.db"))
     assert(again:find("github.com") == "ghu_2")
     assert(again:close())
+  end)
+end
+
+local function test_a_request_of_a_client_gets_the_key_in_place_of_its_name(tmp: string)
+  served(tmp, function(keys: Factotum.Keys, at: string)
+    assert(Fs.write(at .. "/ctl", line("a.example", "sk-a") .. line("a.example:8443", "sk-port") .. line("c.example", "sk c")))
+    local function sent(host: string, value: string): string
+      local headers, why = keys:signed(host, "GET", { authorization = value, ["x-other"] = "key:a.example" })
+      if headers == nil then return why.message end
+      assert(headers["x-other"] == "key:a.example")
+      return headers["authorization"] or "none"
+    end
+    local function basic(text: string): string
+      return "Basic " .. Codec.base64(text)
+    end
+    for _, case in ipairs({
+        { "a.example", "Bearer key:a.example", "Bearer sk-a" }, { "A.example:443", "KEY:A.example", "sk-a" },
+        { "a.example:8443", "key:a.example:8443", "sk-port" }, { "a.example", basic("me@mail.example:key:a.example"), basic("me@mail.example:sk-a") },
+        { "b.example", "key:a.example", "key:a.example" }, { "a.example", "Bearer other", "Bearer other" },
+        { "c.example", "key:c.example", "the key for c.example is not of visible ASCII alone, as a header carries it" },
+    }) do
+      assert(sent(case[1]!, case[2]!) == case[3], case[2]! .. ": " .. sent(case[1]!, case[2]!))
+    end
+    assert(sent("b.example", "key:b.example"):find("there is no key for b.example", 1, true) ~= nil)
+    -- It waits for a key that comes.
+    local needkey <close> = assert(Fs.open_read(at .. "/needkey"))
+    local waits = Poll.spawn(function() assert(sent("b.example", "key:b.example") == "sk-b") end)
+    assert(told(needkey):find("b.example", 1, true) ~= nil)
+    assert(keys:add("b.example", "sk-b"))
+    assert(waits:join())
+    -- Anyone can read what is public, and a change needs the sign-in.
+    assert(sent("api.github.com", "Bearer key:github.com") == "none")
+  end)
+end
+
+local function test_a_request_to_github_gets_the_token(tmp: string)
+  signing(tmp, {}, function(keys: Factotum.Keys, _: string, _: {string})
+    signed_in(tmp, 5000)
+    for _, name in ipairs({ "key:github.com", "key:api.github.com" }) do
+      assert(assert(keys:signed("api.github.com", "POST", { authorization = name }))["authorization"] == "ghu_old")
+    end
+    assert(keys:delete("github.com") == true)
+    local _, why = keys:signed("api.github.com", "POST", { authorization = "key:github.com" })
+    assert(why ~= nil and why.message:find("write api.github.com to the file signin", 1, true) ~= nil)
+  end)
+end
+
+local function test_all_is_copied_to_an_encrypted_database(tmp: string)
+  local key = string.rep("k", 32)
+  served(tmp, function(keys: Factotum.Keys, _: string)
+    assert(keys:add("a.example", "sk-hush"))
+    assert(keys:state("node") == false)
+    assert(keys:keep("node", "first") and keys:keep("node", "node-hush") and keys:keep("gone", "x") and keys:keep("gone"))
+    assert(keys:copy(tmp .. "/copy.db", key))
+    assert(keys:state("node") == "node-hush")
+    assert(keys:copy(tmp .. "/copy.db", key) == nil, "a copy takes the place of keys")
+  end)
+  assert(assert(Fs.read(tmp .. "/copy.db")):find("hush", 1, true) == nil)
+  Poll.run(function()
+    assert(Factotum.open(tmp .. "/copy.db") == nil)
+    local copy = assert(Factotum.open(tmp .. "/copy.db", { key = key }))
+    assert(copy:find("a.example") == "sk-hush" and copy:state("node") == "node-hush" and copy:state("gone") == false)
+    assert(copy:close())
   end)
 end
 

@@ -85,7 +85,6 @@ local function with_machine(tmp: string, body: function(ask: function(...: Machi
           if event.output ~= nil then said = said .. assert(Codec.unbase64(event.output)) end
           if event.error ~= nil then return "refused: " .. event.error end
           if event.exit ~= nil then return said end
-          if event.signed ~= nil then return assert(Json.encode_any(event.signed)) end
         end
       end, seen, stored)
       assert(assert(child.stdin_stream):close())
@@ -366,39 +365,3 @@ local function test_a_service_that_is_none_is_refused(tmp: string)
   end)
 end
 
---- A client that makes the requests itself gets the headers with the key, or an answer, by the same rules.
-local function test_a_client_asks_for_the_key_of_its_own_request(tmp: string)
-  local forms: mut {string} = {}
-  local lasts: integer? = 200
-  with_machine(tmp, function(ask: function(...: Machine.Request): string, seen: {string}, stored: {Machine.SignIn})
-    local function sign(url: string, value: string, method?: string, body?: string): Machine.Request
-      return { id = "s", sign = { url = url, method = method or "GET", headers = { Authorization = value, ["X-Other"] = "key:b.test" }, body = body } }
-    end
-    local function sends(value: string): string
-      return '{"headers":{"authorization":"' .. value .. '","x-other":"key:b.test"}}'
-    end
-    local key: Machine.Request = { id = "", key = { host = "b.test", value = KEY } }
-    for _, case in ipairs({
-        { "https://b.test/x", "Bearer key:b.test", sends("Bearer " .. KEY) },
-        { "https://B.test:443/x", "KEY:B.test", sends(KEY) },
-        { "https://b.test/x", "Basic " .. Codec.base64("a.person@example.com:key:b.test"), sends("Basic " .. Codec.base64("a.person@example.com:" .. KEY)) },
-        { "https://b.test/x", "Bearer other", sends("Bearer other") },
-        { "https://c.test/x", "Bearer key:b.test", sends("Bearer key:b.test") },
-        { "https://c.test/x", "Bearer key:c.test", "refused: there is no key for c.test" },
-    }) do
-      local said = ask(key, sign(case[1]!, case[2]!))
-      assert(said == case[3], case[1]! .. " " .. case[2]! .. ": " .. said)
-    end
-    -- Without a sign-in, a read goes without the name, and a change does not go.
-    local read = ask({ id = "", service = SERVICE }, sign("https://api.a.test/", SIGNED))
-    assert(read == '{"headers":{"x-other":"key:b.test"}}', read)
-    local change = ask(sign("https://api.a.test/", SIGNED, "POST"))
-    assert(change:find('"status":401', 1, true) ~= nil and change:find("Open the app Service.", 1, true) ~= nil, change)
-    local got = ask(sign("https://id.a.test/token", "", "POST", "grant_type=x&client_id=me"))
-    assert(got:find("key:api.a.test", 1, true) ~= nil and got:find("secret", 1, true) == nil, got)
-    -- The token ends soon, so this renews it.
-    local put = ask(sign("https://api.a.test/", SIGNED, "POST"))
-    assert(put == sends("Bearer token-secret-0002") and #forms == 2 and stored[#stored]!.key == "token-secret-0002", put)
-    assert(#seen == 0, "the machine sent the request itself")
-  end, service(forms, function(): integer? return lasts end))
-end

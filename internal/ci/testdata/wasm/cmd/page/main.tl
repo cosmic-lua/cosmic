@@ -5,11 +5,12 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
 local Directory = require("cosmic.directory")
+local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local Machine = require("cosmic.machine")
+local KeysPage = require("cosmic.factotum.page")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -1144,6 +1145,38 @@ local function has_a_disk(times: integer): integer
   return 0
 end
 
+--- Serves the keys of a page, as `cosmic machine --keys FILE --encrypted` does for core/wasm/keys.mjs.
+local function serves_keys(words: {string}): integer
+  local requests: Requests = { skip = nil }
+  local key = if words[4] == "--encrypted" then assert(Stream.read_exact(requests, 32)) else nil end
+  Poll.run(function()
+    local keys = assert(Factotum.open(words[3]!, { key = key }))
+    assert(KeysPage.serve(requests, Stream.to_fd(1), keys, Net.tcp("127.0.0.1", KeysPage.PORT)))
+    assert(keys:close())
+  end)
+  return 0
+end
+
+--- Uses the files of the keys as a program of the page: adds a key for `host`, and signs in to GitHub.
+local function uses_keys(host: string): integer
+  local at = "/mnt/factotum"
+  Poll.run(function()
+    local mounted <close> = assert(Directory.mount(at, Net.unix("/srv/factotum")))
+    local _ = mounted
+    assert(Fs.write(at .. "/ctl", ('key {"proto":"header","host":"%s","!key":"sk-typed"}\n'):format(host)))
+    local signin <close> = assert(Fs.open_read(at .. "/signin"))
+    assert(Fs.write(at .. "/signin", "github.com"))
+    while true do
+      local part = signin:read(1000)
+      assert(part ~= nil, "signin failed")
+      if part == false then break end
+      print((part:gsub("\n$", "")))
+    end
+    print((assert(Fs.read(at .. "/ctl")):gsub("\n$", "")))
+  end)
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "works" or word == "keeps" then
@@ -1196,12 +1229,8 @@ local function main(words: {string}): integer
     return 0
   end
   if word == "saved" then return saved() end
-  if word == "machine" then
-    -- As `cosmic machine` does for `Signer` of core/wasm/keys.mjs.
-    local requests: Requests = { skip = nil }
-    assert(Machine.serve(requests, Stream.to_fd(1)))
-    return 0
-  end
+  if word == "machine" then return serves_keys(words) end
+  if word == "keys" then return uses_keys(words[2]!) end
   if word == "echoes" then
     local count = 0
     for line in Stream.lines(Stream.from_fd(0)):each() do

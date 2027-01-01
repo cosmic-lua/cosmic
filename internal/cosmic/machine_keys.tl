@@ -12,8 +12,8 @@
 --- The programs trust an authority of the machine's own, which signs for the hosts that have a key and is kept in memory
 --- alone. The proxy asks for a password, as each user of this computer reaches its port.
 ---
---- A page has no such proxy, because its programs have no connections but those of the browser. There the client asks for the
---- key of each request instead ([`Machine.Asked`]). It runs a machine for this alone, beside the one with the programs.
+--- A page has no such proxy, because its programs have no connections but those of the browser. There the page puts the keys in
+--- ([`cosmic.factotum.page`]).
 
 local Certificate = require("internal.cosmic.relay_certificate")
 local Clock = require("cosmic.clock")
@@ -29,13 +29,11 @@ local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
-local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.net.proxy")
 local RelayStart = require("internal.cosmic.relay_start")
 local sys = require("cosmic.sys")
 local Tls = require("cosmic.tls")
-local Url = require("cosmic.url")
 local Wasm = require("internal.cosmic.wasm")
 local raw = require("internal.cosmic.socket")
 
@@ -112,19 +110,6 @@ local function nameable(name: string): boolean
   return name:find("^[%w.-]+$") ~= nil and Ip.address(name) == nil
 end
 
---- A request that the client makes itself, and what the machine says of it ([`Machine.Asked`] and [`Machine.Signed`] of [`cosmic.machine`]).
-local record Asked
-  url: string
-  method: string
-  headers: {string: string}
-  body?: string
-end
-
-local record Signed
-  headers: {string: string}
-  answer?: Credential.Answer
-end
-
 --- The proxy, and what its programs trust.
 local record Way
   authority: Certificate.Authority
@@ -167,8 +152,7 @@ end
 local class Keys
   --- What a program's environment has beside the machine's, to use the keys.
   env: {string: string}
-  --- Nil in a page.
-  way?: Way
+  way: Way
   --- The keys, by the host.
   values: mut {string: string}
   --- Returns the key that the store has for a host, or false if it has none.
@@ -181,20 +165,18 @@ local class Keys
   tell: function(host: string, state: string, key?: string)
   --- Where a request goes that ends here, by the host.
   hosts: mut {string: Credential.To}
-  --- What accepts connections, and the task of each connection and each request to sign.
+  --- What accepts connections, and the task of each connection.
   tasks: mut {Poll.Task: boolean}
 
   --- Keeps `value` as the key for `host`, or with nil forgets the one that is there.
   function keep(self, host: string, value?: string): (true) | (nil, Failure)
     local name = host:lower()
-    -- In a page, the client checks the name and the key.
-    local checks = self.way ~= nil
-    if checks and not nameable(name) then return nil, Failure.new(UNNAMED) end
+    if not nameable(name) then return nil, Failure.new(UNNAMED) end
     if value == nil then
       self.values[name] = nil
       return self:settle(name)
     end
-    local unfit = if checks then RelayStart.secret_problem(value) else "" end
+    local unfit = RelayStart.secret_problem(value)
     if unfit ~= "" then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
     self.values[name] = value
     return self:settle(name)
@@ -203,7 +185,6 @@ local class Keys
   --- Has the requests to `name` end here if the host has a key or is one of a service.
   function settle(self, name: string): (true) | (nil, Failure)
     local way = self.way
-    if way == nil then return true end
     local own = self.values[name]
     local found = if own == nil then self.found[name] else nil end
     local value = own or (if found ~= nil then found.value else nil end)
@@ -242,8 +223,8 @@ local class Keys
   function serve(self, service: SignIns.Service): (true) | (nil, Failure)
     local way = self.way
     local made, why = SignIns.new(service, {
-      trust = if way ~= nil then way.trust else nil end,
-      dial = if way ~= nil then way.dial else nil end,
+      trust = way.trust,
+      dial = way.dial,
       key = function(host: string): string? return self.values[host] end,
       keep = function(host: string, state: string, key?: string): (true) | (nil, Failure)
         local kept, unkept = self:keep(host, key)
@@ -272,36 +253,6 @@ local class Keys
     return true
   end
 
-  --- Puts the key into `asked`, a request that the client makes itself, or answers it.
-  function sign(self, asked: Asked): (Signed) | (nil, Failure)
-    local url, why = Url.parse(asked.url)
-    if url == nil then return nil, why end
-    local name = url.host:lower() .. (if url.port ~= nil and url.port ~= 443 then ":" .. tostring(url.port) else "" end)
-    local headers: mut {string: string} = {}
-    for header, value in pairs(asked.headers) do
-      headers[header:lower()] = value
-    end
-    for _, one in ipairs(self.sign_ins) do
-      if one.host == name then one:renew() end
-    end
-    for _, one in ipairs(self.sign_ins) do
-      if one:has(name) then
-        local answer = one:first(name, { method = asked.method, path = url.path, headers = headers, body = function(most: integer): string?
-          local body = asked.body or ""
-          return if #body > most then nil else body end
-        end })
-        if answer ~= nil then return { headers = {}, answer = answer } end
-      end
-    end
-    local value = self.values[name]
-    local put = Credential.put_in(headers, { { name = name, host = name, given = "key:" .. name, value = value or "",
-      placeholder = string.rep("\0", #(value or " ")) } }, math.maxinteger)
-    if value == nil and #put.names > 0 then
-      return nil, Failure.new("there is no key for " .. name)
-    end
-    return { headers = headers }
-  end
-
   --- Runs `body` in a task of its own, which [`close`] ends.
   function runs(self, body: function())
     local task: mut {Poll.Task} = {}
@@ -316,7 +267,7 @@ local class Keys
 
   --- A connection to `host`: to this process, where the host has a key.
   function reach(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    local way = assert(self.way)
+    local way = self.way
     local lower = host:lower()
     if port == 443 and nameable(lower) then
       local value, _ = self.find(lower)
@@ -360,35 +311,26 @@ local class Keys
   --- Does what `close` does, but waits for no sign-in, as a task that is killed cannot wait. Safe to call more than once.
   function drop(self)
     local way = self.way
-    if way ~= nil then
-      local _, _ = way.listener:close()
-    end
+    local _, _ = way.listener:close()
     for task in pairs(self.tasks) do
       task:kill()
     end
-    if way ~= nil then
-      local _, _ = Fs.remove_tree(way.dir)
-    end
+    local _, _ = Fs.remove_tree(way.dir)
   end
 end
 
 local record MachineKeys
   type Keys = Keys
-  type Asked = Asked
-  type Signed = Signed
   type Found = Found
 end
 
---- Starts the proxy, except in a page, with no key of a client yet. `tell` receives what the client stores of a sign-in. Each
+--- Starts the proxy, with no key of a client yet. `tell` receives what the client stores of a sign-in. Each
 --- connection to a host asks `find` for the key of the host, if `find` is given: it returns false if there is none. `beside` is
 --- the proxy whose variables this process has, if it has them: this one then reaches the network as that one does, past it. In
 --- a task of [`Poll.run`].
 function MachineKeys.open(tell: function(host: string, state: string, key?: string),
                           find?: function(host: string): (Found | false) | (nil, Failure), beside?: Keys): (Keys) | (nil, Failure)
   local finds = find or function(_: string): Found | false return false end
-  if Pages.browser then
-    return { env = {}, way = nil, values = {}, find = finds, found = {}, sign_ins = {}, tell = tell, hosts = {}, tasks = {} }
-  end
   local outside = if beside ~= nil then beside.way else nil end
   local trust, untrusted: string?, string = nil, ""
   if outside ~= nil then

@@ -315,12 +315,14 @@ a passkey, and the page gives it to the program.
 
 A page keeps a person's API keys outside of its host
 ([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
-header. `Signer` asks a second `cosmic machine`, in a host of its own,
-for the key of each such request before the browser makes it. So a page
-and an app share the rules for keys, sign-ins and renewals in
-[`internal/cosmic/machine_keys.tl`], and the programs, whose memory the
-page saves, never share a host with a key. That machine starts at the
-first request that needs it.
+header. `Keys` asks `cosmic machine --keys`, in a host of its own, for
+the key of each such request before the browser makes it
+([`cosmic.factotum.page`]). That program runs the same service as on a
+computer, and the page leads its programs to the service's files. So the
+programs, whose memory the page saves, never share a host with a key.
+The database is in a store of its own. It is encrypted if the page is
+locked, with a key that the page derives from that of the passkey. The
+program starts at the first use, and not while there are no keys.
 
 A large program does not need to download in full before it starts.
 `cosmic pack --page` splits its database into parts, placing what
@@ -430,8 +432,9 @@ of a file or block, or file truncation. Other code in the same origin is
 trusted.
 
 `Disk` ([`core/wasm/disk.mjs`]) is a second store, for one database that
-one program has for itself ([`Volume.open`] with `exclusive`). The program
-that will own a page's storage is to use it, and nothing does yet.
+one program has for itself ([`Volume.open`] with `exclusive`). The keys
+of a page are in one. The program that will own a page's other storage
+is to use it too.
 SQLite keeps a write-ahead log there, which needs no shared memory with
 one owner. That log says which commits are whole, so the store has none
 of its own, and no cipher either: the volume's key seals the pages. It

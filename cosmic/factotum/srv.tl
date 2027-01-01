@@ -39,10 +39,14 @@
 --- programs have the files at `/mnt/factotum`, and other programs of the person at the socket `factotum` of
 --- [`Service.sockets`].
 ---
---- The keys are in an SQLite database, which only its owner can read. It is not encrypted.
+--- In a web page, [`cosmic.factotum.page`] runs it for the page, which puts the keys into the requests itself ([`Keys.signed`]).
+---
+--- The keys are in an SQLite database, which only its owner can read. It is encrypted only if [`Factotum.open`] gets a key for it.
 
 local Clock = require("cosmic.clock")
+local type Config = require("internal.cosmic.relay_config")
 local configuration = require("internal.cosmic.configuration")
+local Credential = require("internal.cosmic.relay_credential")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -81,21 +85,24 @@ To use a key, send key:HOST in place of it, over https, to that host alone:
 
 It can also be in the headers X-Api-Key and X-Goog-Api-Key, or the user or password of a Basic header.
 The host is one at port 443, and the key has 16 or more visible ASCII characters and no space.
-A program that cosmic machine started has the variables of env. Start another one with them:
+In a web page, the host can have another port, and the key can be shorter.
+On a computer, a program that cosmic machine started has the variables of env. Start another one with them:
 
   (set -a; . ./env; curl ...)
 
 A key with the proto "oauth" is a sign-in. The names key:github.com and key:api.github.com both stand for
 that of GitHub, at both hosts. It is renewed when it is used. GITHUB_TOKEN is in env after the sign-in.
 
-In a web page, a request that needs a missing key waits while a program has needkey open. It goes on
-when the key is added, and fails when the last program closes needkey. On a computer, such a request
-goes to the host as it is, and nothing waits.
+In a web page, a program needs no variables, and env is empty. A request that needs a missing key waits
+while a program has needkey open. It goes on when the key is added, and fails when the last program
+closes needkey. Without a sign-in to GitHub, a GET or HEAD request goes there without the name of the key.
+On a computer, a request that needs a missing key goes to the host as it is, and nothing waits.
 ]]
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]).
 local STEPS <const>: {Sqlite.Migration} = {
   "CREATE TABLE keys (host TEXT PRIMARY KEY, proto TEXT NOT NULL, secret TEXT NOT NULL) STRICT, WITHOUT ROWID;",
+  "CREATE TABLE states (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
 }
 
 --- A service that the person signs in to with a code, by OAuth's device flow ([`cosmic.oauth`]).
@@ -175,8 +182,61 @@ local function kept_as(tokens: Oauth.Tokens, client: string, refresh?: string): 
   return assert(Json.encode_any(kept))
 end
 
+--- A sign-in that waits for the person, as the database has it in JSON.
+local record Waiting
+  --- The id of the App that asked for the code.
+  client: string
+  code: Oauth.DeviceCode
+end
+
+local WAITING <const> = Shape.record_of("Waiting")
+--- A code is given again only if it lasts so many seconds more.
+local LEFT <const> = 120
+
+--- Returns the name of the state with the sign-in to `service` that waits.
+local function waiting_name(service: SignsIn): string
+  return "sign-in " .. service.hosts[1]!
+end
+
 local CLOSED <const> = "the database of the keys is closed"
 local FORM <const> = [[key {"proto":"header","host":"HOST","!key":"SECRET"}]]
+
+--- Opens the database file `path` with its tables. `key` encrypts it.
+local function database(path: string, key?: string): (Sqlite.Handle) | (nil, Failure)
+  local db, why = Sqlite.open(path, { writable = true, mode = 0x180, key = key })
+  if db == nil then return nil, why end
+  local function ready(): (true) | (nil, Failure)
+    -- Without it, the bytes of a deleted key stay in a free part of the file.
+    local set, unset = db:exec("PRAGMA secure_delete = ON")
+    if set == nil then return nil, unset end
+    local version, old = db:migrate(STEPS)
+    if version == nil then return nil, old end
+    return true
+  end
+  local usable, unusable = ready()
+  if usable == nil then
+    local _, _ = db:close()
+    return nil, unusable
+  end
+  return db
+end
+
+local function copied(headers: {string: string}): mut {string: string}
+  local out: mut {string: string} = {}
+  for name, value in pairs(headers) do
+    out[name] = value
+  end
+  return out
+end
+
+--- Puts `value` into `headers`, at the places that hold a name of the key for one of `names`, and returns whether there is one.
+local function put_in(headers: mut {string: string}, names: {string}, value: string): boolean
+  local held: mut {Config.Credential} = {}
+  for i, name in ipairs(names) do
+    held[i] = { name = name, host = name, given = "key:" .. name, value = value, placeholder = string.rep("\0", math.max(#value, 1)) }
+  end
+  return #Credential.put_in(headers, held, math.maxinteger).names > 0
+end
 
 --- A host whose key is missing, while requests wait for it.
 local record Missing
@@ -391,6 +451,7 @@ local class Keys
       end
       local gone, still = self.db:run("DELETE FROM keys WHERE host = ?1", { service.hosts[1]! })
       if gone == nil then return nil, still end
+      self.changed:notify_all()
       return true
     end)
     if done == nil then return nil, undone end
@@ -398,7 +459,8 @@ local class Keys
   end
 
   --- Starts a sign-in to the service of `host`, and returns the code that the person enters at its address. Then call
-  --- [`finish_sign_in`]. `client` is the id of an App in place of cosmic's own. Returns nil and a Failure if the person cannot
+  --- [`finish_sign_in`]. If an earlier sign-in still waits, this returns its code: a page can end while the person is at the
+  --- service. `client` is the id of an App in place of cosmic's own. Returns nil and a Failure if the person cannot
   --- sign in there, if one of the service's hosts has a key or a sign-in, or if the service gives no code.
   function start_sign_in(self, host: string, client?: string): (Oauth.DeviceCode) | (nil, Failure)
     local name, unnamed = name_of(host)
@@ -414,8 +476,16 @@ local class Keys
     if self.closed then return nil, Failure.new(CLOSED) end
     local free, unfree = self:free(service)
     if free == nil then return nil, unfree end
-    local code, uncoded = Oauth.device_code(service.code, {}, self:asks(client or service.client))
+    local app = client or service.client
+    local before, unkept = self:state(waiting_name(service))
+    if before == nil then return nil, unkept end
+    local waiting = if before ~= false then Shape.decode_into(before, WAITING.spec) else nil end
+    if waiting ~= nil and waiting.client == app and waiting.code.expires_at > now_s() + LEFT then return waiting.code end
+    local code, uncoded = Oauth.device_code(service.code, {}, self:asks(app))
     if code == nil then return nil, uncoded end
+    local next_one: Waiting = { client = app, code = code }
+    local stored, unstored = self:keep(waiting_name(service), assert(Json.encode_any(next_one)))
+    if stored == nil then return nil, unstored end
     -- Nobody would end a wait for the person that starts now.
     if self.closed then return nil, Failure.new(CLOSED) end
     return code
@@ -427,12 +497,24 @@ local class Keys
     local service = assert(service_of(assert(name_of(host))))
     local app = client or service.client
     local tokens, why = Oauth.device_tokens(service.token, code, self:asks(app))
-    if tokens == nil then return nil, why end
+    if tokens == nil then
+      if why.kind == "cancelled" or self.closed then return nil, why end
+      -- The code gives no token any more. Another process can have had it.
+      local _, _ = self:keep(waiting_name(service))
+      local kept, _ = self:kept(service)
+      if kept ~= nil and kept ~= false then
+        self.changed:notify_all()
+        return true
+      end
+      return nil, why
+    end
     local done, undone = self:changes(function(): (true) | (nil, Failure)
       local free, unfree = self:free(service)
       if free == nil then return nil, unfree end
       local put, unput = self.db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, 'oauth', ?2)", { service.hosts[1]!, kept_as(tokens, app) })
       if put == nil then return nil, unput end
+      local gone, still = self.db:run("DELETE FROM states WHERE name = ?1", { waiting_name(service) })
+      if gone == nil then return nil, still end
       return true
     end)
     self.changed:notify_all()
@@ -608,8 +690,92 @@ local class Keys
       was = self.db:changes() > 0
       return true
     end)
+    self.changed:notify_all()
     if done == nil then return nil, undone end
     return was
+  end
+
+  --- Returns `headers`, of a request to `host` with the method `method`, with the key in place of its name. This is for a
+  --- program that makes the requests of others itself, such as a web page. The names of `headers` are in lower case. If there
+  --- is no key, it waits as [`need`] does. But if the key is a sign-in, a GET or HEAD request gets no key and loses its
+  --- name, because anyone can read what is public. Returns nil and a Failure if [`need`] does, or if no header can carry the key.
+  function signed(self, host: string, method: string, headers: {string: string}): ({string: string}) | (nil, Failure)
+    local name, unnamed = name_of(host)
+    if name == nil then return nil, unnamed end
+    local service = service_of(name)
+    local all: {string} = if service ~= nil then service.hosts else { name } end
+    local bare = copied(headers)
+    if not put_in(bare, all, "") then return headers end
+    while true do
+      local found, why = self:found(name)
+      if found == nil then return nil, why end
+      if found ~= false then
+        local unfit = found.unfit or (if found.value:find("[^!-~]") ~= nil then "not of visible ASCII alone, as a header carries it" else nil end)
+        if unfit ~= nil then return nil, Failure.new("the key for " .. name .. " is " .. unfit) end
+        local out = copied(headers)
+        local _ = put_in(out, found.names or { name }, found.value)
+        return out
+      end
+      if service ~= nil and (method == "GET" or method == "HEAD") then
+        local out: mut {string: string} = {}
+        for header, value in pairs(headers) do
+          if bare[header] == value then out[header] = value end
+        end
+        return out
+      end
+      local secret, unmet = self:need(name)
+      if secret == nil then return nil, unmet end
+    end
+  end
+
+  --- Returns the state `name` that [`keep`] kept, or false if there is none. Returns nil and a Failure if the database fails.
+  function state(self, name: string): (string | false) | (nil, Failure)
+    if self.closed then return nil, Failure.new(CLOSED) end
+    local row, unread = self.db:one("SELECT value FROM states WHERE name = ?1", { name })
+    if row ~= nil then return row:text(1) end
+    if unread ~= nil then return nil, unread end
+    return false
+  end
+
+  --- Keeps `value` as the state `name`, or with nil deletes it. This is for a part of the system that has secrets of its own, such
+  --- as the node of a tailnet. No file shows a state.
+  function keep(self, name: string, value?: string): (true) | (nil, Failure)
+    return self:changes(function(): (true) | (nil, Failure)
+      local gone, still = self.db:run("DELETE FROM states WHERE name = ?1", { name })
+      if gone == nil then return nil, still end
+      if value == nil then return true end
+      local kept, unkept = self.db:run("INSERT INTO states (name, value) VALUES (?1, ?2)", { name, value })
+      if kept == nil then return nil, unkept end
+      return true
+    end)
+  end
+
+  --- Copies all keys and states to the new database file `path`. `key` encrypts that, as in [`Factotum.open`]. Returns nil and
+  --- a Failure if one of the two databases fails, or if `path` has one of the keys already.
+  function copy(self, path: string, key?: string): (true) | (nil, Failure)
+    return self:changes(function(): (true) | (nil, Failure)
+      local to, unopened = database(path, key)
+      if to == nil then return nil, unopened end
+      local done, undone = to:transact(function(): (true) | (nil, Failure)
+        local keys, unread = self.db:rows("SELECT host, proto, secret FROM keys")
+        if keys == nil then return nil, unread end
+        for _, row in ipairs(keys) do
+          local added, unadded = to:run("INSERT INTO keys (host, proto, secret) VALUES (?1, ?2, ?3)", { row:text(1), row:text(2), row:text(3) })
+          if added == nil then return nil, unadded end
+        end
+        local states, lost = self.db:rows("SELECT name, value FROM states")
+        if states == nil then return nil, lost end
+        for _, row in ipairs(states) do
+          local added, unadded = to:run("INSERT INTO states (name, value) VALUES (?1, ?2)", { row:text(1), row:text(2) })
+          if added == nil then return nil, unadded end
+        end
+        return true
+      end)
+      local closed, unclosed = to:close()
+      if done == nil then return nil, undone end
+      if closed == nil then return nil, unclosed end
+      return true
+    end)
   end
 
   --- Ends the proxy and closes the database. Each request that waits fails, and so does each later use of a key. It waits
@@ -637,6 +803,13 @@ local record Factotum
   name_of: function(host: string): (string) | (nil, Failure)
   --- The keys, as [`Factotum.open`] gives them.
   type Keys = Keys
+  --- How [`Factotum.open`] opens the keys.
+  record Options
+    --- 32 random bytes that encrypt the database, as in [`Sqlite.open`]; nil for one that is not encrypted.
+    key?: string
+    --- Sends the requests to a service in place of [`Http.request`]. A test gives its own.
+    request?: Oauth.Request
+  end
   --- A service that the person signs in to.
   type Service = SignsIn
   --- A sign-in, as the database has it.
@@ -660,25 +833,12 @@ end
 
 --- Opens the keys in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are missing.
 --- Returns nil and a Failure if the database cannot be opened, or if its schema cannot be brought up to date.
---- `request` sends the requests to a service in place of [`Http.request`]; a test gives its own.
-function Factotum.open(path: string, request?: Oauth.Request): (Factotum.Keys) | (nil, Failure)
+function Factotum.open(path: string, options?: Factotum.Options): (Factotum.Keys) | (nil, Failure)
+  local how: Factotum.Options = options or {}
   local made, unmade = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, unmade end
-  local db, why = Sqlite.open(path, { writable = true, mode = 0x180 })
+  local db, why = database(path, how.key)
   if db == nil then return nil, why end
-  local function ready(): (true) | (nil, Failure)
-    -- Without it, the bytes of a deleted key stay in a free part of the file.
-    local set, unset = db:exec("PRAGMA secure_delete = ON")
-    if set == nil then return nil, unset end
-    local version, old = db:migrate(STEPS)
-    if version == nil then return nil, old end
-    return true
-  end
-  local usable, unusable = ready()
-  if usable == nil then
-    local _, _ = db:close()
-    return nil, unusable
-  end
 
   local missing: mut {string: Missing} = {}
   local readers: mut {Service.Log: boolean} = {}
@@ -779,7 +939,7 @@ function Factotum.open(path: string, request?: Oauth.Request): (Factotum.Keys) |
       signin = Service.exchange(signs_in, function(): Service.Log? return last end),
     }),
     db = db, missing = missing, readers = readers, changed = changed, env = env, puts = nil,
-    request = request, turn = Poll.lock("factotum: outside a task"), later = 0, signing = signing, closed = false,
+    request = how.request, turn = Poll.lock("factotum: outside a task"), later = 0, signing = signing, closed = false,
   }
   made_keys[1] = keys
   return keys
