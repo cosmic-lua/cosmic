@@ -55,7 +55,7 @@ local FAILURES <const> = 20
 
 local function standard_make(state: string, say: function(line: string)): sandbox_node.Joining
   return Tailnet.new{
-    hostname = "cosmic-sandbox", state = state, log = say,
+    hostname = "cosmic-sandbox", state = state, log = say, stored_key = shared.stored_key,
     on_login_url = function(url: string) say("to sign the tailnet node in, visit " .. url) end,
   }
 end

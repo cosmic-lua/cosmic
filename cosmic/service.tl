@@ -40,6 +40,8 @@
 ---
 --- - [`cosmic.proc.srv`] has the programs that run here as files.
 --- - [`cosmic.child.srv`] has the commands of this computer as files.
+--- - [`cosmic.draw.srv`] has the screen, for programs that draw on it, as files.
+--- - [`cosmic.volume.srv`] has the files of a volume as they were at earlier times.
 --- - [`cosmic.net.srv`] has the network as files.
 --- - [`cosmic.net.unix.srv`] has the Unix sockets of this computer as files.
 --- - [`cosmic.factotum.srv`] keeps the keys of a person, which programs can add and not read.
