@@ -769,7 +769,7 @@ local function hold_session(r: Run, id: string): integer?, string
 end
 
 --- A session and its lock descriptor ([`hold_session`]), or nil if no lock was held.
-local type Opened = {session: Agent.Session, lock: integer?, on: Choice.Backend}
+local type Opened = {session: Agent.Session, lock: integer?}
 
 --- Why a session does not start and its exit status: 2 for a refused command line, or 5 for a failure outside the
 --- command line (no credential, a session in use).
@@ -1232,7 +1232,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     s:close()
     return refused(tostring(settle_why), bare.undone)
   end
-  return { session = s, lock = lock, on = chosen }
+  return { session = s, lock = lock }
 end
 
 --- Runs `go` with a session from `got` and returns its exit status.

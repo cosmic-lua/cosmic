@@ -22,7 +22,6 @@ local class Stage
   mut answer: string
   mut asked: integer
   --- How long the judge thinks before it answers.
-  mut thinks_ms: integer
   --- What the judge was sent last.
   mut last: string
   notes: mut {string}
@@ -43,7 +42,7 @@ local class Stage
           send = function(_: string, sent: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
             self.asked = self.asked + 1
             self.last = tostring(sent.body)
-            local here, gone = Clock.sleep(Clock.ms(self.thinks_ms))
+            local here, gone = Clock.sleep(Clock.ms(5))
             if here == nil then return nil, gone end
             local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, finish_reason = "stop",
               delta = { content = '{"why": "W", "answer": "' .. self.answer .. '"}' } } }),
@@ -58,7 +57,7 @@ local class Stage
 end
 
 local function stage(answer: string): Stage
-  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, thinks_ms = 5, last = "", notes = {}, own = nil }
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, last = "", notes = {}, own = nil }
 end
 
 --- Goes on to the next message, of the person where `text` is given, else with a tool's result.
