@@ -929,7 +929,7 @@
     # native-host.yml holds the host to its cases, on Linux.
     "native-library": {
       needs: ["jobs"],
-      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
       name: "native-library",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 45,
@@ -951,7 +951,7 @@
         # The same bytes for the same files.
         {
           name: "pack the library",
-          run: "tar -C \"$RUNNER_TEMP/host\" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -I 'gzip -n' -cf \"$RUNNER_TEMP/native-host.tar.gz\" native/host.h native/aarch64-macos native/aarch64-ios native/aarch64-ios-simulator",
+          run: "tar -C \"$RUNNER_TEMP/host\" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -I 'gzip -n' -cf \"$RUNNER_TEMP/native-host.tar.gz\" native/host.h native/aarch64-macos/libcosmic-host.a native/aarch64-ios/libcosmic-host.a native/aarch64-ios-simulator/libcosmic-host.a",
         },
         {
           name: "upload the library",

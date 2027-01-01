@@ -1521,6 +1521,8 @@ local SKIPPED_ON_A_BRANCH <const>: {string: boolean} = {
   -- Main's push alone takes what a train left, before its suites start (`platform` waits for it).
   [DIR .. "/ci.yml carry"] = true,
   [DIR .. "/ci.yml carry-core"] = true,
+  -- Only main's scheduled and manual runs are published, so a train does not wait for the library.
+  [DIR .. "/ci.yml native-library"] = true,
 }
 
 --- Every job of the run gates it: none continues on error, so a failed
@@ -1963,6 +1965,8 @@ local function test_a_full_run_builds_the_library_of_the_native_host()
     local named <const>: {string: Value} = { ["needs.jobs.result"] = if event == "pull_request" then "skipped" else "success" end }
     assert(evaluate("${{ " .. assert(job["if"]) .. " }}", {}, event, "refs/heads/main", named) == runs, event .. " builds it otherwise")
   end
+  assert(evaluate("${{ " .. assert(job["if"]) .. " }}", {}, "workflow_dispatch", "refs/heads/a", { ["needs.jobs.result"] = "success" }) == false,
+    "a manual run of another branch builds it")
   local with = step_named(job.steps, "upload the library").with or {}
   local file = "native-host.tar.gz"
   assert(with["name"] == "native-library" and with["path"] == "${{ runner.temp }}/" .. file)

@@ -217,7 +217,7 @@
       ],
     },
 
-    # A signed build provenance attestation of the published cosmic and host programs
+    # A signed build provenance attestation of the published cosmic, host programs and library
     # (GitHub's artifact attestations, Sigstore-signed with this run's
     # OIDC identity). It says this workflow on main vouched for the digest,
     # not which commit built it (ci.yml built it; source.json names the
