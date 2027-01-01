@@ -88,13 +88,16 @@ local class Value is FileTree.Open
 end
 
 local class Environments is FileTree.Tree
-  function look(self, path: string): (FileTree.Look) | (nil, string, integer)
+  function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
     if path == "/" then return DIRECTORY end
     local shell, name, errno = named(path)
-    if shell == nil then return nil, name, errno end
+    if shell == nil then return nil, name, errno, nil end
     if name == "" then return DIRECTORY end
     local value = shell:environment()[name]
-    if value == nil then return nil, refused(sys.ENOENT) end
+    if value == nil then
+      local absent, absent_errno = refused(sys.ENOENT)
+      return nil, absent, absent_errno, nil
+    end
     return { kind = "file", mode = 0x180, size = #value, steady = true }
   end
 
