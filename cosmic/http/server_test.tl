@@ -1279,6 +1279,10 @@ local class Tunnel is Connection.Carrier
     return nil, Failure.new("a tunnel has no peer")
   end
 
+  function peer_process(self): (integer) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no peer")
+  end
+
   function gone(self): boolean
     return false
   end

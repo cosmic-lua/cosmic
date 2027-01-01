@@ -152,6 +152,21 @@ function programs.about(pid: integer): (About) | (nil, Failure)
   return about
 end
 
+--- The number that a process has for itself, in the text of /proc/PID/status: Linux has the numbers of a process in each pid
+--- namespace, its own last. nil if the text has none.
+function programs.own_number(text: string): string?
+  return text:match("\nNSpid:[^\n]*\t(%d+)\n")
+end
+
+--- Whether the process `pid` has the number `number` for itself. In a pid namespace of its own, as in a container, that is not
+--- `pid`.
+function programs.has_number(pid: integer, number: string): boolean
+  if number == tostring(pid) then return true end
+  if ON_MACOS or Wasm.here then return false end
+  local text, _ = Fs.read("/proc/" .. tostring(pid) .. "/status")
+  return programs.own_number(text or "") == number
+end
+
 --- What a program with the environment `env` was handed ([`Mounts.Handed`]).
 local function handed(env: {string}): {string}
   for _, one in ipairs(env) do

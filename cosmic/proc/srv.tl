@@ -42,6 +42,7 @@ The programs that run here: see what each one is, end it, and keep how it begins
     resume/LABEL  the same record by its label, for the program that starts it
 
 PID is the number of the program (its process id), or `self` for the one that reads or writes. A listing leaves `self` out.
+There is no `self` for a program whose number the system does not tell, as one on another computer.
 
 `dir` is missing and `words` is empty if the system does not tell them, as for another user's program. `words` and `ns`
 can also be empty just after the start of a program. For a program that began in a volume or in served files, or that runs
@@ -63,8 +64,8 @@ begin it again, so a write fails.
 
 # Examples
 
-    cat */status
-    grep make */status
+    cat [0-9]*/status
+    grep make [0-9]*/status
     echo signal 15 > 4711/ctl
     echo '{"dir":"/home","argv":["edit","notes"]}' > self/resume
 ]]
@@ -281,7 +282,8 @@ function Programs.open(): Service.At
   })
   return function(path: string, user: string): Directory.File?
     local rest = if path == "self" then "" else path:match("^self(/.*)$") end
-    return all(if rest ~= nil then user .. rest else path end, user)
+    if rest == nil then return all(path, user) end
+    return if user:find("^%d+$") ~= nil then all(user .. rest, user) else nil end
   end
 end
 
