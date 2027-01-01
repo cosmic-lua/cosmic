@@ -285,7 +285,10 @@ database, by a Tlock. So all programs that have the volume, and the one
 that serves it, can share a database there. A lock belongs to an open
 file, and goes with it or with its program. While SQLite holds a lock, the
 client reads a database ahead, because nobody else can write it. SQLite's
-calls cannot wait for a task, so they have a connection of their own. Only
+calls cannot wait for a task, so they have a connection of their own. The
+program that serves must not hold its thread at a lock, as `db:exec` does:
+the other program lets go of it by a message that only a task here can
+take. `db:run` and `db:transact` let the tasks run. Only
 a program that opens a database there with `exclusive` can have a
 write-ahead log for it. No other program can have the volume's file open:
 the server would not see its locks.
