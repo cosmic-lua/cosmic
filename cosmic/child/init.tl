@@ -1815,7 +1815,7 @@ local class Handle
   --- or until the child has exited and nothing more is waiting. A descendant that escaped the group and still holds
   --- the pipe cannot block a read. A wait leaves them open to read on. Calling `close` ends them once what is queued
   --- is read. While the innermost open guard has caught a signal, a read or write fails with "child: cancelled by
-  --- signal N", as a wait does. A read or write that waits past the child's [`Options.timeout_ns`] ends the child as
+  --- signal N", as a wait does, but not with [`Options.past_guard`]. A read or write that waits past the child's [`Options.timeout_ns`] ends the child as
   --- an expired `wait` does. A read then returns what is left, and a write fails. A read or raw poll failure is
   --- returned after any bytes already queued, and remains the reader's failure on later reads.
   mut stdout_stream: Stream.Reader?
@@ -1882,7 +1882,7 @@ local class Handle
   --- Waits for the child to exit and returns its Result. If `timeout_ns` or the child's [`Options.timeout_ns`]
   --- expires first, a running child and its group are ended with SIGTERM, a grace period, then SIGKILL, and the
   --- Result sets `timed_out`. By contrast, [`Child.wait_any`]'s timeout leaves every child running. While a
-  --- [`Signal.guard`] is open, a caught SIGHUP, SIGINT or SIGTERM ends the wait, timed or not. A running child is
+  --- [`Signal.guard`] is open, and without [`Options.past_guard`], a caught SIGHUP, SIGINT or SIGTERM ends the wait, timed or not. A running child is
   --- ended, and `wait` returns nil and a [`Failure`] of kind "cancelled" ("child: cancelled by signal N"). The guard
   --- keeps the signal, and a later wait returns the ended child's Result. In a cancelled [`Poll.run`] task, `wait`
   --- returns nil and a Failure of kind "cancelled", and leaves the child running. A `timeout_ns` below 0 or past

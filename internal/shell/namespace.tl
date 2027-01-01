@@ -7,6 +7,8 @@ local Directory = require("cosmic.directory")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
+local private_socket = require("internal.cosmic.private_socket")
+local programs = require("internal.cosmic.programs")
 local sys = require("cosmic.sys")
 local type Shells = require("internal.shell.shell")
 local Wasm = require("internal.cosmic.wasm")
@@ -67,10 +69,25 @@ local function run(shell: Shells.Shell, line: string): string?
   return if shell:invoke(words, true) ~= 0 then "" else nil end
 end
 
---- Gives this program the files of this computer, in a task of [`Poll.run`]. A shell that has names from the program
---- that started it ([`Mounts`]) keeps to those and reads no file of names, so that one started with fewer has no more. It then serves only the files whose program has
---- ended, as in a daemon that a shell left behind. A path that the computer has already is kept. What the shell cannot serve,
---- such as under a policy, is missing, and the shell goes on.
+--- Returns whether what this program was given at `path` is from a program that served it to those that it started
+--- ([`Directory.serve`]) and has ended, which takes its socket away. This asks no server. What a person mounted there is theirs,
+--- also while nobody answers: it can be another computer's.
+local function is_left(path: string): boolean
+  local about, _ = programs.about(sys.getpid())
+  if about == nil then return false end
+  local left = false
+  for _, one in ipairs(programs.mounts(about.env)) do
+    if one.path == path then
+      left = private_socket.is_one(one.from) and Fs.stat(Mounts.first(one.from)) == nil
+    end
+  end
+  return left
+end
+
+--- Gives this program the files of this computer, in a task of [`Poll.run`]. A shell that has names from the program that started it
+--- ([`Mounts`]) keeps to those and reads no file of names, so that one started with fewer has no more. It then serves only the files
+--- whose program has ended, as in a daemon that a shell left behind. A path that the computer has already is kept. What the shell
+--- cannot serve, such as under a policy, is missing, and the shell goes on.
 function Namespace.start(): Namespace.Start
   local given = Mounts.now ~= nil
   local out: mut {Directory.Served} = {}
@@ -79,14 +96,15 @@ function Namespace.start(): Namespace.Start
   -- A service can make the folder later.
   local state, _ = Fs.state_dir("cosmic", { make = false })
   for _, one in ipairs(require("internal.cosmic.computer_files").all(if state ~= nil then state .. "/srv" else nil end)) do
-    -- To look at the directory itself asks nobody.
-    local there, why = Fs.stat(if given then one.path .. "/README" else one.path end)
-    if there == nil and (not given or why.errno == sys.ECONNREFUSED) then
-      -- A mount there would ask the program that has ended for the directory.
-      if given then local _, _ = Directory.unmount(one.path) end
-      local served, _ = one.make()
-      if served ~= nil then out[#out + 1] = served end
+    if given then
+      if not is_left(one.path) then continue end
+      -- To mount over it would ask the program that has ended.
+      local _, _ = Directory.unmount(one.path)
+    elseif Fs.stat(one.path) ~= nil then
+      continue
     end
+    local served, _ = one.make()
+    if served ~= nil then out[#out + 1] = served end
   end
   return { files = out, reads = not given }
 end

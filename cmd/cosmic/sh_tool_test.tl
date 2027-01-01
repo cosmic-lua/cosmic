@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
+local Mounts = require("internal.cosmic.mounts")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
@@ -298,8 +299,8 @@ local function test_a_shell_has_the_files_of_the_computer()
   unix_socket.skip_if_refused(dir)
   assert(Fs.mkdirs(dir .. "/config/cosmic"))
   assert(Fs.mkdirs(dir .. "/cosmic/srv"))
-  local function prints(words: {string}, text: string)
-    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir }
+  local function prints(words: {string}, text: string, mounts?: string)
+    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir, COSMIC_VOLUMES = mounts }
     local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, env = env, stdout = "capture", stderr = "stdout" })
     local result = assert(Child.run(program.argv, program.options))
     assert(result.stdout == text, result.stdout)
@@ -315,10 +316,15 @@ local function test_a_shell_has_the_files_of_the_computer()
     prints({ "sh", "--inferno", "-c", "cat /n/notes/today; os echo hi" }, "milk\nhi\n")
     -- A signal that the shell takes and goes on after ends no later command.
     prints({ "sh", "-c", "trap 'echo got' TERM; os echo one; kill -TERM $$; cosmic sh -c 'os echo two'; os cosmic sh -c 'sleep 0.1; echo three'; echo $?" }, "one\ngot\ntwo\nthree\n0\n")
-    -- A program can go on after its shell, and has a `/cmd` that nobody serves. A shell there has one of its own.
-    local dead <close> = assert(Directory.mount("/cmd", Net.unix(dir .. "/gone")))
-    prints({ "sh", "-c", "os echo late" }, "late\n")
-    dead:close()
+    -- A program can go on after its shell, whose `/cmd` nobody serves then. A shell there has one of its own.
+    local left = assert(Directory.serve("/cmd", function(_: string): Directory.File? return nil end))
+    local held = assert(Mounts.now).handed().text
+    left:close()
+    prints({ "sh", "-c", "os echo late" }, "late\n", held)
+    -- What a person mounted is not replaced: it can be another computer's.
+    local far <close> = assert(Directory.mount("/cmd", Net.unix(dir .. "/gone")))
+    prints({ "sh", "-c", "os echo here" }, "os: /cmd/clone: Connection refused\n")
+    far:close()
     -- One that is started with fewer names keeps to those.
     prints({ "sh", "-c", "(unmount /cmd; cosmic sh -c 'ls /cmd; ls /n')" }, "ls: /cmd: No such file or directory\nnotes\n")
     -- The lines of the person's file come after them.
