@@ -246,6 +246,25 @@ local function test_a_changed_journal_undoes_nothing_by_halves(tmp: string)
   end
 end
 
+--- A journal that is kept still has pages of an older, longer transaction after its own. They are no damage.
+local function test_a_rollback_leaves_an_open_query_alone(tmp: string)
+  for i, key in ipairs({ KEY, CHECKSUMS }) do
+    local db <close> = open(("%s/%d.db"):format(tmp, i), key)
+    assert(db:exec("PRAGMA journal_mode = PERSIST; PRAGMA cache_size = 5; CREATE TABLE l (t TEXT)"))
+    assert(db:exec("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 2000) INSERT INTO l SELECT hex(zeroblob(200)) FROM c"))
+    assert(db:exec("UPDATE l SET t = 'mid' || t; PRAGMA cache_size = 2000"))
+    local n = 0
+    local query <close> = assert(db:query("SELECT rowid FROM l"))
+    for _ in query:each() do
+      n = n + 1
+      if n == 1000 then
+        assert(db:exec("BEGIN; UPDATE l SET t = 'new' || t WHERE rowid <= 350; ROLLBACK"))
+      end
+    end
+    assert(n == 2000, tostring(n))
+  end
+end
+
 --- A head that changed does not make SQLite take the log for an empty one.
 local function test_a_changed_head_leaves_the_log(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
@@ -259,9 +278,11 @@ local function test_a_changed_head_leaves_the_log(tmp: string)
   assert(ran.signal == 9, tostring(ran.stderr))
   local good, log = assert(Fs.read(path)), assert(Fs.read(path .. "-wal"))
   assert(Fs.write(path, "C" .. good:sub(2)))
-  local none, why = Sqlite.open(path, { writable = true, checksums = true })
-  assert(none == nil and why.code == Sqlite.NOTADB, tostring(why))
-  assert(Fs.read(path .. "-wal") == log)
+  for _, checksums in ipairs({ true, false }) do
+    local none, why = Sqlite.open(path, { writable = true, checksums = checksums })
+    assert(none == nil and why.code == Sqlite.NOTADB, tostring(why))
+    assert(Fs.read(path .. "-wal") == log)
+  end
   assert(Fs.write(path, good))
   local db <close> = open(path, CHECKSUMS)
   assert(answer(db, "SELECT n FROM counted") == "7")

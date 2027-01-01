@@ -105,9 +105,11 @@ struct sealed_file {
   uint8_t mask[4];
   /* Of a journal: where its magic number ended, if the last call read that,
    * and whether its pages may be there in part, as no sync told that they are
-   * whole. */
-  sqlite3_int64 magic_end;
-  bool unsynced;
+   * whole. Then the place of the header that this connection wrote last, while
+   * it has no number of pages yet, or -1; and whether a page was written since
+   * the last sync. */
+  sqlite3_int64 magic_end, open_header;
+  bool unsynced, page_unsynced;
   /* The bytes of a temporary file. */
   uint8_t *bytes;
   sqlite3_int64 size, room;
@@ -356,16 +358,29 @@ static int read_journal (struct sealed_file *f, uint8_t *to, int amount, sqlite3
     /* The header has the number of the pages that a sync made whole, and
      * SQLite reads no others: one that does not open has changed since. SQLite
      * must not take that for the end of the journal, or it would undo half a
-     * transaction. Without syncs the number is all ones, and such a page is
-     * the end, as one whose checksum is wrong is to SQLite. */
+     * transaction. Such a page is the end, as one whose checksum is wrong is to
+     * SQLite, if the number is all ones, as there were no syncs, or is not there
+     * yet: SQLite then takes what an older transaction left for pages too. */
+    bool may_end = f->unsynced || (f->open_header >= 0 && at > f->open_header);
     return unseal(f->sealer, FOR_JOURNAL, f->number, to, (size_t)body_of(f->sealer)) ? SQLITE_OK
-      : f->unsynced ? SQLITE_IOERR_SHORT_READ : SQLITE_IOERR_DATA;
+      : may_end ? SQLITE_IOERR_SHORT_READ : SQLITE_IOERR_DATA;
   }
-  if (amount == 4 && magic_end != 0 && at == magic_end) f->unsynced = memcmp(to, "\xff\xff\xff\xff", 4) == 0;
+  if (amount == 4 && magic_end != 0 && at == magic_end) {
+    f->unsynced = memcmp(to, "\xff\xff\xff\xff", 4) == 0;
+    /* This header has its number, or another connection wrote it. */
+    if (at - 8 >= f->open_header) f->open_header = -1;
+  }
   if (amount == 4 && at == page_end) mask(f, to);
   else if (amount == 4) journal_number(f, to, at + 4);
   return SQLITE_OK;
 }
+
+/* A header of the journal as SQLite first writes it, a sector long, and its
+ * magic number with the number of its pages, which it writes before a sync. */
+#define JOURNAL_HEAD 512
+#define JOURNAL_COUNT 12
+
+static int sealed_sync (sqlite3_file *file, int flags);
 
 static int write_journal (struct sealed_file *f, const uint8_t *from, int amount, sqlite3_int64 at) {
   sqlite3_int64 number_end = f->number_end, page_end = f->page_end;
@@ -375,6 +390,7 @@ static int write_journal (struct sealed_file *f, const uint8_t *from, int amount
     if (number_end != at || !seal(f->sealer, FOR_JOURNAL, f->number, page, from, (size_t)body_of(f->sealer)) ||
         !journal_page(f, at + PAGE, page))
       return SQLITE_IOERR_WRITE;
+    f->page_unsynced = true;
     return write_below(f, page, PAGE, at);
   }
   if (amount == 4 && at == page_end) {
@@ -384,6 +400,16 @@ static int write_journal (struct sealed_file *f, const uint8_t *from, int amount
     return write_below(f, checksum, sizeof checksum, at);
   }
   if (amount == 4) journal_number(f, from, at + 4);
+  if (amount == JOURNAL_HEAD) f->open_header = at;
+  if (amount == JOURNAL_COUNT && at == f->open_header) {
+    /* With `synchronous` NORMAL, SQLite syncs the pages and their number
+     * together. A crash could then leave the number and a part of a page. */
+    if (f->page_unsynced) {
+      int rc = sealed_sync(&f->base, SQLITE_SYNC_NORMAL);
+      if (rc != SQLITE_OK) return rc;
+    }
+    f->open_header = -1;
+  }
   return write_below(f, from, amount, at);
 }
 
@@ -466,7 +492,10 @@ static int sealed_size (sqlite3_file *file, sqlite3_int64 *out) {
 
 static int sealed_sync (sqlite3_file *file, int flags) {
   struct sealed_file *f = (struct sealed_file *)file;
-  return f->kind == TEMPORARY ? SQLITE_OK : f->below->pMethods->xSync(f->below, flags);
+  if (f->kind == TEMPORARY) return SQLITE_OK;
+  int rc = f->below->pMethods->xSync(f->below, flags);
+  if (rc == SQLITE_OK) f->page_unsynced = false;
+  return rc;
 }
 
 static int sealed_close (sqlite3_file *file) {
@@ -567,12 +596,21 @@ static const sqlite3_io_methods shared_methods = SEALED_METHODS(2);
 static int (*open_plain)(sqlite3_vfs *, sqlite3_filename, sqlite3_file *, int, int *);
 static bool by_key;
 
+/* Whether `head` is that of a database with checksums, also if a few of its
+ * bytes changed: SQLite would take the log of that one for an empty one, and
+ * remove it. */
+static bool looks_checked (const uint8_t head[HEAD]) {
+  int same = 0;
+  for (int i = 0; i < HEAD; i++) same += head[i] == (uint8_t)checked_head[i];
+  return same >= HEAD - 4;
+}
+
 int cosmic_sealed_look (sqlite3_file *file, int flags) {
   uint8_t head[HEAD] = {0};
   if (by_key || (flags & SQLITE_OPEN_MAIN_DB) == 0) return SQLITE_OK;
   int rc = file->pMethods->xRead(file, head, HEAD, 0);
   /* What else a read meets is for SQLite's own first read. */
-  bool sealed = memcmp(head, sealed_head, HEAD / 2) == 0 || memcmp(head, checked_head, HEAD) == 0;
+  bool sealed = memcmp(head, sealed_head, HEAD / 2) == 0 || looks_checked(head);
   return rc == SQLITE_OK && sealed ? SQLITE_NOTADB : SQLITE_OK;
 }
 
@@ -644,7 +682,7 @@ static int sealed_open (sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f
     }
   }
   f->sealer = s;
-  f->extent = -1;
+  f->extent = f->open_header = -1;
   s->holders++;
   bool shares = f->kind == DATABASE && f->below->pMethods->iVersion >= 2 && f->below->pMethods->xShmMap != NULL;
   f->base.pMethods = shares ? &shared_methods : &sealed_methods;

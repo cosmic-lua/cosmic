@@ -944,7 +944,7 @@ function Module.renew(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local volume = false
   local done, why = db:transact(function(): (true) | (nil, Failure)
     local row, unread = db:one("SELECT count(*), count(*) FILTER (WHERE name = 'block') FROM main.sqlite_schema WHERE name IN ('piece_was', 'block')")
-    if row == nil then return nil, unread or Failure.new("the count gave no row") end
+    if row == nil then return nil, unread! end
     volume = row:integer(1) > 0
     -- Another program can have added them just now.
     if not volume or row:integer(2) > 0 then return true end
