@@ -977,6 +977,7 @@ function Grep.of(kind: string): function(Command): integer
         local inside = command:names(name) or {}
         local stats: {string: sys.Stat} = {}
         for i, one in ipairs(inside) do
+          if options:has("q") and found then return end
           if i % AT_ONCE == 1 then
             -- Not all at once: the first file can be enough.
             local paths: mut {string} = {}
