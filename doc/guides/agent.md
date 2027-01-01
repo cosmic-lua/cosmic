@@ -115,10 +115,6 @@ signed in to and no key, write `claude/` before the name of the model:
 cosmic agent ask --model claude/opus 'hi'
 ```
 
-If Claude Code answers at a Unix socket of its own, name the path in
-`COSMIC_CLAUDE_SOCKET`. A socket
-`claude.sock` in `COSMIC_SOCKETS` needs no other name.
-
 Claude Code answers, and `cosmic agent` still runs the tools and keeps
 the session. The session itself then runs without a sandbox, because
 Claude Code needs its own files; the tools keep theirs.

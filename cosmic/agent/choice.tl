@@ -24,7 +24,6 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
 local Keys = require("cosmic.agent.keys")
-local Machine = require("cosmic.machine")
 local Models = require("cosmic.agent.models")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
@@ -112,13 +111,11 @@ function Choice.base_url(provider: string, env: function(string): string?): stri
   return if api ~= nil then api.base_url(env) else nil end
 end
 
---- Returns the providers that have a credential in `env` or a Unix socket with their name ([`cosmic.machine`]), in the
---- order of [`Keys.PROVIDERS`].
+--- Returns the providers that have a credential in `env`, in the order of [`Keys.PROVIDERS`].
 function Choice.signed(env: function(string): string?): {string}
   local out: mut {string} = {}
-  local sockets = Machine.sockets()
   for _, name in ipairs(Keys.PROVIDERS) do
-    if APIS[name]!.sign(env) ~= nil or sockets[name] ~= nil then out[#out + 1] = name end
+    if APIS[name]!.sign(env) ~= nil then out[#out + 1] = name end
   end
   return out
 end
@@ -184,20 +181,12 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
   if chosen == "anthropic" and asked ~= nil and of ~= "anthropic" then
     return refused(if of ~= nil then "the model " .. asked .. " belongs to the provider " .. of .. ", not anthropic" else unknown(asked) end)
   end
-  local socket = Machine.sockets()[chosen]
   local sign, unsigned = api.sign(env)
-  if sign == nil and socket == nil then return nil, unsigned, true end
+  if sign == nil then return nil, unsigned, true end
   -- The root of one provider may serve a model whose name is a short one of another.
   local short = Models.find(model)
   if short ~= nil and short.provider == chosen then model = short.model end
-  if socket ~= nil then
-    -- What listens there can add a key itself.
-    local there = Provider.at(api.provider, socket)
-    return { provider = there, model = model, sign = sign or function(): {string: string}
-      return {}
-    end, base_url = there.base_url }
-  end
-  return { provider = api.provider, model = model, sign = assert(sign), base_url = api.base_url(env) }
+  return { provider = api.provider, model = model, sign = sign, base_url = api.base_url(env) }
 end
 
 --- Returns the path to the settings file beside [`Factotum.path`], or nil if [`Factotum.path`] returns nil.

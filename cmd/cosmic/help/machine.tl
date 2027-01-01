@@ -22,11 +22,6 @@
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
 ---
---- `--socket <path>` gives the programs a Unix socket of this computer, and may be repeated. Any program can listen there,
---- such as a proxy to an API or another machine. A program finds the paths with [`Machine.sockets`], by the name of the
---- file without `.sock`, or in the variable `COSMIC_SOCKETS`, separated by colons. The path of a folder gives all files in it
---- whose names end with `.sock`, also those that come there later.
----
 --- The programs have these files, unless this computer has something at the path itself:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
@@ -54,21 +49,19 @@
 --- cannot choose another.
 ---
 ---     cosmic machine --listen computer.sock
----     cosmic machine home.db --socket computer.sock
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>] [--service <name>]...] [--socket <path>]... [<file>]",
+  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>] [--service <name>]...] [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
-    { line = "home.db --socket computer.sock", about = "let the programs connect to that socket" },
   },
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
@@ -76,7 +69,6 @@ local command: Flags.Command = {
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },
-    ["--socket"] = { value = "path", about = "a Unix socket for the programs, or a folder of them (repeatable)" },
   },
 }
 

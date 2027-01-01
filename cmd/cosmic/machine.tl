@@ -119,34 +119,10 @@ local function from_root(path: string): (string) | (nil, Failure)
   return here .. "/" .. path
 end
 
---- Tells the programs of this process where the sockets `given` are ([`Machine.sockets`]). Returns nil and a Failure if a
---- socket cannot be named to them.
-local function offer(given: {string}): (true) | (nil, Failure)
-  local paths: mut {string} = {}
-  local taken: mut {string: string} = {}
-  for _, one in ipairs(given) do
-    if one == "" then return nil, Failure.new("--socket needs the path of a socket") end
-    local path, why = from_root(one)
-    if path == nil then return nil, why end
-    path = path:match("^(/.-)/*$") or path
-    if path:find(":", 1, true) ~= nil then
-      return nil, Failure.new("--socket cannot take " .. bare.shown(one) .. ": its path has a colon")
-    end
-    paths[#paths + 1] = path
-    local stat, _ = Fs.stat(path)
-    if stat ~= nil and stat.kind == "dir" then continue end
-    local name = Machine.socket_name(path)
-    if name == "" then
-      return nil, Failure.new("--socket needs the path of a socket, not " .. bare.shown(one))
-    end
-    if taken[name] ~= nil then
-      return nil, Failure.new(("--socket has two sockets with the name %s: %s and %s"):format(bare.shown(name), taken[name]!, one))
-    end
-    taken[name] = one
-  end
-  -- Also if there are none, because this process can be a program of a machine with sockets of its own.
-  assert(sys.setenv(Machine.SOCKETS, table.concat(paths, ":")))
-  return true
+--- Returns the name of the socket at `path`: the name of the file without `.sock`.
+local function name_of(path: string): string
+  local file = path:match("[^/]*$") or ""
+  return file:match("^(.+)%.sock$") or file
 end
 
 --- Returns the services `given` for a page by name, from the sockets of this computer, or from
@@ -162,7 +138,7 @@ local function shared(given: {string}): ({string: machine_page.Given}) | (nil, F
     elseif one == UNIX then
       name, files = "unix", Unix.open()
     elseif one:find("/", 1, true) ~= nil then
-      name = Machine.socket_name(one)
+      name = name_of(one)
       local whole, why = from_root(one)
       if whole == nil then return nil, why end
       path = whole
@@ -334,8 +310,6 @@ local function run(read: verb_spec.Read): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
   end
-  local offered, unoffered = offer(read.line.all["--socket"] or {})
-  if offered == nil then return undone(unoffered) end
   -- Before the start directory changes to that of the disk.
   local at: string? = nil
   local wanted = read.line.values["--listen"]
