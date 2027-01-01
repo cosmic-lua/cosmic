@@ -1,6 +1,7 @@
 --- `cosmic machine --page` run as a program.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
 local Cases = require("cmd.cosmic.machine_page_fixture")
 
@@ -45,9 +46,34 @@ local function test_either_end_goes_away(tmp: string) Cases.either_end_goes_away
 --- A page that goes away also ends the connection to a program that takes no bytes.
 local function test_nobody_takes_the_bytes(tmp: string) Cases.nobody_takes_the_bytes(start, tmp) end
 
+--- The same for a service.
+local function test_a_service_takes_no_bytes(tmp: string)
+  Cases.nobody_takes_the_bytes(start, tmp, "services")
+end
+
 --- A signal ends the command while the page has a socket open.
 local function test_ends_with_an_open_socket(tmp: string)
   Cases.ends_with_an_open_socket(start, tmp)
+end
+
+--- A page that is signed in has the services that the host was started with, and no other. Each learns the session of its
+--- caller, whatever name the page gives.
+local function test_gives_the_named_services(tmp: string)
+  Cases.gives_the_named_services(start, tmp)
+end
+
+--- A service that no page can have is refused at the start.
+local function test_refuses_a_service()
+  for _, case in ipairs({
+      { "--service is for a page", "--service", "notes" },
+      { "two services with the name cmd", "--page", "1", "--service", "/cmd", "--service", "/tmp/cmd.sock" },
+      { "--service needs the name", "--page", "1", "--service", "" },
+      { "--service needs the name", "--page", "1", "--service", "/tmp/" },
+  }) do
+    local started = Test.cosmic({ "machine", table.unpack(case, 2) }, { stderr = "capture", timeout_ns = Clock.seconds(30) })
+    local ended = assert(Child.run(started.argv, started.options))
+    assert(ended.code ~= 0 and ended.stderr!:find(case[1]!, 1, true) ~= nil, ended.stderr)
+  end
 end
 
 --- Any other path is a file of the site.

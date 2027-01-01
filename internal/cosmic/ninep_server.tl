@@ -24,7 +24,7 @@ local type Message = ninep.Message
 local type Tree = FileTree.Tree
 
 --- Linux's errnos that a reply needs.
-local EIO <const>, EBADF <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 5, 9, 22, 71, 95
+local EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 5, 9, 20, 22, 71, 95
 
 --- A request with no reply yet.
 local record Request
@@ -256,6 +256,17 @@ local class Session
       appends = (flags & ninep.O_APPEND) ~= 0,
       empties = (flags & ninep.O_TRUNC) ~= 0,
     }
+    if (flags & ninep.O_DIRECTORY) ~= 0 then
+      -- A program that asks for names opens no file.
+      local there, there_why, there_errno = tree:look(path)
+      if there == nil then
+        self:failed(message.tag, there_why, there_errno)
+        return
+      elseif there.kind ~= "dir" then
+        self:refuse(message.tag, ENOTDIR)
+        return
+      end
+    end
     local open, why, errno = tree:open(path, how)
     if open == nil then
       self:failed(message.tag, why, errno)
@@ -293,7 +304,7 @@ local class Session
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       (if look.kind == "dir" then ninep.S_IFDIR else ninep.S_IFREG end) | look.mode, sys.geteuid(), sys.getegid(),
       if look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
-      seconds, ns, seconds, ns, seconds, ns, 0, 0, 0, 0,
+      seconds, ns, seconds, ns, seconds, ns, 0, 0, if look.steady then ninep.STEADY else 0 end, 0,
     })
   end
 
@@ -628,7 +639,7 @@ end
 
 --- What serves a tree. Close it to stop.
 local class Served
-  listener: Net.Listener
+  listener: Net.Acceptor
   tasks: mut {Poll.Task: boolean}
   mut closed: boolean
 
@@ -661,6 +672,14 @@ local class Served
 end
 
 local record ninep_server
+  --- The most connections that are served at once, in all and for one address of a peer, nil for no limit. [`on_error`] is
+  --- called for each connection that a limit closes, and with the error that `trees_of` raised.
+  record Options
+    connections?: integer
+    connections_each?: integer
+    on_error: function(trouble: string)
+  end
+
   type Served = Served
   type Both = Both
   type TreeOf = TreeOf
@@ -669,16 +688,43 @@ end
 
 ninep_server.answer = converse
 
---- Serves the files that `tree_of` gives to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
-function ninep_server.serve(tree_of: TreeOf, listener: Net.Listener): Served
+--- Serves to each connection of `listener` the files that `trees_of` gives for it, in tasks of [`Poll.run`], until it is
+--- closed. If `trees_of` returns nil, the connection is closed.
+function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): Served
   local served: Served = { listener = listener, tasks = {}, closed = false }
+  local most, most_each = options.connections or math.maxinteger, options.connections_each or math.maxinteger
+  local open = 0
+  local of_each: mut {string: integer} = {}
   served:spawn(function()
     while true do
       local conn, trouble = listener:accept()
       if conn ~= nil then
+        local peer = conn:peer()
+        local host = if peer ~= nil then peer.host or "" else "" end
+        local its = of_each[host] or 0
+        if open >= most or its >= most_each then
+          local _, _ = conn:close()
+          options.on_error(("a connection from %s is closed: %d are open, %d of them from there"):format(
+            if host == "" then "a peer with no address" else host end, open, its))
+          continue
+        end
+        open, of_each[host] = open + 1, its + 1
         served:spawn(function()
-          local _ <close> = Defer.new(function() local _, _ = conn:close() end)
-          converse(tree_of, conn)
+          local _ <close> = Defer.new(function()
+            local left = of_each[host]! - 1
+            open = open - 1
+            if left > 0 then of_each[host] = left else of_each[host] = nil end
+            local _, _ = conn:close()
+          end)
+          local tree_of: TreeOf? = nil
+          local ran, raised = pcall(function() tree_of = trees_of(conn) end)
+          local its_files = tree_of
+          if not ran then
+            -- A close cancels the waits of `trees_of`, which is no trouble.
+            if not served.closed then options.on_error(tostring(raised)) end
+          elseif its_files ~= nil then
+            converse(its_files, conn)
+          end
         end)
       elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
         -- Any other trouble, such as no descriptor left, may pass.

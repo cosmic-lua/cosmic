@@ -12,6 +12,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local ninep = require("internal.cosmic.ninep")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local ninep_client = require("internal.cosmic.ninep_client")
 local Poll = require("cosmic.poll")
 local served_files = require("internal.cosmic.served_files")
@@ -157,8 +158,8 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(read_whole(tree, "/body") == "hello\n")
     end
     local first = sent(read)
-    -- A version, an attach, and then a walk, an open, the attributes and a read.
-    assert(first == "100 104 110 12 24 116 in 4", first)
+    -- A version and an attach together, then a walk, an open and the attributes, and a read.
+    assert(first == "100 104 110 12 24 116 in 3", first)
     -- The close of the one before, a walk, an open and a read.
     local again = sent(read)
     assert(again == "120 110 12 116 in 1", again)
@@ -169,8 +170,16 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(open:write(0, "new"))
       assert(open:close(true))
     end)
-    assert(write == "120 110 12 118 120 in 3", write)
+    assert(write == "120 110 12 24 118 120 in 2", write)
     assert(held.written[1] == "new")
+    local names = sent(function() assert(assert(tree:list("/"))["event"] == "file") end)
+    assert(names == "110 12 40 in 1", names)
+    count.passes!:cancel()
+    -- What a look said is enough for the open to ask for the bytes.
+    local looks = ninep_client.new(counted(address, count), sys.getpid())
+    assert(looks:look("/body"))
+    local after_look = sent(function() assert(read_whole(looks, "/body") == "new") end)
+    assert(after_look == "120 110 12 116 in 1", after_look)
     count.passes!:cancel()
   end)
 end
@@ -192,6 +201,190 @@ local function test_a_long_file_is_read_in_two(tmp: string)
     assert(reads == 2, tostring(reads) .. " reads")
     far:close()
     count.passes!:cancel()
+  end)
+end
+
+--- Who reads a long file in small pieces waits a few times, and gets each byte once. One who reads here and there gets
+--- what was asked for.
+local function test_reads_go_ahead_of_who_reads_on(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local lines: mut {string} = {}
+    for i = 1, 1 << 17 do
+      lines[#lines + 1] = ("%015d\n"):format(i)
+    end
+    held.body = table.concat(lines)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local tree = ninep_client.new(counted(address, count), sys.getpid())
+    for _ = 1, 2 do
+      count.types, count.trips = {}, 0
+      assert(read_whole(tree, "/body") == held.body)
+      assert(count.trips <= 8, tostring(count.trips) .. " waits for 32 reads")
+    end
+    local open = assert(tree:open("/body", { reads = true, writes = true, appends = false, empties = false }))
+    for _, at in ipairs({ 1600000, 16, 0, 100, 2097140, 65536 }) do
+      assert(open:read(at, 1000) == held.body:sub(at + 1, at + 1000), tostring(at))
+    end
+    assert(open:read(0, 1 << 24) == held.body)
+    assert(open:read(#held.body, 10) == "")
+    -- What was written is there for the next read, also where that was ahead.
+    assert(open:read(0, 100))
+    assert(open:read(100, 100) and open:read(200, 100))
+    assert(open:write(300, "new"))
+    assert(open:write(303, "er"))
+    assert(open:read(299, 7) == held.body:sub(300, 300) .. "newer" .. held.body:sub(306, 306))
+    assert(open:close(true))
+    assert(held.body:sub(301, 305) == "newer" and #held.body == (1 << 21))
+    count.passes!:cancel()
+  end)
+end
+
+--- Small writes go with the close. One that the server refuses fails the close, and the program that serves the file has
+--- nothing of it.
+local function test_writes_go_with_the_close(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local tree = ninep_client.new(counted(address, count), sys.getpid())
+    local how: FileTree.How = { reads = false, writes = true, appends = false, empties = true }
+    local open = assert(tree:open("/body", how))
+    count.types = {}
+    for i = 1, 100 do
+      assert(open:write(i - 1, "x"))
+    end
+    assert(open:close(true))
+    assert(table.concat(count.types, " ") == "118 120" and held.body == ("x"):rep(100))
+    open = assert(tree:open("/body", how))
+    assert(open:write(0, "a"))
+    assert(open:write(1 << 30, "b"))
+    local done, _, errno = open:close(true)
+    assert(not done and errno == 27, tostring(errno))
+    open = assert(tree:open("/body", how))
+    assert(open:write(0, "a"))
+    assert(open:close(false))
+    assert(#held.written == 1 and held.body == ("x"):rep(100))
+    -- More than one message holds.
+    open = assert(tree:open("/body", how))
+    local piece = ("0123456789abcdef"):rep(1 << 12)
+    for i = 0, 39 do
+      assert(open:write(i * #piece, piece))
+    end
+    assert(open:close(true))
+    assert(held.body == piece:rep(40))
+    count.passes!:cancel()
+  end)
+end
+
+--- A program that hears of a refused write only as it asks for the size hears of it again at the close.
+local function test_a_write_refused_after_it_returned_fails_the_close(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local far <close> = assert(Directory.mount(tmp .. "/far", address))
+    local fd = assert(sys.open(tmp .. "/far/body", sys.O_WRONLY | sys.O_TRUNC))
+    assert(sys.write(fd, "a"))
+    assert(sys.lseek(fd, 1 << 30, sys.SEEK_SET))
+    assert(sys.write(fd, "b"))
+    assert(sys.fstat(fd) == nil)
+    local synced, _, _ = sys.fsync(fd)
+    assert(not synced)
+    local closed, _, errno = sys.close(fd)
+    assert(not closed and errno == 27, tostring(errno))
+    assert(#held.written == 0)
+    -- A name below a file is told from one that is not there.
+    local none, _, list_errno = sys.readdir(tmp .. "/far/body/x")
+    assert(none == nil and list_errno == sys.ENOTDIR, tostring(list_errno))
+    far:close()
+  end)
+end
+
+--- Tasks that share an open file: a read that was under way as another task wrote keeps no old bytes, and what one wrote
+--- is not lost where it cannot be sent yet.
+local function test_tasks_share_an_open_file(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    held.body = ("o"):rep(1 << 20)
+    local tree = ninep_client.new(address, sys.getpid())
+    local open = assert(tree:open("/body", { reads = true, writes = true, appends = false, empties = false }))
+    assert(open:read(0, 1000))
+    assert(open:read(1000, 1000))
+    local reads = Poll.spawn(function() assert(open:read(2000, 1000)) end)
+    assert(Clock.sleep(0))
+    assert(open:write(3500, "NEW"))
+    assert(open:read(3500, 3) == "NEW")
+    assert(reads:join())
+    assert(open:read(3500, 3) == "NEW")
+    assert(open:close(true))
+    local events = assert(tree:open("/event", { reads = false, writes = true, appends = false, empties = false }))
+    open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = true }))
+    assert(open:write(0, "abc"))
+    local sends = Poll.spawn(function() assert(events:write(0, ("x"):rep(1 << 20))) end)
+    assert(Clock.sleep(0))
+    -- Code that cannot wait as a task does is refused meanwhile.
+    local looked: FileTree.Look? = nil
+    coroutine.wrap(function() looked = open:look() end)()
+    assert(looked == nil)
+    assert(sends:join())
+    assert(open:write(3, "def"))
+    assert(open:close(true))
+    assert(events:close(true))
+    assert(held.body == "abcdef", held.body)
+    -- What a killed task has sent is done.
+    open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = true }))
+    assert(open:write(0, "abc"))
+    local looks = Poll.spawn(function() local _, _, _ = open:look() end)
+    assert(Clock.sleep(0))
+    looks:kill()
+    assert(open:write(3, "def"))
+    assert(open:close(true))
+    assert(held.body == "abcdef", held.body)
+  end)
+end
+
+--- Another server than cosmic's: it knows only the plain version, says nothing to an attach before that, and gives less
+--- than was asked for.
+local function test_a_plain_server_that_gives_short_reads()
+  Poll.run(function()
+    local text = ("0123456789"):rep(3000)
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local serves = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      local frames = ninep.frames()
+      local agreed = false
+      while true do
+        local message = frames:next(ninep.MSIZE)
+        if message == nil then return end
+        if message == false then
+          local data = conn:read()
+          if data == nil or data == false then return end
+          frames:feed(data)
+          continue
+        end
+        local kind, tag = message.type, message.tag
+        local reply = ""
+        if kind == ninep.Tversion then
+          agreed = message:str(2) == ninep.VERSION
+          reply = ninep.encode(ninep.Rversion, tag, { 8192, if agreed then ninep.VERSION else "unknown" end })
+        elseif not agreed then
+          continue
+        elseif kind == ninep.Tattach then
+          reply = ninep.encode(ninep.Rattach, tag, { ninep.QTDIR, 0, 1 })
+        elseif kind == ninep.Twalk then
+          reply = ninep.walked(tag, { { type = 0, version = 7, path = 2 } })
+        elseif kind == ninep.Tlopen then
+          reply = ninep.encode(ninep.Rlopen, tag, { 0, 7, 2, 0 })
+        elseif kind == ninep.Tgetattr then
+          reply = ninep.encode(ninep.Rgetattr, tag, { 0x7ff, 0, 7, 2, 0x81a4, 0, 0, 1, 0, #text, 4096, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })
+        elseif kind == ninep.Tread then
+          local at = message:int(2)
+          reply = ninep.encode(ninep.Rread, tag, { text:sub(at + 1, at + math.min(message:int(3), 1000)) })
+        else
+          reply = ninep.encode(kind + 1, tag, {})
+        end
+        assert(conn:write(reply))
+      end
+    end)
+    local tree = ninep_client.new(listener.address, 0)
+    for _ = 1, 2 do
+      assert(read_whole(tree, "/text") == text)
+    end
+    serves:cancel()
+    assert(listener:close())
   end)
 end
 
@@ -314,6 +507,9 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 1, -1, 100 })), 22)
     is_refused(ask(ninep.encode(ninep.Twrite, 1, { 1, 0, "x" })), 9)
     is_refused(ask(ninep.encode(ninep.Tread, 1, { 7, 0, 100 })), 9)
+    -- A file is not opened by who asks for a directory. This is how Linux does.
+    assert(#ask(ninep.walk(1, 1, 6, {})).qids == 0)
+    is_refused(ask(ninep.encode(ninep.Tlopen, 1, { 6, ninep.O_DIRECTORY })), 20)
     -- A name is made in a directory, and only by a server that lets it. One that would lead out of it is none.
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "d", 0, 0 })), 20)
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "..", 0, 0 })), 22)
@@ -336,6 +532,143 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
     assert(ask(ninep.encode(ninep.Tattach, 1, { 1, ninep.NOFID, "me", "", 0 })).type == ninep.Rattach)
     -- A client can ask for a name without a look first.
     is_refused(ask(ninep.encode(ninep.Tmkdir, 1, { 1, "body", 0, 0 })), 17)
+  end)
+end
+
+--- Sends requests up to the open of the file `name` as the fid 1 with `flags`, and waits for the last reply.
+local function open_by(conn: Net.Conn, name: string, flags: integer)
+  assert(conn:write(ninep.encode(ninep.Tversion, ninep.NOTAG, { 8192, ninep.VERSION }) ..
+      ninep.encode(ninep.Tattach, 1, { 0, ninep.NOFID, "", "", 0 }) .. ninep.walk(1, 0, 1, { name }) ..
+      ninep.encode(ninep.Tlopen, 1, { 1, flags })))
+  local frames = ninep.frames()
+  while true do
+    local message = frames:next(ninep.MSIZE)
+    assert(message ~= nil)
+    if message == false then
+      local data, why = conn:read()
+      assert(data ~= nil and data ~= false, tostring(why))
+      frames:feed(data)
+    elseif message.type == ninep.Rlopen then
+      return
+    end
+  end
+end
+
+--- Waits until the other end closes `conn`, without a byte.
+local function is_closed(conn: Net.Conn)
+  assert(conn:read() == false)
+end
+
+--- The listener of a network in this program, as a tailnet has: each connection has files of its own, which know the peer,
+--- and all end with the server.
+local function test_each_connection_of_a_tunnel_has_its_files()
+  local stacks = NetstackFixture.pair()
+  local said: mut {string} = {}
+  Poll.run(function()
+    local a = Poll.spawn(function() stacks.a:run() end)
+    local b = Poll.spawn(function() stacks.b:run() end)
+    local calls = 0
+    local files = Directory.serve_connections(assert(stacks.b:listen(564)), function(conn: Net.Conn): Directory.At?
+      calls = calls + 1
+      if calls == 2 then return nil end
+      if calls == 3 then error("no such luck", 0) end
+      local host = assert(conn:peer()).host!
+      return function(path: string): Directory.File?
+        return if path == "" then { names = function(): {string} return { host } end }
+          elseif path == host then { read = function(): string return host end }
+          else nil end
+      end
+    end, { on_error = function(trouble: string) said[#said + 1] = trouble end })
+    local function dial(): Net.Conn
+      return assert(stacks.a:dial("100.64.0.2", 564, { timeout_ns = LONG }))
+    end
+    local first <close> = dial()
+    open_by(first, "100.64.0.1", 0)
+    for _ = 1, 2 do
+      local none <close> = dial()
+      is_closed(none)
+    end
+    assert(#said == 1 and said[1] == "no such luck", table.concat(said, "\n"))
+    assert(not first:gone())
+    files:close()
+    is_closed(first)
+    local late, _ = stacks.a:dial("100.64.0.2", 564, { timeout_ns = LONG })
+    assert(late == nil)
+    a:cancel()
+    b:cancel()
+  end)
+end
+
+--- A connection over a limit is closed, and its place is free once another ends. One without files takes no place.
+local function test_connections_have_limits()
+  local stacks = NetstackFixture.pair()
+  local limited: {Directory.ConnectionOptions} = { { connections = 1 }, { connections_each = 1 } }
+  Poll.run(function()
+    local a = Poll.spawn(function() stacks.a:run() end)
+    local b = Poll.spawn(function() stacks.b:run() end)
+    for port, limits in ipairs(limited) do
+      local said, calls = 0, 0
+      local files <close> = Directory.serve_connections(assert(stacks.b:listen(port)), function(_: Net.Conn): Directory.At?
+        calls = calls + 1
+        if calls == 1 then return nil end
+        return function(_: string): Directory.File?
+          return { read = function(): string return "" end }
+        end
+      end, { ...limits, on_error = function(_: string) said = said + 1 end })
+      local function dial(host: string): Net.Conn
+        return assert(stacks.a:dial(host, port, { timeout_ns = LONG }))
+      end
+      local none <close> = dial("100.64.0.2")
+      is_closed(none)
+      local first = dial("100.64.0.2")
+      open_by(first, "a", 0)
+      local second <close> = dial("100.64.0.2")
+      is_closed(second)
+      assert(said == 1)
+      -- The same client has another address over IPv6.
+      local other <close> = dial("fd7a:115c:a1e0::2")
+      if limits.connections == nil then
+        open_by(other, "a", 0)
+      else
+        is_closed(other)
+      end
+      assert(first:close())
+      assert(Clock.sleep(Clock.ms(50)))
+      local third <close> = dial("100.64.0.2")
+      open_by(third, "a", 0)
+      files:close()
+    end
+    a:cancel()
+    b:cancel()
+  end)
+end
+
+--- A client that closes a file and is gone at once, with no wait for the reply, still has written it.
+local function test_a_file_closed_as_the_connection_ends_is_written()
+  Poll.run(function()
+    local wrote: mut {string} = {}
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _served <close> = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At?
+      return function(path: string): Directory.File?
+        if path == "" then return { names = function(): {string} return { "note" } end } end
+        return { write = function(data: string): true
+          wrote[#wrote + 1] = data
+          return true
+        end }
+      end
+    end)
+    for i = 1, 20 do
+      local conn = assert(Net.connect(listener.address, { timeout_ns = LONG }))
+      open_by(conn, "note", ninep.O_WRONLY)
+      assert(conn:write(ninep.encode(ninep.Twrite, 1, { 1, 0, "hello" })))
+      assert(conn:read() ~= false)
+      assert(conn:write(ninep.encode(ninep.Tclunk, 1, { 1 })))
+      assert(conn:close())
+      while #wrote < i do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      assert(wrote[i] == "hello")
+    end
   end)
 end
 
@@ -489,13 +822,16 @@ local function test_a_write_far_out_is_refused(tmp: string)
   served(tmp, function(address: Net.Address, _: Held)
     local tree = ninep_client.new(address, sys.getpid())
     local open = assert(tree:open("/body", { reads = false, writes = true, appends = false, empties = false }))
-    local done, why = open:write(1 << 50, "x")
-    assert(not done and why == "File too large", tostring(why))
     local resized, _, _ = open:resize(1 << 50)
     assert(not resized)
+    assert(open:write(1 << 50, "x"))
+    local done, why = open:sync()
+    assert(not done and why == "File too large", tostring(why))
+    -- The program that serves the file takes no part of it after that, and the close says so.
     assert(open:write(6, "more"))
-    assert(open:close(true))
-    assert(read_whole(tree, "/body") == "hello\nmore")
+    local closed, close_why = open:close(true)
+    assert(not closed and close_why == "File too large", tostring(close_why))
+    assert(read_whole(tree, "/body") == "hello\n")
   end)
 end
 
@@ -690,7 +1026,10 @@ local function test_a_killed_task_closes_its_files(tmp: string)
         assert(Clock.sleep(Clock.ms(1)))
       end
       local writes = Poll.spawn(function()
-        if sends then assert(body:write(0, ("x"):rep(1 << 20))) end
+        if sends then
+          assert(body:write(0, ("x"):rep(1 << 20)))
+          assert(body:sync())
+        end
       end)
       assert(Clock.sleep(0))
       holds:kill()
@@ -705,6 +1044,7 @@ local function test_a_killed_task_closes_its_files(tmp: string)
       tasks[#tasks + 1] = Poll.spawn(function()
         if i % 2 == 0 then
           assert(body:write(0, ("x"):rep(200000)))
+          assert(body:sync())
         else
           local open = assert(tree:open("/event", { reads = true, writes = false, appends = false, empties = false }))
           local _ <close> = Defer.new(function() local _, _ = open:close(true) end)

@@ -1,0 +1,281 @@
+--- The loop of a conversation in a program of its own, which has the file `loop`.
+
+local type Agent = require("cosmic.agent")
+local agent_fixture = require("internal.build.agent_fixture")
+local AgentService = require("cosmic.agent.service")
+local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Files = require("cosmic.agent.files")
+local Fs = require("cosmic.fs")
+local type Http = require("cosmic.http")
+local Json = require("cosmic.json")
+local Loop = require("cosmic.agent.loop")
+local Poll = require("cosmic.poll")
+local Sessions = require("cosmic.agent.sessions")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local type Tools = require("cosmic.agent.tools")
+
+Test.policy{ env = { "TMPDIR" }, loopback = { "127.0.0.1" } }
+
+local type Answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
+
+--- What a test has.
+local record Machine
+  at: string
+  --- Runs the loop of the conversation `id` as the program `name`, until `ends`, the function that it returns, is called.
+  window: function(id: string, name: string): function()
+  --- The programs that began a loop, in order.
+  began: mut {string}
+end
+
+--- A tool that says which program runs it. With `wait`, it goes on until it is stopped.
+local function who(name: string): Tools.Tool
+  return { name = "who", snippet = "", guidelines = {}, description = "", schema = { type = "object" },
+    run = function(input: Tools.Object, context: Tools.Context): Tools.Result
+      while input["wait"] == true and not context.stopped!() do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      return { text = name, is_error = false }
+    end }
+end
+
+local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine), slow?: boolean)
+  Poll.run(function()
+    local api = agent_fixture.api(replies)
+    local at <const> = tmp .. "/agent"
+    local began: mut {string} = {}
+    local function run(id: string, name: string, leaves: boolean, ready?: function()): (true) | (nil, Failure)
+      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+      return Loop.hold(at, { id = id, db = db, cwd = "/", tools = { who(name) }, leaves = leaves,
+        api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
+          return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/",
+            send = function(url: string, options: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+              return api.send(url, options)
+            end }
+        end }, function()
+          began[#began + 1] = name
+          if ready ~= nil then ready() end
+        end)
+    end
+    local talks = assert(AgentService.new({ answers = answers, tools = { "machine" } }, tmp .. "/kept.db"))
+    local service <close> = assert(Directory.serve(tmp .. "/n", talks.at))
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/",
+      loop = function(id: string): (true) | (nil, Failure)
+        if slow == true and Clock.sleep(Clock.ms(60)) == nil then
+          return nil, Failure.cancelled()
+        end
+        return run(id, "service", true)
+      end,
+      service = function(_: string): string return tmp .. "/n" end }))
+    local served <close> = assert(Directory.serve(at, agents.at))
+    body({ at = at, began = began, window = function(id: string, name: string): function()
+      local has = false
+      local task = Poll.spawn(function()
+        assert(run(id, name, false, function() has = true end))
+      end)
+      while not has do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      return function()
+        task:cancel()
+        local _, _ = task:join()
+      end
+    end })
+    assert(not service.closed and not served.closed)
+    talks.close()
+  end)
+end
+
+local function begin(at: string, settings: string): string
+  local ctl = assert(sys.open(at .. "/new/ctl", sys.O_RDWR))
+  assert(sys.write(ctl, settings))
+  local id = assert(assert(sys.read(ctl, 100)):match("^id (%w+)\n"))
+  assert(sys.close(ctl))
+  return id
+end
+
+local function says(talk: string, text: string, want: string)
+  assert(Fs.write(talk .. "/cons", text))
+  local said, why = Fs.read(talk .. "/cons")
+  assert((said or tostring(why)):find(want, 1, true) ~= nil, said or tostring(why))
+end
+
+local function call(input: {string: Json.Value}): Json.Value
+  return { content = { { type = "tool_use", id = "t", name = "who", input = input } }, stop_reason = "tool_use" }
+end
+local NOTHING <const>: {string: Json.Value} = {}
+
+local function test_a_window_has_the_loop_and_else_the_service_starts_one(tmp: string)
+  local text_reply = agent_fixture.text_reply
+  machine(tmp, { call(NOTHING), text_reply("one"), call({ wait = true }), call(NOTHING), text_reply("two"), call(NOTHING), text_reply("three") },
+    function(_: AgentService.Turn): (true) | (nil, Failure)
+      return nil, Failure.new("nobody asks this")
+    end, function(m: Machine)
+      local id = begin(m.at, "model opus\ntools machine\n")
+      local talk <const> = m.at .. "/" .. id
+      local ends = m.window(id, "window")
+      -- Another program cannot have it too.
+      local fd, why = sys.open(talk .. "/loop", sys.O_RDWR)
+      assert(fd == nil, tostring(why))
+      says(talk, "a", "one")
+      assert(assert(Fs.read(talk .. "/log")):find('"id":"t","text":"window"', 1, true) ~= nil)
+      -- The window goes away in the middle of an answer.
+      assert(Fs.write(talk .. "/cons", "b"))
+      while assert(Fs.read(talk .. "/log")):find('"input":{"wait":true}', 1, true) == nil do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      ends()
+      local none, ended = Fs.read(talk .. "/cons")
+      assert(none == nil and tostring(ended):find("ended before the end of the answer", 1, true) ~= nil, tostring(ended))
+      says(talk, "c", "two")
+      assert(assert(Fs.read(talk .. "/log")):find('"id":"t","text":"service"', 1, true) ~= nil)
+      -- The one that the service started has ended, so a window can have it again.
+      ends = m.window(id, "again")
+      says(talk, "d", "three")
+      ends()
+      assert(table.concat(m.began, " ") == "window service again", table.concat(m.began, " "))
+    end)
+end
+
+--- An agent that answers elsewhere has the tools of the window too, and goes on when the window closes.
+local function test_an_agent_elsewhere_has_the_tools_of_the_window(tmp: string)
+  local calls, lost = 0, 0
+  machine(tmp, {}, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local input: {string: Json.Value} = { wait = turn.text == "wait" and lost == 0 }
+    while true do
+      calls = calls + 1
+      local got, _ = turn:mcp({ jsonrpc = "2.0", id = 1, method = "tools/call", params = { name = "who", arguments = input } })
+      if got ~= nil then return turn:reply(assert(Json.encode(got["result"]!))) end
+      lost, input = lost + 1, NOTHING
+      if Clock.sleep(Clock.ms(1)) == nil then return nil, Failure.cancelled() end
+    end
+  end, function(m: Machine)
+    local id = begin(m.at, "model echo\ntools machine\n")
+    local talk <const> = m.at .. "/" .. id
+    local ends = m.window(id, "window")
+    says(talk, "go", '"text":"window"')
+    assert(Fs.write(talk .. "/cons", "wait"))
+    while calls < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Clock.sleep(Clock.ms(20)))
+    ends()
+    local said = assert(Fs.read(talk .. "/cons"))
+    assert(said:find('"text":"service"', 1, true) ~= nil and lost > 0, said)
+  end)
+end
+
+local function idle(talk: string)
+  while assert(Fs.read(talk .. "/status")):find('"idle"', 1, true) == nil do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
+--- A program that the service starts can come late: after a stop, or after a window.
+local function test_a_program_that_comes_late(tmp: string)
+  local text_reply = agent_fixture.text_reply
+  local called = false
+  machine(tmp, { call(NOTHING), text_reply("one"), text_reply("two") }, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    called = true
+    local got, why = turn:mcp({ jsonrpc = "2.0", id = 1, method = "tools/call", params = { name = "who", arguments = NOTHING } })
+    if got == nil then return nil, why end
+    return turn:reply("done")
+  end, function(m: Machine)
+    -- Stopped before the program is there: the model never gets the text, and the program leaves.
+    local id = begin(m.at, "model opus\ntools machine\n")
+    local talk <const> = m.at .. "/" .. id
+    assert(Fs.write(talk .. "/cons", "never"))
+    assert(Fs.write(talk .. "/ctl", "stop\n"))
+    idle(talk)
+    assert(assert(Fs.read(talk .. "/body")):find("never", 1, true) == nil)
+    -- A window that comes first keeps the loop.
+    assert(Fs.write(talk .. "/cons", "a"))
+    local ends = m.window(id, "window")
+    local said = assert(Fs.read(talk .. "/cons"))
+    assert(said == "one", said)
+    assert(Clock.sleep(Clock.ms(100)))
+    says(talk, "b", "two")
+    assert(table.concat(m.began, " ") == "service window", table.concat(m.began, " "))
+    ends()
+    -- The same for an agent that answers elsewhere.
+    local other = begin(m.at, "model echo\ntools machine\n")
+    assert(Fs.write(m.at .. "/" .. other .. "/cons", "go"))
+    while not called do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(Fs.write(m.at .. "/" .. other .. "/ctl", "stop\n"))
+    idle(m.at .. "/" .. other)
+    assert(Clock.sleep(Clock.ms(100)))
+    m.window(other, "last")()
+  end, true)
+end
+
+--- A stop that comes while the lines between two answers wait for the database.
+local function test_a_stop_between_two_answers(tmp: string)
+  local text_reply = agent_fixture.text_reply
+  machine(tmp, { text_reply("one"), text_reply("never said") }, function(_: AgentService.Turn): (true) | (nil, Failure)
+    return nil, Failure.new("nobody asks this")
+  end,
+    function(m: Machine)
+      local id = begin(m.at, "model opus\n")
+      local talk <const> = m.at .. "/" .. id
+      local link = Loop.link(assert(sys.open(talk .. "/loop", sys.O_RDWR)))
+      assert(Fs.write(talk .. "/cons", "a"))
+      assert(assert(link.receive()):find('"answer"', 1, true) ~= nil)
+      assert(Fs.write(talk .. "/cons", "b"))
+      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+      local stop: Poll.Task? = nil
+      assert(db:transact(function(): true
+        link.send('{"steers":true}')
+        assert(Clock.sleep(Clock.ms(10)))
+        stop = Poll.spawn(function() assert(Fs.write(talk .. "/ctl", "stop\n")) end)
+        assert(Clock.sleep(Clock.ms(10)))
+        return true
+      end))
+      assert(stop!:join())
+      local said = assert(link.receive()) .. assert(link.receive())
+      assert(said:find('{"stop":true}', 1, true) ~= nil and said:find('{"steer":[]}', 1, true) ~= nil, said)
+      link.send('{"ended":true,"why":""}')
+      idle(talk)
+      assert(assert(Fs.read(talk .. "/status")):find('"why":"stopped"', 1, true) ~= nil)
+    end)
+end
+
+--- Another program has the database for a time, while an answer ends and a setting changes.
+local function test_a_database_that_another_program_has(tmp: string)
+  local replies: mut {Json.Value} = {}
+  for i = 1, 10 do
+    replies[i] = agent_fixture.text_reply("ok")
+  end
+  machine(tmp, replies, function(_: AgentService.Turn): (true) | (nil, Failure)
+    return nil, Failure.new("nobody asks this")
+  end, function(m: Machine)
+    local id = begin(m.at, "model opus\n")
+    local talk <const> = m.at .. "/" .. id
+    local ends = m.window(id, "window")
+    local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
+    for i = 1, 10 do
+      assert(Fs.write(talk .. "/cons", "go"))
+      local writes: mut {Poll.Task} = {}
+      for _, effort in ipairs({ "low", "high", "low" }) do
+        writes[#writes + 1] = Poll.spawn(function()
+          assert(Fs.write(talk .. "/ctl", "effort " .. effort .. "\n"))
+        end)
+      end
+      assert(db:transact(function(): true
+        assert(Clock.sleep(Clock.ms(5)))
+        return true
+      end))
+      for _, task in ipairs(writes) do
+        assert(task:join())
+      end
+      assert(assert(Fs.read(talk .. "/cons")) == "ok", tostring(i))
+      assert(Fs.read(talk .. "/status") == '{"state":"idle","waiting":0}\n', assert(Fs.read(talk .. "/status")))
+    end
+    local kept = assert(Sessions.served(db))[1]!
+    assert(not kept.open and #kept.asked == 0)
+    ends()
+  end)
+end

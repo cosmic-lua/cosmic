@@ -23,7 +23,8 @@
 --- One function says what is at a path, and what is there says by its functions what it can do ([`Directory.File`]). A
 --- call that it has no function for is refused, and the file's permission bits say so, but for one with `open`.
 ---
---- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it.
+--- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it, and for
+---   each open that writes and keeps what is there.
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
 ---   that ends before that has written nothing, and so has one whose directory closes first.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
@@ -57,7 +58,8 @@
 ---
 --- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
 --- a socket that has a name, and a program there puts them at a path with [`Directory.mount`]. For a program on another
---- computer, [`Directory.accept`] serves them over a WebSocket of a web server.
+--- computer, [`Directory.accept`] serves them over a WebSocket of a web server, and [`Directory.serve_connections`] on the
+--- connections of any listener, such as one of a tailnet, with files that can depend on who connects.
 
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -107,6 +109,9 @@ local class Served
   end
 end
 
+--- Its number on each system.
+local EFBIG <const> = 27
+
 local record Directory
   --- A directory that is served or mounted, as each function here gives it.
   type Served = Served
@@ -131,12 +136,24 @@ local record Directory
     --- `from` can be in this directory too: that is a new name. There can be something with the name `name` already, which
     --- this takes the place of, or refuses. Without `move`, `mv` finds another file system here, and copies.
     move?: function(from: string, name: string): (true) | (nil, Failure)
-    --- What the file holds now.
+    --- Returns what the file holds now. An open that only writes calls it too, unless it empties the file or goes to
+    --- `append`, because what the program does not write over stays. If there is no content yet, fail with ENOENT
+    --- (`Failure.system(sys.ENOENT, path)`): an open that only writes then starts from an empty file. After any other
+    --- failure that open fails, because a write could lose what is there.
     read?: function(): (string) | (nil, Failure)
     --- Takes a new content whole. Where there is only `append`, that is given it.
     write?: function(data: string): (true) | (nil, Failure)
     --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
     append?: function(data: string): (true) | (nil, Failure)
+    --- The most bytes that a program can make the file grow to, 1 GiB if nil or more. The server keeps what a program
+    --- writes in memory until the program closes the file, so each open of the file costs up to `most` bytes, or what
+    --- `read` gave if that is more. A write that ends past `most`, or a resize that makes the file longer than that, is
+    --- refused with EFBIG. A program hears of a refused write at once, at its next `fsync` or at the close. After a refused
+    --- write, `write` is not called.
+    ---
+    --- `most` has no effect where the server keeps nothing. That is so for a file with `open`, and for a program that opens a
+    --- file with `append` as `>>` does and does not read it. `open` and `append` see each write, and can refuse it.
+    most?: integer
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
     open?: function(how: How): (Open) | (nil, Failure)
@@ -154,6 +171,18 @@ local record Directory
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
     --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil. An empty one is an error.
     part?: string
+  end
+
+  --- What [`Directory.serve_connections`] takes.
+  record ConnectionOptions
+    --- The most connections that are served at once, nil for no limit. The next one is closed as it comes.
+    connections?: integer
+    --- The most that are served at once for one address of a peer, nil for no limit. The next one from there is closed as it
+    --- comes. All connections whose peer has no address, as at a Unix socket, count as from one address.
+    connections_each?: integer
+    --- Called for each connection that a limit closes, and with the error that `at_of` raised. If nil, each is written to
+    --- stderr. An error that `on_error` raises ends the run.
+    on_error?: function(trouble: string)
   end
 
   --- What a program opens a file for.
@@ -342,6 +371,8 @@ local class OpenWhole is FileTree.Open
   bytes: FileTree.Bytes
   --- Whether the program is still to have what was written.
   mut unsent: boolean
+  --- Why a write was refused, so that not all is there. The program does not get a part.
+  mut lost?: {why: string, errno: integer}
 
   function look(self): (FileTree.Look) | (nil, string, integer)
     return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true }
@@ -354,6 +385,9 @@ local class OpenWhole is FileTree.Open
   function write(self, at: integer, data: string): (true) | (false, string, integer)
     local append = self.file.append
     if self.live and append ~= nil then
+      if self.reads and not self.bytes:takes(self.bytes.size, #data) then
+        return false, refused(EFBIG)
+      end
       local done, why, errno = to_its_end(function(): (true) | (nil, Failure)
         return append(data)
       end)
@@ -363,17 +397,26 @@ local class OpenWhole is FileTree.Open
       self.bytes.size = self.bytes.size + #data
       return true
     end
+    local done, why, errno = self.bytes:write(if self.appends then self.bytes.size else at end, data)
+    if not done then
+      self.lost = { why = why, errno = errno }
+      return false, why, errno
+    end
     self.unsent = true
-    return self.bytes:write(if self.appends then self.bytes.size else at end, data)
+    return true
   end
 
   function resize(self, size: integer): (true) | (false, string, integer)
     if self.live then return false, refused(sys.EINVAL) end
+    local done, why, errno = self.bytes:resize(size)
+    if not done then return false, why, errno end
     self.unsent = true
-    return self.bytes:resize(size)
+    return true
   end
 
   function sync(self): (true) | (false, string, integer)
+    local lost = self.lost
+    if lost ~= nil then return false, lost.why, lost.errno end
     if not self.unsent then return true end
     self.unsent = false
     local takes = self.file.write or self.file.append
@@ -500,12 +543,15 @@ local class Functions is FileTree.Tree
     local text = ""
     if read ~= nil and not how.empties and (how.reads or (how.writes and not live)) then
       local got, read_why, read_errno = guarded(read)
-      if got == nil then return nil, read_why, read_errno end
-      text = got
+      if got ~= nil then
+        text = got
+      elseif how.reads or read_errno ~= sys.ENOENT then
+        return nil, read_why, read_errno
+      end
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text), unsent = how.empties and how.writes,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil,
     }
     return whole
   end
@@ -517,6 +563,13 @@ local function by_user(at: Directory.At): ninep_server.TreeOf
     local tree: Functions = { at = at, user = user }
     return tree
   end
+end
+
+--- Serves the files of `at` to every connection of `listener`.
+local function serve_all(at: Directory.At, listener: Net.Listener): ninep_server.Served
+  local tree_of = by_user(at)
+  return ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf? return tree_of end, listener, { on_error = function(_: string)
+  end })
 end
 
 --- Serves a directory at `directory`, an absolute path, in a task of [`Poll.run`]. What is there already is hidden
@@ -548,7 +601,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
     if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  return { files = files, server = ninep_server.serve(by_user(at), listener), folder = folder, closed = false }
+  return { files = files, server = serve_all(at, listener), folder = folder, closed = false }
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
@@ -559,7 +612,37 @@ function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  return { files = nil, server = ninep_server.serve(by_user(at), listener), folder = nil, closed = false }
+  return { files = nil, server = serve_all(at, listener), folder = nil, closed = false }
+end
+
+--- Serves files to each connection of `listener`, as [`Directory.listen`] has it, in tasks of [`Poll.run`]. `at_of` is called
+--- once for each connection, in a task of its own, and returns what gives the files for that connection alone. So they can
+--- depend on who connects, as [`Net.Conn`]'s `peer` says. If it returns nil or raises, the connection is closed. To close what this
+--- returns ends each connection and closes `listener`.
+---
+--- `listener` is one of [`Net.listen`], or of [`cosmic.tailnet`]:
+---
+---     local listener = assert(node:listen_service("svc:notes", 564))
+---     local files <close> = Directory.serve_connections(listener, function(conn: Net.Conn): Directory.At?
+---       local peer = conn:peer()
+---       return if peer ~= nil then notes_of(peer.host!) else nil end
+---     end, { connections = 128, connections_each = 32 })
+function Directory.serve_connections(listener: Net.Acceptor, at_of: function(conn: Net.Conn): Directory.At?, options?: Directory.ConnectionOptions): Directory.Served
+  if not Poll.in_task() then
+    error("directory: Directory.serve_connections outside a task of Poll.run", 2)
+  end
+  local on_error = if options ~= nil then options.on_error else nil end
+  local server = ninep_server.serve(function(conn: Net.Conn): ninep_server.TreeOf?
+    local at = at_of(conn)
+    return if at ~= nil then by_user(at) else nil end
+  end, listener, {
+    connections = if options ~= nil then options.connections else nil end,
+    connections_each = if options ~= nil then options.connections_each else nil end,
+    on_error = on_error or function(trouble: string)
+      local _, _ = Fs.stderr:write("directory: " .. trouble .. "\n")
+    end,
+  })
+  return { files = nil, server = server, folder = nil, closed = false }
 end
 
 --- Accepts the WebSocket that `request` asks for, and serves the files of `at` there, as [`Directory.serve`] has it. Return
