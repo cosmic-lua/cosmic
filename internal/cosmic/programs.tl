@@ -1,4 +1,4 @@
---- Internal: the programs that run on this computer, or in this page or app, for [`cosmic.service.programs`]. Linux has them
+--- Internal: the programs that run on this computer, or in this page or app, for [`cosmic.proc.srv`]. Linux has them
 --- in /proc, macOS says them by calls of its own, and the host of a page or an app by files of /dev/process.
 
 local Failure = require("cosmic.failure")

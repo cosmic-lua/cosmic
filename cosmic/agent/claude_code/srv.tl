@@ -317,7 +317,7 @@ function ClaudeService.agent(start: Program.Start): AgentService.Agent
       local program, why = start(words_for(turn))
       if program == nil then return nil, Failure.within(why, "Claude Code did not start") end
       local _closed <close> = Defer.new(function() local _, _ = program:close() end)
-      local turns = Poll.lock("claude_service: a write outside a task")
+      local turns = Poll.lock("claude_code.srv: a write outside a task")
       if machine then
         local begun, unbegun = send(program, turns, { type = "control_request", request_id = "start",
           request = { subtype = "initialize", sdkMcpServers = Json.array({ "machine" }) } })

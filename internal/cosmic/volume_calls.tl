@@ -2753,6 +2753,12 @@ function VolumeCalls.unmount_at(directory: string, into?: Space): (true) | (nil,
   return true
 end
 
+--- Returns the files that are mounted at `directory`, and nil if that is no root of a mount.
+function VolumeCalls.mounted(directory: string): Files?
+  local at, _, _ = place(directory, "follow")
+  return if at ~= nil and at.path == "/" then at.files else nil end
+end
+
 --- Ends every descriptor of `files`. The number stays taken until its holder closes it, so none is given out twice.
 function VolumeCalls.close(files: Files)
   local open: mut {integer} = {}

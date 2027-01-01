@@ -1,5 +1,5 @@
 --- @public
---- What a conversation of [`cosmic.agent.files`] needs a program for: the loop that asks the API of a model, and the tools of this
+--- What a conversation of [`cosmic.agent.srv`] needs a program for: the loop that asks the API of a model, and the tools of this
 --- machine, also for an agent that answers elsewhere. A window that shows a conversation can run it, so that the programs of
 --- the agent have the variables, the folders and the mounts of that window:
 ---
@@ -269,7 +269,7 @@ function Loop.link(fd: integer): Loop.Link
   }
 end
 
---- Has the loop of the conversation `options.id` in the folder `at` ([`cosmic.agent.files`]). Returns true when the conversation
+--- Has the loop of the conversation `options.id` in the folder `at` ([`cosmic.agent.srv`]). Returns true when the conversation
 --- needs it no more. Returns nil and a Failure if the file `loop` cannot be opened, as when another
 --- program has it. `ready` is called once this program has it.
 function Loop.hold(at: string, options: Loop.Options, ready?: function()): (true) | (nil, Failure)

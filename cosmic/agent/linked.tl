@@ -1,4 +1,4 @@
---- The images of a conversation that is files ([`cosmic.agent.service`], [`cosmic.agent.files`]). Each is a file in the
+--- The images of a conversation that is files ([`cosmic.agent.service`], [`cosmic.agent.srv`]). Each is a file in the
 --- folder `files` of the conversation, and a Markdown image link in a text says where it is: `![a shot](files/shot.png)`.
 
 local Attachment = require("cosmic.agent.attachment")

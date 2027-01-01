@@ -1,10 +1,10 @@
---- [`cosmic.tailscale.files`]: the files of a node that a test controls, and those of a stand-in tailscaled.
+--- [`cosmic.tailscale.srv`]: the files of a node that a test controls, and those of a stand-in tailscaled.
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
-local Files = require("cosmic.tailscale.files")
+local Files = require("cosmic.tailscale.srv")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")

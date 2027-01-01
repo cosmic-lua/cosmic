@@ -64,7 +64,7 @@
 ---                   came before those. A message that holds a `clear`
 ---                   block marks that a request sends only what follows
 ---
---- A conversation that an agent service answers ([`cosmic.agent.files`]) has a row in `served` too: the service, its name for
+--- A conversation that an agent service answers ([`cosmic.agent.srv`]) has a row in `served` too: the service, its name for
 --- the conversation (talk), how much of its log is in `messages` (read, in bytes, and settled, the same in `logs`), whether the last text there has no whole answer
 --- yet (open), the texts that wait behind it (asked), the calls that wait for a permission (questions), why the last answer
 --- failed (ending), whether the listing leaves it out (archived), and the settings. Asked, questions and settings are JSON.
@@ -156,7 +156,7 @@ local record Sessions
     parts: {Sessions.Part}
   end
 
-  --- A conversation that an agent service answers ([`cosmic.agent.files`]).
+  --- A conversation that an agent service answers ([`cosmic.agent.srv`]).
   record Served
     --- The session's id.
     id: string

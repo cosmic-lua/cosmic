@@ -1,7 +1,7 @@
---- Holds that `os` runs a command through the files of [`cosmic.service.commands`].
+--- Holds that `os` runs a command through the files of [`cosmic.child.srv`].
 
 local Clock = require("cosmic.clock")
-local Commands = require("cosmic.service.commands")
+local Commands = require("cosmic.child.srv")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")

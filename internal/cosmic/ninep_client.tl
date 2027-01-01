@@ -801,8 +801,10 @@ local class Client is FileTree.Disk
       free_fids = {}, last_fid = 0, late = {}, reading = false, gone = false,
       turn = Poll.lock(BUSY), sending = 0, overdue = false,
     }
-    local function attach(tag: integer): string
-      return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, "", self.part, sys.geteuid() })
+    local function attach_as(name: string): (function(tag: integer): string)
+      return function(tag: integer): string
+        return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, name, self.part, sys.geteuid() })
+      end
     end
     local agreed = false
     local last: {Slot} = {}
@@ -812,8 +814,8 @@ local class Client is FileTree.Disk
         return ninep.encode(ninep.Tversion, tag, { ninep.MSIZE, version })
       end
       -- One of cosmic's servers takes the attach with the version, which saves a wait. Another refuses both, or says nothing
-      -- to the attach, so nobody waits for that.
-      local slots = if version == ninep.WORDED then session:send(ask, attach) else session:send(ask) end
+      -- to the attach, so nobody waits for that. Only cosmic's servers know the name as the number of a process.
+      local slots = if version == ninep.WORDED then session:send(ask, attach_as(tostring(session.pid))) else session:send(ask) end
       local reply, ask_why, ask_errno = session:all({ slots[1]! })
       if reply == nil then
         local lost = session.gone
@@ -825,7 +827,7 @@ local class Client is FileTree.Disk
       agreed = reply:str(2) == version or reply:str(2) == ninep.VERSION
       session.worded = reply:str(2) == ninep.WORDED
       session.msize = math.min(math.max(reply:int(1), ninep.LEAST), ninep.MSIZE)
-      last = { slots[2] or session:send(attach)[1]! }
+      last = { slots[2] or session:send(attach_as(""))[1]! }
     end
     if not agreed then
       session:drop()
