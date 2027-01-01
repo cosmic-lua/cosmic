@@ -84,6 +84,8 @@
 --- - `ask`, `chat` and `rpc` start a fresh session. `--continue` continues the newest session in the
 ---   directory, and `--session <id>` continues any session. `--fork` copies the newest session (or `--session`'s) and
 ---   continues in the copy. Each says so on standard error. `resume` takes the newest session, or `--session`'s.
+--- - Under `cosmic machine`, a `chat` whose starter set `COSMIC_RESUME` writes how it goes on with its session to
+---   `/prog/self/resume`, so that the starter can begin it again (`cosmic docs cosmic.proc.srv`).
 --- - The model's one tool is run. Its snippets run no program unless `--commands` lets them (Host.bash).
 ---
 --- Events and rpc commands:
