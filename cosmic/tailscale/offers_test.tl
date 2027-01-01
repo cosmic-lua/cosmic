@@ -162,6 +162,8 @@ local function test_the_last_bytes_and_the_end_of_a_connection(tmp: string)
     local message = string.pack("<I4Bs2", 9, 100, "")
     local got = 0
     while true do
+      -- The client is slower than the service.
+      if got < 1000000 then assert(Clock.sleep(Clock.ms(1))) end
       local _, _ = near:write(message)
       local more = near:read()
       if more == nil or more == false then break end
@@ -200,6 +202,20 @@ local function test_an_offer_that_ends_before_it_listens(tmp: string)
       assert(offers:ports()["notes"] == nil)
       assert(Net.connect(Net.tcp("127.0.0.1", port)) == nil, "the port is still open")
     end
+    -- The last command wins, also if it asks for what is there.
+    local function begins(at: integer): Poll.Task
+      local task = Poll.spawn(function() local _, _ = offers:serve("notes", at) end)
+      assert(Clock.sleep(Clock.ms(5)))
+      return task
+    end
+    local first = begins(port)
+    goes:notify_all()
+    assert(first:join())
+    local moves = begins(free_port())
+    assert(offers:serve("notes", port))
+    goes:notify_all()
+    assert(moves:join())
+    assert(offers:ports()["notes"] == port)
   end)
 end
 

@@ -24,7 +24,6 @@
 --- too, and has the name of the computer's owner, or `tagged-devices` if the computer has a tag.
 --- @public
 
-local Clock = require("cosmic.clock")
 local connections = require("internal.cosmic.connections")
 local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
@@ -35,9 +34,6 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local type Tailscale = require("cosmic.tailscale")
-
---- How long a client may take to close its connection after the service has ended it.
-local LAST <const> = Clock.seconds(5)
 
 --- The calls of a tailnet that offers need.
 local record Network
@@ -77,29 +73,27 @@ local function reach(folder: string, name: string): (Net.Conn) | (nil, Failure)
   return nil, why
 end
 
---- Carries 9P between `near`, a client whose user is `user`, and `there`, until the service ends its answers. It does so soon
---- after the client has ended, because in 9P no direction ends alone.
+--- Carries 9P between `near`, a client whose user is `user`, and `there`, until the client ends. The service ends then too,
+--- because in 9P no direction ends alone.
 local function carry(near: Net.Conn, there: Net.Conn, user: string)
   local named = ninep_user.named(user)
-  local asks = Poll.spawn(function()
-    local takes = true
-    while true do
-      local got, _ = near:read()
-      if got == nil or got == false then break end
-      -- What the service does not take is still read: a connection that closes with unread bytes loses the answers on
-      -- their way to the client.
-      if takes then
-        local bytes = named:take(got)
-        takes = bytes ~= nil and there:write(bytes) ~= nil
-        if not takes then local _, _ = there:shutdown("write") end
-      end
-    end
-    if takes then local _, _ = there:shutdown("write") end
+  local answers = Poll.spawn(function()
+    local _, _ = Stream.copy(there, near)
+    local _, _ = near:shutdown("write")
   end)
-  local _, _ = Stream.copy(there, near)
-  local _, _ = near:shutdown("write")
-  local _, _ = asks:join(LAST)
-  asks:cancel()
+  local takes = true
+  while true do
+    local got, _ = near:read()
+    if got == nil or got == false then break end
+    -- What the service does not take is still read: a connection that closes with unread bytes loses the answers on their
+    -- way to the client.
+    if takes then
+      local bytes = named:take(got)
+      takes = bytes ~= nil and there:write(bytes) ~= nil
+      if not takes then local _, _ = there:shutdown("write") end
+    end
+  end
+  answers:cancel()
 end
 
 --- The services that are offered. Hold it in a `<close>` variable, or close it with `close`.
@@ -149,7 +143,10 @@ local class Offers
       return nil, Failure.new(("a port is a number from 1 to 65535, not %d"):format(port))
     end
     local before = self.open[name]
-    if before ~= nil and before.port == port then return true end
+    if before ~= nil and before.port == port then
+      self.coming[name] = nil
+      return true
+    end
     local offer: Offer = { port = port, served = {} }
     self.coming[name] = offer
     local listeners, why = self.network.listen(port)
@@ -171,7 +168,8 @@ local class Offers
         on_error = function(trouble: string) complain(name, trouble) end,
         -- This happens when the node that listens leaves the tailnet.
         on_end = function()
-          if self.open[name] == offer then local _ = self:stop(name) end
+          if self.open[name] == offer then self.open[name] = nil end
+          shut(offer)
         end,
       })
       offer.served[#offer.served + 1] = served
