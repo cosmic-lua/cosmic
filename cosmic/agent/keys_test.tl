@@ -1,11 +1,9 @@
 --- The person's keys, as `cosmic agent` uses them: from the database, and in a machine from its files.
 local Directory = require("cosmic.directory")
-local Factotum = require("cosmic.service.factotum")
-local Failure = require("cosmic.failure")
+local Factotum = require("cosmic.factotum.srv")
 local Fs = require("cosmic.fs")
 local Keys = require("cosmic.agent.keys")
 local Poll = require("cosmic.poll")
-local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -20,7 +18,7 @@ end
 
 local function test_a_key_is_added_once_and_deleted(tmp: string)
   local path = tmp .. "/config/cosmic/keys.db"
-  assert(next(assert(Keys.listed(path))) == nil and assert(Keys.sign_in(path)) == "")
+  assert(next(assert(Keys.listed(path))) == nil)
   assert(Keys.delete(path, "a.example"))
   assert(Fs.stat(path) == nil, "a question made the database")
   assert(Keys.add(path, "api.openai.com", OPENAI))
@@ -53,35 +51,6 @@ local function test_a_key_of_another_provider_is_refused()
   end
 end
 
---- What changes the sign-in sees the one there now, and no other process changes the keys meanwhile.
-local function test_a_sign_in_is_changed_under_a_lock(tmp: string)
-  local path = tmp .. "/keys.db"
-  assert(Keys.change_sign_in(path, function(had: string): string
-    assert(had == "")
-    return "one"
-  end))
-  assert(Keys.change_sign_in(path, function(had: string): string
-    assert(had == "one")
-    local other <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
-    assert(other:run("UPDATE keys SET secret = 'other'") == nil, "another could change it")
-    return "two"
-  end))
-  local kept, why = Keys.change_sign_in(path, function(_: string): (string) | (nil, Failure)
-    return nil, Failure.new("refused")
-  end)
-  assert(kept == nil and tostring(why):find("refused", 1, true) ~= nil and assert(Keys.sign_in(path)) == "two")
-  assert(assert(Keys.unset(path, environment({})))["GITHUB_TOKEN"] == "two")
-  assert(assert(Keys.unset(path, environment({ GITHUB_APP_CLIENT_ID = "c" })))["GITHUB_TOKEN"] == nil)
-  -- It is no key for a request, and a key for its host does not replace it.
-  assert(assert(Keys.listed(path))["github.com"] == "oauth")
-  assert(Keys.add(path, "github.com", "a password") == nil)
-  Poll.run(function()
-    local keys = assert(Factotum.open(path))
-    assert(keys:find("github.com") == false)
-    assert(keys:close())
-  end)
-end
-
 --- In a machine, a program gets a name in place of each key, and can delete only what its own home has.
 local function test_a_program_of_a_machine_gets_names(tmp: string)
   Poll.run(function()
@@ -94,6 +63,7 @@ local function test_a_program_of_a_machine_gets_names(tmp: string)
     local unset = assert(Keys.unset(path, environment({})))
     assert(unset["OPENROUTER_API_KEY"] == "key:openrouter.ai")
     assert(next(assert(Keys.unset(path, environment({ OPENROUTER_BASE_URL = "http://127.0.0.1:1/v1" })))) == nil, "another host gets a name")
+    assert(Keys.github(path) == "key:api.github.com")
     local home = assert(Keys.unset(path, environment({ OPENROUTER_BASE_URL = "https://OpenRouter.ai:443/api/v1" })))
     assert(home["OPENROUTER_API_KEY"] == "key:openrouter.ai")
     local gone, why = Keys.delete(path, "OpenRouter.ai:443")

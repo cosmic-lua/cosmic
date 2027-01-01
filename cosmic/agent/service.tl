@@ -7,7 +7,7 @@
 ---     end }))
 ---
 --- `README`, in the folder where the service is mounted, says what each file is, what `ctl` takes and what the log has
---- ([`Service.readme`]). [`cosmic.agent.files`] is a program that gives the tools of its machine by `ID/mcp`.
+--- ([`Service.readme`]). [`cosmic.agent.srv`] is a program that gives the tools of its machine by `ID/mcp`.
 ---
 --- Who has `confirm` can say yes to its own calls. Give a program that must not a mount of its conversation alone
 --- ([`Directory.MountOptions`]). This limits what it sees. A program that can connect to the socket
@@ -270,7 +270,7 @@ local class Talk
 end
 
 local record AgentService
-  --- The questions that a `confirm` has. [`cosmic.agent.files`] has one of its own.
+  --- The questions that a `confirm` has. [`cosmic.agent.srv`] has one of its own.
   type Confirms = Confirms
   --- One of them.
   type Question = Question

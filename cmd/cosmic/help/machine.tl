@@ -10,9 +10,13 @@
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
 --- On a computer, the programs can also use your own keys in the same way, and add one for a host that has none
---- ([`cosmic.service.factotum`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
+--- ([`cosmic.factotum.srv`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
 --- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
 --- gets no key.
+---
+--- `echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at
+--- GitHub's page, and ends when you are signed in. Programs then send `key:api.github.com` in place of the token. A machine
+--- that starts after that has it in `GITHUB_TOKEN`, if you set no other credential of GitHub.
 ---
 --- With `--encrypted`, only the key opens the disk, and a new disk is created with that key. The key is 32 random
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
@@ -20,13 +24,13 @@
 ---
 --- The programs have these files, unless this computer has something at the path itself:
 ---
---- - `/prog/PID`: each program that runs ([`cosmic.service.programs`]): `cat /prog/1/status`.
---- - `/cmd`: starts commands ([`cosmic.service.commands`]).
---- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.service.unix`]), but not in a page.
+--- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
+--- - `/cmd`: starts commands ([`cosmic.child.srv`]).
+--- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, but not in a page: `cat /mnt/factotum/README` tells how to use them.
 ---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
---- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.files`]): `cat /net/tailnet/status` tells its state, and
+--- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---

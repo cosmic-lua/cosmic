@@ -48,7 +48,7 @@ local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
-local type Factotum = require("cosmic.service.factotum")
+local type Factotum = require("cosmic.factotum.srv")
 local type MachineKeys = require("internal.cosmic.machine_keys")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -358,7 +358,7 @@ local class Kernel
     local own = self.own
     local opened, why = require("internal.cosmic.machine_keys").open(function(host: string, state: string, key?: string)
       self:tell({ id = "", sign_in = { host = host, state = state, key = key } })
-    end, if own == nil then nil else function(host: string): (string | false) | (nil, Failure) return own:find(host) end end,
+    end, if own == nil then nil else function(host: string): (MachineKeys.Found | false) | (nil, Failure) return own:found(host) end end,
       if own == nil then nil else own.puts end)
     if opened == nil then return nil, why end
     self.keys = opened

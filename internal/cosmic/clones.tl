@@ -1,5 +1,5 @@
 --- Internal: a folder of things that programs make by opening its file `clone`, as the folders of Plan 9's /net are
---- ([`cosmic.service.commands`], [`cosmic.service.unix`]). Each thing has an id, and a folder with that name. It is gone once no
+--- ([`cosmic.child.srv`], [`cosmic.net.unix.srv`]). Each thing has an id, and a folder with that name. It is gone once no
 --- program has a file of it open.
 
 local type Directory = require("cosmic.directory")

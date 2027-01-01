@@ -1,4 +1,4 @@
---- The Unix sockets of a computer as files ([`cosmic.service.unix`]).
+--- The Unix sockets of a computer as files ([`cosmic.net.unix.srv`]).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -9,7 +9,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
-local Unix = require("cosmic.service.unix")
+local Unix = require("cosmic.net.unix.srv")
 local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
 
@@ -99,7 +99,7 @@ end
 --- error.
 local function relayed(tmp: string, unix: string, at: string, does: function(near: Net.Conn)): string
   local near_at = tmp .. "/near.sock"
-  assert(Fs.write(tmp .. "/relay.tl", 'local Unix = require("cosmic.service.unix")\n' ..
+  assert(Fs.write(tmp .. "/relay.tl", 'local Unix = require("cosmic.net.unix.srv")\n' ..
       ("assert(Unix.relay(%q, %q, %q))\n"):format(near_at, unix, at)))
   local started = Test.cosmic({ tmp .. "/relay.tl" }, { cwd = tmp, stderr = "capture", timeout_ns = PATIENCE })
   local relay = assert(Child.start(started.argv, started.options))

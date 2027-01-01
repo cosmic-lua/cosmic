@@ -59,7 +59,7 @@ echo stop > $id/ctl
 Each conversation has a Claude Code of its own, so as many work at the
 same time as you start. `README` in that folder says what each file is.
 
-[`cosmic.agent.files`] can hold these conversations too, beside those
+[`cosmic.agent.srv`] can hold these conversations too, beside those
 with other agents: its model `devbox/opus` is the model `opus` of the
 service `devbox`. There, `tools machine` gives Claude Code the tools of
 your laptop's machine in place of its own, which work on `devbox`.
@@ -82,4 +82,4 @@ The one in Python is simpler in two ways:
   8,000 pixels.
 
 [`cosmic.agent.claude_service`]: ../../cosmic/agent/claude_service.tl
-[`cosmic.agent.files`]: ../../cosmic/agent/files.tl
+[`cosmic.agent.srv`]: ../../cosmic/agent/srv.tl

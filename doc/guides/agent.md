@@ -61,11 +61,12 @@ replace the one that is there, so remove that one first.
 `cosmic agent key` also takes `openai`, `gemini` and `openrouter`, and
 the name of a host, such as `api.example.com`. The programs of
 `cosmic machine` can use all of these keys without seeing them
-([`cosmic.service.factotum`]).
+([`cosmic.factotum.srv`]).
 
 `cosmic agent key github` signs in to GitHub with a code, so the agent
 can push branches and open pull requests as you where cosmic's GitHub
-App is installed. Pass `--app ID` to use an App of yours instead, by its
+App is installed. The programs of `cosmic machine` can use this sign-in
+too, by the name `key:api.github.com`. Pass `--app ID` to use an App of yours instead, by its
 client id, with device flow on.
 
 A key in the environment comes first. With no key, the agent stops
@@ -859,7 +860,7 @@ to the host's root, so do this only on a machine you can lose.
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
-[`cosmic.service.factotum`]: ../../cosmic/service/factotum.tl
+[`cosmic.factotum.srv`]: ../../cosmic/factotum/srv.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.check`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl

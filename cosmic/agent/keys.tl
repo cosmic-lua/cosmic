@@ -1,5 +1,5 @@
 --- @public
---- The person's keys ([`cosmic.service.factotum`]), as `cosmic agent` uses them if its environment sets none. `cosmic agent
+--- The person's keys ([`cosmic.factotum.srv`]), as `cosmic agent` uses them if its environment sets none. `cosmic agent
 --- key` adds and deletes them. They are in `keys.db` beside the agent's MCP config, in a directory that is not granted to the
 --- agent's tools ([`cosmic.agent.policy`]), and only the person can read the file.
 ---
@@ -16,11 +16,12 @@
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
 
@@ -31,7 +32,7 @@ local record Keys
   HOSTS: {string: string}
   --- Providers, in default selection order.
   PROVIDERS: {string}
-  --- Name of the GitHub sign-in ([`cosmic.agent.github_sign_in`]); not a model provider.
+  --- Name of the GitHub sign-in ([`Factotum.GITHUB`]); not a model provider.
   GITHUB: string
   --- Where a program of `cosmic machine` has the keys as files.
   FILES: string
@@ -167,35 +168,68 @@ function Keys.delete(path: string, host: string): (true) | (nil, Failure)
   return true
 end
 
---- Returns the GitHub sign-in that the database `path` has ([`GithubSignIn.ask`]), or "" if there is none.
-function Keys.sign_in(path: string): (string) | (nil, Failure)
-  local status, why = Fs.status(path)
-  if status == nil then return nil, why end
-  if not status.exists then return "" end
-  local held = ""
+--- Returns the code that `line` of the file `signin` has for the person, and the address where they enter it.
+local function code_of(line: string): (string, string) | (nil, Failure)
+  local said, why = Json.decode_object(line)
+  if said == nil then return nil, why end
+  local code, url = Json.string_of(said["code"]), Json.string_of(said["url"])
+  if code == nil or url == nil then return nil, Failure.new("the sign-in gave no code") end
+  return code, url
+end
+
+--- Signs in to GitHub, by [`Keys.FILES`] in a program that has them, and else with the database `path`. Calls `show` with the
+--- code and the address where the person enters it, and waits until they have. `client` is the id of an App in place of
+--- cosmic's own. Returns nil and a Failure if there is a sign-in, if the person or GitHub refuses, or if the code expires.
+function Keys.sign_in(path: string, show: function(code: string, url: string), client?: string): (true) | (nil, Failure)
+  local host = Keys.HOSTS["github"]!
+  if has_files() then
+    if client ~= nil then
+      return nil, Failure.new("a program of this machine signs in with cosmic's own App: run this command outside of the machine")
+    end
+    local file = Keys.FILES .. "/signin"
+    local asked, unasked = Fs.write(file, host .. "\n")
+    if asked == nil then return nil, unasked end
+    local answer_opened, unread = Fs.open_read(file)
+    if answer_opened == nil then return nil, unread end
+    local answer <close> = answer_opened
+    local lines = Stream.lines(Stream.from_fd(answer.fd), 1 << 16)
+    local first, why = lines:next()
+    if first == nil then return nil, why end
+    local code, url = code_of(if first == false then "" else first end)
+    if code == nil then return nil, url end
+    show(code, url)
+    local last, failed = lines:next()
+    if last == nil then return nil, failed end
+    return true
+  end
+  return with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+    local code, why = keys:start_sign_in(host, client)
+    if code == nil then return nil, why end
+    show(code.user_code, code.verification_uri)
+    return keys:finish_sign_in(host, code, client)
+  end)
+end
+
+--- Returns the token of the GitHub sign-in for a run that starts now, or false if there is none or it has ended. It lasts an
+--- hour or more if GitHub renews it: a run keeps the token that it starts with, and a renewal ends the one before. In a
+--- program that has [`Keys.FILES`], it is the name that stands for the token.
+function Keys.github(path: string): (string | false) | (nil, Failure)
+  if has_files() then return Factotum.GITHUB.value end
+  local token: string | false = false
   local done, undone = with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
-    local state, unread = keys:sign_in(Keys.HOSTS["github"]!)
-    if state == nil then return nil, unread end
-    if state ~= false then held = state end
+    local got, why = keys:find(Keys.HOSTS["github"]!, 60 * 60)
+    if got == nil then return nil, why end
+    token = got
     return true
   end)
   if done == nil then return nil, undone end
-  return held
-end
-
---- Puts what `change` returns in place of the GitHub sign-in in the database `path`. `change` receives the one that is there,
---- or "". No other process changes the keys meanwhile.
-function Keys.change_sign_in(path: string, change: function(kept: string): (string) | (nil, Failure)): (true) | (nil, Failure)
-  return with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
-    return keys:change_sign_in(Keys.HOSTS["github"]!, function(kept: string | false): (string) | (nil, Failure)
-      return change(if kept == false then "" else kept end)
-    end)
-  end)
+  return token
 end
 
 --- Returns environment variables for the kept keys whose provider has no credential in `env`. In a program that has
 --- [`Keys.FILES`], the value of a model provider's variable is `key:HOST`. There is none if the provider's `BASE_URL` variable
---- names another host, where the machine does not put the key in. For GitHub, the value is the sign-in in the database `path`, which [`GithubSignIn.fresh`] turns into a token.
+--- names another host, where the machine does not put the key in. For GitHub, the value is the name that stands for the token of the sign-in:
+--- [`Keys.github`] gives the token, which can need a request to GitHub.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
   local listed, why = Keys.listed(path)
   if listed == nil then return nil, why end
@@ -225,9 +259,7 @@ function Keys.unset(path: string, env: function(string): string?): ({string: str
     if done == nil then return nil, undone end
   end
   if (env("GITHUB_TOKEN") or "") == "" and (env("GITHUB_APP_CLIENT_ID") or "") == "" then
-    local sign_in, unread = Keys.sign_in(path)
-    if sign_in == nil then return nil, unread end
-    if sign_in ~= "" then out["GITHUB_TOKEN"] = sign_in end
+    if listed[Keys.HOSTS["github"]!] == "oauth" then out["GITHUB_TOKEN"] = Factotum.GITHUB.value end
   end
   return out
 end
