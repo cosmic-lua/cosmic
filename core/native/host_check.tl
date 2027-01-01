@@ -319,6 +319,10 @@ local function main(words: {string}): integer
           "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" } } } }),
         after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
           prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
+      -- The machine sends what its first program prints to standard error, so the status of that shell is what this checks.
+      { name = "ends a program", tool = true, prints = "",
+        words = { "machine", "/tmp/ps.db", "sh", "-c", "cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
+          "ps | grep -q \"^ *$(cat pid) .*sleep 60\" && kill $(cat pid); wait $!; [ $? = 143 ]" } },
       -- A part of the machine's disk is the new root of a program there: what it starts has that part, with a database in it, and no more.
       { name = "rooted disk", tool = true, closes = '"said"', input = "",
         reads = function(text: string): string return (text:gsub('"id":"%w+"', '"id":"ID"')) end,

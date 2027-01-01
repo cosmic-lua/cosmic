@@ -7,9 +7,10 @@ local Commands = require("internal.shell.command")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Machine = require("internal.shell.machine")
-local Owners = require("internal.shell.owners")
+local Owners = require("internal.cosmic.owners")
 local Pattern = require("internal.shell.pattern")
 local Proc = require("cosmic.proc")
+local Processes = require("internal.shell.processes")
 local Programs = require("internal.shell.programs")
 local Time = require("cosmic.time")
 local Store = require("cosmic.store")
@@ -554,30 +555,18 @@ local function proc(command: Command, name: string): string
 end
 
 local function ps(command: Command): integer
-  local names, _ = Fs.list("/proc")
-  local jobs = Machine.in_page()
-  if names == nil or jobs then
-    command:stop("this system does not list processes; use `jobs` for this shell's jobs")
+  local all, why = Processes.all(command)
+  if all == nil then
+    if why.errno == sys.EINTR then Flow.give_up(why) end
+    command:stop("the processes cannot be listed: " .. why.message .. "; `jobs` lists those of this shell")
   end
   command.out:write("  PID USER     COMMAND\n")
-  local pids: mut {integer} = {}
-  for _, name in ipairs(names) do
-    local pid = math.tointeger(tonumber(name))
-    if pid ~= nil then pids[#pids + 1] = pid end
-  end
-  table.sort(pids)
-  for _, pid in ipairs(pids) do
-    local place = "/proc/" .. tostring(pid)
-    local at, _ = Fs.stat(place)
-    local line, _ = Fs.read(place .. "/cmdline")
-    local short, _ = Fs.read(place .. "/comm")
-    if at ~= nil and line ~= nil then
-      local text = line:gsub("%z+$", ""):gsub("%z", " ")
-      if text == "" then text = "[" .. (short or ""):gsub("\n", "") .. "]" end
-      local width = command:columns()
-      local row = string.format("%5d %-8s %s", pid, Owners.user(at.uid), (text:gsub("%c", " ")))
-      command.out:write((if width ~= nil then row:sub(1, width) else row end) .. "\n")
-    end
+  local width = command:columns()
+  for _, one in ipairs(all) do
+    local text = table.concat(one.words, " ")
+    if text == "" then text = "[" .. (one.name or "") .. "]" end
+    local row = string.format("%5d %-8s %s", one.pid, one.user or "-", (text:gsub("%c", " ")))
+    command.out:write((if width ~= nil then row:sub(1, width) else row end) .. "\n")
   end
   return 0
 end
