@@ -383,6 +383,69 @@ local function test_all_files_at_one_socket(tmp: string)
   end)
 end
 
+--- Two machines with names run a service of one name at the same time. Each has its own at /dev/machine, mounts it itself, and keeps its files and
+--- keys. A program outside has the services of both by the paths of their sockets, and gives a machine one of its own by a link.
+local function test_two_machines_with_names(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env = Env.all()
+  env["HOME"], env["XDG_STATE_HOME"], env["XDG_CONFIG_HOME"] = tmp .. "/home", nil, nil
+  local state = tmp .. "/home/.local/state/cosmic"
+  assert(Fs.mkdirs(state .. "/srv"))
+  assert(Fs.write(tmp .. "/serve.tl", [[
+local Service = require("cosmic.service")
+local function main(args: {string}): integer
+  assert(Service.run("notes", function(): Service.At
+    return Service.folder({ who = Service.file({ read = function(): string return args[1]! .. "\n" end }) })
+  end))
+  return 0
+end
+return main
+]]))
+  local function start(words: {string}): Client
+    local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+    local child = assert(Child.start(started.argv, started.options))
+    return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
+  end
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(state .. "/srv/host.sock"),
+      Service.folder({ who = Service.file({ read = function(): string return "the computer\n" end }) })))
+    local function says(client: Client, script: string, wanted: string)
+      client.said["sh:1"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c", script } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      assert(client.said["sh:1"] == wanted, client.said["sh:1"]! .. (client.said["sh:2"] or ""))
+    end
+    local a <close> = start({ "--name", "a" })
+    local b <close> = start({ "--name=b" })
+    for name, client in pairs({ a = a, b = b }) do
+      client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl", name } } })
+      says(client, "until [ -e /dev/machine/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /n /mnt/factotum 2>/dev/null; " ..
+          "mount /dev/machine/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
+        "/machine\ndump\nkeys\nnotes\n" .. name .. "\n")
+      assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/host"))
+      says(client, "mount /dev/machine/host /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
+        "the computer\n" .. name .. "\n" .. name .. "\n")
+      says(client, "mount /dev/machine/keys /keys; echo 'key {\"proto\":\"header\",\"host\":\"" .. name .. ".test\",\"!key\":\"0123456789abcdef\"}' > /keys/ctl; cat /keys/ctl; cosmic keys | tail -n 1",
+        ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /mnt/factotum\n'):format(name, name))
+      local _ <close> = assert(Directory.mount(tmp .. "/" .. name, Net.unix(state .. "/machines/" .. name .. "/srv/notes")))
+      assert(Fs.read(tmp .. "/" .. name .. "/who") == name .. "\n")
+    end
+    assert(Fs.stat(tmp .. "/home/.config/cosmic/keys.db") == nil, "the keys of the person were opened")
+  end)
+  -- The next start has the files. The words are all of the program.
+  for _, words in ipairs({ { "--name", "a", "sh", "-c", "cat file >&2" }, { "--name=a", "--", "sh", "-c", "cat file >&2" } }) do
+    local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "stream", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local child <close> = assert(Child.start(started.argv, started.options))
+    local ran = assert(child:wait())
+    assert(ran.code == 0 and ran.stderr == "a\n", ran.stderr)
+  end
+  for _, words in ipairs({ { "--name", "a/b" }, { "--name=" }, { "--name", ".." }, { "--name", "a", "--keys", "k.db" }, { "--encrypted", "--name", "a" } }) do
+    local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
+    local refused = assert(Child.run(started.argv, started.options))
+    assert(refused.code == 2, refused.stderr)
+  end
+end
+
 --- The first program is given by words. Its machine has only what is drawn on its output, and ends with its status.
 local function test_the_first_program_comes_by_words(tmp: string)
   unix_socket.skip_if_refused(tmp)

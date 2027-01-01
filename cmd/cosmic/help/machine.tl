@@ -13,6 +13,25 @@
 --- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
 --- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
+--- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
+--- if it does not exist, and all words are the first program:
+---
+--- - `disk.db` is its disk.
+--- - `keys.db` has its keys. They are not yours: a new machine has none.
+--- - `srv` has the sockets of its services, which its programs have at `/dev/machine`.
+---
+--- Such a machine mounts no service, so `/n` is empty at the start. A program mounts what it wants, for itself and those that it starts:
+--- `mount /dev/machine/notes /n/notes`. These services are there:
+---
+--- - `NAME`: each one that a program of the machine serves with [`Service.run`].
+--- - `keys`: the keys, as `/mnt/factotum` below. `cosmic agent` mounts them there itself.
+--- - `dump`: the disk as it was at earlier times, as `/n/dump` below.
+---
+--- To give the machine a service of this computer, link its socket there:
+--- `ln -s ~/.local/state/cosmic/srv/claude.sock ~/.local/state/cosmic/machines/lab/srv/claude`. Other programs of this computer
+--- have the services of the machine by the same path: `mount ~/.local/state/cosmic/machines/lab/srv/notes /n/notes`. Delete the directory to
+--- delete the machine.
+---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
@@ -39,7 +58,8 @@
 --- No file in `/mnt/factotum` deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
 --- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
---- The programs have these files, unless this computer has something at the path itself:
+--- The programs have these files, unless this computer has something at the path itself. A machine with a name has neither
+--- `/n/NAME`, `/n/dump` nor `/mnt/factotum`:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
@@ -77,12 +97,18 @@
 
 local Flags = require("cosmic.flags")
 
---- Returns the index of the first word after the file, for the first program. Returns nil if there is none.
+--- Returns the index of the first word after the file, for the first program. With `--name` there is no file. Returns nil if there is none.
 local function own_words(argv: {string}, from: integer): integer?
   local slot = from
+  local named = false
   while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
     local word = argv[slot]!
+    named = named or word == "--name" or word:sub(1, 7) == "--name="
     slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+  end
+  if named then
+    if argv[slot] == "--" then slot = slot + 1 end
+    return if argv[slot] ~= nil then slot else nil end
   end
   if argv[slot] == "--" then return if argv[slot + 2] ~= nil then slot + 2 else nil end end
   local first = argv[slot + 1]
@@ -92,13 +118,14 @@ end
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
+  usage = "[--encrypted] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name> | <file>] [<word>...]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
     { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine at /n/laptop" },
+    { line = "--name lab services.tl", about = "run services.tl in the machine lab, which has a disk, keys and services of its own" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
@@ -106,6 +133,7 @@ local command: Flags.Command = {
   spec = {
     ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
     ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
+    ["--name"] = { value = "name", about = "the machine with this name, with a disk, keys and services of its own; takes no file" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--serve"] = { value = "name", about = "give all files of the machine to your other programs, as the service with this name or at the path of a socket" },
