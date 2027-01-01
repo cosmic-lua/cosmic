@@ -305,7 +305,7 @@ function Commands.open(): Service.At
     local control = assert(Service.control(function(): string return command.id .. "\n" end,
       function(name: string, value: string): (true) | (nil, Failure)
         return command:take(name, value)
-      end)(""))
+      end)("", ""))
     return keeps(command, 0x180, plain, function(): Directory.Open
       return assert(assert(control.open)({ reads = true, writes = true, appends = false, empties = false }))
     end)

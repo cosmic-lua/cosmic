@@ -339,6 +339,50 @@ local function test_a_client_of_the_plain_protocol(tmp: string)
   end)
 end
 
+--- Each attach has the files of its user, also where a connection has more than one.
+local function test_each_attach_has_the_files_of_its_user()
+  Poll.run(function()
+    local moved: mut {string} = {}
+    local server <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), function(path: string, user: string): Directory.File?
+      if path == "" then
+        return {
+          names = function(): {string} return { user } end,
+          move = function(from: string, name: string): true
+            moved[#moved + 1] = from .. " " .. name
+            return true
+          end,
+        }
+      end
+      return if path == user then { read = function(): string return "for " .. user end } else nil end
+    end))
+    local conn <close> = assert(Net.connect(server.server!.listener.address))
+    local frames = ninep.frames()
+    local function ask(frame: string): ninep.Message
+      assert(conn:write(frame))
+      while true do
+        local message = frames:next(ninep.MSIZE)
+        assert(message ~= nil)
+        if message ~= false then return message end
+        local data = conn:read()
+        frames:feed(assert(if data is string then data else nil end))
+      end
+    end
+    local _ = ask(ninep.encode(ninep.Tversion, ninep.NOTAG, { ninep.MSIZE, ninep.VERSION }))
+    local fids: {string: integer} = { ann = 1, bob = 2 }
+    for user, fid in pairs(fids) do
+      assert(ask(ninep.encode(ninep.Tattach, 1, { fid, ninep.NOFID, user, "", 0 })).type == ninep.Rattach)
+    end
+    assert(ask(ninep.walk(1, 1, 3, { "bob" })).type == ninep.Rlerror)
+    assert(ask(ninep.walk(1, 1, 3, { "ann" })).type == ninep.Rwalk)
+    assert(ask(ninep.encode(ninep.Tlopen, 1, { 3, 0 })).type == ninep.Rlopen)
+    assert(ask(ninep.encode(ninep.Tread, 1, { 3, 0, 100 })):str(1) == "for ann")
+    -- No file goes from one user to the other.
+    assert(ask(ninep.encode(ninep.Trenameat, 1, { 1, "ann", 2, "taken" })).type == ninep.Rlerror)
+    assert(ask(ninep.encode(ninep.Trenameat, 1, { 1, "ann", 1, "kept" })).type == ninep.Rrenameat)
+    assert(table.concat(moved, ",") == "ann kept", table.concat(moved, ","))
+  end)
+end
+
 local function test_a_question_that_was_not_sent_differs_from_one_without_an_answer()
   Poll.run(function()
     local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
