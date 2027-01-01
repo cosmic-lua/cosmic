@@ -851,8 +851,10 @@ end
 Module.EBUSY = EBUSY
 Module.EIO = EIO
 
---- The files of `db`, which is the file `source` or in memory, with the other fields as given.
+--- The files of `db`, which is the file `source` or in memory, with the other fields as given. A task that waits for the lock of
+--- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
+  db.connection:runs_whole()
   return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, unswept = false, batching = false, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil }
 end
 

@@ -190,6 +190,11 @@ local record sqlite
     --- Holds the handle to queries for good: see [`cosmic.sqlite`]'s
     --- [`Handle.reads_only`]. A borrowed handle raises.
     reads_only: function(Handle): boolean, string
+    --- From now on a call that meets a lock parks only where it holds no
+    --- transaction, and no other call waits for its turn behind it. Inside
+    --- a transaction it holds the thread. For an owner whose transactions
+    --- do not yield of themselves.
+    runs_whole: function(Handle)
     --- Whether a transaction is open on the connection: a `BEGIN`, or a
     --- `SAVEPOINT` outside one, not yet committed or rolled back.
     in_transaction: function(Handle): boolean
