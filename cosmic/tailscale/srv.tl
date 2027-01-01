@@ -505,6 +505,9 @@ local class Daemon is Files.Control
   function joins(self, ts: Tailscale.Client, key: string, server: string, name?: string): (true) | (nil, Failure)
     local reply, unsent = ts:request("GET", "/localapi/v0/prefs")
     if reply == nil then return nil, unsent end
+    if reply.status ~= 200 then
+      return nil, Failure.new(("tailscaled refused (%d) to give its settings"):format(reply.status))
+    end
     local now, unread = Json.decode_object(reply.body)
     if now == nil then return nil, Failure.within(unread, "the settings of tailscaled") end
     local all: mut {string: Json.Value} = {}
@@ -556,12 +559,14 @@ local class Daemon is Files.Control
     local done, unset = self:send("PATCH", "prefs", wanted)
     if done == nil then return nil, unset end
     self.unused = ""
-    -- The stored key, until it turns out that it does not work, and the error of tailscaled that said so.
-    local stored, said: string?, string? = nil, nil
+    -- The stored key, until it turns out that it does not work.
+    local stored: string? = nil
+    -- Whether an error can still be about that key: tailscaled can have sent one before it started without the key.
+    local stray = false
     local function asks_person(key: string, trouble: string): (true) | (nil, Failure)
       -- A server could repeat the key, and each program can read the status.
       self.unused = "the stored auth key is not used: " .. table.concat(String.split(trouble, key), "KEY")
-      stored = nil
+      stored, stray = nil, true
       return self:signs_in("")
     end
     local limit: Poll.Task? = nil
@@ -587,7 +592,10 @@ local class Daemon is Files.Control
         -- It tells of no error if the server refuses a key by an HTTP status, as Headscale does.
         limit = Poll.spawn(function()
           local slept, _ = Clock.sleep(self.wait_ns)
-          if slept ~= nil and stored ~= nil then
+          local now = if slept ~= nil then ts:status() else nil end
+          -- It is `Starting` once the server has taken the key.
+          local waits = now ~= nil and now.auth_url == nil and (now.backend_state == "NeedsLogin" or now.backend_state == "NoState")
+          if waits and stored ~= nil then
             local _, _ = asks_person(kept, "the server did not take it in time")
           end
         end)
@@ -609,12 +617,12 @@ local class Daemon is Files.Control
       if event == nil then return nil, ended end
       if event == false then return nil, Failure.new("tailscaled ended") end
       if event.error ~= nil then
-        -- It can tell of the same error again before it starts without the key.
         if stored ~= nil then
-          said = event.error
           done, unset = asks_person(stored!, event.error)
           if done == nil then return nil, unset end
-        elseif event.error ~= said then
+        elseif stray then
+          stray = false
+        else
           return nil, Failure.new("tailscaled: " .. event.error)
         end
       end

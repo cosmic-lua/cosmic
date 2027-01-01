@@ -222,7 +222,7 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
       return Tailscale.connect({ socket = socket })
     end, function(server: string): string | false
       return if server == "https://controlplane.tailscale.com" then kept else false end
-    end, Clock.ms(50)))))
+    end, Clock.seconds(1)))))
     assert(not directory.closed)
     same(table.concat(assert(Fs.list(at)), " "), "README ctl event login peers services status")
     assert(Fs.write(at .. "/ctl", "up name=desk"))
