@@ -252,7 +252,12 @@ static uint32_t dials (cosmic_host *host, const char *url, struct way *to, bool 
     host->asks++;
     pthread_mutex_unlock(&host->lock);
   }
-  int number = pthread_create(&thread, NULL, connects, one);
+  /* The app's part can need more than the 512 KB that macOS gives. */
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, 2u << 20);
+  int number = pthread_create(&thread, &attributes, connects, one);
+  pthread_attr_destroy(&attributes);
   if (number == 0) {
     pthread_detach(thread);
     return 0;

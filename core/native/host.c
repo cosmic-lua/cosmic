@@ -405,8 +405,8 @@ uint32_t host_read (struct open *open, const struct iovec *parts, int count, siz
     pthread_mutex_unlock(&open->turn);
     if (left > 0) return 0;
   }
-  if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   if (host_connecting(open)) return W_AGAIN;
+  if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   ssize_t got;
   do got = open->ours ? readv(open->fd, parts, count) : read_app(open, parts, count); while (got < 0 && errno == EINTR);
   if (got >= 0) {
@@ -442,8 +442,8 @@ static bool keeps_late (cosmic_host *host, struct open *open, const struct iovec
 uint32_t host_write (program *p, struct open *open, struct iovec *parts, int count, size_t *done) {
   *done = 0;
   if (open->is == IS_PIPE_READER || open->is == IS_LISTENER || open->is == IS_WATCHER || open->is == IS_SIGNALS || open->is == IS_EXIT || !(open->rights & RIGHT_WRITE)) return W_BADF;
-  if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   if (host_connecting(open)) return W_AGAIN;
+  if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   bool pauses = open->is != IS_SOCKET && !(open->is == IS_PIPE_WRITER && atomic_load(&open->flags) & FLAG_NONBLOCK);
   long long stamp = atomic_load(&p->stamp);
   size_t all = 0;

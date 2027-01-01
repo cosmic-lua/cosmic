@@ -59,8 +59,9 @@ extern "C" {
      * connection to a Unix socket is `unix:<path>`, with links followed, also
      * where the system has nothing at that path. NULL for none. For `tcp:` it
      * is called in a thread of its own, and the program goes on meanwhile. For
-     * any other it is called in the program's thread. No call goes on once
-     * `cosmic_host_free` has returned. */
+     * any other it is called in the program's thread. `cosmic_host_free` waits
+     * for the calls that still run, so none may need what its caller holds,
+     * and `data` stays valid until it has returned. */
     int (*open_url)(void *data, const char *url, bool held, bool named);
     void *data;
   };
