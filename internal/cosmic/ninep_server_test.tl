@@ -19,6 +19,9 @@ local served_files = require("internal.cosmic.served_files")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Volume = require("cosmic.volume")
+local volume_calls = require("internal.cosmic.volume_calls")
+local volume_server = require("internal.cosmic.volume_server")
 local _ = require("internal.build.directory_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -175,6 +178,117 @@ local function test_a_small_read_is_one_trip(tmp: string)
     local names = sent(function() assert(assert(tree:list("/"))["event"] == "file") end)
     assert(names == "110 12 40 in 1", names)
     count.passes!:cancel()
+  end)
+end
+
+--- All of a small file of a served disk comes in one trip, and of a longer one in two. A link is followed, and a limit kept.
+local function test_a_whole_file_of_a_disk_is_one_trip(tmp: string)
+  Poll.run(function()
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    local room = (64 << 10)
+    local long = ("0123456789abcdef"):rep(3 << 16)
+    for name, size in pairs({ empty = 0, small = 6, below = room - 1, full = room, above = room + 1, long = #long }) do
+      assert(Fs.write(tmp .. "/v/" .. name, long:sub(1, size)))
+    end
+    assert(Fs.mkdirs(tmp .. "/v/d"))
+    assert(Fs.symlink("small", tmp .. "/v/link"))
+    local server <close> = assert(volume_server.serve(volume.files))
+    local count: Count = { types = {}, trips = 0, passes = nil }
+    local address = counted(server.server.listener.address, count)
+    local away = served_files.at(served_files.of_disk(address, sys.getpid()))
+    assert(volume_calls.mount(away, tmp .. "/w"))
+    local function read(name: string, most?: integer): (string, integer)
+      count.trips = 0
+      local text = assert(Fs.read(tmp .. "/w/" .. name, most))
+      return text, count.trips
+    end
+    local _, _ = read("small")
+    for name, size in pairs({ empty = 0, small = 6, below = room - 1, full = room, above = room + 1, long = #long }) do
+      local text, trips = read(name)
+      assert(text == long:sub(1, size), name)
+      -- A close is sent, and nobody waits for it.
+      local most = if size < room then 2 else 3 end
+      assert(trips <= most, name .. ": " .. tostring(trips))
+      for _, limit in ipairs({ 0, 1, 6, room, room + 1, 2 * room }) do
+        assert((read(name, limit)) == long:sub(1, math.min(size, limit)), name .. " to " .. tostring(limit))
+      end
+    end
+    assert((read("link")) == long:sub(1, 6))
+    assert((read("small", -1)) == "")
+    for name, errno in pairs({ ["none"] = sys.ENOENT, ["small/x"] = sys.ENOTDIR, ["d"] = sys.EISDIR }) do
+      local text, why = Fs.read(tmp .. "/w/" .. name)
+      local same, same_why = Fs.read(tmp .. "/v/" .. name)
+      assert(text == nil and same == nil and why.errno == errno and same_why.errno == errno, name .. ": " .. tostring(why))
+    end
+    -- Nothing stays open, and nothing is kept: what another program writes is there.
+    assert(Fs.write(tmp .. "/v/small", "other"))
+    assert((read("small")) == "other")
+    while next(volume.files.opens) ~= nil do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    volume_calls.close(away)
+    assert(volume_calls.unmount(away))
+    count.passes!:cancel()
+  end)
+end
+
+--- A whole read that a cancel or the end of the connection cuts short fails. It never gives a part as the whole.
+local function test_a_whole_file_is_never_cut_short(tmp: string)
+  Poll.run(function()
+    local volume <close> = assert(Volume.open(tmp .. "/v.db", { exclusive = true }))
+    assert(volume:mount(tmp .. "/v"))
+    local long = ("0123456789abcdef"):rep(3 << 18)
+    assert(Fs.write(tmp .. "/v/long", long))
+    local server <close> = assert(volume_server.serve(volume.files))
+    for i, ends in ipairs({ "cancel", "connection" }) do
+      local cut = 0
+      -- Each round ends the read after one part more of the file came.
+      for after = 1, 14 do
+        local came = 0
+        local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+        local reader: Poll.Task? = nil
+        local passes = Poll.spawn(function()
+          local near <close> = assert(listener:accept())
+          assert(listener:close())
+          local far <close> = assert(Net.connect(server.server.listener.address))
+          local asks = Poll.spawn(function()
+            while true do
+              local data = near:read()
+              if data == nil or data == false or far:write(data) == nil then return end
+            end
+          end)
+          while true do
+            local data = far:read()
+            if data == nil or data == false then break end
+            came = came + #data
+            if came > after * 800000 and reader ~= nil then
+              if ends == "connection" then break end
+              reader!:cancel()
+              reader = nil
+            end
+            if near:write(data) == nil then break end
+          end
+          asks:cancel()
+        end)
+        local away = served_files.at(served_files.of_disk(listener.address, sys.getpid()))
+        local at = ("%s/w%d-%d"):format(tmp, i, after)
+        assert(volume_calls.mount(away, at))
+        reader = Poll.spawn(function()
+          local text, _ = Fs.read(at .. "/long")
+          assert(text == nil or #text == #long, if text ~= nil then tostring(#text) else "" end)
+          if text == nil then cut = cut + 1 end
+        end)
+        local task = reader
+        local done, why = task!:join()
+        assert(done ~= nil or why!.kind == "cancelled", tostring(why))
+        passes:cancel()
+        volume_calls.close(away)
+        assert(volume_calls.unmount(away))
+      end
+      assert(cut > 5, ends .. ": " .. tostring(cut))
+    end
+    assert(Fs.read(tmp .. "/v/long", -1) == "")
   end)
 end
 

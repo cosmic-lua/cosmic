@@ -256,7 +256,7 @@ function volume_tree.new(files: VolumeFiles): volume_tree.VolumeTree
     its.count = its.count + 1
     its.news:notify_all()
   end
-  local made: VolumeTree = { files = files, disk = nil, count = 0, news = Poll.notifier(), told = told, listen = nil }
+  local made: VolumeTree = { files = files, disk = nil, count = 0, news = Poll.notifier(), told = told, whole = nil, listen = nil }
   tree, made.disk = made, made
   files.told[#files.told + 1] = told
   return made

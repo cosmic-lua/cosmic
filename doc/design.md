@@ -285,7 +285,8 @@ A program can serve a whole volume in the same way
 ([`internal/cosmic/volume_server.tl`]). The programs that it starts then
 open no database and need no key: they make, link and change files by
 asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
-them, as others change it too. The server gives a link as it is, and the
+them, as others change it too. Only [`Fs.read`], which wants the whole
+file at once, gets the bytes of a small one with the open. The server gives a link as it is, and the
 client follows it by its own names.
 
 The server also keeps the locks of files and those that SQLite takes of a
@@ -296,7 +297,13 @@ client reads a database ahead, because nobody else can write it. SQLite's
 calls cannot wait for a task, so they have a connection of their own. The
 program that serves must not hold its thread at a lock, as `db:exec` does:
 the other program lets go of it by a message that only a task here can
-take. `db:run` and `db:transact` let the tasks run. An `ATTACH` needs a
+take. `db:run` and `db:transact` let the tasks run.
+On a computer, `cosmic machine FILE` opens its disk `exclusive` and
+gives it to its programs so, and no program gets its key. It also serves
+the snapshots of the disk at `/n/dump`, because no other program can open
+them: views in the same connection show each one
+([`internal/cosmic/volume_history.tl`]). In a page and in an app, each
+program still opens the disk by itself. An `ATTACH` needs a
 whole path where tasks write meanwhile, as the current directory is asked
 for on the tasks' connection. Only
 a program that opens a database there with `exclusive` can have a
@@ -2754,6 +2761,7 @@ with the status `proposed`.
 [`doc/c.md`]: c.md
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
+[`Fs.read`]: ../cosmic/fs.tl
 [`Fs.status`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
@@ -2784,6 +2792,7 @@ with the status `proposed`.
 [`internal/cosmic/ninep_websocket.tl`]: ../internal/cosmic/ninep_websocket.tl
 [`internal/cosmic/reach.tl`]: ../internal/cosmic/reach.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
+[`internal/cosmic/volume_history.tl`]: ../internal/cosmic/volume_history.tl
 [`internal/cosmic/volume_server.tl`]: ../internal/cosmic/volume_server.tl
 [`internal/cosmic/watch_also.tl`]: ../internal/cosmic/watch_also.tl
 [`Json.TextLayout`]: ../cosmic/json.tl

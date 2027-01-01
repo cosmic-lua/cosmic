@@ -4,7 +4,8 @@
 ---
 --- If you pass a file, it is the machine's disk: a volume ([`cosmic.volume`]), created if it does not exist. Programs
 --- have it at `/machine`, their home and the directory they start in. Without a file, they have the files of the
---- directory where the machine was started.
+--- directory where the machine was started. On a computer, only the machine opens the file, and gives its files to the programs: no
+--- other program, and no second machine, can open it meanwhile.
 ---
 --- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
 --- with its status. Then standard output has only what programs draw, and standard input what the person does there
@@ -44,6 +45,8 @@
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
 --- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
+--- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), but not in a page. A program makes a snapshot:
+---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
 ---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.

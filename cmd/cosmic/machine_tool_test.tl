@@ -16,6 +16,7 @@ local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local Volume = require("cosmic.volume")
 local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
@@ -92,6 +93,7 @@ end
 --- The files of a machine with a disk are in one file, which another machine goes on with. A program that is built there
 --- runs, and has them too.
 local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
+  unix_socket.skip_if_refused(tmp)
   do
     -- A git of the system, which does not see the disk.
     assert(Fs.mkdirs(tmp .. "/sys"))
@@ -113,9 +115,35 @@ local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
   assert(client.said["sh:1"] == "by it")
 end
 
---- An encrypted disk is opened by the key ahead of the first request, and its programs have the files. Another key, a part of
---- one and none are refused, and so is one for a disk that is not encrypted.
+--- Only the machine opens its disk. A program sees what another one changes, uses a database there, and finds the files as they
+--- were. A second machine is refused.
+local function test_a_machine_alone_opens_its_disk(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  for _, key in ipairs({ "", ("k"):rep(32) }) do
+    local words = if key == "" then { "machine", "disk.db" } else { "machine", "--encrypted", "locked.db" } end
+    local client <close> = machine(tmp, table.unpack(words, 2))
+    assert(assert(client.child.stdin_stream):write(key))
+    client:ask({ id = "sh", start = { words = { "sh", "-c",
+      "echo one > note; kept=$({ echo /machine/note >&0; cat; } <> /n/dump/new); echo two > note; cat /n/dump/$kept note; " ..
+        "cat > db.tl; cosmic db.tl; cosmic db.tl; ls" } } })
+    client:types("sh", [[
+local Sqlite = require("cosmic.sqlite")
+local db <close> = assert(Sqlite.open("own.db", { writable = true }))
+assert(db:exec("CREATE TABLE IF NOT EXISTS t (n INTEGER); INSERT INTO t VALUES (1)"))
+print(tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
+]])
+    client:ask({ id = "sh", eof = true })
+    assert(client:status("sh") == 0, client.said["sh:2"])
+    assert(client.said["sh:1"] == "one\ntwo\n1\n2\ndb.tl\nnote\nown.db\n", client.said["sh:1"])
+    local second = Test.cosmic(words, { cwd = tmp, input = key, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local refused = assert(Child.run(second.argv, second.options))
+    assert(refused.code ~= 0 and refused.stderr!:find("another program has the volume open", 1, true) ~= nil, refused.stderr)
+  end
+end
+
+--- An encrypted disk is opened by the key ahead of the first request, and its programs have the files.
 local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: string)
+  unix_socket.skip_if_refused(tmp)
   local key = string.rep("\n\0k{", 8)
   for _, line in ipairs({ "echo secret > note", "cat note" }) do
     local client <close> = machine(tmp, "--encrypted", "disk.db")
@@ -128,11 +156,13 @@ local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: str
     if line == "cat note" then assert(client.said["sh:1"] == "secret\n") end
   end
   assert(assert(Fs.read(tmp .. "/disk.db")):sub(1, 6) ~= "SQLite")
-  do
-    local client <close> = machine(tmp, "plain.db")
-    client:ask({ id = "sh", start = { words = { "sh", "-c", "true" } } })
-    assert(client:status("sh") == 0)
-  end
+end
+
+--- Another key than that of the disk, a part of one and none are refused, and so is one for a disk that is not encrypted.
+local function test_a_wrong_key_is_refused(tmp: string)
+  local key = string.rep("\n\0k{", 8)
+  assert(assert(Volume.open(tmp .. "/disk.db", { key = key })):close())
+  assert(assert(Volume.open(tmp .. "/plain.db")):close())
   local function refused(words: {string}, input: string, why: string)
     local started = Test.cosmic(words, { cwd = tmp, input = input, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
     local result = assert(Child.run(started.argv, started.options))

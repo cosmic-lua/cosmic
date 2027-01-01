@@ -12,6 +12,7 @@ local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_server = require("internal.cosmic.volume_server")
+local Fs = require("cosmic.fs")
 
 Test.policy{ loopback = { "127.0.0.1" }, timeout = 60 }
 
@@ -39,7 +40,7 @@ local function gen_call(src: Fuzz.Source): string
     "rmdir", "remove_tree", "stat", "lstat", "readdir", "readlink", "realpath", "chmod", "utime", "chdir", "access",
     "open", "open", "open", "open_dir", "read", "read", "pread", "write", "write", "seek", "truncate", "fstat", "close",
     "dup", "openat", "fstatat", "mkdirat", "unlinkat", "rmdirat", "renameat", "symlinkat", "readlinkat", "chmodat",
-    "open_dir_at",
+    "open_dir_at", "get", "get",
   })
   return ("%s|%s|%s|%d|%d"):format(call, gen_path(src), gen_path(src), src:int(0, 255),
     if src:int(0, 3) == 0 then src:int(0, 70000) else src:int(0, 40) end)
@@ -206,6 +207,11 @@ local function run(root: string, input: string): {string}
       end
       if got == nil then return refusal(got_errno) end
       return tostring(#got) .. " " .. got:sub(1, 3) .. got:sub(-3)
+    elseif call == "get" then
+      -- A program that reads a whole file, or its beginning.
+      local text, unread = Fs.read(path, if n % 2 == 0 then m else nil end)
+      if text == nil then return refusal(unread.errno) end
+      return "got " .. tostring(#text) .. " " .. text:sub(1, 3) .. text:sub(-3)
     elseif call == "write" then
       local wrote, _, wrote_errno = sys.write(slot(n), string.char(97 + n % 26):rep(m))
       return if wrote == nil then refusal(wrote_errno) else "wrote " .. tostring(wrote) end

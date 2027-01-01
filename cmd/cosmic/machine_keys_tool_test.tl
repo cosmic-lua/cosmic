@@ -203,7 +203,7 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     assert(keys:close())
     local added = ends(start({ "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
       ([[echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
-        get_it .. "cat /mnt/factotum/ctl; ls /n" }, DISK .. KEYS))
+        get_it .. "cat /mnt/factotum/ctl; ls /n/factotum 2>/dev/null" }, DISK .. KEYS))
     assert(added.stderr == stars .. 'key {"proto":"header","host":"api.a.test","!key":null}\n', added.stderr)
     assert(seen[#seen] == "Bearer " .. KEY)
     assert(assert(Fs.read(tmp .. "/keys.db")):sub(1, 6) ~= "SQLite")

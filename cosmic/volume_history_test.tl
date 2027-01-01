@@ -187,9 +187,52 @@ local function test_a_mounted_volume_is_opened_again(tmp: string)
     local none, why = Volume.mounted(place)
     assert(none == nil and why.message:find("no volume", 1, true) ~= nil, tostring(why))
   end
-  local alone <close> = assert(Volume.memory())
-  assert(alone:mount(tmp .. "/alone"))
-  assert(Volume.mounted(tmp .. "/alone") == nil)
+end
+
+--- A volume that no other program can open shows its snapshots by the connection that it has.
+local function test_a_snapshot_of_a_volume_of_this_process_alone(tmp: string)
+  for i, volume in ipairs({ assert(Volume.memory()), assert(Volume.open(tmp .. "/v.db", { exclusive = true })) }) do
+    local home, old = ("%s/v%d"):format(tmp, i), ("%s/old%d"):format(tmp, i)
+    assert(volume:mount(home))
+    assert(Fs.mkdirs(home .. "/d"))
+    assert(Fs.write(home .. "/d/f", ("then"):rep(9000)))
+    assert(Fs.symlink("f", home .. "/d/link"))
+    local first, one = tree(home), assert(volume:snapshot()).id
+    assert(Fs.write(home .. "/d/f", "now"))
+    assert(Fs.write(home .. "/new", "new"))
+    assert(Fs.remove(home .. "/d/link"))
+    local second, two = tree(home), assert(volume:snapshot()).id
+    assert(Fs.remove_tree(home .. "/d"))
+    local third = tree(home)
+    local again = assert(Volume.mounted(home))
+    local past, later, same = assert(again:at(one)), assert(volume:at(two)), assert(volume:at(one))
+    assert(again:close())
+    assert(past:mount(old))
+    assert(tree(old) == first, tree(old))
+    assert(past:close())
+    assert(later:mount(old))
+    assert(tree(old) == second, tree(old))
+    local wrote, why = Fs.write(old .. "/new", "changed")
+    assert(not wrote and why.errno == 30, tostring(why))
+    assert(later:close())
+    assert(Fs.stat(old) == nil)
+    assert(same:mount(old))
+    assert(tree(old) == first and tree(home) == third)
+    assert(same:close())
+    local none, missing = volume:at(two + 1)
+    assert(none == nil and missing.message:find("no snapshot", 1, true) ~= nil, tostring(missing))
+    -- The close of the volume closes what reads its database, and the mount of that goes.
+    local left, twice = assert(volume:at(one)), assert(Volume.mounted(home))
+    local unused = assert(twice:at(two))
+    assert(left:mount(old))
+    local kept, refused = left:restore(two)
+    assert(kept == nil and refused.errno == 30, tostring(refused))
+    assert(tree(old) == first and tree(home) == third)
+    assert(volume:close())
+    assert(Fs.stat(old) == nil)
+    assert(left:close() and unused:close() and twice:close())
+    assert(Volume.mounted(home) == nil and volume:at(one) == nil and twice:at(one) == nil)
+  end
 end
 
 --- A program that has a file open as the volume goes back keeps the bytes it knows, and what it writes is not in the file of

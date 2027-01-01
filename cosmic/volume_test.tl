@@ -287,8 +287,7 @@ local function test_an_exclusive_volume_is_this_process_s_alone(tmp: string)
     -- There is no `-shm`, and no file for a lock.
     assert(names(tmp) == "v v.db v.db-wal", names(tmp))
     local id = assert(alone:snapshot()).id
-    local back, why = alone:at(id)
-    assert(back == nil and why.message:find("restore the snapshot", 1, true) ~= nil, tostring(why))
+    assert(assert(alone:at(id)):close())
     local other <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
     local row, busy = other:one("SELECT count(*) FROM file")
     assert(row == nil and busy!.code == Sqlite.BUSY, tostring(busy))
