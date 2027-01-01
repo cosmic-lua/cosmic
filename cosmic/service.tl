@@ -35,6 +35,7 @@
 --- - [`cosmic.service.programs`] has the programs that run here as files.
 --- - [`cosmic.service.commands`] has the commands of this computer as files.
 --- - [`cosmic.service.unix`] has the Unix sockets of this computer as files.
+--- - [`cosmic.service.factotum`] keeps the keys of a person, which programs can add and not read.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
 
 local Directory = require("cosmic.directory")
