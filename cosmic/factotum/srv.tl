@@ -33,7 +33,9 @@
 ---
 --- The code that connects to a host asks for the key with [`Keys.need`], and puts it into the request. The `proto` says how
 --- the secret is used: `header` is for one that goes into a header of an HTTP request, such as an API key or a password.
---- `oauth` is a sign-in, which `ctl` lists and does not take. [`Keys.find`] renews its token before it ends.
+--- `oauth` is a sign-in, which `ctl` lists and does not take. [`Keys.find`] renews its token before it ends. `tailnet` is an
+--- auth key, with which a node joins a tailnet without a person. Its host is the control server, and only a node asks for
+--- it ([`Keys.auth_key`]).
 ---
 --- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
 --- programs have the files at `/mnt/factotum`, and other programs of the person at the socket `factotum` of
@@ -74,6 +76,14 @@ To sign in to GitHub, write its host to signin. Then enter the code at the addre
   echo github.com > signin; cat signin
 
 A host has one key or sign-in. No file here replaces or deletes one.
+
+To join a tailnet without a sign-in, add a reusable auth key for its control server. That of Tailscale is:
+
+  echo 'key {"proto":"tailnet","host":"controlplane.tailscale.com","!key":"tskey-auth-..."}' > ctl
+
+The line up in /net/tailnet/ctl then uses it if the computer needs to sign in. So does cosmic tailscale,
+but not in a machine with a disk of its own.
+Any program that can write up can then join, and no person approves it. key:HOST does not use this key.
 
 To use a key, send key:HOST in place of it, over https, to that host alone:
 
@@ -177,6 +187,8 @@ end
 
 local CLOSED <const> = "the database of the keys is closed"
 local FORM <const> = [[key {"proto":"header","host":"HOST","!key":"SECRET"}]]
+--- The control server of Tailscale. It has another name, for which this key is used too.
+local TAILSCALE <const>, TAILSCALE_TOO <const> = "controlplane.tailscale.com", "login.tailscale.com"
 
 --- A host whose key is missing, while requests wait for it.
 local record Missing
@@ -210,9 +222,9 @@ local function checked(host: string, secret: string): (string, string) | (nil, F
   return name, secret
 end
 
---- Reads the JSON of a line of `ctl`, and returns the host and the secret. A Failure has no text of the line, because any part
+--- Reads the JSON of a line of `ctl`, and returns the host, the secret and the proto. A Failure has no text of the line, because any part
 --- of a line that is wrong can be the secret.
-local function read_key(text: string): (string, string) | (nil, Failure)
+local function read_key(text: string): (string, string, string) | (nil, Failure)
   local given, _ = Json.decode_object(text)
   if given == nil then return nil, Failure.new("the key is not a JSON object: write " .. FORM) end
   for name in pairs(given) do
@@ -220,15 +232,17 @@ local function read_key(text: string): (string, string) | (nil, Failure)
       return nil, Failure.new("a key has proto, host and !key, and nothing else: write " .. FORM)
     end
   end
-  local host, secret = given["host"], given["!key"]
-  if given["proto"] ~= "header" then
-    return nil, Failure.new('the proto of a key is "header": write ' .. FORM)
+  local host, secret, proto = given["host"], given["!key"], given["proto"]
+  if not (proto is string) or (proto ~= "header" and proto ~= "tailnet") then
+    return nil, Failure.new('the proto of a key is "header", or "tailnet" for an auth key: write ' .. FORM)
   end
   if not (host is string) then return nil, Failure.new("the key has no host: write " .. FORM) end
   if not (secret is string) or secret == "" then
     return nil, Failure.new("the key has no secret in !key: write " .. FORM)
   end
-  return checked(host, secret)
+  local name, unfit = checked(host, secret)
+  if name == nil then return nil, unfit end
+  return name, secret, proto
 end
 
 --- Returns how the person gives the key for `host`.
@@ -254,7 +268,7 @@ end
 local record Held
   --- Its name, with a port if that is not 443.
   host: string
-  --- `header` or `oauth`.
+  --- `header`, `oauth` or `tailnet`.
   proto: string
 end
 
@@ -448,17 +462,18 @@ local class Keys
     end)
   end
 
-  --- Adds `secret` as the key for `host`, as a line of `ctl` does. Returns nil and a Failure if the host has a key, if no key
+  --- Adds `secret` as the key for `host`, as a line of `ctl` does. `proto` is `header` if nil, or `tailnet`. Returns nil and a Failure if the host has a key, if no key
   --- can be for it, or if the database fails.
-  function add(self, host: string, secret: string): (true) | (nil, Failure)
+  function add(self, host: string, secret: string, proto?: string): (true) | (nil, Failure)
     local name, unfit = checked(host, secret)
     if name == nil then return nil, unfit end
     if secret == "" then return nil, Failure.new("the secret is empty") end
+    if proto == "tailnet" and name == TAILSCALE_TOO then name = TAILSCALE end
     local done, undone = self:changes(function(): (true) | (nil, Failure)
       local taken, unread = self:taken(name)
       if taken == nil then return nil, unread end
       if taken ~= false then return nil, Failure.new(there_already(taken)) end
-      local added, unadded = self.db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, 'header', ?2)", { name, secret })
+      local added, unadded = self.db:run("INSERT INTO keys (host, proto, secret) VALUES (?1, ?2, ?3)", { name, proto or "header", secret })
       if added == nil then return nil, unadded end
       return true
     end)
@@ -497,6 +512,21 @@ local class Keys
     local trouble = why
     if trouble ~= nil then return nil, trouble end
     return got
+  end
+
+  --- Returns the auth key with which a node joins at the control server `server`, such as `https://controlplane.tailscale.com`,
+  --- or false if there is none. The key goes only to the host that it is for, so there is none for a server without https.
+  --- Returns nil and a Failure if the database fails.
+  function auth_key(self, server: string): (string | false) | (nil, Failure)
+    if self.closed then return nil, Failure.new(CLOSED) end
+    local host = server:match("^[Hh][Tt][Tt][Pp][Ss]://([^/]+)/*$")
+    local name = if host ~= nil then name_of(host) else nil end
+    if name == nil then return false end
+    local row, unread = self.db:one("SELECT secret FROM keys WHERE host = ?1 AND proto = 'tailnet'",
+      { if name == TAILSCALE_TOO then TAILSCALE else name end })
+    if row ~= nil then return row:text(1) end
+    if unread ~= nil then return nil, unread end
+    return false
   end
 
   --- Returns the variables of the services that the person is signed in to, with the names that stand for the tokens.
@@ -643,6 +673,8 @@ local record Factotum
   type Kept = Kept
   --- The sign-in to GitHub, by cosmic's own App. That may read and write contents and pull requests where it is installed.
   GITHUB: SignsIn
+  --- The host of Tailscale's control server. Its key is an auth key, with the proto `tailnet`.
+  TAILSCALE: string
   --- A host that has a key, as [`Keys.hosts`] gives it.
   type Held = Held
   --- A host whose key is missing, in [`Keys.missing`].
@@ -651,11 +683,24 @@ end
 
 Factotum.name_of = name_of
 Factotum.GITHUB = GITHUB
+Factotum.TAILSCALE = TAILSCALE
 
 --- Returns the path of the person's own keys, `cosmic/keys.db` in the configuration directory that `env` names, or nil if it
 --- names no home directory.
 function Factotum.path(env: function(string): string?): string?
   return configuration.path(env, "keys.db")
+end
+
+--- Returns what [`Keys.auth_key`] has for `server` in the database file `path`, which need not exist. Runs in a task of
+--- [`Poll.run`].
+function Factotum.auth_key(path: string, server: string): (string | false) | (nil, Failure)
+  local status, unread = Fs.status(path)
+  if status == nil then return nil, unread end
+  if not status.exists then return false end
+  local keys, why = Factotum.open(path)
+  if keys == nil then return nil, why end
+  local _ <close> = Defer.new(function() local _, _ = keys:close() end)
+  return keys:auth_key(server)
 end
 
 --- Opens the keys in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are missing.
@@ -734,9 +779,9 @@ function Factotum.open(path: string, request?: Oauth.Request): (Factotum.Keys) |
   local function takes(verb: string, rest: string): (true) | (nil, Failure)
     -- A word that is no command can be a secret, so the Failure does not have it.
     if verb ~= "key" then return nil, Failure.new("ctl only adds keys: write " .. FORM) end
-    local host, secret = read_key(rest)
+    local host, secret, proto = read_key(rest)
     if host == nil then return nil, secret end
-    return made_keys[1]!:add(host, secret)
+    return made_keys[1]!:add(host, secret, proto)
   end
 
   local last: Service.Log? = nil
