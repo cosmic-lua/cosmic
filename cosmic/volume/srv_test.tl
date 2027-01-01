@@ -5,7 +5,6 @@ local Directory = require("cosmic.directory")
 local Dump = require("cosmic.volume.srv")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
-local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Time = require("cosmic.time")
@@ -34,7 +33,7 @@ local function keep(dump: string, text: string): string
   local answer, why = sys.read(fd, 1000)
   assert(sys.close(fd))
   if answer == nil then error(why) end
-  return String.trim(answer)
+  return (answer:gsub("\n$", ""))
 end
 
 local function names(path: string): string
@@ -81,12 +80,11 @@ local function test_a_snapshot_refuses_changes_and_can_be_deleted(tmp: string)
       assert(not done)
     end
     assert(Fs.write(home .. "/f", "short"))
-    -- A snapshot that a program reads stays.
+    -- A program that still reads a deleted snapshot does not hold it.
     local fd = assert(sys.open(copy, sys.O_RDONLY))
-    assert(Fs.remove_tree(dump .. "/" .. day) == nil)
     assert(#assert(sys.read(fd, 100)) == 100)
-    assert(sys.close(fd))
     assert(Fs.remove_tree(dump .. "/" .. day))
+    assert(sys.close(fd))
     assert(Fs.stat(copy) == nil and names(dump) == "README new", names(dump))
   end)
 end
@@ -99,11 +97,18 @@ local function test_links_stay_in_the_snapshot(tmp: string)
     assert(sys.symlink(home .. "/d", home .. "/whole"))
     assert(sys.symlink("/etc/passwd", home .. "/out"))
     assert(sys.symlink("loop", home .. "/loop"))
+    -- Links to folders that they are in, and a link that leaves the volume and comes back.
+    assert(sys.symlink(".", home .. "/d/self"))
+    assert(sys.symlink("../..", home .. "/d/e/up"))
+    assert(sys.symlink("../" .. Fs.basename(home) .. "/d/f", home .. "/back"))
+    assert(sys.symlink("../d/f", home .. "/beside"))
     local at = dump .. "/" .. keep(dump, "") .. home
     assert(Fs.write(home .. "/d/f", "now"))
     assert(Fs.read(at .. "/d/e/near") == "then" and Fs.read(at .. "/whole/f") == "then" and Fs.read(at .. "/whole/e/near") == "then")
     assert(Fs.stat(at .. "/out") == nil and Fs.stat(at .. "/loop") == nil)
-    assert(names(at) == "d whole", names(at))
+    assert(Fs.read(at .. "/back") == "then" and Fs.stat(at .. "/beside") == nil)
+    assert(Fs.stat(at .. "/d/self") == nil and Fs.stat(at .. "/d/e/up") == nil and Fs.stat(at .. "/whole/e/up/d") == nil)
+    assert(names(at) == "back d whole", names(at))
     -- The path of a file in `new` can lead through a link too.
     assert(keep(dump, home .. "/whole/f"):find("1" .. home .. "/d/f", 1, true) ~= nil)
   end)
@@ -122,7 +127,10 @@ local function test_what_cannot_be_kept_is_said(tmp: string)
       assert(ok == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))
     end
     assert(names(dump) == "README new")
-    assert(names(dump .. "/" .. keep(dump, "") .. home) == "")
+    assert(Fs.write(home .. "/f ", "a space"))
+    assert(keep(dump, home .. "/f "):sub(-3) == "/f ")
+    local day = keep(dump, "")
+    assert(names(dump .. "/" .. day .. home) == "f ", names(dump .. "/" .. day .. home))
   end, { "/private" })
 end
 
@@ -171,5 +179,33 @@ local function test_a_directory_with_no_volume_is_refused(tmp: string)
   Poll.run(function()
     local none, why = Dump.open(tmp)
     assert(none == nil and tostring(why):find("no volume", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+--- The date in the name of a snapshot is the one of the zone.
+local function test_a_day_begins_in_its_zone(tmp: string)
+  Poll.run(function()
+    local real = assert(sys.realpath(tmp))
+    local volume <close> = assert(Volume.open(real .. "/v.db"))
+    assert(volume:mount(real .. "/home"))
+    local days: mut {string: boolean} = {}
+    -- These zones are 25 hours apart.
+    for _, name in ipairs({ "Pacific/Kiritimati", "Pacific/Pago_Pago" }) do
+      local zone = assert(Time.zone(name))
+      local its = assert(Dump.open(real .. "/home", { zone = zone }))
+      do
+        local _files <close> = assert(Directory.serve(real .. "/" .. name:match("%a+$")!, its.at))
+        local date = Time.format_date(Clock.now_ns(), zone)
+        local kept = keep(real .. "/" .. name:match("%a+$")!, "")
+        assert(kept == date:sub(1, 4) .. "/" .. date:sub(6, 7) .. date:sub(9, 10), kept)
+        days[kept] = true
+      end
+      its.close()
+    end
+    local count = 0
+    for _ in pairs(days) do
+      count = count + 1
+    end
+    assert(count == 2)
   end)
 end

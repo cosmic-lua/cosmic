@@ -59,6 +59,12 @@ local function leave_out(db: Files, id: integer, path: string): (true) | (nil, F
 end
 
 function History.take(db: Files, name: string, without?: {string}): (Snapshot) | (nil, Failure)
+  for _, path in ipairs(without or {}) do
+    -- Any other form names no file, and the snapshot would have what it must not.
+    if path:find("^/.*[^/]$") == nil then
+      return nil, Failure.new("write a path to leave out as /cache, with no / at its end", path)
+    end
+  end
   local at = assert(sys.clock_gettime(sys.CLOCK_REALTIME))
   local id = 0
   local done, why = db:transact(function(): (true) | (nil, Failure)
@@ -99,6 +105,11 @@ function History.drop(db: Files, id: integer): (true) | (nil, Failure)
           "WHERE snapshot = ?1 AND id >> 24 <= (SELECT last_file FROM snapshot WHERE id < ?1 ORDER BY id DESC LIMIT 1)",
         "DELETE FROM file_was WHERE snapshot = ?1",
         "DELETE FROM piece_was WHERE snapshot = ?1",
+        -- A later snapshot can have left out a file of this one, and no other one has it: its bytes were kept for this one alone.
+        "DELETE FROM piece_was WHERE (id, snapshot) IN (SELECT p.id, p.snapshot FROM file_was w " ..
+          "JOIN piece_was p ON p.id BETWEEN w.id << 24 AND (w.id << 24) + 16777215 AND p.snapshot = w.snapshot WHERE w.path IS NULL " ..
+          "AND w.snapshot >= coalesce((SELECT max(id) FROM snapshot WHERE id < ?1), 0) " ..
+          "AND NOT EXISTS (SELECT 1 FROM file_was h WHERE h.id = w.id AND h.snapshot <= w.snapshot AND h.path IS NOT NULL))",
         "DELETE FROM snapshot WHERE id = ?1",
     }) do
       local done, why = db:run(statement, { id })

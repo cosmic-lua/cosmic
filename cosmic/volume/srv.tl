@@ -21,7 +21,6 @@ local Fs = require("cosmic.fs")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
-local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
 local Volume = require("cosmic.volume")
@@ -41,7 +40,7 @@ The files of AT as they were on earlier days.
 A snapshot costs nothing when it is made. After that it keeps what is deleted or changed, also if that was a secret. To free
 that space, remove the folder of the snapshot.
 
-A link is what it leads to in the same snapshot.
+A link is what it leads to in the same snapshot. It is missing if that is not there, or if it is a folder that the link is in.
 
 # Examples
 
@@ -59,8 +58,7 @@ local LINKS <const> = 40
 --- The longest time until the service looks at the date again. A computer that sleeps does not count the time.
 local LOOK <const> = Clock.seconds(600)
 
---- Errnos that [`cosmic.sys`] does not name. Linux, macOS and WASI's libc agree on them.
-local EBUSY <const> = 16
+--- An errno that [`cosmic.sys`] does not name. Linux, macOS and WASI's libc agree on it.
 local EROFS <const> = 30
 
 --- A snapshot that is open.
@@ -70,6 +68,13 @@ local record Past
   mut users: integer
   --- The number of the last use.
   mut used: integer
+end
+
+--- What a path leads to.
+local record Place
+  --- The path of today without links.
+  whole: string
+  node: MountedFiles.Node
 end
 
 --- The snapshots that have a date as their name.
@@ -182,27 +187,32 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
     return past
   end
 
-  --- Returns what is at `path` of the files of a volume, after the links on the way. Returns nil if nothing is there.
-  local function find(files: MountedFiles.Files, path: string): (MountedFiles.Node | false) | (nil, Failure)
-    local left, done, links = parts_of(path), "", 0
-    local at = 1
+  --- Returns what the name `name` in the folder `from` leads to, after the links. Both paths are those of today. Returns false if nothing of the
+  --- volume is there.
+  local function step(files: MountedFiles.Files, from: string, name: string): (Place | false) | (nil, Failure)
+    local left, whole, links, at = { name }, from, 0, 1
     while true do
-      local node, why, errno = files:find(if done == "" then "/" else done end)
-      if node == nil then
-        if errno == sys.ENOENT then return false end
-        return nil, Failure.of_errno(errno, why, path)
+      local node: MountedFiles.Node? = nil
+      if Fs.within(whole, root) then
+        local found, why, errno = files:find(if whole == root then "/" else whole:sub(#root + 1) end)
+        if found == nil then
+          if errno == sys.ENOENT then return false end
+          return nil, Failure.of_errno(errno, why, whole)
+        end
+        node = found
+      elseif not Fs.within(root, if whole == "" then "/" else whole end) then
+        -- A link out of the volume leads to no file of a snapshot.
+        return false
       end
-      if node.kind == "link" then
+      if node ~= nil and node.kind == "link" then
         links = links + 1
-        if links > LINKS then return nil, Failure.system(sys.ELOOP, path) end
+        if links > LINKS then return nil, Failure.system(sys.ELOOP, whole) end
         local target = node.target
         if target:sub(1, 1) == "/" then
-          -- A link out of the volume leads to no file of a snapshot.
-          if not Fs.within(target, directory) and not Fs.within(target, root) then return false end
-          target = target:sub(#(if Fs.within(target, directory) then directory else root end) + 1)
-          done = ""
+          if Fs.within(target, directory) then target = root .. target:sub(#directory + 1) end
+          whole = ""
         else
-          done = done:match("^(.*)/[^/]*$") or ""
+          whole = whole:match("^(.*)/[^/]*$") or ""
         end
         local on = parts_of(target)
         for i = at, #left do
@@ -210,20 +220,40 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
         end
         left, at = on, 1
       elseif at > #left then
-        return node
-      elseif node.kind ~= "dir" then
+        if node == nil then return false end
+        return { whole = whole, node = node }
+      elseif node ~= nil and node.kind ~= "dir" then
         return false
       end
-      local name = left[at]
-      if name ~= nil then
+      local part = left[at]
+      if part ~= nil then
         at = at + 1
-        if name == ".." then
-          done = done:match("^(.*)/[^/]*$") or ""
-        elseif name ~= "." then
-          done = done .. "/" .. name
+        if part == ".." then
+          whole = whole:match("^(.*)/[^/]*$") or ""
+        elseif part ~= "." then
+          whole = whole .. "/" .. part
         end
       end
     end
+  end
+
+  --- Returns what is at `path` of the files of a volume, after the links on the way. Returns false if nothing is there. A link to a folder that the path
+  --- was in already leads nowhere, because a program that reads all folders would never come to an end.
+  local function find(files: MountedFiles.Files, path: string): (MountedFiles.Node | false) | (nil, Failure)
+    local node, why, errno = files:find(if path == "" then "/" else path end)
+    if node ~= nil and node.kind ~= "link" then return node end
+    if node == nil and errno ~= sys.ENOENT then return nil, Failure.of_errno(errno, why, path) end
+    local whole = root
+    local seen: mut {string: boolean} = { [root] = true }
+    local last: MountedFiles.Node | false = false
+    for _, name in ipairs(parts_of(path)) do
+      local place, unfound = step(files, whole, name)
+      if place == nil then return nil, unfound end
+      if place == false or seen[place.whole] == true then return false end
+      whole, last = place.whole, place.node
+      seen[whole] = true
+    end
+    return last
   end
 
   --- Returns the file `node` of the snapshot `id`.
@@ -314,7 +344,7 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
       return taken.name
     end
     if text:sub(1, 1) ~= "/" then
-      return nil, Failure.new("write the whole path of a file, such as " .. directory .. "/plan.md")
+      return nil, Failure.new("write the whole path of a file, such as " .. root .. "/plan.md")
     end
     local path, unreal_path = sys.realpath(text)
     -- In words, because an errno would seem to be about the file `new`.
@@ -351,41 +381,44 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
     local one = (found.years[year] or {})[day]
     if one == nil then return nil, Failure.system(sys.ENOENT, day) end
     local past = open[one.id]
-    if past ~= nil then
-      if past.users > 0 then return nil, Failure.system(EBUSY, day) end
+    -- A program that still reads it finds no more files in it.
+    if past ~= nil and past.users == 0 then
       open[one.id] = nil
       local _, _ = past.volume:close()
     end
     return volume:drop(one.id)
   end
 
-  --- Returns what is at `path`, which begins with a year.
+  --- Returns what is at `path`, which begins with a year. Programs look up each part of a path, so this asks for one row and not for all snapshots.
   local function snapshots(path: string): Directory.File?
-    local year, day, rest = path:match("^(%d+)/?([^/]*)/?(.*)$")
-    local found, why = dated()
-    if found == nil then error(tostring(why), 0) end
-    local days = found.years[year or ""]
-    if days == nil or year == nil then return nil end
-    if day == "" or day == nil then
-      return {
-        names = function(): {string}
-          local names: mut {string} = {}
-          for name in pairs(days) do
-            names[#names + 1] = name
-          end
-          return names
-        end,
-        remove = function(name: string): (true) | (nil, Failure) return remove(year, name) end,
-      }
+    local year, day, rest = path:match("^(%d%d%d%d)/?([^/]*)/?(.*)$")
+    if year == nil or day == nil or day:find("^%d*$") == nil then return nil end
+    local row, why = volume.files.db:one("SELECT id, name, taken FROM snapshot WHERE name GLOB ?1 LIMIT 1", { year .. "/" .. (if day == "" then "[0-9]*" else day end) })
+    if row == nil then
+      if why ~= nil then error(tostring(why), 0) end
+      return nil
     end
-    local one = days[day]
-    return if one ~= nil then of_past(one, rest or "") else nil end
+    if day ~= "" then
+      return of_past({ id = row:integer(1), name = row:text(2), taken = row:integer(3) }, rest or "")
+    end
+    return {
+      names = function(): ({string}) | (nil, Failure)
+        local found, undated = dated()
+        if found == nil then return nil, undated end
+        local names: mut {string} = {}
+        for name in pairs(found.years[year] or {}) do
+          names[#names + 1] = name
+        end
+        return names
+      end,
+      remove = function(name: string): (true) | (nil, Failure) return remove(year, name) end,
+    }
   end
 
   local top = Service.folder({
-    README = Service.readme((README:gsub("AT", (directory:gsub("%%", "%%%%"))))),
+    README = Service.readme((README:gsub("AT", (root:gsub("%%", "%%%%"))))),
     new = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
-      local name, why = keep(String.trim(text))
+      local name, why = keep((text:gsub("\n$", "")))
       if name == nil then return nil, why end
       local log = Service.log()
       log:append(name .. "\n")

@@ -134,6 +134,37 @@ local function test_nothing_is_kept_of_a_file_that_a_snapshot_leaves_out(tmp: st
   assert(#all == 1 and all[1] == "kept", table.concat(all, "|"))
 end
 
+--- An earlier snapshot that has the file needs its bytes, and they go with that snapshot.
+local function test_the_bytes_of_a_left_out_file_go_with_the_last_snapshot_that_has_it(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.append(tmp .. "/v/secret", "1"))
+  local whole = assert(volume:snapshot())
+  for i = 2, 4 do
+    assert(volume:snapshot("", { "/secret" }))
+    assert(Fs.append(tmp .. "/v/secret", tostring(i)))
+  end
+  do
+    local past <close> = assert(volume:at(whole.id))
+    assert(past:mount(tmp .. "/whole"))
+    assert(Fs.read(tmp .. "/whole/secret") == "1")
+  end
+  assert(volume:drop(whole.id))
+  local db <close> = assert(Sqlite.open(tmp .. "/v.db"))
+  assert(assert(db:one("SELECT count(*) FROM piece_was")):integer(1) == 0)
+  -- So too if an earlier snapshot left it out.
+  local later = assert(volume:snapshot())
+  assert(Fs.append(tmp .. "/v/secret", "5"))
+  assert(assert(db:one("SELECT count(*) FROM piece_was")):integer(1) == 1)
+  assert(volume:drop(later.id))
+  assert(assert(db:one("SELECT count(*) FROM piece_was")):integer(1) == 0)
+  for _, path in ipairs({ "secret", "/secret/", "/", "" }) do
+    local none, why = volume:snapshot("", { path })
+    assert(none == nil and tostring(why):find("leave out", 1, true) ~= nil, tostring(why))
+  end
+  assert(#assert(volume:snapshots()) == 3)
+end
+
 --- [`Volume.mounted`] opens the volume at a directory again, also that of a snapshot, and leaves the mount.
 local function test_a_mounted_volume_is_opened_again(tmp: string)
   local key = ("k"):rep(32)
