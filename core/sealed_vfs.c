@@ -42,8 +42,10 @@
 
 #include "crypto.h"
 
-/* Its functions come in here as static ones. */
+/* Its functions come in here as static ones, without those that allocate:
+ * `malloc` is a macro in the core for WebAssembly. */
 #define XXH_INLINE_ALL
+#define XXH_NO_STREAM
 #include "common/xxhash.h"
 
 #define PAGE 4096
