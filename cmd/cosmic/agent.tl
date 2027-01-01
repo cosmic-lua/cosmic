@@ -142,7 +142,6 @@ local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
-local Machine = require("cosmic.machine")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
@@ -2240,11 +2239,6 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   local program = Models.PROGRAMS[wanted or ""]
   if program ~= nil then
     return { why = program .. " answers, which needs its own files and sign-in", unheld = true }
-  end
-  for _, name in ipairs(Keys.PROVIDERS) do
-    if Machine.sockets()[name] ~= nil then
-      return { why = "the API of " .. name .. " is at a socket, which a held session cannot be granted alone", unheld = true }
-    end
   end
   local signed = " " .. table.concat(signed_in(r), " ") .. " "
   for _, name in ipairs(Keys.PROVIDERS) do

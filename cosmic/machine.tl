@@ -12,18 +12,12 @@
 ---     {"id": "1", "input": "bHMK"}
 ---     {"id": "1", "signal": 2}
 ---     {"id": "1", "eof": true}
----     {"id": "2", "connect": "/home/ann/build.sock"}
 ---
 --- and an event ([`Machine.Event`]) has the `id` and one thing that happened, ending with the program's `exit`:
 ---
 ---     {"id": "1", "output": "YS50bAo=", "fd": 1}
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
----
---- `connect` names a Unix socket where the machine is, and the machine connects to it. The connection is then like a program
---- with that `id`: `input` and `eof` go to it, a `signal` closes it, and what it sends is `output` with `fd` 1. When the
---- other end sends no more, the client gets `eof`, and can still send input. The `exit` comes when the client has sent its own `eof`
---- too, or the connection is closed. So a client reaches what listens there without a program that passes the bytes on.
 ---
 --- A client can also name the services that the person signs in to, so that no program gets their tokens ([`Machine.Service`]).
 ---
@@ -38,8 +32,7 @@
 --- processes left in the background by a shell on this computer.
 ---
 --- The streams may cross a network: `cosmic tailscale machine` serves one to a tailnet, a machine for each connection.
---- `cosmic machine --listen` serves one at a Unix socket. A machine can also give its programs sockets of its computer
---- ([`Machine.sockets`]), so that a program of one machine can start programs of another.
+--- `cosmic machine --listen` serves one at a Unix socket.
 --- [`Machine.call`] is a client that runs one program, at the other end of a [`cosmic.net.Conn`] say:
 ---
 ---     local conn <close> = assert(node:dial("hub", Machine.PORT))
@@ -54,11 +47,9 @@ local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local type Factotum = require("cosmic.service.factotum")
 local type MachineKeys = require("internal.cosmic.machine_keys")
-local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
@@ -171,9 +162,6 @@ local record Machine
     id: string
     --- Starts the program.
     start?: Machine.Start
-    --- Connects to the Unix socket at this path, as the program `id`. A path with no `/` at its start is from the
-    --- machine's directory.
-    connect?: string
     --- Bytes for its standard input, in base64.
     input?: string
     --- Ends its standard input.
@@ -188,7 +176,7 @@ local record Machine
     sign?: Machine.Asked
   end
 
-  --- What happened to the program `id`: one of `output`, `eof`, `exit`, `error`, `sign_in` and `signed` is there.
+  --- What happened to the program `id`: one of `output`, `exit`, `error`, `sign_in` and `signed` is there.
   record Event
     --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
@@ -196,8 +184,6 @@ local record Machine
     output?: string
     --- Where it wrote them: 1 for the standard output, 2 for the standard error.
     fd?: integer
-    --- The other end of a connection sends no more.
-    eof?: boolean
     --- The exit status when the program ends, or 128 plus the number of the signal that ended it.
     exit?: integer
     --- Why a request was refused. When a start request is refused, the program's `exit` follows, except when a
@@ -225,49 +211,10 @@ local record Machine
   PORT: integer
   --- The capability that the tailnet's policy must grant whoever runs programs there.
   CAPABILITY: string
-  --- The variable with the paths of the sockets that the programs can connect to, or of folders with them ([`Machine.sockets`]).
-  SOCKETS: string
 end
 
 Machine.PORT = 2676
 Machine.CAPABILITY = "cosmic.as/cap/machine"
-Machine.SOCKETS = "COSMIC_SOCKETS"
-
---- Returns the name of the socket at `path`: the name of the file without `.sock`.
-function Machine.socket_name(path: string): string
-  local file = path:match("[^/]*$") or ""
-  return file:match("^(.+)%.sock$") or file
-end
-
---- Returns the paths of the Unix sockets that this machine gives its programs, by name ([`Machine.socket_name`]). In a
---- folder that was given, these are the files whose names end with `.sock`, also those that came there later. What
---- listens at a socket is the choice of whoever started the machine. For a socket with the name `computer`, at which
---- `cosmic machine --listen` serves:
----
----     local path = assert(Machine.sockets()["computer"], "this machine has no socket named computer")
----     local conn <close> = assert(Net.connect(Net.unix(path)))
----     local status = assert(Machine.call(conn, conn, {
----       start = { words = { "sh", "-c", "uname" } },
----       output = function(_: integer, bytes: string): (true) | (nil, Failure) return Stream.to_fd(1):write(bytes) end,
----     }))
---- @entry the programs of a machine
-function Machine.sockets(): mut {string: string}
-  local out: mut {string: string} = {}
-  for path in (Env.read("COSMIC_SOCKETS") or ""):gmatch("[^:]+") do
-    local stat, _ = Fs.stat(path)
-    if stat ~= nil and stat.kind == "dir" then
-      local files, _ = Fs.list(path)
-      for _, name in ipairs(files or {}) do
-        if name:sub(-5) == ".sock" and #name > 5 then
-          out[Machine.socket_name(name)] = path .. "/" .. name
-        end
-      end
-    else
-      out[Machine.socket_name(path)] = path
-    end
-  end
-  return out
-end
 
 local EVENT <const> = Shape.record_of("Machine.Event")
 
@@ -280,7 +227,7 @@ local AHEAD <const> = 1 << 16
 --- The exit status of a program that cannot start, as in a shell.
 local CANNOT_START <const> = 126
 
---- A running program, or a connection.
+--- A running program.
 local record Running
   --- Sends it a signal.
   stop: function(signal: integer)
@@ -372,54 +319,6 @@ local class Kernel
     return true
   end
 
-  --- Connects to the Unix socket `path` as the program `id`.
-  function connect(self, id: string, path: string): (true) | (nil, Failure)
-    local conn, why = Net.connect(Net.unix(path))
-    if conn == nil then return nil, why end
-    local input: Channel.Queue<string> = Channel.new({ capacity = math.maxinteger })
-    local closed = false
-    local function close()
-      closed = true
-      input:close()
-      local _, _ = conn:close()
-    end
-    local one: Running = { stop = function(_: integer) close() end, close = close, input = input, telling = nil }
-    self.running[id] = one
-    one.telling = Poll.spawn(function()
-      local _ <close> = Defer.new(close)
-      local lost: Failure? = nil
-      local feeding = Poll.spawn(function()
-        while true do
-          local bytes = one.input:receive()
-          if bytes == nil or bytes == false then break end
-          local put, broken = conn:write(bytes)
-          if put == nil then
-            if not closed then lost = lost or broken end
-            return
-          end
-        end
-        local _, _ = conn:shutdown("write")
-      end)
-      while true do
-        local bytes, broken = conn:read()
-        if bytes == nil and not closed then lost = lost or broken end
-        if bytes == nil or bytes == false then break end
-        self:tell({ id = id, output = Codec.base64(bytes), fd = 1 })
-      end
-      if lost == nil and not closed then
-        self:tell({ id = id, eof = true })
-        local _, _ = feeding:join()
-      end
-      feeding:cancel()
-      input:close()
-      self.running[id] = nil
-      local trouble = lost
-      if trouble ~= nil then self:tell({ id = id, error = trouble.message }) end
-      self:tell({ id = id, exit = if trouble ~= nil then 1 else 0 end })
-    end)
-    return true
-  end
-
   --- Feeds input to the program, reports its output, and reports how it exits.
   function attend(self, id: string, one: Running, handle: Child.Handle)
     local child <close> = handle
@@ -467,21 +366,20 @@ local class Kernel
   end
 
   function take(self, request: Machine.Request): (true) | (nil, Failure)
-    local start, connect, input, signal, eof = request.start, request.connect, request.input, request.signal, request.eof
+    local start, input, signal, eof = request.start, request.input, request.signal, request.eof
     local key, service, sign = request.key, request.service, request.sign
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, connect ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil, sign ~= nil }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil, sign ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, connect, input, signal, eof, key, service and sign")
+      return nil, Failure.new("a request has one of start, input, signal, eof, key, service and sign")
     end
-    if start ~= nil or connect ~= nil then
+    if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
       local started, why = tried(function(): (true) | (nil, Failure)
-        if start ~= nil then return self:start(request.id, start) end
-        return self:connect(request.id, connect!)
+        return self:start(request.id, start)
       end)
       if started == nil then self:refuse(request.id, why, CANNOT_START) end
     elseif input ~= nil then
