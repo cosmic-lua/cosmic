@@ -33,6 +33,8 @@ local record Look
   --- Whether a read never waits and gives all that is there, as on a disk, though others can change the file at any time.
   --- false if nil.
   on_disk?: boolean
+  --- Whether a change of it is not told ([`Disk.counted`]), where the disk tells of others.
+  untold?: boolean
 end
 
 local enum Kind
@@ -169,10 +171,10 @@ local interface Disk is Tree
   --- The mark of each file in `ids`, by its number in [`Look`], all of one moment, and of what a directory holds where it is
   --- true there.
   marks: function(Disk, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
-  --- Waits until the disk has had another count of changes than `seen`, and returns that and what changed since; nil if the
-  --- calling task is cancelled. Without a last value, all can have changed. Each change is told after the last answer that did
+  --- Waits until the disk has had another count of changes than `seen`, and returns that and what changed since; nil and EINTR if the
+  --- calling task is cancelled, or nil and EOPNOTSUPP if the system tells it of none. Without a last value, all can have changed. Each change is told after the last answer that did
   --- not have it. nil in a program that asks another one, and for a disk that does not tell.
-  counted?: function(Disk, seen: integer): (integer, {Change}?) | (nil)
+  counted?: function(Disk, seen: integer): (integer, {Change}?) | (nil, integer)
   --- Returns all bytes of the file at `path`, or the first `most`, as an open, reads to the end and a close do, but with fewer
   --- waits. The field is nil in the program that serves the disk.
   whole?: function(Disk, path: string, most: integer): (string) | (nil, string, integer)
