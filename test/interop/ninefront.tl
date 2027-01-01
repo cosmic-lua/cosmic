@@ -213,7 +213,8 @@ end
 local function fetches(dir: string, image: string?)
   local packed = image or (dir .. "/image.iso.gz")
   if image == nil then
-    Http.download(IMAGE, packed, { digests = { sha256 = DIGEST }, timeout_ns = Clock.minutes(10) })!
+    -- 9front.org has no post-quantum key exchange. The image is public, and the digest holds its bytes.
+    Http.download(IMAGE, packed, { classical = true, digests = { sha256 = DIGEST }, timeout_ns = Clock.minutes(10) })!
   end
   local _ = Host.run({ "sh", "-c", 'gzip -dc "$1" > "$2"', "sh", packed, dir .. "/image.iso" })
   local _ = Host.run({ "xorriso", "-report_about", "SORRY", "-osirrox", "on", "-indev", dir .. "/image.iso", "-extract", "/amd64/9pc64", dir .. "/kernel" })
