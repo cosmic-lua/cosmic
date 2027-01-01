@@ -191,7 +191,12 @@ local function test_files_of_a_service_come_through(tmp: string)
 end
 
 local function test_what_a_lost_client_wrote_is_a_part(tmp: string)
-  served(tmp, function(_: string, address: Net.Address)
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local answering = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      FsSrv.answer(conn)
+    end)
     local text = "old"
     local _ <close> = assert(Directory.serve(tmp .. "/svc", function(path: string): Directory.File?
       if path == "" then return { names = function(): {string} return { "text" } end } end
@@ -200,12 +205,12 @@ local function test_what_a_lost_client_wrote_is_a_part(tmp: string)
         return true
       end }
     end))
-    local conn = assert(Net.connect(address))
+    local conn = assert(Net.connect(listener.address))
     local over = ninep_client.over(conn)
     local open = assert(over.tree:open(assert(Fs.absolute(tmp)) .. "/svc/text", { reads = false, writes = true, appends = false, empties = true }))
     assert(open:write(0, ("x"):rep(3 << 20)))
     over.hang_up()
-    assert(Clock.sleep(Clock.ms(50)))
+    assert(answering:join())
     assert(text == "old", "a part was taken for the whole")
   end)
 end
