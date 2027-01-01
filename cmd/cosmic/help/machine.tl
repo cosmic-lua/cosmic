@@ -39,7 +39,8 @@
 --- No file in `/mnt/factotum` deletes a key. To delete one, the app starts `cosmic machine --encrypted --keys keys.db` while the machine
 --- runs. It writes the key of the database, and then the line `{"id":"1","delete":"HOST"}` ([`cosmic.factotum.page`]).
 ---
---- The programs have these files, unless this computer has something at the path itself:
+--- The programs have these files, unless this computer has something at the path itself. With `--name`, `/cmd`, `/n` and `/net/tailnet` are
+--- always those of this machine:
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
@@ -49,7 +50,7 @@
 ---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
----   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs. If that has a name, only its own programs do.
+---   Other programs of this computer have them as the service `factotum`, while the first machine with your keys runs. Those of a machine with a name are only for the machines with that name.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
