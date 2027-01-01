@@ -31,6 +31,7 @@ core/grants_refused_test.tl
 core/descriptor_limit_system_test.tl
 cosmic/child_test.tl
 cosmic/child_lua_test.tl
+cosmic/child_darwin_test.tl
 cosmic/child_tool_test.tl
 # fork with the threads counted by proc_pidinfo, a copy's kqueue closed
 # and a scoped one refused (core/spawn.c's `fork`); and the build's

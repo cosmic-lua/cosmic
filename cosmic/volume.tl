@@ -21,6 +21,9 @@
 --- the volume as it was at that snapshot, to mount and read. [`cosmic.volume.srv`] makes one each day and shows them all as
 --- files.
 ---
+--- A volume that is not encrypted has a checksum for each page of its file. A read of bytes that the disk changed then
+--- fails with EIO ([`Sqlite.open`]). One that was made before volumes had checksums gets them in a copy (`volume:copy(path)`).
+---
 --- A volume can be encrypted. `Volume.open(path, { key = key })` takes 32 random bytes. Without them, nothing in the
 --- file can be read: no name, no byte of a file, no history. The volume does not know where the key comes from. A
 --- program may keep it in a keychain, seal it with a passphrase ([`cosmic.cipher`]), or get it from a passkey in a web
@@ -144,6 +147,17 @@ local class Open
     return volume_history.changes(self.files.db, id)
   end
 
+  --- Compresses the data that snapshots keep, and keeps equal pieces once. Snapshots read as before. It takes many short transactions
+  --- and lets other tasks of [`Poll.run`] work between them. Call it after a snapshot, which makes the data kept until then final:
+  --- [`cosmic.volume.srv`] does. The file of the volume does not get smaller, but the next changes use the room.
+  function pack(self): (true) | (nil, Failure)
+    local done, why = volume_history.pack(self.files, function(): boolean return self.closed end)
+    -- A close while this waited for the lock could not close the database.
+    if self.closed and self.owner == nil then local _, _ = self.files.db:close() end
+    if not done then return nil, why end
+    return true
+  end
+
   --- Restores every file to its state at snapshot `id` in one transaction. Takes and returns a snapshot first, so
   --- restoring that snapshot undoes this restore. Fails with EROFS on a volume that [`Open.at`] returned. Open
   --- files stay open to the bytes they have at the time.
@@ -183,9 +197,11 @@ local class Open
 
   --- Writes a copy of the whole volume, including its snapshots, to the new file `path`, as of one moment
   --- ([`Sqlite.Handle.snapshot`]). The copy has this volume's key, or `opts.key`. With `opts.replace` it replaces an
-  --- existing file, but not the file of an open volume.
+  --- existing file, but not the file of an open volume. A copy that is not encrypted has checksums, also if this volume has
+  --- none.
   function copy(self, path: string, opts?: Volume.CopyOptions): (true) | (nil, Failure)
-    return self.files.db:snapshot(path, opts)
+    local given: Sqlite.SnapshotOptions = opts or {}
+    return self.files.db:snapshot(path, { replace = given.replace, mode = given.mode, key = given.key, checksums = true })
   end
 
   --- Closes all open files on the volume, unmounts it from every directory, and closes its database. A second close
@@ -252,12 +268,31 @@ local function volume_of(db: volume_files.Files, path: string?, log: string?, de
   return volume
 end
 
+--- Adds the tables that the volume in the file `path` lacks because an older cosmic made it ([`volume_files.renew`]). Returns false if it is
+--- no volume.
+local function renewed(path: string, key: string?, alone: boolean): (boolean) | (nil, Failure)
+  local opened, why = Sqlite.open(path, {
+    writable = true, create = false, exclusive = alone, key = key, busy_timeout_ns = if alone then 0 else nil end,
+  })
+  if opened == nil then return nil, why end
+  local db <close> = opened
+  return volume_files.renew(db)
+end
+
 --- Opens the volume at `path` once, for this process alone if `alone`. Returns nil and a Failure if it cannot, and then has nothing
 --- open.
 local function opened_once(path: string, key: string?, alone: boolean): (Open) | (nil, Failure)
-  local opened, why = Sqlite.open(path, {
-    writable = true, exclusive = alone, schema = volume_files.Files, key = key, busy_timeout_ns = if alone then 0 else nil end,
-  })
+  local function open(): (volume_files.Files) | (nil, Failure)
+    return Sqlite.open(path, {
+      writable = true, exclusive = alone, schema = volume_files.Files, key = key, checksums = true, busy_timeout_ns = if alone then 0 else nil end,
+    })
+  end
+  local opened, why = open()
+  if opened == nil and why.code == nil then
+    local volume, unrenewed = renewed(path, key, alone)
+    if volume == nil then return nil, unrenewed end
+    if volume then opened, why = open() end
+  end
   if opened == nil then return nil, why end
   local db = opened
   local function refused(trouble: Failure): (nil, Failure)

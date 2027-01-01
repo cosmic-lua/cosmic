@@ -37,8 +37,8 @@ The files of AT as they were on earlier days.
                   makes a snapshot first if the newest one does not have the file as it is now. An empty line always
                   makes one, and a read then gives its folder
 
-A snapshot costs nothing when it is made. After that it keeps what is deleted or changed, also if that was a secret. To free
-that space, remove the folder of the snapshot.
+A snapshot costs nothing when it is made. After that it keeps what is deleted or changed, also if that was a secret. The next
+snapshot compresses it, and keeps equal parts of files once. To free that space, remove the folder of the snapshot.
 
 A link is what it leads to in the same snapshot. It is missing if that is not there, or if it is a folder that the link is in.
 
@@ -323,6 +323,18 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
     }
   end
 
+  local packing = false
+
+  --- Compresses what the snapshots keep, in a task of its own. What fails now, such as on a full disk, goes with the next snapshot.
+  local function pack()
+    if packing then return end
+    packing = true
+    local _ = Poll.spawn(function()
+      local _ <close> = Defer.new(function() packing = false end)
+      local _, _ = volume:pack()
+    end)
+  end
+
   --- Makes a snapshot with the date as its name.
   local function take(years: {string: {string: Volume.Snapshot}}): (Volume.Snapshot) | (nil, Failure)
     local date = Time.format_date(Clock.now_ns(), zone)
@@ -333,7 +345,10 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
         last = math.max(last, math.tointeger(tonumber(name:sub(5))) or 0)
       end
     end
-    return volume:snapshot(year .. "/" .. day .. (if last < 0 then "" else tostring(last + 1) end), without)
+    local taken, untaken = volume:snapshot(year .. "/" .. day .. (if last < 0 then "" else tostring(last + 1) end), without)
+    if taken == nil then return nil, untaken end
+    pack()
+    return taken
   end
 
   --- Returns the path of the copy of `text`, a path of today, and makes a snapshot if the newest one does not have it. For

@@ -1,4 +1,5 @@
---- Encrypted databases: the `key` of [`Sqlite.open`] and of [`Sqlite.Handle.snapshot`].
+--- Encrypted databases and those with checksums: the `key` and the `checksums` of [`Sqlite.open`] and of
+--- [`Sqlite.Handle.snapshot`].
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -9,6 +10,7 @@ local Fuzz = require("cosmic.fuzz")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local _ = require("internal.build.sqlite_key_fake")
 
@@ -16,7 +18,13 @@ local KEY <const> = ("k"):rep(32)
 local OTHER <const> = ("o"):rep(32)
 local PAGE <const> = 4096
 
+--- Stands for a key in the functions here, and gives the database checksums.
+local CHECKSUMS <const> = ""
+
 local function open(path: string, key?: string): Sqlite.Handle
+  if key == CHECKSUMS then
+    return assert(Sqlite.open(path, { writable = true, checksums = true }))
+  end
   return assert(Sqlite.open(path, { writable = true, key = key }))
 end
 
@@ -99,37 +107,99 @@ local function page(text: string, number: integer): string
 end
 
 local function test_a_page_that_was_changed_or_moved_is_not_read(tmp: string)
+  for i, key in ipairs({ KEY, CHECKSUMS }) do
+    local path = ("%s/%d.db"):format(tmp, i)
+    do
+      local db <close> = open(path, key)
+      assert(db:exec("CREATE TABLE a (t TEXT); CREATE TABLE b (t TEXT); INSERT INTO a VALUES ('one'); INSERT INTO b VALUES ('two')"))
+    end
+    local good = assert(Fs.read(path))
+    assert(#good == 3 * PAGE)
+    local middle = PAGE + 2000
+    for _, bad in ipairs({
+        good:sub(1, middle) .. string.char(good:byte(middle + 1)! ~ 1) .. good:sub(middle + 2),
+        page(good, 0) .. page(good, 2) .. page(good, 1),
+        page(good, 0) .. ("\0"):rep(PAGE) .. page(good, 2),
+    }) do
+      assert(Fs.write(path, bad))
+      local db <close> = open(path, key)
+      assert(answer(db, "SELECT t FROM a"):find("^failed: ") ~= nil)
+    end
+    assert(Fs.write(path, good))
+    local db <close> = open(path, key)
+    assert(answer(db, "SELECT t FROM a") == "one")
+  end
+end
+
+local function test_a_database_opens_with_the_checksums_that_it_has(tmp: string)
   local path = tmp .. "/x.db"
   do
-    local db <close> = open(path, KEY)
-    assert(db:exec("CREATE TABLE a (t TEXT); CREATE TABLE b (t TEXT); INSERT INTO a VALUES ('one'); INSERT INTO b VALUES ('two')"))
+    local db <close> = open(path, CHECKSUMS)
+    assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
   end
-  local good = assert(Fs.read(path))
-  assert(#good == 3 * PAGE)
-  local middle = PAGE + 2000
-  for _, bad in ipairs({
-      good:sub(1, middle) .. string.char(good:byte(middle + 1)! ~ 1) .. good:sub(middle + 2),
-      page(good, 0) .. page(good, 2) .. page(good, 1),
-      page(good, 0) .. ("\0"):rep(PAGE) .. page(good, 2),
-  }) do
-    assert(Fs.write(path, bad))
-    local db <close> = open(path, KEY)
-    assert(answer(db, "SELECT t FROM a"):find("^failed: ") ~= nil)
+  assert(assert(Fs.read(path)):sub(1, 16) == "cosmic-2checksum")
+  local ways: {Sqlite.OpenOptions} = { { create = false }, { writable = true }, { immutable = true }, { checksums = true }, { writable = true, wal = true } }
+  for _, opts in ipairs(ways) do
+    local db <close> = assert(Sqlite.open(path, opts))
+    assert(answer(db, "SELECT t FROM a") == "one")
   end
-  assert(Fs.write(path, good))
-  local db <close> = open(path, KEY)
+  local given, given_why = Sqlite.open(path, { key = KEY })
+  assert(given == nil and given_why.message:find("not an encrypted database", 1, true) ~= nil, tostring(given_why))
+  do
+    local plain <close> = open(tmp .. "/plain.db")
+    assert(plain:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('two')"))
+    assert(plain:snapshot(tmp .. "/copy.db", { checksums = true }))
+    assert(plain:snapshot(tmp .. "/again.db"))
+  end
+  for name, head in pairs({ plain = "SQLite format 3", again = "SQLite format 3", copy = "cosmic-2checksum" }) do
+    local file = tmp .. "/" .. name .. ".db"
+    local db <close> = open(file, CHECKSUMS)
+    assert(db:exec("INSERT INTO a VALUES ('three')"))
+    assert(answer(db, "SELECT t FROM a") == "two\nthree" and answer(db, "PRAGMA integrity_check") == "ok")
+    assert(assert(Fs.read(file)):sub(1, #head) == head, name)
+  end
+  -- A copy has what its database has, or a key.
+  local db <close> = open(path)
+  assert(db:snapshot(tmp .. "/same.db"))
+  assert(assert(Fs.read(tmp .. "/same.db")):sub(1, 8) == "cosmic-2")
+  assert(db:snapshot(tmp .. "/sealed.db", { key = KEY }))
+  local sealed <close> = open(tmp .. "/sealed.db", KEY)
+  assert(sealed:snapshot(tmp .. "/other.db", { checksums = true }))
+  local other <close> = open(tmp .. "/other.db", KEY)
+  assert(answer(other, "SELECT t FROM a") == "one")
+  assert(db:exec("INSERT INTO a VALUES ('four')") and answer(db, "PRAGMA integrity_check") == "ok")
+  local none, why = Sqlite.open(tmp .. "/sealed.db", { checksums = true })
+  assert(none == nil and why.message:find("no key was given", 1, true) ~= nil, tostring(why))
+  Test.raises(function() local _, _ = Sqlite.open("", { checksums = true }) end, "temporary")
+end
+
+local function test_a_changed_byte_of_the_log_is_not_read(tmp: string)
+  local db <close> = open(tmp .. "/x.db", CHECKSUMS)
+  assert(db:exec("PRAGMA journal_mode = WAL; PRAGMA cache_size = 0; CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
+  local log = tmp .. "/x.db-wal"
+  local good = assert(Fs.read(log))
+  local at = good:find("one", 1, true)!
+  local function put(text: string)
+    local fd = assert(sys.open(log, sys.O_WRONLY))
+    assert(sys.write(fd, text))
+    assert(sys.close(fd))
+  end
+  put(good:sub(1, at - 1) .. "two" .. good:sub(at + 3))
+  assert(answer(db, "SELECT t FROM a"):find("^failed: disk I/O error") ~= nil, answer(db, "SELECT t FROM a"))
+  put(good)
   assert(answer(db, "SELECT t FROM a") == "one")
 end
 
 --- A program that is killed leaves a journal or a log. Another key must not take it for one that ends early, and remove it.
 local function test_a_database_is_whole_after_a_program_was_killed(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
-  for _, mode in ipairs({ "delete", "persist", "wal" }) do
-    local dir = tmp .. "/" .. mode
+  for i, mode in ipairs({ "delete", "persist", "wal", "delete", "persist", "wal" }) do
+    local key = if i <= 3 then KEY else CHECKSUMS end
+    local dir = ("%s/%d"):format(tmp, i)
     assert(Fs.mkdirs(dir))
     local path = dir .. "/x.db"
     do
-      local db <close> = open(path, KEY)
+      local db <close> = open(path, key)
       assert(answer(db, "PRAGMA journal_mode = " .. mode) == mode)
       assert(db:exec("CREATE TABLE line (text TEXT); CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
       assert(db:run("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 500) INSERT INTO line SELECT hex(zeroblob(200)) FROM c"))
@@ -143,18 +213,87 @@ local function test_a_database_is_whole_after_a_program_was_killed(tmp: string)
     assert(assert(Fs.read(side)) == left)
     -- A write that the end of the system cut short.
     assert(Fs.write(side, left:sub(1, -100)))
-    local db <close> = open(path, KEY)
+    local db <close> = open(path, key)
     assert(answer(db, "SELECT count(*), count(DISTINCT text), min(text) = hex(zeroblob(200)) FROM line") == "500|1|1", mode)
     assert(answer(db, "SELECT n FROM counted") == (if mode == "wal" then "7" else "0" end))
     assert(answer(db, "PRAGMA integrity_check") == "ok")
   end
 end
 
+--- A page of the journal that changed after a sync is not the end of the journal: half a transaction would stay.
+local function test_a_changed_journal_undoes_nothing_by_halves(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
+  for i, key in ipairs({ KEY, CHECKSUMS }) do
+    local path = ("%s/%d.db"):format(tmp, i)
+    do
+      local db <close> = open(path, key)
+      assert(db:exec("CREATE TABLE line (text TEXT); CREATE TABLE counted (n INTEGER)"))
+      assert(db:run("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 500) INSERT INTO line SELECT hex(zeroblob(200)) FROM c"))
+    end
+    local ran = assert(Child.run({ program, "stop", path, "delete" }, { stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+    assert(ran.signal == 9, tostring(ran.stderr))
+    local side = path .. "-journal"
+    local good = assert(Fs.read(side))
+    -- In pages: each header takes 512 bytes, and has the next one after 5,120.
+    for _, at in ipairs({ 1000, 22480, 94160 }) do
+      assert(Fs.write(side, good:sub(1, at) .. string.char(good:byte(at + 1)! ~ 1) .. good:sub(at + 2)))
+      local db <close> = open(path, key)
+      assert(answer(db, "SELECT count(*) FROM line"):find("^failed: disk I/O error") ~= nil, answer(db, "SELECT count(*) FROM line"))
+    end
+    assert(Fs.write(side, good))
+    local db <close> = open(path, key)
+    assert(answer(db, "SELECT count(*), sum(text = 'lost') FROM line") == "500|0")
+  end
+end
+
+--- A journal that is kept still has pages of an older, longer transaction after its own. They are no damage.
+local function test_a_rollback_leaves_an_open_query_alone(tmp: string)
+  for i, key in ipairs({ KEY, CHECKSUMS }) do
+    local db <close> = open(("%s/%d.db"):format(tmp, i), key)
+    assert(db:exec("PRAGMA journal_mode = PERSIST; PRAGMA cache_size = 5; CREATE TABLE l (t TEXT)"))
+    assert(db:exec("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 2000) INSERT INTO l SELECT hex(zeroblob(200)) FROM c"))
+    assert(db:exec("UPDATE l SET t = 'mid' || t; PRAGMA cache_size = 2000"))
+    local n = 0
+    local query <close> = assert(db:query("SELECT rowid FROM l"))
+    for _ in query:each() do
+      n = n + 1
+      if n == 1000 then
+        assert(db:exec("BEGIN; UPDATE l SET t = 'new' || t WHERE rowid <= 350; ROLLBACK"))
+      end
+    end
+    assert(n == 2000, tostring(n))
+  end
+end
+
+--- A head that changed does not make SQLite take the log for an empty one.
+local function test_a_changed_head_leaves_the_log(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
+  local path = tmp .. "/x.db"
+  do
+    local db <close> = open(path, CHECKSUMS)
+    assert(db:wal())
+    assert(db:exec("CREATE TABLE line (text TEXT); CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
+  end
+  local ran = assert(Child.run({ program, "stop", path, "wal" }, { stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(ran.signal == 9, tostring(ran.stderr))
+  local good, log = assert(Fs.read(path)), assert(Fs.read(path .. "-wal"))
+  assert(Fs.write(path, "C" .. good:sub(2)))
+  for _, checksums in ipairs({ true, false }) do
+    local none, why = Sqlite.open(path, { writable = true, checksums = checksums })
+    assert(none == nil and why.code == Sqlite.NOTADB, tostring(why))
+    assert(Fs.read(path .. "-wal") == log)
+  end
+  assert(Fs.write(path, good))
+  local db <close> = open(path, CHECKSUMS)
+  assert(answer(db, "SELECT n FROM counted") == "7")
+end
+
 local function test_several_programs_write_one_database(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.sqlite_key_fake"))
-  for _, wal in ipairs({ false, true }) do
-    local path = tmp .. (if wal then "/w.db" else "/x.db" end)
-    local db <close> = assert(Sqlite.open(path, { writable = true, wal = wal, key = KEY }))
+  for number, wal in ipairs({ false, true, true }) do
+    local path = ("%s/%d.db"):format(tmp, number)
+    local db <close> = open(path, if number <= 2 then KEY else CHECKSUMS end)
+    if wal then assert(db:wal()) end
     assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
     local children: mut {Child.Handle} = {}
     for i = 1, 3 do
@@ -268,7 +407,7 @@ end
 --- Which file a run is in.
 local runs = 0
 
---- A random program does the same to an encrypted database as to a plain one.
+--- A random program does the same to an encrypted database, and to one with checksums, as to a plain one.
 local function fuzz_an_encrypted_database_acts_as_a_plain_one(tmp: string): Fuzz.Target
   return Fuzz.target({
     name = "encrypted database as a plain one",
@@ -278,13 +417,17 @@ local function fuzz_an_encrypted_database_acts_as_a_plain_one(tmp: string): Fuzz
       local dir = ("%s/%d"):format(tmp, runs)
       assert(Fs.mkdirs(dir))
       local plain, sealed = run(dir .. "/plain.db", nil, input), run(dir .. "/sealed.db", KEY, input)
+      local checked = run(dir .. "/checked.db", CHECKSUMS, input)
       assert(Fs.remove_tree(dir))
       if plain:find("ROLLBACK TO s -> done", 1, true) ~= nil then Fuzz.label("rolled back") end
       if plain:find("WAL -> done", 1, true) ~= nil then Fuzz.label("logged") end
+      if plain ~= checked then
+        return false, "plain:\n" .. plain .. "\nwith checksums:\n" .. checked
+      end
       return plain == sealed, "plain:\n" .. plain .. "\nencrypted:\n" .. sealed
     end,
     requires = { "rolled back", "logged" },
-    cost = 3,
+    cost = 4,
   })
 end
 
