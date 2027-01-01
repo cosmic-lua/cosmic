@@ -882,6 +882,7 @@ local function test_a_chat_reads_its_terminal_while_a_tool_runs(tmp: string)
     assert(sys.write(started.master, "go\r"))
     see("RELEASED")
     assert(sys.write(started.master, "STEER-WORDS\r/later AFTER-WORDS\r/auto\r"))
+    -- The answer to /auto shows that the lines before it are read, while the tool still waits for its file.
     see("this chat has none to judge")
     assert(Fs.write(base .. "/work/go", ""))
     see("ANSWER")
