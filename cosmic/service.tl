@@ -46,7 +46,7 @@
 --- - [`cosmic.agent.srv`] has conversations with agents as files.
 --- - [`cosmic.tailscale.srv`] has a tailnet as files.
 ---
---- [`cosmic.agent.service`] is a part as those above: a program that answers texts uses it to serve itself.
+--- [`cosmic.agent.service`] is not one of these modules: a program that answers texts uses it to serve itself.
 
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
