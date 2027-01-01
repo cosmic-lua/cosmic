@@ -742,6 +742,7 @@ local record Extra
   state?: string | Tailnet.State
   tags?: {string}
   auth_key?: string
+  stored_key?: function(control_url: string): (string | false) | (nil, Failure)
   hostinfo?: {string: Json.Value}
   on_login_url?: function(url: string)
   control_url?: string
@@ -760,7 +761,7 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
   local e: Extra = extra or {}
   local state, tags = e.state, e.tags
   return {
-    hostname = hostname, hostinfo = e.hostinfo, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
+    hostname = hostname, hostinfo = e.hostinfo, auth_key = e.auth_key or GOOD_KEY, stored_key = e.stored_key, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
     under_load = e.under_load, followup_ns = e.followup_ns, control_key = e.control_key,
     control_cleartext_fallback = e.control_cleartext_fallback,
@@ -1537,6 +1538,59 @@ local function test_a_login_url_goes_to_the_program()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
   assert(table.concat(world.registers, ",") == "none,followup", table.concat(world.registers, ","))
+end
+
+--- A node with no auth key of its own registers with the stored one, and reads it only when it registers.
+local function test_a_stored_key_registers_the_node(tmp: string)
+  local world = new_world()
+  local asked: mut {string} = {}
+  local first = ""
+  local function starts()
+    Poll.run(function()
+      local a = assert(Tailnet.start(options(world, "a", 1, { state = tmp .. "/state", auth_key = "", stored_key = function(url: string): string
+        asked[#asked + 1] = url
+        return GOOD_KEY
+      end }), WAIT))
+      first = assert(a:netmap()).node_key
+      a:close()
+    end)
+  end
+  starts()
+  starts()
+  assert(table.concat(asked, ",") == "https://control.test", table.concat(asked, ","))
+  -- It also replaces a node key that has expired.
+  world.expired[first] = true
+  starts()
+  assert(#asked == 2)
+  assert(table.concat(world.registers, ",") == "auth,none,none,expired,auth" or table.concat(world.registers, ",") == "auth,none,expired,auth", table.concat(world.registers, ","))
+  Poll.run(function()
+    local b = assert(Tailnet.start(options(world, "b", 1, { stored_key = function(_: string): string
+      error("a given key wins")
+    end }), WAIT))
+    b:close()
+  end)
+end
+
+--- A stored key that control refuses, or that cannot be read, leaves the login to a person.
+local function test_a_stored_key_that_is_refused_leaves_the_login_url()
+  for _, case in ipairs({ { key = "tskey-auth-old", said = "the stored auth key is refused", registers = "auth,none,followup" },
+      { key = "", said = "the stored auth key cannot be read: locked", registers = "none,followup" } }) do
+    local world = new_world()
+    local urls: mut {string} = {}
+    local lines: mut {string} = {}
+    Poll.run(function()
+      local a = assert(Tailnet.start(options(world, "a", 1, { auth_key = "", stored_key = function(_: string): (string | false) | (nil, Failure)
+        if case.key == "" then return nil, Failure.new("locked") end
+        return case.key
+      end, on_login_url = function(url: string) urls[#urls + 1] = url end, log = function(line: string)
+        lines[#lines + 1] = line
+      end }), WAIT))
+      a:close()
+    end)
+    assert(table.concat(urls, ",") == LOGIN_URL)
+    assert(table.concat(world.registers, ",") == case.registers, table.concat(world.registers, ","))
+    assert(table.concat(lines, "\n"):find(case.said, 1, true) ~= nil, table.concat(lines, "\n"))
+  end
 end
 
 --- A followup that fails as the person approves (Tailscale's control

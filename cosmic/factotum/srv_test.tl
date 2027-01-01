@@ -97,6 +97,28 @@ local function test_ctl_replaces_and_deletes_no_key(tmp: string)
   end)
 end
 
+local function test_an_auth_key_is_only_for_its_control_server(tmp: string)
+  served(tmp, function(keys: Factotum.Keys, at: string)
+    assert(Fs.write(at .. "/ctl", 'key {"proto":"tailnet","host":"controlplane.tailscale.com","!key":"tskey-auth-1"}\n'))
+    assert(Fs.write(at .. "/ctl", 'key {"proto":"tailnet","host":"head.example:8443","!key":"own"}\n' .. line("a.example", "sk-a")))
+    assert(assert(Fs.read(at .. "/ctl")):find('{"proto":"tailnet","host":"controlplane.tailscale.com","!key":null}', 1, true) ~= nil)
+    local cases: {string: string | false} = { ["https://controlplane.tailscale.com"] = "tskey-auth-1", ["https://login.tailscale.com/"] = "tskey-auth-1",
+      ["https://head.example:8443"] = "own", ["https://head.example"] = false, ["http://controlplane.tailscale.com"] = false,
+      ["https://controlplane.tailscale.com@b.example"] = false, ["https://a.example"] = false }
+    for server, wanted in pairs(cases) do
+      assert(keys:auth_key(server) == wanted, server)
+    end
+    -- No request of a program gets it.
+    assert(keys:find("controlplane.tailscale.com") == false)
+    assert(refusal(at, line("controlplane.tailscale.com", "sk-2")):find("has a key already", 1, true) ~= nil)
+  end)
+  Poll.run(function()
+    assert(Factotum.auth_key(tmp .. "/deep/keys.db", "https://controlplane.tailscale.com") == "tskey-auth-1")
+    assert(Factotum.auth_key(tmp .. "/none.db", "https://controlplane.tailscale.com") == false)
+  end)
+  assert(Fs.stat(tmp .. "/none.db") == nil)
+end
+
 local function test_a_wrong_line_is_refused_without_its_text(tmp: string)
   served(tmp, function(_: Factotum.Keys, at: string)
     for _, text in ipairs({

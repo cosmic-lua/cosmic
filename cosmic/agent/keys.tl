@@ -131,16 +131,17 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
---- Adds `key` for `host`, by [`Keys.FILES`] in a program that has them, and else in the database `path`. Returns nil and a
+--- Adds `key` for `host` ([`Factotum.TAILSCALE`] takes an auth key), by [`Keys.FILES`] in a program that has them, and else in the database `path`. Returns nil and a
 --- Failure if the host has a key, or if the key cannot be kept.
 function Keys.add(path: string, host: string, key: string): (true) | (nil, Failure)
+  local proto = if host == Factotum.TAILSCALE then "tailnet" else "header" end
   if has_files() then
-    local line, why = Json.encode({ proto = "header", host = host, ["!key"] = key })
+    local line, why = Json.encode({ proto = proto, host = host, ["!key"] = key })
     if line == nil then return nil, why end
     return Fs.write(Keys.FILES .. "/ctl", "key " .. line .. "\n")
   end
   return with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
-    return keys:add(host, key)
+    return keys:add(host, key, proto)
   end)
 end
 

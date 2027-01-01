@@ -191,10 +191,13 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
   local asked: mut {string} = {}
   local state, login, exit, control = "NeedsLogin", "", "", ""
   local trouble = ""
+  local kept: string | false = false
   local socket, at = tmp .. "/s.sock", tmp .. "/tailnet"
   local function client()
     local directory <close> = assert(Directory.serve(at, Files.tree(Files.daemon(function(): (Tailscale.Client) | (nil, Failure)
       return Tailscale.connect({ socket = socket })
+    end, function(server: string): string | false
+      return if server == "https://controlplane.tailscale.com" then kept else false end
     end))))
     assert(not directory.closed)
     same(table.concat(assert(Fs.list(at)), " "), "README ctl event login peers services status")
@@ -210,6 +213,14 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     state, trouble = "NeedsLogin", "the key is not valid"
     local joined, unjoined = Fs.write(at .. "/ctl", "up authkey=tskey-1")
     assert(joined == nil and tostring(unjoined):find("tailscaled: the key is not valid", 1, true) ~= nil, tostring(unjoined))
+    -- The stored key is refused, and a person signs in.
+    kept = "tskey-kept"
+    assert(Fs.write(at .. "/ctl", "up"))
+    same(Fs.read(at .. "/login"), "https://login.example/a/2\n")
+    assert(compact(at .. "/status"):find("the stored auth key is not used: the key is not valid", 1, true) ~= nil)
+    login = ""
+    assert(Fs.write(at .. "/ctl", "up authkey="))
+    assert(compact(at .. "/status"):find("the stored auth key", 1, true) == nil)
     state = "Running"
     assert(Fs.write(at .. "/ctl", "exit mack\nexit\ndown"))
     -- The chosen machine is shown after it is gone.
@@ -248,6 +259,7 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
       local body = assert(Stream.read_all(request.body))
       local line = request.method .. " " .. what .. " " .. (if body == "" then "{}" else assert(Json.canonical(body)) end)
       asked[#asked + 1] = line
+      if line == 'POST start {"AuthKey":""}' then trouble = "" end
       if what == "login-interactive" and trouble == "" then login = "https://login.example/a/2" end
       if what == "logout" then return { status = 403, body = '{"Error":"access denied"}\n' } end
       return { status = 200, body = "{}" }
@@ -261,6 +273,14 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     'PATCH prefs {"ControlURL":"https://login.tailscale.com/","ControlURLSet":true,"WantRunning":true,"WantRunningSet":true}',
     'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
     'POST start {"AuthKey":"tskey-1"}',
+    "POST login-interactive {}",
+    'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
+    'POST start {"AuthKey":"tskey-kept"}',
+    "POST login-interactive {}",
+    'POST start {"AuthKey":""}',
+    "POST login-interactive {}",
+    'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
+    'POST start {"AuthKey":""}',
     "POST login-interactive {}",
     'PATCH prefs {"ExitNodeID":"nMACK","ExitNodeIDSet":true,"ExitNodeIP":"","ExitNodeIPSet":true}',
     'PATCH prefs {"ExitNodeID":"","ExitNodeIDSet":true,"ExitNodeIP":"","ExitNodeIPSet":true}',
