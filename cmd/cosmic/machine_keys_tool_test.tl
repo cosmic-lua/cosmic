@@ -201,15 +201,18 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
     local keys = assert(Factotum.open(own))
     assert(keys:add("own.a.test", KEY))
     assert(keys:close())
-    local added = ends(start({ "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
+    local adds = start({ "--encrypted", "--keys", "keys.db", "disk.db", "sh", "-c",
       ([[mount /dev/machine/keys /mnt/factotum; echo 'key {"proto":"header","host":"api.a.test","!key":"%s"}' > /mnt/factotum/ctl; ]]):format(KEY) ..
-        get_it .. "cat /mnt/factotum/ctl; ls /n 2>/dev/null" }, DISK .. KEYS))
-    assert(added.stderr == stars .. 'key {"proto":"header","host":"api.a.test","!key":null}\n', added.stderr)
+        get_it .. "cat /mnt/factotum/ctl; ls /n 2>/dev/null" }, DISK .. KEYS)
+    local told_keys = Stream.lines(assert(adds.stdout_stream))
+    local first, second, third = told_keys:next(), told_keys:next(), told_keys:next()
+    local added = ends(adds)
+    assert(third == false and first == stars:sub(1, -2) and second == 'key {"proto":"header","host":"api.a.test","!key":null}', added.stderr)
     assert(seen[#seen] == "Bearer " .. KEY)
     assert(assert(Fs.read(tmp .. "/keys.db")):sub(1, 6) ~= "SQLite")
 
     -- A disk that is not encrypted changes nothing for the keys.
-    local machine = start({ "--keys", "keys.db", "plain.db", "sh", "-c",
+    local machine = start({ "--screen", "--keys", "keys.db", "plain.db", "sh", "-c",
       get_it .. "mount /dev/machine/draw /dev/draw; { read id; echo '{}' > /dev/draw/$id/data; head -n 1 /dev/draw/$id/data; } < /dev/draw/clone; " .. get_it }, KEYS)
     local drawn = Stream.lines(assert(machine.stdout_stream)):next()
     assert(drawn is string, "it drew nothing")
