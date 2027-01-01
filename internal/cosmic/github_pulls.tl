@@ -459,17 +459,23 @@ local class Client
     return pulls
   end
 
-  --- Returns all that is known of the pull request `number` of `repo`.
-  function one(self, repo: Github.Repository, number: integer): (Detail) | (nil, Failure)
+  --- Returns all that is known of the pull request `number` of `repo`. `first` is the first page, if it is known.
+  function one(self, repo: Github.Repository, number: integer, first?: Part): (Detail) | (nil, Failure)
     local said: mut {Said} = {}
     local checks: mut {Check} = {}
     local variables: mut {string: Json.Value} = { owner = repo.owner, name = repo.name, number = number }
     local asks_talk, asks_checks = true, true
+    local known = first
     while true do
-      local reply, why = self:ask(ONE, variables)
-      if reply == nil then return nil, why end
-      local part, unread = part_of((Json.object_of(reply.data["repository"]) or {})["pullRequest"], reply.errors)
-      if part == nil then return nil, unread end
+      local part = known
+      known = nil
+      if part == nil then
+        local reply, why = self:ask(ONE, variables)
+        if reply == nil then return nil, why end
+        local read, unread = part_of((Json.object_of(reply.data["repository"]) or {})["pullRequest"], reply.errors)
+        if read == nil then return nil, unread end
+        part = read
+      end
       -- A list that has ended comes again while the other one goes on.
       if asks_talk then table.move(part.detail.said, 1, #part.detail.said, #said + 1, said) end
       if asks_checks then
@@ -483,6 +489,28 @@ local class Client
       if talk ~= nil then variables["talk"] = talk end
       if later ~= nil then variables["checks"] = later end
     end
+  end
+
+  --- Runs the mutation `name` with `input`, and returns the pull request as it is then. Returns false too if the long lists
+  --- of the detail are not whole. GitHub has the change then, so this is no Failure.
+  function change(self, repo: Github.Repository, name: string, input: {string: Json.Value}): (Detail, boolean) | (nil, Failure)
+    local gives = if name == "addComment" then "subject" else "pullRequest" end
+    local query = ("mutation($input: %s%sInput!, $talk: String, $checks: String) { change: %s(input: $input) { %s { ...Detail } } }\n"):format(
+      name:sub(1, 1):upper(), name:sub(2), name, gives)
+    local reply, why = self:ask(query .. DETAIL, { input = input })
+    if reply == nil then return nil, why end
+    local part, unread = part_of((Json.object_of(reply.data["change"]) or {})[gives], reply.errors)
+    if part == nil then return nil, unread end
+    local whole = self:one(repo, part.detail.pull.number, part)
+    if whole == nil then return part.detail, false end
+    return whole, true
+  end
+
+  --- Runs the failed jobs of the run `id` of GitHub Actions again.
+  function rerun(self, repo: Github.Repository, id: integer): (true) | (nil, Failure)
+    local done, why = Github.api("POST", ("/repos/%s/%s/actions/runs/%d/rerun-failed-jobs"):format(repo.owner, repo.name, id), self.token, self.opts, 201)
+    if done == nil then return nil, why end
+    return true
   end
 
   --- Returns the login of the person, and how many points are left in this hour.
@@ -547,6 +575,11 @@ local record GithubPulls
   type Listed = Listed
   --- What asks GitHub, as [`GithubPulls.client`] makes it.
   type Client = Client
+end
+
+--- Returns whether `check` has failed.
+function GithubPulls.failed(check: Check): boolean
+  return ENDED[(check.result or ""):upper()] == "failed"
 end
 
 --- Returns what asks GitHub with `token`.

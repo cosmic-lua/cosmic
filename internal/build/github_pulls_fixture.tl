@@ -53,10 +53,16 @@ local class Fake
   asked: mut {string}
   --- The status that each request gets instead of an answer, 0 for no connection, or 200 for a reply that nobody can read.
   mut fails?: integer
+  --- How many requests get an answer before `fails` counts.
+  mut answers: integer
+  --- Whether GitHub does the next change and its answer is lost.
+  mut loses: boolean
   --- Whether the token may not read checks.
   mut no_checks: boolean
   --- How many of a list are on one page.
   mut page: integer
+  --- How long the answer to a query is on its way. A change takes 100 ms.
+  mut way: integer
 
   --- Adds an open pull request with one commit.
   function pull(self, title: string): Pull
@@ -91,17 +97,29 @@ local class Fake
     local body: {string: Json.Value} = if given is string then assert(Json.decode_object(given)) else {} end
     local query = Json.string_of(body["query"]) or ""
     self.asked[#self.asked + 1] = if query == "" then method .. " " .. path else (query:match("^%w+") or "") end
-    -- Others run while GitHub works.
-    assert(Clock.sleep(Clock.ms(100)))
-    local fails = self.fails
+    local reply, lost = self:reply(method, path, query, Json.object_of(body["variables"]) or {}, headers["Accept"] or "")
+    assert(Clock.sleep(if query:find("^query") ~= nil then self.way else Clock.ms(100) end))
+    if reply == nil then return nil, lost end
+    if self.loses and query:find("^mutation") ~= nil then
+      self.loses = false
+      return nil, Failure.new("the connection was lost")
+    end
+    return reply
+  end
+
+  --- Returns the answer as GitHub has it now.
+  function reply(self, method: string, path: string, query: string, variables: {string: Json.Value}, accept: string): (Http.Reply) | (nil, Failure)
+    local fails = if self.answers > 0 then nil else self.fails end
+    self.answers = math.max(self.answers - 1, 0)
     if fails == 0 then return nil, Failure.new("no connection") end
     if fails ~= nil then
       return { status = fails, body = '{"message":"Bad luck"}', headers = {} }
     end
     if query ~= "" then
-      return { status = 200, body = assert(Json.encode(self:graphql(query, Json.object_of(body["variables"]) or {}))), headers = {} }
+      return { status = 200, body = assert(Json.encode(self:graphql(query, variables))), headers = {} }
     end
-    return self:rest(path, headers["Accept"] or "")
+    if method == "POST" then return { status = 201, body = "{}", headers = {} } end
+    return self:rest(path, accept)
   end
 
   --- Answers a request of the REST API.
@@ -135,6 +153,10 @@ local class Fake
     if query:find("viewer {", 1, true) ~= nil then
       return { data = { viewer = { login = "me" }, rateLimit = { remaining = 4990 } } }
     end
+    local mutation = query:match("change: (%w+)%(input: %$input%)")
+    if mutation ~= nil then
+      return self:change(mutation, assert(Json.object_of(variables["input"])))
+    end
     assert(variables["owner"] == "o" and variables["name"] == "r", "the fake has only o/r")
     local errors: mut {Json.Value} = {}
     local repository: mut {string: Json.Value} = { id = "R1", nameWithOwner = "o/r", viewerDefaultMergeMethod = "SQUASH", defaultBranchRef = { name = "main" } }
@@ -164,6 +186,70 @@ local class Fake
     end
     if #errors == 0 then return { data = { repository = repository } } end
     return { data = { repository = repository }, errors = Json.array(errors) }
+  end
+
+  --- Answers the mutation `name`.
+  function change(self, name: string, input: {string: Json.Value}): {string: Json.Value}
+    local id = Json.string_of(input["subjectId"]) or Json.string_of(input["pullRequestId"]) or ""
+    local pull = self:find(math.tointeger(tonumber(id:match("^PR_(%d+)$"))))
+    local words: string? = nil
+    if name == "createPullRequest" then
+      assert(input["repositoryId"] == "R1")
+      local head = assert(Json.string_of(input["headRefName"]))
+      for _, other in ipairs(self.pulls) do
+        if other.state == "OPEN" and other.head == head then
+          words = "A pull request already exists for o:" .. head .. "."
+        end
+      end
+      if words == nil then
+        local made = self:pull(assert(Json.string_of(input["title"])))
+        made.head, made.base = head, assert(Json.string_of(input["baseRefName"]))
+        made.body, made.draft = assert(Json.string_of(input["body"])), input["draft"] == true
+        pull = made
+      end
+    elseif pull == nil then
+      words = "Could not resolve to a node"
+    else
+      if name == "addComment" then
+        self:say(pull, "me", assert(Json.string_of(input["body"])))
+      elseif name == "updatePullRequest" then
+        local title, body = Json.string_of(input["title"]), Json.string_of(input["body"])
+        if title == "" then
+          words = "Title can't be blank"
+        elseif title ~= nil then
+          pull.title = title
+        end
+        if body ~= nil then pull.body, pull.edited = body, now() end
+      elseif name == "closePullRequest" then
+        pull.state = "CLOSED"
+      elseif name == "reopenPullRequest" then
+        if pull.state == "MERGED" then
+          words = "Could not open the pull request."
+        else
+          pull.state = "OPEN"
+        end
+      elseif name == "convertPullRequestToDraft" then
+        pull.draft = true
+      elseif name == "markPullRequestReadyForReview" then
+        pull.draft = false
+      elseif name == "mergePullRequest" then
+        assert(input["mergeMethod"] == "SQUASH")
+        local wanted = input["expectedHeadOid"]
+        if wanted ~= nil and wanted ~= pull.commit then
+          words = "Head branch was modified. Review and try the merge again."
+        else
+          pull.state = "MERGED"
+        end
+      else
+        error("the fake has no mutation " .. name)
+      end
+      if words == nil then pull.changed = now() end
+    end
+    if words ~= nil or pull == nil then
+      return { data = { change = Json.null }, errors = Json.array({ { type = "UNPROCESSABLE", message = words or "", path = Json.array({ "change" }) } }) }
+    end
+    local node = self:node(pull, {})
+    return { data = { change = { [if name == "addComment" then "subject" else "pullRequest" end] = node } } }
   end
 
   --- Returns the page of `all` after the cursor `after`, which is a number.
@@ -234,7 +320,7 @@ GithubPullsFixture.now = now
 
 --- Returns a fake without pull requests.
 function GithubPullsFixture.new(): Fake
-  return { pulls = {}, asked = {}, fails = nil, no_checks = false, page = 100 }
+  return { pulls = {}, asked = {}, fails = nil, answers = 0, loses = false, no_checks = false, page = 100, way = Clock.ms(100) }
 end
 
 return GithubPullsFixture

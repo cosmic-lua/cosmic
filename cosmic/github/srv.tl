@@ -1,10 +1,12 @@
---- The pull requests of GitHub as files, for [`Directory.serve`]: a program reads them with `cat` and needs no client. The
+--- The pull requests of GitHub as files, for [`Directory.serve`]: a program reads them with `cat`, changes them with `echo`, and needs no client. The
 --- path is the address at GitHub with another start, so https://github.com/cosmic-lua/cosmic/pull/7285 is
 --- `cosmic-lua/cosmic/pull/7285/`.
 ---
 ---     cat /mnt/github/README                                 what each file is
 ---     cat /mnt/github/cosmic-lua/cosmic/pull/index           the open pull requests, a line of JSON for each
 ---     cat /mnt/github/cosmic-lua/cosmic/pull/7285/body.md    the description of one
+---     echo 'Good.' >> /mnt/github/cosmic-lua/cosmic/pull/7285/said
+---                                                            adds a comment
 ---
 --- [`GithubFiles.open`] makes the files, and [`GithubFiles.run`] serves them until a signal comes:
 ---
@@ -18,6 +20,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Github = require("cosmic.github")
@@ -27,30 +30,49 @@ local Poll = require("cosmic.poll")
 local Service = require("cosmic.service")
 local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
+local String = require("cosmic.string")
 local Time = require("cosmic.time")
 
 --- The file `README`.
 local README <const> = [[
-The pull requests of GitHub: their state, texts, changes and checks.
+The pull requests of GitHub: read, open, change, answer and merge them.
 
 # Files
 
     status                     a JSON object: `login` is the person, and `left` is how many points GitHub gives this
                                person until the hour ends. Most requests cost 1 of 5000
     OWNER/REPO/pull/index      a JSON object on a line for each open pull request, oldest first
+    OWNER/REPO/pull/new        takes a pull request as JSON and opens it. If the file stays open, a read then gives its
+                               number. `head` is a branch that is pushed, and `title` is needed too. `body`, `base` and
+                               `draft` can be there. `base` is the default branch if it is missing
     OWNER/REPO/pull/NUMBER/    a pull request. The listing has only the open ones, but each number works
 
 In the folder of a pull request:
 
     status          a JSON object. It has what `index` has, and also `merged`, `mergeable`, `url` and `seen`, the time when
                     GitHub said this
-    title           the title
-    body.md         the description, in Markdown
+    title           the title. A write changes it
+    body.md         the description, in Markdown. A write changes it
     changes.diff    the change as a patch
     said            the conversation: a JSON object on a line for each comment and each review with a text, with `at`, `by`
-                    and `text`. Comments on lines of the change are not here
+                    and `text`. Comments on lines of the change are not here. What a program writes until it closes the
+                    file is one more comment, with `>` and with `>>`
     checks/index    a JSON object on a line for each check on the last commit, with `id`, `name`, `state` and `result`
     checks/ID/log   the output of a job of GitHub Actions, once it has ended
+    ctl             takes one command on each line. A read gives the lines for what is so now
+
+# The lines of ctl
+
+    state closed    closes the pull request
+    state open      opens it again
+    draft           makes it a draft
+    ready           makes it ready for review
+    merge           merges the newest commit, in the way that GitHub's button has for this person and repository
+    merge COMMIT    merges only if that is the newest commit. The first characters of it are enough
+    rerun           runs the failed jobs of GitHub Actions again
+
+A write returns once GitHub has the change, and what is read after that has it too. It fails with GitHub's words if GitHub
+refuses. Who can write to these files acts as the person who is signed in.
 
 `ls` shows the repositories that the person gave the GitHub app. Others work by their path, if the person can read them.
 
@@ -60,7 +82,7 @@ and `passed`. A field is missing if GitHub does not say, such as `mergeable` whi
 What is read is at most 15 seconds old. If GitHub cannot be reached, it is what GitHub said last, and `seen` in `status` has
 the time.
 
-Each request needs a sign-in to GitHub. Without one, each read fails with a text that says how to sign in.
+Each request needs a sign-in to GitHub. Without one, each read and write fails with a text that says how to sign in.
 
 The code is not here: get it with `cosmic git`.
 
@@ -69,6 +91,11 @@ The code is not here: get it with `cosmic git`.
     grep '"draft":false' OWNER/REPO/pull/index
     cat OWNER/REPO/pull/7285/body.md OWNER/REPO/pull/7285/changes.diff
     grep '"result":"failure"' OWNER/REPO/pull/7285/checks/index
+    echo rerun > OWNER/REPO/pull/7285/ctl
+    echo 'Rename `near` first.' >> OWNER/REPO/pull/7285/said
+    exec 3<> OWNER/REPO/pull/new
+    echo '{"head":"my-branch","title":"sh: a shorter prompt","body":"...","draft":true}' >&3
+    read number <&3
 ]]
 
 --- What stands for the person's token. [`cosmic.factotum.srv`] has the secret.
@@ -77,27 +104,40 @@ local TOKEN <const> = "key:api.github.com"
 local FRESH <const> = Clock.seconds(15)
 --- How long GitHub may take for one request.
 local ANSWER <const> = Clock.seconds(30)
---- The longest change or job log that is read.
+--- The longest answer that is read, such as a job log.
 local MOST <const> = 64 * 1024 * 1024
 --- How long a closed pull request that nobody reads stays in the database.
 local KEPT <const> = Clock.hours(24 * 30)
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]). `object` is a [`GithubPulls.Pull`] and `detail` a
 --- [`GithubPulls.Detail`]. `seen` is when `detail` came, and `fresh` is that time too, or 0 if it changed since then.
---- `diff_of` names the commits that `diff` is the change of. `given` has the repositories that
---- the person gave the app, as `owner/name`.
+--- `listed` and `fresh` of a repository are the same for the list of its open pull requests. `diff_of` names the commits
+--- that `diff` is the change of. `given` has the repositories that the person gave the app, as `owner/name`.
 local STEPS <const>: {Sqlite.Migration} = { [[
-CREATE TABLE repositories (name TEXT PRIMARY KEY, object TEXT NOT NULL, listed INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TABLE repositories (name TEXT PRIMARY KEY, object TEXT NOT NULL, listed INTEGER NOT NULL,
+  fresh INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 CREATE TABLE pulls (repository TEXT NOT NULL, number INTEGER NOT NULL, open INTEGER NOT NULL, object TEXT NOT NULL,
   detail TEXT, seen INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, diff_of TEXT, diff BLOB,
   PRIMARY KEY (repository, number)) STRICT;
 CREATE TABLE given (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 ]] }
 
+--- What a program writes to `new`.
+local record Draft
+  head: string
+  title: string
+  body?: string
+  base?: string
+  draft?: boolean
+end
+
 local type Pull = GithubPulls.Pull
 local type Detail = GithubPulls.Detail
+local type Repository = GithubPulls.Repository
 local PULL <const> = Shape.record_of("Pull")
 local DETAIL <const> = Shape.record_of("Detail")
+local DRAFT <const> = Shape.record_of("Draft"):strict()
+local REPOSITORY <const> = Shape.record_of("Repository")
 
 local record GithubFiles
   --- What [`GithubFiles.open`] takes.
@@ -206,12 +246,22 @@ local function text_file(reads: function(): (string) | (nil, Failure)): Service.
   end })
 end
 
+--- Returns the name of a pull request here.
+local function key_of(name: string, number: integer): string
+  return ("%s#%d"):format(name, number)
+end
+
 --- The copy of what GitHub has, and what asks GitHub for more.
 local class Copy
   client: GithubPulls.Client
   db: Sqlite.Handle
   --- The requests that are under way, by what they are for.
   flights: mut {string: Flight}
+  --- When a change of a pull request was done last, by its name and number, and of any one in a repository, by its name.
+  --- What was asked before that is older.
+  written: mut {string: integer}
+  --- Held while GitHub makes a change, so that the answers come in the order of the changes.
+  changing: Poll.Lock
   --- When GitHub said which repositories the person gave the app.
   mut given_at: integer
   --- The text of the file `status` at the top, and when GitHub said so.
@@ -245,13 +295,15 @@ local class Copy
     return true
   end
 
-  --- Puts `pull` in the copy, and `detail` if it is known. Does nothing if the copy has a later state, because one server of
-  --- GitHub can be behind another.
-  function keep(self, name: string, pull: Pull, detail?: Detail): (true) | (nil, Failure)
+  --- Puts `pull` in the copy, and `detail` if it is known. GitHub was asked at `asked`, a time of [`Clock.monotonic_ns`].
+  --- Does nothing if the copy has a later state: a change can overtake the answer to a question, and one server of GitHub
+  --- can be behind another.
+  function keep(self, name: string, asked: integer, pull: Pull, detail?: Detail): (true) | (nil, Failure)
     local row, unread = self.db:one("SELECT object FROM pulls WHERE repository = ?1 AND number = ?2", { name, { integer = pull.number } })
     if row == nil and unread ~= nil then return nil, unread end
     local before = if row ~= nil then row:text(1) else nil end
-    if before ~= nil and assert(Shape.decode_into(before, PULL.spec)).changed > pull.changed then
+    local overtaken = asked < (self.written[key_of(name, pull.number)] or asked)
+    if before ~= nil and (overtaken or assert(Shape.decode_into(before, PULL.spec)).changed > pull.changed) then
       if detail == nil then return true end
       -- What is older is better than nothing. The next read asks again.
       return self.db:run("UPDATE pulls SET detail = ?3, seen = ?4, fresh = 0 WHERE repository = ?1 AND number = ?2 AND detail IS NULL",
@@ -271,6 +323,7 @@ local class Copy
 
   --- Brings the open pull requests of `repo` into the copy, and the state of those that are no longer open.
   function list(self, name: string, repo: Github.Repository): (true) | (nil, Failure)
+    local asked = Clock.monotonic_ns()
     local listed, why = self.client:list(repo)
     if listed == nil then return nil, why end
     local there: mut {integer: boolean} = {}
@@ -289,28 +342,31 @@ local class Copy
     return self.db:transact(function(): (true) | (nil, Failure)
       for _, pulls in ipairs({ listed.pulls, closed }) do
         for _, pull in ipairs(pulls) do
-          local kept, unkept = self:keep(name, pull)
+          local kept, unkept = self:keep(name, asked, pull)
           if kept == nil then return nil, unkept end
         end
       end
-      return self.db:run("INSERT OR REPLACE INTO repositories (name, object, listed) VALUES (?1, ?2, ?3)",
-        { name, assert(Json.encode_any(listed.repository)), { integer = Clock.now_ns() } })
+      local now = Clock.now_ns()
+      local fresh = if asked < (self.written[name] or asked) then 0 else now end
+      return self.db:run("INSERT OR REPLACE INTO repositories (name, object, listed, fresh) VALUES (?1, ?2, ?3, ?4)",
+        { name, assert(Json.encode_any(listed.repository)), { integer = now }, { integer = fresh } })
     end)
   end
 
-  --- Returns when the open pull requests of the repository `name` were listed last, 0 for never.
-  function listed(self, name: string): (integer) | (nil, Failure)
-    local row, why = self.db:one("SELECT listed FROM repositories WHERE name = ?1", { name })
-    if row ~= nil then return row:integer(1) end
+  --- Returns when the open pull requests of the repository `name` were listed last, and when that list was sure last. Each
+  --- is 0 for never.
+  function listed(self, name: string): (integer, integer) | (nil, Failure)
+    local row, why = self.db:one("SELECT listed, fresh FROM repositories WHERE name = ?1", { name })
+    if row ~= nil then return row:integer(1), row:integer(2) end
     if why ~= nil then return nil, why end
-    return 0
+    return 0, 0
   end
 
   --- Returns the open pull requests of `repo`.
   function open_pulls(self, name: string, repo: Github.Repository): ({Pull}) | (nil, Failure)
-    local listed, unread = self:listed(name)
-    if listed == nil then return nil, unread end
-    if is_old(listed) then
+    local listed, fresh = self:listed(name)
+    if listed == nil then return nil, fresh end
+    if is_old(fresh) then
       local done, why = self:once(name, function(): (true) | (nil, Failure)
         return self:list(name, repo)
       end)
@@ -337,10 +393,11 @@ local class Copy
     local old, old_seen, fresh = self:kept(name, number)
     if old == nil then return nil, old_seen end
     if old ~= false and not is_old(fresh) then return old, old_seen end
-    local done, why = self:once(("%s#%d"):format(name, number), function(): (true) | (nil, Failure)
+    local done, why = self:once(key_of(name, number), function(): (true) | (nil, Failure)
+      local asked = Clock.monotonic_ns()
       local detail, unasked = self.client:one(repo, number)
       if detail == nil then return nil, unasked end
-      return self:keep(name, detail.pull, detail)
+      return self:keep(name, asked, detail.pull, detail)
     end)
     if done == nil then
       if old ~= false and unreachable(why) then return old, old_seen end
@@ -354,6 +411,137 @@ local class Copy
     return now, seen
   end
 
+  --- Makes the next read of the pull request `number` ask GitHub.
+  function age(self, name: string, number: integer): (true) | (nil, Failure)
+    return self.db:run("UPDATE pulls SET fresh = 0 WHERE repository = ?1 AND number = ?2", { name, { integer = number } })
+  end
+
+  --- Says that the pull request `number` may have changed now, or that there may be one more if it is nil. The next read
+  --- of it and of the list asks GitHub.
+  function doubt(self, name: string, number?: integer): (true) | (nil, Failure)
+    local now = Clock.monotonic_ns()
+    self.written[name] = now
+    if number ~= nil then
+      self.written[key_of(name, number)] = now
+      local aged, unaged = self:age(name, number)
+      if aged == nil then return nil, unaged end
+    end
+    return self.db:run("UPDATE repositories SET fresh = 0 WHERE name = ?1", { name })
+  end
+
+  --- Runs the mutation `mutation` with `input`, and puts the pull request as it is then in the copy. Returns its number.
+  --- `of` is the number if it is known before.
+  function change(self, name: string, repo: Github.Repository, of: integer?, mutation: string, input: {string: Json.Value}): (integer) | (nil, Failure)
+    local held, unheld = self.changing:acquire()
+    if held == nil then return nil, unheld end
+    local _held <close> = Defer.new(function() self.changing:release() end)
+    local number, why: integer?, Failure? = nil, nil
+    -- What is sent cannot be taken back, so the copy must hear of it also if the program ends.
+    Poll.shielded(function()
+      local detail, whole = self.client:change(repo, mutation, input)
+      if detail == nil then
+        -- GitHub can have the change if only its answer was lost.
+        why = whole
+        local _, _ = self:doubt(name, of)
+        return
+      end
+      local now = Clock.monotonic_ns()
+      self.written[key_of(name, detail.pull.number)] = now
+      local kept, unkept = self:keep(name, now, detail.pull, if whole then detail else nil end)
+      if kept ~= nil and not whole then kept, unkept = self:doubt(name, detail.pull.number) end
+      if kept == nil then
+        why = unkept
+      else
+        number = detail.pull.number
+      end
+    end)
+    local made, failed = number, why
+    if made == nil then return nil, failed or Failure.new("the change was cut off") end
+    return made
+  end
+
+  --- Changes the pull request `number` as `change` does. `input` is what the mutation takes beside its id.
+  function change_one(self, name: string, repo: Github.Repository, number: integer, mutation: string, input?: {string: Json.Value}): (true) | (nil, Failure)
+    local detail, unread = self:detail(name, repo, number)
+    if detail == nil then return nil, unread end
+    local all: mut {string: Json.Value} = { [if mutation == "addComment" then "subjectId" else "pullRequestId" end] = detail.pull.key }
+    for field, value in pairs(input or {}) do
+      all[field] = value
+    end
+    local done, why = self:change(name, repo, number, mutation, all)
+    if done == nil then return nil, why end
+    return true
+  end
+
+  --- Returns what is known of the repository, as it was listed last.
+  function repository(self, name: string, repo: Github.Repository): (Repository) | (nil, Failure)
+    local pulls, why = self:open_pulls(name, repo)
+    if pulls == nil then return nil, why end
+    local row, unread = self.db:one("SELECT object FROM repositories WHERE name = ?1", { name })
+    if row == nil then
+      return nil, unread or Failure.new("the copy of the repository is gone: try again")
+    end
+    return assert(Shape.decode_into(row:text(1), REPOSITORY.spec))
+  end
+
+  --- Opens the pull request that the JSON `text` describes, and returns its number.
+  function begin(self, name: string, repo: Github.Repository, text: string): (integer) | (nil, Failure)
+    local draft, unfit = Shape.decode_into(text, DRAFT.spec)
+    if draft == nil then
+      return nil, Failure.within(unfit, "new takes {\"head\":BRANCH,\"title\":TEXT} with body, base and draft if needed")
+    end
+    local repository, why = self:repository(name, repo)
+    if repository == nil then return nil, why end
+    return self:change(name, repo, nil, "createPullRequest", { repositoryId = repository.key, headRefName = draft.head,
+      baseRefName = draft.base or repository.branch, title = draft.title, body = draft.body or "", draft = draft.draft == true })
+  end
+
+  --- Merges the pull request `number`. Its newest commit must begin with `commit`, which is "" for any.
+  function merge(self, name: string, repo: Github.Repository, number: integer, commit: string): (true) | (nil, Failure)
+    local repository, why = self:repository(name, repo)
+    if repository == nil then return nil, why end
+    local input: mut {string: Json.Value} = { mergeMethod = repository.method }
+    if commit ~= "" then
+      local aged, unaged = self:age(name, number)
+      if aged == nil then return nil, unaged end
+      local detail, unread = self:detail(name, repo, number)
+      if detail == nil then return nil, unread end
+      local newest = detail.pull.commit
+      if newest:sub(1, #commit) ~= commit:lower() then
+        return nil, Failure.new(("the newest commit is %s, not %s: look at the change again"):format(newest, commit))
+      end
+      input["expectedHeadOid"] = newest
+    end
+    return self:change_one(name, repo, number, "mergePullRequest", input)
+  end
+
+  --- Runs the failed jobs of the pull request `number` again.
+  function rerun(self, name: string, repo: Github.Repository, number: integer): (true) | (nil, Failure)
+    local aged, unaged = self:age(name, number)
+    if aged == nil then return nil, unaged end
+    local detail, unread = self:detail(name, repo, number)
+    if detail == nil then return nil, unread end
+    local refused = detail.pull.checks_why
+    if refused ~= nil then
+      return nil, Failure.new("GitHub does not give the checks: " .. refused)
+    end
+    local runs: mut {integer: boolean} = {}
+    for _, check in ipairs(detail.checks) do
+      local run = check.run
+      if run ~= nil and runs[run] == nil and GithubPulls.failed(check) then
+        runs[run] = true
+        local done, why = self.client:rerun(repo, run)
+        local doubted, undoubted = self:doubt(name, number)
+        if done == nil then return nil, why end
+        if doubted == nil then return nil, undoubted end
+      end
+    end
+    if next(runs) == nil then
+      return nil, Failure.new("no job of GitHub Actions has failed on the last commit")
+    end
+    return true
+  end
+
   --- Returns the change of the pull request as a patch. It stays the same while the two commits do.
   function diff(self, name: string, repo: Github.Repository, number: integer): (string) | (nil, Failure)
     local detail, why = self:detail(name, repo, number)
@@ -363,7 +551,7 @@ local class Copy
       { name, { integer = number }, of })
     if row ~= nil then return row:bytes(1) end
     if unread ~= nil then return nil, unread end
-    local diff, unasked = Github.pull_diff(self.client.token, repo, number, { ...self.client.opts, max_bytes = MOST })
+    local diff, unasked = Github.pull_diff(self.client.token, repo, number, self.client.opts)
     if diff == nil then return nil, unasked end
     local kept, unkept = self.db:run("UPDATE pulls SET diff = ?3, diff_of = ?4 WHERE repository = ?1 AND number = ?2",
       { name, { integer = number }, Sqlite.blob(diff), of })
@@ -450,7 +638,7 @@ local function checks_folder(copy: Copy, repo: Github.Repository, detail_of: fun
       local id = math.tointeger(tonumber(text:match("^%d+$")))
       if id == nil then return nil end
       return Service.folder({ log = text_file(function(): (string) | (nil, Failure)
-        local log, why = Github.job_log(copy.client.token, repo, id, { ...copy.client.opts, max_bytes = MOST })
+        local log, why = Github.job_log(copy.client.token, repo, id, copy.client.opts)
         if log == nil and why.code == 404 then
           return nil, Failure.new("GitHub has no log of this check: the job has not ended, or it is no job of GitHub Actions, or the log is too old")
         end
@@ -461,30 +649,72 @@ local function checks_folder(copy: Copy, repo: Github.Repository, detail_of: fun
   })
 end
 
+--- The lines of `ctl` that are one mutation.
+local CHANGES <const>: {string: string} = {
+  ["state closed"] = "closePullRequest", ["state open"] = "reopenPullRequest",
+  draft = "convertPullRequestToDraft", ready = "markPullRequestReadyForReview",
+}
+
 --- Returns the folder of the pull request `number`.
 local function pull_folder(copy: Copy, name: string, repo: Github.Repository, number: integer): Service.At
-  --- Returns the file with the text that `says` makes of the detail.
-  local function told(says: function(detail: Detail, seen: integer): string): Service.At
-    return text_file(function(): (string) | (nil, Failure)
+  --- Returns what reads the text that `says` makes of the detail.
+  local function told(says: function(detail: Detail, seen: integer): string): function(): (string) | (nil, Failure)
+    return function(): (string) | (nil, Failure)
       local detail, seen = copy:detail(name, repo, number)
-      if detail == nil then return nil, seen end
+      if detail == nil then return nil, for_person(seen) end
       return says(detail, seen)
-    end)
+    end
+  end
+  --- Changes the pull request by the mutation `mutation`.
+  local function change(mutation: string, input?: {string: Json.Value}): (true) | (nil, Failure)
+    local done, why = copy:change_one(name, repo, number, mutation, input)
+    if done == nil then return nil, for_person(why) end
+    return true
   end
   return Service.folder({
-    status = told(function(detail: Detail, seen: integer): string
+    status = text_file(told(function(detail: Detail, seen: integer): string
       local object = about(detail.pull)
       object["merged"], object["url"], object["seen"] = detail.pull.merged, detail.pull.url, time_text(seen)
       local mergeable = detail.mergeable
       if mergeable ~= nil then object["mergeable"] = mergeable end
       return line_of(object)
-    end),
-    title = told(function(detail: Detail): string return detail.pull.title .. "\n" end),
-    ["body.md"] = told(function(detail: Detail): string return detail.body end),
+    end)),
+    title = Service.file({
+      read = told(function(detail: Detail): string return detail.pull.title .. "\n" end),
+      write = function(text: string): (true) | (nil, Failure)
+        return change("updatePullRequest", { title = String.trim(text) })
+      end,
+    }),
+    ["body.md"] = Service.file({
+      read = told(function(detail: Detail): string return detail.body end),
+      write = function(text: string): (true) | (nil, Failure)
+        return change("updatePullRequest", { body = text })
+      end,
+    }),
     ["changes.diff"] = text_file(function(): (string) | (nil, Failure)
       return copy:diff(name, repo, number)
     end),
-    said = told(function(detail: Detail): string return said_lines(detail.said) end),
+    said = Service.posts(told(function(detail: Detail): string return said_lines(detail.said) end), function(text: string): (true) | (nil, Failure)
+      if text:find("%S") == nil then return true end
+      -- The dot keeps the spaces at the start, which can be code in Markdown.
+      return change("addComment", { body = String.trim("." .. text):sub(2) })
+    end),
+    ctl = Service.control(told(function(detail: Detail): string
+      return (if detail.pull.open then "state open\n" else "state closed\n" end) .. (if detail.pull.draft then "draft\n" else "ready\n" end)
+    end), function(verb: string, rest: string): (true) | (nil, Failure)
+      local mutation = CHANGES[if rest == "" then verb else verb .. " " .. rest end]
+      if mutation ~= nil then return change(mutation) end
+      local done, why: true?, Failure? = nil, nil
+      if verb == "merge" and rest:find("^%x*$") ~= nil then
+        done, why = copy:merge(name, repo, number, rest)
+      elseif verb == "rerun" and rest == "" then
+        done, why = copy:rerun(name, repo, number)
+      else
+        return nil, Failure.new("use one of: state closed, state open, draft, ready, merge, merge COMMIT, rerun")
+      end
+      if done == nil then return nil, for_person(why!) end
+      return true
+    end),
     checks = checks_folder(copy, repo, function(): (Detail) | (nil, Failure)
       local detail, why = copy:detail(name, repo, number)
       if detail == nil then return nil, why end
@@ -505,6 +735,14 @@ local function pulls_folder(copy: Copy, name: string, repo: Github.Repository): 
       end
       return table.concat(out)
     end),
+    new = Service.exchange(function(text: string): (Service.Log) | (nil, Failure)
+      local number, why = copy:begin(name, repo, text)
+      if number == nil then return nil, for_person(why) end
+      local answer = Service.log()
+      answer:append(("%d\n"):format(number))
+      answer:finish()
+      return answer
+    end, function(): Service.Log? return nil end),
   }, {
     names = function(): ({string}) | (nil, Failure)
       local pulls, why = copy:open_pulls(name, repo)
@@ -569,8 +807,9 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
     return nil, uncleared
   end
   local copy: Copy = {
-    client = GithubPulls.client(given.token or TOKEN, { timeout_ns = ANSWER, request = given.request }),
-    db = db, flights = {}, given_at = 0, person = "", person_at = 0,
+    client = GithubPulls.client(given.token or TOKEN, { timeout_ns = ANSWER, max_bytes = MOST, request = given.request }),
+    db = db, flights = {}, written = {}, changing = Poll.lock("the files of pull requests need a task of Poll.run"),
+    given_at = 0, person = "", person_at = 0,
   }
   return {
     at = Service.folder({

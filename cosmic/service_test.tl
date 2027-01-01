@@ -195,6 +195,29 @@ local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
   end)
 end
 
+local function test_a_post_is_all_that_one_open_writes()
+  local posts: mut {string} = {}
+  local at = Service.posts(function(): string return table.concat(posts, "|") end, function(text: string): (true) | (nil, Failure)
+    if text == "no" then return nil, Failure.new("refused") end
+    posts[#posts + 1] = text
+    return true
+  end)
+  local function post(whole: boolean, ...: string): (true) | (nil, Failure)
+    local open = opened(at, "")
+    for _, part in ipairs({ ... }) do
+      assert(assert(open.write)(part))
+    end
+    return assert(open.close)(whole)
+  end
+  assert(post(true))
+  assert(post(true, "one ", "two"))
+  assert(post(false, "cut "))
+  local done, why = post(true, "n", "o")
+  assert(done == nil and why!.message == "refused")
+  assert(post(true, "three"))
+  assert(all_of(opened(at, "")) == "one two|three")
+end
+
 local function test_a_read_whose_reply_was_lost_has_it_again()
   Poll.run(function()
     local log = Service.log()

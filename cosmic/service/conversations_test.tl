@@ -45,7 +45,9 @@ local function service(fault: Fault): Service.At
   end
   local function files_of(talk: Talk): Service.At
     return Service.folder({
-      said = taking(function(): string return lines_of(talk) end, function(text: string): (true) | (nil, Failure)
+      said = (if fault == "text by writes" then taking else Service.posts end)(function(): string
+        return lines_of(talk)
+      end, function(text: string): (true) | (nil, Failure)
         local words = String.trim(text)
         if words == "" and fault ~= "empty text" then return true end
         if fault == "text by lines" then
@@ -158,6 +160,7 @@ local function test_each_fault_is_found(tmp: string)
       { "said time", "7285/said: `at` is not a time" },
       { "empty text", "7285/said: has not the right texts after white space alone" },
       { "text by lines", "7285/said: has not the right texts after a text of two lines" },
+      { "text by writes", "7285/said: has not the right texts after a text in two writes" },
       { "ctl says nothing", "7285/ctl: has no line `state open`" },
       { "ctl takes all", '7285/ctl: takes "state none-of-these' },
       { "ctl refuses and closes", "7285/ctl: has no line `state open`" },
