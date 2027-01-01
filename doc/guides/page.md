@@ -66,6 +66,45 @@ The page cannot see the files of the computer. So each path in
 `/run/computer` looks like a socket, and where nothing listens, the
 connection opens and then breaks off.
 
+## the services
+
+`--service` gives the page the files of a service of your computer. The
+page has no service that you do not name:
+
+```text
+cosmic machine --page 8100 --service notes --service /cmd
+```
+
+- A name, such as `notes`, is that of a service that
+  [`Service.run`] serves. The programs of the page have its files at
+  `/n/notes`. The service can start later than this command.
+- A path with a `/`, such as `./notes.sock`, is the socket of any program that
+  speaks 9P2000.L there. The page has it by the name of the file without
+  `.sock`.
+- `/cmd` is the commands of your computer ([`cosmic.service.commands`]),
+  at `/n/cmd` in the page. The page can then run any program with your
+  rights. `/cmd` in the page starts programs in the page.
+- `/net/unix` is the Unix sockets of your computer
+  ([`cosmic.service.unix`]), at `/n/unix` in the page. The page can then
+  connect to each socket that you can connect to, such as the one of an
+  agent for SSH keys. This is for sockets that do not speak 9P.
+
+A program of the page that can only connect to a Unix socket needs a
+relay, which runs in the page:
+
+```lua
+local Unix = require("cosmic.service.unix")
+assert(Unix.relay("/run/cert.sock", "/n/unix", "/Users/ann/cert.sock"))
+```
+
+To give the page less, serve less at the socket. All programs of the
+page, and its agents, have the same services.
+
+A service learns who calls. [`Directory.At`] gives it a name such as
+`page-3fa9c1d2`, with a number that each sign-in has of its own. This
+command puts the name there, in place of what the page says. A program
+of your computer that mounts the service has the name `""`.
+
 ## the sign-in
 
 Each start prints a new code. The page gets a key from the passkey,
@@ -82,3 +121,7 @@ so you can write another one: [host.md](host.md) describes it, and
 [host.py](host.py) is a complete host in Python.
 
 [`cosmic.machine`]: ../../cosmic/machine.tl
+[`cosmic.service.commands`]: ../../cosmic/service/commands.tl
+[`cosmic.service.unix`]: ../../cosmic/service/unix.tl
+[`Directory.At`]: ../../cosmic/directory.tl
+[`Service.run`]: ../../cosmic/service.tl
