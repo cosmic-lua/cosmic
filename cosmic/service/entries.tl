@@ -34,6 +34,7 @@
 ---   ([`Service.control`]).
 --- - `log`, or another file that only grows, and beside it `event`, which says so: `{"file":"log","size":120}`
 ---   ([`Service.event`]). So a line of an `event` has `id` and `op` for an entry, and `file` for a file.
+---   An `event` can tell of other files too, such as `{"file":"status"}`: read that file again.
 --- - In each line of JSON, `by` is who wrote or made this, and `at` is when.
 ---
 --- [`Entries.check`] tests a service. Call it in a test of the service:

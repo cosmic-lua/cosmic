@@ -216,7 +216,8 @@ local function test_all_who_read_the_log_have_the_same_lines(tmp: string)
         local more = assert(sys.pread(log, 100, #got))
         got = got .. more
         if more == "" then
-          assert(assert(sys.read(event, 100)):find('^{"file":"log","size":%d+}\n$') ~= nil)
+          local line = assert(sys.read(event, 100))
+          assert(line:find('^{"file":"log","size":%d+}\n$') ~= nil or line == '{"file":"status"}\n', line)
         end
       end
     end
@@ -1100,6 +1101,64 @@ local function test_two_deletions_at_once_are_one(tmp: string)
       told = told .. assert(sys.read(event.fd, 4096))
     end
     assert(select(2, told:gsub('"del"', "")) == 1, told)
+  end)
+end
+
+--- Who reads `event` needs no other way to learn of a new state, of a written file or of a loop that ends.
+local function test_event_tells_the_state_and_the_files(tmp: string)
+  local goes_on: mut {Channel.Queue<boolean>} = {}
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    assert(goes_on[1]!:receive() == true)
+    local said = assert(turn:question("c1", "run", "ls"))
+    return turn:reply(tostring(said.allowed))
+  end, function(m: Machine)
+    goes_on[1] = Channel.new({ capacity = 2 })
+    local talk = begin(m.at, "echo")
+    local id = Fs.basename(talk)
+    local all <close> = assert(Fs.open_read(m.at .. "/event"))
+    local event <close> = assert(Fs.open_read(talk .. "/event"))
+    --- Reads `event` of the conversation until `status` is `want` at a line that tells of it.
+    local function becomes(want: string)
+      while true do
+        local line = assert(sys.read(event.fd, 4096))
+        if line == '{"file":"status"}\n' and Fs.read(talk .. "/status") == want then return end
+      end
+    end
+    --- The next line for all conversations.
+    local function tells(state: string)
+      local line = assert(sys.read(all.fd, 4096))
+      assert(line == ('{"id":"%s","op":"state","state":"%s"}\n'):format(id, state), line)
+    end
+    local asks = Poll.spawn(function() assert(ask(talk, "go") == "true") end)
+    becomes('{"state":"works","waiting":0}\n')
+    tells("works")
+    assert(goes_on[1]!:send(true))
+    becomes(ASKS)
+    tells("waits")
+    assert(Fs.write(m.at .. "/confirm", "allow " .. id .. " c1\n"))
+    becomes(IDLE)
+    tells("works")
+    tells("idle")
+    assert(asks:join())
+
+    assert(Fs.write(talk .. "/files/todo", "- [ ] one\n"))
+    assert(Fs.write(talk .. "/files/a b", "x"))
+    assert(Fs.write(talk .. "/files/todo", "- [x] one\n"))
+    local told = ""
+    while told:find("todo", 1, true) == nil do
+      told = told .. assert(sys.read(event.fd, 4096))
+    end
+    -- One line for the two writes of a file, if they came before the read.
+    assert(told == '{"file":"files/a b"}\n{"file":"files/todo"}\n', told)
+
+    local loop = assert(sys.open(talk .. "/loop", sys.O_RDWR))
+    becomes('{"loop":true,"state":"idle","waiting":0}\n')
+    assert(sys.close(loop))
+    becomes(IDLE)
+    assert(sys.rmdir(talk))
+    local line = assert(sys.read(all.fd, 4096))
+    assert(line == ('{"id":"%s","op":"del"}\n'):format(id), line)
+    assert(sys.read(event.fd, 4096) == "")
   end)
 end
 
