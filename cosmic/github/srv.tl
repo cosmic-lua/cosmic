@@ -201,6 +201,8 @@ local record Flight
   mut why?: Failure
   ended: Poll.Notifier
   mut task?: Poll.Task
+  --- When it began, a time of [`Clock.monotonic_ns`].
+  began: integer
 end
 
 --- A program that has an `event` open.
@@ -396,8 +398,14 @@ local class Copy
   --- that waits is cancelled, because the others need its result.
   function once(self, name: string, work: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
     local flight = self.flights[name]
+    -- What was asked before a change does not have it. So that one ends first, and then GitHub is asked again.
+    while flight ~= nil and flight.began < (self.written[name] or 0) do
+      local woken, why = flight.ended:wait()
+      if woken == nil then return nil, why end
+      flight = self.flights[name]
+    end
     if flight == nil then
-      local started: Flight = { done = false, why = nil, ended = Poll.notifier() }
+      local started: Flight = { done = false, why = nil, ended = Poll.notifier(), task = nil, began = Clock.monotonic_ns() }
       self.flights[name], flight = started, started
       started.task = Poll.spawn(function()
         local ran, raised = pcall(function()
@@ -589,6 +597,7 @@ local class Copy
   function doubt(self, name: string, number?: integer): (true) | (nil, Failure)
     local now = Clock.monotonic_ns()
     self.written[name] = now
+    self:stir(name)
     if number ~= nil then
       self.written[key_of(name, number)] = now
       local aged, unaged = self:age(name, number)
@@ -734,12 +743,17 @@ local class Copy
     return diff
   end
 
-  --- Gives `lines` to each program that waits for the pull request `number`.
-  function tell(self, name: string, number: integer, lines: {string})
-    if #lines == 0 then return end
+  --- Says that the repository `name` changes now, so that the next question of an [`Asker`] comes soon.
+  function stir(self, name: string)
     self.stirred[name] = Clock.monotonic_ns()
     local asker = self.askers[name]
     if asker ~= nil then asker.stir:notify_all() end
+  end
+
+  --- Gives `lines` to each program that waits for the pull request `number`.
+  function tell(self, name: string, number: integer, lines: {string})
+    if #lines == 0 then return end
+    self:stir(name)
     for _, each in ipairs(self.watches) do
       if each.names[name] ~= nil and (each.number == nil or each.number == number) then
         table.move(lines, 1, #lines, #each.lines + 1, each.lines)
@@ -776,9 +790,8 @@ local class Copy
         local refused = if done == nil and not unreachable(why) then for_person(why) else nil end
         for _, each in ipairs(self.watches) do
           if each.names[name] ~= nil then
-            if refused == nil then
-              each.whys[name] = nil
-            else
+            if done ~= nil then each.whys[name] = nil end
+            if refused ~= nil then
               each.whys[name] = refused
               each.more:notify_all()
             end
@@ -858,6 +871,8 @@ local class Copy
       local task = flight.task
       if task ~= nil then task:cancel() end
     end
+    -- A change that is under way has to come into the copy.
+    Poll.shielded(function() assert(self.changing:acquire()) end)
     return self.db:close()
   end
 
@@ -886,7 +901,7 @@ local class Copy
       return row:text(1)
     end)
     if names == nil then return nil, unread end
-    if why ~= nil and asked == nil and (#names == 0 or not unreachable(why)) then
+    if why ~= nil and asked == nil and ((#names == 0 and self.given_at == 0) or not unreachable(why)) then
       return nil, for_person(why)
     end
     return names

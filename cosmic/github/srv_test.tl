@@ -402,6 +402,36 @@ local function test_a_change_that_github_has_is_told_after_a_lost_answer(tmp: st
   end)
 end
 
+local function test_a_read_after_a_lost_answer_does_not_take_an_older_one(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local _ = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/title"))
+    fake.way = Clock.ms(500)
+    local lister = Poll.spawn(function() assert(Fs.read(pulls .. "/index")) end)
+    assert(Clock.sleep(Clock.ms(50)))
+    fake.loses = true
+    refuses(pulls .. "/7001/ctl", "state closed\n", "the connection was lost")
+    same(Fs.read(pulls .. "/index"), '""')
+    assert(lister:join())
+  end)
+end
+
+local function test_a_change_under_way_is_kept_as_the_files_close(tmp: string)
+  local _time <close> = Testing.hold()
+  local fake = GithubPullsFixture.new()
+  local _ = fake:pull("one")
+  served(tmp, fake, function(_: string, pulls: string)
+    assert(Fs.read(pulls .. "/7001/title"))
+    local _ = Poll.spawn(function() local _, _ = Fs.append(pulls .. "/7001/ctl", "draft\n") end)
+    assert(Clock.sleep(Clock.ms(50)))
+  end)
+  served(tmp, fake, function(_: string, pulls: string)
+    same(Fs.read(pulls .. "/7001/ctl"), [["state open\ndraft\n"]])
+  end)
+end
+
 local function test_a_program_that_ends_does_not_stop_its_change(tmp: string)
   local _time <close> = Testing.hold()
   local fake = GithubPullsFixture.new()
@@ -575,6 +605,14 @@ local function test_a_change_here_brings_the_next_question_forward(tmp: string)
     tells(next_line(1), "op", '"said"')
     fake:say(pull, "one", "Yes.")
     tells(next_line(61), "op text", '"said" "Yes."')
+    pull.checks[1] = { id = 1, name = "test", result = "FAILURE" }
+    tells(next_line(61), "op", '"checks"')
+    assert(Clock.sleep(Clock.minutes(20)))
+    assert(Fs.append(pulls .. "/7001/ctl", "rerun\n"))
+    pull.checks[1] = { id = 1, name = "test", result = "SUCCESS" }
+    pull.checks[#pull.checks + 1] = { id = 2, name = "other", result = "FAILURE" }
+    pull.checks[#pull.checks + 1] = { id = 3, name = "third", result = "FAILURE" }
+    tells(next_line(61), "op", '"checks"')
   end)
 end
 
@@ -599,6 +637,13 @@ local function test_a_read_of_event_tells_of_a_refusal_once_and_while_it_lasts(t
     -- Each read whose reply was lost has it again.
     assert(#first == 9 and read(0, 9) == first)
     tells(first .. assert(read(9, 4096)), "op text", '"said" "hello"')
+    -- The second refusal is forgotten, so the next read waits for a change.
+    local told = ""
+    local reader = Poll.spawn(function() told = read(500, 4096)! end)
+    assert(Clock.sleep(Clock.seconds(1)))
+    fake:say(pull, "one", "again")
+    assert(reader:join())
+    tells(told, "op text", '"said" "again"')
     assert(assert(event.close)(true))
     assert(files.close())
   end)
