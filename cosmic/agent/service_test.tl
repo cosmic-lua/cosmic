@@ -57,7 +57,7 @@ local function served(tmp: string, body: function(string))
 end
 
 local function begun(at: string): string
-  local ctl = assert(Fs.read(at .. "/new/ctl"))
+  local ctl = assert(Fs.read(at .. "/clone"))
   local id = ctl:match("^id (%l[%l%d]*)\n")
   assert(id ~= nil and #id == 8 and id:find("%d") ~= nil, ctl)
   return at .. "/" .. id
@@ -248,7 +248,7 @@ local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
     local talk = begun(at)
     local id = talk:match("[^/]+$")!
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive confirm new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
     assert(assert(Fs.read(talk .. "/ctl")):find("id " .. id, 1, true) ~= nil)
     assert(Fs.append(talk .. "/cons", "hello"))
@@ -331,7 +331,7 @@ end
 local function test_a_question_whose_reply_was_lost_comes_again(tmp: string)
   Poll.run(function()
     local made = assert(AgentService.new({ answers = answers }, tmp .. "/kept.db"))
-    local ctl = assert(assert(made.at("new/ctl", "")).open!({ reads = true, writes = false, appends = false, empties = false }))
+    local ctl = assert(assert(made.at("clone", "")).open!({ reads = true, writes = false, appends = false, empties = false }))
     local id = (assert(assert(ctl.read)(0, 100))):match("^id (%w+)")!
     local confirm = assert(assert(made.at("confirm", "")).open!({ reads = true, writes = true, appends = false, empties = false }))
     local read = assert(confirm.read)
@@ -417,16 +417,15 @@ local function test_the_log_ends_and_only_ctl_begins(tmp: string)
     assert(Fs.read(talk .. "/cons") == "You said: hello")
     local log = assert(Fs.read(talk .. "/log"))
     assert(log == log_of(tmp, talk) and assert(Fs.stat(talk .. "/log")).size == #log)
-    assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
     assert(table.concat(assert(Fs.list(talk)), " ") == "as cons ctl event files log mcp status")
     local readme = assert(Fs.read(at .. "/README"))
-    for _, name in ipairs({ "new/ctl", "archive/", "confirm" }) do
+    for _, name in ipairs({ "clone", "archive/", "confirm" }) do
       assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
     end
     for _, name in ipairs(assert(Fs.list(talk))) do
       assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
     end
-    local none = Fs.append(at .. "/new/log", "x")
+    local none = Fs.append(at .. "/clone/log", "x")
     assert(none == nil and #assert(Fs.list(at)) == 5)
   end)
 end

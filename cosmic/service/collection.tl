@@ -1,16 +1,16 @@
 --- @public
 --- A folder of entries that a service keeps, in one SQLite database: conversations, notes, jobs. An entry has an id, a
---- state, a log that only grows, and files that programs write. The service says which files an entry has. This module has the rest: `new/`, the
+--- state, a log that only grows, and files that programs write. The service says which files an entry has. This module has the rest: `clone`, the
 --- listing, the ids, the archive, and what is there after the service starts again.
 ---
----     local notes = assert(Collection.open(path, { "text" }, function(entry: Collection.Entry): {string: Service.At}
----       return { text = Service.file(entry:file()) }
+---     local notes = assert(Collection.open(path, function(entry: Collection.Entry): {string: Service.At}
+---       return { ctl = ctl_of(entry), text = Service.file(entry:file()) }
 ---     end))
 ---     assert(Service.run("notes", function(): Service.At return notes.at end))
 ---
 --- The folder has:
 ---
---- - `new/NAME`: each open of it takes an id, and opens the file NAME of an entry with that id. The entry is kept from the
+--- - `clone`: each open of it takes an id, and opens the file `ctl` of an entry with that id. The entry is kept from the
 ---   first change of it on. One that nobody changes is gone when the service ends, so a program that only reads the tree
 ---   leaves nothing there.
 --- - `ID/`: the files of an entry.
@@ -263,10 +263,10 @@ local record Collection
 end
 
 --- Opens the collection in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are
---- missing. `files` says which files an entry has, and `fresh` has the names of those that `new/` has. `beside` are
---- parts of the service itself, by names that are no ids: with no digit, say. Each file of `fresh` must have the function `open` ([`Directory.File`]). Returns nil and a Failure if the database cannot be opened, or if it is not one of this
+--- missing. `files` says which files an entry has. One of them is `ctl`, which `clone` opens: it must have the function `open` ([`Directory.File`]). `beside` are
+--- parts of the service itself, by names that are no ids: with no digit, say. Returns nil and a Failure if the database cannot be opened, or if it is not one of this
 --- module.
-function Collection.open(path: string, fresh: {string}, files: Collection.Files, beside?: {string: Service.At}): (Collection.Open) | (nil, Failure)
+function Collection.open(path: string, files: Collection.Files, beside?: {string: Service.At}): (Collection.Open) | (nil, Failure)
   local made, unmade = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, unmade end
   local db, why = Sqlite.open(path, { writable = true, mode = 0x180, wal = true, synchronous = "normal" })
@@ -342,20 +342,17 @@ function Collection.open(path: string, fresh: {string}, files: Collection.Files,
     }
   end
 
-  local new: mut {string: Service.At} = {}
-  for _, name in ipairs(fresh) do
-    new[name] = function(inner: string, user: string): Directory.File?
-      if inner ~= "" then return nil end
-      return { mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-        local entry, unbegun = begin()
-        if entry == nil then return nil, unbegun end
-        local file = assert(assert(files(entry)[name], "collection: an entry has no file " .. name)("", user))
-        return assert(file.open, "collection: the file " .. name .. " has no `open`")(how)
-      end }
-    end
+  local function clone(inner: string, user: string): Directory.File?
+    if inner ~= "" then return nil end
+    return { mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
+      local entry, unbegun = begin()
+      if entry == nil then return nil, unbegun end
+      local ctl = assert(assert(files(entry)["ctl"], "collection: an entry has no file ctl")("", user))
+      return assert(ctl.open, "collection: the file ctl has no `open`")(how)
+    end }
   end
   local parts: mut {string: Service.At} = {
-    new = Service.folder(new),
+    clone = clone,
     archive = Service.folder({}, listed(1, "SELECT used FROM entries WHERE id = ?1 AND archived = 1")),
   }
   for name, part in pairs(beside or {}) do

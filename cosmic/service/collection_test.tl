@@ -18,7 +18,7 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local function served(tmp: string, body: function(string, {string: boolean}))
   Poll.run(function()
     local made: mut {string: boolean} = {}
-    local kept = assert(Collection.open(tmp .. "/deep/kept.db", { "ctl" }, function(entry: Collection.Entry): {string: Service.At}
+    local kept = assert(Collection.open(tmp .. "/deep/kept.db", function(entry: Collection.Entry): {string: Service.At}
       made[entry.id] = true
       return {
         log = Service.file(entry:file()),
@@ -42,7 +42,7 @@ local function served(tmp: string, body: function(string, {string: boolean}))
 end
 
 local function begun(at: string): string
-  return assert(Fs.read(at .. "/new/ctl")):match("^%w+")!
+  return assert(Fs.read(at .. "/clone")):match("^%w+")!
 end
 
 --- Reads at most `count` bytes from the offset `at` of a log.
@@ -96,7 +96,7 @@ local function test_a_listing_reads_no_entry(tmp: string)
     end
   end)
   served(tmp, function(at: string, made: {string: boolean})
-    assert(#assert(Fs.list(at)) == 5, "the entries, new and archive")
+    assert(#assert(Fs.list(at)) == 5, "the entries, clone and archive")
     assert(assert(Fs.stat(at .. "/" .. ids[1]!)).kind == "dir")
     assert(next(made) == nil, "a listing asked for the files of an entry")
     assert(table.concat(assert(Fs.list(at .. "/" .. ids[1]!)), " ") == "ctl event files log")
@@ -107,7 +107,6 @@ local function test_an_entry_is_kept_from_its_first_change_on(tmp: string)
   local read, changed = "", ""
   served(tmp, function(at: string, _: {string: boolean})
     read, changed = begun(at), begun(at)
-    assert(table.concat(assert(Fs.list(at .. "/new")), " ") == "ctl")
     assert(#assert(Fs.list(at)) == 2, "one that nobody changed is not listed")
     assert(Fs.read(at .. "/" .. read .. "/ctl") == read .. " ", "but it is there")
     assert(Fs.stat(at .. "/archive/" .. read) == nil)
@@ -187,7 +186,7 @@ local function test_the_archive_keeps_an_entry_out_of_the_listing(tmp: string)
     assert(Fs.append(at .. "/" .. id .. "/ctl", "add kept\narchive\n"))
   end)
   served(tmp, function(at: string, _: {string: boolean})
-    assert(table.concat(assert(Fs.list(at)), " ") == "archive new")
+    assert(table.concat(assert(Fs.list(at)), " ") == "archive clone")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
     assert(piece(at .. "/" .. id .. "/log", 0, 100) == "kept", "a path to it still works")
     assert(piece(at .. "/archive/" .. id .. "/log", 0, 100) == "kept")
@@ -203,7 +202,7 @@ local function test_another_database_is_refused(tmp: string)
     assert(db:exec("CREATE TABLE t (a)"))
   end
   Poll.run(function()
-    local none, why = Collection.open(tmp .. "/other.db", {}, function(_: Collection.Entry): {string: Service.At}
+    local none, why = Collection.open(tmp .. "/other.db", function(_: Collection.Entry): {string: Service.At}
       return {}
     end)
     assert(none == nil, tostring(why))
@@ -235,7 +234,7 @@ end
 local function test_a_file_learns_who_asks(tmp: string)
   Poll.run(function()
     local asked: mut {string} = {}
-    local kept = assert(Collection.open(tmp .. "/kept.db", { "ctl" }, function(entry: Collection.Entry): {string: Service.At}
+    local kept = assert(Collection.open(tmp .. "/kept.db", function(entry: Collection.Entry): {string: Service.At}
       return { ctl = function(_: string, user: string): Directory.File?
         return { open = function(_: Directory.How): Directory.Open
           asked[#asked + 1] = user
@@ -245,7 +244,7 @@ local function test_a_file_learns_who_asks(tmp: string)
       end }
     end))
     local how: Directory.How = { reads = true, writes = false, appends = false, empties = false }
-    local made = assert(assert(assert(kept.at("new/ctl", "ann")).open)(how))
+    local made = assert(assert(assert(kept.at("clone", "ann")).open)(how))
     local id = assert(assert(made.read)(0, 100))
     local _ = assert(assert(assert(kept.at(id .. "/ctl", "bob")).open)(how))
     assert(table.concat(asked, " ") == "ann bob", table.concat(asked, " "))
