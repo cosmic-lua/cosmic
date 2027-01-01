@@ -69,7 +69,8 @@
 ---
 --- Files whose names start with the database's name, such as `home.db-lock-7`, hold locks on the volume's files for
 --- other programs. They are empty and can be removed once no program has the volume open. While a volume is open with
---- [`OpenOptions.exclusive`], the locks of the SQLite databases in it are in a folder, such as `home.db-locks`. The database has two
+--- [`OpenOptions.exclusive`], the locks of the SQLite databases in it are in a folder, such as `home.db-locks`. A program
+--- that was killed leaves it, and the next one cleans it. The database has two
 --- tables: `file` holds one row per file with its `path`, and `piece` holds the file bytes in 16 KiB rows.
 
 local Clock = require("cosmic.clock")

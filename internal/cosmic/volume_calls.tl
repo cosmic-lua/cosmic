@@ -1769,39 +1769,52 @@ end
 
 --- Removes the files that took SQLite's locks in `folder`, which nobody uses now, and the folder if nothing else is there.
 function VolumeCalls.remove_locks(folder: string)
+  local st, _, _ = real.lstat(folder)
+  if st == nil or st.kind ~= "dir" then return end
   local there, _, _ = real.readdir(folder)
-  if there == nil then return end
-  for name in pairs(there) do
-    if name:find("^%d+%-db") ~= nil then local _, _ = real.unlink(folder .. "/" .. name) end
+  for name in pairs(there or {}) do
+    if name:find("^%d+%-db$") ~= nil or name:find("^%d+%-db%-shm$") ~= nil then
+      local _, _ = real.unlink(folder .. "/" .. name)
+    end
   end
   local _, _ = real.rmdir(folder)
 end
 
+--- Makes the folder for the locks of a volume whose log is `log`, beside its file: what cleans the directory for temporary
+--- files would take the locks of a program that runs. Returns nil if this program cannot have a folder of its own there.
+function VolumeCalls.make_locks(log: string): string?
+  local at, _, _ = place(Mounts.first(log:sub(1, -#"-wal" - 1)) .. "-locks", "keep")
+  -- SQLite opens the files itself, and does not find them in a volume.
+  if at == nil or at.files ~= nil then return nil end
+  -- A program that was killed can have left some.
+  VolumeCalls.remove_locks(at.path)
+  local made, _, _ = real.mkdir(at.path, 0x1c0)
+  if made then return at.path end
+  local st, _, _ = real.lstat(at.path)
+  local own = st ~= nil and st.kind == "dir" and st.uid == sys.geteuid() and (st.mode & 0x12) == 0
+  return if own then at.path else nil end
+end
+
 --- Returns what the names begin with of the files that take SQLite's locks for `files` ([`MountedFiles.Files`]), which can be
---- "". The first call for a volume that no other program opens makes a folder for them, beside its file: what cleans the
---- directory for temporary files would take the locks of a program that runs. A volume in memory has no file, and needs the
---- folder only if this process `serves` it. All programs must lock in the same way, so the answer stays as it is.
+--- "". The first call for a volume that no other program opens makes a folder for them. A volume in memory has no file, and
+--- needs the folder only if this process `serves` it. All programs must lock in the same way, so the answer stays as it is.
 function VolumeCalls.beside(files: Files, serves: boolean): string
   local known = files.beside
   if known ~= nil then return known end
-  local prefix = ""
+  local folder: string? = nil
   local log = files.log
   -- The programs of a page have no memory in common, and no locks.
   if not Wasm.here and (serves or log ~= nil) then
-    local at, _, _ = place(if log ~= nil then Mounts.first(log:sub(1, -#"-wal" - 1)) .. "-locks" else Fs.temp_dir() end, "follow")
-    -- SQLite opens the files itself, and does not find them in a volume.
-    if at ~= nil and at.files == nil then
-      if log == nil then
+    if log ~= nil then folder = VolumeCalls.make_locks(log) end
+    if folder == nil then
+      local at, _, _ = place(Fs.temp_dir(), "follow")
+      if at ~= nil and at.files == nil then
         local made, _, _ = real.mkdtemp(at.path .. "/cosmic-locks-XXXXXX")
-        if made ~= nil then prefix = made .. "/" end
-      else
-        -- A program that was killed can have left some.
-        VolumeCalls.remove_locks(at.path)
-        local made, _, errno = real.mkdir(at.path, 0x1c0)
-        if made or errno == sys.EEXIST then prefix = at.path .. "/" end
+        folder = made
       end
     end
   end
+  local prefix = if folder ~= nil then folder .. "/" else "" end
   files.beside = prefix
   return prefix
 end

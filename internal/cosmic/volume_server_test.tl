@@ -636,6 +636,15 @@ local function test_the_locks_leave_nothing(tmp: string)
     assert(#assert(Fs.list(folder)) > 0)
   end)
   assert(not assert(Fs.status(folder)).exists)
+  -- What is not a folder of this program stays, and the locks are elsewhere.
+  assert(Fs.write(folder, "mine"))
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    folder = volume.files.beside!
+    local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true }))
+    assert(db:run("INSERT INTO a VALUES ('one')"))
+    assert(#assert(Fs.list(folder)) > 0)
+  end)
+  assert(not assert(Fs.status(folder)).exists and Fs.read(tmp .. "/v.db-locks") == "mine")
 end
 
 --- A program that is given one directory of the volume has all that a disk does there, and nothing of what is beside it.

@@ -37,6 +37,10 @@ struct kept_frames {
 #define COMMIT_AT 4
 #define LONGEST_HEAD 80
 
+/* How many times SQLite tries again at once for an index of a log. Most often
+ * another writes the index just then. After that it would sleep. */
+#define AT_ONCE 5
+
 /* A file of a volume. */
 struct volume_file {
   sqlite3_file base;
@@ -63,6 +67,9 @@ struct volume_file {
   unsigned log_locks;
   /* How many of the locks by which a log is read it has. */
   int reads;
+  /* How many times in a row it did not get the lock to write a log that it
+   * has no index of. */
+  int refusals;
   /* For a log, its database and what waits; for a database, its log. */
   struct volume_file *other;
   struct kept_frames *kept;
@@ -430,9 +437,12 @@ static int volume_shm_lock (sqlite3_file *file, int offset, int count, int flags
    * found no index of the log that it can use. If another has the lock, SQLite
    * sleeps and tries again for 10 s, and does not ask the busy handler. But
    * the other can wait for the server, which can be this very thread. With
-   * this code the busy handler is asked, which lets its tasks run. */
+   * this code the busy handler is asked, and a call that can wait as a task
+   * lets the tasks of the server run.
+   * TODO: let `exec`, `wal` and pragmas wait so too (core/sqlite.c): in the
+   * program that serves, they hold its thread until their time is over. */
   bool recovers = parts == 1 && count == 1 && f->reads == 0 && f->log_locks == 0;
-  int busy = recovers ? SQLITE_BUSY_RECOVERY : SQLITE_BUSY;
+  int busy = recovers && ++f->refusals > AT_ONCE ? SQLITE_BUSY_RECOVERY : SQLITE_BUSY;
   int rc = f->beside->pMethods->xShmLock(f->beside, offset, count, flags);
   if (rc != SQLITE_OK) return rc == SQLITE_BUSY ? busy : rc;
   unsigned before = f->log_locks;
@@ -441,6 +451,7 @@ static int volume_shm_lock (sqlite3_file *file, int offset, int count, int flags
     log_locks(f, f->log_locks & ~before, false);
     f->beside->pMethods->xShmLock(f->beside, offset, count, SQLITE_SHM_UNLOCK | SQLITE_SHM_EXCLUSIVE);
   }
+  else f->refusals = 0;
   return rc == SQLITE_BUSY ? busy : rc;
 }
 
