@@ -719,6 +719,89 @@ local function test_a_file_is_stored_after_a_lost_connection(tmp: string)
   end)
 end
 
+--- A client of plain 9P2000, as 9front is, makes files on a disk and changes their bits and times.
+local function test_a_plain_client_makes_files(tmp: string)
+  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+    assert(Fs.chmod(tmp .. "/v/d", 0x1e8))
+    local conn <close> = assert(Net.connect(server.socket!.listener.address))
+    local frames = ninep.frames()
+    local function ask(message: string): ninep.Message
+      assert(conn:write(message))
+      while true do
+        local reply = frames:next(ninep.MSIZE, true)
+        assert(reply ~= nil, "the server sent what is no message")
+        if reply ~= false then return reply end
+        local data, _ = conn:read()
+        assert(data ~= nil and data ~= false, "the server ended the connection")
+        frames:feed(data)
+      end
+    end
+    local function does(kind: integer, values: {ninep.Value}): ninep.Message
+      local reply = ask(ninep.encode(kind, 1, values, true))
+      assert(reply.type == kind + 1, ("%d got %d: %s"):format(kind, reply.type, reply:str(1)))
+      return reply
+    end
+    local function refused(words: string, kind: integer, values: {ninep.Value})
+      local reply = ask(ninep.encode(kind, 1, values, true))
+      assert(reply.type == ninep.Rerror and reply:str(1):find(words, 1, true) ~= nil, ("%d: %s"):format(reply.type, reply:str(1)))
+    end
+    --- The data of a Twstat that changes what is given alone.
+    local function changing(mode: integer?, mtime: integer?, name?: string): string
+      return ninep.stat({
+        type = 0xffff, dev = 0xffffffff, qid = { type = 0xff, version = 0xffffffff, path = -1 }, mode = mode or 0xffffffff,
+        atime = 0xffffffff, mtime = mtime or 0xffffffff, length = -1, name = name or "", uid = "", gid = "", muid = "",
+      })
+    end
+    local function at_d(fid: integer)
+      assert(#ask(ninep.walk(1, 0, fid, { "d" })).qids == 1)
+    end
+    local _ = does(ninep.Tversion, { 65536, ninep.PLAIN })
+    local _ = does(ninep.Tattach, { 0, ninep.NOFID, "glenda", "" })
+    at_d(1)
+    local _ = does(ninep.Tcreate, { 1, "new", 0x1b6, 1 })
+    assert(does(ninep.Twrite, { 1, 0, "text" }):int(1) == 4)
+    refused("Bad file descriptor", ninep.Tread, { 1, 0, 4 })
+    -- The fid stands for the file, and its bits are no more than those of the directory.
+    local stat = assert(ninep.stats(does(ninep.Tstat, { 1 }):str(1)))[1]!
+    assert(stat.name == "new" and stat.mode == 0x1a0 and stat.length == 4, ("%s %o"):format(stat.name, stat.mode))
+    local _ = does(ninep.Tclunk, { 1 })
+    assert(Fs.read(tmp .. "/v/d/new") == "text")
+    at_d(1)
+    refused("File exists", ninep.Tcreate, { 1, "new", 0x1b6, 1 })
+    refused("close", ninep.Tcreate, { 1, "gone", 0x1b6, 1 | ninep.ORCLOSE })
+    refused("permission bits", ninep.Tcreate, { 1, "log", ninep.DMAPPEND | 0x1b6, 1 })
+    refused("Invalid argument", ninep.Tcreate, { 1, "a/b", 0x1b6, 1 })
+    assert(Fs.stat(tmp .. "/v/d/gone") == nil and Fs.stat(tmp .. "/v/d/log") == nil)
+    local _ = does(ninep.Tcreate, { 1, "sub", ninep.DMDIR | 0x1ff, 0 })
+    assert((assert(Fs.stat(tmp .. "/v/d/sub")).mode & 0x1ff) == 0x1e8)
+    assert(#ask(ninep.walk(1, 0, 2, { "d", "new" })).qids == 2)
+    local _ = does(ninep.Twstat, { 2, changing(0x180, 5) })
+    local made = assert(Fs.stat(tmp .. "/v/d/new"))
+    assert((made.mode & 0x1ff) == 0x180 and (made.mtime * 1000000000) == 5000000000, ("%o %d"):format(made.mode, (made.mtime * 1000000000)))
+    -- All of a Twstat is done, or nothing.
+    refused("one of these at a time", ninep.Twstat, { 2, changing(0x1ff, nil, "other") })
+    refused("permission bits", ninep.Twstat, { 2, changing(ninep.DMDIR | 0x1ff, nil) })
+    refused("permission bits", ninep.Twstat, { 1, changing(0x1ff, nil) })
+    assert((assert(Fs.stat(tmp .. "/v/d/new")).mode & 0x1ff) == 0x180)
+    local _ = does(ninep.Topen, { 2, 0 })
+    local _ = does(ninep.Twstat, { 2, changing(nil, 7) })
+    assert(assert(Fs.stat(tmp .. "/v/d/new")).mtime == 7)
+    local _ = does(ninep.Twstat, { 2, changing(0x1a4, nil) })
+    assert((assert(Fs.stat(tmp .. "/v/d/new")).mode & 0x1ff) == 0x1a4)
+    local _ = does(ninep.Twstat, { 1, changing(ninep.DMDIR | 0x1c0, nil) })
+    assert((assert(Fs.stat(tmp .. "/v/d/sub")).mode & 0x1ff) == 0x1c0)
+    -- A file keeps the bits to run it, and is open as the client asks.
+    at_d(3)
+    local _ = does(ninep.Tcreate, { 3, "run", 0x1ff, 0 })
+    refused("Bad file descriptor", ninep.Twrite, { 3, 0, "text" })
+    assert((assert(Fs.stat(tmp .. "/v/d/run")).mode & 0x1ff) == 0x1e9)
+    at_d(4)
+    local _ = does(ninep.Tcreate, { 4, "both", 0x1b6, 2 })
+    local _ = does(ninep.Twrite, { 4, 0, "text" })
+    assert(does(ninep.Tread, { 4, 0, 10 }):str(1) == "text")
+  end)
+end
+
 --- SQLite's calls wait for no task, so they do not go by the connection on which a task can be part way through a message.
 local function test_a_database_is_used_while_tasks_write_long_files(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
