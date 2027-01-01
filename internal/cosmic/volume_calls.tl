@@ -1619,14 +1619,6 @@ local function unhear(fd: integer, queue: Queue, files: Files): boolean
   return true
 end
 
---- Returns the number by which `queue` tells of the file `id` of `files`, or nil.
-local function watched_as(queue: Queue, files: Files, id: integer): integer?
-  for number, one in pairs(queue.watched) do
-    if one.files == files and one.id == id then return number end
-  end
-  return nil
-end
-
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
@@ -1638,18 +1630,28 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
   if not heard then return nil, hear_why, hear_errno end
-  local first_number = watched_as(queue, files, node.id)
-  if first_number ~= nil and (queue.watched[first_number]!.whole or not whole) then return first_number end
+  local function number_of(): integer?
+    for number, one in pairs(queue.watched) do
+      if one.files == files and one.id == node.id then return number end
+    end
+    return nil
+  end
+  local first_number = number_of()
+  if first_number ~= nil and (queue.watched[first_number]!.whole or not whole) then
+    return first_number
+  end
   local marks, mark_why, mark_errno = files:marks({ [node.id] = whole })
   if marks == nil then return nil, mark_why, mark_errno end
   local mark = marks[node.id]!
   if mark.name == "" then return nil, refused(sys.ENOENT) end
   -- Another task can have added it meanwhile.
-  local number = watched_as(queue, files, node.id)
+  local number = number_of()
   if number ~= nil then
     local before = queue.watched[number]!
     -- Its name stays the one that was told of.
-    if whole and not before.whole then before.whole, before.mark = true, { name = before.mark.name, state = mark.state } end
+    if whole and not before.whole then
+      before.whole, before.mark = true, { name = before.mark.name, state = mark.state }
+    end
     return number
   end
   queue.last = queue.last + 1

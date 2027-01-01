@@ -121,7 +121,9 @@ local class Watched
     -- A call for a file that a program serves waits, and other tasks run.
     if self.places[path] ~= nil then return self:covers(path, asked) end
     local above = self.places[parent]
-    if self.fd < 0 or self.restarts ~= restarts or (path ~= "/" and above == nil) then return false end
+    if self.fd < 0 or self.restarts ~= restarts or (path ~= "/" and above == nil) then
+      return false
+    end
     for _, id in ipairs(ids) do
       local paths = self.paths[id] or {}
       paths[path] = true

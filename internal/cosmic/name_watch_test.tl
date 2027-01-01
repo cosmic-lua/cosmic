@@ -212,7 +212,9 @@ local function test_tasks_that_watch_a_served_disk_at_once_share_what_tells(give
     local ids: mut {integer: boolean} = {}
     local tasks: mut {Poll.Task} = {}
     for _ = 1, 3 do
-      tasks[#tasks + 1] = Poll.spawn(function() ids[assert(sys.watch_add(fd, tmp .. "/m/f", true))] = true end)
+      tasks[#tasks + 1] = Poll.spawn(function()
+        ids[assert(sys.watch_add(fd, tmp .. "/m/f", true))] = true
+      end)
     end
     for _, task in ipairs(tasks) do
       assert(task:join())
