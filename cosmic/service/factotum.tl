@@ -35,6 +35,7 @@
 ---
 --- The keys are in an SQLite database, which only its owner can read. It is not encrypted.
 
+local configuration = require("internal.cosmic.configuration")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -345,13 +346,7 @@ Factotum.name_of = name_of
 --- Returns the path of the person's own keys, `cosmic/keys.db` in the configuration directory that `env` names, or nil if it
 --- names no home directory.
 function Factotum.path(env: function(string): string?): string?
-  local base = env("XDG_CONFIG_HOME") or ""
-  if base:sub(1, 1) ~= "/" then
-    local home = env("HOME") or ""
-    if home:sub(1, 1) ~= "/" then return nil end
-    base = home .. "/.config"
-  end
-  return base .. "/cosmic/keys.db"
+  return configuration.path(env, "keys.db")
 end
 
 --- Opens the keys in the database file `path`, in a task of [`Poll.run`]. Makes the file and its folder if they are missing.
