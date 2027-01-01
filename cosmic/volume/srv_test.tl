@@ -179,6 +179,10 @@ local function test_a_directory_with_no_volume_is_refused(tmp: string)
   Poll.run(function()
     local none, why = Dump.open(tmp)
     assert(none == nil and tostring(why):find("no volume", 1, true) ~= nil, tostring(why))
+    local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+    assert(volume:mount(tmp .. "/v"))
+    local wrong, reason = Dump.open(tmp .. "/v", { without = { "/cache/" } })
+    assert(wrong == nil and tostring(reason):find("leave out", 1, true) ~= nil, tostring(reason))
   end)
 end
 

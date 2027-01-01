@@ -106,8 +106,9 @@ function History.drop(db: Files, id: integer): (true) | (nil, Failure)
         "DELETE FROM file_was WHERE snapshot = ?1",
         "DELETE FROM piece_was WHERE snapshot = ?1",
         -- A later snapshot can have left out a file of this one, and no other one has it: its bytes were kept for this one alone.
+        -- The + makes SQLite look up the pieces of each file, and not all those of the snapshot.
         "DELETE FROM piece_was WHERE (id, snapshot) IN (SELECT p.id, p.snapshot FROM file_was w " ..
-          "JOIN piece_was p ON p.id BETWEEN w.id << 24 AND (w.id << 24) + 16777215 AND p.snapshot = w.snapshot WHERE w.path IS NULL " ..
+          "JOIN piece_was p ON p.id BETWEEN w.id << 24 AND (w.id << 24) + 16777215 AND +p.snapshot = w.snapshot WHERE w.path IS NULL " ..
           "AND w.snapshot >= coalesce((SELECT max(id) FROM snapshot WHERE id < ?1), 0) " ..
           "AND NOT EXISTS (SELECT 1 FROM file_was h WHERE h.id = w.id AND h.snapshot <= w.snapshot AND h.path IS NOT NULL))",
         "DELETE FROM snapshot WHERE id = ?1",

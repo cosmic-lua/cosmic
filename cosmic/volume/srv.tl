@@ -116,12 +116,17 @@ end
 --- Opens the snapshots of the volume that is mounted at `directory`, such as `/home`. Returns nil and a Failure if no volume is mounted there that
 --- [`Volume.mounted`] can open.
 function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (nil, Failure)
+  local none: {string} = {}
+  local without = if options ~= nil then options.without or none else none end
+  for _, path in ipairs(without) do
+    if path:find("^/.*[^/]$") == nil then
+      return nil, Failure.new("write a path to leave out as /cache, with no / at its end", path)
+    end
+  end
   local root, unreal, errno_of_root = sys.realpath(directory)
   if root == nil then return nil, Failure.of_errno(errno_of_root, unreal, directory) end
   local volume, unopened = Volume.mounted(directory)
   if volume == nil then return nil, unopened end
-  local none: {string} = {}
-  local without = if options ~= nil then options.without or none else none end
   local here, _ = Time.local_zone()
   local zone = (if options ~= nil then options.zone else nil end) or here or Time.UTC
   local open: mut {integer: Past} = {}
@@ -209,7 +214,9 @@ function Dump.open(directory: string, options?: Dump.Options): (Dump.Open) | (ni
         if links > LINKS then return nil, Failure.system(sys.ELOOP, whole) end
         local target = node.target
         if target:sub(1, 1) == "/" then
-          if Fs.within(target, directory) then target = root .. target:sub(#directory + 1) end
+          if Fs.within(target, directory) then
+            target = root .. "/" .. target:sub(#directory + 1)
+          end
           whole = ""
         else
           whole = whole:match("^(.*)/[^/]*$") or ""
