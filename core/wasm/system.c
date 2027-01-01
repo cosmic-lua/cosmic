@@ -94,6 +94,8 @@ int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
  * host with no processes none comes, and a wait names a descriptor that is never ready, which no file has. */
 static int guards, signals = -1;
 static long long signals_read_to;
+/* Whether the innermost guard only passes its signals on. */
+static bool signals_pass;
 static int watches[65];
 static bool watched (void) {
   for (int number = 1; number <= 64; number++) if (watches[number] > 0) return true;
@@ -107,6 +109,7 @@ int cosmic_sys_child_signal_fd (lua_State *L) {
 int cosmic_sys_guard_child_signals (lua_State *L) {
   if (guards++ == 0) signals = cosmic_wasm_signals();
   signals_read_to = cosmic_wasm_signal_stamp();
+  signals_pass = lua_toboolean(L, 1);
   lua_pushinteger(L, signals_read_to);
   return 1;
 }
@@ -117,6 +120,7 @@ int cosmic_sys_unguard_child_signals (lua_State *L) {
     signals = -1;
   } else {
     signals_read_to = read_to;
+    signals_pass = lua_toboolean(L, 2);
   }
   lua_pushinteger(L, stamp);
   return 1;
@@ -127,8 +131,10 @@ int cosmic_sys_child_signal_read (lua_State *L) {
   lua_pushinteger(L, stamp);
   return 1;
 }
+/* The host tells the number of all and the last one. */
+int cosmic_sys_child_signal_count (lua_State *L) { lua_pushinteger(L, -1); return 1; }
 int cosmic_sys_child_signal_caught (lua_State *L) {
-  lua_pushboolean(L, guards > 0 && cosmic_wasm_signal_stamp() != signals_read_to);
+  lua_pushboolean(L, guards > 0 && !signals_pass && cosmic_wasm_signal_stamp() != signals_read_to);
   return 1;
 }
 

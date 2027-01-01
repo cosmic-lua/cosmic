@@ -136,9 +136,9 @@ end
 
 local function test_settings_and_keys_that_do_not_fit(tmp: string)
   machine(tmp, { text_reply("ok") }, function(m: Machine)
-    local talk = begin(m.at, "model opus\ntools own\n")
+    local talk = begin(m.at, "model opus\ntools mine\n")
     local done, why = Fs.write(talk .. "/cons", "hi")
-    assert(done == nil and tostring(why):find("no tools 'own'", 1, true) ~= nil, tostring(why))
+    assert(done == nil and tostring(why):find("no tools 'mine'", 1, true) ~= nil, tostring(why))
     -- A key can come later.
     assert(Fs.write(talk .. "/ctl", "tools none\nmodel haiku\n"))
     assert(Fs.write(talk .. "/cons", "hi"))
@@ -147,7 +147,7 @@ local function test_settings_and_keys_that_do_not_fit(tmp: string)
     assert(Fs.write(talk .. "/ctl", "model opus\n"))
     assert(Fs.write(talk .. "/cons", "hi"))
     same(assert(Fs.read(talk .. "/cons")), "ok")
-    for line, says in pairs({ ["model claude/opus"] = "begin a new one", ["dir here"] = "absolute", ["tools own"] = "no tools" }) do
+    for line, says in pairs({ ["model claude/opus"] = "begin a new one", ["dir here"] = "absolute", ["tools mine"] = "no tools" }) do
       done, why = Fs.write(talk .. "/ctl", line .. "\n")
       assert(done == nil and tostring(why):find(says, 1, true) ~= nil, tostring(why))
     end

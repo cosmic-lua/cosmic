@@ -516,16 +516,90 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(refused.code == 5 and refused.stderr!:find("a line of the client", 1, true) ~= nil, refused.stderr)
 end
 
+--- A server has no client: its standard input is empty from the start. It passes a signal to its first program, waits until that has
+--- ended, and has its status.
+local function test_a_server_runs_until_a_signal(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local function start(script: string): (Child.Handle, Stream.Lines)
+    local started = Test.cosmic({ "machine", "--no-client", "disk.db", "sh", "-c", script },
+      { cwd = tmp, stdin = "null", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local child = assert(Child.start(started.argv, started.options))
+    return child, Stream.lines(assert(child.stdout_stream))
+  end
+  local child, lines = start("trap 'sleep 1; echo stored > state; echo stored; exit 3' TERM; echo up; while :; do sleep 0.1; done")
+  local _ <close> = child
+  assert(lines:next() == "up")
+  assert(child:stop(sys.SIGTERM))
+  assert(lines:next() == "stored")
+  assert(lines:next() == false)
+  local result = assert(child:wait())
+  assert(result.code == 3 and result.stderr == "", result.stderr)
+  -- One that does not handle the signal ends of it, and so does the machine, with all that it started.
+  local plain, said = start("cat state; cosmic sh -c 'echo $$; sleep 1000'; echo on")
+  local _ <close> = plain
+  assert(said:next() == "stored")
+  local line = said:next()
+  assert(line is string, "the machine ended")
+  local pid = assert(math.tointeger(tonumber(line)))
+  assert(plain:stop(sys.SIGTERM))
+  local ended = assert(plain:wait())
+  assert(ended.signal == sys.SIGTERM, ended.stderr)
+  local alive, _ = sys.kill(pid, 0)
+  assert(not alive, "the program outlived its machine")
+  -- One that takes SIGHUP to reload still has the commands of the machine after it, and after a SIGTERM too.
+  local reloads, told = start("command() { { read id; echo \"exec $1\" >&0; cat /cmd/$id/data; } <> /cmd/clone; }; " ..
+      "trap 'command \"cosmic sh -c pwd\"' HUP; trap 'over=1' TERM; echo up; " ..
+      "while [ -z \"$over\" ]; do sleep 0.1; done; command \"cosmic sh -c pwd\"; exit 4")
+  local _ <close> = reloads
+  assert(told:next() == "up")
+  assert(reloads:stop(sys.SIGHUP))
+  assert(told:next() == "/machine")
+  assert(reloads:stop(sys.SIGTERM))
+  assert(told:next() == "/machine")
+  local reloaded = assert(reloads:wait())
+  assert(reloaded.code == 4, reloaded.stderr)
+  -- It may also end first.
+  local short, _ = start("exit 7")
+  local _ <close> = short
+  assert(assert(short:wait()).code == 7)
+end
+
+--- A program that was built is the first program, from this computer and from the disk.
+local function test_the_first_program_may_be_built(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local function ran(words: {string}): Child.Result
+    local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, stdin = "null", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    return assert(Child.run(started.argv, started.options))
+  end
+  assert(Fs.mkdirs(tmp .. "/cmd/made"))
+  assert(Fs.write(tmp .. "/cmd/made/main.tl", 'local Fs = require("cosmic.fs")\nreturn function(argv: {string}): integer print(assert(Fs.absolute(".")) .. " " .. argv[1]!) return 4 end\n'))
+  local build = Test.cosmic({ "build", "--host", "cmd/made", "-o", "out" }, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local built = assert(Child.run(build.argv, build.options))
+  assert(built.code == 0, built.stderr)
+  local outside = ran({ "--no-client", "disk.db", tmp .. "/out/made", "word" })
+  assert(outside.code == 4 and outside.stdout == "/machine word\n", outside.stderr)
+  local copied = ran({ "--no-client", "disk.db", "sh", "-c", "mkdir bin && cp " .. tmp .. "/out/made bin/made" })
+  assert(copied.code == 0, copied.stderr)
+  local inside = ran({ "--no-client", "disk.db", "bin/made", "word" })
+  assert(inside.code == 4 and inside.stdout == "/machine word\n", inside.stderr)
+  -- Also for a client, which ends at once here.
+  local started = Test.cosmic({ "machine", "disk.db", tmp .. "/out/made", "word" }, { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local hosted <close> = assert(Child.start(started.argv, started.options))
+  local result = assert(hosted:wait())
+  assert(result.code == 4 and result.stderr == "/machine word\n", result.stderr)
+end
+
 --- The words of the first program begin after the file, and no word is left out without a complaint.
 local function test_where_the_first_program_begins(tmp: string)
   unix_socket.skip_if_refused(tmp)
   for _, words in ipairs({ { "disk.db", "--", "-e", "error('ran')" }, { "--", "disk.db", "-e", "error('ran')" }, { "--site=x", "disk.db", "sh", "-c", "echo ran >&2" },
-      { "disk.db", "--site", "x", "sh" }, { "--page", "8100", "disk.db", "sh" } }) do
+      { "disk.db", "--site", "x", "sh" }, { "--page", "8100", "disk.db", "sh" }, { "--no-client", "disk.db", "sh", "-c", "echo ran >&2" },
+      { "--page", "8100", "--no-client" }, { "--no-client", "disk.db" } }) do
     local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, stdin = "stream", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
     local child <close> = assert(Child.start(started.argv, started.options))
     local ran = assert(child:wait())
     local line = table.concat(words, " ")
-    if words[2] == "--site" or words[1] == "--page" then
+    if words[2] == "--site" or words[1] == "--page" or line == "--no-client disk.db" then
       assert(ran.code == 2, line .. ": " .. ran.stderr!)
     else
       assert(ran.code ~= 2 and ran.stderr!:find("ran", 1, true) ~= nil, line .. ": " .. ran.stderr!)

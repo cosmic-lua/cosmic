@@ -18,10 +18,12 @@ local FileTree = require("internal.cosmic.file_tree")
 local type Net = require("cosmic.net")
 local Mounts = require("internal.cosmic.mounts")
 local ninep = require("internal.cosmic.ninep")
+local type ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
 local Socket = require("internal.cosmic.socket")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
+local type WebSocket = require("cosmic.http.websocket")
 local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 
@@ -36,6 +38,9 @@ local GONE <const>, LOST <const> = "the program that serves these files has ende
 
 --- The words of a question that must wait for the one before it, from code that cannot wait as a task does.
 local BUSY <const> = "a file that another program serves cannot be used here while a task sends to it"
+
+--- The words of a question on a connection that another task reads, from code that cannot wait as a task does.
+local ONLY_TASKS <const> = "the files of this connection can be used only by a task of Poll.run, and not in a coroutine of its own"
 
 --- The maximum number of bytes that an open asks for with [`ninep.BEGINNING`].
 local AHEAD <const> = 64 * 1024
@@ -82,10 +87,11 @@ end
 local class Plain is Wire
   conn: Net.Conn
   fd: integer
+  carried: boolean
 
   function take(self): string | false
-    -- The descriptor has the proxy's TLS records.
-    if self.conn.fd < 0 then return Connection.take(self.conn) end
+    -- Over TLS, its own or that of a proxy, the descriptor has the records.
+    if self.conn.session ~= nil or self.conn.fd < 0 then return Connection.take(self.conn) end
     local data, _, errno = sys.read(self.fd, CHUNK)
     if data ~= nil then return if data == "" then false else data end end
     return if errno == sys.EAGAIN or errno == sys.EINTR then "" else false end
@@ -102,20 +108,22 @@ end
 
 --- Returns the bytes of `conn`. Returns nil and a [`Failure`], and closes `conn`, if it has no descriptor.
 local function plain(conn: Net.Conn): (Wire) | (nil, Failure)
-  local fd = Connection.descriptor(conn)
+  -- In a web page, `conn` has the descriptor itself.
+  local fd = if conn.fd >= 0 then conn.fd else Connection.descriptor(conn) end
   if fd == nil then
     local _, _ = conn:close()
     -- TODO: take the bytes as [`piped`] does, once the task of a mount does not hold its run open.
     return nil, Failure.new("files cannot be mounted over a connection that another computer makes with its /net")
   end
-  local wire: Plain = { conn = conn, fd = fd }
+  local wire: Plain = { conn = conn, fd = fd, carried = false }
   return wire
 end
 
 --- The bytes of a connection that may have no descriptor, as one of a tailnet: a task puts what comes into a pipe.
 local class Piped is Wire
-  conn: Net.Conn
+  conn: ninep_server.Both
   fd: integer
+  carried: boolean
   carrying: Poll.Task
 
   function take(self): string | false
@@ -132,17 +140,25 @@ local class Piped is Wire
     self.carrying:cancel()
     Poll.closing(self.fd)
     local _, _ = sys.close(self.fd)
-    local _, _ = self.conn:close()
+    -- A close over TLS would wait until the other end takes what was sent.
+    local _, _ = self.conn:abort()
   end
 end
 
-local function piped(conn: Net.Conn): (Wire) | (nil, string, integer)
+local function piped(conn: ninep_server.Both): (Wire) | (nil, string, integer)
+  if not parks() then
+    local _, _ = conn:abort()
+    return nil, ONLY_TASKS, 0
+  end
   local ends, why, errno = sys.pipe()
-  if ends == nil then return nil, why, errno end
+  if ends == nil then
+    local _, _ = conn:abort()
+    return nil, why, errno
+  end
   for _, fd in ipairs({ ends.reader, ends.writer }) do
     assert(sys.set_nonblocking(fd, true))
   end
-  local wire: Piped = { conn = conn, fd = ends.reader, carrying = Poll.spawn(function()
+  local wire: Piped = { conn = conn, fd = ends.reader, carried = true, carrying = Poll.spawn(function()
     local into = Stream.to_fd(ends.writer, { nonblocking = true })
     local _ <close> = Defer.new(function()
       Poll.closing(ends.writer)
@@ -172,8 +188,15 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
       local conn, why = Pages.connect(address, Clock.seconds(30))
       if conn ~= nil then wire, failed = plain(conn) else failed = why end
     else
-      local client, why = require("internal.cosmic.ninep_websocket").connect(address)
-      if client ~= nil then wire = client else failed = why end
+      local socket, why = require("internal.cosmic.ninep_websocket").connect(address)
+      if socket ~= nil then
+        local its = require("internal.cosmic.ninep_websocket").client(socket)
+        if its ~= nil then return its end
+        -- The task that [`piped`] needs would keep the run of whoever asks first.
+        local _, _ = socket.conn:abort()
+        return nil, "a connection to this URL is no socket here: open one and call Directory.mount_websocket", 0
+      end
+      failed = why
     end
     if wire ~= nil then return wire end
     local why = failed!
@@ -314,6 +337,12 @@ local class Session
       slots[#slots + 1] = slot
     end
     wholly(function()
+      if self.wire.carried and not parks() then
+        for _, slot in ipairs(slots) do
+          slot.unsent = ONLY_TASKS
+        end
+        return
+      end
       -- A task that is killed closes its files too, and may not wait.
       if self.sending > 0 and not parks() then return end
       self.sending = self.sending + 1
@@ -354,7 +383,9 @@ local class Session
       end
       whole = self.wire:write(table.concat(frames)) ~= nil
     end)
-    if self.overdue and self.sending == 0 then local _ = self:send() end
+    if self.overdue and self.sending == 0 and (parks() or not self.wire.carried) then
+      local _ = self:send()
+    end
     return slots
   end
 
@@ -540,6 +571,11 @@ local function walks_of(path: string): {{string}}
   return walks
 end
 
+--- Returns whether an Rgetattr is of a file or folder of a disk.
+local function is_on_disk(attr: Message): boolean
+  return attr:int(21) == ninep.ON_DISK or attr:int(21) == ninep.UNTOLD
+end
+
 local function look_of(attr: Message): FileTree.Look
   local mode = attr:int(5)
   local kind = mode & ninep.S_IFMT
@@ -552,7 +588,7 @@ local function look_of(attr: Message): FileTree.Look
     changed = FileTree.time(attr:int(17), attr:int(18)),
     id = attr:int(4),
     nameless = attr:int(8) == 0,
-    on_disk = attr:int(21) == ninep.ON_DISK,
+    on_disk = is_on_disk(attr), untold = attr:int(21) == ninep.UNTOLD,
   }
 end
 
@@ -932,6 +968,8 @@ local apart = false
 local class Client is FileTree.Disk
   --- A `tcp://`, `ws://` or `wss://` URL, if it is a string.
   address: Net.Address | string
+  --- Returns the bytes of the connection to use in place of an address. Once it has ended there is no other.
+  held?: function(): (Wire) | (nil, string, integer)
   --- The process that serves; 0 for one that is not known.
   server: integer
   --- The path there that is the root here; "" for the whole.
@@ -939,6 +977,10 @@ local class Client is FileTree.Disk
   --- Whether the server is one of cosmic's that serves a disk.
   on_disk: boolean
   mut session?: Session
+  --- The one that is being agreed on.
+  mut early?: Session
+  --- Whether the mount has closed, so that no call connects again.
+  mut ended: boolean
   --- The connection for SQLite's calls ([`ninep_client.apart`]).
   mut aside?: Session
   --- One task makes the connection that others then use too.
@@ -946,9 +988,25 @@ local class Client is FileTree.Disk
 
   --- Connects, and agrees on the version and the root.
   function begun(self): (Session) | (nil, string, integer)
-    local wire, why, errno = connected(self.address, self.server)
-    if wire == nil then return nil, why, errno end
+    local held = self.held
+    if self.ended or (held ~= nil and self.session ~= nil) then
+      return nil, GONE, sys.ECONNREFUSED
+    end
+    local wire: Wire? = nil
+    local why, errno: string?, integer? = nil, nil
+    if held ~= nil then
+      wire, why, errno = held()
+    else
+      wire, why, errno = connected(self.address, self.server)
+    end
+    if wire == nil then return nil, why!, errno! end
+    if self.ended then
+      wire:close()
+      return nil, GONE, sys.ECONNREFUSED
+    end
     local session = session_on(wire)
+    self.early = session
+    local _ <close> = Defer.new(function() self.early = nil end)
     local function attach_as(name: string): (function(tag: integer): string)
       return function(tag: integer): string
         return ninep.encode(ninep.Tattach, tag, { 0, ninep.NOFID, name, self.part, sys.geteuid() })
@@ -992,9 +1050,18 @@ local class Client is FileTree.Disk
     return session
   end
 
+  --- Ends each connection, and each call that waits for one. There is none after this.
+  function hang_up(self)
+    self.ended = true
+    local session, early, aside = self.session, self.early, self.aside
+    if session ~= nil then session:drop() end
+    if early ~= nil then early:drop() end
+    if aside ~= nil then aside:drop() end
+  end
+
   --- The connection that the caller has to use, if it was made.
   function its_session(self): Session?
-    return if apart then self.aside else self.session end
+    return if apart and self.held == nil then self.aside else self.session end
   end
 
   --- The connection of this process.
@@ -1002,7 +1069,7 @@ local class Client is FileTree.Disk
     while true do
       local session = self:its_session()
       if session ~= nil and not session.gone and session.pid == sys.getpid() then return session end
-      if apart then
+      if apart and self.held == nil then
         local begun, why, errno = self:begun()
         if begun == nil then return nil, why, errno end
         self.aside = begun
@@ -1432,7 +1499,7 @@ local class Client is FileTree.Disk
     if replies == nil then return nil, session, fid end
     local data = replies[3]!:str(1)
     -- A disk gives all that it has up to the end. A file that a service gives among those of the disk can have more.
-    local all_given = replies[2]!:int(21) == ninep.ON_DISK or is_steady(replies[2]!)
+    local all_given = is_on_disk(replies[2]!) or is_steady(replies[2]!)
     if data == "" or (all_given and #data < asked) or #data >= most then
       session:clunk(fid, true)
       return data
@@ -1445,7 +1512,7 @@ local class Client is FileTree.Disk
   --- Returns what the server opened, by its reply to the open and to a Tgetattr after that.
   function opened(self, session: Session, fid: integer, how: FileTree.How, opened: Message, attr: Message, beginning?: Message): FileTree.Open
     local steady = opened:int(2) ~= 0
-    local on_disk = attr:int(21) == ninep.ON_DISK
+    local on_disk = is_on_disk(attr)
     local open: Remote = {
       steady = steady, on_disk = self.on_disk and on_disk,
       is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, number = attr:int(4), locks = nil, known = look_of(attr),
@@ -1490,9 +1557,9 @@ local class Client is FileTree.Disk
   end
 end
 
-local function client(address: Net.Address | string, server: integer, part: string, on_disk: boolean): Client
+local function client(address: Net.Address | string, server: integer, part: string, on_disk: boolean, held?: function(): (Wire) | (nil, string, integer)): Client
   return {
-    address = address, server = server, part = part, on_disk = on_disk, session = nil, aside = nil,
+    address = address, held = held, server = server, part = part, on_disk = on_disk, session = nil, early = nil, ended = false, aside = nil,
     making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"), disk = nil, path_of = nil, counted = nil,
   }
 end
@@ -1500,6 +1567,13 @@ end
 local record ninep_client
   type Session = Session
   type Slot = Slot
+
+  --- The tree at the other end of a connection.
+  record Over
+    tree: FileTree.Tree
+    --- Closes the connection, and ends each call that waits for it.
+    hang_up: function()
+  end
 
   parks: function(): boolean
   wholly: function(does: function())
@@ -1534,6 +1608,80 @@ function ninep_client.over(conn: Net.Conn): (Session) | (nil, string, integer)
   local wire, why, errno = piped(conn)
   if wire == nil then return nil, why, errno end
   return session_on(wire)
+end
+
+--- Connects `tree`, one of [`ninep_client.new`] or [`ninep_client.tree_over`], and asks for its root. Returns nil and a Failure
+--- about `path` if that is refused, or takes longer than `timeout_ns`. Not in a coroutine that a task made.
+function ninep_client.reach(tree: FileTree.Tree, timeout_ns: integer, path: string): (true) | (nil, Failure)
+  if not (tree is Client) then return true end
+  local trouble: Failure? = nil
+  local late = false
+  Poll.within(function()
+    local task = Poll.spawn(function()
+      local made, why, errno = tree:connection()
+      if made == nil then trouble = Failure.of_errno(errno, why, path) end
+    end)
+    local over = false
+    -- A cancel does not end a write that the other end does not take, but the end of the connection does.
+    local function give_up()
+      if over then return end
+      over = true
+      tree:hang_up()
+      task:cancel()
+    end
+    -- Also if the calling task is killed.
+    local _ <close> = Defer.new(give_up)
+    local joined, unjoined = task:join(timeout_ns)
+    if joined ~= nil then
+      over = true
+      return
+    end
+    give_up()
+    Poll.shielded(function() local _, _ = task:join() end)
+    late = unjoined.kind == "timeout"
+    trouble = unjoined
+  end)
+  if late then
+    return nil, Failure.timeout("the program that serves these files did not answer in time", path)
+  end
+  local why = trouble
+  if why == nil then return true end
+  return nil, why
+end
+
+--- Ends the connections of `tree`, one of [`ninep_client.new`]. Each later call for a file fails.
+function ninep_client.hang_up(tree: FileTree.Tree)
+  if tree is Client then tree:hang_up() end
+end
+
+--- Returns what is served at the other end of the connection `stream`, whose bytes `held` gives.
+local function over(stream: Stream.Duplex, part: string, held: function(): (Wire) | (nil, string, integer)): ninep_client.Over
+  local made = client("", 0, part, false, held)
+  return { tree = made, hang_up = function()
+    made:hang_up()
+    -- It may not have been used.
+    local _, _ = stream:abort()
+  end }
+end
+
+--- Returns what is served at the other end of `conn`, in a task of [`Poll.run`]: the `part` of it, "" for the whole.
+function ninep_client.tree_over(conn: Net.Conn, part?: string): ninep_client.Over
+  return over(conn, part or "", function(): (Wire) | (nil, string, integer)
+    -- How long the program waits for one answer says nothing of files that are quiet.
+    conn:set_timeout(nil)
+    if not conn:turns() then return piped(conn) end
+    return plain(conn)!
+  end)
+end
+
+--- Returns what is served at the other end of `socket`, as [`ninep_client.tree_over`] does.
+function ninep_client.tree_over_websocket(socket: WebSocket.Socket, part: string): ninep_client.Over
+  return over(socket.conn, part, function(): (Wire) | (nil, string, integer)
+    local sockets = require("internal.cosmic.ninep_websocket")
+    local wire = sockets.client(socket)
+    if wire ~= nil then return wire end
+    return piped(sockets.bytes(socket))
+  end)
 end
 
 return ninep_client

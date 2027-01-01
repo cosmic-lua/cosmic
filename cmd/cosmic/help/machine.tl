@@ -13,6 +13,15 @@
 --- program that draws has 5 seconds to store its state and end, and another one is killed (status 137). Options come before the file, and
 --- `--` comes before a program that starts with one: `cosmic machine home.db -- -e 'print(1)'`.
 ---
+--- If the first of these words has a `/`, does not end in `.tl` and names an executable file, it is the first program itself, such as one that `cosmic build` made:
+--- `cosmic machine home.db /opt/notes serve`. A path that does not start with `/` begins in `/machine`.
+---
+--- With `--no-client`, the machine has no client, as a service of systemd has none: `cosmic machine --no-client home.db serve.tl`. It
+--- reads nothing from standard input after the keys, and the first program writes to the machine's standard output and standard error. There is no `/dev/draw`.
+--- The machine runs until the first program ends, and has its status. It passes SIGTERM, SIGINT and SIGHUP to the first program and its process group, and then
+--- waits for the first program, however long that takes. Then the commands of `/cmd` and what is left in that process group end. A program
+--- in a process group of its own goes on, unless the program that started it ends it.
+---
 --- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
 --- if it does not exist, and all words are the first program:
 ---
@@ -109,7 +118,7 @@ local function own_words(argv: {string}, from: integer): integer?
   while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" and argv[slot] ~= "--" do
     local word = argv[slot]!
     named = named or word == "--name" or word:sub(1, 7) == "--name="
-    slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+    slot = slot + (if word == "--encrypted" or word == "--no-client" or word:find("=", 1, true) ~= nil then 1 else 2 end)
   end
   if named then
     if argv[slot] == "--" then slot = slot + 1 end
@@ -123,11 +132,12 @@ end
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name> | <file>] [<word>...]",
+  usage = "[--encrypted] [--no-client] [--serve <name>] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [--name <name> | <file>] [<word>...]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
+    { line = "--no-client home.db serve.tl", about = "run serve.tl there as a service, until it ends or a signal arrives" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },
     { line = "--serve laptop home.db", about = "serve one client, and give your other programs all files of the machine at /n/laptop" },
     { line = "--name lab services.tl", about = "run services.tl in the machine lab, which has a disk, keys and services of its own" },
@@ -137,6 +147,7 @@ local command: Flags.Command = {
   rest = own_words,
   spec = {
     ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
+    ["--no-client"] = { about = "there is no client: run the first program until it ends, and pass it the signals" },
     ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
     ["--name"] = { value = "name", about = "the machine with this name, with a disk, keys and services of its own; takes no file" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },

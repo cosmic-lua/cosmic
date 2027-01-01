@@ -1,5 +1,6 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
+local Child = require("cosmic.child")
 local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
@@ -452,6 +453,13 @@ local function run(read: verb_spec.Read): integer
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it none")
   end
+  local server = read.line.set["--no-client"] == true
+  if server and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page already runs until a signal arrives: give it no --no-client")
+  end
+  if server and #program == 0 then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--no-client needs the first program, after the file of the disk: cosmic machine --no-client home.db serve.tl")
+  end
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
@@ -558,14 +566,29 @@ local function run(read: verb_spec.Read): integer
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
-  local guard <close> = assert(Signal.guard())
+  -- That of a server passes each one on, and serves its programs as before until the first has ended.
+  local guard <close> = assert(Signal.guard({ ends_waits = not server }))
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
+  -- How the first program of a server ended.
+  local ended: Child.Result? = nil
   Poll.run(function()
     local _ <close> = Defer.new(function() shares:close() end)
     local opened, unopened = shares:start()
     if opened == nil then
       troubles[1] = unopened
+      return
+    end
+    if server then
+      -- A signal that came before the program ends the machine alone.
+      if guard:count() > 0 then return end
+      local result, why = Machine.unattended(program, guard)
+      if result == nil then
+        troubles[1] = why
+        return
+      end
+      status = Child.shell_status(result)
+      ended = result
       return
     end
     -- Also if there is one already: a machine in a machine has a client of its own.
@@ -602,6 +625,15 @@ local function run(read: verb_spec.Read): integer
       Poll.closing(1)
     end
   end)
+  local result = ended
+  if result ~= nil then
+    -- What the guard caught went to the program, and the machine ends as that did: by its status, or by the same signal.
+    local _, _ = guard:release()
+    local signal = result.signal
+    if signal == sys.SIGHUP or signal == sys.SIGINT or signal == sys.SIGTERM then
+      local _, _ = sys.kill(sys.getpid(), signal!)
+    end
+  end
   local why = troubles[1]
   if why == nil then return status end
   if guard:count() > 0 then return bare.undone end
@@ -612,8 +644,8 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
-  passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, with `--no-client` by the signal that it passed on if its first program did, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  passthrough = "it serves until its client's stream ends, or its first program does, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
 }

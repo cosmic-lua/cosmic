@@ -300,8 +300,10 @@ reads ([`Directory.mount`] with `cache`,
 the programs here, and it serves them as a disk itself. It asks ahead for
 the folders and small files that a walk comes to. A volume tells its
 clients which files changed, in the reply to a request that waits, and
-the cache forgets those. Any other server is asked at each look and each
-open.
+the cache forgets those. So does [`cosmic.fs.srv`], which has the system
+watch each folder that was asked for
+([`internal/cosmic/name_watch.tl`]). Any other server is asked at each
+look and each open.
 
 The server also keeps the locks of files and those that SQLite takes of a
 database, by a Tlock. So all programs that have the volume, and the one
@@ -2732,6 +2734,7 @@ with the status `proposed`.
 [`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
+[`cosmic.fs.srv`]: ../cosmic/fs/srv.tl
 [`cosmic.html.markdown`]: ../cosmic/html/markdown.tl
 [`cosmic.html.tree`]: ../cosmic/html/tree.tl
 [`cosmic.html`]: ../cosmic/html.tl
@@ -2807,6 +2810,7 @@ with the status `proposed`.
 [`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/machine_sign_ins.tl`]: ../internal/cosmic/machine_sign_ins.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
+[`internal/cosmic/name_watch.tl`]: ../internal/cosmic/name_watch.tl
 [`internal/cosmic/ninep_client.tl`]: ../internal/cosmic/ninep_client.tl
 [`internal/cosmic/ninep_parts.tl`]: ../internal/cosmic/ninep_parts.tl
 [`internal/cosmic/ninep_server.tl`]: ../internal/cosmic/ninep_server.tl
