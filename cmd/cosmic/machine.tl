@@ -111,6 +111,11 @@ local function live_at_home(own: boolean): (true) | (nil, Failure)
   if cache ~= nil then assert(sys.setenv("XDG_CACHE_HOME", Fs.dirname(cache))) end
   local path = Env.read("PATH")
   assert(sys.setenv("PATH", HOME .. "/bin" .. (if path ~= nil and path ~= "" then ":" .. path else "" end)))
+  -- A machine in a machine keeps that of the computer.
+  local computers = Env.get("HOME")
+  if computers ~= nil and Env.get("COSMIC_HOST_HOME") == nil then
+    assert(sys.setenv("COSMIC_HOST_HOME", computers))
+  end
   assert(sys.setenv("HOME", HOME))
   if own then
     -- They lead to the keys and the services of the person. Without them, both are below the home.
