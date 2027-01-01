@@ -122,6 +122,8 @@ local class Kept is FileTree.Lockable
   mut locks?: FileTree.Lockable
   --- The same file as the server has it open, once that was needed.
   mut live?: FileTree.Open
+  --- What opens it there, for a file that is kept in pieces: one that is missing can then still be read once the file has no name.
+  mut opening?: Poll.Task
   --- Whether it may have changed since, so that `live` answers.
   mut moved: boolean
   --- The piece that a program reads next if it reads on, and how many it then gets.
@@ -150,8 +152,18 @@ local class Kept is FileTree.Lockable
     return self.live ~= nil
   end
 
-  --- Opens the file at the server, under the name that it has now.
+  --- Opens the file at the server if nothing did.
   function opens(self): (true) | (false, string, integer)
+    local opening = self.opening
+    if opening ~= nil and ninep_client.parks() then
+      local _, _ = opening:join()
+      self.opening = nil
+    end
+    return self:opens_now()
+  end
+
+  --- Opens the file at the server, under the name that it has now.
+  function opens_now(self): (true) | (false, string, integer)
     if self.live ~= nil or self.nameless then return true end
     local found, why, errno = self:opens_at(self.path)
     if found == nil then return false, why, errno end
@@ -870,10 +882,13 @@ local class Cache is FileTree.Disk
   function opened(self, path: string, node: Node, turn: integer, look: FileTree.Look, data: string?, live: FileTree.Open?): FileTree.Open
     local open: Kept = {
       is_dir = look.kind == "dir", cache = self, path = path, node = node, turn = turn, number = look.id or 0, its = look,
-      data = data, locks = nil, live = live, moved = false, nameless = false, next_piece = 0, stride = 1,
+      data = data, locks = nil, live = live, opening = nil, moved = false, nameless = false, next_piece = 0, stride = 1,
     }
     open.locks = open
     self.kept[open] = true
+    if data == nil and live == nil and look.size > LARGEST and look.kind == "file" then
+      open.opening = self:begin(function() local _, _, _ = open:opens_now() end)
+    end
     return open
   end
 
@@ -888,7 +903,7 @@ local class Cache is FileTree.Disk
       end
       local look = node.look
       if look ~= nil and look.kind == "link" then return nil, refused(sys.ELOOP) end
-      if look ~= nil and (look.kind == "dir" or node.data ~= nil) then
+      if look ~= nil and (look.kind == "dir" or node.data ~= nil or look.size > LARGEST) then
         return self:opened(path, node, node.turn, look, node.data, nil)
       end
       if look == nil then
