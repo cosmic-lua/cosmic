@@ -23,6 +23,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local agent_fixture = require("internal.build.agent_fixture")
 local Test = require("cosmic.test")
+local unix_socket = require("internal.build.unix_socket")
 local searchable = require("internal.build.searchable")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -125,6 +126,7 @@ end
 
 --- A chat with a label writes how it goes on with its session, held or not, and no tool has the label.
 local function test_a_chat_writes_how_it_begins_again(tmp: string)
+  unix_socket.skip_if_refused(tmp)
   assert(Env.set("XDG_STATE_HOME", tmp .. "/state"))
   local bodies: mut {string} = {}
   local replies: {Json.Value} = {
@@ -137,7 +139,7 @@ local function test_a_chat_writes_how_it_begins_again(tmp: string)
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
       body = agent_fixture.streamed(assert(Json.encode(replies[(#bodies - 1) % 2 + 1]!))) }
   end }, function(address: Net.Address)
-    local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
+    local files <close> = assert(Directory.listen(Net.unix(tmp .. "/prog.sock"), Programs.open()))
     local _mounted <close> = assert(Directory.mount("/prog", files.server!.listener.address))
     for i, more in ipairs({ { "--sandbox=write" }, { "--sandbox=write", "--auto" }, { "--sandbox=off" } }) do
       local label = "w" .. tostring(i)

@@ -389,6 +389,8 @@ local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
   assert(client_sees == me, tostring(why))
   local server_sees, server_why = p.accepted:peer_user()
   assert(server_sees == me, tostring(server_why))
+  local no_process, unsaid = p.accepted:peer_process()
+  assert(no_process == nil and tostring(unsaid):find("^net: peer_process") ~= nil, tostring(unsaid))
   -- Before the listener accepts, the far end is its owner's too.
   local early <close> = assert(Net.connect(p.server.address))
   local waiting, waiting_why = early:peer_user()
@@ -408,6 +410,7 @@ local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
   local client <close> = assert(Net.connect(server.address))
   local accepted <close> = assert(server:accept())
   assert(client:peer_user() == me and accepted:peer_user() == me)
+  assert(client:peer_process() == sys.getpid() and accepted:peer_process() == sys.getpid())
 end
 
 --- A peer that has closed its end names no user: Linux may list

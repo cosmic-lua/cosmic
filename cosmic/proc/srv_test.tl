@@ -7,13 +7,16 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
+local ninep_user = require("internal.cosmic.ninep_user")
 local Packed = require("internal.cosmic.packed")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local programs = require("internal.cosmic.programs")
 local Programs = require("cosmic.proc.srv")
 local sys = require("cosmic.sys")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local unix_socket = require("internal.build.unix_socket")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, loopback = { "127.0.0.1" } }
 
@@ -64,6 +67,7 @@ end
 --- A program writes how it begins again at `self`, and its starter finds that by the label, also after the files were served
 --- anew.
 local function test_how_a_program_begins_again(tmp: string)
+  unix_socket.skip_if_refused(tmp)
   assert(Env.set("XDG_STATE_HOME", tmp .. "/state"))
   local prog = tmp .. "/prog"
   local record_ <const> = '{"argv":["edit","a b"],"dir":"/home"}\n'
@@ -84,7 +88,7 @@ local function test_how_a_program_begins_again(tmp: string)
   end
   for round = 1, 2 do
     Poll.run(function()
-      local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
+      local files <close> = assert(Directory.listen(Net.unix(tmp .. "/prog.sock"), Programs.open()))
       local _mounted <close> = assert(Directory.mount(prog, files.server!.listener.address))
       if round == 1 then
         assert(run('{"dir": "/home", "argv": ["edit", "a b"], "more": 1}', "7"):find("^true"))
@@ -103,6 +107,42 @@ local function test_how_a_program_begins_again(tmp: string)
   end
 end
 
+--- A program whose number the system does not confirm has no `self`, and is not taken for the program with the number that it
+--- gives: here one that passes on what another sends, and one that comes over TCP.
+local function test_self_is_no_other_program(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  Poll.run(function()
+    local files <close> = assert(Directory.listen(Net.unix(tmp .. "/prog.sock"), Programs.open()))
+    local over_tcp <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
+    local near <close> = assert(Net.listen(Net.unix(tmp .. "/near.sock")))
+    local passes = Poll.spawn(function()
+      local client <close> = assert(near:accept())
+      local there <close> = assert(Net.connect(files.server!.listener.address))
+      local answers = Poll.spawn(function() local _, _ = Stream.copy(there, client) end)
+      local named = ninep_user.named("1")
+      while true do
+        local got, _ = client:read()
+        if got == nil or got == false then break end
+        assert(there:write(assert(named:take(got))))
+      end
+      answers:cancel()
+    end)
+    do
+      local direct <close> = assert(Directory.mount(tmp .. "/direct", files.server!.listener.address))
+      assert(assert(Fs.read(tmp .. "/direct/self/ctl")) == tostring(sys.getpid()) .. "\n")
+      direct:close()
+      for _, address in ipairs({ near.address, over_tcp.server!.listener.address }) do
+        local mounted <close> = assert(Directory.mount(tmp .. "/prog", address))
+        assert(Fs.stat(tmp .. "/prog/" .. tostring(sys.getpid()) .. "/status") ~= nil)
+        local text, why = Fs.read(tmp .. "/prog/self/ctl")
+        assert(text == nil and why.errno == sys.ENOENT, tostring(text))
+        mounted:close()
+      end
+    end
+    passes:cancel()
+  end)
+end
+
 --- Each system's own form.
 local function test_what_the_systems_say()
   local start = programs.of_macos(string.pack("<i4", 2) .. "/bin/sh\0\0\0\0sh\0\0A=b\0\0\0C=\0\0apple\0")
@@ -112,6 +152,7 @@ local function test_what_the_systems_say()
   local about = assert(programs.of_linux("7 (a) R 1 (b)) Z 3 5 5 0 -1", "a\0b c\0", "A=b\0", nil))
   assert(about.parent == 3 and about.group == 5 and about.ended and about.words[2] == "b c" and about.env[1] == "A=b")
   assert(programs.of_linux("", "", "") == nil)
+  assert(programs.own_number("Pid:\t70\nNSpid:\t70\t12\t1\nNSpgid:\t70\t9\n") == "1" and programs.own_number("Pid:\t70\n") == nil)
 end
 
 local function test_the_mounts_of_an_environment()

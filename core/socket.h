@@ -340,6 +340,15 @@ COSMIC_SYSCALL(peer, 1);
 COSMIC_SYSCALL(peer_user, 2);
 
 /*
+ * --- The process at the far end of a connected unix stream socket, by its id as this process sees it (SO_PEERCRED on Linux, LOCAL_PEERPID on macOS). On Linux it is the process that made the connection. It fails ESRCH for a process that this one's pid namespace does not have and for a socket with no such peer, as one over TCP on Linux.
+ * ---@param fd integer the connected descriptor
+ * ---@return integer|nil pid the process id, or nil on failure
+ * ---@return string error what went wrong, when pid is nil
+ * ---@return integer errno the error number, when pid is nil
+ */
+COSMIC_SYSCALL(peer_process, 1);
+
+/*
  * --- Whether the far end of a connected stream socket has gone: it has ended what it sends (closed, or shut its writing down) or the connection has failed (reset). Bytes it sent before its end, still unread, do not hide the end; bytes with no end after them say it is there. It reads nothing, waits for nothing and sends nothing. A descriptor that is no stream socket, or one the system cannot ask about, is gone: true unless the peer is plainly there.
  * ---@param fd integer the connected descriptor
  * ---@return boolean gone whether the far end has gone
