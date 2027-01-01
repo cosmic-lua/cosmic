@@ -98,6 +98,9 @@ local interface Lockable is Open
   lock: function(Lockable, how: string): (boolean) | (nil, string, integer)
   --- Goes to SQLite's lock level `level`, up or down.
   lock_database: function(Lockable, level: integer): (boolean) | (nil, string, integer)
+  --- Takes the lock to write the write-ahead log of the database (`part` 0), or to write it back to the database (1), or
+  --- lets go of it if not `takes`.
+  lock_log: function(Lockable, part: integer, takes: boolean): (boolean) | (nil, string, integer)
   --- Whether the database is locked at SQLite's level RESERVED or above.
   reserved: function(Lockable): (boolean) | (nil, string, integer)
 end

@@ -1758,6 +1758,35 @@ local function first_name(at: Place): string
   return at.whole
 end
 
+local record VolumeCalls
+  type Names = Space
+  --- Where a bind puts a directory among those that are at the same name.
+  enum Order
+    "before"
+    "after"
+  end
+end
+
+--- Returns what the names begin with of the files that take SQLite's locks for `files` ([`MountedFiles.Files`]), which can be
+--- "". The first call for a volume that no other program opens makes a folder for them. One in memory needs it only if this
+--- process `serves` it. All programs must lock in the same way, so the answer stays as it is.
+function VolumeCalls.beside(files: Files, serves: boolean): string
+  local known = files.beside
+  if known ~= nil then return known end
+  local prefix = ""
+  -- The programs of a page have no memory in common, and no locks.
+  if not Wasm.here and (serves or files.log ~= nil) then
+    local folder, _, _ = place(Fs.temp_dir(), "follow")
+    -- SQLite opens the files itself, and does not find them in a volume.
+    if folder ~= nil and folder.files == nil then
+      local made, _, _ = real.mkdtemp(folder.path .. "/cosmic-locks-XXXXXX")
+      if made ~= nil then prefix = made .. "/" end
+    end
+  end
+  files.beside = prefix
+  return prefix
+end
+
 --- The file calls of SQLite, for a database that is a file of a volume. `path` is given what the program says, and the others
 --- what `path` answered.
 local databases: Raw.FileCalls = {
@@ -1785,13 +1814,20 @@ local databases: Raw.FileCalls = {
   beside = function(fd: integer): string?
     local open = opened[fd]
     if open == nil then return nil end
-    local locks = open.files.locks
-    if open.files.snapshot ~= nil then return "r" end
-    return if locks == nil then "m" else "s" .. locks .. tostring(open.id) .. "-db" end
+    local files = open.files
+    if files.snapshot ~= nil then return "r" end
+    if files.locks ~= nil then return "s" .. files.locks! .. tostring(open.id) .. "-db" end
+    local at = VolumeCalls.beside(files, false)
+    return if at == "" then "m" else "b" .. at .. tostring(files:number_of(open.id)) .. "-db" end
   end,
   close = function(fd: integer): boolean
     local open = opened[fd]
-    if open ~= nil then local _, _, _ = open.files:lock_database(open.id, fd, 0) end
+    if open ~= nil then
+      for part = 0, 1 do
+        local _, _, _ = open.files:lock_log(open.id, fd, part, false)
+      end
+      local _, _, _ = open.files:lock_database(open.id, fd, 0)
+    end
     local name = names[fd]
     closed = if open ~= nil and name ~= nil then { files = open.files, id = open.files:number_of(open.id), path = name } else nil end
     names[fd] = nil
@@ -1827,6 +1863,17 @@ local databases: Raw.FileCalls = {
     if open.files.snapshot ~= nil then return 1 end
     local got, _, _ = open.files:lock_database(open.id, fd, level)
     return if got == nil then nil elseif got then 1 else 0 end
+  end,
+  log_lock = function(fd: integer, part: integer, takes: integer): integer?
+    local open = opened[fd]
+    if open == nil then return nil end
+    local got, _, _ = open.files:lock_log(open.id, fd, part, takes == 1)
+    return if got == nil then nil elseif got then 1 else 0 end
+  end,
+  steady = function(fd: integer, steady: integer): boolean
+    local open = opened[fd]
+    if open ~= nil and open.files.steady ~= nil then open.files:steady(open.id, steady == 1) end
+    return true
   end,
   reserved = function(fd: integer): integer?
     local open = opened[fd]
@@ -1994,15 +2041,6 @@ local function uninstall()
   sys.watch_add = real.watch_add -- checked: field_fixed
   sys.watch_remove = real.watch_remove -- checked: field_fixed
   sys.watch_read = real.watch_read -- checked: field_fixed
-end
-
-local record VolumeCalls
-  type Names = Space
-  --- Where a bind puts a directory among those that are at the same name.
-  enum Order
-    "before"
-    "after"
-  end
 end
 
 --- Whether `fd` is a file of a volume.
@@ -2974,6 +3012,10 @@ function VolumeCalls.close(files: Files)
     local one = opened[fd]
     opened[fd] = nil
     if one ~= nil then local _, _, _ = release(one) end
+  end
+  local prefix = files.beside
+  if files.here and prefix ~= nil and prefix ~= "" then
+    local _, _ = real.remove_tree(prefix:sub(1, -2))
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do

@@ -1,10 +1,11 @@
 --- Child program for cosmic/volume_database_test.tl and internal/cosmic/volume_server_test.tl, built as a main with
 --- [`Fake.build`]:
---- - `add PATH TIMES` counts up in the database at PATH, using one transaction per increment.
+--- - `add PATH TIMES PAGES` counts up in the database at PATH, using one transaction per increment. With PAGES, a log of more
+---   pages goes back to the database.
 --- - `stop PATH` is killed inside a transaction whose first pages are in the file.
 --- - `play DIRECTORY` plays the statements of its input there, and prints what they answered.
 --- - `beside PATH` uses the database at PATH while tasks write long files beside it.
---- - `log PATH` writes a database at PATH that has a write-ahead log, alone and then as one of several.
+--- - `log PATH` writes a database at PATH that has a write-ahead log, alone and then beside another connection.
 --- - `hold PATH HOW` takes the lock HOW of the file at PATH, prints a line, and ends at the end of its input.
 --- - `after PROGRAM PATH` has the program PROGRAM take the lock and end, and takes it at once after, many times.
 --- - `waits PATH MS` waits MS for the lock, and prints `got` or the name of the errno.
@@ -76,9 +77,8 @@ local function main(words: {string}): integer
       assert(alone:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
       assert(is_refused(path))
     end
-    -- Nothing here is the memory that the readers of such a log share.
-    assert(is_refused(path))
-    local again <close> = assert(Sqlite.open(path, { writable = true, exclusive = true }))
+    local again <close> = assert(Sqlite.open(path, { writable = true }))
+    assert(not is_refused(path))
     assert(volume_database_play.answer(again, "SELECT t FROM a") == "one")
     return 0
   elseif words[1] == "hold" then
@@ -104,6 +104,7 @@ local function main(words: {string}): integer
   end
   local db <close> = assert(Sqlite.open(path, { writable = true }))
   if words[1] == "add" then
+    if words[4] ~= nil then assert(db:exec("PRAGMA wal_autocheckpoint = " .. words[4]!)) end
     for _ = 1, assert(math.tointeger(tonumber(words[3]!))) do
       assert(db:run("UPDATE counted SET n = n + 1"))
     end

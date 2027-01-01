@@ -261,6 +261,8 @@ local class VolumeFiles is MountedFiles.Files
   --- SQLite's lock levels of each database that is a file here, by descriptor, or by a number below 0 of who
   --- has it open in another program ([`./internal/cosmic/volume_tree.tl`]), where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
+  --- Who has each lock of a database's write-ahead log, by twice the number of the database and the part.
+  log_locks: mut {integer: integer}
   --- Whether the change that is made found files with no name for [`sweep`].
   mut unswept: boolean
   sweeping: Sweep
@@ -905,6 +907,18 @@ local class VolumeFiles is MountedFiles.Files
     return true
   end
 
+  function lock_log(self, id: integer, fd: integer, part: integer, takes: boolean): (boolean) | (nil, string, integer)
+    local key = 2 * id + part
+    local holder = self.log_locks[key]
+    if holder ~= nil and holder ~= fd then return not takes end
+    if takes then
+      self.log_locks[key] = fd
+    else
+      self.log_locks[key] = nil
+    end
+    return true
+  end
+
   function reserved(self, id: integer): (boolean) | (nil, string, integer)
     for _, level in pairs(self.database_locks[id] or {}) do
       if level >= RESERVED then return true end
@@ -946,7 +960,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, store = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, store = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, log_locks = {}, beside = nil, opens = {}, claims = {}, steady = nil, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

@@ -330,6 +330,10 @@ local class ServedFiles is MountedFiles.Files
     return nil, refused(sys.EOPNOTSUPP)
   end
 
+  function lock_log(self, _: integer, _: integer, _: integer, _: boolean): (boolean) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
   function reserved(self, _: integer): (boolean) | (nil, string, integer)
     return nil, refused(sys.EOPNOTSUPP)
   end
@@ -344,7 +348,7 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
   return {
     tree = tree,
     served = served,
-    here = here,
+    here = here, beside = "", steady = nil,
     takes_locks = false,
     device = (3 << 60) | FileTree.number_of(served or ""),
     whole = nil, store = nil, locks = nil,
@@ -383,9 +387,10 @@ local function address_of(fields: {string}): (Net.Address | string, integer)
   return address, math.tointeger(tonumber(fields[4])) or 0
 end
 
---- What names the disk that the process `server` serves at `address`, for other processes.
-function Module.of_disk(address: Net.Address, server: integer): string
-  return Packed.pack({ "disk", named(address, server) })
+--- What names the disk that the process `server` serves at `address`, for other processes. `beside` is as
+--- [`MountedFiles.Files`] has it.
+function Module.of_disk(address: Net.Address, server: integer, beside: string): string
+  return Packed.pack({ "disk", named(address, server), beside })
 end
 
 --- The files of `tree`, which this process, whose number is `server`, serves at `address` to others.
@@ -415,7 +420,7 @@ function Module.at(served: string): MountedFiles.Files
   if fields[1] == "services" then return Module.services(fields[2]!) end
   if fields[1] == "disk" then
     local address, server = address_of(Packed.unpack(fields[2]!))
-    return disk_files.new(ninep_client.disk(address, server), served)
+    return disk_files.new(ninep_client.disk(address, server), served, fields[3] or "")
   end
   local address, server = address_of(fields)
   return Module.away(address, server, fields[5])

@@ -402,7 +402,7 @@ local function fuzz_a_part_of_a_served_volume_answers_as_a_disk_does(tmp: string
           local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
           local served = assert(volume_server.serve(files, listener))
           local between = ninep_limiter.start(listener.address, { { "/beside/none", "/above/part" } })
-          local away = served_files.at(served_files.of_disk(between.address, sys.getpid()))
+          local away = served_files.at(served_files.of_disk(between.address, sys.getpid(), files.beside!))
           volume_calls.adopt(away, mounted, mounted, "/above/part")
           return function()
             volume_calls.close(away)

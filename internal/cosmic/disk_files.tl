@@ -43,8 +43,11 @@ local record Handle
   --- Whether it has a lock, and the level of SQLite's.
   mut locked: boolean
   mut level: integer
-  --- What was read of a database last, and where it begins. It is right for as long as SQLite's lock is held, as nobody else
-  --- writes meanwhile; "" without one.
+  --- Which locks of its write-ahead log it has, as bits.
+  mut log_locks: integer
+  --- Whether nobody else changes the bytes of a database that are read now, by a lock of SQLite's.
+  mut steady: boolean
+  --- What was read of a database last, and where it begins. It is right for as long as the file is steady; "" if it is not.
   mut ahead: string
   mut ahead_at: integer
 end
@@ -175,7 +178,7 @@ local class DiskFiles is MountedFiles.Files
   --- Counts `open`, the file at `path`, as a new open file.
   function hold(self, path: string, open: FileTree.Open?, reads: boolean): integer
     self.last = self.last - 1
-    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0, locked = false, level = 0, ahead = "", ahead_at = 0 }
+    self.handles[self.last] = { path = path, open = open, starts = open == nil, reads = reads, users = 0, locked = false, level = 0, log_locks = 0, steady = false, ahead = "", ahead_at = 0 }
     return self.last
   end
 
@@ -238,7 +241,7 @@ local class DiskFiles is MountedFiles.Files
     local open, why, errno = self:opened(id)
     if open == nil then return nil, why, errno end
     local handle = self.handles[id]!
-    if handle.level == 0 then return open:read(at, count) end
+    if not handle.steady then return open:read(at, count) end
     local from, ends = at - handle.ahead_at, handle.ahead_at + #handle.ahead
     if from >= 0 and at + count <= ends then return handle.ahead:sub(from + 1, from + count) end
     -- Who reads on from where the last read ended gets twice as much as that, so that a long scan takes few waits.
@@ -372,7 +375,28 @@ local class DiskFiles is MountedFiles.Files
     local got, lock_why, lock_errno = locks:lock_database(level)
     if got == nil then return nil, lock_why, lock_errno end
     if got then handle!.level = level end
-    if level == 0 then handle!.ahead = "" end
+    if self.beside == "" then self:steady(id, level > 0) end
+    return got
+  end
+
+  function steady(self, id: integer, steady: boolean)
+    local handle = self.handles[id]
+    if handle == nil then return end
+    handle.steady = steady
+    handle.ahead = ""
+  end
+
+  function lock_log(self, id: integer, _: integer, part: integer, takes: boolean): (boolean) | (nil, string, integer)
+    local handle = self.handles[id]
+    local bit = 1 << part
+    if not takes and (handle == nil or (handle.log_locks & bit) == 0) then return true end
+    local locks, why, errno = self:locks_of(id)
+    if locks == nil then return nil, why, errno end
+    local got, lock_why, lock_errno = locks:lock_log(part, takes)
+    if got == nil then return nil, lock_why, lock_errno end
+    if got then
+      handle!.log_locks = if takes then handle!.log_locks | bit else handle!.log_locks & ~bit end
+    end
     return got
   end
 
@@ -386,11 +410,12 @@ end
 local record disk_files
 end
 
---- Returns the files of `disk`, which the text `served` names for another process.
-function disk_files.new(disk: FileTree.Disk, served: string): MountedFiles.Files
+--- Returns the files of `disk`, which the text `served` names for another process. `beside` is as [`MountedFiles.Files`] has
+--- it.
+function disk_files.new(disk: FileTree.Disk, served: string, beside: string): MountedFiles.Files
   local made: DiskFiles = {
     disk = disk, served = served, here = false, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
-    log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
+    log = nil, beside = beside, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
     handles = {}, last = 0,
   }
   return made

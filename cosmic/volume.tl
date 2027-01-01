@@ -40,7 +40,9 @@
 ---     print(Volume.open("safe.db"))  -- nil, and that it is encrypted
 ---
 --- A file in a volume can be a SQLite database. [`cosmic.sqlite`] opens it by path from several programs at a time,
---- including in write-ahead mode (except for an in-memory or exclusive volume). Close the database before unmounting the volume.
+--- including in write-ahead mode (except for an in-memory volume). Close the database before unmounting the volume. On the disk of
+--- `cosmic machine FILE`, use that mode ([`Sqlite.OpenOptions.wal`]) for a database with many short transactions: a read then
+--- asks the machine nothing, and a commit asks little. In a web page, only an exclusive open reads a database in that mode.
 --- If a database is open when the volume restores a snapshot, it still reads as it was. Reopen it to read the
 --- restored state.
 ---

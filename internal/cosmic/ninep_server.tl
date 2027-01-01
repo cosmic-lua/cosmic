@@ -867,6 +867,8 @@ local class Session
       got, why, errno = locks:lock(if kind == ninep.LOCK_SHARED then "shared" elseif kind == ninep.LOCK_EXCLUSIVE then "exclusive" else "unlock" end)
     elseif level ~= nil then
       got, why, errno = locks:lock_database(level)
+    elseif (start == ninep.LOG or start == ninep.LOG + 1) and length == 1 and (kind == ninep.LOCK_EXCLUSIVE or kind == ninep.LOCK_NONE) then
+      got, why, errno = locks:lock_log(start - ninep.LOG, kind == ninep.LOCK_EXCLUSIVE)
     else
       self:refuse(tag, EINVAL, "only a whole file is locked, or the bytes that SQLite locks in a database")
       return

@@ -369,8 +369,6 @@ local function fuzz_a_served_database_answers_as_on_the_disk(tmp: string): Fuzz.
     gen = gen,
     check = function(input: string): boolean, string
       runs = runs + 1
-      -- Programs share no write-ahead log of a database that is served.
-      local said = input:gsub("= wal", "= delete")
       local there = ""
       Poll.run(function()
         local volume <close> = assert(Volume.memory())
@@ -378,11 +376,11 @@ local function fuzz_a_served_database_answers_as_on_the_disk(tmp: string): Fuzz.
         -- The sandbox of a test that draws inputs has no socket with a path, which is what volume_server.tl listens at by itself.
         local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
         local served <close> = assert(volume_server.serve(volume.files, listener))
-        local ran = assert(Child.run({ program, "play", tmp .. "/s/d" }, { input = said, stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+        local ran = assert(Child.run({ program, "play", tmp .. "/s/d" }, { input = input, stdout = "capture", stderr = "capture", timeout_ns = LONG }))
         there = ran.stdout! .. ran.stderr!
         assert(served.files == volume.files)
       end)
-      local here = volume_database_play.play(("%s/d%d"):format(tmp, runs), said)
+      local here = volume_database_play.play(("%s/d%d"):format(tmp, runs), input)
       return there == here, there .. "\n\nbut on the disk\n" .. here
     end,
   })

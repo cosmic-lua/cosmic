@@ -33,6 +33,10 @@ local interface Files
   locks: string?
   --- The file that holds the last commits; nil in memory.
   log: string?
+  --- What the names of the files of the system begin with that take SQLite's locks where `locks` is nil: each program that
+  --- opens a database here has those too. "" where the locks are only those of [`lock_database`]; nil where no program has
+  --- opened one yet ([`./internal/cosmic/volume_calls.tl`]).
+  mut beside: string?
   --- The database's own file, absolute and with no link on the way; nil for one in memory.
   source: string?
   --- The snapshot that these are the files of, which nothing changes; nil for those of today.
@@ -110,10 +114,16 @@ local interface Files
   resize: function(Files, id: integer, size: integer): (true) | (false, string, integer)
   --- The number in [`Node`] of the open file `id`.
   number_of: function(Files, id: integer): integer
-  --- Whether `owner` gets the lock `how` of the open file `id`. This and the next two are for files with no `locks`.
+  --- Whether `owner` gets the lock `how` of the open file `id`. This and the next three are for files with no `locks`.
   lock: function(Files, id: integer, owner: Holder, how: string): (boolean) | (nil, string, integer)
   --- Whether the descriptor `fd` gets SQLite's lock `level` on the database `id`, or goes down to it.
   lock_database: function(Files, id: integer, fd: integer, level: integer): (boolean) | (nil, string, integer)
+  --- Says whether nobody else changes the bytes of the open file `id` that are read from now on, so that more can be read at
+  --- once than is asked for. Nil where that is no faster.
+  steady?: function(Files, id: integer, steady: boolean)
+  --- Whether the descriptor `fd` gets a lock of the write-ahead log of the database `id`, or lets go of it if not `takes`:
+  --- the one to write the log (`part` 0), or to write it back to the database (1).
+  lock_log: function(Files, id: integer, fd: integer, part: integer, takes: boolean): (boolean) | (nil, string, integer)
   --- Whether some descriptor has SQLite's lock RESERVED or above on the database `id`.
   reserved: function(Files, id: integer): (boolean) | (nil, string, integer)
 end
