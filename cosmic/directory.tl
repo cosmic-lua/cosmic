@@ -65,6 +65,7 @@ local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Mounts = require("internal.cosmic.mounts")
+local ninep_address = require("internal.cosmic.ninep_address")
 local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
@@ -591,7 +592,8 @@ local function mounted(files: served_files.ServedFiles, directory: string): (Dir
 end
 
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this
---- program and those that it starts. For the files of [`Directory.accept`], `address` is a `ws://` or `wss://` URL, which
+--- program and those that it starts. `address` can also be a URL. `tcp://HOST:PORT` is a server at a host with a name, which each
+--- connection looks up ([`Net.dial`]). For the files of [`Directory.accept`], it is a `ws://` or `wss://` URL, which
 --- [`WebSocket.connect`] opens, or in a web page the browser. The programs that this one starts can read the URL.
 ---
 --- What is there already is hidden meanwhile, and the directories above it need not be there. Each program connects at its
@@ -603,6 +605,7 @@ end
 ---     local notes <close> = assert(Directory.mount("/tmp/notes", Net.unix("/tmp/notes.sock")))
 ---     print(assert(Fs.read("/tmp/notes/today")))
 ---     local far <close> = assert(Directory.mount("/tmp/far", "wss://notes.example.com/files"))
+---     local near <close> = assert(Directory.mount("/tmp/near", "tcp://notes.example.com:564"))
 function Directory.mount(directory: string, address: Net.Address | string, options?: Directory.MountOptions): (Directory.Served) | (nil, Failure)
   local part = if options ~= nil then options.part else nil end
   -- A part that is empty by mistake must not be the whole.
@@ -616,9 +619,8 @@ function Directory.mount(directory: string, address: Net.Address | string, optio
   end
   local named = address
   if address is string then
-    if address:lower():match("^wss?://") == nil then
-      error("directory: the address of a mount is a Net.Address, or a URL with ws:// or wss://", 2)
-    end
+    local trouble = ninep_address.trouble(address)
+    if trouble ~= nil then error("directory: " .. trouble, 2) end
   else
     local path = address.path
     -- A program that this one starts can have another directory.

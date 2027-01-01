@@ -88,6 +88,7 @@ socket, or a URL for a program on another computer:
 ```text
 mount ~/.local/state/cosmic/srv/notes.sock /n/notes
 mount wss://notes.example.com/files /n/far
+mount tcp://notes.example.com:564 /n/near
 cat /n/far/today
 ```
 

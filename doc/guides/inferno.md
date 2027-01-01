@@ -136,7 +136,8 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - `>{cmd}` waits for the end of its block.
 - `bind`, `mount` and `unmount` take no options, and a bind or a mount
   takes the place of what was there. The address of a `mount` is the path
-  of a socket or a `ws://` or `wss://` URL.
+  of a socket, or a URL: `tcp://HOST:PORT` for `tcp!HOST!PORT`, `ws://` or
+  `wss://`.
 - A part of a pipeline and a command with `&` have names of their own
   from the start, without `pctl forkns`. `pctl` has no other word.
 - `${pipe}` and `unload` are not there.

@@ -220,7 +220,7 @@ local function test_a_file_has_the_names_of_each_shell()
   prints({ "sh", "-c", "echo $?; cat n/f" }, at .. "1: a line begins with bind, mount or unmount, not `ls`\n" ..
       at .. "2: `a` is not an absolute path: begin it with /\n" .. at .. "3: a quote has no end\n" ..
       "bind: /nope-1 at /b: No such file or directory\n" .. at .. "4: this line failed\n" ..
-      "mount: a://b: an address is a URL with ws:// or wss://, or the path of a service's socket\n" .. at .. "5: this line failed\n0\ntext\n")
+      "mount: a://b: the address is not a URL with tcp://, ws:// or wss://\n" .. at .. "5: this line failed\n0\ntext\n")
 end
 
 --- Listens in `dir` at a socket that gives no answer, which a line of the file waits for.
