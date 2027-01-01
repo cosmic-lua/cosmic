@@ -12,6 +12,7 @@
 ---     assert(Keys.keep(path, "openai", "sk-..."))
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
+local configuration = require("internal.cosmic.configuration")
 local Auth = require("cosmic.agent.auth")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -37,13 +38,7 @@ Keys.GITHUB = "github"
 --- Returns the path to the keys file in the user's configuration directory from `env`, or nil if `env` has no home
 --- directory.
 function Keys.path(env: function(string): string?): string?
-  local base = env("XDG_CONFIG_HOME") or ""
-  if base:sub(1, 1) ~= "/" then
-    local home = env("HOME") or ""
-    if home:sub(1, 1) ~= "/" then return nil end
-    base = home .. "/.config"
-  end
-  return base .. "/cosmic/agent-keys.json"
+  return configuration.path(env, "agent-keys.json")
 end
 
 --- Returns the keys in `path` by provider, or an empty table if `path` does not exist. Fails if `path` cannot be read

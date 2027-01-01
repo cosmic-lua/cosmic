@@ -208,6 +208,14 @@ local function test_a_prompt_that_offers_run_lists_the_modules_a_snippet_may_req
   assert(Prompt.build("/w", {}, { tools = { run }, modules = "" }):find("cosmic_modules", 1, true) == nil)
 end
 
+local function test_a_prompt_tells_the_modules_that_need_no_require()
+  local run = assert(Tools.find(Tools.all(), "run"))
+  local told = Prompt.build("/w", {}, { tools = { run }, modules = "", loads = { "cosmic", ".", "Window=lib.window" } })
+  assert(told:find("- A snippet has Window without a require; a file you write requires it: local Window = " ..
+      "require(\"lib.window\")\n", 1, true) ~= nil, told)
+  assert(Prompt.build("/w", {}, { tools = { run }, modules = "" }):find("without a require", 1, true) == nil)
+end
+
 --- Given no modules, a prompt that offers run reads them from this binary's docs; where they cannot be read, as under
 --- this test's store, it lists none rather than raise (internal/build/agent_modules_tool_test.tl reads a built binary's).
 local function test_a_prompt_whose_binary_withholds_its_docs_lists_no_modules()
