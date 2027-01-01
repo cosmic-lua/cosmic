@@ -58,6 +58,9 @@ Names of directories
   bind old new     has directory old at new too; bind dir / is a new root
   bind -b old new  has the names of both, old's first; -a has them last
   bind -bc old new also makes new files in old
+  mount addr path [part]
+                   has the files of a service there; addr is the path of
+                   its socket, or a URL with ws:// or wss://
   unmount path     takes what is mounted there
   @{pctl forkns; bind a b; cmd}          for these commands alone
 

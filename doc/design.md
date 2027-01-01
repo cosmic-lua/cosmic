@@ -265,7 +265,9 @@ together, so a small read is one trip of four messages. A task that
 waits for a reply is parked, and a read can wait for as long as the
 server has nothing to say. A client and a server that agree on the
 version `9P2000.L.cosmic` differ from the standard in one thing: a
-refusal carries the words of the function that refused. A web server
+refusal carries the words of the function that refused. The server also
+answers plain 9P2000 (Styx), for the clients of Plan 9, of Inferno and of
+most Go programs. A web server
 can give the same files to other computers, as the bytes of a WebSocket
 ([`internal/cosmic/ninep_websocket.tl`]).
 

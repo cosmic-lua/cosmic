@@ -1,6 +1,6 @@
 --- Internal: serves a tree of files ([`./internal/cosmic/file_tree.tl`]) to each connection of a listener, in 9P2000.L
---- ([`./internal/cosmic/ninep.tl`]). [`./internal/cosmic/ninep_client.tl`] is one other end, and any client of 9P2000.L is
---- another.
+--- or plain 9P2000, as the client asks ([`./internal/cosmic/ninep.tl`]). [`./internal/cosmic/ninep_client.tl`] is one other
+--- end, and any client of either is another.
 ---
 --- The requests on one fid are answered in their order, so a client can send a walk, an open and a read together. Those on
 --- other fids are answered meanwhile. A read of a file that can hold more later has a task of its own: it can wait for as
@@ -24,7 +24,11 @@ local type Message = ninep.Message
 local type Tree = FileTree.Tree
 
 --- Linux's errnos that a reply needs.
-local EIO <const>, EBADF <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 5, 9, 22, 71, 95
+local ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 2, 5, 9, 20, 22, 71, 95
+
+--- The words of ENOENT for a plain client. The programs of Plan 9 and Inferno look for these words: Inferno's shell goes on to
+--- its next directory of programs at them alone.
+local NOT_THERE <const> = "file does not exist"
 
 --- A request with no reply yet.
 local record Request
@@ -57,6 +61,8 @@ local record Lane
   mut root: string
   --- The files for the user that its attach named; nil before that.
   mut tree?: Tree
+  --- The name of that user.
+  mut user: string
   mut open?: FileTree.Open
   --- Whether the client said that what it wrote is a part, by a write at an offset below 0.
   mut lacks: boolean
@@ -67,6 +73,10 @@ local record Lane
   mut version: integer
   --- The entries of an open directory, made at its first Treaddir.
   mut entries?: {ninep.Entry}
+  --- The stats of an open directory, made at a plain client's read at 0, how many of them it has, and their bytes.
+  mut stats: {string}
+  mut stats_read: integer
+  mut stats_bytes: integer
 end
 
 --- The version of the last steady file that was opened: each can hold other bytes than the one before.
@@ -79,6 +89,27 @@ local function qid_of(path: string, look: FileTree.Look, version?: integer): nin
     version = version or 0,
     path = FileTree.number_of(path),
   }
+end
+
+--- Returns when `look` says that the file changed last, in nanoseconds since 1970.
+local function changed_at(look: FileTree.Look): integer
+  return look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+end
+
+--- The most bytes of a user's name in a stat. A stat holds the name three times, and has to fit in a message.
+local USER_BYTES <const> = 255
+
+--- Returns the stat of a file with the qid `qid` that is as `look` says, by the name `name`, for a client of the user
+--- `user`.
+local function stat_of(name: string, qid: ninep.Qid, look: FileTree.Look, user: string): string
+  local seconds = math.min(math.max(changed_at(look) // 1000000000, 0), 0xfffffffe)
+  local kind = if look.kind == "dir" then ninep.DMDIR elseif look.grows == true then ninep.DMAPPEND else 0 end
+  local owner = user:sub(1, USER_BYTES)
+  return ninep.stat({
+    type = 0, dev = 0, qid = qid, mode = kind | look.mode,
+    atime = seconds, mtime = seconds, length = if look.kind == "dir" then 0 else look.size end,
+    name = name, uid = owner, gid = owner, muid = owner,
+  })
 end
 
 --- Returns `path` with the step `name`; nil for one that is no name.
@@ -103,6 +134,8 @@ local class Session
   --- Whether a version was agreed on, and whether a failure goes with its words.
   mut agreed: boolean
   mut worded: boolean
+  --- Whether the version is plain 9P2000.
+  mut plain: boolean
   mut lanes: mut {integer: Lane}
   --- The requests with no reply yet, by tag.
   mut pending: mut {integer: Request}
@@ -115,18 +148,29 @@ local class Session
   idle: Poll.Notifier
   mut ended: boolean
 
+  --- Returns the qid of the file at `path`. A plain client sees in it that a file only grows.
+  function qid_of(self, path: string, look: FileTree.Look, version?: integer): ninep.Qid
+    local qid = qid_of(path, look, version)
+    if not self.plain or look.grows ~= true then return qid end
+    return { type = qid.type | ninep.QTAPPEND, version = qid.version, path = qid.path }
+  end
+
   function say(self, frame: string)
     self.out[#self.out + 1] = frame
     self.news:notify_one()
   end
 
   function reply(self, kind: integer, tag: integer, values: {ninep.Value})
-    self:say(ninep.encode(kind, tag, values))
+    self:say(ninep.encode(kind, tag, values, self.plain))
   end
 
   --- Refuses the request `tag` with Linux's errno `ecode`.
   function refuse(self, tag: integer, ecode: integer, why?: string)
-    if self.worded then
+    if self.plain then
+      local words = why or sys.errno_message(ninep.from_linux(ecode))
+      if ecode == ENOENT and words == sys.errno_message(sys.ENOENT) then words = NOT_THERE end
+      self:reply(ninep.Rerror, tag, { words:sub(1, 1024) })
+    elseif self.worded then
       self:reply(ninep.Rerror, tag, { (why or sys.errno_message(ninep.from_linux(ecode))):sub(1, 1024), ecode })
     else
       self:reply(ninep.Rlerror, tag, { if ecode == 0 then EIO else ecode end })
@@ -150,6 +194,7 @@ local class Session
   function shut(self, lane: Lane, keeps: boolean): (true) | (false, string, integer)
     local open, whole = lane.open, keeps and not lane.lacks
     lane.open, lane.path, lane.entries, lane.lacks = nil, nil, nil, false
+    lane.stats, lane.stats_read, lane.stats_bytes = {}, 0, 0
     lane.reads_it, lane.writes_it = false, false
     if open == nil then return true end
     return open:close(whole)
@@ -208,10 +253,10 @@ local class Session
         end
         return
       end
-      local qid = qid_of(step!, look)
+      local qid = self:qid_of(step!, look)
       qids[#qids + 1], path = qid, step!
     end
-    lane.path, lane.root, lane.tree = path, from.root, tree
+    lane.path, lane.root, lane.tree, lane.user = path, from.root, tree, from.user
     self:say(ninep.walked(message.tag, qids))
   end
 
@@ -238,8 +283,8 @@ local class Session
       self:failed(message.tag, why, errno)
       return
     end
-    lane.path, lane.root, lane.tree = path, path, tree
-    local qid = qid_of(path, look)
+    lane.path, lane.root, lane.tree, lane.user = path, path, tree, user
+    local qid = self:qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
 
@@ -256,6 +301,22 @@ local class Session
       appends = (flags & ninep.O_APPEND) ~= 0,
       empties = (flags & ninep.O_TRUNC) ~= 0,
     }
+    if (flags & ninep.O_DIRECTORY) ~= 0 then
+      -- A program that asks for names opens no file.
+      local there, there_why, there_errno = tree:look(path)
+      if there == nil then
+        self:failed(message.tag, there_why, there_errno)
+        return
+      elseif there.kind ~= "dir" then
+        self:refuse(message.tag, ENOTDIR)
+        return
+      end
+    end
+    self:opens(lane, tree, path, how, message)
+  end
+
+  --- Opens the file at `path` as `how` says, and answers `message`, whose reply has the next type.
+  function opens(self, lane: Lane, tree: Tree, path: string, how: FileTree.How, message: Message)
     local open, why, errno = tree:open(path, how)
     if open == nil then
       self:failed(message.tag, why, errno)
@@ -270,8 +331,8 @@ local class Session
     if look.steady then last_version = last_version % 0xffffffff + 1 end
     lane.reads_it, lane.writes_it = how.reads, how.writes
     lane.open, lane.version = open, if look.steady then last_version else 0 end
-    local qid = qid_of(path, look, lane.version)
-    self:reply(ninep.Rlopen, message.tag, { qid.type, qid.version, qid.path, self.msize - ninep.HEAD })
+    local qid = self:qid_of(path, look, lane.version)
+    self:reply(message.type + 1, message.tag, { qid.type, qid.version, qid.path, self.msize - ninep.HEAD })
   end
 
   function getattr(self, lane: Lane, tree: Tree, path: string, message: Message)
@@ -286,15 +347,202 @@ local class Session
       self:failed(message.tag, why!, errno!)
       return
     end
-    local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
-    local now = look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
+    local qid = self:qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    local now = changed_at(look)
     local seconds, ns = now // 1000000000, now % 1000000000
     self:reply(ninep.Rgetattr, message.tag, {
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       (if look.kind == "dir" then ninep.S_IFDIR else ninep.S_IFREG end) | look.mode, sys.geteuid(), sys.getegid(),
       if look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
-      seconds, ns, seconds, ns, seconds, ns, 0, 0, 0, 0,
+      seconds, ns, seconds, ns, seconds, ns, 0, 0, if look.steady then ninep.STEADY else 0 end, 0,
     })
+  end
+
+  --- Opens as a plain client asks. A file that only grows is never emptied, as 9P2000 has it.
+  function plain_open(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local mode = message:int(2)
+    local access = mode & 3
+    if lane.open ~= nil then
+      self:refuse(message.tag, EBADF)
+      return
+    elseif (mode & ninep.ORCLOSE) ~= 0 then
+      self:refuse(message.tag, EOPNOTSUPP, "a file is not removed by its close here")
+      return
+    end
+    local writes, empties = access == 1 or access == 2, (mode & ninep.OTRUNC) ~= 0
+    if empties and not writes then
+      self:refuse(message.tag, EINVAL, "only an open that writes can empty a file")
+      return
+    end
+    local only_grows = false
+    if writes then
+      local look, why, errno = tree:look(path)
+      if look == nil then
+        self:failed(message.tag, why, errno)
+        return
+      end
+      only_grows = look.grows == true
+    end
+    self:opens(lane, tree, path, {
+      reads = access ~= 1, writes = writes, appends = only_grows, empties = empties and not only_grows,
+    }, message)
+  end
+
+  --- Makes a directory in the one of `lane`, which then stands for it, open. No other file is made.
+  function create(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local name, tag = message:str(2), message.tag
+    if lane.open ~= nil then
+      self:refuse(tag, EBADF)
+    elseif not FileTree.is_name(name) or ((message:int(3) & ninep.DMDIR) ~= 0 and message:int(4) ~= 0) then
+      self:refuse(tag, EINVAL)
+    elseif (message:int(3) & ninep.DMDIR) == 0 then
+      self:refuse(tag, EOPNOTSUPP, "no file is made here")
+    else
+      local at = stepped(path, name)!
+      local done, why, errno = tree:make(at)
+      if not done then
+        self:failed(tag, why, errno)
+        return
+      end
+      self:opens(lane, tree, at, { reads = true, writes = false, appends = false, empties = false }, message)
+      if lane.open ~= nil then lane.path = at end
+    end
+  end
+
+  --- Removes the file of `lane`. The fid goes even if the file stays.
+  function remove(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local is_root = path == lane.root
+    local _, _ = self:shut(lane, false)
+    if is_root then
+      self:refuse(message.tag, EINVAL)
+      return
+    end
+    local done, why, errno = tree:remove(path)
+    if done then
+      self:reply(ninep.Rremove, message.tag, {})
+    else
+      self:failed(message.tag, why, errno)
+    end
+  end
+
+  function stat(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local open = lane.open
+    local look, why, errno: FileTree.Look?, string?, integer? = nil, nil, nil
+    if open ~= nil then
+      look, why, errno = open:look()
+    else
+      look, why, errno = tree:look(path)
+    end
+    if look == nil then
+      self:failed(message.tag, why!, errno!)
+      return
+    end
+    local name = if path == lane.root then "/" else FileTree.name_of(path) end
+    local qid = self:qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    self:reply(ninep.Rstat, message.tag, { stat_of(name, qid, look, lane.user) })
+  end
+
+  --- Gives the file of `lane` a new name or size. One that changes neither has the program take what was written.
+  function wstat(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local tag = message.tag
+    local stats = ninep.stats(message:str(2))
+    local stat = if stats ~= nil and #stats == 1 then stats[1] else nil end
+    if stat == nil then
+      self:refuse(tag, EINVAL)
+      return
+    end
+    local open = lane.open
+    local name, length = stat.name, stat.length
+    local renames = name ~= "" and name ~= (if path == lane.root then "/" else FileTree.name_of(path) end)
+    local stays = stat.type == 0xffff and stat.dev == 0xffffffff and stat.qid.type == 0xff and
+      stat.qid.version == 0xffffffff and stat.qid.path == -1 and stat.mode == 0xffffffff and stat.atime == 0xffffffff and
+      stat.mtime == 0xffffffff and stat.uid == "" and stat.gid == "" and stat.muid == ""
+    local done, why, errno: boolean, string?, integer? = true, nil, nil
+    if not stays or (renames and length ~= -1) then
+      -- All changes of a Twstat are made, or none.
+      self:refuse(tag, EOPNOTSUPP, "only the name or the size of a file can change, one at a time")
+      return
+    elseif renames then
+      if path == lane.root or not FileTree.is_name(name) then
+        self:refuse(tag, EINVAL)
+        return
+      end
+      local to = stepped(FileTree.parent_of(path), name)!
+      local there, there_why, there_errno = tree:look(to)
+      if there ~= nil then
+        self:failed(tag, sys.errno_message(sys.EEXIST), sys.EEXIST)
+        return
+      elseif there_errno ~= sys.ENOENT then
+        -- Something can be there, and the rename would take its place.
+        self:failed(tag, there_why, there_errno)
+        return
+      end
+      done, why, errno = tree:rename(path, to)
+      if done then lane.path = to end
+    elseif length ~= -1 then
+      if length < 0 then
+        self:refuse(tag, EINVAL)
+        return
+      elseif open == nil or not lane.writes_it then
+        self:refuse(tag, EBADF, "the size changes only through a file that is open to be written")
+        return
+      end
+      done, why, errno = open:resize(length)
+    elseif open ~= nil then
+      done, why, errno = open:sync()
+    end
+    if done then
+      self:reply(ninep.Rwstat, tag, {})
+    else
+      self:failed(tag, why!, errno!)
+    end
+  end
+
+  --- Answers a plain client's read of an open directory: whole stats, from its start or from where the last read ended.
+  function read_stats(self, lane: Lane, tree: Tree, path: string, message: Message)
+    local at = message:int(2)
+    if at == 0 then
+      local names, why, errno = tree:list(path)
+      if names == nil then
+        self:failed(message.tag, why, errno)
+        return
+      end
+      local sorted: mut {string} = {}
+      for name in pairs(names) do
+        sorted[#sorted + 1] = name
+      end
+      table.sort(sorted)
+      local made: mut {string} = {}
+      for _, name in ipairs(sorted) do
+        local its = stepped(path, name)!
+        -- A name whose look fails is left out, as `list` does.
+        local look, _, _ = tree:look(its)
+        if look ~= nil then
+          made[#made + 1] = stat_of(name, self:qid_of(its, look), look, lane.user)
+        end
+      end
+      lane.stats, lane.stats_read, lane.stats_bytes = made, 0, 0
+    elseif at ~= lane.stats_bytes then
+      self:refuse(message.tag, EINVAL, "a directory is read from its start, or from where the last read ended")
+      return
+    end
+    local room = math.min(message:int(3), self.msize - ninep.HEAD)
+    local parts: mut {string} = {}
+    local used = 0
+    for i = lane.stats_read + 1, #lane.stats do
+      local stat = lane.stats[i]!
+      if used + #stat > room then
+        if used == 0 then
+          self:refuse(message.tag, EINVAL, "the read is too short for the next name of the directory")
+          return
+        end
+        break
+      end
+      parts[#parts + 1] = stat
+      used = used + #stat
+    end
+    lane.stats_read, lane.stats_bytes = lane.stats_read + #parts, lane.stats_bytes + used
+    self:reply(ninep.Rread, message.tag, { table.concat(parts) })
   end
 
   function readdir(self, lane: Lane, tree: Tree, path: string, message: Message)
@@ -401,6 +649,16 @@ local class Session
       self:getattr(lane, tree, path, message)
     elseif kind == ninep.Tlopen then
       self:open(lane, tree, path, message)
+    elseif kind == ninep.Topen then
+      self:plain_open(lane, tree, path, message)
+    elseif kind == ninep.Tcreate then
+      self:create(lane, tree, path, message)
+    elseif kind == ninep.Tremove then
+      self:remove(lane, tree, path, message)
+    elseif kind == ninep.Tstat then
+      self:stat(lane, tree, path, message)
+    elseif kind == ninep.Twstat then
+      self:wstat(lane, tree, path, message)
     elseif kind == ninep.Tmkdir or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
       self:names(tree, path, message)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
@@ -411,6 +669,8 @@ local class Session
       self:refuse(tag, EBADF)
     elseif open ~= nil and kind == ninep.Treaddir then
       self:readdir(lane, tree, path, message)
+    elseif open ~= nil and kind == ninep.Tread and self.plain and open.is_dir then
+      self:read_stats(lane, tree, path, message)
     elseif open ~= nil and kind == ninep.Tread then
       if lane.version ~= 0 then
         self:read_now(open, message)
@@ -513,10 +773,12 @@ local class Session
     -- A version that begins with one that is known is answered with that one.
     local agreed = if asked == ninep.WORDED then ninep.WORDED
       elseif asked == ninep.VERSION or asked:sub(1, #ninep.VERSION + 1) == ninep.VERSION .. "." then ninep.VERSION
+      elseif asked == ninep.PLAIN or asked:sub(1, #ninep.PLAIN + 1) == ninep.PLAIN .. "." then ninep.PLAIN
       else "unknown" end
     local msize = math.min(message:int(1), ninep.MSIZE)
     if msize < ninep.LEAST then agreed = "unknown" end
     self.agreed, self.worded, self.msize = agreed ~= "unknown", agreed == ninep.WORDED, math.max(msize, ninep.LEAST)
+    self.plain = agreed == ninep.PLAIN
     self:reply(ninep.Rversion, message.tag, { msize, agreed })
   end
 
@@ -535,8 +797,9 @@ local class Session
     elseif lane.request == request then
       local kind = request.message.type
       local task = if worker ~= nil then worker.task else nil end
+      local access = request.message:int(2) & 3
       local only_looks = kind == ninep.Twalk or kind == ninep.Tread or kind == ninep.Tgetattr or kind == ninep.Treaddir or
-        (kind == ninep.Tlopen and (request.message:int(2) & 3) == 0)
+        kind == ninep.Tstat or (kind == ninep.Tlopen and access == 0) or (kind == ninep.Topen and (access == 0 or access == 3))
       if only_looks and task ~= nil then task:cancel() end
       return
     end
@@ -560,17 +823,20 @@ local class Session
     elseif message.type == ninep.Tflush then
       self:flush(message)
       return
+    elseif #message.values == 0 then
+      -- One of a type that is not known has no fid here.
+      self:refuse(message.tag, EOPNOTSUPP)
+      return
     end
     local makes = message.type == ninep.Tattach or message.type == ninep.Twalk
     local number = message:int(if message.type == ninep.Twalk then 2 else 1 end)
     local lane = self.lanes[number]
     if lane == nil then
       if not makes then
-        -- One of a type that is not known has no fid here.
-        self:refuse(message.tag, if #message.values == 0 then EOPNOTSUPP else EBADF end)
+        self:refuse(message.tag, EBADF)
         return
       end
-      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", tree = nil, open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, entries = nil }
+      lane = { number = number, queue = {}, working = false, worker = nil, request = nil, path = nil, root = "/", tree = nil, user = "", open = nil, lacks = false, reads_it = false, writes_it = false, version = 0, entries = nil, stats = {}, stats_read = 0, stats_bytes = 0 }
       self.lanes[number] = lane
     end
     local request: Request = { message = message, lane = lane, reading = nil, flushes = {} }
@@ -602,7 +868,7 @@ end
 --- Serves the files that `tree_of` gives to one connection until it ends, in a task of [`Poll.run`]. The caller closes the connection.
 local function converse(tree_of: TreeOf, conn: Both)
   local session: Session = {
-    tree_of = tree_of, trees = {}, msize = ninep.LEAST, agreed = false, worded = false, lanes = {}, pending = {}, out = {},
+    tree_of = tree_of, trees = {}, msize = ninep.LEAST, agreed = false, worded = false, plain = false, lanes = {}, pending = {}, out = {},
     news = Poll.notifier(), ready = {}, idle = Poll.notifier(), ended = false,
   }
   local _ <close> = Defer.new(function()
@@ -614,7 +880,7 @@ local function converse(tree_of: TreeOf, conn: Both)
   local _ = Poll.spawn(function() sends(session, conn) end)
   local frames = ninep.frames()
   while true do
-    local message = frames:next(session.msize)
+    local message = frames:next(session.msize, session.plain)
     if message == nil then return end
     if message ~= false then
       session:take(message)
@@ -628,7 +894,7 @@ end
 
 --- What serves a tree. Close it to stop.
 local class Served
-  listener: Net.Listener
+  listener: Net.Acceptor
   tasks: mut {Poll.Task: boolean}
   mut closed: boolean
 
@@ -661,6 +927,14 @@ local class Served
 end
 
 local record ninep_server
+  --- The most connections that are served at once, in all and for one address of a peer, nil for no limit. [`on_error`] is
+  --- called for each connection that a limit closes, and with the error that `trees_of` raised.
+  record Options
+    connections?: integer
+    connections_each?: integer
+    on_error: function(trouble: string)
+  end
+
   type Served = Served
   type Both = Both
   type TreeOf = TreeOf
@@ -669,16 +943,43 @@ end
 
 ninep_server.answer = converse
 
---- Serves the files that `tree_of` gives to each connection of `listener`, in tasks of [`Poll.run`], until it is closed.
-function ninep_server.serve(tree_of: TreeOf, listener: Net.Listener): Served
+--- Serves to each connection of `listener` the files that `trees_of` gives for it, in tasks of [`Poll.run`], until it is
+--- closed. If `trees_of` returns nil, the connection is closed.
+function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): Served
   local served: Served = { listener = listener, tasks = {}, closed = false }
+  local most, most_each = options.connections or math.maxinteger, options.connections_each or math.maxinteger
+  local open = 0
+  local of_each: mut {string: integer} = {}
   served:spawn(function()
     while true do
       local conn, trouble = listener:accept()
       if conn ~= nil then
+        local peer = conn:peer()
+        local host = if peer ~= nil then peer.host or "" else "" end
+        local its = of_each[host] or 0
+        if open >= most or its >= most_each then
+          local _, _ = conn:close()
+          options.on_error(("a connection from %s is closed: %d are open, %d of them from there"):format(
+            if host == "" then "a peer with no address" else host end, open, its))
+          continue
+        end
+        open, of_each[host] = open + 1, its + 1
         served:spawn(function()
-          local _ <close> = Defer.new(function() local _, _ = conn:close() end)
-          converse(tree_of, conn)
+          local _ <close> = Defer.new(function()
+            local left = of_each[host]! - 1
+            open = open - 1
+            if left > 0 then of_each[host] = left else of_each[host] = nil end
+            local _, _ = conn:close()
+          end)
+          local tree_of: TreeOf? = nil
+          local ran, raised = pcall(function() tree_of = trees_of(conn) end)
+          local its_files = tree_of
+          if not ran then
+            -- A close cancels the waits of `trees_of`, which is no trouble.
+            if not served.closed then options.on_error(tostring(raised)) end
+          elseif its_files ~= nil then
+            converse(its_files, conn)
+          end
         end)
       elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
         -- Any other trouble, such as no descriptor left, may pass.

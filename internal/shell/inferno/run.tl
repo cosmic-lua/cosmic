@@ -34,7 +34,7 @@ local record Run
 end
 
 --- The commands that act on the shell itself, of those that `cosmic sh` has, which mean the same here.
-local SHARED <const> = "echo printf cd pwd test [ true false umask ulimit bind unmount jobs wait fg kill time read"
+local SHARED <const> = "echo printf cd pwd test [ true false umask ulimit bind mount unmount jobs wait fg kill time read"
 
 --- Reads the words after `--inferno`; nil and why they are refused.
 function Run.line(words: {string}): (Run.Line) | (nil, string)
