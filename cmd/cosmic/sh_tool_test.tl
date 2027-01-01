@@ -3,6 +3,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -59,6 +60,20 @@ local function ended(on: Child.PtyStart, before?: function()): Child.Result
   if before ~= nil then before() end
   assert(sys.close(on.master))
   return result
+end
+
+--- The folder in which a shell starts has the name that `PWD` says if that is a link to it, and not the one that was bound.
+local function test_the_name_of_the_first_directory(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(real .. "/a"))
+  assert(Fs.symlink("a", real .. "/link"))
+  assert(Directory.bind(real .. "/a", real .. "/new"))
+  local function says(cwd: string, pwd: string): string
+    local program = Test.cosmic({ "sh", "-c", "pwd; echo $PWD" }, { timeout_ns = Clock.seconds(60), cwd = cwd, env = { PWD = pwd }, stdout = "capture" })
+    return assert(assert(Child.run(program.argv, program.options)).stdout)
+  end
+  assert(says(real .. "/a", real .. "/link") == real .. "/link\n" .. real .. "/link\n")
+  assert(says(real .. "/new", real .. "/a") == real .. "/new\n" .. real .. "/new\n")
 end
 
 --- A terminal's line is changed by keys and finished by Tab, one before comes back, and Ctrl-C drops one.
@@ -215,6 +230,11 @@ local function test_a_file_has_the_names_of_each_shell()
   prints({ "sh", "-c", "cat n/*/f; ls n" }, "text\nit's\n")
   prints({ "sh", "--inferno", "-c", "cat n/*/f" }, "text\n")
   prints({ "sh", "-c", "(unmount n/it\\'s; cosmic sh -c 'ls n'); cosmic sh -c 'ls n'" }, "ls: n: No such file or directory\nit's\n")
+  -- The names of both directories.
+  assert(Fs.mkdirs(dir .. "/more"))
+  assert(Fs.write(dir .. "/more/g", "more\n"))
+  assert(Fs.write(file, "bind '" .. dir .. "/a b' " .. dir .. "/n\nbind -bc " .. dir .. "/more " .. dir .. "/n\n"))
+  prints({ "sh", "-c", "ls n; cat n/g" }, "f\ng\nmore\n")
   assert(Fs.write(file, "ls /\nbind a /b\nbind 'a /b\nbind /nope-1 /b\nmount a://b /c\nbind '" .. dir .. "/a b' " .. dir .. "/n"))
   local at = "sh: " .. file .. ":"
   prints({ "sh", "-c", "echo $?; cat n/f" }, at .. "1: a line begins with bind, mount or unmount, not `ls`\n" ..
