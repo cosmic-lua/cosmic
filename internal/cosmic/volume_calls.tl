@@ -1669,13 +1669,15 @@ local function unhear(fd: integer, queue: Queue, files: Files): boolean
 end
 
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
+  -- Made first: `place` can wait, and the queue can be closed meanwhile.
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
+  queues[fd] = queue
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
-  queues[fd] = queue
+  if queues[fd] ~= queue then return nil, refused(sys.EBADF) end
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
   if not heard then return nil, hear_why, hear_errno end

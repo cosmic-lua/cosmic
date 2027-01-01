@@ -71,6 +71,8 @@ local class Node
   mut turn: integer
   --- Whether it is a folder of which nothing is kept, as no disk has it.
   mut passes: boolean
+  --- Whether a program asked for something in the folder that was not here. All of it is asked for at the next such time.
+  mut wanted: boolean
   --- Whether all that is in the folder was looked at, or is now.
   mut filled: boolean
   --- Whether all folders below were asked for.
@@ -82,7 +84,7 @@ end
 
 local function new_node(): Node
   return {
-    look = nil, names = nil, named = 0, data = nil, pieces = {}, in_pieces = 0, children = {}, turn = 0, passes = false, filled = false, walked = false, filling = nil, reading = nil,
+    look = nil, names = nil, named = 0, data = nil, pieces = {}, in_pieces = 0, children = {}, turn = 0, passes = false, wanted = false, filled = false, walked = false, filling = nil, reading = nil,
   }
 end
 
@@ -423,8 +425,9 @@ local class Cache is FileTree.Disk
   --- When the server said something last.
   mut heard_at: integer
   checking: Poll.Flight
-  --- The last folder that was missed, when, and how many folders the next miss asks for.
+  --- The last folder that was missed, whether its names were, when, and how many folders the next miss asks for.
   mut missed?: string
+  mut missed_list: boolean
   mut missed_at: integer
   mut folders: integer
   --- The last file of which the bytes were missed, when, and how many bytes the next such miss asks for.
@@ -503,7 +506,7 @@ local class Cache is FileTree.Disk
   function clear_names(self, node: Node)
     self:clear(node)
     self.count = self.count - node.named
-    node.names, node.named, node.filled, node.walked = nil, 0, false, false
+    node.names, node.named, node.wanted, node.filled, node.walked = nil, 0, false, false, false
   end
 
   --- Forgets `node` and all below it.
@@ -770,19 +773,23 @@ local class Cache is FileTree.Disk
 
   --- Asks ahead, as a program asked for something in the folder `path` that is not here. `listed` is whether it asked for the names.
   function miss(self, path: string, listed: boolean)
-    if self:node(path).passes then return end
-    self:fill(path)
+    local node = self:node(path)
+    if node.passes then return end
+    -- One look can be on the way to a file below. A large folder that changes all the time would then be asked for again and again.
+    if listed or node.wanted then self:fill(path) end
+    node.wanted = true
     local now = Clock.monotonic_ns()
-    local last = self.missed
+    local last, last_listed = self.missed, self.missed_list
     if now - self.missed_at > SOON then last = nil end
-    self.missed, self.missed_at = path, now
+    self.missed, self.missed_list, self.missed_at = path, listed, now
     if last == nil then
       self.folders = 16
       return
     end
     local top = above_both(path, last)
-    -- Who looks at a folder and then in it is on the way to a file, and walks through nothing.
-    if top == last and not listed then return end
+    -- Who looks at a folder and then in it, or back in the one above, is on the way to a file, and walks through nothing. Only who
+    -- lists both does.
+    if (top == last or top == path) and not (listed and last_listed) then return end
     local budget: Budget = { left = self.folders }
     self.folders = math.min(self.folders * 2, MOST_FOLDERS)
     local _ = self:begin(function()
@@ -1128,7 +1135,7 @@ function cache_tree.new(far: FileTree.Disk): Cache
   local made: Cache = {
     far = far, disk = nil, root = new_node(), bytes = 0, count = 0, changes = changes.new(), hearing = false, deaf = false, listening = nil,
     started = Poll.notifier(), heard_at = 0, checking = Poll.flight("the files of this mount cannot be used here while a task asks for them"),
-    missed = nil, missed_at = 0, folders = 0, read_last = nil, read_at = 0, ahead = 0, tasks = {}, kept = {}, written_to = {}, closed = false, path_of = nil, hear = nil, fetch = nil,
+    missed = nil, missed_list = false, missed_at = 0, folders = 0, read_last = nil, read_at = 0, ahead = 0, tasks = {}, kept = {}, written_to = {}, closed = false, path_of = nil, hear = nil, fetch = nil,
   }
   made.disk = made
   return made

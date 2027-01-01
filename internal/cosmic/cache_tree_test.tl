@@ -141,14 +141,38 @@ local function test_files_are_read_ahead(tmp: string)
     for i = 1, 20 do
       assert(Fs.write(tmp .. "/v/d/f" .. tostring(i), tostring(i)))
     end
-    assert(text(cache, "/d/f1") == "1")
-    assert(text(cache, "/d/f2") == "2")
+    -- The second look in the folder asks for all in it, and the next read for the bytes.
+    for i = 1, 3 do
+      assert(text(cache, "/d/f" .. tostring(i)) == tostring(i))
+    end
     rest(link)
     link.sent = {}
-    for i = 3, 20 do
+    for i = 4, 20 do
       assert(text(cache, "/d/f" .. tostring(i)) == tostring(i))
     end
     assert(#link.sent == 0, table.concat(link.sent, " "))
+  end)
+end
+
+--- A large folder on the way to a file, which changes all the time, costs a question for the one name in it, and not for all.
+local function test_a_folder_on_the_way_is_not_asked_for(tmp: string)
+  cached(tmp, function(cache: cache_tree.Cache, link: Link)
+    for i = 1, 200 do
+      assert(Fs.write(tmp .. "/v/d/f" .. tostring(i), ""))
+    end
+    rest(link)
+    link.sent = {}
+    for i = 1, 5 do
+      local folder = "/d/x" .. tostring(i)
+      assert(Fs.mkdirs(tmp .. "/v" .. folder))
+      assert(Fs.write(tmp .. "/v" .. folder .. "/g", "in it"))
+      rest(link)
+      assert(cache:look("/d"))
+      assert(cache:look(folder))
+      assert(text(cache, folder .. "/g") == "in it")
+      rest(link)
+    end
+    assert(#link.sent < 150, tostring(#link.sent))
   end)
 end
 
