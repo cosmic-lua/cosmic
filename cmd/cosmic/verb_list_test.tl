@@ -5,6 +5,7 @@
 --- cmd/cosmic/verbs_store_test.tl, which reads each one's help).
 
 local Cli = require("cmd.cosmic.cli")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local verb_help = require("cmd.cosmic.verb_help")
 local verb_list = require("cmd.cosmic.verb_list")
@@ -64,6 +65,33 @@ local function test_a_name_is_listed_once()
   end
   for _, name in ipairs(after) do
     assert(seen[name] ~= true, name .. " is not in the list")
+  end
+end
+
+--- Requires that the `<a|b> ...` in the usage of `command`, where it is written by hand, names exactly the commands that it has.
+local function usage_names_its_commands(name: string, command: Flags.Command)
+  local subcommands = command.subcommands
+  if subcommands == nil then return end
+  local by_hand = (command.usage or ""):match("<([%l|]+)> %.%.%.$")
+  if by_hand ~= nil and by_hand ~= "command" then
+    local words: mut {string} = {}
+    for word, sub in pairs(subcommands) do
+      if sub.hidden ~= true and sub.moved == nil and (command.usage or ""):match("^" .. word .. " ") == nil then
+        words[#words + 1] = word
+      end
+    end
+    table.sort(words)
+    assert(by_hand == table.concat(words, "|"), name .. ": its usage names " .. by_hand .. ", and it has " .. table.concat(words, "|") ..
+        ": leave `usage` out, and help lists the commands")
+  end
+  for word, sub in pairs(subcommands) do
+    usage_names_its_commands(name .. " " .. word, sub)
+  end
+end
+
+local function test_a_usage_names_the_commands_that_there_are()
+  for name, command in pairs(Cli.verbs) do
+    usage_names_its_commands(name, command)
   end
 end
 

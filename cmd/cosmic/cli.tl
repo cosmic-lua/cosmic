@@ -17,7 +17,8 @@ local record Module
   --- Each verb as [`Flags.Command`] records it, by verb. Its `spec` is the verb's options, as [`Flags.parse`] reads a
   --- spec. The verb parses its command line with `spec`, and `cosmic help` lists it beneath the verb's prose, so the
   --- two cannot drift apart. A verb with no options leaves `spec` out. Its `about` is what the verb does, as one
-  --- short phrase for the index. Its `usage` is what follows the verb's name on its line in the index. The four typed
+  --- short phrase for the index. Its `usage` is what follows the verb's name on its line in the index. A verb with
+  --- `subcommands` can leave it out, and the line then lists them. The four typed
   --- as no word of their own (`cosmic <file.tl>`, `--standalone`, `-e` and `--version`) have the `usage` that follows
   --- what is typed instead. No verb's `run` is set.
   verbs: {string: Flags.Command}
