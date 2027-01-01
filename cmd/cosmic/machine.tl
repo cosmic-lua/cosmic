@@ -184,6 +184,8 @@ local class Offered
   sockets?: string
   --- Whether that folder is its own, and not that of the computer or of the machine that it is in.
   named: boolean
+  --- Whether the services are those of this computer, and so the keys too.
+  shared: boolean
   --- The database of the person's keys.
   keys_at?: string
   --- The key of that database if the client gave both; nil for the keys of this computer.
@@ -303,7 +305,7 @@ local class Offered
     self:put(UNIX, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(UNIX, Unix.open())
     end)
-    if self.keys_key == nil and not self.named then
+    if self.keys_key == nil and self.shared then
       self:put(FACTOTUM, function(): (Directory.Served) | (nil, Failure)
         return self:opens_keys()
       end)
@@ -407,6 +409,8 @@ local function run(read: verb_spec.Read): integer
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--service is for a page: give --page too")
   end
   local sockets: string? = nil
+  -- A machine in a machine has the services of that one, which can be one with a name.
+  local of_computer = name == nil and (Env.read("COSMIC_SERVICES") or "") == ""
   do
     -- Before the home changes to that of the disk, and before a service for a page is looked for.
     local folder, nowhere = Service.sockets(name)
@@ -442,7 +446,7 @@ local function run(read: verb_spec.Read): integer
     -- The machine in a page has no keys here, and does not load their module.
     keys_at = require("cosmic.factotum.srv").path(Env.get)
   end
-  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
+  local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, shared = of_computer, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil }
   if file ~= nil then
     local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end

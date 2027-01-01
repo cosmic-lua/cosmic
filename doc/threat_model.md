@@ -240,7 +240,7 @@ Known limits:
   decides who connects.
 - **Whoever can open the files of the key service can use every key.**
   The file `env` has the password of the proxy. The programs of a
-  `cosmic machine` have these files if it has no `--name`, and so has each unsandboxed program
+  `cosmic machine` have these files if it has no `--name`, or has `--keys`, and so has each unsandboxed program
   of the same user. Such a program can do all at the host that the key
   allows. The proxy puts `*` in place of the key in an answer, also in
   base64. A host that shows a part of the key, or another form of it,

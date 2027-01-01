@@ -60,7 +60,7 @@ sandboxed tools cannot. `cosmic keys` lists which keys are set, and
 replace the one that is there, so delete that one first.
 `cosmic keys add` also takes `openai`, `gemini` and `openrouter`, and
 the name of a host, such as `api.example.com`. The programs of
-`cosmic machine` can use all of these keys without seeing them
+a `cosmic machine` with no `--name` can use all of these keys without seeing them
 ([`cosmic.factotum.srv`]).
 
 `cosmic keys add github` signs in to GitHub with a code, so the agent

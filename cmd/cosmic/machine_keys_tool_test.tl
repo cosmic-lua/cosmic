@@ -241,8 +241,8 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
   end)
 end
 
---- A machine with a name does not have the keys of the person: a request keeps the name of the key, and no file or variable leads to them, also
---- in a machine that has them.
+--- A machine with a name does not have the keys of the person: a request keeps the name of the key, and no file leads to them, also in
+--- a machine that has them. One with no name has those of the machine that it is in.
 local function test_a_machine_with_a_name_has_not_the_keys_of_the_person(tmp: string)
   unix_socket.skip_if_refused(tmp)
   with_hosts(tmp, function(env: {string: string}, seen: {string})
@@ -260,6 +260,13 @@ local function test_a_machine_with_a_name_has_not_the_keys_of_the_person(tmp: st
     local ran = run("", { "--name", "a", "disk.db", "sh", "-c", script })
     assert(ran.stderr == "200 api.a.test Bearer key:api.a.test\n" .. env["https_proxy"]! .. "\n", ran.stderr)
     assert(seen[#seen] == "Bearer key:api.a.test")
+    -- No machine inside gets them either.
+    local outer = Test.cosmic({ "machine", "--name", "a" }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60), env = env })
+    local child <close> = assert(Child.start(outer.argv, outer.options))
+    assert(assert(child.stdin_stream):write(assert(Json.encode_any({ id = "in", start = { words = { "sh", "-c",
+      ("{ until [ -e %s/ended ]; do sleep 0.05; done; } | cosmic machine inner.db sh -c 'ls /mnt/factotum 2>/dev/null; echo ran; echo > %s/ended' 2>&1"):format(tmp, tmp) } } })) .. "\n"))
+    local line = Stream.lines(assert(child.stdout_stream)):next()
+    assert(line is string and line:find(Codec.base64("ran\n"), 1, true) ~= nil, tostring(line))
   end)
   -- The input of the inner machine stays open until its program has ended.
   with_machine(tmp, function(ask: function(...: Machine.Request): string, _: {string})

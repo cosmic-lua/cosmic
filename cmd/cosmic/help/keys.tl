@@ -7,7 +7,7 @@
 ---     cosmic keys delete anthropic
 ---
 --- They are in `~/.config/cosmic/keys.db`, which you alone can read. `cosmic agent` uses them if its environment sets none,
---- and its sandboxed tools cannot read them. The programs of `cosmic machine` can use all of them, and cannot read them either:
+--- and its sandboxed tools cannot read them. The programs of a `cosmic machine` with no `--name` can use all of them, and cannot read them either:
 --- they have the same keys as files in `/mnt/factotum` ([`cosmic.factotum.srv`]).
 ---
 --- `NAME` is one of these:
