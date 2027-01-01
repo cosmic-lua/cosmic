@@ -986,8 +986,14 @@ async function disks() {
   }
   assert(rounds > stops / 3 && last > 2 * stops, `${rounds} starts, ${last} written`);
   await assert.rejects((async () => { const one = await Disk.open('disk'); try { await Disk.open('disk'); } finally { one.close(); } })(), /open in another tab/);
+  const disk = await Disk.open('disk'), copy = await Disk.open('copy'), said = [], host = new Host({workers: inWorker, args: ['page', 'copies'], out: (fd, bytes) => said.push(bytes)});
+  host.mount('/disk', disk); host.mount('/to', copy);
+  host.stdin.opened(); host.stdin.end();
+  const code = await host.run(compiled);
+  assert.deepEqual([code, Buffer.concat(said).toString()], [0, `copied ${last}\n`]);
+  disk.close(); copy.close();
   console.log(`host_check: a disk had ${last} writes over ${stops} stops`);
-  pools.delete('disk');
+  pools.delete('disk'); pools.delete('copy');
 }
 
 /** A machine that one page saves goes on in the next, where that has the same program, files and policy and wants it, and once. `compiled` is the bare core, and `database` the program. */

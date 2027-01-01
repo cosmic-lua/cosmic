@@ -2024,6 +2024,37 @@ COSMIC_SYSCALL(lock_holder, 3) {
   return 1;
 }
 
+COSMIC_SYSCALL(lock_bytes, 4) {
+  int fd = cosmic_checkfd(L, 1);
+  static const char *const names[] = {"exclusive", "shared", "unlock", "test", NULL};
+  static const short kinds[] = {F_WRLCK, F_RDLCK, F_UNLCK, F_WRLCK};
+  int how = luaL_checkoption(L, 2, NULL, names);
+  lua_Integer start = luaL_checkinteger(L, 3);
+  lua_Integer length = luaL_checkinteger(L, 4);
+  if (start < 0 || length < 0) return cosmic_fail_effect(L, EINVAL);
+#if !defined(__wasi__)
+  struct flock ask;
+  /* The holder's number must be 0 for a lock of an open file. */
+  memset(&ask, 0, sizeof ask);
+  ask.l_type = kinds[how];
+  ask.l_whence = SEEK_SET;
+  ask.l_start = (off_t)start;
+  ask.l_len = (off_t)length;
+  if ((lua_Integer)ask.l_start != start || (lua_Integer)ask.l_len != length)
+    return cosmic_fail_effect(L, EINVAL);
+  int got;
+  COSMIC_RETRY(got, fcntl(fd, how == 3 ? F_OFD_GETLK : F_OFD_SETLK, &ask));
+  if (got != 0) return cosmic_fail_effect(L, errno == EACCES ? EAGAIN : errno);
+  if (how == 3 && ask.l_type != F_UNLCK) return cosmic_fail_effect(L, EAGAIN);
+  return cosmic_ok(L);
+#else
+  (void)fd;
+  (void)how;
+  (void)kinds;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
 COSMIC_SYSCALL(flock, 3) {
   int fd = cosmic_checkfd(L, 1);
   static const char *const names[] = {"exclusive", "shared", "unlock", NULL};

@@ -67,6 +67,10 @@ local class Pieces is Connection.Carrier
     return nil, Failure.new("none")
   end
 
+  function peer_process(self): (integer) | (nil, Failure)
+    return nil, Failure.new("none")
+  end
+
   function gone(self): boolean
     return not self.open
   end

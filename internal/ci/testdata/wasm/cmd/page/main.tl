@@ -1416,6 +1416,22 @@ local function has_a_disk(times: integer): integer
   return 0
 end
 
+--- Copies the disk of `disk` to another empty one. That takes no second copy.
+local function copies_a_disk(): integer
+  local key, other = string.rep("k", 32), string.rep("o", 32)
+  do
+    local volume <close> = assert(Volume.open("/disk/disk.db", { key = key, exclusive = true }))
+    assert(volume:copy("/to/disk.db", { key = other }))
+    local _, twice = volume:copy("/to/disk.db", { key = other })
+    local _, beside = volume:copy("/to/more.db", { key = other })
+    assert(twice!.errno == sys.EACCES and beside!.errno == sys.EACCES)
+  end
+  local copy <close> = assert(Volume.open("/to/disk.db", { key = other, exclusive = true }))
+  assert(copy:mount("/files"))
+  print("copied " .. assert(Fs.read("/files/n")))
+  return 0
+end
+
 --- Serves the keys of a page, as `cosmic machine --keys FILE --encrypted` does for core/wasm/keys.mjs.
 local function serves_keys(words: {string}): integer
   local requests: Requests = { skip = nil }
@@ -1492,6 +1508,7 @@ local function main(words: {string}): integer
   if word == "log" then return has_a_log() end
   if word == "logs" then return logs() end
   if word == "disk" then return has_a_disk(assert(math.tointeger(tonumber(words[2])))) end
+  if word == "copies" then return copies_a_disk() end
   if word == "halves" then return reads_after_halves() end
   if word == "halfway" then return stops_halfway() end
   if word == "counts" then return counts() end

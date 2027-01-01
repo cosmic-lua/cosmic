@@ -383,8 +383,10 @@ local class VolumeFiles is MountedFiles.Files
     return names
   end
 
-  function make_temporary(self, path: string, mode: integer): (Node) | (nil, string, integer)
-    return self:make(path, "file", mode)
+  function open_new(self, path: string, _: MountedFiles.Opening, mode: integer, _: boolean): (integer) | (nil, string, integer)
+    local node, why, errno = self:make(path, "file", mode)
+    if node == nil then return nil, why, errno end
+    return node.id
   end
 
   function open(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)
@@ -946,7 +948,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, store = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, store = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil, given = nil, cut = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

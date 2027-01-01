@@ -270,6 +270,11 @@ local class Conn is Connection.Carrier
     return nil, Failure.new("netstack: a stack connection has no peer user")
   end
 
+  --- Returns nil and a Failure, because a peer over a stack has no local process.
+  function peer_process(self): (integer) | (nil, Failure)
+    return nil, Failure.new("netstack: a stack connection has no peer process")
+  end
+
   --- Returns whether the peer has ended its stream or reset the connection, or this end has closed or shut down
   --- reading.
   function gone(self): boolean
