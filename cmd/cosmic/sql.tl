@@ -819,7 +819,16 @@ end
 --- The bytes every SQLite database file opens with.
 local SQLITE_HEADER <const> = "SQLite format 3\0"
 
---- Returns whether `path` is a regular file that starts with the SQLite header, regardless of its extension (`.db`,
+--- The header of one with checksums, such as a volume ([`Sqlite.open`]).
+local CHECKED_HEADER <const> = "cosmic-2checksum"
+
+--- Returns whether `text` starts with the header of a database.
+local function starts_database(text: (string | false)?): boolean
+  local head = if text ~= nil and text ~= false then text:sub(1, #SQLITE_HEADER) else nil end
+  return head == SQLITE_HEADER or head == CHECKED_HEADER
+end
+
+--- Returns whether `path` is a regular file that starts with the header of a database, regardless of its extension (`.db`,
 --- `.sqlite`, or none). A FIFO is never read, so the check cannot block.
 local function is_database(path: string): boolean
   local st, _ = Fs.stat(path)
@@ -828,7 +837,7 @@ local function is_database(path: string): boolean
   if opened == nil then return false end
   local file <close> = opened
   local head, _ = file:read(#SQLITE_HEADER)
-  return head == SQLITE_HEADER
+  return starts_database(head)
 end
 
 --- Returns the input in `inputs` that is a SQLite database, read directly rather than loaded as data. Returns nil and
@@ -837,7 +846,7 @@ local function database_of(inputs: {sql.Input}): sql.Input?, string
   local found: sql.Input? = nil
   for _, input in ipairs(inputs) do
     local path, text = input.path, input.text
-    if (path ~= nil and is_database(path)) or (text ~= nil and text:sub(1, #SQLITE_HEADER) == SQLITE_HEADER) then
+    if (path ~= nil and is_database(path)) or starts_database(text) then
       found = input
       break
     end

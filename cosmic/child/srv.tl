@@ -208,32 +208,38 @@ local class Command
     return true
   end
 
-  function take(self, name: string, value: string): (true) | (nil, Failure)
-    if name == "exec" then
-      local words, why = words_of(value)
-      if words == nil then return nil, why end
-      return self:start(words)
-    elseif name == "kill" then
-      return self:signal(sys.SIGKILL)
-    elseif name == "signal" then
-      local number = math.tointeger(tonumber(value))
-      if number == nil or number < 1 or number > 64 then
-        return nil, Failure.new("use: signal NUMBER, from 1 to 64")
-      end
-      return self:signal(number)
-    elseif name == "dir" or name == "env" then
-      if self.child ~= nil then return nil, Failure.new(name .. " comes before exec") end
-      if name == "dir" then
+  --- Returns what `ctl` takes.
+  function takes(self): {string: Service.Take}
+    return {
+      exec = function(value: string): (true) | (nil, Failure)
+        local words, why = words_of(value)
+        if words == nil then return nil, why end
+        return self:start(words)
+      end,
+      kill = Service.bare(function(_: string): (true) | (nil, Failure)
+        return self:signal(sys.SIGKILL)
+      end),
+      signal = function(value: string): (true) | (nil, Failure)
+        local number = math.tointeger(tonumber(value))
+        if number == nil or number < 1 or number > 64 then
+          return nil, Failure.new("use: signal NUMBER, from 1 to 64")
+        end
+        return self:signal(number)
+      end,
+      dir = function(value: string): (true) | (nil, Failure)
+        if self.child ~= nil then return nil, Failure.new("dir comes before exec") end
         if value == "" then return nil, Failure.new("use: dir PATH") end
         self.dir = value
         return true
-      end
-      local variable, text = value:match("^([^=]+)=(.*)$")
-      if variable == nil then return nil, Failure.new("use: env NAME=VALUE") end
-      self.env[variable] = text or ""
-      return true
-    end
-    return nil, Failure.new("ctl takes dir, env, exec, signal and kill, not " .. name)
+      end,
+      env = function(value: string): (true) | (nil, Failure)
+        if self.child ~= nil then return nil, Failure.new("env comes before exec") end
+        local variable, text = value:match("^([^=]+)=(.*)$")
+        if variable == nil then return nil, Failure.new("use: env NAME=VALUE") end
+        self.env[variable] = text or ""
+        return true
+      end,
+    }
   end
 
   function feed(self, bytes: string): (true) | (nil, Failure)
@@ -288,10 +294,7 @@ function Commands.open(): Service.At
       id = id, dir = nil, env = {}, words = nil, starting = false, child = nil, data = nil, stderr = nil, feeding = Poll.lock(OUTSIDE), ended = nil,
       trouble = nil, over = Poll.notifier(), writers = 0, listeners = 0,
     }
-    local control = Service.control(function(): string return id .. "\n" end,
-      function(name: string, value: string): (true) | (nil, Failure)
-        return command:take(name, value)
-      end)
+    local control = Service.control(function(): string return id .. "\n" end, command:takes())
     return {
       files = {
         ctl = keeps(assert(control("", ""))),
