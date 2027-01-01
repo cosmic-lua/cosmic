@@ -215,6 +215,36 @@ local function test_an_absent_file_is_asked_for_once(tmp: string)
   end)
 end
 
+--- A root that was a file can be a directory later, and a path can be there as far as the first of its walks goes.
+local function test_an_absent_file_below_any_root(tmp: string)
+  Poll.run(function()
+    local is_dir = false
+    local directory <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" or path:match("^[d/]+$") ~= nil or (path == "part" and is_dir) then
+        return { names = function(): {string} return { "d", "part" } end }
+      elseif path == "part" then
+        return { read = function(): string return "text" end }
+      end
+      return nil
+    end))
+    local address = directory.server!.listener.address
+    local _ <close> = assert(Directory.mount(tmp .. "/m", address))
+    local _ <close> = assert(Directory.mount(tmp .. "/p", address, { part = "part" }))
+    local function errno_of(path: string): integer?
+      local _, _, errno = sys.stat(tmp .. path)
+      return errno
+    end
+    assert(errno_of("/p/x") == sys.ENOTDIR)
+    is_dir = true
+    assert(errno_of("/p/x") == sys.ENOENT)
+    for _, count in ipairs({ ninep.WALKS - 1, ninep.WALKS, ninep.WALKS + 1 }) do
+      local deep = "/m" .. ("/d"):rep(count)
+      assert(errno_of(deep) == nil and errno_of(deep .. "/x") == sys.ENOENT and errno_of(deep .. "/x/y") == sys.ENOENT, deep)
+      assert(errno_of(deep .. "/part/x") == sys.ENOENT)
+    end
+  end)
+end
+
 --- A long file comes in two reads, though the first bytes of it come with the open: the rest is not asked for in pieces.
 local function test_a_long_file_is_read_in_two(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)

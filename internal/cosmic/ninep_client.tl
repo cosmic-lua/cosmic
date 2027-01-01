@@ -177,7 +177,7 @@ local class Session
   mut msize: integer
   --- Whether the server is one of cosmic's ([`ninep.WORDED`]).
   mut worded: boolean
-  --- Whether the root is a directory, and not a file that is mounted alone.
+  --- Whether the root was a directory when it was attached, and not a file that is mounted alone.
   mut root_is_dir: boolean
   slots: mut {integer: Slot}
   --- The tags and fids that were given back, and the last new ones.
@@ -870,8 +870,10 @@ local class Client is FileTree.Tree
     -- A walk that ends early is answered with the names that are there.
     local first = slots[1]!.reply
     local whole = true
-    -- Whether the last name that is there is a directory, and how many are not there.
-    local in_dir, lacks = session.root_is_dir, 0
+    -- Whether the last name that is there is a directory, and how many are not there. A file that was the root can be a
+    -- directory by now.
+    local in_dir: boolean? = if session.root_is_dir then true else nil end
+    local lacks = 0
     for i, names in ipairs(walks) do
       local reply = slots[i]!.reply
       if not whole then
@@ -900,8 +902,8 @@ local class Client is FileTree.Tree
     end
     settled = true
     if not whole then
-      local absent, absent_errno = refused(if in_dir then sys.ENOENT else sys.ENOTDIR end)
-      return nil, absent, absent_errno, in_dir and lacks == 1
+      local absent, absent_errno = refused(if in_dir == false then sys.ENOTDIR else sys.ENOENT end)
+      return nil, absent, absent_errno, if in_dir == nil then nil else in_dir and lacks == 1 end
     end
     return nil, why!, errno!, nil
   end
