@@ -83,7 +83,7 @@ local record Queue
   mut logs: mut {integer: mut {Files: boolean}}
   --- The disks that other programs serve, each with the connection that tells of its changes.
   news: mut {Files: FileTree.News}
-  --- The volumes that are heard, and of them those that changed since they were looked at.
+  --- The volumes that are heard, and of them those that changed since they were looked at. One that cannot say what changed is false.
   heard: mut {Files: boolean}
   woken: mut {Files: boolean}
   --- The volume that is looked at, which a task that is ended meanwhile leaves for the next.
@@ -1552,6 +1552,7 @@ local hearing: mut {Files: boolean} = setmetatable({}, { __mode = "k" })
 local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, string, integer)
   -- What a snapshot holds never changes.
   if queue.heard[files] == true or files.snapshot ~= nil then return true end
+  if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
   local log = files.log
   if log ~= nil then
     local id, why, errno = sys.watch_add(fd, shown(first, log), true)
@@ -1567,9 +1568,10 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
     local news, why, errno = files:listen()
     if news == nil then return nil, why, errno end
     -- Another task can have done this meanwhile, or closed the queue.
-    if queue.heard[files] == true or queues[fd] ~= queue then
+    if queue.heard[files] ~= nil or queues[fd] ~= queue then
       news:close()
       if queue.heard[files] == true then return true end
+      if queue.heard[files] == false then return nil, refused(sys.EOPNOTSUPP) end
       return nil, refused(sys.EBADF)
     end
     queue.news[files] = news
@@ -1641,7 +1643,14 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
     return first_number
   end
   local marks, mark_why, mark_errno = files:marks({ [node.id] = whole })
-  if marks == nil then return nil, mark_why, mark_errno end
+  if marks == nil then
+    if mark_errno == sys.EOPNOTSUPP then
+      -- Each change would wake the queue for nothing. This can be a disk of this program itself, whose changes the queue then makes.
+      local _ = unhear(fd, queue, files)
+      queue.heard[files] = false
+    end
+    return nil, mark_why, mark_errno
+  end
   local mark = marks[node.id]!
   if mark.name == "" then return nil, refused(sys.ENOENT) end
   -- Another task can have added it meanwhile.
@@ -1719,7 +1728,7 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
     while at <= #ids do
       local id = math.abs(ids[at]!)
       for files in pairs(if id == 0 then queue.heard else queue.logs[id] or {} end) do
-        queue.woken[files] = true
+        if queue.heard[files] == true then queue.woken[files] = true end
       end
       at = at + 1
     end

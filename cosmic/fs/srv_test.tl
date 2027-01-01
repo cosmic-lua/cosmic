@@ -17,7 +17,8 @@ local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local _ = require("internal.build.fs_srv_fake")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+-- A worker's filter refuses to watch files unless it can hold a root of its own.
+Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" } }
 
 --- Serves the files of this program to itself, and calls `does` with the directory that has them, and the address: first for a plain
 --- mount, then for one with a cache. Each has a folder of its own.
