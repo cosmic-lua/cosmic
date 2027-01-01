@@ -397,7 +397,6 @@ local function run(read: verb_spec.Read): integer
         return true
       end,
       on_end = function() shares:close() end,
-      own = function(): Factotum.Keys? return shares.keys end,
     })
     return if served ~= nil then bare.ok else undone(unserved) end
   end

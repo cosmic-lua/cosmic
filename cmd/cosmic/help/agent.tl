@@ -30,7 +30,7 @@
 --- - `rpc` runs one session for another program. It reads commands as JSON lines on standard input and writes events
 ---   on standard output. A failed turn does not end the session.
 --- - `serve` gives the Claude Code of this computer, with its own sign-in, to other programs as files, until a signal
----   comes ([`cosmic.agent.claude_service`]). The programs of a `cosmic machine` here have it at `/n/claude`.
+---   comes ([`cosmic.agent.claude_code.srv`]). The programs of a `cosmic machine` here have it at `/n/claude`.
 ---   `--port 5640` also offers it at that port to the other machines of the tailnet of this computer, for as long as
 ---   the command runs. In `cosmic sh` there, `mount tcp://NAME:5640 /n/claude` has the files. Everyone who can connect, by the policy of the tailnet,
 ---   then uses your Claude account, and can let Claude Code run programs here with your rights.
@@ -263,7 +263,7 @@ local command: Flags.Command = {
     chat = { about = "start a conversation, one prompt per line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "run one session for another program as JSON lines", spec = waiting_spec() },
-    bridge = { moved = "`cosmic machine --page 8100` gives the page of use.cosmic.as the Claude Code of this computer" },
+    bridge = { moved = "`cosmic agent serve` and `cosmic machine --page 8100 --service claude` give the page of use.cosmic.as the Claude Code of this computer" },
     serve = { about = "give the Claude Code of this computer to other programs as files, and with --port to your tailnet",
       usage = "[--port <port>]", spec = { ["--port"] = { value = "port", integer = { min = 1, max = 65535 },
         about = "offer it at this port to the other machines of the tailnet too; who can connect uses your Claude account and your rights here" } } },

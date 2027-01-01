@@ -1,7 +1,7 @@
---- `cosmic agent serve`: serves the Claude Code of this computer as files ([`cosmic.agent.claude_service`]), and with `--port`
+--- `cosmic agent serve`: serves the Claude Code of this computer as files ([`cosmic.agent.claude_code.srv`]), and with `--port`
 --- offers them on the tailnet for as long as it runs.
 
-local ClaudeService = require("cosmic.agent.claude_service")
+local ClaudeService = require("cosmic.agent.claude_code.srv")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
