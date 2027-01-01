@@ -120,6 +120,8 @@ local class Command
   mut dir?: string
   env: mut {string: string}
   mut words?: {string}
+  --- Whether `exec` starts it now. A read that came after that waits until it is started.
+  mut starting: boolean
   mut child?: Child.Handle
   mut data?: shared_stream.SharedStream
   mut stderr?: shared_stream.SharedStream
@@ -128,16 +130,21 @@ local class Command
   mut ended?: Ended
   --- Why nobody can say how the command ended.
   mut trouble?: Failure
-  --- Wakes those that wait for the end.
+  --- Wakes those that wait for the start or the end.
   over: Poll.Notifier
   --- The number of opens of `data` that write, and of `stderr`.
   mut writers: integer
   mut listeners: integer
 
   function start(self, words: {string}): (true) | (nil, Failure)
-    if self.child ~= nil then
+    if self.child ~= nil or self.starting then
       return nil, Failure.new("this id has had its command: open clone for another one")
     end
+    self.starting = true
+    local _ <close> = Defer.new(function()
+      self.starting = false
+      self.over:notify_all()
+    end)
     local all = Env.all()
     for name, value in pairs(self.env) do
       all[name] = value
@@ -178,6 +185,17 @@ local class Command
       self.over:notify_all()
     end)
     return true
+  end
+
+  --- Returns what `of` gives once the command is started; nil and the Failure `none` if it is not.
+  function started(self, of: function(): shared_stream.SharedStream?, none: string): (shared_stream.SharedStream) | (nil, Failure)
+    while self.starting do
+      local woken, why = self.over:wait()
+      if woken == nil then return nil, why end
+    end
+    local stream = of()
+    if stream == nil then return nil, Failure.new(none) end
+    return stream
   end
 
   function signal(self, signal: integer): (true) | (nil, Failure)
@@ -267,7 +285,7 @@ end
 function Commands.open(): Service.At
   return clones.folder(README, function(id: string, keeps: clones.Keeps): clones.One
     local command: Command = {
-      id = id, dir = nil, env = {}, words = nil, child = nil, data = nil, stderr = nil, feeding = Poll.lock(OUTSIDE), ended = nil,
+      id = id, dir = nil, env = {}, words = nil, starting = false, child = nil, data = nil, stderr = nil, feeding = Poll.lock(OUTSIDE), ended = nil,
       trouble = nil, over = Poll.notifier(), writers = 0, listeners = 0,
     }
     local control = Service.control(function(): string return id .. "\n" end,
@@ -281,9 +299,7 @@ function Commands.open(): Service.At
           if how.writes then command.writers = command.writers + 1 end
           return {
             read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
-              local data = command.data
-              if data == nil then return nil, Failure.new("exec starts the command first") end
-              return data
+              return command:started(function(): shared_stream.SharedStream? return command.data end, "exec starts the command first")
             end),
             write = function(bytes: string): (true) | (nil, Failure) return command:feed(bytes) end,
             close = function(_: boolean): true
@@ -300,11 +316,10 @@ function Commands.open(): Service.At
           command.listeners = command.listeners + 1
           return {
             read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
-              local stderr = command.stderr
-              if stderr == nil then
-                return nil, Failure.new("open stderr before exec, which starts the command")
-              end
-              return stderr
+              return command:started(function(): shared_stream.SharedStream?
+                return command.stderr
+              end,
+                "open stderr before exec, which starts the command")
             end),
             close = function(_: boolean): true
               command.listeners = command.listeners - 1
