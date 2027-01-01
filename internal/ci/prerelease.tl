@@ -7,8 +7,8 @@
 -- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN, and which
 -- sends it to the API and to the origin that takes release uploads alone.
 --
--- A release holds `cosmic`, the host programs `cosmic-<system>`, SHA256SUMS,
--- source.json and notes.md. A host program is the attested tool with its
+-- A release holds `cosmic`, the host programs `cosmic-<system>`, the library
+-- `native-host.tar.gz`, SHA256SUMS, source.json and notes.md. A host program is the attested tool with its
 -- launcher taken out (`cosmic pack --without launcher --arch <system>`): each
 -- lane writes and runs its own system's, and names it in
 -- `executed-host.sha256`; `stage` holds each to its lane's digest, and the two
@@ -148,8 +148,12 @@ local LANE_SYSTEMS <const>: {string:string} = { ["alpine-x86_64"] = "linux-x86_6
 --- or cache, keeping the other cores.
 local HOSTS <const>: {string} = { "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64" }
 
+--- The library that runs the wasm core in the process of an app (core/native), for macOS and iOS: a job of its own in
+--- ci.yml builds it, and uploads it as the artifact `native-library`. No lane runs it.
+local LIBRARY <const> = "native-host.tar.gz"
+
 local ASSETS <const>: {string} = { "cosmic", "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64",
-  "SHA256SUMS", "source.json" }
+  LIBRARY, "SHA256SUMS", "source.json" }
 
 --- The assets that are executables: the portable tool and the host programs.
 local BINARIES <const>: {string} = { "cosmic", "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64" }
@@ -205,12 +209,13 @@ function Prerelease.host_line(text: string): Prerelease.HostLine?, string
 end
 
 --- SHA256SUMS for the staged release: the portable tool first, for a reader of its first
---- line alone, then each host program by `hosts`, its digest by name.
-function Prerelease.sums(digest: string, hosts: {string:string}): string
+--- line alone, then each host program and the library, with its digest in `others` by name.
+function Prerelease.sums(digest: string, others: {string:string}): string
   local lines: mut {string} = { digest .. "  cosmic\n" }
   for _, name in ipairs(HOSTS) do
-    lines[#lines + 1] = assert(hosts[name], "no digest for " .. name) .. "  " .. name .. "\n"
+    lines[#lines + 1] = assert(others[name], "no digest for " .. name) .. "  " .. name .. "\n"
   end
+  lines[#lines + 1] = assert(others[LIBRARY], "no digest for " .. LIBRARY) .. "  " .. LIBRARY .. "\n"
   return table.concat(lines)
 end
 
@@ -240,7 +245,10 @@ function Prerelease.notes(commit: string, digest: string, run_url: string): stri
     "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
     "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
     "directly, and the other cores stay inside. The worker of that system wrote and ran it, without the row " ..
-    "that names the release, and SHA256SUMS lists each.\n"
+    "that names the release, and SHA256SUMS lists each.\n" ..
+    "\n" ..
+    "`" .. LIBRARY .. "` has the library that runs this tool in the process of an app for macOS or iOS. " ..
+    "The same run built it, and ran none of it.\n"
 end
 
 --- Whether a release's source.json names `commit` and `digest`, and a
@@ -405,8 +413,8 @@ local function product_directories(products: string): {string}
 end
 
 --- Checks every lane's product, then writes the release under
---- `s.release`: the cosmic executable, the host programs, SHA256SUMS,
---- source.json and the notes. The lanes agree on their tool minus the
+--- `s.release`: the cosmic executable, the host programs, the library,
+--- SHA256SUMS, source.json and the notes. The lanes agree on their tool minus the
 --- `built_from` row, normalised by a vacuum and three header counters
 --- ([`ArtifactRow.with`]), which `executed-cosmic.sha256` names; each host
 --- program is over that tool's database. What is released is each of them
@@ -474,10 +482,13 @@ function Prerelease.stage(s: Prerelease.Stage)
   -- thing they differ in. A host program gets it as the tool does, so it prints it too.
   local released = ArtifactRow.with(baseline, scratch, nil, s.name)
   local sha = Hash.hex_sha256(released)
-  local hosts: mut {string:string} = {}
+  local library_path = s.products .. "/native-library/" .. LIBRARY
+  assert(is_file(library_path), "no file " .. library_path)
+  local library = read(library_path)
+  local others: mut {string:string} = { [LIBRARY] = Hash.hex_sha256(library) }
   for _, name in ipairs(HOSTS) do
     local bytes = ArtifactRow.with(assert(host_bytes[name], "no lane wrote " .. name), scratch, nil, s.name)
-    hosts[name], host_bytes[name] = Hash.hex_sha256(bytes), bytes
+    others[name], host_bytes[name] = Hash.hex_sha256(bytes), bytes
   end
   assert(Fs.mkdirs(s.release))
   assert(Fs.write(s.release .. "/cosmic", released, 0x1ed))
@@ -485,7 +496,8 @@ function Prerelease.stage(s: Prerelease.Stage)
   for _, name in ipairs(HOSTS) do
     assert(Fs.write(s.release .. "/" .. name, assert(host_bytes[name], "no lane wrote " .. name), 0x1ed))
   end
-  assert(Fs.write(s.release .. "/SHA256SUMS", Prerelease.sums(sha, hosts)))
+  assert(Fs.write(s.release .. "/" .. LIBRARY, library))
+  assert(Fs.write(s.release .. "/SHA256SUMS", Prerelease.sums(sha, others)))
   assert(Fs.write(s.release .. "/source.json", Prerelease.source_json(s.commit, sha, s.run_url)))
   assert(Fs.write(s.release .. "/notes.md", Prerelease.notes(s.commit, sha, s.run_url)))
 end
@@ -871,7 +883,7 @@ local function same_bytes(expected: string, got: string)
 end
 
 --- The release holds exactly the staged assets: their names, the staged
---- executables and SHA256SUMS byte for byte, and a valid source.json.
+--- executables, library and SHA256SUMS byte for byte, and a valid source.json.
 local function verify_assets(p: Prerelease.Publish, release: integer, digest: string, name: string)
   local names, ids = assets_of(view(p, release))
   local complete, why = Prerelease.complete_assets(names)
@@ -883,6 +895,7 @@ local function verify_assets(p: Prerelease.Publish, release: integer, digest: st
   for _, binary in ipairs(BINARIES) do
     same_bytes(p.release .. "/" .. binary, destination .. "/" .. binary)
   end
+  same_bytes(p.release .. "/" .. LIBRARY, destination .. "/" .. LIBRARY)
   same_bytes(p.release .. "/SHA256SUMS", destination .. "/SHA256SUMS")
   source_checked(p, digest, destination .. "/source.json")
 end
