@@ -118,15 +118,6 @@ function Mounts.first_name(path: string): string
   return if mounted ~= nil then mounted.first_name(path) else path end
 end
 
---- Returns the path that the system has for the socket at the absolute `path`, which need not be there yet: its directory can be
---- bound from elsewhere. The name in the directory stays, also that of a link.
-function Mounts.socket_name(path: string): string
-  local above, name = path:match("^(.*)/([^/]+)$")
-  if above == nil or name == nil then return path end
-  local real = Mounts.first_name(if above == "" then "/" else above end)
-  return (if real == "/" then "" else real end) .. "/" .. name
-end
-
 --- What tells the pipe that is open as `fd` here, as `number` where that is given, from other files: nil where
 --- `fd` is not open. A program below one of the system may have the variable but another file at the number.
 function Mounts.told(fd: integer, number?: integer): string?
