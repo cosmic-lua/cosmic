@@ -193,8 +193,9 @@ local function new_cursor(): Cursor
 end
 
 local record Service
-  --- Says what is at a path within a part, "" for the part itself. Returns nil if nothing is there.
-  type At = function(path: string): Directory.File?
+  --- Says what is at a path within a part, "" for the part itself, for the caller `user` ([`Directory.At`]). Returns nil if
+  --- nothing is there.
+  type At = Directory.At
 
   --- A text that only grows, as [`Service.log`] makes it.
   type Log = Log
@@ -243,14 +244,14 @@ function Service.folder(entries: {string: Service.At}, others?: Service.Others):
     end
     return names
   end }
-  return function(path: string): Directory.File?
+  return function(path: string, user: string): Directory.File?
     if path == "" then return folder end
     local name, rest = path:match("^([^/]+)/?(.*)$")
     if name == nil then return nil end
     local entry = entries[name]
     if entry == nil and others ~= nil then entry = others.find(name) end
     if entry == nil then return nil end
-    return entry(rest or "")
+    return entry(rest or "", user)
   end
 end
 

@@ -230,3 +230,25 @@ local function test_an_entry_takes_files(tmp: string)
     assert(Fs.stat(files) == nil)
   end)
 end
+
+--- A file of an entry learns who asks, also as it makes the entry.
+local function test_a_file_learns_who_asks(tmp: string)
+  Poll.run(function()
+    local asked: mut {string} = {}
+    local kept = assert(Collection.open(tmp .. "/kept.db", { "ctl" }, function(entry: Collection.Entry): {string: Service.At}
+      return { ctl = function(_: string, user: string): Directory.File?
+        return { open = function(_: Directory.How): Directory.Open
+          asked[#asked + 1] = user
+          assert(entry:append("x"))
+          return { read = function(_: integer, _: integer): string return entry.id end }
+        end }
+      end }
+    end))
+    local how: Directory.How = { reads = true, writes = false, appends = false, empties = false }
+    local made = assert(assert(assert(kept.at("new/ctl", "ann")).open)(how))
+    local id = assert(assert(made.read)(0, 100))
+    local _ = assert(assert(assert(kept.at(id .. "/ctl", "bob")).open)(how))
+    assert(table.concat(asked, " ") == "ann bob", table.concat(asked, " "))
+    assert(kept.close())
+  end)
+end

@@ -88,7 +88,7 @@ local Worker = require("cosmic.agent.worker")
 --- The conversations of a program, as [`Files.open`] gives them.
 local class Set
   --- What is at a path, for [`Directory.serve`].
-  at: function(path: string): Directory.File?
+  at: Service.At
   --- Ends the tasks that read the logs, and waits for them.
   ends: function()
 
@@ -1503,7 +1503,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     return Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
       local id, dry = Rand.id()
       if id == nil then return nil, dry end
-      return files_of(add(id))["ctl"]!("")!.open!(how)
+      return files_of(add(id))["ctl"]!("", "")!.open!(how)
     end })
   end
   local decides = Service.control(function(): string return "" end, function(name: string, value: string): (true) | (nil, Failure)
@@ -1518,7 +1518,7 @@ function Files.open(options: Files.Options): (Files.Set) | (nil, Failure)
     return talk:decide(name, call, words or "")
   end)
   local confirm = Service.file({ mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-    local ctl, unopened = assert(decides("")).open!(how)
+    local ctl, unopened = assert(decides("", "")).open!(how)
     if ctl == nil then return nil, unopened end
     return confirms:open(assert(ctl.write))
   end })

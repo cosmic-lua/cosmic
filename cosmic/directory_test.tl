@@ -44,7 +44,7 @@ local function has_readers(held: Held, count: integer)
 end
 
 --- A window as files, in the directory 1.
-local function files(held: Held): function(string): Directory.File?
+local function files(held: Held): Directory.At
   local function wrote(verb: string): function(string): (true) | (nil, Failure)
     return function(data: string): (true) | (nil, Failure)
       held.done[#held.done + 1] = verb .. " " .. data
@@ -52,7 +52,7 @@ local function files(held: Held): function(string): Directory.File?
       return true
     end
   end
-  return function(path: string): Directory.File?
+  return function(path: string, _: string): Directory.File?
     if path == "" then
       return { names = function(): {string} return { "1", "gone" } end }
     elseif path == "1" then
