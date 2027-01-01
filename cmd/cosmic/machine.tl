@@ -228,6 +228,7 @@ local class Offered
   end
 
   --- Gives the files of the keys to the other programs of this computer, unless another machine does it.
+  --- TODO: do it once the other machine ends, if a program outside of the machines needs the keys then.
   function shares(self, keys: Factotum.Keys)
     local sockets = self.sockets
     if sockets == nil then return end
