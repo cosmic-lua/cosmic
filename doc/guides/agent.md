@@ -65,7 +65,7 @@ a `cosmic machine` with no `--name` can use all of these keys without seeing the
 
 `cosmic keys add github` signs in to GitHub with a code, so the agent
 can push branches and open pull requests as you where cosmic's GitHub
-App is installed. The programs of `cosmic machine` can use this sign-in
+App is installed. These programs can use this sign-in
 too, by the name `key:api.github.com`. Pass `--app ID` to use an App of yours instead, by its
 client id, with device flow on.
 

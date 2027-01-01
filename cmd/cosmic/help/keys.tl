@@ -17,7 +17,7 @@
 ---   the address that it prints. `--app ID` signs in with your own App that has that client id. A run of the agent keeps
 ---   its starting token. GitHub expires that token after 1 to 8 hours unless the App's "Expire user authorization tokens"
 ---   is off.
---- - The name of a host, such as `api.example.com`: a key that the programs of `cosmic machine` can use there.
+--- - The name of a host, such as `api.example.com`: a key that these programs of `cosmic machine` can use there.
 ---   That for `controlplane.tailscale.com` is an auth key, with which this computer joins your tailnet without a sign-in
 ---   ([`cmd.cosmic.help.tailscale`]).
 ---
