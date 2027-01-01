@@ -285,7 +285,7 @@ local class Names is FileTree.Disk
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
-    local found, why, errno = sys.readdir(path)
+    local found, why, errno = volume_calls.list(path)
     if found == nil then return nil, why, errno end
     local names: mut {string: FileTree.Kind} = {}
     for name, kind in pairs(found) do
@@ -307,6 +307,11 @@ local class Names is FileTree.Disk
       if Clock.sleep(pause) == nil then return nil, refused(sys.EINTR) end
       pause = math.min(pause * 2, LONGEST_PAUSE)
       fd, why, errno = sys.open(path, all, mode)
+    end
+    if fd == nil and errno == sys.ENOENT then
+      -- `look` says that a directory is above each mount, also one that is not there.
+      local above, _, _ = self:look(path)
+      if above ~= nil and above.kind == "dir" then return FileTree.directory(above) end
     end
     if fd == nil then return nil, why, errno end
     local st, stat_why, stat_errno = sys.fstat(fd)

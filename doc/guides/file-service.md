@@ -214,6 +214,12 @@ buy bread
 
 ```
 
+`cosmic machine --serve laptop home.db` serves all files of a machine in
+this way, as the service `laptop`: its disk, `/cmd`, `/prog`, `/n`,
+`/mnt/factotum` and the rest. Who can connect can run programs as you.
+The machine finds itself at `/n/laptop` too, so a walk through its `/n`
+does not end.
+
 Who connects can do all that the program can do with files, so choose the
 socket with care.
 
