@@ -39,6 +39,20 @@ local record Handoff
   end
 end
 
+--- Sends a copy of the socket `fd` over `channel`, waiting for a full one as [`Handoff.pass`] does. The caller keeps its own
+--- until the receiver has taken the copy. Returns nil and why if it is not sent.
+function Handoff.copy(channel: integer, fd: integer, deadline: integer, stopped?: function(): boolean): (true) | (nil, string)
+  local sent, why, errno = raw.sendfds(channel, { fd })
+  while not sent and errno == raw.EAGAIN do
+    local left = deadline - Clock.monotonic_ns()
+    local ready, _ = Poll.writable(channel, math.max(1, left))
+    if not ready or left <= 0 or (stopped ~= nil and stopped()) then break end
+    sent, why, errno = raw.sendfds(channel, { fd })
+  end
+  if not sent then return nil, tostring(why) end
+  return true
+end
+
 --- Makes a pair of connected sockets and sends one end over `channel`,
 --- waiting for a full one until `deadline`; both ends are closed where it
 --- is not sent. In a task of [`Poll.run`]. `channel` is the unix stream socket to
@@ -49,17 +63,11 @@ function Handoff.pass(channel: integer, deadline: integer, stopped?: function():
   local pair, pair_why = raw.pair()
   if pair == nil then return nil, "a socket pair: " .. pair_why end
   local mine, other = pair[1]!, pair[2]!
-  local sent, why, errno = raw.sendfds(channel, { other:fd() })
-  while not sent and errno == raw.EAGAIN do
-    local left = deadline - Clock.monotonic_ns()
-    local ready, _ = Poll.writable(channel, math.max(1, left))
-    if not ready or left <= 0 or (stopped ~= nil and stopped()) then break end
-    sent, why, errno = raw.sendfds(channel, { other:fd() })
-  end
+  local sent, why = Handoff.copy(channel, other:fd(), deadline, stopped)
   if not sent then
     local _, _ = other:close()
     local _, _ = mine:close()
-    return nil, tostring(why)
+    return nil, why
   end
   return { mine = mine, sent = { socket = other } }, ""
 end
