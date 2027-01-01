@@ -57,6 +57,7 @@ local function run(argv: {string}): integer
   end
   local typed = line.text == nil and line.file == nil
   return require("internal.shell.session").run({
+    whole = true,
     text = line.text, file = line.file, name = line.name, args = line.args, options = line.options,
     interactive = line.interactive or (typed and Proc.tty(Fs.stdin.fd) and Proc.tty(Fs.stderr.fd)),
   })

@@ -40,8 +40,8 @@
 --- its environment. The machine ends when its request stream ends. All running programs end with the machine, except
 --- processes left in the background by a shell on this computer.
 ---
---- A client that only shows what programs draw needs none of this but `draw`, `act` and `eof`: [`Machine.host`] starts its first program.
---- A machine that is a service has no client: [`Machine.unattended`].
+--- A machine with a first program has no such client. The program has the terminal, or what else this process reads and writes:
+--- [`Machine.console`]. If a client shows what programs draw, it needs only `draw`, `act` and `eof`: [`Machine.host`] starts the first program then.
 ---
 --- To run commands of this computer from another one, or by files, see [`cosmic.child.srv`].
 
@@ -61,6 +61,8 @@ local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local type Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
+local Errnos = require("internal.cosmic.errnos")
+local Wasm = require("internal.cosmic.wasm")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
@@ -495,19 +497,39 @@ local function first_program(words: {string}): ({string}, {string: string}?, {in
   return argv, env, fds
 end
 
---- Hosts the service `words`, which has no client, and returns how it ended. The words are those of [`Machine.host`]. The program
---- has this process's standard streams, but reads nothing from its input.
+--- Whether this process has a controlling terminal, also if none of its standard streams is one: a program can open `/dev/tty`.
+local function at_terminal(): boolean
+  -- No host of wasm sends Ctrl-C to a group: it signals this program alone.
+  if Wasm.here then return false end
+  local fd, _, errno = sys.open("/dev/tty", sys.O_RDONLY)
+  if fd ~= nil then
+    local _, _ = sys.close(fd)
+    return true
+  end
+  -- A sandbox can refuse the path to a program that has a terminal.
+  return Errnos.name(errno) ~= "ENXIO" and (sys.isatty(0) or sys.isatty(1) or sys.isatty(2))
+end
+
+--- Runs `words`, those of [`Machine.host`], with the standard input, output and error of this process, and returns how the program ended. This
+--- process reads nothing of the input meanwhile.
 ---
---- Each signal that `guard` catches goes to the program and its process group, and this waits until the program has ended, however long that
---- takes. The guard stays open, and needs `ends_waits = false` ([`Signal.guard`]): else the first signal also ends what this process does for its programs. Programs that the first one leaves in its process group get SIGTERM then, and 5 seconds to end. Returns nil
+--- If this process was started from a terminal, the program is in the process group of this process, so that it can read what a person types. The
+--- terminal itself sends Ctrl-C to both, so this passes on SIGTERM and SIGHUP but no SIGINT, and to the program alone. Without a terminal, each
+--- signal that `guard` catches goes to the program and its process group, and the programs that it leaves in that group get SIGTERM after it, and 5 seconds to end.
+---
+--- This waits until the program has ended, however long that takes after a signal. The guard stays open, and needs `ends_waits = false` ([`Signal.guard`]):
+--- else the first signal also ends what this process does for its programs. Returns nil
 --- and a [`Failure`] if the program cannot start, or if the task of [`Poll.run`] is cancelled. On Linux this process can no longer be
 --- dumped or traced by its user from then on ([`sys.dumpable`]).
-function Machine.unattended(words: {string}, guard: Signal.Guard): (Child.Result) | (nil, Failure)
+function Machine.console(words: {string}, guard: Signal.Guard): (Child.Result) | (nil, Failure)
   local _, _ = sys.dumpable(0)
   local argv, env, fds = first_program(words)
   if argv == nil then return nil, env end
+  -- A terminal stops a program of another group that reads it.
+  local terminal = at_terminal()
   local started, unstarted = Child.start(argv, {
-    env = env, fds = fds, timeout_ns = Child.FOREVER, grace_ns = GRACE_NS, ends_with_parent = true, stdin = "null",
+    env = env, fds = fds, timeout_ns = Child.FOREVER, grace_ns = GRACE_NS, ends_with_parent = true, process_group = not terminal,
+    stdin = "inherit", stdout = "inherit", stderr = "inherit",
   })
   if started == nil then return nil, unstarted end
   local child <close> = started
@@ -516,7 +538,7 @@ function Machine.unattended(words: {string}, guard: Signal.Guard): (Child.Result
       local signal = guard:wait()
       if signal == nil then return end
       -- It may have ended just now.
-      local _, _ = child:stop(signal)
+      if not terminal or signal ~= sys.SIGINT then local _, _ = child:stop(signal) end
     end
   end)
   local result, unwaited = child:wait()

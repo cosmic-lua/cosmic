@@ -855,6 +855,10 @@ local class Remote is FileTree.Lockable
     return self:lock_range(ninep.DATABASE[level]!)
   end
 
+  function lock_log(self, part: integer, takes: boolean): (boolean) | (nil, string, integer)
+    return self:lock_range({ kind = if takes then ninep.LOCK_EXCLUSIVE else ninep.LOCK_NONE end, start = ninep.LOG + part, length = 1 })
+  end
+
   function reserved(self): (boolean) | (nil, string, integer)
     local range = ninep.DATABASE[2]!
     local reply, why, errno = self:ask(function(tag: integer): string
