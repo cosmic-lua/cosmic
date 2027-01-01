@@ -52,6 +52,9 @@
 ---
 --- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer.
 ---
+--- [`Directory.bind`] and [`Directory.unmount`] change what this program and those that it starts find by a path, as Inferno's
+--- `bind` and `unmount` do.
+---
 --- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
 --- a socket that has a name, and a program there puts them at a path with [`Directory.mount`]. For a program on another
 --- computer, [`Directory.accept`] serves them over a WebSocket of a web server.
@@ -61,6 +64,7 @@ local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local Mounts = require("internal.cosmic.mounts")
 local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
@@ -95,13 +99,16 @@ local class Served
     end
     if server ~= nil then server:close() end
     local folder = self.folder
-    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
   end
 
   function __close(self)
     self:close()
   end
 end
+
+--- Its number on each system.
+local EFBIG <const> = 27
 
 local record Directory
   --- A directory that is served or mounted, as each function here gives it.
@@ -133,6 +140,15 @@ local record Directory
     write?: function(data: string): (true) | (nil, Failure)
     --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
     append?: function(data: string): (true) | (nil, Failure)
+    --- The most bytes that a program can make the file grow to, 1 GiB if nil or more. The server keeps what a program
+    --- writes in memory until the program closes the file, so each open of the file costs up to `most` bytes, or what
+    --- `read` gave if that is more. A write that ends past `most`, or a resize that makes the file longer than that, is
+    --- refused with EFBIG. A program hears of a refused write at once, at its next `fsync` or at the close. After a refused
+    --- write, `write` is not called.
+    ---
+    --- `most` has no effect where the server keeps nothing. That is so for a file with `open`, and for a program that opens a
+    --- file with `append` as `>>` does and does not read it. `open` and `append` see each write, and can refuse it.
+    most?: integer
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
     open?: function(how: How): (Open) | (nil, Failure)
@@ -338,6 +354,8 @@ local class OpenWhole is FileTree.Open
   bytes: FileTree.Bytes
   --- Whether the program is still to have what was written.
   mut unsent: boolean
+  --- Why a write was refused, so that not all is there. The program does not get a part.
+  mut lost?: {why: string, errno: integer}
 
   function look(self): (FileTree.Look) | (nil, string, integer)
     return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true }
@@ -350,6 +368,9 @@ local class OpenWhole is FileTree.Open
   function write(self, at: integer, data: string): (true) | (false, string, integer)
     local append = self.file.append
     if self.live and append ~= nil then
+      if self.reads and not self.bytes:takes(self.bytes.size, #data) then
+        return false, refused(EFBIG)
+      end
       local done, why, errno = to_its_end(function(): (true) | (nil, Failure)
         return append(data)
       end)
@@ -359,17 +380,26 @@ local class OpenWhole is FileTree.Open
       self.bytes.size = self.bytes.size + #data
       return true
     end
+    local done, why, errno = self.bytes:write(if self.appends then self.bytes.size else at end, data)
+    if not done then
+      self.lost = { why = why, errno = errno }
+      return false, why, errno
+    end
     self.unsent = true
-    return self.bytes:write(if self.appends then self.bytes.size else at end, data)
+    return true
   end
 
   function resize(self, size: integer): (true) | (false, string, integer)
     if self.live then return false, refused(sys.EINVAL) end
+    local done, why, errno = self.bytes:resize(size)
+    if not done then return false, why, errno end
     self.unsent = true
-    return self.bytes:resize(size)
+    return true
   end
 
   function sync(self): (true) | (false, string, integer)
+    local lost = self.lost
+    if lost ~= nil then return false, lost.why, lost.errno end
     if not self.unsent then return true end
     self.unsent = false
     local takes = self.file.write or self.file.append
@@ -501,7 +531,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text), unsent = how.empties and how.writes,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil,
     }
     return whole
   end
@@ -523,14 +553,17 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
   local folder: string? = nil
   local address = Net.tcp("127.0.0.1", 0)
   if not Wasm.here then
-    local made, why = Fs.mkdtemp("cosmic-directory-")
-    if made == nil then return nil, why end
-    folder = made
-    address = Net.unix(made .. "/socket")
+    -- The socket has the system's name, and the folder is found by it however the names here change.
+    local template = Fs.temp_dir() .. "/cosmic-directory-XXXXXX"
+    local made, why, errno = sys.mkdtemp(Mounts.first(template))
+    if made == nil then return nil, Failure.of_errno(errno, why, template) end
+    local named = Mounts.first_name(made)
+    folder = named
+    address = Net.unix(named .. "/socket")
   end
   local listener, why = Net.listen(address)
   if listener == nil then
-    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
     return nil, why
   end
   local tree: Functions = { at = at, user = "" }
@@ -538,7 +571,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then
     local _, _ = listener:close()
-    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
   return { files = files, server = ninep_server.serve(by_user(at), listener), folder = folder, closed = false }
@@ -631,7 +664,48 @@ end
 ---     print(assert(Fs.read("/n/agent/status")))
 function Directory.mount_services(directory: string, folder: string): (Directory.Served) | (nil, Failure)
   local whole = if folder:sub(1, 1) == "/" then folder else assert(sys.getcwd()) .. "/" .. folder end
-  return mounted(served_files.services(whole), directory)
+  return mounted(served_files.services(Mounts.first_name(whole)), directory)
+end
+
+--- Has the directory `old` at `new` too, for this program and those that it starts, as Inferno's `bind` does: its files, and
+--- what is mounted in it. Both are absolute paths. `old` can be a directory of the system, of a [`cosmic.volume`] or of a
+--- program that serves it. The directories above `new` need not be there. What was at `new` is hidden, and what was mounted
+--- there, or in it, is taken away.
+---
+--- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets
+--- go of the others, for itself and for those that it starts:
+---
+---     assert(Directory.bind("/mnt/acme", "/tmp/ns/mnt/acme"))
+---     assert(Directory.bind("/home", "/tmp/ns/home"))
+---     assert(Directory.bind("/tmp/ns", "/"))
+---
+--- The current directory is then the one that has its name, or `/` if there is none. A link leads to what the new names have.
+--- A program can still start itself, and what is open stays open.
+---
+--- This says what a program finds by its paths, not what it may do: it can still connect to the socket of a service, whose
+--- name is the system's, and a program that is not cosmic's, or that a policy holds, finds all that the system has. To
+--- start one under a policy, `old` must have the directories of the system that it needs, such as `/usr` and `/lib`,
+--- by their own names, and the one it starts in.
+---
+--- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
+---
+--- What differs from Inferno: what is mounted in `old` later is not in `new`, a file cannot be bound, and
+--- [`Directory.unmount`] does not bring back what a bind took away.
+function Directory.bind(old: string, new: string): (true) | (nil, Failure)
+  local done, why, errno = volume_calls.bind(old, new)
+  if not done then return nil, Failure.of_errno(errno, why, "bind " .. old .. " " .. new) end
+  return true
+end
+
+--- Takes away what is mounted at `path`, and in it, for this program and those that it starts: by [`Directory.bind`],
+--- [`Directory.mount`] or another function that mounts, here or in the program that started this one. What it hid is there
+--- again. Fails if nothing is mounted at `path`. The root cannot be taken away.
+---
+---     assert(Directory.unmount("/n/laptop"))
+function Directory.unmount(path: string): (true) | (nil, Failure)
+  local done, why, errno = volume_calls.unmount_at(path)
+  if not done then return nil, Failure.of_errno(errno, why, path) end
+  return true
 end
 
 return Directory

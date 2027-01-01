@@ -2265,7 +2265,7 @@ local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean, si
 end
 
 local function null(wiring: Wiring, flags: integer): integer?, string
-  local fd, trouble = sys.open("/dev/null", flags)
+  local fd, trouble = sys.open(Mounts.first("/dev/null"), flags)
   if fd == nil then return nil, trouble end
   wiring.child_ends[#wiring.child_ends + 1] = fd
   return fd, ""
@@ -4225,6 +4225,10 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   if policy ~= nil and mounted ~= nil and mounted.within(opts.cwd) then
     return refuse("start: " .. (if opts.cwd ~= nil then "cwd" else "the current directory" end) ..
         " is in a mounted volume, which a program under a policy does not have: name another in cwd")
+  end
+  -- It finds the directories of the system by the system's names.
+  if policy ~= nil and mounted ~= nil and opts.cwd ~= nil then
+    opts = { ...opts, cwd = mounted.first_name(opts.cwd!) }
   end
   local held: Held?
   if policy ~= nil then
