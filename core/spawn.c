@@ -893,6 +893,84 @@ static int read_descriptors (lua_State *L, int *source, int *top) {
   return 0;
 }
 
+int cosmic_read_exec_fds (lua_State *L, int slot, struct exec_fds *fds) {
+  fds->top = -1;
+  for (int i = 0; i <= CHILD_FD_MAX; i++) {
+    fds->source[i] = fds->pinned[i] = fds->before[i] = -1;
+    fds->changed[i] = false;
+  }
+  if (lua_isnoneornil(L, slot)) return 0;
+  luaL_checktype(L, slot, LUA_TTABLE);
+  lua_pushnil(L);
+  while (lua_next(L, slot) != 0) {
+    if (!lua_isinteger(L, -2) || !lua_isinteger(L, -1))
+      return luaL_argerror(L, slot, "descriptors must map integers to integers");
+    lua_Integer target = lua_tointeger(L, -2);
+    lua_Integer value = lua_tointeger(L, -1);
+    if (target < 0 || target > CHILD_FD_MAX)
+      return luaL_argerror(L, slot, "a descriptor of the program must be 0 to 255");
+    if (value < 0 || value > INT_MAX) return luaL_argerror(L, slot, "descriptor is out of range");
+    if (!handed_on(L, target, value)) cosmic_argfd(L, slot, value);
+    fds->source[target] = (int)value;
+    if (target > fds->top) fds->top = (int)target;
+    lua_pop(L, 1);
+  }
+  return 0;
+}
+
+int cosmic_place_exec_fds (struct exec_fds *fds) {
+  int failure = 0;
+  /* First, because a copy below may take the number of a source that is not open. */
+  for (int t = 0; t <= fds->top; t++)
+    if (fds->source[t] >= 0 && fcntl(fds->source[t], F_GETFD) < 0) return errno;
+  /* Every copy is above `top`, so no dup2 below overwrites one. */
+  for (int t = 0; !failure && t <= fds->top; t++) {
+    if (fds->source[t] < 0) continue;
+    struct stat st;
+    /* The dup2 closes `t`, which would end a lock this process keeps if the exec fails. */
+    if (fstat(t, &st) == 0 && cosmic_unix_holds(&st)) {
+      failure = EBUSY;
+      break;
+    }
+    fds->pinned[t] = fcntl(fds->source[t], F_DUPFD_CLOEXEC, fds->top + 1);
+    if (fds->pinned[t] < 0) {
+      failure = errno;
+      break;
+    }
+    fds->flags[t] = fcntl(t, F_GETFD);
+    if (fds->flags[t] < 0) continue;
+    fds->before[t] = fcntl(t, F_DUPFD_CLOEXEC, fds->top + 1);
+    if (fds->before[t] < 0) failure = errno;
+  }
+  for (int t = 0; !failure && t <= fds->top; t++) {
+    if (fds->source[t] < 0) continue;
+    int made;
+    COSMIC_RETRY(made, dup2(fds->pinned[t], t));
+    if (made < 0) failure = errno;
+    else fds->changed[t] = true;
+  }
+  if (failure) cosmic_unplace_exec_fds(fds);
+  return failure;
+}
+
+void cosmic_unplace_exec_fds (struct exec_fds *fds) {
+  for (int t = 0; t <= fds->top; t++) {
+    if (fds->changed[t]) {
+      if (fds->before[t] >= 0) {
+        int made;
+        COSMIC_RETRY(made, dup2(fds->before[t], t));
+        if (made >= 0) (void)fcntl(t, F_SETFD, fds->flags[t]);
+      } else {
+        close(t);
+      }
+    }
+    if (fds->pinned[t] >= 0) close(fds->pinned[t]);
+    if (fds->before[t] >= 0) close(fds->before[t]);
+    fds->pinned[t] = fds->before[t] = -1;
+    fds->changed[t] = false;
+  }
+}
+
 /* What `spawn`'s sandbox (slot 10) and credentials (slot 11)
  * ask, read and checked before anything is made for the child. The
  * strings it points at are those of the tables given, which stay on the

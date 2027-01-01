@@ -64,6 +64,8 @@ local record Session
     args: {string}
     --- Whether to prompt, and go on after an error.
     interactive: boolean
+    --- Whether the process is the shell and no more, so that its last program may take its place.
+    whole?: boolean
     --- The options of `set` that begin on, by their letters.
     options: {string: boolean}
     --- What a shell apart from the process has in place of the process's own: its directory, variables and streams.
@@ -497,6 +499,14 @@ function Session.run(request: Session.Request): integer
   local guard = if Machine.in_page() then nil else Signal.guard() end
   Poll.run(function()
     local shell = Session.new(request)
+    if request.whole == true then
+      shell.session.yields = function()
+        if guard == nil then return end
+        local signal, _ = guard:release()
+        -- One that came and was not yet heard ends the shell now.
+        if signal ~= nil and signal ~= 0 then local _, _ = sys.kill(sys.getpid(), signal) end
+      end
+    end
     local language = if request.language ~= nil then request.language(shell) else nil end
     local tasks: mut {Poll.Task} = {}
     if guard ~= nil then

@@ -737,6 +737,32 @@ local function test_execve_fails_for_a_missing_program(tmp: string)
   failed_with(sys.ENOENT, sys.execve(tmp .. "/missing", { "missing" }, {}))
 end
 
+--- The numbers that it gives the program name again what they did, closed on exec as before, and no copy stays open.
+local function test_a_failed_execve_puts_its_descriptors_back(tmp: string)
+  local missing = tmp .. "/missing"
+  local one = assert(sys.open(tmp .. "/one", sys.O_RDWR | sys.O_CREAT, 0x180))
+  local two = assert(sys.open(tmp .. "/two", sys.O_RDWR | sys.O_CREAT, 0x180))
+  local free = assert(sys.dup(one))
+  assert(sys.close(free))
+  local first, second = assert(sys.fstat(one)).ino, assert(sys.fstat(two)).ino
+  failed_with(sys.ENOENT, sys.execve(missing, { "missing" }, {}, { [one] = two, [two] = one, [free] = one }))
+  assert(assert(sys.fstat(one)).ino == first and assert(sys.fstat(two)).ino == second)
+  assert(sys.fd_flags(one) == sys.FD_CLOEXEC and sys.fd_flags(two) == sys.FD_CLOEXEC)
+  do
+    local got, got_why, got_errno = sys.fstat(free)
+    failed_with(sys.EBADF, got, got_why, got_errno)
+  end
+  failed_with(sys.EBADF, sys.execve(missing, { "missing" }, {}, { [one] = two, [two] = free }))
+  assert(assert(sys.fstat(one)).ino == first)
+  assert(sys.dup(one) == free)
+  raises(sys.execve, missing, { "missing" }, {}, { [256] = one }) -- checked: literal_needs_type
+  raises(sys.execve, missing, { "missing" }, {}, { [-1] = one }) -- checked: literal_needs_type
+  raises(sys.execve, missing, { "missing" }, {}, { [3] = -1 }) -- checked: literal_needs_type
+  for _, fd in ipairs({ one, two, free }) do
+    assert(sys.close(fd))
+  end
+end
+
 --- Every argv entry and environment name and value is a string already:
 --- a number converted where it lay would leave argv pointing at a string
 --- nothing holds.

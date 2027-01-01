@@ -160,6 +160,13 @@ exit. Ctrl-Z stops nothing.
 
 A signal that ends a script ends its jobs too.
 
+`exec program` has the program take the shell's place, with the shell's
+process ID. So does the last program of a script with no `trap`. What
+ends the one, such as `kill -9`, ends the other. The shell stays if a
+job still runs, if it has read more of its input than the script, or if
+it has names of its own (`bind`). It then ends the program when it is
+killed.
+
 `trap` catches `EXIT`, `HUP`, `INT` and `TERM`, and refuses signals it
 cannot catch, such as `USR1`. `trap '' HUP` applies to the shell, not to
 the programs the shell starts.

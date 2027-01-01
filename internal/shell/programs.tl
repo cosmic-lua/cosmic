@@ -250,21 +250,43 @@ local function held(launch: Shells.Launch): Shells.Launch
   for i, one in ipairs(launch.argv) do
     argv[#argv + 1] = if i == 1 then found(one, launch) or one else one end
   end
-  return { argv = argv, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {}, last = false }
+  return { argv = argv, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {}, last = launch.last, yields = launch.yields }
 end
 
---- Has the program take the place of this process, the shell, which has nothing to do after it: in WebAssembly the shell
---- would hold its memory for as long as the program runs. `standard` has the descriptors for its input, output and errors,
---- which must be the shell's own. Returns where it cannot, and the shell then starts the program and waits for it. The page
---- refuses too: a program that it runs itself, and while a signal waits for the shell.
-local function become(words: {string}, env: {string: string}, cwd: string, standard: {integer: integer})
-  for fd = 0, 2 do
-    if standard[fd] ~= fd then return end
+--- Has the program take the place of this process, the shell, which has nothing to do after it: the program then ends where
+--- the shell is ended, and in WebAssembly no shell holds its memory beside it. `standard` has the descriptors for its input,
+--- output and errors, and `fds` the others. In a system's process it returns only by ending the command, as a start that
+--- fails does. In WebAssembly it returns if it cannot, and the shell then starts the program and waits for it: `standard`
+--- must be the shell's own there, and the page refuses a program that it runs itself, and while a signal waits for the shell.
+local function become(words: {string}, env: {string: string}, cwd: string, standard: {integer: integer}, fds: {integer: integer}, yields: function())
+  if in_wasm then
+    if next(fds) ~= nil then return end
+    for fd = 0, 2 do
+      if standard[fd] ~= fd then return end
+    end
+    local there, _, _ = sys.chdir(cwd)
+    if there then
+      local _ = Proc.exec(words, { env = env })
+    end
+    return
   end
-  local there, _, _ = sys.chdir(cwd)
-  if there then
-    local _ = Proc.exec(words, { env = env })
+  local given: mut {integer: integer} = {}
+  for number, fd in pairs(fds) do
+    given[number] = fd
   end
+  for number = 0, 2 do
+    local fd = standard[number]
+    if fd == nil then
+      local null, why, errno = sys.open("/dev/null", sys.O_RDWR)
+      if null == nil then Flow.quit(126, Failure.of_errno(errno, why, "/dev/null").message) end
+      fd = null
+    end
+    given[number] = fd
+  end
+  local there, why, errno = sys.chdir(cwd)
+  if not there then Flow.quit(126, Failure.of_errno(errno, why, cwd).message) end
+  yields()
+  Flow.quit(126, Proc.exec(words, { env = env, fds = given }).message)
 end
 
 local function start(asked: Shells.Launch): integer?
@@ -279,7 +301,7 @@ local function start(asked: Shells.Launch): integer?
     words[#words + 1] = word
   end
   local env: mut {string: string}? = nil
-  local fds: mut {integer: integer | string} = {}
+  local fds: mut {integer: integer} = {}
   local path = found(name, launch)
   if path ~= nil then
     words[1] = path
@@ -297,7 +319,7 @@ local function start(asked: Shells.Launch): integer?
     end
     env = given
     for fd, to in pairs(own_fds) do
-      fds[fd] = to
+      if to is integer then fds[fd] = to end
     end
   else
     return nil
@@ -325,10 +347,17 @@ local function start(asked: Shells.Launch): integer?
     if at == nil then continue end
     if fd <= 2 then standard[fd] = at elseif fds[fd] == nil then fds[fd] = at end
   end
-  if launch.last and launch.names == nil and not keeps and in_wasm and not in_page and next(fds) == nil and #passage.pumps == 0 and #passage.after == 0 then
-    become(words, env or launch.env, launch.cwd, standard)
+  local yields = launch.yields
+  for _, open in pairs(launch.streams) do
+    -- The shell has yet to say that a write was lost.
+    if open.lost ~= nil then yields = nil end
+  end
+  if yields ~= nil and launch.names == nil and not keeps and not in_page and #passage.pumps == 0 and #passage.after == 0 then
+    become(words, env or launch.env, launch.cwd, standard, fds, yields)
   end
   local child, why = Child.start(words, {
+    -- One that stands in the shell's place ends with it all the same.
+    ends_with_parent = launch.last and not in_wasm,
     env = env or launch.env, cwd = Environment.reached(launch.names, launch.cwd), fds = fds, timeout_ns = Child.FOREVER, process_group = launch.beside,
     stdin = if standard[0] ~= nil then standard[0] else "null" end, stdout = if standard[1] ~= nil then standard[1] else "null" end,
     stderr = if standard[2] ~= nil then standard[2] else "null" end,
@@ -355,14 +384,14 @@ function Programs.launch(launch: Shells.Launch): integer?
   local asked = launch
   if in_page and (name == "vi" or name == "vim" or name == "nano") then
     -- A page has no terminal to draw on; it edits a file in a window.
-    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
+    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last, yields = launch.yields }
   end
   if STANDS_IN[name] == true and on_path(name, launch.env["PATH"] or "", launch.cwd, launch.names) == nil then
     local argv: mut {string} = { "cosmic" }
     for _, word in ipairs(launch.argv) do
       argv[#argv + 1] = word
     end
-    asked = { argv = argv, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last }
+    asked = { argv = argv, cwd = launch.cwd, names = launch.names, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits, last = launch.last, yields = launch.yields }
   end
   return start(asked)
 end

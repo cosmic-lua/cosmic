@@ -815,12 +815,14 @@ int sigpipe_ignored_here;
  * place would be a string nothing holds -- and everything that can
  * raise is checked before the arrays are allocated; each array is held
  * by a guard all the same, which frees it on every return. */
-COSMIC_SYSCALL(execve, 3) {
+COSMIC_SYSCALL(execve, 4) {
   const char *path = plain_string(L, 1, 1, "path");
   luaL_checktype(L, 2, LUA_TTABLE);
   luaL_checktype(L, 3, LUA_TTABLE);
 
   size_t count = checked_argv(L, 2, 2);
+  struct exec_fds fds;
+  cosmic_read_exec_fds(L, 4, &fds);
 
   struct cosmic_guard *argv_guard = cosmic_guard_push(L, cosmic_free);
   struct cosmic_guard *envp_guard = cosmic_guard_push(L, cosmic_free);
@@ -829,6 +831,7 @@ COSMIC_SYSCALL(execve, 3) {
   argv_guard->resource = argv;
   envp_guard->resource = envp;
   if (failed != 0) return cosmic_fail_effect(L, failed);
+  cosmic_files_shared();
 
   /* The program this process becomes starts with SIGPIPE at its
    * default, as a spawned child does; ignored again if the exec fails. */
@@ -843,9 +846,18 @@ COSMIC_SYSCALL(execve, 3) {
   bool lowered = getrlimit(RLIMIT_NOFILE, &raised) == 0 && restore_descriptor_limit(0);
   cosmic_coverage_report(); /* nothing of this image remains to report later */
   cosmic_profile_report();
-  if (sigpipe_ignored_here) signal(SIGPIPE, SIG_DFL);
-  execve(path, argv, given);
-  int number = errno;
+  /* After the reports, which write to the standard streams as they were.
+   * The limit is this process's raised one for it, as the numbers may be
+   * past the program's. */
+  if (lowered) setrlimit(RLIMIT_NOFILE, &raised);
+  int number = cosmic_place_exec_fds(&fds);
+  if (lowered) restore_descriptor_limit(0);
+  if (number == 0) {
+    if (sigpipe_ignored_here) signal(SIGPIPE, SIG_DFL);
+    execve(path, argv, given);
+    number = errno;
+    cosmic_unplace_exec_fds(&fds);
+  }
   if (lowered) setrlimit(RLIMIT_NOFILE, &raised);
   if (sigpipe_ignored_here) signal(SIGPIPE, SIG_IGN);
   if (told_in[0] != '\0') (void)unlink(told_in);

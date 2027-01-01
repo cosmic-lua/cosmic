@@ -207,6 +207,29 @@ struct spawn_plan {
 /* The highest descriptor number a child may be handed besides stdio. */
 #define CHILD_FD_MAX 255
 
+/* The descriptors `execve` gives the next program, by the number it sees
+ * them as, and what puts this process's own back if the exec fails. */
+struct exec_fds {
+  int top; /* the highest number, or -1 if none is given */
+  int source[CHILD_FD_MAX + 1]; /* this process's, or -1 */
+  int pinned[CHILD_FD_MAX + 1]; /* a copy of it above `top` */
+  int before[CHILD_FD_MAX + 1]; /* a copy of what the number named, or -1 if it was closed */
+  int flags[CHILD_FD_MAX + 1]; /* that one's own flags (F_GETFD) */
+  bool changed[CHILD_FD_MAX + 1];
+};
+
+/* Reads the table at `slot` of `execve`'s arguments, whose environment is
+ * at slot 3. Returns 0 always: it raises on a table that is wrong, before
+ * anything is opened. */
+int cosmic_read_exec_fds (lua_State *L, int slot, struct exec_fds *fds);
+
+/* Has each number name what it is given. Returns 0, or an errno with
+ * every number put back. */
+int cosmic_place_exec_fds (struct exec_fds *fds);
+
+/* Puts back what each number named. */
+void cosmic_unplace_exec_fds (struct exec_fds *fds);
+
 /* The most grants one `spawn` takes: as many as a sandbox has paths
  * (`UNVEIL_MAX`), since a policy's start under `isolate` file binds each
  * grant into its root as an unveiled path (cosmic.child's `MAX_GRANTS`).
