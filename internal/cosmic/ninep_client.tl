@@ -1362,9 +1362,10 @@ local class Client is FileTree.Disk
     end
     local _ <close> = Defer.new(function() local _, _ = open:close(true) end)
     local beginning = replies[3]
-    local first = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else "" end
+    local came = beginning ~= nil and beginning.type == ninep.Rread
+    local first = if came then beginning!:str(1) else "" end
     -- Less than was asked for is all that there was at that moment.
-    if first ~= "" and #first < ahead_of(session) then
+    if came and #first < ahead_of(session) then
       return { look = look, data = first, open = nil }
     end
     local data, why, errno = self:rest(open, first, look.size, ahead_of(session), math.maxinteger, true)

@@ -225,9 +225,12 @@ local function test_a_long_file_is_kept_in_pieces(tmp: string)
       link.sent = {}
       assert(piece(1000003, 20) == long:sub(1000004, 1000023))
       assert(piece(#long - 200000, 300000) == long:sub(-200000))
+      -- Each open asks for the beginning too.
+      local reads = 0
       for _, kind in ipairs(link.sent) do
-        assert(deaf and kind ~= ninep.Tread, table.concat(link.sent, " "))
+        if kind == ninep.Tread then reads = reads + 1 end
       end
+      assert(reads <= if deaf then 0 else 2 end, table.concat(link.sent, " "))
       assert(text(cache, "/d/long") == long)
       assert(Fs.append(at .. "/v/d/long", "more"))
       soon(function(): boolean return piece(#long - 2, 100) == long:sub(-2) .. "more" end)
@@ -252,6 +255,82 @@ local function test_an_open_file_follows_its_name(tmp: string)
     assert(assert(folder:where()) == "/moved")
     assert(open:close(true))
     assert(folder:close(true))
+  end)
+end
+
+--- A long file that is open keeps its bytes as another takes its place, also those that were not read yet.
+local function test_a_long_file_is_replaced_while_it_is_open(tmp: string)
+  cached(tmp, function(cache: cache_tree.Cache, _: Link)
+    assert(Fs.write(tmp .. "/v/d/long", ("a"):rep(3 << 20)))
+    soon(function(): boolean return cache:look("/d/long") ~= nil end)
+    local open = assert(cache:open("/d/long", READS))
+    assert(Fs.write(tmp .. "/v/d/long", ("b"):rep(3 << 20)))
+    soon(function(): boolean return text(cache, "/d/long"):sub(1, 1) == "b" end)
+    assert(assert(open:read(2 << 20, 10)) == "aaaaaaaaaa")
+    assert(open:close(true))
+  end)
+end
+
+--- A write to a file that this program gave another name since the open is seen at the new one.
+local function test_a_write_after_a_rename_is_seen_at_once(tmp: string)
+  cached(tmp, function(cache: cache_tree.Cache, link: Link)
+    local open = assert(cache:open("/d/deep/three", { reads = false, writes = true, appends = false, empties = false }))
+    assert(cache:rename("/d/deep", "/d/deeper"))
+    assert(text(cache, "/d/deeper/three") == "third")
+    rest(link)
+    assert(open:write(0, "THIRD"))
+    assert(text(cache, "/d/deeper/three") == "THIRD")
+    assert(open:close(true))
+  end)
+end
+
+--- A file that is closed while it is opened at the server too is not left open there.
+local function test_a_close_during_a_rename_leaves_nothing_open(tmp: string)
+  cached(tmp, function(cache: cache_tree.Cache, link: Link)
+    local opens: mut {FileTree.Open} = {}
+    for _, path in ipairs({ "/d/one", "/d/two", "/d/deep/three" }) do
+      assert(text(cache, path) ~= "")
+      opens[#opens + 1] = assert(cache:open(path, READS))
+    end
+    rest(link)
+    link.sent = {}
+    local moves = Poll.spawn(function() assert(cache:rename("/d", "/e")) end)
+    assert(Clock.sleep(0))
+    for _, open in ipairs(opens) do
+      assert(open:close(true))
+    end
+    assert(moves:join())
+    -- A close goes with the next question.
+    assert(cache:look("/none") == nil)
+    assert(cache:list("/e"))
+    rest(link)
+    local left = 0
+    for _, kind in ipairs(link.sent) do
+      left = left + if kind == ninep.Tlopen then 1 elseif kind == ninep.Tclunk then -1 else 0 end
+    end
+    assert(left <= 0, table.concat(link.sent, " "))
+    assert(next(cache.kept) == nil)
+  end)
+end
+
+--- After a quiet time the server is asked if it is there. A refusal says that it is.
+local function test_a_refused_check_ends_nothing(tmp: string)
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.mkdirs(tmp .. "/v/part/a"))
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ <close> = assert(volume_server.serve(volume.files, listener))
+    local cache = cache_tree.new(ninep_client.disk(listener.address, 0, "/part"))
+    assert(cache:look("/a"))
+    assert(Fs.remove_tree(tmp .. "/v/part"))
+    soon(function(): boolean return cache:look("/a") == nil end)
+    for _ = 1, 3 do
+      cache.heard_at = 0
+      local look, _, errno = cache:look("/a")
+      assert(look == nil and errno == sys.ENOENT, tostring(errno))
+    end
+    cache:close()
   end)
 end
 

@@ -681,7 +681,7 @@ local function open_node(files: Files, path: string, node: Node?, flags: integer
     reads = access ~= sys.O_WRONLY and names ~= true,
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
-    empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
+    empties = (flags & sys.O_TRUNC) ~= 0 and writes,
   }
   local there = node
   if there == nil then
@@ -1987,6 +1987,8 @@ local function uninstall()
 end
 
 local record VolumeCalls
+  --- What [`VolumeCalls.look`] gives for a directory above a mount that is not there.
+  mut way?: Files
   type Names = Space
   --- Where a bind puts a directory among those that are at the same name.
   enum Order
@@ -2431,7 +2433,8 @@ function VolumeCalls.look(path: string): (sys.Stat, string, boolean) | (nil, str
   if files == nil then st, stat_why, stat_errno = real.lstat(at.path) end
   if st == nil and stat_errno == sys.ENOENT and is_above_mount(at.space, at.whole) then
     -- A mount needs no directory above it. Who walks to it a name at a time finds one.
-    local way = volume_files.placeholder()
+    local way = VolumeCalls.way or volume_files.placeholder()
+    VolumeCalls.way = way
     local root, root_why, root_errno = way:find("/")
     if root == nil then return nil, root_why, root_errno end
     return way:stat(root), "", true

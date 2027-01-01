@@ -4,6 +4,7 @@
 --- A wait for a pipe, a terminal or a file of events is that of a task, and holds no other call up.
 
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local FileTree = require("internal.cosmic.file_tree")
 local Mounts = require("internal.cosmic.mounts")
 local name_watch = require("internal.cosmic.name_watch")
@@ -101,7 +102,7 @@ local class Opened is FileTree.Lockable
     if not self.on_disk or data == "" or #data == count then return data end
     local parts: mut {string} = { data }
     local size = #data
-    while size < count do
+    while size < count and not self.closed do
       local more, _, _ = sys.pread(self.fd, count - size, at + size)
       if more == nil or more == "" then break end
       parts[#parts + 1] = more
@@ -381,11 +382,30 @@ local class Names is FileTree.Disk
   end
 
   function make_directory(self, path: string, mode: integer): (true) | (false, string, integer)
+    local made, why, errno = sys.mkdir(path, mode)
+    if made then return true end
+    -- `look` says that a directory is above each mount, also one that is not there. Then it has to be made first.
+    local above = path:match("^(.+)/[^/]+$")
+    if errno ~= sys.ENOENT or above == nil then return false, why, errno end
+    local there, _, _ = self:look(above)
+    if there == nil then return false, why, errno end
+    local _, _ = Fs.mkdirs(above)
     return sys.mkdir(path, mode)
   end
 
   function make(self, path: string): (true) | (false, string, integer)
     return self:make_directory(path, 0x1ed)
+  end
+
+  function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
+    local st, _, _ = sys.lstat(path)
+    if st ~= nil and st.kind == "link" then return false, refused(sys.ELOOP) end
+    local writes = if kept then Fs.save else Fs.write end
+    local done, why = writes(path, data, mode)
+    if done == nil then
+      return false, tostring(why), if why.errno > 0 then why.errno else sys.EINVAL end
+    end
+    return true
   end
 
   function link(self, path: string, target: string): (true) | (false, string, integer)
@@ -424,11 +444,6 @@ local class Names is FileTree.Disk
     if modified == nil then return true end
     local seconds, ns = parts_of(modified)
     return sys.utimensat(path, nil, nil, seconds, ns)
-  end
-
-  --- Who asks then makes the file by single calls.
-  function store(self, _: string, _: integer, _: string, _: boolean): (true) | (false, string, integer)
-    return false, refused(sys.EOPNOTSUPP)
   end
 
   function marks(self, _: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)

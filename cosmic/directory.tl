@@ -191,8 +191,11 @@ local record Directory
     ---
     --- - Only files of a disk are kept. A file of a service, such as one of events, is asked for at each use.
     --- - What a program writes goes to the server at once, and every program here sees it.
-    --- - What others change is seen once the server tells of it, half a round trip later. If the connection is lost with no sign
-    ---   of that, it can take 10 seconds. A server that does not tell of changes is asked at each look and open instead.
+    --- - What others change is seen once the server tells of it, half a round trip later. A server that does not tell of changes is
+    ---   asked at each look and open instead.
+    --- - If the connection is lost with no sign of that, files can be old for 10 seconds. Then calls wait for the server, as they do
+    ---   without a cache.
+    --- - A file that is open here while another program renames it on a disk of [`cosmic.fs.srv`] keeps the bytes that it had.
     --- - At most 256 MiB of files are kept.
     cache?: boolean
   end

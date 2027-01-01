@@ -57,6 +57,8 @@ end
 local class Node
   mut look?: FileTree.Look
   mut names?: {string: FileTree.Kind}
+  --- How many those are.
+  mut named: integer
   mut data?: string
   --- The pieces of a long file, the first one at 0, and how many bytes they have.
   mut pieces: mut {integer: string}
@@ -77,7 +79,7 @@ end
 
 local function new_node(): Node
   return {
-    look = nil, names = nil, data = nil, pieces = {}, in_pieces = 0, children = {}, turn = 0, passes = false, filled = false, walked = false, filling = nil, reading = nil,
+    look = nil, names = nil, named = 0, data = nil, pieces = {}, in_pieces = 0, children = {}, turn = 0, passes = false, filled = false, walked = false, filling = nil, reading = nil,
   }
 end
 
@@ -138,7 +140,8 @@ local class Kept is FileTree.Lockable
       return false
     end
     local look, look_why, look_errno = open:look()
-    if look ~= nil and look.id == self.its.id and self.live == nil then
+    -- It can be closed here meanwhile.
+    if look ~= nil and look.id == self.its.id and self.live == nil and self.cache.kept[self] ~= nil then
       self.live = open
       return true
     end
@@ -172,6 +175,7 @@ local class Kept is FileTree.Lockable
   --- Opens the file at the server if it may have changed. `asks` is whether to ask one that does not tell of changes.
   function settle(self, asks: boolean): (true) | (false, string, integer)
     if self.moved or self.nameless then return true end
+    if self.cache.hearing and ninep_client.parks() then self.cache:ready() end
     if self.cache.hearing then
       if self.node.turn == self.turn then return true end
     elseif self.cache.deaf and not asks then
@@ -327,7 +331,8 @@ end
 local class Written is FileTree.Open
   is_dir: boolean
   cache: Cache
-  path: string
+  --- The path that this program gave it last.
+  mut path: string
   its: FileTree.Open
 
   function look(self): (FileTree.Look) | (nil, string, integer)
@@ -354,6 +359,7 @@ local class Written is FileTree.Open
   end
 
   function close(self, keeps: boolean): (true) | (false, string, integer)
+    self.cache.written_to[self] = nil
     local _ <close> = self.cache:forgetting("file", self.path)
     return self.its:close(keeps)
   end
@@ -400,6 +406,8 @@ local class Cache is FileTree.Disk
   tasks: mut {Poll.Task: boolean}
   --- The files that are open from here.
   kept: mut {Kept: boolean}
+  --- The files that are open from here to be written.
+  written_to: mut {Written: boolean}
   mut closed: boolean
 
   --- Runs `does` in a task that ends with this.
@@ -466,7 +474,8 @@ local class Cache is FileTree.Disk
   --- Forgets the names in the folder `node`.
   function clear_names(self, node: Node)
     self:clear(node)
-    node.names, node.filled, node.walked = nil, false, false
+    self.count = self.count - node.named
+    node.names, node.named, node.filled, node.walked = nil, 0, false, false
   end
 
   --- Forgets `node` and all below it.
@@ -541,16 +550,22 @@ local class Cache is FileTree.Disk
       end
       local _ <close> = self.checking:begin()
       local there, _, errno = self.far:look("/")
-      if there ~= nil then
-        self.heard_at = Clock.monotonic_ns()
-      elseif errno ~= sys.EINTR then
+      if there == nil and (errno == sys.ECONNREFUSED or errno == sys.ECONNRESET) then
+        -- The question went on a new connection if there is one. The task that hears is at the old one.
+        if self.listening ~= nil then self.listening!:cancel() end
+        self.listening = nil
         self:lose()
+      elseif there ~= nil or errno ~= sys.EINTR then
+        -- A refusal is a word of the server too.
+        self.heard_at = Clock.monotonic_ns()
       end
       return
     end
     if self.deaf or self.closed then return end
+    if self.count > MOST_NAMES then self:wipe(self.root) end
     if self.listening == nil then
-      self.listening = self:begin(function()
+      local its: Poll.Task? = nil
+      its = self:begin(function()
         local heard = false
         local errno = self:hear_far(function(what: {FileTree.Change}?)
           heard = true
@@ -560,9 +575,12 @@ local class Cache is FileTree.Disk
         if not heard and errno ~= sys.ECONNREFUSED and errno ~= sys.EINTR and errno ~= 0 then
           self.deaf = true
         end
-        self.listening = nil
-        self:lose()
+        if self.listening == its then
+          self.listening = nil
+          self:lose()
+        end
       end)
+      self.listening = its
     end
     while self.listening ~= nil and not self.hearing do
       if self.started:wait() == nil then return end
@@ -587,7 +605,7 @@ local class Cache is FileTree.Disk
     end
     if node.turn ~= turn or not (self.hearing or self.deaf) then return turn end
     if self.deaf and node.look ~= nil and not same(look, node.look!) then self:clear(node) end
-    if self.count > MOST_NAMES or self.bytes + #(data or "") > MOST_BYTES then
+    if self.bytes + #(data or "") > MOST_BYTES then
       self:wipe(self.root)
       return turn
     end
@@ -654,7 +672,14 @@ local class Cache is FileTree.Disk
     local names, why, errno = self.far:list(path)
     if looks ~= nil then local _, _ = looks:join() end
     if names == nil then return nil, why, errno end
-    if self.hearing and node.turn == turn and node.look ~= nil then node.names = names end
+    if self.hearing and node.turn == turn and node.look ~= nil then
+      local many = 0
+      for _ in pairs(names) do
+        many = many + 1
+      end
+      self.count = self.count - node.named + many
+      node.names, node.named = names, many
+    end
     return names
   end
 
@@ -664,17 +689,10 @@ local class Cache is FileTree.Disk
     if node.filled or node.passes then return end
     node.filled = true
     node.filling = self:begin(function()
-      local names = node.names
-      if names == nil then
-        local listed, _, _ = self:list_far(path)
-        names = listed
-      end
-      local many = 0
-      for _ in pairs(names or {}) do
-        many = many + 1
-      end
+      local _ <close> = Defer.new(function() node.filling = nil end)
+      if node.names == nil then local _, _, _ = self:list_far(path) end
       local tasks: mut {Poll.Task} = {}
-      if node.names ~= nil and many <= MOST_LOOKS then
+      if node.names ~= nil and node.named <= MOST_LOOKS then
         for name in pairs(node.names!) do
           local below = joined(path, name)
           if self:node(below).look == nil then
@@ -685,7 +703,6 @@ local class Cache is FileTree.Disk
       for _, task in ipairs(tasks) do
         local _, _ = task:join()
       end
-      node.filling = nil
     end)
   end
 
@@ -785,14 +802,14 @@ local class Cache is FileTree.Disk
 
   --- Asks for the bytes of `path` in a task, if none does.
   function read_ahead(self, path: string, node: Node)
+    local turn = node.turn
     node.reading = self:begin(function()
-      local turn = node.turn
+      local _ <close> = Defer.new(function() node.reading = nil end)
       local fetched, _, _ = self:fetch_far(path)
       if fetched ~= nil then
         local _ = self:keep(node, turn, fetched.look, fetched.data)
         if fetched.open ~= nil then local _, _ = fetched.open!:close(true) end
       end
-      node.reading = nil
     end)
   end
 
@@ -866,7 +883,7 @@ local class Cache is FileTree.Disk
       end
       local look = node.look
       if look ~= nil and look.kind == "link" then return nil, refused(sys.ELOOP) end
-      if look ~= nil and (look.kind == "dir" or node.data ~= nil or look.size > LARGEST) then
+      if look ~= nil and (look.kind == "dir" or node.data ~= nil) then
         return self:opened(path, node, node.turn, look, node.data, nil)
       end
       if look == nil then
@@ -880,6 +897,7 @@ local class Cache is FileTree.Disk
     elseif node.data ~= nil or (node.look ~= nil and node.look!.size > LARGEST) then
       local look, why, errno = self.far:look(path)
       if look == nil then return nil, why, errno end
+      node = self:node(path)
       if node.look ~= nil and same(look, node.look!) and (node.data ~= nil or look.size > LARGEST) then
         return self:opened(path, node, node.turn, look, node.data, nil)
       end
@@ -893,6 +911,10 @@ local class Cache is FileTree.Disk
       local _ = self:keep(node, turn, look)
       return fetched.open!
     end
+    if fetched.data ~= nil and #fetched.data! ~= look.size then
+      -- The system computes it, or it changes just now.
+      return self.far:open(path, READS)
+    end
     turn = self:keep(node, turn, look, fetched.data)
     return self:opened(path, node, turn, look, fetched.data, fetched.open)
   end
@@ -901,6 +923,7 @@ local class Cache is FileTree.Disk
   function written(self, path: string, open: FileTree.Open?, why: string?, errno: integer?): (FileTree.Open) | (nil, string, integer)
     if open == nil then return nil, why or "", errno or 0 end
     local made: Written = { is_dir = open.is_dir, cache = self, path = path, its = open, locks = open.locks }
+    self.written_to[made] = true
     return made
   end
 
@@ -943,7 +966,16 @@ local class Cache is FileTree.Disk
       end
     end
     for _, open in ipairs(those) do
-      local _, _, _ = open:opens()
+      if self.kept[open] ~= nil then local _, _, _ = open:opens() end
+    end
+  end
+
+  --- Has the files that are open to be written below `from` forget what is known of their new paths.
+  function moved(self, from: string, to: string)
+    for open in pairs(self.written_to) do
+      if open.path == from or open.path:sub(1, #from + 1) == from .. "/" then
+        open.path = to .. open.path:sub(#from + 1)
+      end
     end
   end
 
@@ -978,14 +1010,20 @@ local class Cache is FileTree.Disk
     self:hold(from)
     self:hold(to)
     local _ <close> = self:forgetting("name", from, to)
-    return self.far:rename(from, to)
+    local done, why, errno = self.far:rename(from, to)
+    if not done then return false, why, errno end
+    self:moved(from, to)
+    return true
   end
 
   function rename_new(self, from: string, to: string): (true) | (false, string, integer)
     self:hold(from)
     self:hold(to)
     local _ <close> = self:forgetting("name", from, to)
-    return self.far:rename_new(from, to)
+    local done, why, errno = self.far:rename_new(from, to)
+    if not done then return false, why, errno end
+    self:moved(from, to)
+    return true
   end
 
   function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
@@ -1050,7 +1088,7 @@ function cache_tree.new(far: FileTree.Disk): Cache
   local made: Cache = {
     far = far, disk = nil, root = new_node(), bytes = 0, count = 0, changes = changes.new(), hearing = false, deaf = false, listening = nil,
     started = Poll.notifier(), heard_at = 0, checking = Poll.flight("the files of this mount cannot be used here while a task asks for them"),
-    missed = nil, missed_at = 0, folders = 0, read_last = nil, read_at = 0, ahead = 0, tasks = {}, kept = {}, closed = false, path_of = nil, hear = nil, fetch = nil,
+    missed = nil, missed_at = 0, folders = 0, read_last = nil, read_at = 0, ahead = 0, tasks = {}, kept = {}, written_to = {}, closed = false, path_of = nil, hear = nil, fetch = nil,
   }
   made.disk = made
   return made
