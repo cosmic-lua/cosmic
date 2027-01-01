@@ -18,6 +18,8 @@ local interface Variables
   set_variable: function(Variables, name: string, value: string): (true) | (nil, string, integer)
   --- Unsets a variable. Returns nil, a message and an errno if the shell cannot do so.
   drop_variable: function(Variables, name: string): (true) | (nil, string, integer)
+  --- The mounts of the shell, if it has changed its own; nil if it has those of the program.
+  mut names?: volume_calls.Names
 end
 
 --- The hidden directory. No path of a person begins with it.
@@ -150,25 +152,46 @@ local files: served_files.ServedFiles? = nil
 
 local record Environment
   type Variables = Variables
+  type Names = volume_calls.Names
+end
+
+--- Returns the path that the system's calls take for the absolute `path` in `names`, or in those of the program if that is nil.
+function Environment.reached(names: volume_calls.Names?, path: string): string
+  if names == nil then return path end
+  return names.before .. (if path == "/" then "" else path end)
+end
+
+--- Returns `path`, which a call of the system gave, less what [`Environment.reached`] put before it.
+local function told(path: string): string
+  local rest = path:match("^/%.cosmic%-names/%d+(.*)$")
+  if rest == nil then return path end
+  return if rest == "" then "/" else rest end
 end
 
 --- Whether `path`, as far as it goes, is the root of the system: "" is.
-local function is_root(path: string): boolean
+local function is_root(names: volume_calls.Names?, path: string): boolean
   if path:find("%.%.") == nil then return path:find("[^/.]") == nil end
-  local at, _ = sys.realpath(path)
-  return at == "/"
+  local at, _ = sys.realpath(Environment.reached(names, path))
+  return at ~= nil and told(at) == "/"
 end
 
 --- Returns the path that the system's calls take for the absolute `path`, as `shell` sees it: another one if it is in
---- `/env`, or goes through it, as `/env/../etc` does.
+--- `/env`, or if the shell has mounts of its own.
 function Environment.place(shell: Variables, path: string): string
+  local at = Environment.passed(shell, path)
+  return if at:sub(1, #HIDDEN) == HIDDEN then at else Environment.reached(shell.names, at) end
+end
+
+--- Returns the absolute `path` as [`Environment.place`] does, but one that is not in `/env` as the shell's mounts have it. It is
+--- another path if it goes through `/env`, as `/env/../etc` does.
+function Environment.passed(shell: Variables, path: string): string
   if path:find("/env", 1, true) == nil then return path end
   local before = ""
   local passed = false
   local steps: (mut {string})? = nil
   for step in path:gmatch("[^/]+") do
     if steps == nil then
-      if step == "env" and is_root(before) then
+      if step == "env" and is_root(shell.names, before) then
         steps, passed = {}, true
       else
         before = before .. "/" .. step
@@ -206,7 +229,7 @@ end
 --- Returns `path`, which a call of the system gave, as the shell shows it.
 function Environment.shown(path: string): string
   local rest = path:match("^/%.cosmic%-env/%d+(.*)$")
-  return if rest ~= nil then "/env" .. rest else path end
+  return if rest ~= nil then "/env" .. rest else told(path) end
 end
 
 --- Takes `/env` away from `shell`, which has ended.
