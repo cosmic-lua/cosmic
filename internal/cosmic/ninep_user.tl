@@ -2,6 +2,7 @@
 --- behind that program can tell who calls, whatever the client says ([`./internal/cosmic/ninep.tl`]).
 
 local ninep = require("internal.cosmic.ninep")
+local ninep_parts = require("internal.cosmic.ninep_parts")
 
 --- The number of a Tauth, which names a user too.
 local TAUTH <const> = 102
@@ -29,12 +30,25 @@ local class Named
   mut rest: string
   --- How many bytes of the current message are still to come.
   mut left: integer
+  --- Whether the limits that the client may begin with have passed ([`./internal/cosmic/ninep_parts.tl`]).
+  mut begun: boolean
 
   --- Takes the next bytes of the client. Returns those that can go on, "" where more must come first, or nil for what is no
   --- 9P: nothing after it can go on.
   function take(self, bytes: string): string?
     local rest, at = self.rest .. bytes, 1
     local out: mut {string} = {}
+    while not self.begun do
+      local size = ninep_parts.size(rest:sub(at))
+      if size == nil then return nil end
+      if size == false then
+        self.rest = rest:sub(at)
+        return table.concat(out)
+      end
+      self.begun = size == 0
+      out[#out + 1] = rest:sub(at, at + size - 1)
+      at = at + size
+    end
     while true do
       if self.left > 0 then
         local piece = rest:sub(at, at + self.left - 1)
@@ -68,7 +82,7 @@ end
 
 --- Returns what puts the name `user` in each message of one client that names a user.
 function ninep_user.named(user: string): Named
-  return { user = user, rest = "", left = 0 }
+  return { user = user, rest = "", left = 0, begun = false }
 end
 
 return ninep_user

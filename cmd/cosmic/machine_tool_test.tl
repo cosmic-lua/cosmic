@@ -313,9 +313,10 @@ local function test_programs_commands_and_services_as_files(tmp: string)
       local client <close>: Client = { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
       client:ask({ id = "sh", start = { words = { "sh", "-c",
         "ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; " ..
-          "grep -c /prog /prog/$$/ns; cat /n/notes/today; cat /net/unix/clone | wc -c" } } })
+          "grep -c /prog /prog/$$/ns; cat /n/notes/today; cat /net/unix/clone | wc -c; cat /prog/self/ctl | grep -c \"^$$\\$\"; " ..
+          "echo '{\"dir\":\"/\",\"argv\":[\"notes\"]}' > /prog/self/resume; cat /prog/resume/7" }, env = { COSMIC_RESUME = "7" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:1"] == "ctl\nns\nstatus\n1\n1\na note\n9\n", client.said["sh:1"])
+      assert(client.said["sh:1"] == "ctl\nns\nresume\nstatus\n1\n1\na note\n9\n1\n{\"argv\":[\"notes\"],\"dir\":\"/\"}\n", client.said["sh:1"])
     end
   end)
 end

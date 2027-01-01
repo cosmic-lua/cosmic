@@ -140,11 +140,11 @@ local Worker = require("cosmic.agent.worker")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
-local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
+local Resume = require("cmd.cosmic.agent_resume")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
@@ -770,7 +770,7 @@ local function hold_session(r: Run, id: string): integer?, string
 end
 
 --- A session and its lock descriptor ([`hold_session`]), or nil if no lock was held.
-local type Opened = {session: Agent.Session, lock: integer?, on: Choice.Backend}
+local type Opened = {session: Agent.Session, lock: integer?}
 
 --- Why a session does not start and its exit status: 2 for a refused command line, or 5 for a failure outside the
 --- command line (no credential, a session in use).
@@ -901,29 +901,6 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Choice.Backend): (f
     if auto_on(r, got) then return judged:decide(host, port) end
     return if asker ~= nil then asker:decide(host, port) else nil end
   end
-end
-
---- Environment variable holding the socket path where a desktop page asks a session for its judge ([`Auto.serve`]).
-local JUDGE_AT <const> = "COSMIC_AGENT_JUDGE"
-
---- Starts a task that has session `s` on `on` judge for its desktop page, if one is present, and returns that task.
-local function judges_for_page(r: Run, s: Agent.Session, on: Choice.Backend): Poll.Task?
-  local path = r.io.env(JUDGE_AT)
-  if path == nil or path == "" then return nil end
-  local kept_before = #s.messages
-  return Poll.spawn(function()
-    -- Without a judge the page asks the person.
-    local conn, _ = Net.connect(Net.unix(path), { timeout_ns = Clock.seconds(10) })
-    if conn == nil then return end
-    conn:set_timeout(nil)
-    Auto.serve(conn, kept_before, function(): (Auto.Talk) | (nil, Failure)
-      return talk_in(r, s, on)
-    end, function(note: Auto.Note)
-      -- The page shows it too, but not in a terminal.
-      if r.io.tty() then local _ = told(r, note) end
-    end)
-    local _, _ = conn:close()
-  end)
 end
 
 --- An act of a snippet that a judge is asked about.
@@ -1256,7 +1233,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     s:close()
     return refused(tostring(settle_why), bare.undone)
   end
-  return { session = s, lock = lock, on = chosen }
+  return { session = s, lock = lock }
 end
 
 --- Runs `go` with a session from `got` and returns its exit status.
@@ -1327,12 +1304,7 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
     r.complain(name .. ": " .. stop.why)
     code = stop.code
   else
-    local judging = judges_for_page(r, opened.session, opened.on)
     code = go(opened.session)
-    if judging ~= nil then
-      judging:cancel()
-      local _, _ = judging:join()
-    end
     opened.session:close()
     local lock = opened.lock
     if lock ~= nil then local _, _ = sys.close(lock) end
@@ -1595,10 +1567,6 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   local rest = line:match("^/auto$") or line:match("^/auto%s+(.*)$")
   if rest == nil then return false end
   local word = if rest == "/auto" then "" else String.trim(rest) end
-  if (r.io.env(JUDGE_AT) or "") ~= "" then
-    r.io.err("cosmic: agent: auto mode is controlled by the desktop here; run `cosmic desktop hosts auto on` or `cosmic desktop hosts auto off` in a terminal")
-    return true
-  end
   if not answers(r, got) then
     r.io.err("cosmic: agent: auto mode judges the hosts that the sandbox refuses, and this chat has none to judge")
     return true
@@ -1662,6 +1630,13 @@ local function chat(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.text(liner(r.io), r.io.err, laid_out)
   return with_session(r, "chat", got, function(s: Agent.Session): integer
+    if r.io.env(Resume.TELLS) ~= nil then
+      Resume.tell(assert(s.id))
+    elseif Resume.wanted(r.io.env, r.chats and r.from == nil) then
+      Resume.keep(got, r.io.env, cwd(r), assert(s.id), r.complain)
+      -- What the tools start is no part of how this chat begins again.
+      local _, _ = sys.unsetenv(Resume.LABEL)
+    end
     local inbox: Inbox.Queue<string> = Inbox.new()
     -- Reads what the user types while the model works.
     local function poll()
@@ -2311,7 +2286,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     reads[#reads + 1] = context.path
   end
   -- The secrets go by a descriptor (Auth.hand), not by the environment.
-  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true }
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true, [Resume.LABEL] = true, [Resume.TELLS] = true }
   for _, name in ipairs(Auth.SECRETS) do
     kept[name] = true
   end
@@ -2322,6 +2297,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   table.sort(env)
   local set_env: mut {string: string} = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
     [CHOSEN] = r.io.env(CHOSEN) or "", [GOES_ON] = goes_on(r) }
+  if Resume.wanted(r.io.env, r.chats and r.from == nil) then set_env[Resume.TELLS] = "1" end
   -- The session makes the tools' policy again, and the person's git config is not there.
   if config.person ~= nil then
     for name, value in pairs(Policy.commits_as(config.person)) do
@@ -2534,7 +2510,28 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local start: Child.Options = { policy = held_to, cwd = here, fds = handed.fds, timeout_ns = Child.FOREVER }
+  local fds: mut {integer: integer} = {}
+  for number, fd in pairs(handed.fds) do
+    fds[number] = fd
+  end
+  local telling: Resume.Pipe? = nil
+  if Resume.wanted(r.io.env, r.chats and r.from == nil) then
+    local made, made_why = Resume.pipe()
+    if made == nil then
+      handed.release()
+      r.complain("the session's sandbox: " .. tostring(made_why))
+      return bare.undone
+    end
+    telling = made
+    for number, fd in pairs(made.fds) do
+      fds[number] = fd
+    end
+  end
+  --- Waits for the id of a session that is about to start, in a task.
+  local function watched(): Poll.Task?
+    return if telling ~= nil then telling.watch(function(id: string) Resume.keep(got, r.io.env, here, id, r.complain) end) else nil end
+  end
+  local start: Child.Options = { policy = held_to, cwd = here, fds = fds, timeout_ns = Child.FOREVER }
   local ended: Child.Result? = nil
   local trouble: Failure? = nil
   local command = { program, table.unpack(words) }
@@ -2546,6 +2543,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local pipes, pipes_why = Auto.pipes(if from ~= nil then from.auto else judges(got) end)
     if pipes == nil then
       handed.release()
+      if telling ~= nil then telling.release() end
       r.complain("the session's sandbox: " .. tostring(pipes_why))
       return bare.undone
     end
@@ -2559,10 +2557,6 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local judged = openings.judged or Auto.new(talk_now, pipes.note, asker)
     judged:moves(talk_now, pipes.note)
     openings.judged = judged
-    local fds: mut {integer: integer} = {}
-    for number, fd in pairs(handed.fds) do
-      fds[number] = fd
-    end
     for number, fd in pairs(pipes.fds) do
       fds[number] = fd
     end
@@ -2599,13 +2593,18 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
           end
         end
       end) else nil end
-      ended, trouble = HeldRun.run(command, { ...start, fds = fds,
+      local watch = watched()
+      ended, trouble = HeldRun.run(command, { ...start,
         ask_connect = function(host: string, port: integer): Child.Approval?
           if pipes.said().auto then return judged:decide(host, port) end
           return if asker ~= nil then asker:decide(host, port) else nil end
         end },
         if asker == nil then nil else { open = function(): string? return asker:open() end,
           answer = function(line: string): boolean return asker:answer(line) end } end)
+      if watch ~= nil then
+        watch:cancel()
+        local _, _ = watch:join()
+      end
       if requests ~= nil then
         requests:cancel()
         local _, _ = requests:join()
@@ -2621,16 +2620,27 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local done = ended
     if done ~= nil and done.code == AGAIN and #granted > 0 and id ~= nil then
       handed.release()
+      if telling ~= nil then telling.release() end
       for _, grant in ipairs(granted) do
         openings.opened[#openings.opened + 1] = grant
       end
       r.again = { argv = opened_line(openings, r.io.err), granted = granted, id = id, auto = said.auto, openings = openings, started = false }
       return bare.ok
     end
+  elseif telling ~= nil then
+    Poll.run(function()
+      local watch = watched()
+      ended, trouble = HeldRun.run(command, start)
+      if watch ~= nil then
+        watch:cancel()
+        local _, _ = watch:join()
+      end
+    end)
   else
     ended, trouble = HeldRun.run(command, start)
   end
   handed.release()
+  if telling ~= nil then telling.release() end
   local result = ended
   if result == nil then
     local said = tostring(trouble)
@@ -3268,7 +3278,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
       if held_code ~= nil then return held_code end
     end
     local go = assert(SUBCOMMANDS[sub])
-    if SESSIONS[sub] ~= true or not (answers(r, parsed) or (to.env(JUDGE_AT) or "") ~= "") then
+    if SESSIONS[sub] ~= true or not answers(r, parsed) then
       return go(r, parsed)
     end
     -- Run on its own so the relay for the session's commands stays served until their worker ends.

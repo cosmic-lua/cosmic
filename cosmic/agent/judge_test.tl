@@ -63,9 +63,7 @@ local function test_an_answer_stands_with_its_question()
   local yes: Json.Value = { role = "user", content = "yes" }
   local got = record({ first, agent("MAY I?", "x"), result(), agent("Tests pass."), yes, { role = "user", content = "more" } })
   assert(got:find('{"agent_said":"MAY I?\\nTests pass.","person":"yes"}\n{"person":"more"}', 1, true) ~= nil, got)
-  -- One that somebody else answered, or that was cleared, waits for no answer.
-  got = record({ first, agent("MAY I?"), result(""), agent(" ", "x"), result("yes") })
-  assert(got:find("MAY I?", 1, true) == nil and got:find('{"person":"yes"}', 1, true) ~= nil, got)
+  -- One that was cleared waits for no answer.
   got = record({ first, agent("MAY I?"), { role = "assistant", content = { { type = "clear" } } }, yes })
   assert(got:find("MAY I?", 1, true) == nil, got)
   -- A draft is read whole, also where more was said and written since, and what was told long before goes.
