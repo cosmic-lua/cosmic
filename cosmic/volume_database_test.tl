@@ -6,6 +6,7 @@ local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
+local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Volume = require("cosmic.volume")
@@ -92,6 +93,64 @@ local function test_connections_wait_for_each_other_in_a_volume_in_memory(tmp: s
   assert(one:exec("COMMIT"))
   assert(two:run("INSERT INTO a VALUES ('three')"))
   assert(answer(one, "SELECT t FROM a") == "one two three")
+end
+
+--- While a task waits for the volume's lock, another reads and writes a database in the volume. SQLite's calls for the files
+--- there cannot wait for the first task's turn.
+local function test_a_database_is_used_while_a_task_waits_for_the_volume(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true }))
+  assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
+  local other <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true, busy_timeout_ns = 0 }))
+  assert(other:exec("BEGIN IMMEDIATE"))
+  Poll.run(function()
+    local written = false
+    local writing = Poll.spawn(function()
+      assert(Fs.write(tmp .. "/v/file", "hello"))
+      written = true
+    end)
+    -- Long enough that the next try of the write is some milliseconds away.
+    assert(Clock.sleep(Clock.ms(40)))
+    assert(answer(db, "SELECT t FROM a") == "one", answer(db, "SELECT t FROM a"))
+    assert(other:exec("COMMIT"))
+    assert(db:run("INSERT INTO a VALUES ('two')"))
+    assert(not written)
+    -- The insert is committed, and does not wait for the other task's write.
+    assert(other:exec("BEGIN IMMEDIATE; COMMIT"))
+    assert(writing:join())
+  end)
+  assert(answer(db, "SELECT t FROM a") == "one two")
+  assert(assert(Fs.read(tmp .. "/v/file")) == "hello")
+end
+
+--- A change of a volume that meets a lock at its commit holds the thread: no other task finds it half done. In a page a
+--- volume has no write-ahead log, and a commit waits for who reads.
+local function test_a_commit_of_a_volume_lets_no_task_between(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true }))
+  assert(db:exec("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('one')"))
+  local own = volume.files.db
+  assert(own:exec("PRAGMA journal_mode = TRUNCATE"))
+  own:busy_timeout(Clock.ms(40))
+  local other <close> = assert(Sqlite.open(tmp .. "/v.db"))
+  local reading <close> = assert(other:query("SELECT id FROM file"))
+  local first, trouble = reading:next()
+  assert(first ~= nil and first ~= false, tostring(trouble))
+  Poll.run(function()
+    local ended = false
+    local writing = Poll.spawn(function()
+      assert(not Fs.write(tmp .. "/v/file", "hello"))
+      ended = true
+    end)
+    assert(Clock.sleep(0))
+    assert(ended)
+    assert(writing:join())
+  end)
+  assert(reading:close())
+  assert(Fs.write(tmp .. "/v/file", "hello"))
+  assert(answer(db, "SELECT t FROM a") == "one")
 end
 
 local function test_a_database_of_then_is_read(tmp: string)

@@ -106,6 +106,10 @@ struct handle {
    * their turn ([`turn_taken`]): run between the parked task's tries,
    * one would land inside its transaction, or it inside theirs. */
   struct statement *parked_on;
+  /* Set for the database of a volume ([`handle_runs_whole`]): a call on
+   * it that meets a lock inside a transaction waits in the core, so one
+   * that parks holds none, and nothing waits its turn there. */
+  bool whole;
 };
 
 enum { STOP_NONE, STOP_TIME, STOP_SIGNAL, STOP_TURN };
@@ -141,7 +145,10 @@ struct statement {
 static int wait_busy (void *context, int previous) {
   (void)previous;
   struct handle *h = context;
-  if (h->parks) {
+  /* A COMMIT has set autocommit again by the time it meets a lock, but its
+   * write is still open. */
+  bool inside = !sqlite3_get_autocommit(h->db) || sqlite3_txn_state(h->db, NULL) == SQLITE_TXN_WRITE;
+  if (h->parks && !(h->whole && inside)) {
     h->parked = h->declined = true;
     return 0;
   }
@@ -198,8 +205,9 @@ static bool turn_taken (struct handle *h, const struct statement *s) {
 }
 
 /* After a step of `s` on `h`: it holds the turn where it parked, and
- * gives it back where it ran on. */
+ * gives it back where it ran on. On a `whole` handle none holds it. */
 static void settle (struct handle *h, struct statement *s, int rc) {
+  if (h->whole) return;
   if ((rc & 0xff) == SQLITE_BUSY && h->parked) {
     h->parked_on = s;
   } else if (h->parked_on == s) {
@@ -1309,6 +1317,16 @@ static int handle_wait_ns (lua_State *L) {
   return 1;
 }
 
+/* runs_whole(): from now on a call on the handle that meets a lock parks
+ * only where it holds no transaction, and no call waits for its turn
+ * behind it: SQLite's own file calls for a database in a volume
+ * (volume_vfs.c) cannot park, and would fail. For an owner whose
+ * transactions do not yield of themselves. */
+static int handle_runs_whole (lua_State *L) {
+  checked_handle(L)->whole = true;
+  return 0;
+}
+
 static int handle_prepare_result (lua_State *L) {
   return prepare_statement(L, false);
 }
@@ -2141,6 +2159,7 @@ static const luaL_Reg handle_methods[] = {
   {"busy_timeout", handle_busy_timeout},
   {"csv_text", handle_csv_text},
   {"wait_ns", handle_wait_ns},
+  {"runs_whole", handle_runs_whole},
   {"time_limit", handle_time_limit},
   {"reads_only", handle_reads_only},
   {"in_transaction", handle_in_transaction},

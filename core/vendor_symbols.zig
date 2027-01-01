@@ -565,6 +565,7 @@ pub const used = [_][]const u8{
     "sqlite3_stricmp",
     "sqlite3_strnicmp",
     "sqlite3_totype_init",
+    "sqlite3_txn_state",
     "sqlite3_uint_init",
     "sqlite3_uri_parameter",
     "sqlite3_user_data",
