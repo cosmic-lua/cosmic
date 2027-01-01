@@ -15,7 +15,7 @@
 #include "sealed_vfs.h"
 #include "sqlite3.h"
 
-/* Writes of a log that wait for the next one, as each is a message to the
+/* Writes of a log that wait for the next one, because each is a message to the
  * server or a transaction of the volume. SQLite writes a frame in two parts,
  * the page and then the short head before it, and a page alone is no frame yet.
  * So the page waits for the head. Frames that commit nothing wait for the next
@@ -31,10 +31,11 @@ struct kept_frames {
 };
 
 /* The head of a frame: its length, and where it has the size of the database
- * if the frame ends a transaction. That of an encrypted log is longer. */
+ * if the frame ends a transaction. In a log with seals (core/sealed_vfs.c) it
+ * is longer, and so is the head of the log, with 72 bytes. */
 #define FRAME_HEAD 24
 #define COMMIT_AT 4
-#define LONGEST_HEAD 64
+#define LONGEST_HEAD 80
 
 /* A file of a volume. */
 struct volume_file {
@@ -60,6 +61,8 @@ struct volume_file {
   /* Which of the log's first two locks are the server's too: bit 0 to write
    * the log, bit 1 to write it back to the database. */
   unsigned log_locks;
+  /* How many of the locks by which a log is read it has. */
+  int reads;
   /* For a log, its database and what waits; for a database, its log. */
   struct volume_file *other;
   struct kept_frames *kept;
@@ -409,7 +412,11 @@ static int volume_shm_lock (sqlite3_file *file, int offset, int count, int flags
     int rc = f->beside->pMethods->xShmLock(f->beside, offset, count, flags);
     /* While one reads, no page that it takes from the database changes: it
      * takes those that do from the log. */
-    if ((flags & SQLITE_SHM_SHARED) != 0) is_steady(f, rc == SQLITE_OK && (flags & SQLITE_SHM_LOCK) != 0);
+    if ((flags & SQLITE_SHM_SHARED) != 0) {
+      bool takes = (flags & SQLITE_SHM_LOCK) != 0;
+      if (rc == SQLITE_OK) f->reads += takes ? 1 : -1;
+      is_steady(f, rc == SQLITE_OK && takes);
+    }
     return rc;
   }
   if ((flags & SQLITE_SHM_UNLOCK) != 0) {
@@ -419,15 +426,22 @@ static int volume_shm_lock (sqlite3_file *file, int offset, int count, int flags
     int beside = f->beside->pMethods->xShmLock(f->beside, offset, count, flags);
     return rc != SQLITE_OK ? rc : beside;
   }
+  /* Who takes only the lock to write, and neither reads nor writes back, has
+   * found no index of the log that it can use. If another has the lock, SQLite
+   * sleeps and tries again for 10 s, and does not ask the busy handler. But
+   * the other can wait for the server, which can be this very thread. With
+   * this code the busy handler is asked, which lets its tasks run. */
+  bool recovers = parts == 1 && count == 1 && f->reads == 0 && f->log_locks == 0;
+  int busy = recovers ? SQLITE_BUSY_RECOVERY : SQLITE_BUSY;
   int rc = f->beside->pMethods->xShmLock(f->beside, offset, count, flags);
-  if (rc != SQLITE_OK) return rc;
+  if (rc != SQLITE_OK) return rc == SQLITE_BUSY ? busy : rc;
   unsigned before = f->log_locks;
   rc = log_locks(f, parts & ~before, true);
   if (rc != SQLITE_OK) {
     log_locks(f, f->log_locks & ~before, false);
     f->beside->pMethods->xShmLock(f->beside, offset, count, SQLITE_SHM_UNLOCK | SQLITE_SHM_EXCLUSIVE);
   }
-  return rc;
+  return rc == SQLITE_BUSY ? busy : rc;
 }
 
 static void volume_shm_barrier (sqlite3_file *file) {

@@ -374,7 +374,12 @@ local class DiskFiles is MountedFiles.Files
     if locks == nil then return nil, why, errno end
     local got, lock_why, lock_errno = locks:lock_database(level)
     if got == nil then return nil, lock_why, lock_errno end
-    if got then handle!.level = level end
+    if got then
+      handle!.level = level
+    elseif level > 1 then
+      -- The server can have put this one before those who come to read, until it goes to another level.
+      handle!.level = math.max(handle!.level, 1)
+    end
     if self.beside == "" then self:steady(id, level > 0) end
     return got
   end

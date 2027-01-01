@@ -388,9 +388,10 @@ local function address_of(fields: {string}): (Net.Address | string, integer)
 end
 
 --- What names the disk that the process `server` serves at `address`, for other processes. `beside` is as
---- [`MountedFiles.Files`] has it.
+--- [`MountedFiles.Files`] has it. The first word was "disk" for programs that knew only the server's locks: one of those finds
+--- no files here, and cannot write a database while others read it.
 function Module.of_disk(address: Net.Address, server: integer, beside: string): string
-  return Packed.pack({ "disk", named(address, server), beside })
+  return Packed.pack({ "volume", named(address, server), beside })
 end
 
 --- The files of `tree`, which this process, whose number is `server`, serves at `address` to others.
@@ -418,7 +419,7 @@ end
 function Module.at(served: string): MountedFiles.Files
   local fields = Packed.unpack(served)
   if fields[1] == "services" then return Module.services(fields[2]!) end
-  if fields[1] == "disk" then
+  if fields[1] == "volume" then
     local address, server = address_of(Packed.unpack(fields[2]!))
     return disk_files.new(ninep_client.disk(address, server), served, fields[3] or "")
   end

@@ -41,8 +41,8 @@
 ---
 --- A file in a volume can be a SQLite database. [`cosmic.sqlite`] opens it by path from several programs at a time,
 --- including in write-ahead mode (except for an in-memory volume). Close the database before unmounting the volume. On the disk of
---- `cosmic machine FILE`, use that mode ([`Sqlite.OpenOptions.wal`]) for a database with many short transactions: a read then
---- asks the machine nothing, and a commit asks little. In a web page, only an exclusive open reads a database in that mode.
+--- `cosmic machine FILE`, use that mode ([`Sqlite.OpenOptions.wal`]) for a database with many short transactions: it
+--- takes its locks with few messages to the machine, and reads again what it has read with none. In a web page, only an exclusive open reads a database in that mode.
 --- If a database is open when the volume restores a snapshot, it still reads as it was. Reopen it to read the
 --- restored state.
 ---
@@ -68,7 +68,8 @@
 --- - If one program removes a file while another has it open, the open handle stays usable for 10 seconds.
 ---
 --- Files whose names start with the database's name, such as `home.db-lock-7`, hold locks on the volume's files for
---- other programs. They are empty and can be removed once no program has the volume open. The database has two
+--- other programs. They are empty and can be removed once no program has the volume open. While a volume is open with
+--- [`OpenOptions.exclusive`], the locks of the SQLite databases in it are in a folder, such as `home.db-locks`. The database has two
 --- tables: `file` holds one row per file with its `path`, and `piece` holds the file bytes in 16 KiB rows.
 
 local Clock = require("cosmic.clock")

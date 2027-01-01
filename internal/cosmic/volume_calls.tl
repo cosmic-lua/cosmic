@@ -1767,20 +1767,39 @@ local record VolumeCalls
   end
 end
 
+--- Removes the files that took SQLite's locks in `folder`, which nobody uses now, and the folder if nothing else is there.
+function VolumeCalls.remove_locks(folder: string)
+  local there, _, _ = real.readdir(folder)
+  if there == nil then return end
+  for name in pairs(there) do
+    if name:find("^%d+%-db") ~= nil then local _, _ = real.unlink(folder .. "/" .. name) end
+  end
+  local _, _ = real.rmdir(folder)
+end
+
 --- Returns what the names begin with of the files that take SQLite's locks for `files` ([`MountedFiles.Files`]), which can be
---- "". The first call for a volume that no other program opens makes a folder for them. One in memory needs it only if this
---- process `serves` it. All programs must lock in the same way, so the answer stays as it is.
+--- "". The first call for a volume that no other program opens makes a folder for them, beside its file: what cleans the
+--- directory for temporary files would take the locks of a program that runs. A volume in memory has no file, and needs the
+--- folder only if this process `serves` it. All programs must lock in the same way, so the answer stays as it is.
 function VolumeCalls.beside(files: Files, serves: boolean): string
   local known = files.beside
   if known ~= nil then return known end
   local prefix = ""
+  local log = files.log
   -- The programs of a page have no memory in common, and no locks.
-  if not Wasm.here and (serves or files.log ~= nil) then
-    local folder, _, _ = place(Fs.temp_dir(), "follow")
+  if not Wasm.here and (serves or log ~= nil) then
+    local at, _, _ = place(if log ~= nil then Mounts.first(log:sub(1, -#"-wal" - 1)) .. "-locks" else Fs.temp_dir() end, "follow")
     -- SQLite opens the files itself, and does not find them in a volume.
-    if folder ~= nil and folder.files == nil then
-      local made, _, _ = real.mkdtemp(folder.path .. "/cosmic-locks-XXXXXX")
-      if made ~= nil then prefix = made .. "/" end
+    if at ~= nil and at.files == nil then
+      if log == nil then
+        local made, _, _ = real.mkdtemp(at.path .. "/cosmic-locks-XXXXXX")
+        if made ~= nil then prefix = made .. "/" end
+      else
+        -- A program that was killed can have left some.
+        VolumeCalls.remove_locks(at.path)
+        local made, _, errno = real.mkdir(at.path, 0x1c0)
+        if made or errno == sys.EEXIST then prefix = at.path .. "/" end
+      end
     end
   end
   files.beside = prefix
@@ -2107,7 +2126,7 @@ end
 --- The path of the socket, or of the folder of sockets, by which another program serves `files`; nil if it has none.
 local function socket_of(files: Files): string?
   local fields = Packed.unpack(files.served or "")
-  if fields[1] == "disk" then fields = Packed.unpack(fields[2] or "") end
+  if fields[1] == "volume" then fields = Packed.unpack(fields[2] or "") end
   return if fields[1] == "unix" or fields[1] == "services" then fields[2] else nil end
 end
 
@@ -3015,7 +3034,7 @@ function VolumeCalls.close(files: Files)
   end
   local prefix = files.beside
   if files.here and prefix ~= nil and prefix ~= "" then
-    local _, _ = real.remove_tree(prefix:sub(1, -2))
+    VolumeCalls.remove_locks(prefix:sub(1, -2))
   end
   -- Who watches is told that they are gone.
   for fd, queue in pairs(queues) do

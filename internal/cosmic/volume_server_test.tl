@@ -486,7 +486,7 @@ local function test_programs_share_a_log(tmp: string)
       local db <close> = assert(Sqlite.open(path, { writable = true, wal = true }))
       assert(answer(db, "SELECT journal_mode AS t FROM pragma_journal_mode") == "wal")
       assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0); CREATE TABLE line (text TEXT);" ..
-          "INSERT INTO line SELECT printf('%0200d', value) FROM generate_series(1, 500)"))
+          "INSERT INTO line SELECT printf('%0500d', value) FROM generate_series(1, 2000)"))
       local running: mut {Child.Handle} = {}
       for _ = 1, 3 do
         running[#running + 1] = assert(Child.start({ program, "add", path, "20", "5" },
@@ -501,7 +501,8 @@ local function test_programs_share_a_log(tmp: string)
       assert(answer(db, "SELECT n AS t FROM counted") == "80", answer(db, "SELECT n AS t FROM counted"))
     end
     local stopped = assert(Child.run({ program, "stop", path }, { stdout = "null", stderr = "inherit", timeout_ns = LONG }))
-    assert(not stopped.ok and assert(Fs.status(path .. "-wal")).exists)
+    -- Some frames of what it did not commit are in the log.
+    assert(not stopped.ok and assert(sys.stat(path .. "-wal")).size > 100000)
     assert(assert(Child.run({ program, "add", path, "1" }, { stdout = "null", stderr = "inherit", timeout_ns = LONG })).ok)
     assert(not assert(Fs.status(path .. "-wal")).exists)
     local db <close> = assert(Sqlite.open(path))
@@ -578,16 +579,63 @@ local function test_a_writer_waits_for_what_an_ended_program_asked(tmp: string)
   end)
 end
 
---- The folder of the locks is gone with the volume.
-local function test_the_locks_leave_nothing(tmp: string)
-  local folder = ""
+--- A program that opens a database asks the server for a lock while it has the system's. A task of the server that wants
+--- the same lock lets others run meanwhile, and does not hold the only thread that can answer.
+local function test_the_server_opens_a_log_as_others_do(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, _: volume_server.Served)
+    local path = tmp .. "/v/d/x.db"
+    do
+      local db <close> = assert(Sqlite.open(path, { writable = true, wal = true }))
+      assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
+    end
+    local adding <close> = assert(Child.start({ program, "again", path, "150" }, { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
+    local done: boolean = false
+    local waiting = Poll.spawn(function()
+      assert(assert(adding:wait()).ok)
+      done = true
+    end)
+    while not done do
+      local db <close> = assert(Sqlite.open(path, { writable = true }))
+      local _ = assert(db:one("SELECT n FROM counted"))
+      assert(Clock.sleep(0))
+    end
+    assert(waiting:join())
+  end)
+end
+
+--- A writer that is refused leaves nothing at the server that keeps others out.
+local function test_a_refused_lock_leaves_nothing(tmp: string)
   served(tmp, function(volume: Volume.Open, _: volume_server.Served)
-    folder = volume.files.beside!
+    assert(Fs.write(tmp .. "/v/d/x", ""))
+    local files = away(volume, tmp .. "/w")
+    local fd = assert(files:open(assert(files:find("/d/x")), { reads = true, writes = true, appends = false, empties = false }))
+    assert(files:count(fd, 1))
+    local id = files:number_of(fd)
+    local function goes(level: integer): boolean?
+      local got, _, _ = files:lock_database(fd, 0, level)
+      return got
+    end
+    local ended, _, _ = volume.files:lock_database(id, -1000000, 1)
+    assert(ended == true and goes(4) == false and goes(0) == true)
+    local left, _, _ = volume.files:lock_database(id, -1000000, 0)
+    assert(left == true and next(volume.files.database_locks) == nil)
+    assert(files:count(fd, -1))
+  end)
+end
+
+--- The folder of the locks is gone with the volume, and one that a killed program left is no trouble.
+local function test_the_locks_leave_nothing(tmp: string)
+  local folder = tmp .. "/v.db-locks"
+  assert(Fs.mkdirs(folder))
+  assert(Fs.write(folder .. "/3-db-shm", "old"))
+  served(tmp, function(volume: Volume.Open, _: volume_server.Served)
+    assert(volume.files.beside == assert(sys.realpath(folder)) .. "/" and #assert(Fs.list(folder)) == 0)
     local db <close> = assert(Sqlite.open(tmp .. "/v/x.db", { writable = true, wal = true }))
     assert(db:exec("CREATE TABLE a (t TEXT)"))
     assert(#assert(Fs.list(folder)) > 0)
   end)
-  assert(folder ~= "" and not assert(Fs.status(folder)).exists)
+  assert(not assert(Fs.status(folder)).exists)
 end
 
 --- A program that is given one directory of the volume has all that a disk does there, and nothing of what is beside it.

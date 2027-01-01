@@ -2,8 +2,10 @@
 --- [`Fake.build`]:
 --- - `add PATH TIMES PAGES` counts up in the database at PATH, using one transaction per increment. With PAGES, a log of more
 ---   pages goes back to the database.
+--- - `again PATH TIMES` does the same, and opens the database for each.
 --- - `stop PATH` is killed inside a transaction whose first pages are in the file.
---- - `play DIRECTORY` plays the statements of its input there, and prints what they answered.
+--- - `play DIRECTORY KEY` plays the statements of its input there, and prints what they answered. With KEY, the database is
+---   encrypted.
 --- - `beside PATH` uses the database at PATH while tasks write long files beside it.
 --- - `log PATH` writes a database at PATH that has a write-ahead log, alone and then beside another connection.
 --- - `hold PATH HOW` takes the lock HOW of the file at PATH, prints a line, and ends at the end of its input.
@@ -66,7 +68,13 @@ end
 local function main(words: {string}): integer
   local path = words[2]!
   if words[1] == "play" then
-    assert(Fs.stdout:write(volume_database_play.play(path, assert(Stream.read_all(Stream.from_fd(0))))))
+    assert(Fs.stdout:write(volume_database_play.play(path, assert(Stream.read_all(Stream.from_fd(0))), if words[3] ~= "" then words[3] else nil end)))
+    return 0
+  elseif words[1] == "again" then
+    for _ = 1, assert(math.tointeger(tonumber(words[3]!))) do
+      local db <close> = assert(Sqlite.open(path, { writable = true }))
+      assert(db:run("UPDATE counted SET n = n + 1"))
+    end
     return 0
   elseif words[1] == "beside" then
     beside(path)

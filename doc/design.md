@@ -298,11 +298,11 @@ The server also keeps the locks of files and those that SQLite takes of a
 database, by a Tlock. So all programs that have the volume, and the one
 that serves it, can share a database there. A lock belongs to an open
 file, and goes with it or with its program. On a computer, the programs
-also take SQLite's locks at a file of the system, in a folder whose path
-they get with the socket's. Who reads asks only there, which is no
-message, and the memory that a write-ahead log needs is beside that
-file. So programs share a database in write-ahead mode, and a read of it
-asks the server nothing. Who writes needs the server's lock too: the
+also take SQLite's locks at a file of the system, in a folder beside the
+volume's file, whose path they get with the socket's. Who reads asks for a
+lock only there, which is no message, and the memory that a write-ahead log needs is beside that
+file. So programs share a database in write-ahead mode, and a read of pages
+that the program still has asks the server nothing. Who writes needs the server's lock too: the
 system frees the locks of a program that was killed, and the server may
 still have a last write of it to do. A page has only the server's locks,
 and no such log. While SQLite holds a lock, the
