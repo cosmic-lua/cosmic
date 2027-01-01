@@ -242,11 +242,13 @@ function ninep_parts.size(bytes: string): (integer | false)?
 end
 
 --- Returns the files of `tree` that the whole limit `bytes` leaves. A limit with no path, or with one that is none, leaves
---- nothing there.
-function ninep_parts.limited(tree: FileTree.Tree, bytes: string): FileTree.Tree
+--- nothing there. Its paths begin at the directory `folder` of `tree`.
+function ninep_parts.limited(tree: FileTree.Tree, bytes: string, folder: string): FileTree.Tree
   local parts: mut {string} = {}
   for part in bytes:sub(HEAD + 1):gmatch("[^\0]+") do
-    if part:byte(1) == 47 then parts[#parts + 1] = part end
+    if part:byte(1) == 47 then
+      parts[#parts + 1] = if folder == "/" then part elseif part == "/" then folder else folder .. part end
+    end
   end
   -- A disk that is itself asked for over a connection is not served on as one.
   local disk = if tree.disk ~= nil and tree.disk!.path_of ~= nil and tree.disk!.counted ~= nil then tree.disk else nil end

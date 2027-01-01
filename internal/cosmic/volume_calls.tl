@@ -1669,13 +1669,15 @@ local function unhear(fd: integer, queue: Queue, files: Files): boolean
 end
 
 local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
+  -- Made first: `place` can wait, and the queue can be closed meanwhile.
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
+  queues[fd] = queue
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, news = {}, heard = {}, woken = {}, asked = nil, came = {} }
-  queues[fd] = queue
+  if queues[fd] ~= queue then return nil, refused(sys.EBADF) end
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
   if not heard then return nil, hear_why, hear_errno end
@@ -2631,15 +2633,38 @@ function VolumeCalls.cut(fd: integer)
   if open ~= nil and open.files.cut ~= nil then open.files:cut(open.id) end
 end
 
+--- Whether the file `fd` is in a volume that no other program opens. This process then has SQLite's locks for it too, by
+--- [`VolumeCalls.lock_own`].
+function VolumeCalls.is_own(fd: integer): boolean
+  local open = opened[fd]
+  return open ~= nil and open.files.here and open.files.locks == nil and open.files.takes_locks
+end
+
+--- Goes to SQLite's lock level `level` for `fd`, a file as [`VolumeCalls.is_own`] has it, among those that this process gave. Returns
+--- false if another has a lock in the way.
+function VolumeCalls.lock_own(fd: integer, level: integer): (boolean) | (nil, string, integer)
+  local open = opened[fd]
+  if open == nil then return nil, refused(sys.EBADF) end
+  return open.files:lock_database(open.id, fd, level)
+end
+
+--- Whether somebody has SQLite's level RESERVED or a higher one for `fd`, a file as [`VolumeCalls.is_own`] has it.
+function VolumeCalls.reserved_own(fd: integer): (boolean) | (nil, string, integer)
+  local open = opened[fd]
+  if open == nil then return nil, refused(sys.EBADF) end
+  return open.files:reserved(open.id)
+end
+
 --- Returns the path, for `first` of [`Mounts.Mounted`], of the file that has SQLite's locks for the database `fd`, which is in a
---- volume. Returns nil for a volume that only this process has, for a file of no volume, and where only the program that
+--- volume. Returns nil for a volume that only this process has if no file can be made for its locks, for a file of no volume, and where only the program that
 --- serves the file has its locks.
 function VolumeCalls.database_lock(fd: integer): string?
   local open = opened[fd]
   if open == nil then return nil end
   local files = open.files
   if files.locks ~= nil then return files.locks! .. tostring(open.id) .. "-db" end
-  local prefix = if files.here then nil else files.beside end
+  -- A program here that opens the database later takes its locks there too.
+  local prefix = if VolumeCalls.is_own(fd) then VolumeCalls.beside(files, true) else files.beside end
   return if prefix ~= nil and prefix ~= "" then prefix .. tostring(files:number_of(open.id)) .. "-db" else nil end
 end
 

@@ -11,7 +11,7 @@
 ---
 --- Who connects can do all that this program can do with files. They can read each key that it can read, and write each
 --- program that it can write. So serve only to those who may run programs as you: at a Unix socket in a folder of your own,
---- or to a peer that you checked ([`FsSrv.answer`]). To give less, give a program its own names first: [`Directory.bind`] at `/`.
+--- or to a peer that you checked ([`FsSrv.answer`]). To give less, name a folder, or give a program its own names first: [`Directory.bind`] at `/`.
 ---
 --- - A name leads to what this program finds by it at that time, also after a later [`Directory.bind`] or [`Directory.mount`].
 --- - A link is given as it is. The other program follows it among its own names, so one that begins with `/` leads to a file there.
@@ -29,7 +29,7 @@
 
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
-local type FileTree = require("internal.cosmic.file_tree")
+local FileTree = require("internal.cosmic.file_tree")
 local name_tree = require("internal.cosmic.name_tree")
 local Net = require("cosmic.net")
 local ninep_server = require("internal.cosmic.ninep_server")
@@ -66,15 +66,28 @@ local function trees(names: name_tree.Names): ninep_server.TreeOf
 end
 
 --- Serves the files to all that connect at `address`, in a task of [`Poll.run`], until what this returns is closed. Returns nil and
---- a Failure if this program cannot listen there.
-function FsSrv.listen(address: Net.Address, options?: Net.ListenOptions): (FsSrv.Served) | (nil, Failure)
+--- a Failure if this program cannot listen there. If `folder` is given, an absolute path, its files are all that they
+--- find, and it is their `/`:
+---
+---     local plans <close> = assert(FsSrv.listen(Net.unix("/run/user/1000/plans.sock"), nil, "/home/ann/plans"))
+---
+--- It is no boundary: by a link in the folder, which a client can make, it can reach other files.
+function FsSrv.listen(address: Net.Address, options?: Net.ListenOptions, folder?: string): (FsSrv.Served) | (nil, Failure)
   if not Poll.in_task() then error("fs: FsSrv.listen outside a task of Poll.run", 2) end
+  local root = ""
+  for name in (folder or "/"):gmatch("[^/]+") do
+    root = root .. "/" .. name
+    if not FileTree.is_name(name) then root = "." end
+  end
+  if folder ~= nil and (folder:sub(1, 1) ~= "/" or root:sub(1, 1) == ".") then
+    error("fs: the folder of FsSrv.listen is not an absolute path without `..`: " .. folder, 2)
+  end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
   local names = name_tree.new()
   local tree_of = trees(names)
   local server = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf? return tree_of end, listener, { on_error = function(_: string)
-  end })
+  end }, if root == "" then "/" else root end)
   return { address = listener.address, server = server, names = names }
 end
 

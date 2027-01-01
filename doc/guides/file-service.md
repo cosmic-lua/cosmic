@@ -232,7 +232,17 @@ buy bread
 this way, as the service `laptop`: its disk, `/cmd`, `/prog`
 and the rest. Who can connect can run programs as you.
 
-9front has them by ssh as above, and `-c` lets it make files:
+The service `/dev/machine/disk` of a machine gives its disk alone. A
+program of the machine offers it on the tailnet:
+
+```text
+echo 'serve disk 5640' > /net/tailnet/ctl
+```
+
+On another computer, `cosmic machine tcp://mack:5640 sh` then runs a
+shell with that disk. See `cosmic help machine`.
+
+9front has all files by ssh as above, and `-c` lets it make files:
 
 ```text
 srv -nc -e 'ssh ann@mack nc -U .local/state/cosmic/srv/laptop.sock' laptop /n/laptop
