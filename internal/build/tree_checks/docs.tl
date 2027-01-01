@@ -504,6 +504,7 @@ end
 local uncataloged <const>: {string: string} = {
   ["cosmic.web.input"] = "it keeps the failure on the request, and a parse words a refusal field by field, not as a Failure",
   ["internal.cosmic.loading"] = "it gives the failure as a field of what came of a load, and cosmic.load returns it",
+  ["internal.cosmic.ninep_server"] = "it sends the words of a refusal in a reply to another program, not as a Failure",
   ["internal.cosmic.resolver_question"] = "it keeps the failure of a try on the question, and internal.cosmic.resolver returns the first",
 }
 

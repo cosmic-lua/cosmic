@@ -51,7 +51,9 @@
 --- run, and those that answer are among them. Outside [`Poll.run`] such a call holds the program, as a call of the system
 --- does.
 ---
---- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer.
+--- The programs speak 9P2000.L, the file protocol that Linux has for the files of another computer. What serves also answers
+--- plain 9P2000, which Inferno calls Styx, so the clients of Plan 9, of Inferno and of Go programs can have the files. There a file that has
+--- only `append` is one that only grows: each write goes to `append`.
 ---
 --- [`Directory.bind`] and [`Directory.unmount`] change what this program and those that it starts find by a path, as Inferno's
 --- `bind` and `unmount` do.
@@ -249,6 +251,11 @@ local function to_its_end(does: function(): (true) | (nil, Failure)): (true) | (
   return true
 end
 
+--- Returns whether `file`, one without `open`, takes only what goes after what is there.
+local function grows(file: Directory.File): boolean
+  return file.append ~= nil and file.write == nil
+end
+
 --- What `file` is, as a program sees it.
 local function look_of(file: Directory.File): (FileTree.Look) | (nil, string, integer)
   return guarded(function(): FileTree.Look
@@ -263,7 +270,7 @@ local function look_of(file: Directory.File): (FileTree.Look) | (nil, string, in
     end
     local reads = if file.read ~= nil then 0x124 else 0 end
     local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
-    return { kind = "file", mode = reads | writes, size = 0, steady = true, modified = modified }
+    return { kind = "file", mode = reads | writes, size = 0, steady = true, grows = grows(file), modified = modified }
   end)
 end
 
@@ -375,7 +382,7 @@ local class OpenWhole is FileTree.Open
   mut lost?: {why: string, errno: integer}
 
   function look(self): (FileTree.Look) | (nil, string, integer)
-    return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true }
+    return { kind = "file", mode = self.mode, size = self.bytes.size, steady = true, grows = grows(self.file) }
   end
 
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
@@ -605,7 +612,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
---- connect there has them, with [`Directory.mount`] or another client of 9P2000.L. They are at no path of this program.
+--- connect there has them, with [`Directory.mount`] or another client of 9P2000.L or plain 9P2000. They are at no path of this program.
 ---
 ---     local files <close> = assert(Directory.listen(Net.unix("/tmp/notes.sock"), at, { stale = "replace" }))
 function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.ListenOptions): (Directory.Served) | (nil, Failure)
@@ -653,7 +660,7 @@ end
 ---       return Directory.accept(request, at)
 ---     end }))
 ---
---- A client is a program with [`Directory.mount`], or any other that sends 9P2000.L in binary messages. A 9P message can
+--- A client is a program with [`Directory.mount`], or any other that sends 9P2000.L or plain 9P2000 in binary messages. A 9P message can
 --- begin and end anywhere in those. The connection ends with the server, or if the client closes it.
 ---
 --- A page of another address or port than the server's is refused with 403, unless `origins` of `options` names it, as in
