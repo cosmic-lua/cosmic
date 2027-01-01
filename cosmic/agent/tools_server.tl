@@ -28,6 +28,12 @@ local WHERE <const> = "The tools of the server `machine` run on another computer
 local MOST_RESULT <const> = 500000
 
 local record ToolsServer
+  --- The name of a client that is cosmic itself ([`cosmic.agent.tools_client`]). It says where the tools are in its own words, and
+  --- takes more from `_meta`: the answer of [`Host.reply`], the folder of the calls, and the `snippet` of a tool.
+  OWN: string
+  ANSWER: string
+  CWD: string
+  SNIPPET: string
   --- What [`ToolsServer.serve`] takes.
   record Options
     --- The tools ([`Tools.all`]). Those for code alone are left out.
@@ -54,6 +60,11 @@ local record ToolsServer
     send: function(text: string, id: Json.Value)
   end
 end
+
+ToolsServer.OWN = "cosmic"
+ToolsServer.ANSWER = "cosmic/answer"
+ToolsServer.CWD = "cosmic/cwd"
+ToolsServer.SNIPPET = "cosmic/snippet"
 
 --- Returns `result` as MCP has it.
 local function given(text: string, result: Tools.Result): Object
@@ -84,6 +95,8 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
       Worker.close(options.worker)
     end)
   end)
+  -- Whether the client is [`ToolsServer.OWN`].
+  local is_own = false
   local calling = Poll.lock("tools_server: a call outside a task")
 
   local function answer(id: Json.Value, field: string, value: Json.Value)
@@ -108,8 +121,11 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
       local output, _ = Sessions.output(options.db, options.session, { tool = name, input = asked or "{}", text = raw, is_error = result.is_error, call = id })
       if output ~= nil then text = Sessions.pointer(output) .. text end
     end
-    -- [`Host.reply`] ends the turn of an agent that runs here. This one goes on.
-    if result.answer ~= nil then
+    -- [`Host.reply`] ends the turn of an agent of cosmic. Another one goes on.
+    if result.answer ~= nil and is_own then
+      local said = given(text, result)
+      return { content = said["content"]!, isError = said["isError"]!, _meta = { [ToolsServer.ANSWER] = result.answer! } }
+    elseif result.answer ~= nil then
       text = text .. "\n[Host.reply does not reach the person from here. Say this yourself:]\n" .. result.answer!
     end
     return given(text, result)
@@ -125,9 +141,11 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
     local id = message["id"]
     if id == nil then return end
     if method == "initialize" then
-      local told = options.instructions
+      local told = if options.instructions ~= nil then options.instructions!() else nil end
+      is_own = object(params["clientInfo"])["name"] == ToolsServer.OWN
       answer(id, "result", { protocolVersion = Json.string_of(params["protocolVersion"]) or "", capabilities = { tools = NONE },
-        serverInfo = { name = "machine", version = "1" }, instructions = WHERE .. (if told ~= nil then "\n\n" .. told() else "" end) })
+        serverInfo = { name = "machine", version = "1" }, instructions = if is_own then told or "" else WHERE .. (if told ~= nil then "\n\n" .. told else "" end) end,
+        _meta = { [ToolsServer.CWD] = options.cwd } })
     elseif method == "ping" then
       answer(id, "result", NONE)
     elseif method == "tools/list" then
@@ -135,7 +153,7 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
       for _, tool in ipairs(options.tools) do
         if Tools.for_model(tool) then
           list[#list + 1] = { name = tool.name, description = Tools.described(tool, true), inputSchema = tool.schema,
-            _meta = { ["anthropic/maxResultSizeChars"] = MOST_RESULT,
+            _meta = { ["anthropic/maxResultSizeChars"] = MOST_RESULT, [ToolsServer.SNIPPET] = tool.snippet,
               -- Claude Code with its own tools too shows the model only the names of others, unless a tool says so.
               ["anthropic/alwaysLoad"] = true } }
         end
