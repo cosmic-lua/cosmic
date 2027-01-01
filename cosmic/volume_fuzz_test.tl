@@ -5,6 +5,7 @@
 local Fuzz = require("cosmic.fuzz")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local ninep_limiter = require("internal.build.ninep_limiter")
 local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -362,6 +363,45 @@ local function fuzz_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Ta
             assert(volume_calls.unmount(away))
             served:close()
             assert(listener:close())
+            assert(volume:close())
+          end
+        end)
+      end)
+      return same, why
+    end,
+    requires = { "changed something" },
+  })
+end
+
+--- The same in a directory of a served volume, for a program that is given only that one. Nothing beside it changes.
+local function fuzz_a_part_of_a_served_volume_answers_as_a_disk_does(tmp: string): Fuzz.Target
+  local base = assert(sys.realpath(tmp))
+  return Fuzz.target({
+    name = "part of a served volume as a disk",
+    cost = 4,
+    gen = gen,
+    check = function(input: string): boolean, string
+      local same, why = false, ""
+      Poll.run(function()
+        same, why = compare(base, input, function(mounted: string): (function())
+          local volume = assert(Volume.memory())
+          local files = volume.files
+          assert(files:make("/above", "dir", 0x1ed))
+          assert(files:make("/above/part", "dir", 0x1ed))
+          assert(files:make("/above/partly", "file", 0x1a4))
+          local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+          local served = assert(volume_server.serve(files, listener))
+          local between = ninep_limiter.start(listener.address, { { "/beside/none", "/above/part" } })
+          local away = served_files.at(served_files.of_disk(between.address, sys.getpid()))
+          volume_calls.adopt(away, mounted, mounted, "/above/part")
+          return function()
+            volume_calls.close(away)
+            assert(volume_calls.unmount(away))
+            between:close()
+            served:close()
+            assert(listener:close())
+            local left = assert(files.db:one("SELECT group_concat(path, ' ' ORDER BY path) FROM file WHERE path NOT LIKE '/above/part/%'"))
+            assert(left:text(1) == "/ /above /above/part /above/partly", left:text(1))
             assert(volume:close())
           end
         end)

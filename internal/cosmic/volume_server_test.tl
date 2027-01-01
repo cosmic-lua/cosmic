@@ -8,6 +8,7 @@ local type FileTree = require("internal.cosmic.file_tree")
 local Fs = require("cosmic.fs")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local ninep = require("internal.cosmic.ninep")
+local ninep_limiter = require("internal.build.ninep_limiter")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -23,8 +24,10 @@ local volume_database_play = require("internal.build.volume_database_play")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_server = require("internal.cosmic.volume_server")
 local volume_tree = require("internal.cosmic.volume_tree")
+local Watch = require("cosmic.watch")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+-- A worker's filter refuses to watch files unless it can hold a root of its own.
+Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" } }
 
 --- Its number on each system.
 local EFBIG <const> = 27
@@ -447,6 +450,149 @@ local function test_a_log_is_for_one_program_alone(tmp: string)
   local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
   served(tmp, function(_: Volume.Open, _: volume_server.Served)
     local _ = run({ program, "log", "x.db" }, tmp .. "/v/d", "")
+  end)
+end
+
+--- A program that is given one directory of the volume has all that a disk does there, and nothing of what is beside it.
+local function test_a_part_of_a_volume(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_database_fake"))
+  served(tmp, function(_: Volume.Open, server: volume_server.Served)
+    assert(Fs.mkdirs(tmp .. "/v/d/part/in"))
+    assert(Fs.write(tmp .. "/v/d/beside", "secret"))
+    assert(Fs.write(tmp .. "/v/d/part/file", "text"))
+    local between <close> = ninep_limiter.start(server.socket!.listener.address, { { "/d" }, { "/d/part", "/e" } })
+    -- One has the whole by its names, as a program could that looks for more than it was given.
+    local all = served_files.at(served_files.of_disk(between.address, sys.getpid()))
+    assert(volume_calls.mount(all, tmp .. "/all"))
+    assert(volume_calls.bind(tmp .. "/all/d/part", tmp .. "/part"))
+
+    -- Another program uses a database there, and a watch tells of its change.
+    do
+      local db <close> = assert(Sqlite.open(tmp .. "/v/d/part/in/x.db", { writable = true }))
+      assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0); CREATE TABLE line (text TEXT)"))
+      assert(assert(Child.run({ program, "add", tmp .. "/part/in/x.db", "3" }, { stdout = "null", stderr = "inherit", timeout_ns = LONG })).ok)
+      assert(volume_database_play.answer(db, "SELECT n AS t FROM counted") == "3")
+    end
+    do
+      local watch <close> = assert(Watch.open({ tmp .. "/part/file" }))
+      assert(Fs.write(tmp .. "/v/d/part/file", "more"))
+      assert(#assert(watch:wait(LONG)) > 0)
+    end
+
+    -- Nothing else is there, by any call, and the way to the part stays.
+    local at = tmp .. "/all"
+    local function refuses(what: string, wanted: integer, does: function(): (integer?))
+      local errno = does()
+      assert(errno == wanted, what .. " " .. tostring(errno))
+    end
+    assert(assert(Fs.read(at .. "/d/part/file")) == "more")
+    local names = assert(sys.readdir(at .. "/d"))
+    assert(names["part"] == "dir" and names["beside"] == nil)
+    refuses("stat", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.stat(at .. "/d/beside")
+      return errno
+    end)
+    refuses("open", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.open(at .. "/d/beside", sys.O_RDONLY)
+      return errno
+    end)
+    refuses("write", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.open(at .. "/d/beside", sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x180)
+      return errno
+    end)
+    refuses("create", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.open(at .. "/d/new", sys.O_WRONLY | sys.O_CREAT, 0x180)
+      return errno
+    end)
+    refuses("chmod", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.chmod(at .. "/d/beside", 0x1ff)
+      return errno
+    end)
+    refuses("chmod above", sys.EPERM, function(): integer?
+      local _, _, errno = sys.chmod(at .. "/d", 0x1ff)
+      return errno
+    end)
+    refuses("mkdir", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.mkdir(at .. "/d/new", 0x1ed)
+      return errno
+    end)
+    refuses("mkdir above", sys.EEXIST, function(): integer?
+      local _, _, errno = sys.mkdir(at .. "/d", 0x1ed)
+      return errno
+    end)
+    refuses("symlink", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.symlink("x", at .. "/d/new")
+      return errno
+    end)
+    refuses("unlink", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.unlink(at .. "/d/beside")
+      return errno
+    end)
+    refuses("remove", sys.EPERM, function(): integer?
+      local _, _, errno = sys.remove_tree(at .. "/d")
+      return errno
+    end)
+    refuses("remove the part", sys.EPERM, function(): integer?
+      local _, _, errno = sys.remove_tree(at .. "/d/part")
+      return errno
+    end)
+    refuses("move in", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.rename(at .. "/d/beside", at .. "/d/part/taken")
+      return errno
+    end)
+    refuses("move out", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.rename(at .. "/d/part/file", at .. "/d/out")
+      return errno
+    end)
+    refuses("move over", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.rename(at .. "/d/part/file", at .. "/d/beside")
+      return errno
+    end)
+    refuses("move the part", sys.EPERM, function(): integer?
+      local _, _, errno = sys.rename(at .. "/d/part", at .. "/d/part2")
+      return errno
+    end)
+
+    -- The numbers of other files say nothing, and one that is moved out has no path any more.
+    local beside, above, inside = assert(sys.stat(tmp .. "/v/d/beside")).ino, assert(sys.stat(tmp .. "/v/d")).ino, assert(sys.stat(tmp .. "/v/d/part/file")).ino
+    local marks = assert(all:marks({ [beside] = false, [above] = true, [inside] = false, [1 << 40] = false }))
+    assert(marks[beside]!.name == "" and marks[beside]!.state == marks[1 << 40]!.state)
+    assert(marks[above]!.name == "/d" and marks[above]!.state == "")
+    assert(marks[inside]!.name == "/d/part/file" and marks[inside]!.state ~= "")
+    local dir = assert(sys.open_dir(at .. "/d/part/in"))
+    local fd = assert(sys.open(at .. "/d/part/file", sys.O_RDONLY))
+    assert(Fs.rename(tmp .. "/v/d/part/in", tmp .. "/v/d/gone"))
+    assert(Fs.rename(tmp .. "/v/d/part/file", tmp .. "/v/d/moved"))
+    refuses("a name in a directory that is out", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.openat(dir, "x.db", sys.O_RDONLY)
+      return errno
+    end)
+    refuses("a new name there", sys.ENOENT, function(): integer?
+      local _, _, errno = sys.mkdirat(dir, "new", 0x1ed)
+      return errno
+    end)
+    assert(sys.pread(fd, 10, 0) == "more")
+    assert(sys.close(fd))
+    assert(sys.close(dir))
+    assert(assert(Fs.read(tmp .. "/v/d/beside")) == "secret")
+
+    -- A part that is gone stays so.
+    assert(sys.remove_tree(tmp .. "/v/d/part"))
+    refuses("unlink what is gone", sys.ENOENT, function(): integer?
+      local _, _, errno = all:unlink("/d/part")
+      return errno
+    end)
+    refuses("rmdir what is gone", sys.ENOENT, function(): integer?
+      local _, _, errno = all:rmdir("/d/part")
+      return errno
+    end)
+    assert(all:remove_tree("/d/part"))
+    refuses("make it again", sys.EPERM, function(): integer?
+      local _, _, errno = all:make("/d/part", "dir", 0x1ed)
+      return errno
+    end)
+    volume_calls.close(all)
+    assert(volume_calls.unmount(all))
   end)
 end
 

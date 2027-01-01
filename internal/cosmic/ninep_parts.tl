@@ -26,10 +26,17 @@ local function missing(): string, integer
 end
 
 --- The files of `tree` that are in `parts`. Of a directory above a part only the way to it is there. No part can itself be
---- removed or moved.
-local class Limited is FileTree.Tree
+--- removed or moved, unless it lies in another one.
+---
+--- If `tree` is a disk, these are too, and an open file keeps to its path: one that is moved out of the parts has none any more. Who
+--- has it open can still read and write it, as on a disk.
+local class Limited is FileTree.Disk
   tree: FileTree.Tree
   parts: {string}
+  --- `tree` as a disk. Nil for another tree, and then only what each [`FileTree.Tree`] has is asked for here.
+  whole_disk?: FileTree.Disk
+  --- These files themselves, if they are a disk.
+  mut disk?: FileTree.Disk
 
   --- Returns whether `path` is in a part; `beneath` leaves out the part itself.
   function has(self, path: string, beneath: boolean): boolean
@@ -104,6 +111,98 @@ local class Limited is FileTree.Tree
     end
     return self.tree:rename(from, to)
   end
+
+  --- As `fixed`, for what is to be made at `path`: a directory above a part is there already. A
+  --- part that is gone is not made again, as the directory that it was in is not given.
+  function taken(self, path: string): (string, integer) | (nil)
+    local why, errno = self:fixed(path)
+    if why == nil then return nil end
+    if errno == sys.EPERM then
+      local there, _, _ = self.tree:look(path)
+      if there ~= nil then return sys.errno_message(sys.EEXIST), sys.EEXIST end
+    end
+    return why, errno
+  end
+
+  function create(self, path: string, how: FileTree.How, mode: integer, new: boolean): (FileTree.Open) | (nil, string, integer)
+    local why, errno = self:taken(path)
+    if errno == sys.EEXIST and not new then
+      return nil, sys.errno_message(sys.EISDIR), sys.EISDIR
+    end
+    if why ~= nil then return nil, why, errno end
+    return self.whole_disk!:create(path, how, mode, new)
+  end
+
+  function make_directory(self, path: string, mode: integer): (true) | (false, string, integer)
+    local why, errno = self:taken(path)
+    if why ~= nil then return false, why, errno end
+    return self.whole_disk!:make_directory(path, mode)
+  end
+
+  function link(self, path: string, target: string): (true) | (false, string, integer)
+    local why, errno = self:taken(path)
+    if why ~= nil then return false, why, errno end
+    return self.whole_disk!:link(path, target)
+  end
+
+  function take_away(self, path: string, what: FileTree.Removal): (true) | (false, string, integer)
+    local why, errno = self:fixed(path)
+    if why ~= nil then
+      if errno == sys.EPERM then
+        local there, gone_why, gone = self:look(path)
+        if there == nil then return false, gone_why, gone end
+        if what == "file" and there.kind == "dir" then
+          return false, sys.errno_message(sys.EISDIR), sys.EISDIR
+        end
+      end
+      return false, why, errno
+    end
+    return self.whole_disk!:take_away(path, what)
+  end
+
+  function rename_new(self, from: string, to: string): (true) | (false, string, integer)
+    local why, errno = self:fixed(from)
+    if why == nil then why, errno = self:taken(to) end
+    if why ~= nil then return false, why, errno! end
+    return self.whole_disk!:rename_new(from, to)
+  end
+
+  --- Sets what is given also for a part itself, but not for a directory above one.
+  function set(self, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
+    if not self:has(path, false) then
+      if self:leads(path) then return false, sys.errno_message(sys.EPERM), sys.EPERM end
+      return false, missing()
+    end
+    return self.whole_disk!:set(path, mode, modified)
+  end
+
+  function path_of(self, id: integer): (string) | (nil, string, integer)
+    local disk = self.whole_disk!
+    if disk.path_of == nil then return nil, missing() end
+    local path, why, errno = disk:path_of(id)
+    if path == nil then return nil, why, errno end
+    if not self:has(path, false) and not self:leads(path) then return nil, missing() end
+    return path
+  end
+
+  --- A file that is in no part has the mark of one that is gone. That of a directory above a part is always the
+  --- same, so that no watch tells of what is beside the part.
+  function marks(self, ids: {integer: boolean}): ({integer: FileTree.Mark}) | (nil, string, integer)
+    local all, why, errno = self.whole_disk!:marks(ids)
+    if all == nil then return nil, why, errno end
+    local marks: mut {integer: FileTree.Mark} = {}
+    for id, mark in pairs(all) do
+      local inside = self:has(mark.name, false)
+      marks[id] = if inside then mark else { name = if self:leads(mark.name) then mark.name else "" end, state = "" } end
+    end
+    return marks
+  end
+
+  --- Counts the changes of the whole disk: a watch then looks at the marks, and finds if one of its files changed.
+  function counted(self, seen: integer): integer?
+    local disk = self.whole_disk!
+    return if disk.counted ~= nil then disk:counted(seen) else nil end
+  end
 end
 
 local record ninep_parts
@@ -133,9 +232,10 @@ function ninep_parts.limited(tree: FileTree.Tree, bytes: string): FileTree.Tree
   for part in bytes:sub(HEAD + 1):gmatch("[^\0]+") do
     if part:byte(1) == 47 then parts[#parts + 1] = part end
   end
-  -- TODO: limit what only a disk can do too, before a served disk ([`./internal/cosmic/volume_server.tl`]) has a program under
-  -- a new root. Until then the server refuses that here.
-  local limited: Limited = { tree = tree, parts = parts, disk = nil }
+  -- A disk that is itself asked for over a connection is not served on as one.
+  local disk = if tree.disk ~= nil and tree.disk!.path_of ~= nil and tree.disk!.counted ~= nil then tree.disk else nil end
+  local limited: Limited = { tree = tree, parts = parts, whole_disk = disk, disk = nil, whole = nil, listen = nil }
+  if disk ~= nil then limited.disk = limited end
   return limited
 end
 
