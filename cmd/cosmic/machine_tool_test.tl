@@ -211,7 +211,7 @@ end
 local function test_a_program_draws_on_the_screen_of_the_client(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local client <close> = machine(tmp)
-  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/clone]]
+  local line = [[mount /dev/machine/draw /dev/draw; { read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/clone]]
   client:ask({ id = "sh", start = { words = { "sh", "-c", line } } })
   local drawn = client:hear()
   assert(Json.encode_any(drawn.draw) == [[{"kind":"ready","text":"a\"b"}]], client.said["sh:2"])
@@ -323,7 +323,7 @@ end
 local function test_the_tailnet_as_files(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local client <close> = machine(tmp)
-  client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /net/tailnet; echo reboot > /net/tailnet/ctl" } } })
+  client:ask({ id = "sh", start = { words = { "sh", "-c", "ls /dev/draw /net/tailnet 2>/dev/null; mount /dev/machine/tailnet /t; ls /t; echo reboot > /t/ctl" } } })
   assert(client:status("sh") ~= 0)
   assert(client.said["sh:1"] == "README\nctl\nevent\nlogin\npeers\nservices\nstatus\n", client.said["sh:1"])
   assert(client.said["sh:2"]!:find("no such command. Use down, exit, logout, serve or up", 1, true) ~= nil, client.said["sh:2"])
@@ -353,8 +353,9 @@ end))
       local child = assert(Child.start(started.argv, started.options))
       local client <close>: Client = { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
       client:ask({ id = "sh", start = { words = { "sh", "-c",
-        "ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; " ..
-          "grep -c /prog /prog/$$/ns; mount " .. tmp .. "/home/.local/state/cosmic/srv/notes.sock /n/notes; cat /n/notes/today; cat /net/unix/clone | wc -c; cat /prog/self/ctl | grep -c \"^$$\\$\"; " ..
+        "ls -d /prog /cmd /net/unix 2>/dev/null; mount /dev/machine/prog /prog; mount /dev/machine/cmd /cmd; mount /dev/machine/unix /net/unix; " ..
+          "ls /prog/$$; { read id; echo exec cosmic sh -c pwd >&0; grep -c / /cmd/$id/data; } <> /cmd/clone; " ..
+          "grep -q /dev/machine /prog/$$/ns && echo 1; mount " .. tmp .. "/home/.local/state/cosmic/srv/notes.sock /n/notes; cat /n/notes/today; cat /net/unix/clone | wc -c; cat /prog/self/ctl | grep -c \"^$$\\$\"; " ..
           "echo '{\"dir\":\"/\",\"argv\":[\"notes\"]}' > /prog/self/resume; cat /prog/resume/7; cd /prog; cat [0-9]*/status | grep -c \"\\\"pid\\\":$$,\"" }, env = { COSMIC_RESUME = "7" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
       assert(client.said["sh:1"] == "ctl\nns\nresume\nstatus\n1\n1\na note\n9\n1\n{\"argv\":[\"notes\"],\"dir\":\"/\"}\n1\n", client.said["sh:1"])
@@ -364,12 +365,24 @@ end))
         "until [ -e /dev/machine/own ]; do sleep 0.05; done; ls /n /mnt/factotum 2>/dev/null; mount /dev/machine/own /o; cat /o/it" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
       assert(client.said["sh:1"] == "its own\n", client.said["sh:1"])
+      -- The files of this computer have one name, where its disk is not.
+      client.said["sh:1"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c",
+        "echo new > /dev/machine/host" .. tmp .. "/made; cat " .. tmp .. "/made; cat /dev/machine/host/machine/disk.db /dev/machine/host/dev/machine/cmd 2>/dev/null || echo none" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      assert(client.said["sh:1"] == "new\nnone\n", client.said["sh:1"])
+      -- A machine with no disk has the services of the one around it, and a screen of its own.
+      client.said["sh:2"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "echo '{\"id\":\"1\",\"start\":{\"words\":[\"sh\",\"-c\",\"echo $(ls /dev/machine | grep -cx -e own -e draw -e cmd) $(ls -d /dev/machine/host/etc)\"]}}' > in; " ..
+          "{ cat in; sleep 2; } | cosmic machine >&2" } } })
+      assert(client:status("sh") == 0, client.said["sh:2"])
+      assert(client.said["sh:2"]!:find(Codec.base64("3 /dev/machine/host/etc\n"), 1, true) ~= nil, client.said["sh:2"])
       if words[2] == nil then
         -- A machine with a disk in this one has commands and services of its own.
         client.said["sh:1"] = ""
         client:ask({ id = "sh", start = { words = { "machine", "in.db", "sh", "-c",
-          "{ read id; echo 'exec [\"cosmic\",\"sh\",\"-c\",\"ls /dev/machine\"]' >&0; cat /cmd/$id/data; } <> /cmd/clone" } } })
-        assert(client:status("sh") == 0 and client.said["sh:1"] == "disk\ndump\nkeys\n", client.said["sh:1"])
+          "mount /dev/machine/cmd /cmd; { read id; echo 'exec [\"cosmic\",\"sh\",\"-c\",\"ls /dev/machine\"]' >&0; cat /cmd/$id/data; } <> /cmd/clone" } } })
+        assert(client:status("sh") == 0 and client.said["sh:1"] == "cmd\ndisk\ndump\nhost\nkeys\nprog\ntailnet\nunix\n", client.said["sh:2"])
       end
       -- By the end of its input, or by a signal.
       if words[2] == nil then
@@ -404,11 +417,17 @@ local function test_all_files_at_one_socket(tmp: string)
       assert(Fs.write(far .. "/machine/b", "yours\n"))
       client:ask({ id = "sh", start = { words = { "sh", "-c", "cat b; ls /n /mnt/factotum 2>/dev/null; ls /dev/machine" } } })
       assert(client:status("sh") == 0, client.said["sh:2"])
-      assert(client.said["sh:1"] == "yours\ndisk\ndump\nkeys\n", client.said["sh:1"])
-      for _, name in ipairs({ "/cmd/clone", "/prog/self/status", "/net/unix/clone", "/dev/draw" }) do
-        assert(Fs.stat(far .. name) ~= nil, name)
+      assert(client.said["sh:1"] == "yours\ncmd\ndisk\ndraw\ndump\nhost\nkeys\nprog\ntailnet\nunix\n", client.said["sh:1"])
+      for _, name in ipairs({ "cmd/clone", "prog/self/status", "unix/clone", "draw/clone", "dump/new", "host/etc" }) do
+        assert(Fs.stat(far .. "/dev/machine/" .. name) ~= nil, name)
       end
-      assert(assert(sys.readdir(far))["net"] == "dir" and assert(sys.readdir(far .. "/net"))["unix"] == "dir")
+      -- One in this machine, with no disk, has services of its own then.
+      client:ask({ id = "in", start = { words = { "machine", "--serve", "inner" } } })
+      client.said["sh:1"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "until [ -e /dev/machine/inner ]; do sleep 0.05; done; " ..
+          "cosmic -e 'assert(require(\"cosmic.directory\").mount(\"/in\", require(\"cosmic.net\").unix(\"/dev/machine/inner\"), { disk = true })) " ..
+          "for _, name in ipairs({ \"cmd/clone\", \"prog/self/status\", \"host/etc\" }) do assert(require(\"cosmic.fs\").stat(\"/in/dev/machine/\" .. name)) end print(1)'" } } })
+      assert(client:status("sh") == 0 and client.said["sh:1"] == "1\n", client.said["sh:2"])
     end
   end)
 end
@@ -428,8 +447,8 @@ local function test_a_machine_has_a_disk_by_an_address(tmp: string)
       local status = client:status("sh")
       return client.said["sh:1"]! .. tostring(status)
     end
-    local first = says("pwd; echo $HOME; cosmic bin/hello.tl; echo mine > a; cat /prog/self/status >/dev/null && ls; ls /dev/machine")
-    assert(first == "/machine\n/machine\nhello\na\nbin\nkeys\n0", first .. client.said["sh:2"]!)
+    local first = says("pwd; echo $HOME; cosmic bin/hello.tl; echo mine > a; cat /dev/machine/host/etc/passwd >/dev/null && mount /dev/machine/prog /prog; cat /prog/self/status >/dev/null && ls; ls /dev/machine")
+    assert(first == "/machine\n/machine\nhello\na\nbin\ncmd\ndraw\nhost\nkeys\nprog\ntailnet\nunix\n0", first .. client.said["sh:2"]!)
     assert(Fs.read(tmp .. "/there/a") == "mine\n")
     assert(Fs.write(tmp .. "/there/a", "theirs\n"))
     assert(says("until grep -q theirs a; do sleep 0.01; done") == "0", client.said["sh:2"]!)
@@ -479,10 +498,10 @@ end
 return main
 ]]))
   local owner <close> = start({ "--serve", "./all.sock", "--name", "lab" })
-  assert(runs(owner, { "sh", "-c", "echo plan > plan; ls /dev/machine" }) == "disk\ndump\nkeys\n")
+  assert(runs(owner, { "sh", "-c", "echo plan > plan; ls /dev/machine" }) == "cmd\ndisk\ndraw\ndump\nhost\nkeys\nprog\ntailnet\nunix\n", owner.said["p:1"])
   for _, address in ipairs({ "unix:home/.local/state/cosmic/machines/lab/srv/disk", "unix:all.sock" }) do
     local guest <close> = start({ address })
-    assert(runs(guest, { "sh", "-c", "pwd; cat plan; ls /dev/machine" }) == "/machine\nplan\nkeys\n")
+    assert(runs(guest, { "sh", "-c", "pwd; cat plan; ls /dev/machine" }) == "/machine\nplan\ncmd\ndraw\nhost\nkeys\nprog\ntailnet\nunix\n", guest.said["p:1"])
     for _, client in ipairs({ owner, guest }) do
       client:ask({ id = "add", start = { words = { tmp .. "/add.tl", "added" } } })
     end
@@ -536,9 +555,9 @@ return main
       client:ask({ id = "serve", start = { words = { tmp .. "/serve.tl", name } } })
       says(client, "until [ -e /dev/machine/notes ]; do sleep 0.05; done; pwd; ls /dev/machine; ls /n /mnt/factotum 2>/dev/null; " ..
           "mount /dev/machine/notes /n/notes; cat /n/notes/who; echo " .. name .. " > file",
-        "/machine\ndisk\ndump\nkeys\nnotes\n" .. name .. "\n")
-      assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/host"))
-      says(client, "mount /dev/machine/host /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
+        "/machine\ncmd\ndisk\ndraw\ndump\nhost\nkeys\nnotes\nprog\ntailnet\nunix\n" .. name .. "\n")
+      assert(Fs.symlink(state .. "/srv/host.sock", state .. "/machines/" .. name .. "/srv/linked"))
+      says(client, "mount /dev/machine/linked /h; cat /h/who file; mount /dev/machine/dump /n/dump; cat $({ echo /machine/file >&0; cat; } <> /n/dump/new | sed s,^,/n/dump/,)",
         "the computer\n" .. name .. "\n" .. name .. "\n")
       says(client, "mount /dev/machine/keys /keys; echo 'key {\"proto\":\"header\",\"host\":\"" .. name .. ".test\",\"!key\":\"0123456789abcdef\"}' > /keys/ctl; cat /keys/ctl; cosmic keys | tail -n 1",
         ('key {"proto":"header","host":"%s.test","!key":null}\n%s.test: kept in /dev/machine/keys\n'):format(name, name))
@@ -570,7 +589,7 @@ local function test_a_first_program_draws_on_the_screen(tmp: string)
     local child = assert(Child.start(started.argv, started.options))
     return child, Stream.lines(assert(child.stdout_stream))
   end
-  local draws = [[{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/clone; ]]
+  local draws = [[mount /dev/machine/draw /dev/draw; { read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/clone; ]]
   local child, lines = start("pwd; " .. draws .. "exit 3")
   local _ <close> = child
   local line = lines:next()
@@ -603,7 +622,7 @@ local function test_a_first_program_draws_on_the_screen(tmp: string)
   assert(assert(reads:wait()).stderr == "kept\n")
   -- A client that reads no more holds nothing once its input has ended.
   local pipe = assert(sys.pipe())
-  local flood = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
+  local flood = Test.cosmic({ "machine", "--screen", "disk.db", "sh", "-c", [[mount /dev/machine/draw /dev/draw; { read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
     { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
   local unread <close> = assert(Child.start(flood.argv, flood.options))
   assert(sys.close(pipe.writer))
@@ -613,7 +632,7 @@ local function test_a_first_program_draws_on_the_screen(tmp: string)
   assert(assert(unread:wait()).code == 128 + sys.SIGKILL)
   assert(sys.close(pipe.reader))
   -- One that waits for the person before it draws has the time too.
-  local waits, _ = start("{ read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/clone")
+  local waits, _ = start("mount /dev/machine/draw /dev/draw; { read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/clone")
   local _ <close> = waits
   assert(Clock.sleep(Clock.seconds(1)))
   assert(assert(waits.stdin_stream):close())
@@ -634,7 +653,7 @@ end
 --- The first program has the standard streams of the machine. What it reads comes after the key of the disk.
 local function test_the_first_program_has_the_standard_streams(tmp: string)
   unix_socket.skip_if_refused(tmp)
-  local started = Test.cosmic({ "machine", "--encrypted", "disk.db", "sh", "-c", "read one; cat; echo \"$PWD $one\" >&2; ls /dev/draw 2>/dev/null; exit 3" },
+  local started = Test.cosmic({ "machine", "--encrypted", "disk.db", "sh", "-c", "read one; cat; echo \"$PWD $one\" >&2; ls /dev/machine/draw 2>/dev/null; exit 3" },
     { cwd = tmp, input = ("k"):rep(32) .. "first\nsecond\n", stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))
   assert(result.code == 3 and result.stdout == "second\n" and result.stderr == "/machine first\n", result.stderr)
@@ -717,7 +736,7 @@ local function test_a_service_runs_until_a_signal(tmp: string)
   local alive, _ = sys.kill(pid, 0)
   assert(not alive, "the program outlived its machine")
   -- One that takes SIGHUP to reload still has the commands of the machine after it, and after a SIGTERM too.
-  local reloads, told = start("command() { { read id; echo \"exec $1\" >&0; cat /cmd/$id/data; } <> /cmd/clone; }; " ..
+  local reloads, told = start("mount /dev/machine/cmd /cmd; command() { { read id; echo \"exec $1\" >&0; cat /cmd/$id/data; } <> /cmd/clone; }; " ..
       "trap 'command \"cosmic sh -c pwd\"' HUP; trap 'over=1' TERM; echo up; " ..
       "while [ -z \"$over\" ]; do sleep 0.1; done; command \"cosmic sh -c pwd\"; exit 4")
   local _ <close> = reloads

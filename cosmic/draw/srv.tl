@@ -3,7 +3,7 @@
 --- sends text and its layout, not pixels: what draws them, such as a web page or an app, must let the person select, search
 --- and hear the text.
 ---
---- `cosmic machine` has the screen of its client at `/dev/draw` ([`cosmic.machine`]). A test can be the screen itself:
+--- In `cosmic machine`, `mount /dev/machine/draw /dev/draw` has the screen of its client ([`cosmic.machine`]). A test can be the screen itself:
 ---
 ---     Poll.run(function()
 ---       local screen = Draw.screen()

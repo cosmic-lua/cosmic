@@ -213,7 +213,7 @@ local function test_the_keys_of_a_client_are_in_its_own_file(tmp: string)
 
     -- A disk that is not encrypted changes nothing for the keys.
     local machine = start({ "--screen", "--keys", "keys.db", "plain.db", "sh", "-c",
-      get_it .. "{ read id; echo '{}' > /dev/draw/$id/data; head -n 1 /dev/draw/$id/data; } < /dev/draw/clone; " .. get_it }, KEYS)
+      get_it .. "mount /dev/machine/draw /dev/draw; { read id; echo '{}' > /dev/draw/$id/data; head -n 1 /dev/draw/$id/data; } < /dev/draw/clone; " .. get_it }, KEYS)
     local drawn = Stream.lines(assert(machine.stdout_stream)):next()
     assert(drawn is string, "it drew nothing")
     local deletes = start({ "--encrypted", "--keys", "keys.db" }, KEYS .. '{"id":"1","delete":"api.a.test"}\n')

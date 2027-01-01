@@ -254,7 +254,7 @@ async function tool() {
     // The first program, by words, has the input and the output of the page.
     [['machine', '/m.db', 'sh', '-c', 'read x; echo "$PWD $x"; exit 4'], 4, /^\/machine typed\n$/, 'typed\n'],
     // With a screen, it draws, and stores what it has once the page's input has ended.
-    [['machine', '--screen', '/m.db', 'sh', '-c', `{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; read x < /dev/draw/$id/data; echo $PWD; exit 3; } < /dev/draw/clone`], 3, /^{"id":"(\w+)","draw":{"kind":"ready"}}\n\/machine\n{"id":"\1","eof":true}\n$/, '', /"draw"/]];
+    [['machine', '--screen', '/m.db', 'sh', '-c', `mount /dev/machine/draw /dev/draw; { read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; read x < /dev/draw/$id/data; echo $PWD; mount /dev/machine/prog /prog; mount /dev/machine/cmd /cmd; [ -e /prog/self/status ] && [ -e /cmd/clone ] && echo both; exit 3; } < /dev/draw/clone`], 3, /^{"id":"(\w+)","draw":{"kind":"ready"}}\n\/machine\nboth\n{"id":"\1","eof":true}\n$/, '', /"draw"/]];
   for (const [words, code, says, input, last] of runs) { assert.equal(await run(words, input, last), code, said); assert.match(said, says); slow(words[0], late); }
   // The last program of a shell takes its place, with its number, streams and directory, where the shell has nothing to do after it.
   const pid = 'cosmic -e \'print(require("cosmic.proc").pid(), require("cosmic.env").get("X"), require("cosmic.sys").getcwd())\'';

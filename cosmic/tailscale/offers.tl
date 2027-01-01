@@ -1,7 +1,8 @@
 --- Services of this computer, offered on its tailnet: each connection to a port goes to the socket of one service
 --- ([`Service.run`]), and the service gets the login name of its caller from the tailnet. [`cosmic.tailscale.srv`] controls them with a
---- line in `ctl`:
+--- line in `ctl`. In a `cosmic machine`:
 ---
+---     mount /dev/machine/tailnet /net/tailnet
 ---     echo 'serve notes 5640' > /net/tailnet/ctl
 ---
 --- [`Offers.daemon`] is the tailnet of the tailscaled of this computer. A [`cosmic.tailnet`] node is one by two of its methods, once it is up:

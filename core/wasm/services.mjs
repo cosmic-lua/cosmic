@@ -3,8 +3,7 @@
 //   const {services} = await (await fetch('/services')).json();
 //   offerServices(host, services);   // a `Host` of host.mjs, before it runs, and again after its `resume`, as the names may be others by then
 //
-// `/srv/NAME` is the service NAME, which speaks 9P2000.L. `cosmic machine` in the page then has its files at `/n/NAME`. Each connection is a new
-// one at the other end.
+// `/srv/NAME` is the service NAME, which speaks 9P2000.L. A program in the page mounts it. Each connection is a new one at the other end.
 
 /** How often a connection looks whether it has sent what was written. */
 const LOOK_MS = 10;
