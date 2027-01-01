@@ -24,7 +24,7 @@ local type Message = ninep.Message
 local type Tree = FileTree.Tree
 
 --- Linux's errnos that a reply needs.
-local EIO <const>, EBADF <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 5, 9, 22, 71, 95
+local EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 5, 9, 20, 22, 71, 95
 
 --- A request with no reply yet.
 local record Request
@@ -256,6 +256,17 @@ local class Session
       appends = (flags & ninep.O_APPEND) ~= 0,
       empties = (flags & ninep.O_TRUNC) ~= 0,
     }
+    if (flags & ninep.O_DIRECTORY) ~= 0 then
+      -- A program that asks for names opens no file.
+      local there, there_why, there_errno = tree:look(path)
+      if there == nil then
+        self:failed(message.tag, there_why, there_errno)
+        return
+      elseif there.kind ~= "dir" then
+        self:refuse(message.tag, ENOTDIR)
+        return
+      end
+    end
     local open, why, errno = tree:open(path, how)
     if open == nil then
       self:failed(message.tag, why, errno)
@@ -293,7 +304,7 @@ local class Session
       ninep.GETATTR_BASIC, qid.type, qid.version, qid.path,
       (if look.kind == "dir" then ninep.S_IFDIR else ninep.S_IFREG end) | look.mode, sys.geteuid(), sys.getegid(),
       if look.kind == "dir" then 2 else 1 end, 0, look.size, 4096, (look.size + 511) // 512,
-      seconds, ns, seconds, ns, seconds, ns, 0, 0, 0, 0,
+      seconds, ns, seconds, ns, seconds, ns, 0, 0, if look.steady then ninep.STEADY else 0 end, 0,
     })
   end
 
