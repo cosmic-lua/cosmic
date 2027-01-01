@@ -1,4 +1,4 @@
---- The loop of a conversation in a program of its own, which has the file `loop`.
+--- The tools of a conversation in a program of its own, which has the file `loop`.
 
 local type Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
@@ -8,7 +8,6 @@ local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Files = require("cosmic.agent.srv")
 local Fs = require("cosmic.fs")
-local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Loop = require("cosmic.agent.loop")
 local Poll = require("cosmic.poll")
@@ -24,6 +23,8 @@ local type Answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
 --- What a test has.
 local record Machine
   at: string
+  --- What the API of a model was sent.
+  sent: {{string: Json.Value}}
   --- Runs the loop of the conversation `id` as the program `name`, until `ends`, the function that it returns, is called.
   window: function(id: string, name: string): function()
   --- The programs that began a loop, in order.
@@ -34,6 +35,8 @@ end
 local function who(name: string): Tools.Tool
   return { name = "who", snippet = "", guidelines = {}, description = "", schema = { type = "object" },
     run = function(input: Tools.Object, context: Tools.Context): Tools.Result
+      local answer = Json.string_of(input["answer"])
+      if answer ~= nil then return { text = "", is_error = false, answer = answer } end
       while input["wait"] == true and not context.stopped!() do
         assert(Clock.sleep(Clock.ms(1)))
       end
@@ -41,7 +44,7 @@ local function who(name: string): Tools.Tool
     end }
 end
 
-local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine), slow?: boolean)
+local function machine(tmp: string, replies: {Json.Value}, answers: Answers, body: function(Machine), slow?: boolean, alone?: boolean)
   Poll.run(function()
     local api = agent_fixture.api(replies)
     local at <const> = tmp .. "/agent"
@@ -49,29 +52,27 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
     local function run(id: string, name: string, leaves: boolean, ready?: function()): (true) | (nil, Failure)
       local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
       return Loop.hold(at, { id = id, db = db, cwd = "/", tools = { who(name) }, leaves = leaves,
-        instructions = function(): string return "You are in the " .. name .. "." end,
-        api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
-          return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/",
-            send = function(url: string, options: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
-              return api.send(url, options)
-            end }
-        end }, function()
+        instructions = function(): string return "You are in the " .. name .. "." end }, function()
           began[#began + 1] = name
           if ready ~= nil then ready() end
         end)
     end
     local talks = assert(AgentService.new({ answers = answers, tools = { "machine" } }, tmp .. "/kept.db"))
     local service <close> = assert(Directory.serve(tmp .. "/n", talks.at))
-    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/",
-      loop = function(id: string): (true) | (nil, Failure)
+    local agents <close> = assert(Files.open({ db = assert(Sessions.open(tmp .. "/agents.db")), cwd = "/", tools = { who("own") },
+      api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
+        return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/",
+          send = api.send }
+      end,
+      loop = if alone == true then nil else function(id: string): (true) | (nil, Failure)
         if slow == true and Clock.sleep(Clock.ms(60)) == nil then
           return nil, Failure.cancelled()
         end
         return run(id, "service", true)
-      end,
+      end end,
       service = function(_: string): string return tmp .. "/n" end }))
     local served <close> = assert(Directory.serve(at, agents.at))
-    body({ at = at, began = began, window = function(id: string, name: string): function()
+    body({ at = at, began = began, sent = api.sent, window = function(id: string, name: string): function()
       local has = false
       local task = Poll.spawn(function()
         assert(run(id, name, false, function() has = true end))
@@ -110,7 +111,7 @@ local NOTHING <const>: {string: Json.Value} = {}
 
 local function test_a_window_has_the_loop_and_else_the_service_starts_one(tmp: string)
   local text_reply = agent_fixture.text_reply
-  machine(tmp, { call(NOTHING), text_reply("one"), call({ wait = true }), call(NOTHING), text_reply("two"), call(NOTHING), text_reply("three") },
+  machine(tmp, { call(NOTHING), text_reply("one"), call({ answer = "done" }), call({ wait = true }), call(NOTHING), text_reply("two"), call(NOTHING), text_reply("three") },
     function(_: AgentService.Turn): (true) | (nil, Failure)
       return nil, Failure.new("nobody asks this")
     end, function(m: Machine)
@@ -122,16 +123,18 @@ local function test_a_window_has_the_loop_and_else_the_service_starts_one(tmp: s
       assert(fd == nil, tostring(why))
       says(talk, "a", "one")
       assert(assert(Fs.read(talk .. "/log")):find('"id":"t","text":"window"', 1, true) ~= nil)
-      -- The window goes away in the middle of an answer.
+      assert(assert(Json.encode(m.sent[1]!["system"]!)):find("You are in the window.", 1, true) ~= nil)
+      -- A tool that answers the person ends the turn, as in this program.
+      says(talk, "e", "done")
+      -- The window goes away in the middle of an answer: that call fails, and the next one is for a program that the service starts.
       assert(Fs.write(talk .. "/cons", "b"))
       while assert(Fs.read(talk .. "/log")):find('"input":{"wait":true}', 1, true) == nil do
         assert(Clock.sleep(Clock.ms(1)))
       end
       ends()
-      local none, ended = Fs.read(talk .. "/cons")
-      assert(none == nil and tostring(ended):find("ended before the end of the answer", 1, true) ~= nil, tostring(ended))
-      says(talk, "c", "two")
-      assert(assert(Fs.read(talk .. "/log")):find('"id":"t","text":"service"', 1, true) ~= nil)
+      assert(Fs.read(talk .. "/cons") == "two")
+      local log = assert(Fs.read(talk .. "/log"))
+      assert(log:find('"is_error":true', 1, true) ~= nil and log:find('"id":"t","text":"service"', 1, true) ~= nil, log)
       -- The one that the service started has ended, so a window can have it again.
       ends = m.window(id, "again")
       says(talk, "d", "three")
@@ -226,35 +229,41 @@ local function test_a_program_that_comes_late(tmp: string)
   end, true)
 end
 
---- A stop that comes while the lines between two answers wait for the database.
-local function test_a_stop_between_two_answers(tmp: string)
+--- Returns the names of the tools in a request.
+local function names(request: {string: Json.Value}): string
+  local out: mut {string} = {}
+  for i, tool in ipairs(Json.array_of(request["tools"]) or {}) do
+    out[i] = Json.string_of(assert(Json.object_of(tool))["name"]) or "?"
+  end
+  return table.concat(out, " ")
+end
+
+local function test_a_model_with_the_tools_of_both_computers(tmp: string)
   local text_reply = agent_fixture.text_reply
-  machine(tmp, { text_reply("one"), text_reply("never said") }, function(_: AgentService.Turn): (true) | (nil, Failure)
+  local there: Json.Value = { content = { { type = "tool_use", id = "u", name = "machine_who", input = NOTHING } }, stop_reason = "tool_use" }
+  machine(tmp, { call(NOTHING), there, text_reply("one"), there, text_reply("two"), text_reply("three") }, function(_: AgentService.Turn): (true) | (nil, Failure)
     return nil, Failure.new("nobody asks this")
-  end,
-    function(m: Machine)
-      local id = begin(m.at, "model opus\n")
-      local talk <const> = m.at .. "/" .. id
-      local link = Loop.link(assert(sys.open(talk .. "/loop", sys.O_RDWR)))
-      assert(Fs.write(talk .. "/cons", "a"))
-      assert(assert(link.receive()):find('"answer"', 1, true) ~= nil)
-      assert(Fs.write(talk .. "/cons", "b"))
-      local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
-      local stop: Poll.Task? = nil
-      assert(db:transact(function(): true
-        link.send('{"steers":true}')
-        assert(Clock.sleep(Clock.ms(10)))
-        stop = Poll.spawn(function() assert(Fs.write(talk .. "/ctl", "stop\n")) end)
-        assert(Clock.sleep(Clock.ms(10)))
-        return true
-      end))
-      assert(stop!:join())
-      local said = assert(link.receive()) .. assert(link.receive())
-      assert(said:find('{"stop":true}', 1, true) ~= nil and said:find('{"steer":[]}', 1, true) ~= nil, said)
-      link.send('{"ended":true,"why":""}')
-      idle(talk)
-      assert(assert(Fs.read(talk .. "/status")):find('"why":"stopped"', 1, true) ~= nil)
-    end)
+  end, function(m: Machine)
+    local id = begin(m.at, "model opus\ntools own machine\n")
+    local talk <const> = m.at .. "/" .. id
+    local ends = m.window(id, "window")
+    says(talk, "a", "one")
+    local log = assert(Fs.read(talk .. "/log"))
+    assert(log:find('"id":"t","text":"own"', 1, true) ~= nil and log:find('"id":"u","text":"window"', 1, true) ~= nil, log)
+    assert(names(m.sent[1]!) == "who machine_who", names(m.sent[1]!))
+    local system = assert(Json.encode(m.sent[1]!["system"]!))
+    assert(system:find("begin with machine_", 1, true) ~= nil and system:find("You are in the window.", 1, true) ~= nil, system)
+    ends()
+    -- Nothing here can start another program, so the model has what this computer has.
+    says(talk, "b", "two")
+    assert(names(m.sent[4]!) == "who", names(m.sent[4]!))
+    assert(Fs.write(talk .. "/ctl", "tools machine\n"))
+    says(talk, "c", "three")
+    assert(names(m.sent[6]!) == "who", names(m.sent[6]!))
+    local index = assert(Json.decode_object(assert(Fs.read(m.at .. "/index"))))
+    assert(index["text"] == "a" and (Json.string_of(index["began"]) or ""):match("^%d%d%d%d%-") ~= nil)
+    assert(#m.began == 1)
+  end, false, true)
 end
 
 --- Another program has the database for a time, while an answer ends and a setting changes.

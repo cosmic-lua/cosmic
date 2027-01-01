@@ -149,20 +149,26 @@ On the other computer, start one that works in a folder of this
 computer:
 
 ```text
-mount tcp://mack:5641 /n/mack
-cd /n/mack
-{ read _ id; echo model opus >&0; echo tools machine >&0; echo dir /home/ann/src >&0; } <> clone
+mount tcp://mack:5641 /n/mack/mnt/agent
+cd /n/mack/mnt/agent
+{ read _ id; echo model opus >&0; echo tools own >&0; echo dir /home/ann/src >&0; } <> clone
 echo 'What is in this folder?' > $id/cons
 cat $id/cons
 ```
 
 Each conversation is a session of this computer, which
 `cosmic agent show` prints and `cosmic agent chat --session` continues.
-Sessions that the command line started are not in `/n/mack`. The tools have the
+Sessions that the command line started are not there. The tools have the
 sandbox of `cosmic agent ask`, and the command takes its options, such as
-`--commands`. Each caller chooses the folder. While
-`cosmic agent serve` runs too, `model claude/opus` has Claude Code
-answer. The sandbox does not hold that one. MCP servers and GitHub are not there.
+`--commands`. Each caller chooses the folder.
+
+With `tools own machine`, the agent can also use the computer that you
+are at. A program there gives it the tools, such as the window that shows
+the conversation ([`cosmic.agent.loop`]).
+
+While `cosmic agent serve` runs too, `model claude/opus` has Claude Code
+answer. The sandbox does not hold that one. MCP servers and GitHub are not
+there.
 
 A computer without cosmic or a tailnet can offer its Claude Code over ssh:
 see [claude.md](claude.md).
@@ -883,6 +889,7 @@ home: `-v repo:/repo -v home:/root`. The container's root is then close
 to the host's root, so do this only on a machine you can lose.
 
 [`cosmic.agent.judge`]: ../../cosmic/agent/judge.tl
+[`cosmic.agent.loop`]: ../../cosmic/agent/loop.tl
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl

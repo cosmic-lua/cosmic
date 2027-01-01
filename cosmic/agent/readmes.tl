@@ -95,9 +95,10 @@ local MODELS <const> = [[
 
 A conversation can change to another model of the same service, or from one model with an API to another.
 
-A model with an API has the tools of `machine` or none, and works in `dir`. Its answer ends if this service ends, or the
-program that has `ID/loop`. An agent service works on. With `machine`, the calls of an agent service work in the folder of
-the program that has `ID/loop`, and not in `dir`.
+A model with an API has the tools of `own`, of `machine`, of both or none. `own` is those of the computer of this service,
+which work in `dir`. With both, the names of those of `machine` begin with `machine_`. Its answer ends if this service ends.
+An agent service works on. The calls of `machine` work in the folder of the program that has `ID/loop`. They fail while there
+is none. If this service can start none, a model with an API has the tools of `own` then.
 
 A text that comes while a model with an API works does not wait for the whole answer, unless it links an image or stands
 behind one that does. The model gets it after the call that runs, and the calls after that one are left out. The answer to
@@ -110,15 +111,16 @@ Conversations with agents: start one, send it texts, and read what it answers an
 
 # Files
 
-    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`
+    index        a JSON object on each line for a conversation: `id`, `model`, `dir`, `state` and `why`. `began` is the
+                 time of the first text, and `text` its first 200 characters
     clone        the `ctl` of a new conversation: each open takes an id, which the first line has. It is in the listing
                  from the first setting, file or text on, and is kept from the first text on
     archive/     the conversations that `archive` took out of the listing and of `index`. `ID/` has their files too
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `waiting` is how
                  many texts wait for their turn. `why` is there if the last answer failed or was `stopped`
-    ID/loop      for the program that runs the agent and its tools, such as the window that shows the conversation. One
-                 program has it at a time. If none has it when a text comes, this service starts one.
+    ID/loop      for the program that runs the tools of `machine`, such as the window that shows the conversation. One
+                 program has it at a time. If none has it when the agent needs them, this service starts one if it can.
                  `cosmic docs cosmic.agent.loop` describes the messages
     ID/body      the transcript, as Markdown. The time stands before each text for the agent and before each answer
 ]] .. FILES:format("the last text") .. REST:format(", or go to a model that works: see below", " that has a value",
