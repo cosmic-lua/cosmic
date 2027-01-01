@@ -76,6 +76,9 @@ end
 --- Where a machine's own files are, for its programs: a name that no system has.
 local HOME <const> = "/machine"
 
+--- Where the commands of this machine are, as files.
+local COMMANDS <const> = "/cmd"
+
 --- How many bytes the key of an encrypted disk has.
 local KEY <const> = 32
 
@@ -137,6 +140,35 @@ local function offer(given: {string}): (true) | (nil, Failure)
   return true
 end
 
+--- Returns the services `given` for a page by name, with the path of the socket of each, or "" for the commands of this
+--- process, which are at `/cmd` for its own programs. Returns nil and a Failure for one that a page cannot have.
+local function shared(given: {string}): ({string: string}) | (nil, Failure)
+  local services: mut {string: string} = {}
+  for _, one in ipairs(given) do
+    local name, path = one, ""
+    if one == COMMANDS then
+      name = one:sub(2)
+    elseif one:find("/", 1, true) ~= nil then
+      name = Machine.socket_name(one)
+      local whole, why = from_root(one)
+      if whole == nil then return nil, why end
+      path = whole
+    elseif one ~= "" then
+      local socket, why = Service.socket(one)
+      if socket == nil then return nil, why end
+      path = socket
+    end
+    if name == "" or name == "." or name == ".." then
+      return nil, Failure.new("--service needs the name of a service, or the path of its socket, not " .. bare.shown(one))
+    end
+    if services[name] ~= nil then
+      return nil, Failure.new("--service has two services with the name " .. bare.shown(name))
+    end
+    services[name] = path
+  end
+  return services
+end
+
 --- What the programs of this machine have as files.
 local class Offered
   mut served: mut {Directory.Served}
@@ -157,8 +189,8 @@ local class Offered
 
   --- Puts all files in place, in a task of [`Poll.run`]. A machine whose policy lets it have no socket goes on without them.
   function open(self)
-    self:put("/cmd", function(): (Directory.Served) | (nil, Failure)
-      return Directory.serve("/cmd", Commands.open())
+    self:put(COMMANDS, function(): (Directory.Served) | (nil, Failure)
+      return Directory.serve(COMMANDS, Commands.open())
     end)
     self:put("/prog", function(): (Directory.Served) | (nil, Failure)
       return Directory.serve("/prog", Programs.open())
@@ -242,6 +274,12 @@ local function run(read: verb_spec.Read): integer
   if port ~= nil and at ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page and --listen each serve until a signal: start one machine for each")
   end
+  local wanted_services = read.line.all["--service"] or {}
+  if port == nil and #wanted_services > 0 then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--service is for a page: give --page too")
+  end
+  local services, unshared = shared(wanted_services)
+  if services == nil then return undone(unshared) end
   -- Only a machine that serves a page loads the web server: the machine in a page loads each module over the network.
   local page = if port ~= nil then require("cmd.cosmic.machine_page") else nil end
   local keys = if page ~= nil then page.keys(Env.get) else nil end
@@ -277,7 +315,7 @@ local function run(read: verb_spec.Read): integer
     if keys == nil then
       return undone(Failure.new("HOME is not set, and the page keeps its sign-in there"))
     end
-    local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, {
+    local served, unserved = page.serve(port, assert(read.line.values["--site"]), keys, services, {
       on_start = function(): true
         shares:open()
         return true
