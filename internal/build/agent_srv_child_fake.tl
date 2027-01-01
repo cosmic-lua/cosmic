@@ -24,7 +24,7 @@ local function main(words: {string}): integer
     if verb == "ask" then
       local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
       assert(sys.write(ctl, "model echo\n"))
-      local id = assert(assert(sys.read(ctl, 100)):match("^id (%w+)"))
+      local id = assert(assert(sys.read(ctl, 100)):match("^(%w+)"))
       assert(sys.close(ctl))
       print(id)
       assert(Fs.write(at .. "/" .. id .. "/cons", "tell me"))

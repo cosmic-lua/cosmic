@@ -52,8 +52,9 @@ local interface Files
   --- Whether a file here can be locked, and can be a database: one of a volume or of a served disk.
   takes_locks: boolean
 
-  --- Each is called after a change of files that nobody but this process has, for those who watch.
-  told: mut {function()}
+  --- Each is called after a change of files that nobody but this process has, for those who watch. `names` are the paths whose
+  --- name came or went, and `id` is the number of a file whose bytes or attributes changed.
+  told: mut {function(names: {string}, id: integer?)}
   --- Makes a connection that tells of each change; nil for files that no other program serves as a disk.
   listen?: function(Files): (FileTree.News) | (nil, string, integer)
 

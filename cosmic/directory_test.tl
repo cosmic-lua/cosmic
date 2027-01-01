@@ -14,6 +14,7 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
+local volume_server = require("internal.cosmic.volume_server")
 local _ = require("internal.build.directory_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -654,6 +655,69 @@ local function test_files_at_a_socket_are_mounted(tmp: string)
     end
     mount:close()
     assert(Fs.stat(at) == nil)
+  end)
+end
+
+--- The cache of a mount is for this program and for those that it starts, and a server that starts again is no failure.
+local function test_a_mount_has_a_cache(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  local function child(verb: string, path: string, data?: string): string
+    local ran = assert(Child.run({ program, verb, path, data or "" }, { stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    assert(ran.ok, tostring(ran.stderr))
+    return ran.stdout!
+  end
+  Poll.run(function()
+    local volume <close> = assert(Volume.memory())
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/one", "first"))
+    local at = Net.unix(tmp .. "/s.sock")
+    local listener = assert(Net.listen(at))
+    local server = assert(volume_server.serve(volume.files, listener))
+    local mount = assert(Directory.mount(tmp .. "/w", at, { cache = true }))
+    assert(Fs.read(tmp .. "/w/one") == "first")
+    assert(child("read", tmp .. "/w/one") == "first\n")
+    assert(child("write", tmp .. "/w/one", "second") == "")
+    assert(Fs.read(tmp .. "/w/one") == "second" and Fs.read(tmp .. "/v/one") == "second")
+    assert(Fs.write(tmp .. "/w/two", "of this one"))
+    assert(child("read", tmp .. "/w/two") == "of this one\n")
+    assert(Fs.rename(tmp .. "/w/two", tmp .. "/w/three"))
+    assert(child("read", tmp .. "/w/three") == "of this one\n")
+    server:close()
+    assert(listener:close())
+    assert(Fs.write(tmp .. "/v/one", "third"))
+    local again <close> = assert(Net.listen(at, { stale = "replace" }))
+    local next_server <close> = assert(volume_server.serve(volume.files, again))
+    while Fs.read(tmp .. "/w/one") ~= "third" do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(child("read", tmp .. "/w/one") == "third\n")
+    mount:close()
+    mount:close()
+    assert(Fs.read(tmp .. "/w/one") == nil)
+    next_server:close()
+  end)
+end
+
+--- The files of a service come from it at each use.
+local function test_a_cache_keeps_no_file_of_a_service(tmp: string)
+  local address = Net.unix(tmp .. "/s.sock")
+  Poll.run(function()
+    local held = new_held()
+    local service <close> = assert(Directory.listen(address, files(held)))
+    local mount <close> = assert(Directory.mount(tmp .. "/w", address, { cache = true }))
+    -- An event is given once, to who waits for it.
+    assert(held.events:send("e1"))
+    assert(held.events:send("e2"))
+    held.events:close()
+    assert(Fs.read(tmp .. "/w/1/event") == "e1\ne2\n")
+    held.body = "one"
+    assert(Fs.read(tmp .. "/w/1/body") == "one")
+    held.body = "two"
+    assert(Fs.read(tmp .. "/w/1/body") == "two")
+    assert(Fs.append(tmp .. "/w/1/body", " three"))
+    assert(held.body == "two three" and held.done[#held.done] == "append")
+    assert(Fs.write(tmp .. "/w/1/body", "four"))
+    assert(held.body == "four" and not service.closed and not mount.closed)
   end)
 end
 

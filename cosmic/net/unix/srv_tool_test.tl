@@ -3,6 +3,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -254,5 +255,11 @@ local function test_the_last_writer_ends_the_direction(tmp: string)
     local late, _ = sys.open(one .. "/data", sys.O_WRONLY)
     assert(late == nil, "data opens to write after its end")
     assert(sys.close(ctl))
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(unix: string, _: Net.Listener, _: string)
+    Entries.check(unix, {})
   end)
 end

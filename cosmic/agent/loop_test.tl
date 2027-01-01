@@ -92,7 +92,7 @@ end
 local function begin(at: string, settings: string): string
   local ctl = assert(sys.open(at .. "/clone", sys.O_RDWR))
   assert(sys.write(ctl, settings))
-  local id = assert(assert(sys.read(ctl, 100)):match("^id (%w+)\n"))
+  local id = assert(assert(sys.read(ctl, 100)):match("^(%w+)\n"))
   assert(sys.close(ctl))
   return id
 end

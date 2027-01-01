@@ -179,7 +179,9 @@ local class DiskFiles is MountedFiles.Files
     local open, why, errno = self.disk:create(path, how, mode, true)
     if open ~= nil then return self:hold(path, open, how.reads) end
     -- A service says which files there are. If the directory itself is not there, the rename tells that.
-    if errno ~= sys.ENOENT or not draft then return nil, why, errno end
+    if (errno ~= sys.ENOENT and errno ~= sys.EOPNOTSUPP) or not draft then
+      return nil, why, errno
+    end
     local held = drafts.new(mode)
     self.drafts[path] = held
     return self:hold(path, held, how.reads)
@@ -205,6 +207,10 @@ local class DiskFiles is MountedFiles.Files
       open = self.drafts[path]
     elseif makes ~= nil then
       open, why, errno = self.disk:create(path, how, makes, false)
+      -- A service makes no file, but one that it has can be written.
+      if open == nil and errno == sys.EOPNOTSUPP then
+        open, why, errno = self.disk:open(path, how)
+      end
     else
       open, why, errno = self.disk:open(path, how)
     end
@@ -424,10 +430,11 @@ end
 local record disk_files
 end
 
---- Returns the files of `disk`, which the text `served` names for another process.
-function disk_files.new(disk: FileTree.Disk, served: string): MountedFiles.Files
+--- Returns the files of `disk`, which the text `served` names for another process. `here` says that functions of this process
+--- answer for them.
+function disk_files.new(disk: FileTree.Disk, served: string, here: boolean): MountedFiles.Files
   local made: DiskFiles = {
-    disk = disk, served = served, here = false, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
+    disk = disk, served = served, here = here, takes_locks = true, device = (3 << 60) | FileTree.number_of(served), locks = nil,
     log = nil, source = nil, snapshot = nil, key = nil, locked = false, placeholder = false, told = {},
     handles = {}, last = 0, drafts = {},
   }
