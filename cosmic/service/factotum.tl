@@ -37,7 +37,7 @@ local Service = require("cosmic.service")
 local Sqlite = require("cosmic.sqlite")
 local type Directory = require("cosmic.directory")
 
---- TODO: say how a program sends `key:HOST` in place of a key, once `cosmic machine` serves these files.
+-- TODO: say how a program sends `key:HOST` in place of a key, once `cosmic machine` serves these files.
 local README <const> = [[
 factotum holds your API keys and passwords. A program can use a key, but no file here gives the secret back.
 
@@ -159,6 +159,8 @@ local class Keys
       local row, unread = self.db:one("SELECT secret FROM keys WHERE host = ?1", { name })
       if row ~= nil then return row:text(1) end
       if unread ~= nil then return nil, unread end
+      -- The query can have waited for the lock of another connection, and the keys can have been closed meanwhile.
+      if self.closed then return nil, Failure.new(CLOSED) end
       local mine = waiting
       if next(self.readers) == nil or (mine ~= nil and mine.refused) then
         return nil, Failure.new("there is no key for " .. name .. ": write a line such as " .. FORM .. " to the file ctl of factotum")
@@ -193,7 +195,6 @@ local class Keys
 
   --- Closes the database. Each request that waits fails, and so does each later use of a key. A second close does nothing.
   function close(self): (true) | (nil, Failure)
-    if self.closed then return true end
     self.closed = true
     refuse(self.missing, self.changed)
     return self.db:close()
