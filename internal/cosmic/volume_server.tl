@@ -11,6 +11,7 @@ local private_socket = require("internal.cosmic.private_socket")
 local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local type volume_files = require("internal.cosmic.volume_files")
+local volume_calls = require("internal.cosmic.volume_calls")
 local volume_tree = require("internal.cosmic.volume_tree")
 
 --- A volume that is served.
@@ -65,7 +66,7 @@ function volume_server.serve(files: volume_files.VolumeFiles, listener?: Net.Lis
   local function tree_of(_: string): FileTree.Tree return tree end
   local server = ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf? return tree_of end, at, { on_error = function(_: string)
   end })
-  files.served = served_files.of_disk(at.address, sys.getpid())
+  files.served = served_files.of_disk(at.address, sys.getpid(), volume_calls.beside(files, true))
   return { files = files, tree = tree, server = server, socket = socket }
 end
 
