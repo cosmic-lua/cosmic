@@ -32,6 +32,7 @@
 --- - [`Service.exchange`] is a file that takes a text and then gives the answer to it.
 --- - [`Service.files`] is a folder of files that programs write.
 --- - [`cosmic.service.collection`] is a folder of entries that are kept in a database.
+--- - [`cosmic.service.conversations`] says which files a service with conversations has, and tests them.
 --- - [`cosmic.service.programs`] has the programs that run here as files.
 --- - [`cosmic.service.commands`] has the commands of this computer as files.
 --- - [`cosmic.service.unix`] has the Unix sockets of this computer as files.
