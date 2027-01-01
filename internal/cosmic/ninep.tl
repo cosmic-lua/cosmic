@@ -37,6 +37,7 @@ local record ninep
   MSIZE: integer
   LEAST: integer
   HEAD: integer
+  STORE_HEAD: integer
   Rlerror: integer
   Tlopen: integer
   Rlopen: integer
@@ -223,6 +224,8 @@ ninep.MSIZE = (1 << 20) + 4096
 ninep.LEAST = 4096
 --- The bytes of a message that are not the data of a read or a write.
 ninep.HEAD = 24
+--- The bytes of a Tstore that are neither the name nor the data.
+ninep.STORE_HEAD = 25
 
 ninep.Rlerror = 7
 ninep.Tlopen = 12

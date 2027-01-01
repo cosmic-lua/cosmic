@@ -288,7 +288,9 @@ open no database and need no key: they make, link and change files by
 asking ([`internal/cosmic/disk_files.tl`]). Nothing of a file is kept in
 them, as others change it too. Only [`Fs.read`], which wants the whole
 file at once, gets the bytes of a small one with the open. The server gives a link as it is, and the
-client follows it by its own names.
+client follows it by its own names. `Fs.write` and `Fs.save` send a
+whole file in one message, and the server puts it in the place of the
+old one.
 
 The server also keeps the locks of files and those that SQLite takes of a
 database, by a Tlock. So all programs that have the volume, and the one

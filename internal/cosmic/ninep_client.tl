@@ -1231,8 +1231,7 @@ local class Client is FileTree.Disk
   function store(self, path: string, mode: integer, data: string, kept: boolean): (true) | (false, string, integer)
     local session, no_session, session_errno = self:connection()
     if session == nil then return false, no_session, session_errno end
-    -- The message holds the name too.
-    if not session.worded or #data + #FileTree.name_of(path) + ninep.HEAD > session.msize then
+    if not session.worded or #data + #FileTree.name_of(path) + ninep.STORE_HEAD > session.msize then
       return false, refused(sys.EOPNOTSUPP)
     end
     return self:change(path, function(tag: integer, fid: integer, name: string): string

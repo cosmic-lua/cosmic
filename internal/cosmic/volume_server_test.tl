@@ -633,6 +633,13 @@ local function test_a_file_is_stored_at_once(tmp: string)
     assert(Fs.write(tmp .. "/w/d/two", "new"))
     assert(#assert(sys.pread(open, 200000, 0)) == 100000 and Fs.read(tmp .. "/w/d/two") == "new")
     assert(sys.close(open))
+    -- One message holds so many bytes and no more, and nothing ends the connection.
+    local most = ninep.MSIZE - ninep.STORE_HEAD - #"two"
+    for size = most - 1, most + 2 do
+      assert(Fs.write(tmp .. "/w/d/two", ("z"):rep(size)))
+      assert(assert(sys.stat(tmp .. "/v/d/two")).size == size)
+      assert(store(files, "/d/two", 0x180, ("z"):rep(size), false) == (if size > most then sys.EOPNOTSUPP else nil end))
+    end
     -- More than one message holds goes by single calls, as a link does, which is replaced and not followed.
     local long = ("y"):rep(ninep.MSIZE)
     assert(Fs.write(tmp .. "/w/d/two", long))
@@ -646,6 +653,31 @@ local function test_a_file_is_stored_at_once(tmp: string)
     for path, errno in pairs({ ["/d"] = sys.EISDIR, ["/none/x"] = sys.ENOENT, ["/d/one/x"] = sys.ENOTDIR, ["/d/"] = sys.ENOTDIR }) do
       local done, why = Fs.write(tmp .. "/w" .. path, "no")
       assert(done == nil and why.errno == errno and tostring(why):find(path, 1, true) ~= nil, path .. ": " .. tostring(why))
+    end
+  end)
+end
+
+--- A connection that was lost is made again for a write too.
+local function test_a_file_is_stored_after_a_lost_connection(tmp: string)
+  served(tmp, function(volume: Volume.Open, server: volume_server.Served)
+    local listens: mut {Poll.Task: boolean} = {}
+    for task in pairs(server.server.tasks) do
+      listens[task] = true
+    end
+    away(volume, tmp .. "/w")
+    for _, writes in ipairs({ Fs.write, Fs.save }) do
+      assert(Fs.stat(tmp .. "/w/d"))
+      local ended = 0
+      for task in pairs(server.server.tasks) do
+        if listens[task] == nil then
+          task:cancel()
+          ended = ended + 1
+        end
+      end
+      assert(ended == 1, tostring(ended))
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(writes(tmp .. "/w/d/x", "text"))
+      assert(Fs.read(tmp .. "/v/d/x") == "text" and Fs.remove(tmp .. "/v/d/x") ~= nil)
     end
   end)
 end
