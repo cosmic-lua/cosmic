@@ -230,12 +230,9 @@ local class Options
   end
 end
 
---- A name in a directory.
-local record Entry
-  name: string
-  path: string
-  --- What is there, or nil where nothing is.
-  at?: sys.Stat
+--- What [`Command.ahead`] gives where it does not ask.
+local function unasked(_: integer): sys.Stat?
+  return nil
 end
 
 local class Command
@@ -487,19 +484,15 @@ local class Command
     return found
   end
 
-  --- Goes through the `names` in the directory `dir`, with what is at each as [`Command.stats`] has it. It asks
-  --- for a few at a time, as the first can be enough.
-  function looks(self, dir: string, names: {string}, link: boolean): function(): Entry?
-    local i = 0
+  --- Returns what gives the status of the `i`th of `names` in the directory `dir`, called for each in turn: where a
+  --- program serves them it asks for a few at the same time, as [`Command.stats`] does, but not for all, as the first can be
+  --- enough. It gives nil for one that is not there, and for each of the system's, which answers the caller at once.
+  function ahead(self, dir: string, names: {string}, link: boolean): function(i: integer): sys.Stat?
+    if #names < 2 or not volume_calls.serves(self:path(self:join(dir, names[1]!))) then
+      return unasked
+    end
     local found: {string: sys.Stat} = {}
-    -- The system answers at once, and a task for each question would only cost time.
-    local waits = #names > 0 and volume_calls.serves(self:path(self:join(dir, names[1]!)))
-    return function(): Entry?
-      i = i + 1
-      local name = names[i]
-      if name == nil then return nil end
-      local path = self:join(dir, name)
-      if not waits then return { name = name, path = path, at = self:stat(path, link) } end
+    return function(i: integer): sys.Stat?
       if i % TOGETHER == 1 then
         local paths: mut {string} = {}
         for next_one = i, math.min(i + TOGETHER - 1, #names) do
@@ -507,7 +500,7 @@ local class Command
         end
         found = self:stats(paths, link)
       end
-      return { name = name, path = path, at = found[path] }
+      return found[self:join(dir, names[i]!)]
     end
   end
 

@@ -675,6 +675,11 @@ local class Shell is Environment.Variables
     return out
   end
 
+  function is_directory(self, path: string): boolean
+    local at, _ = Fs.stat(self:place(path))
+    return at ~= nil and at.kind == "dir"
+  end
+
   --- The files that the pattern `glob` names, in order.
   function files(self, glob: string): {string}
     local found: mut {string} = { if glob:sub(1, 1) == "/" then "/" else "" end }
@@ -700,9 +705,12 @@ local class Shell is Environment.Variables
         for _, name in ipairs(names) do
           if not wild or ((name:sub(1, 1) ~= "." or step:sub(1, 1) == "." or step:sub(1, 2) == "\\.") and Pattern.matches(step, name)) then
             local path = before .. name
-            -- One that is no directory has nothing in it, which the next step finds.
             if not last then
-              next_found[#next_found + 1] = path .. "/"
+              -- A list of what is no directory is empty, so a look before it says no more. A plain name is not listed.
+              local listed_next = Array.at(steps, i + 1):find("[*?%[]") ~= nil
+              if not wild or listed_next or self:is_directory(path) then
+                next_found[#next_found + 1] = path .. "/"
+              end
             elseif wild or Fs.lstat(self:place(path)) ~= nil then
               next_found[#next_found + 1] = path
             end
@@ -715,8 +723,7 @@ local class Shell is Environment.Variables
     if glob:sub(-1) == "/" then
       local dirs: mut {string} = {}
       for _, path in ipairs(found) do
-        local at, _ = Fs.stat(self:place(path))
-        if at ~= nil and at.kind == "dir" then dirs[#dirs + 1] = path .. "/" end
+        if self:is_directory(path) then dirs[#dirs + 1] = path .. "/" end
       end
       return dirs
     end

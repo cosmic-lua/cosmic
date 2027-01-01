@@ -36,6 +36,8 @@ local class Reader
   mut inner_first: boolean
   --- Whether something of it prints or acts, so that it does not print by itself.
   mut acts: boolean
+  --- Whether it runs commands, which can change the files that come next.
+  mut runs: boolean
   --- What the end of the walk runs.
   mut last: mut {function()}
   mut done: boolean
@@ -102,7 +104,7 @@ local class Reader
       if word == nil then command:stop(name .. " needs a \\; at its end") end
       self.at = self.at + 1
       if word == ";" or (word == "+" and words[#words] == "{}") then
-        self.acts = true
+        self.acts, self.runs = true, true
         if word == "+" and name ~= "-exec" then
           command:stop(name .. " takes one file at a time; end it with \\;")
         end
@@ -425,7 +427,7 @@ local function find(command: Command): integer
     end
   end
   if #starts == 0 then starts[1] = "." end
-  local reader: Reader = { command = command, words = words, at = 1, least = 0, most = math.maxinteger, inner_first = false, acts = false, last = {}, done = false, one_device = false, follow = follow }
+  local reader: Reader = { command = command, words = words, at = 1, least = 0, most = math.maxinteger, inner_first = false, acts = false, runs = false, last = {}, done = false, one_device = false, follow = follow }
   local test: Test = function(_: Visit): boolean return true end
   if #words > 0 then
     test = reader:either()
@@ -464,8 +466,11 @@ local function find(command: Command): integer
           inner[#inner + 1] = one
         end
         inner[#inner + 1] = at
-        for inside in command:looks(path, command:names(path) or {}, not reader.follow) do
-          visit(inside.path, inside.name, start, depth + 1, inner, inside.at)
+        local names = command:names(path) or {}
+        local ahead = if reader.runs then nil else command:ahead(path, names, not reader.follow) end
+        for i, one in ipairs(names) do
+          if reader.done then break end
+          visit(command:join(path, one), one, start, depth + 1, inner, if ahead ~= nil then ahead(i) else nil end)
         end
       end
     end

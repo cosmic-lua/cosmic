@@ -1261,8 +1261,10 @@ local function du(command: Command): integer
     Flow.breathe()
     local size = if options:has("b") then at.size elseif at.kind == "file" then ((at.size + 4095) // 4096) * 4096 elseif at.kind == "dir" then 4096 else 0 end
     if at.kind == "dir" then
-      for inner in command:looks(name, command:names(name) or {}, true) do
-        size = size + measure(inner.path, depth + 1, inner.at)
+      local names = command:names(name) or {}
+      local ahead = command:ahead(name, names, true)
+      for i, one in ipairs(names) do
+        size = size + measure(command:join(name, one), depth + 1, ahead(i))
       end
     end
     if depth <= most and (at.kind == "dir" or depth == 0 or options:has("a")) then
@@ -1291,9 +1293,11 @@ local function tree(command: Command): integer
         names[#names + 1] = one
       end
     end
-    for entry in command:looks(name, names, true) do
-      local one, path, at = entry.name, entry.path, entry.at
-      local last = one == names[#names]
+    local ahead = command:ahead(name, names, true)
+    for i, one in ipairs(names) do
+      local last = i == #names
+      local path = command:join(name, one)
+      local at = ahead(i) or command:stat(path, true)
       local more = ""
       if at ~= nil and at.kind == "link" then
         local to, _ = Fs.readlink(command:path(path))

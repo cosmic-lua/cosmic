@@ -91,8 +91,44 @@ local function test_a_file_is_opened_with_no_look_before_it(tmp: string)
     assert(asks("echo x > w/d/a", "d/a") == once)
     -- What goes to a file of the system cannot be one that is served.
     assert(asks("echo x > own; cat w/d/a >> own", "d/a") == once)
+    -- A file is no directory: what is in it is not asked for.
+    asked = {}
+    assert(sh(tmp, "echo w/d/*/z") == "w/d/*/z\n0")
+    assert(asked["d/a/z"] == nil)
     -- A pattern lists the directory, and does not look at it first.
     assert(asks("echo w/d/*", "d") == once, tostring(once))
+  end)
+end
+
+--- `find` asks for a few files ahead, but not for those after its end, nor for what a command that it runs can change.
+local function test_find_asks_ahead_only_where_nothing_changes(tmp: string)
+  Poll.run(function()
+    local asked: mut {string: integer} = {}
+    local gone = false
+    local many: mut {string} = {}
+    for i = 1, 40 do
+      many[#many + 1] = ("f%02d"):format(i)
+    end
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return many end } end
+      if gone and path == "f02" then return nil end
+      return {
+        read = function(): string return "" end,
+        write = function(_: string): true
+          gone = true
+          return true
+        end,
+        modified = function(): integer
+          asked[path] = (asked[path] or 0) + 1
+          return 0
+        end,
+      }
+    end))
+    assert(sh(tmp, "find w -name f01 -quit") == "0")
+    -- The list of the directory asks for each once.
+    assert(asked["f02"] == 2 and asked["f40"] == 1)
+    local said = sh(tmp, "find w -name f01 -exec sh -c 'echo x > w/f01' \\; -o -name f02 -print")
+    assert(said == "find: w/f02: No such file or directory\n1", said)
   end)
 end
 

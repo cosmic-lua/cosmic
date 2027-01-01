@@ -972,9 +972,11 @@ function Grep.of(kind: string): function(Command): integer
           inner[#inner + 1] = one
         end
         local inside = command:names(name) or {}
-        for entry in command:looks(name, inside, not options:has("R")) do
+        local ahead = command:ahead(name, inside, not options:has("R"))
+        for i, one in ipairs(inside) do
           if options:has("q") and found then return end
-          local one, path, at = entry.name, entry.path, entry.at
+          local path = command:join(name, one)
+          local at = ahead(i) or command:stat(path, not options:has("R"))
           if at == nil then continue end
           if at.kind == "dir" then
             if not among("\3", one) then visit(path, inner, at) end
