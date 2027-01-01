@@ -120,6 +120,7 @@ local function test_the_mounts_of_an_environment()
     "", "", "", "", "first", "", "",
     "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/", "c",
     "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/", "c",
+    "/s", "/s", Packed.pack({ "disk", Packed.pack({ "tcp", "127.0.0.1", "564", "7", "" }) }), "", "served", "/", "c",
     "/v", "/v", "/v.db", "3", "", "/", "",
     "/m", "/m", "/v.db", "", "", "/c", "c",
     "/d", "/d", "/home", "", "system", "/", "c" })
@@ -130,7 +131,7 @@ local function test_the_mounts_of_an_environment()
   for i, one in ipairs(mounted) do
     said[i] = one.path .. " " .. one.from .. " " .. tostring(one.snapshot) .. " " .. tostring(one.part)
   end
-  assert(table.concat(said, "; ") == "/n/a /srv/a.sock nil b; /n /srv/ nil nil; /v /v.db 3 nil; /m /v.db nil c; /d /home nil nil", table.concat(said, "; "))
+  assert(table.concat(said, "; ") == "/n/a /srv/a.sock nil b; /n /srv/ nil nil; /s 127.0.0.1:564 nil nil; /v /v.db 3 nil; /m /v.db nil c; /d /home nil nil", table.concat(said, "; "))
 end
 
 --- What macOS alone answers; the other systems have files for it or a host.

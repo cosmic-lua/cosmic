@@ -34,7 +34,8 @@ local Url = require("cosmic.url")
 local Xml = require("cosmic.xml")
 local Yaml = require("cosmic.yaml")
 
-Test.policy{}
+-- A cost that grows with the square is timed again and made smaller, and must still have the time to be told.
+Test.policy{ timeout = 60 }
 
 --- A reader, and what its input is made of. In a piece that is repeated, "%d" is the number of the repeat, so that names
 --- differ.
@@ -121,10 +122,10 @@ end
 local MOST <const> = 8
 --- A step whose larger side takes less is not judged: what is measured there is the start of a call.
 local LEAST_NS <const> = 400000
---- Past this the next size is not read, as a square would take seconds there. The step is timed `AGAIN` times more in its place: a
---- busy machine made one of 4 times look like 8.7 twice.
+--- Past this the next size is not read, as a square would take seconds there. A step of at most `NEAR` times is timed `AGAIN`
+--- times more in its place: a busy machine made one of 4 times look like 8.7 twice. A square is known without that.
 local LONG_NS <const> = 100000000
-local AGAIN <const> = 3
+local AGAIN <const>, NEAR <const> = 3, 12
 --- The sizes an input may start at, in bytes. A quick scan in C shows its square only among the larger ones.
 local SIZES <const> = { "2048", "2048", "8192", "32768" }
 --- A step of more than this many times is no square (16 times): the smaller input was refused at its start, or the larger
@@ -144,7 +145,7 @@ local function outgrows(reader: Reader, build: function(integer): string, size: 
     if most < LEAST_NS or most <= MOST * least then return nil end
     least, most = math.min(least, cost(reader, text)), math.min(most, cost(reader, larger))
     if most <= MOST * least or (most > JUMP * least and most >= LONG_NS) then return nil end
-    for _ = 1, if most >= LONG_NS then AGAIN else 0 end do
+    for _ = 1, if most >= LONG_NS and most <= NEAR * least then AGAIN else 0 end do
       least, most = math.min(least, cost(reader, text)), math.min(most, cost(reader, larger))
       if most <= MOST * least then return nil end
     end
@@ -170,7 +171,7 @@ local function in_proportion(name: string, readers: {Reader}): Fuzz.Target
     name = name,
     cost = 5,
     -- The readers in Teal read some 700 KB for an input that is judged at every size, and more where a long step is timed again.
-    budget = 1500000000,
+    budget = 1000000000,
     gen = function(src: Fuzz.Source): string
       local at = src:int(1, #readers)
       local reader = Array.at(readers, at)
