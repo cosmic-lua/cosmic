@@ -83,7 +83,7 @@ their own names alone, so `( )` gives a program fewer:
 
 `mount ADDRESS PATH` has the files that a program serves
 ([`cosmic.directory`]) at `PATH`. `ADDRESS` is the path of the program's
-socket, or a URL for a program on another computer:
+socket, also as `unix:PATH`, or a URL for a program on another computer:
 
 ```text
 mount ~/.local/state/cosmic/srv/notes.sock /n/notes
@@ -93,9 +93,8 @@ cat /n/far/today
 ```
 
 `mount ADDRESS PATH PART` has only the directory `PART` of those files,
-such as `mount notes.sock /n/2027 years/2027`. The shell connects at the
-first use of a file, so a wrong address fails then and not at the
-`mount`. A `bind` of a directory in a mount is such a use.
+such as `mount notes.sock /n/2027 years/2027`. The shell connects at
+once, so a wrong address fails at the `mount`, and nothing is mounted.
 
 The directories above `NEW` and `PATH` need not be there. A bind or a
 mount takes the place of what was mounted at `NEW` or `PATH`. With a bind on `/`, a

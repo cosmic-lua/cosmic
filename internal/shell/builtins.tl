@@ -14,6 +14,7 @@ local Machine = require("internal.shell.machine")
 local Mounts = require("internal.cosmic.mounts")
 local ninep_address = require("internal.cosmic.ninep_address")
 local type Net = require("cosmic.net")
+local ninep_client = require("internal.cosmic.ninep_client")
 local Number = require("internal.shell.arithmetic")
 local Jobs = require("internal.shell.job")
 local type Shells = require("internal.shell.shell")
@@ -633,7 +634,11 @@ local function bind(shell: Shell, command: Command): integer
   return 0
 end
 
---- Mounts the files that a program serves, as [`Directory.mount`] does, but for the shell and in place of what is mounted there.
+--- How long `mount` waits for the program that serves the files to answer.
+local MOUNT_NS <const> = Clock.seconds(30)
+
+--- Mounts the files that a program serves, as [`Directory.mount`] does with `connect_ns`, but for the shell and in place of what
+--- is mounted there.
 local function mount(shell: Shell, command: Command): integer
   local options = command:options("")
   local from, to, part = options.words[1], options.words[2], options.words[3]
@@ -652,12 +657,21 @@ local function mount(shell: Shell, command: Command): integer
     local trouble = ninep_address.trouble(from)
     if trouble ~= nil then command:stop(from .. ": " .. trouble) end
   else
-    address = { kind = "unix", path = Mounts.first_name(shell:place(from)) }
+    -- As services print their addresses.
+    local path = from:match("^unix:(.+)") or from
+    address = { kind = "unix", path = Mounts.first_name(shell:place(path)) }
+  end
+  local mounting = served_files.mounting(address, part or "", false)
+  local reached, unreached = ninep_client.reach(mounting.tree, MOUNT_NS, from)
+  if reached == nil then
+    if unreached.kind == "cancelled" then Flow.give_up(unreached) end
+    command:stop(tostring(unreached))
   end
   local names = volume_calls.copy_names(shell.names)
   local at = normal(shell:whole(to))
-  local done, why, errno = volume_calls.mount_over(served_files.away(address, 0, part), at, names)
+  local done, why, errno = volume_calls.mount_over(mounting.files, at, names)
   if not done then
+    ninep_client.hang_up(mounting.tree)
     heed(errno, why)
     command:stop(from .. " at " .. to .. ": " .. why)
   end
