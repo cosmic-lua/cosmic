@@ -8,9 +8,8 @@ local Poll = require("cosmic.poll")
 local Run = require("internal.shell.inferno.run")
 local Server = require("cosmic.http.server")
 local Session = require("internal.shell.session")
-local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local Failure = require("cosmic.failure")
+local type Failure = require("cosmic.failure")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -69,63 +68,6 @@ local function test_a_socket_is_mounted_for_a_part_of_the_shell(tmp: string)
       "ls: n: No such file or directory\nnotes\nls: n: No such file or directory\n1")
     same(sh(tmp, "bind . r/t; bind r /; mount /t/s /g; cat /g/notes/car; mount /t/s /; ls /"), "two\nnotes\n0")
     same(sh(tmp, "@{pctl forkns; mount s n; cat n/notes/car}; mount s m; ls m", true), "two\nnotes\n0")
-  end)
-end
-
---- Any name in `notes` has a status, so that a new note can be written, and a read of a note that is not there says ENOENT. For `slow` and
---- its marks it is the read that says so, and not the open.
-local function test_cp_and_mv_leave_marks_that_are_not_there(tmp: string)
-  local notes: mut {string: string} = { car = "first\n", slow = "late\n" }
-  local function at(path: string): Directory.File?
-    if path == "" then return { names = function(): {string} return { "notes" } end } end
-    if path == "notes" then
-      return {
-        names = function(): {string} return { "car" } end,
-        move = function(from: string, name: string): (true) | (nil, Failure)
-          local old = from:match("[^/]*$") or ""
-          local text = notes[old]
-          if text == nil then return nil, Failure.system(sys.ENOENT, from) end
-          notes[name], notes[old] = text, nil
-          return true
-        end,
-      }
-    end
-    local name = path:match("^notes/(.+)$")
-    if name == nil then return nil end
-    local function read(): (string) | (nil, Failure)
-      local text = notes[name]
-      if text == nil then return nil, Failure.system(sys.ENOENT, path) end
-      return text
-    end
-    if name:find("^slow") ~= nil then
-      return {
-        open = function(): Directory.Open
-          return {
-            read = function(from: integer, count: integer): (string) | (nil, Failure)
-              local text, why = read()
-              if text == nil then return nil, why end
-              return text:sub(from + 1, from + count)
-            end,
-          }
-        end,
-      }
-    end
-    return {
-      read = read,
-      write = function(data: string): true
-        notes[name] = data
-        return true
-      end,
-    }
-  end
-  Poll.run(function()
-    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), at))
-    same(sh(tmp, "mount s n; cd n/notes; cp -v car bike; echo $?; cat bike; cat bike.marks.svg"),
-      "'car' -> 'bike'\n0\nfirst\ncat: bike.marks.svg: No such file or directory\n1")
-    same(sh(tmp, "mount s n; cd n/notes; echo m > car.marks.svg; cp -v car boat; cat boat.marks.svg"),
-      "'car' -> 'boat'\n'car.marks.svg' -> 'boat.marks.svg'\nm\n0")
-    same(sh(tmp, "mount s n; cd n/notes; cp -v slow late; echo $?; mv -v bike bus; echo $?; mv -v car cab; cat cab.marks.svg"),
-      "'slow' -> 'late'\n0\n'bike' -> 'bus'\n0\n'car' -> 'cab'\n'car.marks.svg' -> 'cab.marks.svg'\nm\n0")
   end)
 end
 

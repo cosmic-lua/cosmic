@@ -134,21 +134,6 @@ A shell that gets names from the program that started it does not read
 the file. So `(unmount /n/notes; cosmic sh -c 'ls /n')` does not have the
 notes.
 
-## marks and comments of a file
-
-The marks and comments on `plan.md` are in the file `plan.md.marks.svg`
-beside it. `cp` and `mv` take that file along to the new name, in place
-of any marks there. If `-n`, `-u` or `-i` leaves a file as it was, its
-marks stay too, so `cp -u` does not copy a new comment on an old text.
-`cp -l` and `cp -s` take no marks along, and `rm` leaves them where they
-are. A program that serves files can give a status for a name that has
-no content yet. So if a read of the marks says that they are not there,
-`cp` and `mv` take only the file.
-
-In a mounted [`cosmic.volume`], such as the disk of `cosmic machine`,
-`mv` gives both files their new names in one change, or moves neither.
-On other disks it moves one after the other.
-
 ## jobs, signals and limits
 
 `cmd &` runs a command in the background with no input. `$!` is a number
@@ -262,6 +247,5 @@ nothing to read.
 
 [`cosmic.directory`]: ../../cosmic/directory.tl
 [`cosmic.service.commands`]: ../../cosmic/service/commands.tl
-[`cosmic.volume`]: ../../cosmic/volume.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl

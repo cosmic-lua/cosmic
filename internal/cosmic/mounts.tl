@@ -56,9 +56,6 @@ local record Mounted
   --- The program at `path`, for one that starts in the directory `cwd`: a copy of it, or where a link of a volume leads
   --- out of it. Nil and "" for a path that is in no volume.
   program: function(path: string, cwd?: string): (Copied) | (nil, string, integer)
-  --- Moves `from` to `to`, and the file `with` to `with_to`, in one change of a volume. If one is refused, it moves neither and
-  --- returns why and an errno, which is EXDEV if they are not all in one volume.
-  rename_both: function(from: string, to: string, with: string, with_to: string): (true) | (false, string, integer)
   --- The path by which a function of [`cosmic.sys`] finds `path`, one of [`first_name`], whatever was bound since.
   first: function(path: string): string
   --- The path of the absolute `path` that no bind changes: the system's own, but for one in a volume. It is told to the

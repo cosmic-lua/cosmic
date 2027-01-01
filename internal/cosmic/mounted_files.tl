@@ -36,12 +36,6 @@ local record Mark
   state: string
 end
 
---- A second file that a rename moves.
-local record Move
-  from: string
-  to: string
-end
-
 local interface Files
   --- What the names of the files that stand for locks begin with, beside the database; nil for one in memory, which
   --- nobody but this process has.
@@ -96,9 +90,8 @@ local interface Files
   unlink: function(Files, path: string): (true) | (false, string, integer)
   rmdir: function(Files, path: string): (true) | (false, string, integer)
   remove_tree: function(Files, path: string): (true) | (false, string, integer)
-  --- Moves `from` to `to`, in place of what is there unless `new`, and `also` in the same change: both or none. Served files
-  --- have no `also`.
-  rename: function(Files, from: string, to: string, new: boolean, also?: Move): (true) | (false, string, integer)
+  --- Moves `from` to `to`, in place of what is there unless `new`.
+  rename: function(Files, from: string, to: string, new: boolean): (true) | (false, string, integer)
   --- Sets what is given of the file `id`: its permission bits, and its time of change in nanoseconds.
   set: function(Files, id: integer, mode: integer?, modified: integer?): (true) | (false, string, integer)
   --- At most `count` bytes of the file `id` from `at` on; "" at its end.
@@ -120,7 +113,6 @@ local record MountedFiles
   type Mark = Mark
   type Holder = Holder
   type Opening = FileTree.How
-  type Move = Move
   type Files = Files
 end
 
