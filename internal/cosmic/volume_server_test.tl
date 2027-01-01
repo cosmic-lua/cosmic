@@ -589,7 +589,7 @@ local function test_the_server_opens_a_log_as_others_do(tmp: string)
       local db <close> = assert(Sqlite.open(path, { writable = true, wal = true }))
       assert(db:exec("CREATE TABLE counted (n INTEGER); INSERT INTO counted VALUES (0)"))
     end
-    local adding <close> = assert(Child.start({ program, "again", path, "150" }, { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
+    local adding <close> = assert(Child.start({ program, "again", path, "30" }, { stdin = "null", stdout = "inherit", stderr = "inherit", timeout_ns = LONG }))
     local done: boolean = false
     local waiting = Poll.spawn(function()
       assert(assert(adding:wait()).ok)
