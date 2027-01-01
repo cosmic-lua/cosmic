@@ -64,6 +64,50 @@ A subshell, a part of a pipeline and `sh` each have their own `/env`, as
 they have their own variables. A program does not see `/env`, but it has
 the variables: `/bin/cat /env/HOME` fails. `ls /` does not list it.
 
+## other names for directories
+
+`bind OLD NEW` has the directory `OLD` at `NEW` too, with what is
+mounted in it. `unmount PATH` takes what is mounted at `PATH`. Both are
+those of Inferno, and hold for the shell and for the programs that it
+starts after them. A subshell, a part of a pipeline and `sh` each change
+their own names alone, so `( )` gives a program fewer:
+
+```text
+(unmount /n/laptop; cosmic program.tl)
+
+( bind /mnt/acme /tmp/ns/mnt/acme     # to keep only some, name them
+  bind /home /tmp/ns/home             # in a new directory,
+  bind /tmp/ns /                      # and make it the root
+  cosmic program.tl )
+```
+
+`mount ADDRESS PATH` has the files that a program serves
+([`cosmic.directory`]) at `PATH`. `ADDRESS` is the path of the program's
+socket, or a URL for a program on another computer:
+
+```text
+mount ~/.local/state/cosmic/srv/notes.sock /n/notes
+mount wss://notes.example.com/files /n/far
+cat /n/far/today
+```
+
+`mount ADDRESS PATH PART` has only the directory `PART` of those files,
+such as `mount notes.sock /n/2027 years/2027`. The shell connects at the
+first use of a file, so a wrong address fails then and not at the
+`mount`. A `bind` of a directory in a mount is such a use.
+
+The directories above `NEW` and `PATH` need not be there. A bind or a
+mount takes the place of what was mounted at `NEW` or `PATH`. With a bind on `/`, a
+path finds only what is in the new root. `PATH` stays as it was, so a
+program is found only if its directory is there too. `/env` stays in the
+shell. What the shell has open stays open.
+
+These names are for the commands of the shell and for `cosmic`. A
+program of the system, such as `/bin/cat`, does not see them, and they
+keep nobody out: a program can still connect to a service by its socket.
+What is mounted in `OLD` later does not come to `NEW`, and a file cannot
+be bound.
+
 ## jobs, signals and limits
 
 `cmd &` runs a command in the background with no input. `$!` is a number
@@ -175,6 +219,7 @@ page's environment lacks a feature, the command reports it: files have
 no links or owners, there is no `umask`, and `ps` and `free` have
 nothing to read.
 
+[`cosmic.directory`]: ../../cosmic/directory.tl
 [`cosmic.service.commands`]: ../../cosmic/service/commands.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl

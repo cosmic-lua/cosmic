@@ -2,6 +2,7 @@
 --- always loaded, and the shell's own.
 
 local Array = require("cosmic.array")
+local Defer = require("cosmic.defer")
 local Expr = require("internal.shell.inferno.expr")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -280,7 +281,7 @@ local function whatis(shell: Inferno, words: {Value}): string
       local there, _ = Fs.stat(shell.base:place(name))
       if there ~= nil and there.kind == "file" then at = name end
     else
-      at = shell.base.session.find(name, Shell.text(shell:get("PATH")[1] or ""), shell.base.cwd)
+      at = shell.base.session.find(name, Shell.text(shell:get("PATH")[1] or ""), shell.base.cwd, shell.base.names)
     end
     if at ~= nil then say(at) end
     if not found then
@@ -347,7 +348,29 @@ local COMMANDS <const>: {string: Shell.Command} = {
   ["!"] = function(shell: Inferno, words: {Value}): string
     return if shell:run(Syntax.from(words, 2)) == "" then "false" else "" end
   end,
+  pctl = function(shell: Inferno, words: {Value}): string
+    if #words ~= 2 or words[2] ~= "forkns" then shell:usage("pctl forkns") end
+    shell.forked = true
+    return ""
+  end,
   ["@"] = function(shell: Inferno, words: {Value}): string
+    local base = shell.base
+    local names, cwd, forked = base.names, base.cwd, shell.forked
+    shell.forked = false
+    local _ <close> = Defer.new(function()
+      -- The mounts and the directory that it changed were its own.
+      if shell.forked then
+        base.names = names
+        if base.cwd ~= cwd then
+          base.cwd = cwd
+          local _ = shell:outside(function(): boolean
+            base:export("PWD", cwd)
+            return true
+          end)
+        end
+      end
+      shell.forked = forked
+    end)
     return Shell.contained(function(): string return shell:run(Syntax.from(words, 2)) end)
   end,
   no = function(_: Inferno, words: {Value}): string return if #words > 1 then "yes" else "" end end,
