@@ -1,5 +1,7 @@
 # the language
 
+<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
+
 This guide covers the rules of the Teal that cosmic reads, starting with
 the cases a program meets first. Each section gives the rule, a program
 that follows it, and the checker code that names the mistake.
@@ -58,9 +60,9 @@ The rules of the spread (`literal_spread`,
 
 - The spread must be the first item in the literal, and a literal can
   have only one spread.
-- The source must be a value of a record type, not a table literal and
-  not nilable. Test a `Config?` before spreading it. The checker refuses
-  an array, a map, a class value, or a record with an array part.
+- The source must be a value of a record or map type, not a table
+  literal and not nilable. Test a `Config?` before spreading it. The checker refuses
+  an array, a class value, or a record with an array part.
 - The literal takes the source's record type, or the expected record
   type when the source is a value of that type. A source of another
   record type fails with `not_assignable`.
@@ -69,8 +71,21 @@ The rules of the spread (`literal_spread`,
   value of the wrong type fails with `not_assignable`. A literal with a
   spread leaves out no field.
 - The source evaluates once, before the field values after it. Those
-  field values evaluate in the order written. Only declared fields are
-  copied.
+  field values evaluate in the order written. Only declared fields of a
+  record are copied.
+
+A spread of a map copies all its entries to a new map. The items after
+it replace entries or add new ones:
+
+```teal
+local keys: {string: string} = { ["Cmd+Z"] = "Undo", F1 = "Help" }
+local mine: {string: string} = { ...keys, F1 = "Docs", F2 = "Put" }
+print(mine["Cmd+Z"], mine["F1"], mine["F2"], keys["F1"])
+```
+
+```output
+Undo	Docs	Put	Help
+```
 
 The parser refuses `readonly f: T` with `readonly_field`. Write `f: T`
 instead.
@@ -832,6 +847,36 @@ print(p.title)
 ```output
 intro
 ```
+
+## a module extends another
+
+`local record Win is Came` extends the module `Came`, which the file requires by that name. `Win` has the types, fields
+and functions of `Came`. What `Win` declares itself replaces what `Came` has under the same name. The record stands at
+the top level of its module, and neither it nor the record that `Came` returns has type parameters.
+
+```teal file=words.tl
+local Came = require("cosmic.string")
+
+local record String is Came end
+
+function String.words(text: string): {string}
+  return String.split(String.trim(text), " ")
+end
+
+print(#String.words(" one two three "))
+```
+
+```sh
+cosmic words.tl
+```
+
+```output
+3
+```
+
+`String` starts as a copy of the table of `Came`. `Came` keeps its own functions, and they call each other and not those
+of `String`. A later change to a `mut` field of one is not seen in the other. A type inside `Came` is one type under both
+names. A value of type `String` is not a `Came`, so a function that takes a `Came` does not take it.
 
 ## a literal with no type is a record of its fields
 

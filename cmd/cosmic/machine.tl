@@ -424,13 +424,12 @@ local function run(read: verb_spec.Read): integer
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it none")
   end
-  local server = read.line.set["--no-client"] == true
-  if server and read.line.integers["--page"] ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page already runs until a signal arrives: give it no --no-client")
+  local drawn_by_client = read.line.set["--screen"] == true
+  if drawn_by_client and #program == 0 then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--screen needs the first program, after the file of the disk: cosmic machine --screen home.db windows.tl")
   end
-  if server and #program == 0 then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--no-client needs the first program, after the file of the disk: cosmic machine --no-client home.db serve.tl")
-  end
+  -- Whether the first program has the standard streams of this one.
+  local console = #program > 0 and not drawn_by_client
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
   end
@@ -532,11 +531,11 @@ local function run(read: verb_spec.Read): integer
   end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
-  -- That of a server passes each one on, and serves its programs as before until the first has ended.
-  local guard <close> = assert(Signal.guard({ ends_waits = not server }))
+  -- If the first program has the standard streams, this passes each one on, and serves the programs as before until the first has ended.
+  local guard <close> = assert(Signal.guard({ ends_waits = not console }))
   local troubles: mut {Failure} = {}
   local status: integer = bare.ok
-  -- How the first program of a server ended.
+  -- How a first program that has the standard streams ended.
   local ended: Child.Result? = nil
   Poll.run(function()
     local _ <close> = Defer.new(function() shares:close() end)
@@ -545,10 +544,10 @@ local function run(read: verb_spec.Read): integer
       troubles[1] = unopened
       return
     end
-    if server then
+    if console then
       -- A signal that came before the program ends the machine alone.
       if guard:count() > 0 then return end
-      local result, why = Machine.unattended(program, guard)
+      local result, why = Machine.console(program, guard)
       if result == nil then
         troubles[1] = why
         return
@@ -611,7 +610,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, with `--no-client` by the signal that it passed on if its first program did, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, by the signal that ended that program if it came to the machine too and there is no `--screen`, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, or its first program does, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },

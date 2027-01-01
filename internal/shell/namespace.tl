@@ -2,6 +2,7 @@
 --- Inferno's namespace(6) has them. So a mount is there for the next shell too, not only for the one that made it.
 
 local configuration = require("internal.cosmic.configuration")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
@@ -51,6 +52,7 @@ local function run(shell: Shells.Shell, line: string): string?
   for i = 2, #words do
     local word = words[i]!
     local option = name == "bind" and word:sub(1, 1) == "-"
+    if name == "mount" and i == 2 then word = word:match("^unix:(/.*)") or word end
     local whole = option or word:sub(1, 1) == "/" or (name == "mount" and (i == 4 or (i == 2 and word:find("://", 1, true) ~= nil)))
     if not whole then return "`" .. word .. "` is not an absolute path: begin it with /" end
   end
@@ -71,6 +73,9 @@ function Namespace.begin(shell: Shells.Shell)
     return
   end
   local number = 0
+  shell.beginning = true
+  -- Ctrl-C ends this, and the shell goes on.
+  local _ <close> = Defer.new(function() shell.beginning = false end)
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     number = number + 1
     local refused = run(shell, line)

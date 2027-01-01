@@ -471,7 +471,7 @@ local CASES <const>: {Case} = {
   {
     code = "literal_spread", source = RECORD .. "local r: R = { name = \"a\", n = 1 }\nlocal xs: {integer} = { 1 }\nlocal c = { ...xs }\n",
     msg = "`xs` is `{integer}`, and a spread copies the fields of a record, not the elements of an array",
-    fix = "spread a value of a record type, or write the fields by name",
+    fix = "spread a value of a record or map type, or write the fields by name",
   },
   {
     code = "literal_spread", source = RECORD .. "local r: R = { name = \"a\", n = 1 }\nlocal c: R = { n = 2, ...r }\n",

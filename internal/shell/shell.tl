@@ -57,8 +57,11 @@ local record Launch
   beside: boolean
   --- What `ulimit` holds it to, by the letter of each.
   limits: {string: sys.Limits}
-  --- Whether the shell has nothing to do after it, so that the program may take the shell's place.
+  --- Whether the shell has nothing to do after it, and so ends with it.
   last: boolean
+  --- If the program may take the shell's place, what readies the process for
+  --- it ([`Session.yields`]).
+  yields?: function()
 end
 
 --- What the shells of one session share.
@@ -87,6 +90,9 @@ local record Session
   ends: mut {integer: integer}
   --- Whether a signal ends the shell.
   mut ended: boolean
+  --- Readies this process to become a program, just before it does: its signals end it again. Nil if the process is more
+  --- than the shell, so that no program may take its place.
+  mut yields?: function()
   --- Hears that a job began or ended.
   mut changed?: function()
 end
@@ -216,6 +222,8 @@ local class Shell is Environment.Variables
   --- Its mounts, once it has changed them. Nothing changes these: `bind` and `unmount` put a changed copy in their place, so a
   --- part of the shell keeps what it began with.
   mut names?: Environment.Names
+  --- Whether it takes its first mounts from a file ([`./internal/shell/namespace.tl`]), whose servers need not answer then.
+  mut beginning: boolean
   mut status: integer
   --- What each descriptor is open to, held once for each.
   mut fds: mut {integer: Flow.Open}
@@ -806,7 +814,7 @@ local class Shell is Environment.Variables
     end
     return {
       session = self.session, builtins = if own == true then self.commands else self.builtins end, commands = self.commands, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
-      options = options, args = self.args, name = self.name, cwd = self.cwd, names = self.names, status = self.status, fds = fds, traps = traps,
+      options = options, args = self.args, name = self.name, cwd = self.cwd, names = self.names, beginning = false, status = self.status, fds = fds, traps = traps,
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
       pid = if own == true then Jobs.shells + self.session.shells else self.pid end, parent = if own == true then self.pid else self.parent end,
@@ -1332,7 +1340,8 @@ local class Shell is Environment.Variables
       end
       -- The program stands in the shell's place, and so no `trap` is left.
       self.traps["EXIT"] = nil
-      Flow.leave(self:invoke(Commands.after(argv, 1), true, ends))
+      -- The first shell ends here wherever its `exec` is; a part of it, as `( )` is, ends alone.
+      Flow.leave(self:invoke(Commands.after(argv, 1), true, ends or self.main))
     end
     return self:redirected(node.redirects, function(): integer
       if #node.assigns == 0 then return self:invoke(argv, false, ends) end
@@ -1452,6 +1461,14 @@ local class Shell is Environment.Variables
     return status
   end
 
+  --- Whether a job of the session still runs, in this process.
+  function busy(self): boolean
+    for _, job in pairs(self.session.jobs) do
+      if not job.task:has_ended() then return true end
+    end
+    return false
+  end
+
   --- Runs a program, or a file of commands. The program takes the shell's place where `ends` is true and it can.
   function program(self, argv: {string}, ends?: boolean): integer
     local name = argv[1] or ""
@@ -1468,7 +1485,7 @@ local class Shell is Environment.Variables
       typed[1] = Environment.passed(self, self:whole(name))
     end
     local status = self.session.launch({ argv = typed, cwd = self.cwd, names = self.names, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits,
-      last = ends == true and next(self.session.jobs) == nil })
+      last = ends == true, yields = if ends == true and not self:busy() then self.session.yields else nil end })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
       local there, why = Fs.stat(self:place(name))
@@ -1607,7 +1624,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
   end
   return {
     session = session, builtins = start.builtins, commands = start.commands, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
-    options = start.options, args = start.args, name = start.name, cwd = start.cwd, names = nil, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
+    options = start.options, args = start.args, name = start.name, cwd = start.cwd, names = nil, beginning = false, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
     locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, last = false, beside_terminal = false,
   }

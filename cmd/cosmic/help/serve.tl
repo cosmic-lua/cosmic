@@ -5,11 +5,12 @@
 ---     cosmic serve unix --port 5642
 ---
 --- The files are at the socket of the service `NAME` ([`Service.run`]). In `cosmic sh`,
---- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them, and `cosmic machine --page 8100 --service NAME` gives them to a
---- page. `README` there says what each file is.
+--- `mount ~/.local/state/cosmic/srv/NAME.sock /n/NAME` has them, or `mount /dev/machine/NAME /n/NAME` if a program of a
+--- `cosmic machine` serves them. `cosmic machine --page 8100 --service NAME` gives them to a page. `README` there says what
+--- each file is.
 ---
---- A machine can run the service too: `cosmic machine --name lab serve claude`. Its programs have it with
---- `mount /dev/machine/claude /n/claude`, and those of this computer at `~/.local/state/cosmic/machines/lab/srv/claude`.
+--- `cosmic machine --name lab serve claude` runs one in the machine `lab`. Other programs of this computer have it with
+--- `mount ~/.local/state/cosmic/machines/lab/srv/claude /n/claude`.
 ---
 --- - `claude` is the Claude Code of this computer, with its own sign-in ([`cosmic.agent.claude_code.srv`]). In a `cosmic machine`
 ---   with a disk too, it has the home folder of the computer, and its own tools do not find the files on the disk.

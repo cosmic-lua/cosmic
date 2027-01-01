@@ -83,7 +83,7 @@ their own names alone, so `( )` gives a program fewer:
 
 `mount ADDRESS PATH` has the files that a program serves
 ([`cosmic.directory`]) at `PATH`. `ADDRESS` is the path of the program's
-socket, or a URL for a program on another computer:
+socket, also as `unix:PATH`, or a URL for a program on another computer:
 
 ```text
 mount ~/.local/state/cosmic/srv/notes.sock /n/notes
@@ -93,9 +93,8 @@ cat /n/far/today
 ```
 
 `mount ADDRESS PATH PART` has only the directory `PART` of those files,
-such as `mount notes.sock /n/2027 years/2027`. The shell connects at the
-first use of a file, so a wrong address fails then and not at the
-`mount`. A `bind` of a directory in a mount is such a use.
+such as `mount notes.sock /n/2027 years/2027`. The shell connects at
+once, so a wrong address fails at the `mount`, and nothing is mounted.
 
 The directories above `NEW` and `PATH` need not be there. A bind or a
 mount takes the place of what was mounted at `NEW` or `PATH`. With a bind on `/`, a
@@ -142,9 +141,10 @@ bind -a /home/me/bin /n/bin
 
 Each path begins with `/`. A word with a blank stands in `'…'`, and `#`
 begins a comment. If a line fails, the shell says so and goes on.
-A `mount` line does not connect, unless its `PATH` is in another mount or
-the shell starts below `PATH`. A `bind` of a directory in a mount
-connects at the start of each shell.
+A `mount` line here does not connect, so the program that serves can
+start later. It does if its `PATH` is in another mount or the shell
+starts below `PATH`. A `bind` of a directory in a mount connects at the
+start of each shell.
 
 A shell that gets names from the program that started it does not read
 the file. So `(unmount /n/notes; cosmic sh -c 'ls /n')` does not have the
@@ -176,6 +176,14 @@ At its end, a script waits for its jobs. A prompt ends its jobs on
 exit. Ctrl-Z stops nothing.
 
 A signal that ends a script ends its jobs too.
+
+`exec program` has the program take the shell's place, with the shell's
+process ID. So does the last program of a script with no `trap`. What
+ends the one, such as `kill -9`, ends the other. The shell stays if a
+job still runs, if it has to feed the program (a here-document, or input
+that it read ahead), if a stream is a file of a mounted volume, or if it
+has names of its own (`bind`). A `kill -9` of it then ends the program
+too, except on macOS in a sandbox.
 
 `trap` catches `EXIT`, `HUP`, `INT` and `TERM`, and refuses signals it
 cannot catch, such as `USR1`. `trap '' HUP` applies to the shell, not to
