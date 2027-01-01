@@ -118,6 +118,9 @@ Claude Code answers, and `cosmic agent` still runs the tools and keeps
 the session. The session itself then runs without a sandbox, because
 Claude Code needs its own files; the tools keep theirs.
 
+To supervise the Claude Code of another computer, which works there with
+its own tools, see [claude.md](claude.md).
+
 The model's name selects the provider: any other name with a slash uses
 OpenRouter. `--provider anthropic|openai|gemini|openrouter|claude` or
 `COSMIC_AGENT_PROVIDER` sets the provider directly. If you name no
