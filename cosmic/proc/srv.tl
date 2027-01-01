@@ -116,22 +116,25 @@ local function send(to: integer, signal: integer): (true) | (nil, Failure)
   return true
 end
 
---- Does one command of `ctl`.
-local function command(pid: integer, name: string, value: string): (true) | (nil, Failure)
-  if name == "kill" then
-    return send(pid, sys.SIGKILL)
-  elseif name == "killgrp" then
-    local about, why = programs.about(pid)
-    if about == nil then return nil, why end
-    -- To the system, 0 and -1 are other programs than those of a group.
-    if about.group <= 1 and not Wasm.here then return nil, Failure.system(sys.EPERM) end
-    return send(-about.group, sys.SIGKILL)
-  elseif name == "signal" then
-    local number = math.tointeger(tonumber(value))
-    if number == nil then return nil, Failure.new("use: signal NUMBER") end
-    return send(pid, number)
-  end
-  return nil, Failure.new("ctl takes kill, killgrp and signal, not " .. name)
+--- Returns what `ctl` of the program `pid` takes.
+local function commands(pid: integer): {string: Service.Take}
+  return {
+    kill = Service.bare(function(_: string): (true) | (nil, Failure)
+      return send(pid, sys.SIGKILL)
+    end),
+    killgrp = Service.bare(function(_: string): (true) | (nil, Failure)
+      local about, why = programs.about(pid)
+      if about == nil then return nil, why end
+      -- To the system, 0 and -1 are other programs than those of a group.
+      if about.group <= 1 and not Wasm.here then return nil, Failure.system(sys.EPERM) end
+      return send(-about.group, sys.SIGKILL)
+    end),
+    signal = function(value: string): (true) | (nil, Failure)
+      local number = math.tointeger(tonumber(value))
+      if number == nil then return nil, Failure.new("use: signal NUMBER") end
+      return send(pid, number)
+    end,
+  }
 end
 
 local record Programs
@@ -261,10 +264,7 @@ function Programs.open(): Service.At
       return Service.folder({
         status = Service.file({ read = function(): (string) | (nil, Failure) return status(pid) end }),
         ns = Service.file({ read = function(): (string) | (nil, Failure) return namespace(pid) end }),
-        ctl = Service.control(function(): string return tostring(pid) .. "\n" end,
-          function(verb: string, value: string): (true) | (nil, Failure)
-            return command(pid, verb, value)
-          end),
+        ctl = Service.control(function(): string return tostring(pid) .. "\n" end, commands(pid)),
         resume = Service.file({
           read = function(): (string) | (nil, Failure)
             local label, why = label_of(pid)

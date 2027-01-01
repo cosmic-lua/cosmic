@@ -431,6 +431,35 @@ local class VolumeFiles is MountedFiles.Files
     return made!
   end
 
+  --- Makes a file with the bytes `data` at `path`, in the place of the file that is there. Who has that one open keeps it.
+  function replace(self, path: string, mode: integer, data: string): (true) | (false, string, integer)
+    return self:change(function(db: Files): (string, integer) | (nil)
+      if #data > (PIECE << PIECE_BITS) then return refused(EFBIG) end
+      local at = now()
+      local there, find_why, find_errno = self:find(path)
+      if there ~= nil then
+        if there.kind == "dir" then return refused(sys.EISDIR) end
+        if there.kind == "link" then return refused(sys.ELOOP) end
+        local gone, gone_errno = self:unname(path, false, at)
+        if gone ~= nil then return gone, gone_errno end
+      elseif find_errno ~= sys.ENOENT then
+        return find_why, find_errno
+      end
+      local lost, errno = self:touch(path, at)
+      if lost ~= nil then return lost, errno end
+      local put, why = db:run("INSERT INTO file (path, kind, mode, size, modified, changed, directory) VALUES (?1, 'file', ?2, ?3, ?4, ?4, ?5)",
+        { path, mode & 0xfff, #data, at, directory_of(path) })
+      if not put then return broken(why) end
+      local base = db:last_insert_rowid() << PIECE_BITS
+      for from = 1, #data, PIECE do
+        local bytes = if #data <= PIECE then data else data:sub(from, from + PIECE - 1) end
+        local wrote, write_why = db:run("INSERT INTO piece (id, bytes) VALUES (?1, ?2)", { base + from // PIECE, Sqlite.blob(bytes) })
+        if not wrote then return broken(write_why) end
+      end
+      return nil
+    end)
+  end
+
   --- Takes the name off what is at `path`, and with `tree` off all under it. [`change`] then deletes what nobody can have open.
   function unname(self, path: string, tree: boolean, at: integer): (string, integer) | (nil)
     local db = self.db
@@ -905,7 +934,7 @@ Module.EIO = EIO
 --- `db` holds no transaction, so others go past it: SQLite's calls for a database in the volume cannot wait their turn.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string, views?: string): VolumeFiles
   db.connection:runs_whole()
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, views = views or "", statements = {}, locked = false, placeholder = false, whole = nil, store = nil, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, here = true, takes_locks = true, told = {}, listen = nil, unswept = false, sweeping = { going = false, again = false }, held_locks = {}, database_locks = {}, opens = {}, claims = {}, open_path = nil, begin_in = nil, where = nil }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

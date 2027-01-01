@@ -72,26 +72,26 @@ local function open_notes(path: string): (Service.At) | (nil, Failure)
     return table.concat(lines)
   end
 
-  local function take(name: string, value: string): (true) | (nil, Failure)
-    local sql: string
-    if name == "add" and value ~= "" then
-      sql = "INSERT INTO notes (body) VALUES (?1)"
-    elseif name == "remove" and value:find("^%d+$") ~= nil then
-      sql = "DELETE FROM notes WHERE id = CAST(?1 AS INTEGER)"
-    else
-      return nil, Failure.new("use: add TEXT, or remove NUMBER")
-    end
+  local function run(sql: string, name: string, value: string): (true) | (nil, Failure)
     local done, undone = db:run(sql, { value })
     if done == nil then return nil, undone end
     if db:changes() == 0 then return nil, Failure.new("there is no note " .. value) end
     changes:append(name .. " " .. value .. "\n")
     return true
   end
+  local function add(text: string, name: string): (true) | (nil, Failure)
+    if text == "" then return nil, Failure.new("use: add TEXT") end
+    return run("INSERT INTO notes (body) VALUES (?1)", name, text)
+  end
+  local function remove(number: string, name: string): (true) | (nil, Failure)
+    if number:find("^%d+$") == nil then return nil, Failure.new("use: remove NUMBER") end
+    return run("DELETE FROM notes WHERE id = CAST(?1 AS INTEGER)", name, number)
+  end
 
   return Service.folder({
     README = Service.readme(README),
     list = Service.file({ read = list }),
-    ctl = Service.control(function(): string return "" end, take),
+    ctl = Service.control(function(): string return "" end, { add = add, remove = remove }),
     changes = Service.file(changes:file()),
     event = Service.file(changes:event("changes")),
   })
@@ -100,8 +100,9 @@ end
 
 The state is in SQLite and not in files on the disk, so it is whole
 after a crash. A command that fails returns a [`Failure`], and its words
-reach the program that wrote to `ctl`. Name the right form there:
-`echo ad milk > ctl` then says what to write.
+reach the program that wrote to `ctl`. Name the right form there.
+[`Service.control`] itself refuses a name that it does not have:
+`echo ad milk > ctl` says which ones there are.
 
 ## test it
 
@@ -120,7 +121,7 @@ Poll.run(function()
   local line, _ = event:read(100)
   print(if line is string then String.trim(line) else "no event" end)
   local wrong, why = Fs.append(dir .. "/ctl", "ad milk\n")
-  print(wrong, tostring(why):match("use: .*"))
+  print(wrong, tostring(why):match("no such .*"))
   served:close()
   assert(Fs.remove_tree(own))
 end)
@@ -129,7 +130,7 @@ end)
 ```output
 2 call Ann
 {"file":"changes","size":36}
-nil	use: add TEXT, or remove NUMBER
+nil	no such command. Use add or remove
 ```
 
 ## run it
@@ -198,6 +199,7 @@ and others on the path can read and change the data.
 [`Directory.serve`]: ../../cosmic/directory.tl
 [`Failure`]: ../../cosmic/failure.tl
 [`Service.At`]: ../../cosmic/service.tl
+[`Service.control`]: ../../cosmic/service.tl
 [`Service.exchange`]: ../../cosmic/service.tl
 [`Service.folder`]: ../../cosmic/service.tl
 [`Service.run`]: ../../cosmic/service.tl

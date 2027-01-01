@@ -603,7 +603,7 @@ class Talk:
     def takes(self, name, value):
         if name in ("stop", "clear", "archive", "delete"):
             if value:
-                raise Refused(f"{name} takes no words, and nothing was done. A text for the agent goes to cons")
+                raise Refused(f"{name} takes nothing after it, and nothing was done")
             if name == "stop":
                 self.halt(STOPPED)
             elif name == "clear":
@@ -622,10 +622,8 @@ class Talk:
             else:
                 self.delete()
             return
-        if name == "id" and value == self.id:
-            return
         if name not in SETTINGS:
-            raise Refused(f"no such command: {name}. Use model, effort, tools, dir, stop, clear, archive or delete")
+            raise Refused("no such command. Use archive, clear, delete, dir, effort, model, stop or tools")
         if name == "tools" and value != "none":
             words = list(dict.fromkeys(value.split()))
             for word in words:
@@ -743,7 +741,7 @@ class Service:
     def decide(self, name, value):
         """Takes `allow ID CALL` and `deny ID CALL WORDS`."""
         if name not in ("allow", "deny"):
-            raise Refused(f"no such command: {name}. Use allow or deny")
+            raise Refused("no such command. Use allow or deny")
         id, call, words = (value.split(None, 2) + ["", "", ""])[:3]
         talk = self.talks.get(id)
         question = talk and talk.questions.pop(call, None)
