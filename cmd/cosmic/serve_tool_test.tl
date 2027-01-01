@@ -6,6 +6,7 @@ local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
@@ -57,3 +58,28 @@ end
 local function test_claude(tmp: string) serves(tmp, "claude", "ID/cons") end
 local function test_cmd(tmp: string) serves(tmp, "cmd", "Runs commands on the computer") end
 local function test_unix(tmp: string) serves(tmp, "unix", "clone") end
+
+--- A service with a node of its own is at its socket also while the node cannot join. Another service cannot have the same node, and a signal ends all.
+local function test_a_node_that_cannot_join(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s", XDG_DATA_HOME = tmp .. "/d",
+    TS_CONTROL_URL = "http://127.0.0.1:1" }
+  local options: Child.Options = { timeout_ns = Clock.seconds(50), cwd = tmp, env = env, stdout = "capture", stderr = "stream" }
+  local unix = Test.cosmic({ "serve", "unix", "--hostname", "sockets" }, options)
+  Poll.run(function()
+    local child <close> = assert(Child.start(unix.argv, unix.options))
+    local lines = Stream.lines(assert(child.stderr_stream))
+    local line = lines:next()
+    assert(line is string and line:find("^cosmic: serve: unix: not offered, trying again: ") ~= nil, tostring(line))
+    do
+      local near <close> = assert(Net.connect(Net.unix(tmp .. "/s/cosmic/srv/unix.sock")))
+      local _ = near
+    end
+    local claude = Test.cosmic({ "serve", "claude", "--hostname", "sockets" }, { ...options, stderr = "capture" })
+    local second = assert(Child.run(claude.argv, claude.options))
+    assert(second.code == 5 and second.stderr == "cosmic: serve: claude: another process runs the node sockets\n", second.stderr)
+    assert(sys.kill(child.pid, sys.SIGTERM))
+    assert(lines:next() == false)
+    assert(assert(child:wait()).code == 0)
+  end)
+end

@@ -142,7 +142,8 @@ end
 local function test_what_it_refuses(tmp: string)
   local env: {string: string} = { HOME = tmp, XDG_STATE_HOME = tmp .. "/s" }
   for line, words in pairs({ ["codex"] = "no such command: codex", ["claude --commands"] = "--commands", ["agent work"] = "serve: agent: takes no words",
-      ["agent --grant .:q"] = "serve: agent: ", ["agent --grant="] = "usage: cosmic serve agent" }) do
+      ["agent --grant .:q"] = "serve: agent: ", ["agent --grant="] = "usage: cosmic serve agent",
+      ["agent --hostname a.b"] = "--hostname takes one DNS label", ["cmd --hostname a"] = "--hostname" }) do
     local argv: mut {string} = { "serve" }
     for word in line:gmatch("%S+") do
       argv[#argv + 1] = word

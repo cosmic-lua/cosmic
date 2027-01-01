@@ -719,7 +719,7 @@ end
 --- Returns the node named by `parsed`, or nil and the reason the command line is refused.
 local function node_of(io: verb.Io, parsed: Flags.Parsed): shared.Node?, Miss
   local hostname = parsed.values["--hostname"] or io.last() or "cosmic-proxy"
-  if not hostname:find("^%w[%w-]*$") or hostname:find("-$") ~= nil or #hostname > 63 then
+  if not shared.can_name(hostname) then
     return nil, { why = "--hostname takes one DNS label: letters, digits and inner hyphens", code = bare.refused }
   end
   local ephemeral = parsed.set["--ephemeral"] == true
