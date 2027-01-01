@@ -15,7 +15,7 @@
 ---     GITHUB_APP_CLIENT_ID   a GitHub App's client ID, with
 ---     GITHUB_APP_KEY_FILE    the App's private key (the PEM GitHub gives)
 ---
---- Alternatively, you can sign in with an App code ([`cosmic.agent.github_sign_in`]). `cosmic agent` uses that token
+--- Alternatively, you can sign in with an App code ([`Factotum.GITHUB`]). `cosmic agent` uses that token
 --- like GITHUB_TOKEN; its access covers repositories where the App is installed and you have write permission.
 ---
 --- An App installation token is scoped to the origin repository with write access to Contents and Pull requests, and

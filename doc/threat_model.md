@@ -208,8 +208,9 @@ out of the files.
   any file. A program sends `key:HOST`, and a proxy on the loopback puts
   the key into an https request to that host alone. The proxy has a
   password, because every user of the computer can reach its port. A
-  program can add a key for a host that has none. It cannot replace or
-  delete one through the files.
+  program can add a key, or start a sign-in, for a host that has none. It
+  cannot replace or delete one through the files. A sign-in serves all
+  hosts of its service, such as those of GitHub.
 - **Messages**: A client and a server of 9P take any bytes from the
   other side as data. A message that is not valid is refused.
 
@@ -260,7 +261,7 @@ Known limits:
   `COSMIC_CA_ROOTS` widens the default to every root in Mozilla's store.
   Whoever sets the program's environment chooses what it trusts.
 - **Some clients are classical by default:** [`cosmic.github`],
-  [`cosmic.github_device`], and [`cosmic.tailnet`] to its DERP relays. A
+  [`cosmic.github_device`], the sign-in of [`cosmic.factotum.srv`], and [`cosmic.tailnet`] to its DERP relays. A
   recording of such a session is open to a future quantum computer when
   the server offers no hybrid.
 - **A caller can turn checks off.** `verify = false` checks no chain and

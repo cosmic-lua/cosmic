@@ -87,7 +87,7 @@ local function undone(run: Run, why: Failure): integer
       run.complain("you are not signed in to GitHub, or the sign-in has ended")
     elseif why.code == 403 or why.code == 404 then
       run.complain("you may not be signed in to GitHub; if you are, the App may not be on this " ..
-          "repository: choose it at " .. require("cosmic.agent.github_sign_in").INSTALL)
+          "repository: choose it at " .. require("cosmic.factotum.srv").GITHUB.install)
     end
   end
   return bare.undone

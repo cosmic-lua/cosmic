@@ -14,6 +14,10 @@
 --- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
 --- gets no key.
 ---
+--- `echo github.com > /mnt/factotum/signin; cat /mnt/factotum/signin` signs you in to GitHub: it shows a code to enter at
+--- GitHub's page, and ends when you are signed in. Programs then send `key:api.github.com` in place of the token. A machine
+--- that starts after that has it in `GITHUB_TOKEN`, if you set no other credential of GitHub.
+---
 --- With `--encrypted`, only the key opens the disk, and a new disk is created with that key. The key is 32 random
 --- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
 --- refused.
