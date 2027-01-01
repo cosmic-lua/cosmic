@@ -130,6 +130,8 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - An empty command beside `&&`, `||` or `|`, and `$(`, are errors.
 - `*` leaves out names that begin with `.`.
 - `>{cmd}` waits for the end of its block.
+- After `bind -b` or `bind -a` without `-c`, new files are made in the
+  directory that was there. In Inferno they are refused.
 - `unmount` takes all that is at a path. It does not take one directory
   out of several.
 - A part of a pipeline and a command with `&` have names of their own

@@ -160,7 +160,7 @@ local record Directory
   record BindOptions
     --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
     order?: volume_calls.Order
-    --- Whether a new name at `new` can be made in `old`. Without an `order`, it can.
+    --- Whether a new name at `new` is made in `old` rather than in a directory after it. Without an `order`, `old` is the only one.
     creates?: boolean
   end
 
@@ -660,10 +660,13 @@ end
 ---     assert(Directory.bind("/home/apps", "/use/apps", { order = "before", creates = true }))
 ---
 --- - A name is that of the first directory that has it, with all that is in it. Two directories of one name do not become one.
---- - A directory that gets a name later has it in the union at once.
---- - A new name is made in the first directory whose bind had `creates`, and fails with EPERM if there is none. What is there
----   can be written and removed where it is. A name that was removed can then be that of a later directory.
---- - A name that is renamed in the union stays in its directory.
+--- - A directory that gets a name later has it in the union at once. So a path in the union can lead elsewhere from then on, also
+---   one from the current directory. What was mounted in the directories at the bind comes before such a name.
+--- - A new name is made in the first directory that takes them: `old` if `creates` is true, and what was at `new` always. What is
+---   there is written and removed where it is. A name that was removed can then be that of a later directory.
+--- - A name that is renamed in the union stays in its directory, and hides the new name of a later one. If an earlier one has
+---   the new name, it is replaced there.
+--- - A directory that cannot be asked, as its service is not there, has no names.
 --- - [`Fs.dir`] refuses a union, as it holds one directory.
 ---
 --- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets

@@ -26,6 +26,7 @@
 local Env = require("cosmic.env")
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
 
@@ -932,6 +933,16 @@ end
 --- power loss, which syncing the file alone does not guarantee. Returns true if this process cannot read the
 --- directory or if the file system does not flush directories, since nothing more can be done.
 function Fs.sync_dir(path: string): (true) | (nil, Failure)
+  local mounted = Mounts.now
+  local parts = if mounted ~= nil then mounted.union(path) else nil end
+  if parts ~= nil then
+    -- The directories of a union, each by a name of its own.
+    for _, part in ipairs(parts) do
+      local ok, part_why = Fs.sync_dir(part)
+      if ok == nil then return nil, part_why end
+    end
+    return true
+  end
   local fd, why, errno = sys.open(path .. "/.", sys.O_RDONLY)
   if fd == nil then
     if errno == sys.EACCES or errno == sys.EPERM then return true end

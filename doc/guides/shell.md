@@ -89,12 +89,13 @@ shell. What the shell has open stays open.
 With `-b` or `-a`, what is at `NEW` stays, and `NEW` has the names of
 both directories. Those of `OLD` come before (`-b`) or after (`-a`) the
 others, and the first directory that has a name gives all that is in it.
-A new file is made in a directory that was bound with `-c`. So your own
-programs hide those that came with a machine:
+A new file is made in the directory that was at `NEW`, or in `OLD` if it
+comes first and the bind had `-c`. So your own programs hide those that
+came with a machine:
 
 ```text
 bind -bc ~/apps /use/apps       # a new app goes to ~/apps
-bind -ac /tmp/new /use/apps     # the others stay before these
+bind -a ~/more /use/apps        # the others hide these
 ```
 
 These names are for the commands of the shell and for `cosmic`. A

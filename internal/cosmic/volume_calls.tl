@@ -40,7 +40,7 @@ local record Mount
   --- Its place in the order of the calls of `mount`: a volume's database may lie in one that was mounted before. The mounts
   --- at one directory are a union: a name there is that of the first one that has it.
   turn: integer
-  --- Whether a new name in the directory itself can be made in it.
+  --- Whether a new name in a union can be made in it.
   creates: boolean
 end
 
@@ -259,7 +259,7 @@ local function within(mount: Mount, path: string): string
 end
 
 --- Of the union that begins at `from` in the mounts of `space`, returns the mount that has the name that `path` begins with
---- there. If none has it, returns the one where it can be made, or the first. One that cannot be asked does not have it.
+--- there. If none has it, returns the one where it is made. One that cannot be asked does not have it.
 local function one_of(space: Space, from: integer, path: string): Mount
   local head = space.mounts[from]!
   local name = rest_of(head.directory, path):match("^/[^/]+") or "/"
@@ -564,28 +564,50 @@ local function is_missing(at: Place): boolean
   return st == nil
 end
 
+local function kind_at(at: Place): sys.Kind?
+  if at.files ~= nil then return if at.node ~= nil then at.node!.kind else nil end end
+  local st, _, _ = real.lstat(at.path)
+  return if st ~= nil then st.kind else nil end
+end
+
+--- Whether the directory at `at` holds nothing.
+local function is_empty(at: Place): boolean
+  local names: {string: sys.Kind}? = nil
+  if at.files ~= nil then
+    local listed, _, _ = at.files!:list(at.path)
+    names = listed
+  else
+    local listed, _, _ = real.readdir(at.path)
+    names = listed
+  end
+  return names ~= nil and next(names) == nil
+end
+
 --- Whether `at` is a name in the directory itself of its mount.
 local function is_child(at: Place): boolean
   local mount = at.mount
   return mount ~= nil and at.whole ~= mount.directory and parent(at.whole) == mount.directory
 end
 
---- Whether `at` is a new name where a bind lets none be made.
-local function is_shut(at: Place): boolean
-  return at.mount ~= nil and not at.mount!.creates and is_child(at) and is_missing(at)
-end
-
---- Returns the place to move `from` to for the name at `to`. Within a union, a name stays in the directory that it is in, and
---- hides there the same name of a later one.
-local function target_of(from: Place, to: Place): (Place) | (nil, string, integer)
+--- Returns the place to move `from` to for the name at `to`, or only to a `new` name. Within a union, a name stays in the
+--- directory that it is in, and hides there the same name of a later one.
+local function target_of(from: Place, to: Place, new: boolean): (Place) | (nil, string, integer)
   local mount, other = from.mount, to.mount
-  if mount ~= nil and other ~= nil and mount ~= other and from.space == to.space and mount.directory == other.directory and
-      is_child(from) and is_child(to) and (mount.turn < other.turn or is_missing(to)) then
-    local path = within(mount, to.whole) .. (if mount.files == nil and to.slashed then "/" else "" end)
-    return { ...to, files = mount.files, path = path, node = nil, mount = mount }
+  if mount == nil or other == nil or mount == other or from.space ~= to.space or mount.directory ~= other.directory or
+      not is_child(from) or not is_child(to) then
+    return to
   end
-  if is_shut(to) then return nil, refused(sys.EPERM) end
-  return to
+  if not is_missing(to) then
+    if new then return nil, refused(sys.EEXIST) end
+    if mount.turn > other.turn then return to end
+    -- What a rename refuses of two names in one directory.
+    local was, is = kind_at(from), kind_at(to)
+    if was ~= "dir" and is == "dir" then return nil, refused(sys.EISDIR) end
+    if was == "dir" and is ~= "dir" then return nil, refused(sys.ENOTDIR) end
+    if was == "dir" and not is_empty(to) then return nil, refused(sys.ENOTEMPTY) end
+  end
+  local path = within(mount, to.whole) .. (if mount.files == nil and to.slashed then "/" else "" end)
+  return { ...to, files = mount.files, path = path, node = nil, mount = mount }
 end
 
 --- A number for a new descriptor, which the system gives to nothing else.
@@ -718,7 +740,7 @@ local function moved(from: string, to: string, new: boolean): (true) | (false, s
   local named, to_why, to_errno = place(to, "name")
   if named == nil then return false, to_why, to_errno end
   if is_bound(old) or is_bound(named) then return false, refused(volume_files.EBUSY) end
-  local target, shut_why, shut_errno = target_of(old, named)
+  local target, shut_why, shut_errno = target_of(old, named, new)
   if target == nil then return false, shut_why, shut_errno end
   local files = old.files
   if files == nil and target.files == nil and old.dotted == nil and target.dotted == nil then
@@ -746,9 +768,9 @@ local function rename_both(from: string, to: string, with: string, with_to: stri
     places[i] = at
   end
   local old, other = places[1]!, places[3]!
-  local new, new_why, new_errno = target_of(old, places[2]!)
+  local new, new_why, new_errno = target_of(old, places[2]!, false)
   if new == nil then return false, new_why, new_errno end
-  local other_new, other_why, other_errno = target_of(other, places[4]!)
+  local other_new, other_why, other_errno = target_of(other, places[4]!, false)
   if other_new == nil then return false, other_why, other_errno end
   local files = old.files
   if files == nil or files.served ~= nil then return false, refused(sys.EXDEV) end
@@ -836,7 +858,6 @@ local function calls_open(path: string, flags: integer, mode?: integer): (intege
   local at, why, errno = place(path, if exclusive or makes_directory then "name" elseif (flags & sys.O_NOFOLLOW) ~= 0 then "keep" else "follow" end)
   if at == nil then return nil, why, errno end
   local files = at.files
-  if (flags & sys.O_CREAT) ~= 0 and is_shut(at) then return nil, refused(sys.EPERM) end
   if files == nil then return real.open(at.path, flags, mode) end
   if makes_directory then
     return nil, refused(if exclusive and at.dotted ~= nil then sys.EEXIST else sys.EISDIR end)
@@ -847,7 +868,6 @@ end
 local function calls_open_temporary(path: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer)
   local at, why, errno = place(path, "keep")
   if at == nil then return nil, why, errno end
-  if is_shut(at) then return nil, refused(sys.EPERM) end
   local files = at.files
   if files == nil then
     local made, make_why, make_errno = real.open_temporary(at.path, mode)
@@ -975,7 +995,6 @@ local function calls_mkdir(path: string, mode?: integer): (true) | (false, strin
   local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   local files = at.files
-  if is_shut(at) then return false, refused(sys.EPERM) end
   if files == nil then return real.mkdir(at.path, mode) end
   local made, make_why, make_errno = files:make(at.path, "dir", masked(mode or 0x1ed))
   if made == nil then return false, make_why, make_errno end
@@ -1211,17 +1230,22 @@ local function calls_linked_names(path: string, skip?: {string: boolean}): (sys.
   local dirs: mut {string} = {}
   local linked: mut {sys.LinkedName} = {}
   local untold = 0
-  local seen: mut {string: boolean} = {}
-  local function add(name: string)
-    if seen[name] ~= true then dirs[#dirs + 1] = name end
-    seen[name] = true
+  -- The names of the directories of a union that came first.
+  local hidden: mut {string: boolean} = {}
+  for name, skips in pairs(skip or {}) do
+    hidden[name] = skips
   end
+  local joins = union_at(at) ~= nil
   local done, list_why, list_errno = each_directory(at, function(files: Files?, inner: string, node: Node?): (true) | (nil, string, integer)
     if files == nil then
-      local found, found_why, found_errno = real.linked_names(inner, skip)
+      local found, found_why, found_errno = real.linked_names(inner, if joins then hidden else skip end)
       if found == nil then return nil, found_why, found_errno end
-      for _, name in ipairs(found.dirs) do
-        add(name)
+      table.move(found.dirs, 1, #found.dirs, #dirs + 1, dirs)
+      if joins then
+        local listed, _, _ = real.readdir(inner)
+        for name in pairs(listed or {}) do
+          hidden[name] = true
+        end
       end
       table.move(found.files, 1, #found.files, #linked + 1, linked)
       untold = if untold == 0 then found.untold else untold end
@@ -1232,7 +1256,10 @@ local function calls_linked_names(path: string, skip?: {string: boolean}): (sys.
     local names, names_why, names_errno = files:list(inner)
     if names == nil then return nil, names_why, names_errno end
     for name, kind in pairs(names) do
-      if kind == "dir" and (skip == nil or skip[name] ~= true) then add(name) end
+      if kind == "dir" and hidden[name] ~= true then dirs[#dirs + 1] = name end
+    end
+    for name in pairs(names) do
+      hidden[name] = true
     end
     return true
   end)
@@ -1323,7 +1350,6 @@ local function calls_mkdtemp(template: string): (string) | (nil, string, integer
   local at, why, errno = place(template, "name")
   if at == nil then return nil, why, errno end
   local files = at.files
-  if is_shut(at) then return nil, refused(sys.EPERM) end
   if files == nil then
     local made, make_why, make_errno = real.mkdtemp(at.path)
     if made == nil then return nil, make_why, make_errno end
@@ -1341,7 +1367,6 @@ local function calls_symlink(target: string, path: string): (true) | (false, str
   local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
   local files = at.files
-  if is_shut(at) then return false, refused(sys.EPERM) end
   if files == nil then return real.symlink(target, at.path) end
   if target == "" then return false, refused(sys.ENOENT) end
   if target:find("\0", 1, true) ~= nil then return false, refused(sys.EINVAL) end
@@ -1356,7 +1381,6 @@ local function calls_link(existing: string, path: string): (true) | (false, stri
   if from == nil then return false, why, errno end
   local to, to_why, to_errno = place(path, "keep")
   if to == nil then return false, to_why, to_errno end
-  if is_shut(to) then return false, refused(sys.EPERM) end
   if from.files == nil and to.files == nil then return real.link(from.path, to.path) end
   if from.files ~= to.files then return false, refused(sys.EXDEV) end
   -- A file of a volume has one name: this is what a file system with no hard links says.
@@ -1456,7 +1480,6 @@ end
 local function calls_mkfifo(path: string, mode?: integer): (true) | (false, string, integer)
   local at, why, errno = place(path, "name")
   if at == nil then return false, why, errno end
-  if is_shut(at) then return false, refused(sys.EPERM) end
   if at.files == nil then return real.mkfifo(at.path, mode) end
   return false, refused(sys.EPERM)
 end
@@ -1654,7 +1677,7 @@ local databases: Raw.FileCalls = {
     -- A database is written in place, and a served file whole.
     if files.served ~= nil then return nil end
     local still = files.snapshot ~= nil
-    if at.node == nil and (flags & SQLITE_MAKES) ~= 0 and (still or is_shut(at)) then
+    if at.node == nil and (flags & SQLITE_MAKES) ~= 0 and still then
       return NOWHERE
     end
     local wanted = if (flags & SQLITE_WRITES) ~= 0 and not still then sys.O_RDWR else sys.O_RDONLY end
@@ -2568,7 +2591,7 @@ end
 ---
 --- If `order` is nil, what was mounted at `new` and in it goes. If `new` is "/", `old` is the root from then on, and nothing else
 --- is left. With "before" or "after", `new` has the names of both, those of `old` before or after those that are there. A new name
---- is made in the first of them that `creates`.
+--- is made in the first of them that `creates`. The directory that is there already does, and `old` only if this says so.
 function VolumeCalls.bind(old: string, new: string, into?: Space, order?: VolumeCalls.Order, creates?: boolean): (true) | (nil, string, integer)
   if old:byte(1) ~= 47 or new:byte(1) ~= 47 then return nil, refused(sys.EINVAL) end
   local space = into or present
@@ -2577,17 +2600,22 @@ function VolumeCalls.bind(old: string, new: string, into?: Space, order?: Volume
   lead(space)
   local from, why, errno = bound_at(old)
   if from == nil then return nil, why, errno end
+  local there: Bound? = nil
+  local at = tidy(new)
+  if order ~= nil then
+    local found, there_why, there_errno = bound_at(shown(space, at))
+    if found == nil and there_errno ~= sys.ENOENT then return nil, there_why, there_errno end
+    if found ~= nil then
+      -- The union is at what a link leads to, where the mounts in it are.
+      at = found.path
+      if not found.way then there = found end
+    end
+  end
   local clean, whole = "/", "/"
-  if tidy(new) ~= "/" then
-    local tidied, direct, named_errno = named(space, new, true)
+  if at ~= "/" then
+    local tidied, direct, named_errno = named(space, at, true)
     if tidied == nil then return nil, direct, named_errno end
     clean, whole = tidied, direct
-  end
-  local there: Bound? = nil
-  if order ~= nil then
-    local found, there_why, there_errno = bound_at(shown(space, clean))
-    if found == nil and there_errno ~= sys.ENOENT then return nil, there_why, there_errno end
-    if found ~= nil and not found.way then there = found end
   end
   local below: mut {Mount} = {}
   for _, mount in ipairs(from.space.mounts) do
@@ -2623,13 +2651,9 @@ function VolumeCalls.bind(old: string, new: string, into?: Space, order?: Volume
       end
     end
   end
-  if order ~= "before" and there ~= nil then
-    add(there.those, if #there.those > 1 then nil else false end)
-  end
-  add(from.those, if order == nil and creates ~= true then nil else creates == true end)
-  if order == "before" and there ~= nil then
-    add(there.those, if #there.those > 1 then nil else false end)
-  end
+  if order ~= "before" and there ~= nil then add(there.those, nil) end
+  add(from.those, if order ~= nil and there ~= nil then creates == true else nil end)
+  if order == "before" and there ~= nil then add(there.those, nil) end
   changing(space, function()
     local _ = take(space, function(mount: Mount): boolean return hidden[mount] == true end)
     -- The new root takes the place of the one before.

@@ -178,19 +178,22 @@ local function test_a_union_has_the_names_of_both(tmp: string)
     { "of a", "g", "of a" })
 end
 
---- A new name needs `creates`, and what is there does not.
+--- A new name is made in what was there, or in a directory before it that was bound with `creates`.
 local function test_where_a_new_name_is_made(tmp: string)
   local at = prepared(tmp)
   assert(Fs.mkdirs(at .. "/own"))
-  both(at, { "join", "b", "@/own", "@/a" },
-    { "put", "@/a/n", "", "mkdir", "@/a/n", "link", "f", "@/a/n", "move", "@/b/f", "@/a/n", "put", "@/a/f", "of a", "put", "@/a/in/n", "", "clear", "@/a/in/n", "mkdir",
-      "@/a/in", "ls", "@/own" },
-    { "@/a/n: Operation not permitted", "@/a/n: Operation not permitted", "@/a/n: Operation not permitted",
-      "@/b/f: rename to @/a/n: Operation not permitted", "" })
-  -- A second bind of a directory says it for the first one too.
-  both(at, { "join", "b", "@/own", "@/a", "join", "ac", "@/own", "@/a" }, { "put", "@/a/n", "x", "ls", "@/own", "clear", "@/a/n" }, { "n" })
+  local makes = { "put", "@/b/n", "x", "mkdir", "@/b/d", "link", "n", "@/b/l", "volume", "@/b/v.db", "@/v", "ls", "@/own", "clear", "@/b/n", "clear", "@/b/d", "clear", "@/b/l",
+    "clear", "@/b/v.db", "clear", "@/b/v.db-wal", "clear", "@/b/v.db-shm" }
+  local made = "d l n v.db v.db-shm v.db-wal"
+  both(at, { "join", "b", "@/own", "@/b" }, makes, { "" })
+  both(at, { "join", "bc", "@/own", "@/b" }, makes, { made })
+  both(at, { "join", "ac", "@/own", "@/b" }, makes, { "" })
+  -- A later bind leaves it so, and a second one of a directory says it for the first one too.
+  both(at, { "join", "bc", "@/own", "@/b", "join", "b", "@/a", "@/b" }, makes, { made })
+  both(at, { "join", "b", "@/own", "@/b", "join", "ac", "@/own", "@/b" }, makes, { made })
   -- If nothing was there, the directory is alone.
-  both(at, { "join", "bc", "@/own", "@/x/y" }, { "put", "@/x/y/n", "x", "ls", "@/own", "clear", "@/x/y/n" }, { "n" })
+  both(at, { "join", "b", "@/own", "@/x/y" }, { "put", "@/x/y/n", "x", "ls", "@/own", "clear", "@/x/y/n" }, { "n" })
+  says(at, { "volume", "@/w.db", "@/w", "mkdir", "@/w/one", "mkdir", "@/w/two", "join", "b", "@/w/one", "@/w/two", "keep", "@/w/two/new.db", "ls", "@/w/one" }, { "" })
 end
 
 --- A name that is renamed stays in its directory, and there takes the place of a later one's.
@@ -211,6 +214,27 @@ local function test_a_rename_in_a_union(tmp: string)
   assert(Fs.remove_tree(at .. "/ns"))
   assert(Fs.mkdirs(at .. "/ns"))
   steps("@/v/own", "@/ns")
+end
+
+--- A rename in a union refuses what one in a directory does.
+local function test_a_refused_rename_in_a_union(tmp: string)
+  local at = prepared(tmp)
+  assert(Fs.mkdirs(at .. "/own/d"))
+  assert(Fs.write(at .. "/own/mine", "mine"))
+  both(at, { "join", "b", "@/own", "@/a" }, { "new", "@/a/mine", "@/a/f", "move", "@/a/mine", "@/a/in", "move", "@/a/d", "@/a/f", "move", "@/a/d", "@/a/in", "new",
+    "@/a/mine", "@/a/mine2", "ls", "@/own", "move", "@/a/mine2", "@/a/mine", "ls", "@/own", "cat", "@/a/f" },
+    { "File exists", "@/a/mine: rename to @/a/in: Is a directory", "@/a/d: rename to @/a/f: Not a directory", "@/a/d: rename to @/a/in: Directory not empty",
+      "d mine2", "d mine", "of a" })
+end
+
+--- A file hides a directory of a later one, and a link leads to a union.
+local function test_hidden_directories_and_links_to_a_union(tmp: string)
+  local at = prepared(tmp)
+  assert(Fs.mkdirs(at .. "/own"))
+  assert(Fs.write(at .. "/own/in", "a file"))
+  assert(Fs.symlink("a", at .. "/l"))
+  both(at, { "join", "b", "@/own", "@/a" }, { "dirs", "@/a", "cat", "@/a/in" }, { "", "a file" })
+  both(at, { "serve", "@/a/sub", "join", "a", "@/b", "@/l" }, { "ls", "@/l/sub", "ls", "@/l", "ls", "@/a" }, { "body sub", "f far in near sub", "f far in near sub" })
 end
 
 --- What is made in a directory of a union after the bind is there at once, also in a program that was started before.

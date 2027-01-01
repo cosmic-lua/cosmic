@@ -75,11 +75,11 @@ $ bind a 2> /dev/null; echo $?; unmount 2> /dev/null; echo $?
 $ mkdir a; bind a b; cd b; unmount .; pwd; echo $PWD
 /
 /
-$ mkdir a b; echo a > a/f; echo b > b/f; echo b > b/g; bind -b a b; ls b; cat b/f; echo x > b/h; bind -ac a b; echo x > b/h; ls a; cat b/f; rm b/f; cat b/f; ls b | cat; unmount b; ls b
+$ mkdir a b; echo a > a/f; echo b > b/f; echo b > b/g; bind -b a b; ls b; cat b/f; echo x > b/i; ls a; bind -ac a b; echo x > b/h; ls a; cat b/f; rm b/f; cat b/f; ls b | cat; unmount b; ls b
 f
 g
 a
-sh: b/h: Operation not permitted
+f
 f
 h
 a
@@ -87,8 +87,10 @@ b
 f
 g
 h
+i
 f
 g
+i
 $ bind -ab a b 2> /dev/null; echo $?
 2
 ]==], "")

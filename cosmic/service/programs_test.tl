@@ -64,13 +64,13 @@ end
 
 local function test_the_mounts_of_an_environment()
   local text = "COSMIC_VOLUMES=;" .. Packed.pack({ "/n/a",
-    "/w", "/w", "/w.db", "", "", "/",
-    "", "", "", "", "first", "",
-    "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/",
-    "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/",
-    "/v", "/v", "/v.db", "3", "", "/",
-    "/m", "/m", "/v.db", "", "", "/c",
-    "/d", "/d", "/home", "", "system", "/" })
+    "/w", "/w", "/w.db", "", "", "/", "c",
+    "", "", "", "", "first", "", "",
+    "/n/a", "/n/a", Packed.pack({ "unix", "/srv/a.sock", "0", "0", "b" }), "", "served", "/", "c",
+    "/n", "/n", Packed.pack({ "services", "/srv" }), "", "served", "/", "c",
+    "/v", "/v", "/v.db", "3", "", "/", "",
+    "/m", "/m", "/v.db", "", "", "/c", "c",
+    "/d", "/d", "/home", "", "system", "/", "c" })
   local env = { "A=b", text }
   assert(programs.began(env) == "/n/a" and programs.began({}) == nil)
   local mounted = programs.mounts(env)
