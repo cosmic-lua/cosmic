@@ -117,6 +117,7 @@ local Image = require("cosmic.image")
 local Ip = require("cosmic.net.ip")
 local Judge = require("cosmic.agent.judge")
 local KeyWords = require("cmd.cosmic.agent_key_words")
+local Factotum = require("cosmic.service.factotum")
 local Keys = require("cosmic.agent.keys")
 local Oauth = require("cosmic.oauth")
 local GithubSignIn = require("cosmic.agent.github_sign_in")
@@ -159,6 +160,7 @@ local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("internal.build.bare")
 local logger = require("internal.build.logger")
+local RelayStart = require("internal.cosmic.relay_start")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -590,7 +592,7 @@ local function kept_out(r: Run, named?: string): {string}
     if real ~= nil then out[#out + 1] = Fs.dirname(real) end
   end
   -- The stored keys file sits beside the default config and may also be a symlink elsewhere.
-  local keys = Keys.path(r.io.env)
+  local keys = Factotum.path(r.io.env)
   local real_keys, _ = Fs.absolute(keys or "")
   if keys ~= nil and real_keys ~= nil then out[#out + 1] = real_keys end
   -- Block secret files named by the environment so no requested grant can open them. Files inside the working
@@ -2777,14 +2779,9 @@ local function mark_run(r: Run, mode: string): boolean
 end
 
 --- `cosmic agent key github`: signs in to GitHub by code and saves the sign-in to `path`. Uses the GitHub App with
---- client id `given`, the one already saved in `path`, or cosmic's own.
+--- client id `given`, or cosmic's own.
 local function github_key(r: Run, path: string, given?: string): integer
-  local kept, why = Keys.read(path)
-  if kept == nil then
-    r.complain("key: " .. tostring(why))
-    return bare.undone
-  end
-  local client = given or GithubSignIn.client(kept[Keys.GITHUB] or "") or GithubSignIn.CLIENT
+  local client = given or GithubSignIn.CLIENT
   if not GithubSignIn.is_client(client) then
     r.complain("key: --app takes the client id of a GitHub App, such as Iv23li... " ..
         "(one of yours from https://github.com/settings/apps, with device flow enabled and write access to Contents and Pull requests)")
@@ -2797,7 +2794,7 @@ local function github_key(r: Run, path: string, given?: string): integer
     r.complain("key: " .. tostring(refused) .. "; nothing is kept")
     return bare.undone
   end
-  local saved, unsaved = Keys.keep(path, Keys.GITHUB, got)
+  local saved, unsaved = Keys.change_sign_in(path, function(_: string): string return got end)
   if saved == nil then
     r.complain("key: " .. tostring(unsaved))
     return bare.undone
@@ -2807,10 +2804,10 @@ local function github_key(r: Run, path: string, given?: string): integer
       "\nThe agent's sandboxed tools cannot read it.\n"))
 end
 
---- `cosmic agent key [provider]`: saves a provider's key ([`Keys`]), clears it, or lists which keys are set when no
---- provider is given.
+--- `cosmic agent key [provider | host]`: adds the key of a provider or a host ([`Keys`]), deletes it, or lists which keys are
+--- set when no name is given.
 local function key(r: Run, got: Flags.Parsed): integer
-  local path = Keys.path(r.io.env)
+  local path = Factotum.path(r.io.env)
   if path == nil then
     r.complain("key: HOME is not set")
     return bare.undone
@@ -2818,26 +2815,68 @@ local function key(r: Run, got: Flags.Parsed): integer
   local provider = got.words[1]
   if provider == nil then
     if got.set["--clear"] == true then
-      r.complain("key: --clear needs one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github")
+      r.complain("key: --clear needs one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github, or a host")
       return bare.refused
     end
-    local kept, why = Keys.read(path)
+    local kept, why = Keys.listed(path)
     if kept == nil then
       r.complain("key: " .. tostring(why))
       return bare.undone
     end
+    local signed, unread = Keys.sign_in(path)
+    if signed == nil then
+      r.complain("key: " .. tostring(unread))
+      return bare.undone
+    end
+    local place = Keys.place(path)
+    local named: mut {string: boolean} = {}
+    for name, host in pairs(Keys.HOSTS) do
+      named[host] = name ~= Keys.GITHUB or kept[host] ~= "header"
+    end
+    local others: mut {string} = {}
+    for host in pairs(kept) do
+      if named[host] ~= true then others[#others + 1] = host end
+    end
+    table.sort(others)
     local lines: mut {string} = {}
     for _, name in ipairs(Keys.PROVIDERS) do
       local variable = assert(Keys.VARIABLES[name])
       lines[#lines + 1] = KeyWords.row(name, if (r.io.env(variable) or "") ~= "" then "set by " .. variable
-        elseif kept[name] ~= nil then "kept in " .. path else "" end)
+        elseif kept[Keys.HOSTS[name]!] ~= nil then "kept in " .. place else "" end)
     end
     lines[#lines + 1] = KeyWords.row(Keys.GITHUB, if (r.io.env("GITHUB_TOKEN") or "") ~= "" then "set by GITHUB_TOKEN"
       elseif (r.io.env("GITHUB_APP_CLIENT_ID") or "") ~= "" then "set by GITHUB_APP_CLIENT_ID"
-      elseif kept[Keys.GITHUB] ~= nil then "signed in, kept in " .. path else "" end)
+      elseif signed ~= "" then "signed in, kept in " .. path else "" end)
+    for _, host in ipairs(others) do
+      lines[#lines + 1] = KeyWords.row(host, "kept in " .. place)
+    end
     return bare.written(r.complain, r.io.out(table.concat(lines)))
   end
-  local variable = Keys.VARIABLES[provider]
+  local host = Keys.HOSTS[provider] or (if provider:find(".", 1, true) ~= nil then provider else nil end)
+  if host ~= nil and Keys.HOSTS[provider] == nil then
+    local name, unnamed = Factotum.name_of(host)
+    if name == nil then
+      r.complain("key: " .. tostring(unnamed))
+      return bare.refused
+    end
+    host = name
+  end
+  if host ~= nil and #got.words == 1 and got.set["--clear"] ~= true then
+    local kept, why = Keys.listed(path)
+    if kept == nil then
+      r.complain("key: " .. tostring(why))
+      return bare.undone
+    end
+    local there = kept[host] ~= nil
+    if provider == Keys.GITHUB then
+      local signed, _ = Keys.sign_in(path)
+      there = signed ~= "" or kept[host] == "header"
+    end
+    if there then
+      r.complain(KeyWords.there(provider))
+      return bare.undone
+    end
+  end
   if provider == Keys.GITHUB and #got.words == 1 and got.set["--clear"] ~= true then
     return github_key(r, path, got.values["--app"])
   end
@@ -2845,7 +2884,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     r.complain("key: --app is only for `key github`")
     return bare.refused
   end
-  if variable == nil or #got.words > 1 then
+  if host == nil or #got.words > 1 then
     r.complain(KeyWords.WANTS)
     return bare.refused
   end
@@ -2881,18 +2920,23 @@ local function key(r: Run, got: Flags.Parsed): integer
       trimmed = traded
     end
     given = trimmed
-    local fault = Keys.fault(provider, trimmed)
+    local unfit = if Keys.HOSTS[provider] == nil then RelayStart.secret_problem(trimmed) else "" end
+    local fault = if Keys.HOSTS[provider] ~= nil then Keys.fault(provider, trimmed) elseif unfit ~= "" then "it is " .. unfit else nil end
     if fault ~= nil then
       r.complain(KeyWords.refused(fault))
       return bare.undone
     end
   end
-  local kept, why = Keys.keep(path, provider, given)
+  local function changes(): (true) | (nil, Failure)
+    if given == nil then return Keys.delete(path, host) end
+    return Keys.add(path, host, given)
+  end
+  local kept, why = changes()
   if kept == nil then
     r.complain("key: " .. tostring(why))
     return bare.undone
   end
-  local said = if given == nil then KeyWords.FORGOTTEN else KeyWords.kept(provider, path) end
+  local said = if given == nil then KeyWords.FORGOTTEN else KeyWords.kept(provider, Keys.place(path)) end
   return bare.written(r.complain, r.io.out(said))
 end
 
@@ -3071,11 +3115,11 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 --- `path` first, because it holds the credential needed for the next refresh.
 local function github_token(path: string): (string) | (nil, Failure)
   -- Read without locking when nothing needs to be written; the directory may be read-only.
-  local now, _ = Keys.read(path)
-  local lasting = GithubSignIn.lasting(if now ~= nil then now[Keys.GITHUB] or "" else "" end)
+  local now, _ = Keys.sign_in(path)
+  local lasting = GithubSignIn.lasting(now or "")
   if lasting ~= nil then return lasting end
   local token = ""
-  local kept, why = Keys.change(path, Keys.GITHUB, function(before: string): (string) | (nil, Failure)
+  local kept, why = Keys.change_sign_in(path, function(before: string): (string) | (nil, Failure)
     local got, refused = GithubSignIn.fresh(before, { timeout_ns = Clock.seconds(10) })
     if got == nil then return nil, refused end
     token = got.token
@@ -3102,7 +3146,7 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
     end
     return { ...io, env = function(name: string): string? return handed[name] or io.env(name) end }
   end
-  local path = Keys.path(io.env)
+  local path = Factotum.path(io.env)
   if path == nil then return io end
   local unset, why = Keys.unset(path, io.env)
   if unset == nil then
@@ -3128,7 +3172,7 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
     asked = true
     local got, refused = github_token(path)
     if got == nil then
-      complain(tostring(refused) .. "; this run goes on without GitHub (cosmic agent key github signs in again)")
+      complain(tostring(refused) .. "; this run goes on without GitHub (cosmic agent key github --clear, then cosmic agent key github signs in again)")
     end
     token = got
     return got

@@ -13,7 +13,7 @@ local record AgentKeyWords
 end
 
 AgentKeyWords.FORGOTTEN = "Forgotten.\n"
-AgentKeyWords.WANTS = "key: expected one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github; cosmic prompts for the key so it stays out of shell history"
+AgentKeyWords.WANTS = "key: expected one of " .. table.concat(Keys.PROVIDERS, ", ") .. ", github, or a host such as api.example.com; cosmic prompts for the key so it stays out of shell history"
 AgentKeyWords.NONE_GIVEN = "key: no key was given"
 AgentKeyWords.WAITS = "\nWaiting until you finish. Press Ctrl-C to cancel."
 
@@ -39,6 +39,11 @@ end
 --- Returns the confirmation message after storing the key for `provider` in `place`.
 function AgentKeyWords.kept(provider: string, place: string): string
   return "Kept in " .. place .. ". It is sent only to " .. provider .. ". The agent's sandboxed tools cannot read it.\n"
+end
+
+--- Returns the refusal message when `name` has a key.
+function AgentKeyWords.there(name: string): string
+  return "key: " .. name .. " has a key already: run cosmic agent key " .. name .. " --clear to forget it first"
 end
 
 --- Returns the refusal message for `fault`.

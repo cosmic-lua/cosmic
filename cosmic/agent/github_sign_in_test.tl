@@ -39,7 +39,7 @@ local function test_ask_shows_the_code_and_waits_for_the_person()
   end))
   assert(#shown == 1 and shown[1] == "WDJB-MJHT https://github.com/login/device")
   assert(#sent == 4 and sent[4]!.body["device_code"] == "dc1")
-  assert(GithubSignIn.client(text) == CLIENT)
+  assert(assert(Json.decode_object(text))["client"] == CLIENT)
   assert(assert(GithubSignIn.fresh(text, fake({}, {}))).token == "ghu_one")
 end
 
@@ -104,7 +104,7 @@ local function test_fresh_makes_a_new_token_where_the_old_ends_soon()
   assert(GithubSignIn.lasting(text, 100000 - 7200) == "ghu_one" and GithubSignIn.lasting(text, 100000 - 300) == nil)
   assert(same.token == "ghu_one" and same.kept == text and #sent == 0)
   local new = assert(GithubSignIn.fresh(text, fake({ { status = 200, body = (TOKEN:gsub("one", "two")) } }, sent), 100000 - 300))
-  assert(new.token == "ghu_two" and new.kept ~= text and GithubSignIn.client(new.kept) == CLIENT)
+  assert(new.token == "ghu_two" and new.kept ~= text and assert(Json.decode_object(new.kept))["client"] == CLIENT)
   assert(sent[1]!.body["refresh_token"] == "ghr_one")
 end
 

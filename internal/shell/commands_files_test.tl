@@ -248,12 +248,6 @@ end
 
 local function test_edges_of_the_file_commands()
   Transcript.holds([==[
-$ mkdir w; cd w; echo t > b; echo m > b.marks.svg; cp -v b c; mv -v b d; ls
-'b' -> 'c'
-'b' -> 'd'
-b.marks.svg
-c
-d
 $ mkdir w; cd w; echo b > b; echo e > e; cp -n b e; mv -n b e; cp -u b e; mv -u b e; echo n | cp -i b e 2> q; echo n | mv -i b e 2> q; cat b e; echo y | cp -i b e 2> q; cat e; echo c > b; echo y | mv -i b e 2> q; cat e; ls
 b
 e

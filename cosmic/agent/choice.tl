@@ -7,7 +7,7 @@
 ---     local agent = Agent.new({ provider = on.provider, model = on.model, sign = on.sign, base_url = on.base_url, cwd = "." })
 ---
 --- It also stores the default model set by `cosmic agent model` for runs without `--model`. It is saved as
---- the line `agent: model NAME` in the `settings` file beside the keys ([`cosmic.agent.keys`]). The name uses the same
+--- the line `agent: model NAME` in the `settings` file beside the keys ([`Factotum.path`]). The name uses the same
 --- form as `--model`, so `opus` continues to track the latest Opus.
 ---
 ---     local path = assert(Choice.path(Env.get))
@@ -19,6 +19,7 @@
 local Anthropic = require("cosmic.agent.anthropic")
 local type Auth = require("cosmic.agent.auth")
 local ClaudeCode = require("cosmic.agent.claude_code")
+local Factotum = require("cosmic.service.factotum")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
@@ -199,9 +200,9 @@ function Choice.backend(env: function(string): string?, wanted: Choice.Wanted): 
   return { provider = api.provider, model = model, sign = assert(sign), base_url = api.base_url(env) }
 end
 
---- Returns the path to the settings file beside [`Keys.path`], or nil if [`Keys.path`] returns nil.
+--- Returns the path to the settings file beside [`Factotum.path`], or nil if [`Factotum.path`] returns nil.
 function Choice.path(env: function(string): string?): string?
-  local keys = Keys.path(env)
+  local keys = Factotum.path(env)
   return if keys == nil then nil else Fs.dirname(keys) .. "/settings" end
 end
 

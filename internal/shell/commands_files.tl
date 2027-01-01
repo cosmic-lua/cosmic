@@ -553,8 +553,7 @@ local function cp(command: Command): integer
     instead = if options:has("l") then "l" elseif options:has("s") then "s" else "" end,
   }
   for _, from in ipairs(froms) do
-    local target = if into then command:join(to, command:base(from)) else to end
-    copy(command, from, target, how, {})
+    copy(command, from, if into then command:join(to, command:base(from)) else to end, how, {})
   end
   return command.status
 end
