@@ -1,0 +1,16 @@
+name: probe fails once
+on:
+  push:
+    branches: [claude/probe-github-rerun]
+permissions: {}
+jobs:
+  once:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "attempt $GITHUB_RUN_ATTEMPT" && test "$GITHUB_RUN_ATTEMPT" != 1
+  good:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo good
