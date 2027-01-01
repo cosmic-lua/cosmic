@@ -190,6 +190,11 @@ local function test_a_guard_that_ends_no_wait()
     assert(guard:take() == signal)
   end
   assert(guard:count() == 3)
+  -- None is lost where several come before a take.
+  for _, signal in ipairs({ sys.SIGTERM, sys.SIGHUP, sys.SIGHUP }) do
+    assert(sys.kill(sys.getpid(), signal))
+  end
+  assert(guard:take() == sys.SIGHUP and guard:take() == sys.SIGHUP and guard:take() == sys.SIGTERM and guard:take() == 0)
   do
     local inner <close> = assert(Signal.guard())
     assert(Innermost.active() == inner)

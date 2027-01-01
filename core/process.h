@@ -542,6 +542,13 @@ COSMIC_SYSCALL(unguard_child_signals, 2);
 COSMIC_SYSCALL(child_signal_read, 1);
 
 /*
+ * --- How many times guards have caught `signal`, never reset.
+ * ---@param signal integer SIGHUP, SIGINT or SIGTERM
+ * ---@return integer count the count, or -1 where the signals are not counted apart (in a page), or for another signal
+ */
+COSMIC_SYSCALL(child_signal_count, 1);
+
+/*
  * --- The read end of the wake pipe, which becomes readable when a guard catches a signal, or -1 while no guard is open. Non-blocking and close-on-exec. The pipe is shared by every guard, and its bytes say only that the stamp may have moved: a reader drains it after it wakes, then compares the stamp with its own.
  * ---@return integer fd the descriptor, or -1
  */

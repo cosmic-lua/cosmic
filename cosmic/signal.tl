@@ -76,6 +76,9 @@ local function restore_guard(self: Guard): string, boolean, integer
   return "", last, owing
 end
 
+--- The signals of a guard, in the order that a take returns those that came together.
+local GUARDED <const> = { sys.SIGHUP, sys.SIGINT, sys.SIGTERM }
+
 --- SIGHUP, SIGINT and SIGTERM held for this process until it closes; see
 --- [`Signal.guard`].
 local class Guard is Innermost.Held
@@ -88,6 +91,8 @@ local class Guard is Innermost.Held
   mut _trouble: string
   --- The stamp as the guard opened, which [`count`] counts from.
   mut _opened: integer
+  --- How many of each signal were caught before it opened or have been taken, for a guard that only passes them on.
+  _taken: mut {integer: integer}
 
   --- Returns the last SIGHUP, SIGINT or SIGTERM caught, or 0 if none. The value is kept after the guard closes.
   function cancelled(self): integer
@@ -97,17 +102,27 @@ local class Guard is Innermost.Held
 
   --- Returns how many signals the guard has caught since it opened, regardless of how many times `take` was called.
   --- Use this to escalate shutdown on a second signal, since `take` keeps only the latest signal. A terminal hangup
-  --- counts once, even if it delivers SIGHUP twice. The count is kept after the guard closes.
+  --- counts once, even if it delivers SIGHUP twice, but not for a guard with `ends_waits = false`. The count is kept after the guard closes.
   function count(self): integer
     read_guard(self)
     return self.state.read // raw.SIGNAL_STAMP_UNIT - self._opened // raw.SIGNAL_STAMP_UNIT
   end
 
   --- Returns the last signal caught since the previous take, or 0 if none, and clears it. Use this to forward each
-  --- signal to a child.
+  --- signal to a child. A guard with `ends_waits = false` returns each signal that it caught, one a take, also if several came
+  --- between two takes: SIGHUP first, and SIGTERM last.
   function take(self): integer
     read_guard(self)
-    return Innermost.take_fresh(self.state)
+    local last = Innermost.take_fresh(self.state)
+    local taken = self._taken
+    if next(taken) == nil or self.state.closed then return last end
+    for _, signal in ipairs(GUARDED) do
+      if raw.child_signal_count(signal) > taken[signal]! then
+        taken[signal] = taken[signal]! + 1
+        return signal
+      end
+    end
+    return 0
   end
 
   --- Closes the guard. The last open guard to close restores the process's previous dispositions and delivers the
@@ -244,7 +259,14 @@ end
 
 --- A guard not yet open: [`opened`] opens it.
 local function make_guard(passes: boolean): Guard
-  local g: Guard = { state = Innermost.fresh_state(passes), _signal = 0, _trouble = "", _opened = 0 }
+  local taken: mut {integer: integer} = {}
+  -- In a page they are not counted apart, and the last one stands for all.
+  if passes and raw.child_signal_count(sys.SIGTERM) >= 0 then
+    for _, signal in ipairs(GUARDED) do
+      taken[signal] = raw.child_signal_count(signal)
+    end
+  end
+  local g: Guard = { state = Innermost.fresh_state(passes), _signal = 0, _trouble = "", _opened = 0, _taken = taken }
   return g
 end
 

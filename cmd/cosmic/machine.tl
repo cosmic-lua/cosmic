@@ -468,7 +468,8 @@ local function run(read: verb_spec.Read): integer
         return
       end
       status = Child.shell_status(result)
-      own_end = result.signal == nil or result.signal ~= guard:cancelled()
+      local signal = result.signal
+      own_end = guard:count() == 0 or (signal ~= sys.SIGHUP and signal ~= sys.SIGINT and signal ~= sys.SIGTERM)
       return
     end
     -- Also if there is one already: a machine in a machine has a client of its own.

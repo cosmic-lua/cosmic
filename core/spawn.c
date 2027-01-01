@@ -3110,6 +3110,9 @@ static const int guarded_signals[] = { SIGHUP, SIGINT, SIGTERM };
 #define GUARDED_COUNT ((int)(sizeof guarded_signals / sizeof guarded_signals[0]))
 static struct sigaction previous_guarded[GUARDED_COUNT];
 static bool guarded_caught[GUARDED_COUNT];
+/* How many of each were caught, never reset: two between two reads of the
+ * stamp show only the last there. */
+static _Atomic long long guarded_counts[GUARDED_COUNT];
 
 /* The last signal delivered wins: a SIGTERM after a Ctrl-C a supervised
    child handled must not be lost to the earlier one. Two pending
@@ -3126,6 +3129,9 @@ static void catch_child_cancel (int number) {
     }
     child_hangup_counted = 1;
   }
+  /* Before the stamp, so that who sees that move finds it counted. */
+  for (int i = 0; i < GUARDED_COUNT; i++)
+    if (guarded_signals[i] == number) atomic_fetch_add(&guarded_counts[i], 1);
   long long seen = atomic_load(&child_signal_stamp);
   long long next;
   do {
@@ -3322,6 +3328,15 @@ COSMIC_SYSCALL(child_signal_read, 1) {
   long long stamp = atomic_load(&child_signal_stamp);
   if (lua_toboolean(L, 1)) child_signal_read_to = stamp;
   lua_pushinteger(L, stamp);
+  return 1;
+}
+
+COSMIC_SYSCALL(child_signal_count, 1) {
+  lua_Integer number = luaL_checkinteger(L, 1);
+  long long count = -1;
+  for (int i = 0; i < GUARDED_COUNT; i++)
+    if (guarded_signals[i] == number) count = atomic_load(&guarded_counts[i]);
+  lua_pushinteger(L, count);
   return 1;
 }
 
