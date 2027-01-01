@@ -33,14 +33,14 @@
 ---   for up to an hour (`--keep-warm`). The API then keeps the conversation in its cache: each such request costs
 ---   0.05x of the conversation's input price (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc reports
 ---   each as a request event with `"warm": true`.
---- - `key [provider]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
----   sets none. It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
+--- - `key [name]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
+---   sets none. The name of a host, such as `api.example.com`, keeps a key that the programs of `cosmic machine` can use
+---   there ([`cosmic.service.factotum`]). It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
 ---   `key openrouter` also prints a sign-in page and accepts the code from that page instead of a key. The key goes
----   to `~/.config/cosmic/agent-keys.json`, which you alone can read and the sandboxed tools cannot.
----   `--clear` forgets it. With no
----   provider, it says which keys are set. `key github` signs in to GitHub using cosmic's GitHub App: enter the shown
+---   to `~/.config/cosmic/keys.db`, which you alone can read and the sandboxed tools cannot. A new key does not replace
+---   the one that is there: `--clear` forgets that one first. With no name, it says which keys are set. `key github` signs in to GitHub using cosmic's GitHub App: enter the shown
 ---   code on GitHub's page and choose the App's repositories at the address it prints. `--app ID` signs in with your
----   own App using that client id, and later sign-ins reuse it until `--clear`. A run keeps its starting token.
+---   own App using that client id. A run keeps its starting token.
 ---   GitHub expires that token after 1 to 8 hours unless the App's "Expire user authorization tokens" is off.
 --- - `model [name]` sets the default model for new sessions, using any name `--model` takes. With no name, it lists
 ---   the models for providers with a key set, marking the default with `*`. `--clear` clears the choice in
@@ -268,8 +268,8 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
-    key = { about = "keep a provider's API key (anthropic, openai, gemini, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
-      usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
+    key = { about = "keep the API key of a provider (anthropic, openai, gemini, openrouter) or a host, asked for and not shown, or sign in to github; with none, say which are set",
+      usage = "[--clear] [--app id] [name]", spec = { ["--clear"] = { about = "forget the kept key" },
         ["--app"] = { value = "id", about = "sign in with this GitHub App client id instead of cosmic's" } } },
     model = { about = "choose the model for fresh sessions, using a name --model accepts; with none, list models that have a key",
       usage = "[--clear | --json | name]", spec = { ["--clear"] = { about = "forget the choice" },

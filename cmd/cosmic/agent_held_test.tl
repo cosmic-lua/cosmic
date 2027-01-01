@@ -86,7 +86,7 @@ end
 local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
   local key <const> = "sk-ant-0123456789abcdef"
   local base = assert(Fs.absolute(searchable.open(tmp)))
-  assert(Keys.keep(base .. "/home/.config/cosmic/agent-keys.json", "anthropic", key))
+  assert(Keys.add(base .. "/home/.config/cosmic/keys.db", "api.anthropic.com", key))
   local bodies: mut {string} = {}
   local signed: mut {string} = {}
   local replies: {Json.Value} = {

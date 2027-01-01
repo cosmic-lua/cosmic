@@ -3,7 +3,7 @@
 --- branches and open pull requests as the user without creating a token by hand.
 ---
 --- Only the App's client id is needed; it is not a secret, and [`GithubSignIn.CLIENT`] is cosmic's own App. The
---- sign-in result is stored with the client id as a single string beside the API keys ([`cosmic.agent.keys`]). A
+--- sign-in result is stored with the client id as a single string with the API keys ([`cosmic.agent.keys`]). A
 --- token lasts 8 hours, and [`GithubSignIn.fresh`] refreshes it. If the App's setting "Expire user authorization
 --- tokens" is off, the token does not expire.
 ---
@@ -53,13 +53,6 @@ function GithubSignIn.is_client(text: string): boolean
   return #text >= 8 and #text <= 100 and text:find("^[%w.]+$") ~= nil
 end
 
---- Returns the App client id from `kept` (the string returned by [`GithubSignIn.ask`]), or nil if `kept` is not a
---- sign-in.
-function GithubSignIn.client(kept: string): string?
-  local held, _ = Json.decode_object(kept)
-  return Json.string_of(held and held["client"])
-end
-
 --- Signs in with the App `client` and returns the sign-in string to store. Calls `show` with the code and
 --- verification URL, then waits until the user completes sign-in or the code expires (15 minutes). Calls `goes_on`
 --- before and after each poll; if it fails, the wait ends.
@@ -83,7 +76,7 @@ end
 
 --- Returns a token from `kept` (returned by [`GithubSignIn.ask`]) for use at `now` (Unix seconds, or the current time
 --- if nil). Reuses the stored token if it has at least an hour left; otherwise refreshes it. Refreshing consumes the
---- refresh token in `kept`, so call this while no other process can ([`Keys.change`]) and save the returned `kept`
+--- refresh token in `kept`, so call this while no other process can ([`Keys.change_sign_in`]) and save the returned `kept`
 --- before using the token.
 function GithubSignIn.fresh(kept: string, opts: GithubDevice.Options, now?: integer): (GithubSignIn.Fresh) | (nil, Failure)
   local held, _ = Json.decode_object(kept)

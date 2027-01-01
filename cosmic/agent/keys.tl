@@ -1,71 +1,106 @@
 --- @public
---- API keys stored by `cosmic agent key` for runs whose environment does not set them. They live in agent-keys.json
---- beside the agent's MCP config, in a directory not granted to the agent's tools ([`cosmic.agent.policy`]), readable
---- only by the user.
+--- The person's keys ([`cosmic.service.factotum`]), as `cosmic agent` uses them if its environment sets none. `cosmic agent
+--- key` adds and deletes them. They are in `keys.db` beside the agent's MCP config, in a directory that is not granted to the
+--- agent's tools ([`cosmic.agent.policy`]), and only the person can read the file.
 ---
---- A run loads these keys at startup and uses each as if its environment variable were set ([`Keys.VARIABLES`]),
---- sending it only to its provider's API. The keys are not placed in the environment, so child programs do not
---- inherit them. With `--sandbox off`, tools run with the user's permissions and can read the file. Environment
---- variables take precedence over stored keys.
+--- A run loads the keys of the model providers as it starts, and uses each as if its environment variable were set
+--- ([`Keys.VARIABLES`]). It sends a key only to its provider's API. The keys are not placed in the environment, so child
+--- programs do not inherit them. With `--sandbox off`, tools run with the user's permissions and can read the file.
+--- Environment variables take precedence over the kept keys.
 ---
----     local path = assert(Keys.path(Env.get))
----     assert(Keys.keep(path, "openai", "sk-..."))
+--- A program of `cosmic machine` has the keys as files ([`Keys.FILES`]), and gets no secret: it sends `key:HOST`, and the
+--- machine puts the key in.
+---
+---     local path = assert(Factotum.path(Env.get))
+---     assert(Keys.add(path, "api.openai.com", "sk-..."))
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
-local Defer = require("cosmic.defer")
+local Factotum = require("cosmic.service.factotum")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local sys = require("cosmic.sys")
+local Poll = require("cosmic.poll")
+local String = require("cosmic.string")
 
 local record Keys
   --- Environment variable name for each provider's key.
   VARIABLES: {string: string}
+  --- The host that each provider's key is for. That of GitHub has its sign-in.
+  HOSTS: {string: string}
   --- Providers, in default selection order.
   PROVIDERS: {string}
-  --- Key name under which GitHub sign-in credentials are stored ([`cosmic.agent.github_sign_in`]); not a model
-  --- provider.
+  --- Name of the GitHub sign-in ([`cosmic.agent.github_sign_in`]); not a model provider.
   GITHUB: string
+  --- Where a program of `cosmic machine` has the keys as files.
+  FILES: string
 end
 
 Keys.PROVIDERS = { "anthropic", "openai", "gemini", "openrouter" }
 Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", gemini = "GEMINI_API_KEY",
   openrouter = "OPENROUTER_API_KEY", github = "GITHUB_TOKEN" }
+Keys.HOSTS = { anthropic = "api.anthropic.com", openai = "api.openai.com", gemini = "generativelanguage.googleapis.com",
+  openrouter = "openrouter.ai", github = "github.com" }
 Keys.GITHUB = "github"
+Keys.FILES = "/mnt/factotum"
 
---- Returns the path to the keys file in the user's configuration directory from `env`, or nil if `env` has no home
---- directory.
-function Keys.path(env: function(string): string?): string?
-  local base = env("XDG_CONFIG_HOME") or ""
-  if base:sub(1, 1) ~= "/" then
-    local home = env("HOME") or ""
-    if home:sub(1, 1) ~= "/" then return nil end
-    base = home .. "/.config"
-  end
-  return base .. "/cosmic/agent-keys.json"
+--- Returns whether this program has the keys as files.
+local function has_files(): boolean
+  return Fs.stat(Keys.FILES .. "/ctl") ~= nil
 end
 
---- Returns the keys in `path` by provider, or an empty table if `path` does not exist. Fails if `path` cannot be read
---- or others can read it.
-function Keys.read(path: string): (mut {string: string}) | (nil, Failure)
-  local keys: mut {string: string} = {}
+--- Returns where [`Keys.add`] keeps a key: [`Keys.FILES`], or the database `path`.
+function Keys.place(path: string): string
+  return if has_files() then Keys.FILES else path end
+end
+
+--- Calls `work` with the keys in the database `path`, and closes them. Returns nil and a Failure if the database cannot be
+--- opened, or if `work` does.
+local function with(path: string, work: function(Factotum.Keys): (true) | (nil, Failure)): (true) | (nil, Failure)
+  local trouble: Failure? = nil
+  Poll.within(function()
+    local keys, why = Factotum.open(path)
+    if keys == nil then
+      trouble = why
+      return
+    end
+    local done, undone = work(keys)
+    if done == nil then trouble = undone end
+    local closed, unclosed = keys:close()
+    if closed == nil then trouble = trouble or unclosed end
+  end)
+  local why = trouble
+  if why ~= nil then return nil, Failure.within(why, path) end
+  return true
+end
+
+--- Returns the hosts that have a key, each with the `proto` of the key. They come from [`Keys.FILES`] in a program that has
+--- them, and else from the database `path`, which need not exist. Returns nil and a Failure if neither can be read.
+function Keys.listed(path: string): ({string: string}) | (nil, Failure)
+  local out: mut {string: string} = {}
+  if has_files() then
+    local text, unread = Fs.read(Keys.FILES .. "/ctl")
+    if text == nil then return nil, unread end
+    for line in String.lines(text) do
+      local key, _ = Json.decode_object(line:match("^key (.*)$") or "")
+      local host, proto = Json.string_of(key and key["host"]), Json.string_of(key and key["proto"])
+      if host ~= nil and proto ~= nil then out[host] = proto end
+    end
+    return out
+  end
   local status, why = Fs.status(path)
   if status == nil then return nil, why end
-  local stat = status.stat
-  if stat == nil then return keys end
-  if (stat.mode & 0x3f) ~= 0 then
-    return nil, Failure.new(path .. " may be read by others: chmod 600 it, and make new keys if others were there")
-  end
-  local text, read_why = Fs.read(path)
-  if text == nil then return nil, read_why end
-  local held, bad = Json.decode_object(text)
-  if held == nil then return nil, Failure.within(bad, path) end
-  for provider, _ in pairs(Keys.VARIABLES) do
-    local key = held[provider]
-    if key is string and key ~= "" then keys[provider] = key end
-  end
-  return keys
+  if not status.exists then return out end
+  local done, undone = with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+    local found, unfound = keys:hosts()
+    if found == nil then return nil, unfound end
+    for _, one in ipairs(found) do
+      out[one.host] = one.proto
+    end
+    return true
+  end)
+  if done == nil then return nil, undone end
+  return out
 end
 
 --- Returns a reason if `key` is not valid for `provider`, or nil. Each provider's keys have a distinct prefix, so a
@@ -86,59 +121,100 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
---- How long a change waits for another process's lock: a change that contacts GitHub can take several seconds.
-local LOCK_MS <const> = 30000
-
---- Updates `provider`'s key in `path` using `change`, which receives the current key (or "" if none). Stores the
---- returned key, or removes it if `change` returns "". Holds a lock file beside `path` so no other process changes
---- the file meanwhile.
-function Keys.change(path: string, provider: string, change: function(kept: string): (string) | (nil, Failure)):
-    (true) | (nil, Failure)
-  local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
-  if made == nil then return nil, made_why end
-  local fd, no_lock, lock_errno = sys.open(path .. ".lock", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
-  if fd == nil then return nil, Failure.of_errno(lock_errno, no_lock, path .. ".lock") end
-  local _lock <close> = Defer.new(function() local _, _ = sys.close(fd) end)
-  local locked, busy, busy_errno = sys.flock(fd, "exclusive", LOCK_MS)
-  if not locked then
-    return nil, Failure.of_errno(busy_errno, "another process is changing the keys: " .. tostring(busy), path .. ".lock")
+--- Adds `key` for `host`, by [`Keys.FILES`] in a program that has them, and else in the database `path`. Returns nil and a
+--- Failure if the host has a key, or if the key cannot be kept.
+function Keys.add(path: string, host: string, key: string): (true) | (nil, Failure)
+  if has_files() then
+    local line, why = Json.encode({ proto = "header", host = host, ["!key"] = key })
+    if line == nil then return nil, why end
+    return Fs.write(Keys.FILES .. "/ctl", "key " .. line .. "\n")
   end
-  local keys, why = Keys.read(path)
-  if keys == nil then return nil, why end
-  local had = keys[provider] or ""
-  local key, refused = change(had)
-  if key == nil then return nil, refused end
-  if key == had then return true end
-  if key ~= "" then keys[provider] = key else keys[provider] = nil end
-  local rows: mut {string: Json.Value} = {}
-  for name, held in pairs(keys) do
-    rows[name] = held
-  end
-  local text, text_why = Json.encode(rows)
-  if text == nil then return nil, text_why end
-  -- Write the symlink's target, not the link itself, so a removed key is gone from the target file.
-  local real, _ = Fs.absolute(path)
-  return Fs.save(real or path, text .. "\n", 0x180)
-end
-
---- Stores `key` for `provider` in `path`, or removes the stored key if `key` is nil.
-function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
-  return Keys.change(path, provider, function(_: string): (string) | (nil, Failure)
-    return key or ""
+  return with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+    return keys:add(host, key)
   end)
 end
 
---- Returns environment variables for the keys in `path` whose provider has no credential in `env`. For GitHub, the
---- value is the stored credential, which [`GithubSignIn.fresh`] turns into a token.
+--- Deletes what the database `path` has for `host`, if anything. Returns nil and a Failure if the database cannot be changed,
+--- or if the key is in the database of another computer, which only [`Keys.FILES`] reaches.
+function Keys.delete(path: string, host: string): (true) | (nil, Failure)
+  local status, why = Fs.status(path)
+  if status == nil then return nil, why end
+  if status.exists then
+    local gone, kept = with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+      local was, unchanged = keys:delete(host)
+      if was == nil then return nil, unchanged end
+      return true
+    end)
+    if gone == nil then return nil, kept end
+  end
+  if not has_files() then return true end
+  local left, unread = Keys.listed(path)
+  if left == nil then return nil, unread end
+  if left[host:lower()] ~= nil then
+    return nil, Failure.new("a program of this machine cannot delete the key for " .. host .. ": run this command outside of the machine")
+  end
+  return true
+end
+
+--- Returns the GitHub sign-in that the database `path` has ([`GithubSignIn.ask`]), or "" if there is none.
+function Keys.sign_in(path: string): (string) | (nil, Failure)
+  local status, why = Fs.status(path)
+  if status == nil then return nil, why end
+  if not status.exists then return "" end
+  local held = ""
+  local done, undone = with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+    local state, unread = keys:sign_in(Keys.HOSTS["github"]!)
+    if state == nil then return nil, unread end
+    if state ~= false then held = state end
+    return true
+  end)
+  if done == nil then return nil, undone end
+  return held
+end
+
+--- Puts what `change` returns in place of the GitHub sign-in in the database `path`. `change` receives the one that is there,
+--- or "". No other process changes the keys meanwhile.
+function Keys.change_sign_in(path: string, change: function(kept: string): (string) | (nil, Failure)): (true) | (nil, Failure)
+  return with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+    return keys:change_sign_in(Keys.HOSTS["github"]!, function(kept: string | false): (string) | (nil, Failure)
+      return change(if kept == false then "" else kept end)
+    end)
+  end)
+end
+
+--- Returns environment variables for the kept keys whose provider has no credential in `env`. In a program that has
+--- [`Keys.FILES`], the value of a model provider's variable is `key:HOST`. For GitHub, the value is the sign-in in the database
+--- `path`, which [`GithubSignIn.fresh`] turns into a token.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
-  local keys, why = Keys.read(path)
-  if keys == nil then return nil, why end
+  local listed, why = Keys.listed(path)
+  if listed == nil then return nil, why end
   local out: mut {string: string} = {}
-  for provider, key in pairs(keys) do
-    local name = assert(Keys.VARIABLES[provider])
-    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(name) or "") ~= "" or
-        (provider == Keys.GITHUB and (env("GITHUB_APP_CLIENT_ID") or "") ~= "") end
-    if not signed then out[name] = key end
+  local names: mut {string} = {}
+  for _, provider in ipairs(Keys.PROVIDERS) do
+    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(Keys.VARIABLES[provider]!) or "") ~= "" end
+    if not signed and listed[Keys.HOSTS[provider]!] == "header" then
+      names[#names + 1] = provider
+    end
+  end
+  if has_files() then
+    for _, provider in ipairs(names) do
+      out[Keys.VARIABLES[provider]!] = "key:" .. Keys.HOSTS[provider]!
+    end
+  elseif #names > 0 then
+    local done, undone = with(path, function(keys: Factotum.Keys): (true) | (nil, Failure)
+      for _, provider in ipairs(names) do
+        local key, unread = keys:find(Keys.HOSTS[provider]!)
+        if key == nil then return nil, unread end
+        if key ~= false then out[Keys.VARIABLES[provider]!] = key end
+      end
+      return true
+    end)
+    if done == nil then return nil, undone end
+  end
+  if (env("GITHUB_TOKEN") or "") == "" and (env("GITHUB_APP_CLIENT_ID") or "") == "" then
+    local sign_in, unread = Keys.sign_in(path)
+    if sign_in == nil then return nil, unread end
+    if sign_in ~= "" then out["GITHUB_TOKEN"] = sign_in end
   end
   return out
 end
