@@ -610,6 +610,10 @@ local class FakeClient is Control.Client
     elseif opts.auth_key ~= nil then
       world.registers[#world.registers + 1] = "auth"
       if opts.auth_key ~= GOOD_KEY then
+        -- Headscale answers with a status.
+        if opts.auth_key == "tskey-auth-401" then
+          return nil, Failure.coded("tailnet.control: POST /machine/register answered 401: no tskey-auth-401", 401)
+        end
         return nil, Failure.coded("tailnet.control: control refused the registration: bad key", Control.REFUSED)
       end
     else
@@ -1574,6 +1578,7 @@ end
 --- A stored key that control refuses, or that cannot be read, leaves the login to a person.
 local function test_a_stored_key_that_is_refused_leaves_the_login_url()
   for _, case in ipairs({ { key = "tskey-auth-old", said = "the stored auth key is refused", registers = "auth,none,followup" },
+      { key = "tskey-auth-401", said = "answered 401: no KEY", registers = "auth,none,followup" },
       { key = "", said = "the stored auth key cannot be read: locked", registers = "none,followup" } }) do
     local world = new_world()
     local urls: mut {string} = {}

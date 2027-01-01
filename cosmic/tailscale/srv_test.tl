@@ -187,18 +187,42 @@ local function test_the_events_tell_what_changed(tmp: string)
 end
 
 --- What the control of a tailscaled asks it for.
+--- The events of a tailscaled that says nothing until it is `ready`.
+local class Later is Stream.Reader
+  ready: function(): boolean
+  mut told: boolean
+
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    if self.told then return false end
+    while not self.ready() do
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if slept == nil then return nil, why end
+    end
+    self.told = true
+    return '{"Version":"1.106.6"}\n'
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- What tailscaled starts with for a stored key: all its settings, with the server that the key is for.
+local PREFS <const> = '{"ControlURL":"https://controlplane.tailscale.com","CorpDNS":true,"ExitNodeID":"","Hostname":"desk","RouteAll":false,"RunSSH":false,"ShieldsUp":false,"WantRunning":true}'
+
 local function test_the_tailscaled_of_this_computer(tmp: string)
   local asked: mut {string} = {}
   local state, login, exit, control = "NeedsLogin", "", "", ""
   local trouble = ""
   local kept: string | false = false
+  local keyless = false
   local socket, at = tmp .. "/s.sock", tmp .. "/tailnet"
   local function client()
     local directory <close> = assert(Directory.serve(at, Files.tree(Files.daemon(function(): (Tailscale.Client) | (nil, Failure)
       return Tailscale.connect({ socket = socket })
     end, function(server: string): string | false
       return if server == "https://controlplane.tailscale.com" then kept else false end
-    end))))
+    end, Clock.ms(50)))))
     assert(not directory.closed)
     same(table.concat(assert(Fs.list(at)), " "), "README ctl event login peers services status")
     assert(Fs.write(at .. "/ctl", "up name=desk"))
@@ -218,6 +242,11 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     assert(Fs.write(at .. "/ctl", "up"))
     same(Fs.read(at .. "/login"), "https://login.example/a/2\n")
     assert(compact(at .. "/status"):find("the stored auth key is not used: the key is not valid", 1, true) ~= nil)
+    -- tailscaled tells of no error if the server refuses by an HTTP status.
+    kept, login = "tskey-silent", ""
+    assert(Fs.write(at .. "/ctl", "up"))
+    same(Fs.read(at .. "/login"), "https://login.example/a/2\n")
+    assert(compact(at .. "/status"):find("the server did not take it in time", 1, true) ~= nil)
     login = ""
     assert(Fs.write(at .. "/ctl", "up authkey="))
     assert(compact(at .. "/status"):find("the stored auth key", 1, true) == nil)
@@ -248,6 +277,10 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
         return { status = 200, body = assert(Json.encode({ Version = "1.106.6", BackendState = state, AuthURL = login, Self = mack, TailscaleIPs = Json.array({}),
           Health = Json.null, MagicDNSSuffix = "tail1.ts.net", Peer = { a = mack } })) }
       end
+      if what == "watch-ipn-bus" and kept == "tskey-silent" and login == "" then
+        local later: Later = { ready = function(): boolean return login ~= "" end, told = false, skip = nil }
+        return { status = 200, body = later }
+      end
       if what == "watch-ipn-bus" then
         local said = if trouble ~= "" then { ErrMessage = trouble } else { Version = "1.106.6" } end
         return { status = 200, body = assert(Json.encode_any(said)) .. "\n" }
@@ -260,7 +293,10 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
       local line = request.method .. " " .. what .. " " .. (if body == "" then "{}" else assert(Json.canonical(body)) end)
       asked[#asked + 1] = line
       if line == 'POST start {"AuthKey":""}' then trouble = "" end
-      if what == "login-interactive" and trouble == "" then login = "https://login.example/a/2" end
+      if what == "start" then keyless = line == 'POST start {"AuthKey":""}' end
+      if what == "login-interactive" and trouble == "" and keyless then
+        login = "https://login.example/a/2"
+      end
       if what == "logout" then return { status = 403, body = '{"Error":"access denied"}\n' } end
       return { status = 200, body = "{}" }
     end,
@@ -275,7 +311,12 @@ local function test_the_tailscaled_of_this_computer(tmp: string)
     'POST start {"AuthKey":"tskey-1"}',
     "POST login-interactive {}",
     'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
-    'POST start {"AuthKey":"tskey-kept"}',
+    'POST start {"AuthKey":"tskey-kept","UpdatePrefs":' .. PREFS .. "}",
+    "POST login-interactive {}",
+    'POST start {"AuthKey":""}',
+    "POST login-interactive {}",
+    'PATCH prefs {"WantRunning":true,"WantRunningSet":true}',
+    'POST start {"AuthKey":"tskey-silent","UpdatePrefs":' .. PREFS .. "}",
     "POST login-interactive {}",
     'POST start {"AuthKey":""}',
     "POST login-interactive {}",

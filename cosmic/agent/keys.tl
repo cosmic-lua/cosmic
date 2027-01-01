@@ -131,8 +131,8 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
---- Adds `key` for `host` ([`Factotum.TAILSCALE`] takes an auth key), by [`Keys.FILES`] in a program that has them, and else in the database `path`. Returns nil and a
---- Failure if the host has a key, or if the key cannot be kept.
+--- Adds `key` for `host`, by [`Keys.FILES`] in a program that has them, and else in the database `path`. That for
+--- [`Factotum.TAILSCALE`] is an auth key. Returns nil and a Failure if the host has a key, or if the key cannot be kept.
 function Keys.add(path: string, host: string, key: string): (true) | (nil, Failure)
   local proto = if host == Factotum.TAILSCALE then "tailnet" else "header" end
   if has_files() then

@@ -99,7 +99,7 @@ end
 
 local function test_an_auth_key_is_only_for_its_control_server(tmp: string)
   served(tmp, function(keys: Factotum.Keys, at: string)
-    assert(Fs.write(at .. "/ctl", 'key {"proto":"tailnet","host":"controlplane.tailscale.com","!key":"tskey-auth-1"}\n'))
+    assert(Fs.write(at .. "/ctl", 'key {"proto":"tailnet","host":"login.tailscale.com","!key":"tskey-auth-1"}\n'))
     assert(Fs.write(at .. "/ctl", 'key {"proto":"tailnet","host":"head.example:8443","!key":"own"}\n' .. line("a.example", "sk-a")))
     assert(assert(Fs.read(at .. "/ctl")):find('{"proto":"tailnet","host":"controlplane.tailscale.com","!key":null}', 1, true) ~= nil)
     local cases: {string: string | false} = { ["https://controlplane.tailscale.com"] = "tskey-auth-1", ["https://login.tailscale.com/"] = "tskey-auth-1",

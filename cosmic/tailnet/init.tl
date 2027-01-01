@@ -131,6 +131,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Store = require("cosmic.tailnet.store")
 local type Stream = require("cosmic.stream")
+local String = require("cosmic.string")
 local TailKey = require("cosmic.tailnet.key")
 local TsNode = require("cosmic.tailscale.node")
 local Time = require("cosmic.time")
@@ -916,7 +917,7 @@ local class Node is WebTailnet.Node
 
   --- Internal: connects to control and registers the node key before `deadline` (or with no deadline when nil). If a
   --- person must visit a login URL, waits until `person_deadline`, retrying on a new connection with backoff while
-  --- responses lapse. Before a URL arrives, any failure ends the login; after one, only a refusal, cancellation,
+  --- responses lapse. Before a URL arrives, any failure ends the login, except that control refuses the stored key; after one, only a refusal, cancellation,
   --- close, or `person_deadline` does. Tailscale's control can end a followup wait with 410 "auth path not found" as
   --- the person approves, or return the same login URL; a plain register with the same key then returns either a
   --- registered node or a login URL.
@@ -1038,8 +1039,9 @@ local class Node is WebTailnet.Node
             return ended(Failure.cancelled("tailnet: the node closed"))
           end
           resumed = true
-        elseif why.code == Control.REFUSED and stored ~= nil and not self.enrolled and not self.closed then
-          self.log("the stored auth key is refused, so a person adds this node: " .. why.message)
+        elseif stored ~= nil and not self.closed and why.kind == "library" and not lapsed(why) then
+          -- Control could repeat the key.
+          self.log("the stored auth key is refused, so a person adds this node: " .. table.concat(String.split(why.message, stored!), "KEY"))
           stored = nil
         elseif told == "" or self.closed or not lapsed(why) then
           return ended(why)

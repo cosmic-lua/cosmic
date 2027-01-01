@@ -81,7 +81,8 @@ To join a tailnet without a sign-in, add a reusable auth key for its control ser
 
   echo 'key {"proto":"tailnet","host":"controlplane.tailscale.com","!key":"tskey-auth-..."}' > ctl
 
-The line up in /net/tailnet/ctl and the command cosmic tailscale then use it if the computer needs to sign in.
+The line up in /net/tailnet/ctl then uses it if the computer needs to sign in. So does cosmic tailscale,
+but not in a machine with a disk of its own.
 Any program that can write up can then join, and no person approves it. key:HOST does not use this key.
 
 To use a key, send key:HOST in place of it, over https, to that host alone:
@@ -467,6 +468,7 @@ local class Keys
     local name, unfit = checked(host, secret)
     if name == nil then return nil, unfit end
     if secret == "" then return nil, Failure.new("the secret is empty") end
+    if proto == "tailnet" and name == TAILSCALE_TOO then name = TAILSCALE end
     local done, undone = self:changes(function(): (true) | (nil, Failure)
       local taken, unread = self:taken(name)
       if taken == nil then return nil, unread end
