@@ -50,7 +50,8 @@ local function run(shell: Shells.Shell, line: string): string?
   end
   for i = 2, #words do
     local word = words[i]!
-    local whole = word:sub(1, 1) == "/" or (name == "mount" and (i == 4 or (i == 2 and word:find("://", 1, true) ~= nil)))
+    local option = name == "bind" and word:sub(1, 1) == "-"
+    local whole = option or word:sub(1, 1) == "/" or (name == "mount" and (i == 4 or (i == 2 and word:find("://", 1, true) ~= nil)))
     if not whole then return "`" .. word .. "` is not an absolute path: begin it with /" end
   end
   return if shell:invoke(words, true) ~= 0 then "" else nil end

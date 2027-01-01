@@ -71,6 +71,17 @@ local function test_a_socket_is_mounted_for_a_part_of_the_shell(tmp: string)
   end)
 end
 
+local function test_served_files_in_a_union(tmp: string)
+  Poll.run(function()
+    local _ <close> = assert(Directory.listen(Net.unix(tmp .. "/s"), tree()))
+    assert(Fs.mkdirs(tmp .. "/own"))
+    assert(Fs.write(tmp .. "/own/plan", "mine\n"))
+    same(sh(tmp, "mount s n; bind -a own n; ls n; cat n/plan n/notes/car"), "notes\nplan\nmine\nfirst\n0")
+    same(sh(tmp, "mount s n; bind -bc own n; ls n; cat n/plan n/notes/car; echo new > n/more; ls own; rm n/more"),
+      "notes\nplan\nmine\nfirst\nmore\nplan\n0")
+  end)
+end
+
 local function test_a_websocket_is_mounted(tmp: string)
   local troubles = assert(Server.serving({
     handle = function(request: Server.Request): Server.Reply

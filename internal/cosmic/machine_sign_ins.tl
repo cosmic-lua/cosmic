@@ -9,6 +9,7 @@ local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Net = require("cosmic.net")
 local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
@@ -53,6 +54,8 @@ end
 local record Spec
   --- The PEM of what the certificates of the service are verified against; nil in a page, whose browser verifies them.
   trust?: string
+  --- Connects to the service; nil in a page.
+  dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
   --- Returns the key for a host now.
   key: function(host: string): string?
   --- Keeps `key` for the host, or none with nil, and has the client store it with `state`.
@@ -126,7 +129,7 @@ local class SignIn
     -- Not every service has a hybrid key exchange yet.
     local got, why = Oauth.post("https://" .. to.host .. to.path, fields, { timeout_ns = ANSWER_NS, classical = true,
       request = if trust == nil then nil else function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-        return Http.request(method, url, { ...how, roots = "none", ca = trust })
+        return Http.request(method, url, { ...how, roots = "none", ca = trust, dial = self.spec.dial })
       end end })
     if got == nil then return nil, why end
     if got.status >= 500 or got.status == 429 then
@@ -204,8 +207,9 @@ local class SignIn
     if self.turn:acquire() ~= nil then self.turn:release() end
   end
 
-  --- Sees a request to `host` first ([`Credential.To`]).
-  function first(self, host: string, asked: Credential.Asked): Credential.Answer?
+  --- Sees a request to `host` first ([`Credential.To`]). With `other`, the host has a key that is not of this sign-in and that
+  --- the client is not told.
+  function first(self, host: string, asked: Credential.Asked, other?: boolean): Credential.Answer?
     if asked.method == "POST" then
       for _, one in ipairs({ self.code, self.token }) do
         if host == one.host and asked.path == one.path then
@@ -213,7 +217,7 @@ local class SignIn
         end
       end
     end
-    if host ~= self.host or not named(asked.headers["authorization"] or "", "key:" .. host) then
+    if other == true or host ~= self.host or not named(asked.headers["authorization"] or "", "key:" .. host) then
       return nil
     end
     local key = self.spec.key(host)
