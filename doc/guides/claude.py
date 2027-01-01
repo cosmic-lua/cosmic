@@ -668,7 +668,7 @@ class Talk:
             raise
 
     def status(self):
-        state = "idle" if not self.worker else "asking" if self.questions else "busy"
+        state = "idle" if not self.worker else "waits" if self.questions else "works"
         return encoded({"state": state, "turn": self.turn, "waiting": len(self.waiting)}).decode() + "\n"
 
     def ctl(self):
@@ -1465,7 +1465,7 @@ An agent that answers texts: each conversation with it is a folder.
                  kept from the first setting, file or text on. Without one, it is gone when the service ends
     archive/     the conversations that `archive` took out of the listing. `ID/` has their files too
     ID/ctl       the settings and the commands
-    ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `turn` is the
+    ID/status    a JSON object. `state` is `idle`, `works`, or `waits` while a call waits for a yes. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn
     ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `by`. A later read gives
                  the answer to the last text of that name, so writers that share a conversation do not get each
