@@ -48,7 +48,7 @@
 ---
 --- A program has a service of this computer by its path: `mount ~ann/.local/state/cosmic/srv/notes.sock /n/notes`. In a machine with a
 --- disk, `~` alone is the disk. A machine with no disk that starts in another one has the services of that one, but for `draw`. With `--serve` it
---- has its own.
+--- has its own, also its keys.
 ---
 --- `cosmic machine --name lab services.tl` starts the machine `lab`. It owns the directory `~/.local/state/cosmic/machines/lab`, which is made
 --- if it does not exist, and all words are the first program:

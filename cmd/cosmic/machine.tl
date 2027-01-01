@@ -15,6 +15,7 @@ local Fs = require("cosmic.fs")
 local type FsSrv = require("cosmic.fs.srv")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
+local Mounts = require("internal.cosmic.mounts")
 local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
 local Programs = require("cosmic.proc.srv")
@@ -493,7 +494,8 @@ local function run(read: verb_spec.Read): integer
     -- Before the home changes, as above.
     local socket, nowhere = socket_of(serve)
     if socket == nil then return undone(nowhere) end
-    all_at = socket
+    -- In a machine, its services are at that path, and then those of this one.
+    all_at = if Wasm.here then socket else Mounts.first_name(socket) end
   end
   local disk_key, keys_key, keys_at: string?, string?, string?
   if encrypted then

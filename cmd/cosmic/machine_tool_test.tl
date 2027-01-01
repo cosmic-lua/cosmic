@@ -420,14 +420,12 @@ local function test_all_files_at_one_socket(tmp: string)
         assert(Fs.stat(far .. "/dev/machine/" .. name) ~= nil, name)
       end
       -- One in this machine, with no disk, has services of its own then.
-      client:ask({ id = "in", start = { words = { "machine", "--serve", tmp .. "/in.sock" } } })
-      while not assert(Fs.status(tmp .. "/in.sock")).exists do
-        assert(Clock.sleep(Clock.ms(20)))
-      end
-      local _ <close> = assert(Directory.mount(tmp .. "/in", Net.unix(tmp .. "/in.sock"), { disk = true }))
-      for _, name in ipairs({ "cmd/clone", "prog/self/status", "host/etc" }) do
-        assert(Fs.stat(tmp .. "/in/dev/machine/" .. name) ~= nil, name)
-      end
+      client:ask({ id = "in", start = { words = { "machine", "--serve", "inner" } } })
+      client.said["sh:1"] = ""
+      client:ask({ id = "sh", start = { words = { "sh", "-c", "until [ -e /dev/machine/inner ]; do sleep 0.05; done; " ..
+          "cosmic -e 'assert(require(\"cosmic.directory\").mount(\"/in\", require(\"cosmic.net\").unix(\"/dev/machine/inner\"), { disk = true })) " ..
+          "for _, name in ipairs({ \"cmd/clone\", \"prog/self/status\", \"host/etc\" }) do assert(require(\"cosmic.fs\").stat(\"/in/dev/machine/\" .. name)) end print(1)'" } } })
+      assert(client:status("sh") == 0 and client.said["sh:1"] == "1\n", client.said["sh:2"])
     end
   end)
 end
