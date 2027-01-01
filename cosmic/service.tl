@@ -35,14 +35,18 @@
 --- - [`cosmic.service.conversations`] says which files a service with conversations has, and tests them.
 --- - [`Service.run`] serves them at a socket with a name until a signal ends the program.
 ---
---- A module that serves files has the name `cosmic.X.srv`, where `cosmic.X` is the library for the same subject, if there is one:
+--- A module that serves one subject as files is named `cosmic.X.srv`. `cosmic.X` is the library for that subject, if there
+--- is one:
 ---
 --- - [`cosmic.proc.srv`] has the programs that run here as files.
 --- - [`cosmic.child.srv`] has the commands of this computer as files.
+--- - [`cosmic.net.srv`] has the network as files.
 --- - [`cosmic.net.unix.srv`] has the Unix sockets of this computer as files.
 --- - [`cosmic.factotum.srv`] keeps the keys of a person, which programs can add and not read.
 --- - [`cosmic.agent.srv`] has conversations with agents as files.
 --- - [`cosmic.tailscale.srv`] has a tailnet as files.
+---
+--- [`cosmic.agent.service`] is a part as those above: a program that answers texts uses it to serve itself.
 
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")

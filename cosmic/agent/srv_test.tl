@@ -20,7 +20,7 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
-local _ = require("internal.build.agent_files_child_fake")
+local _ = require("internal.build.agent_srv_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -694,7 +694,7 @@ end
 
 --- As above, with the machine as a program that is killed.
 local function test_a_machine_that_is_killed(tmp: string)
-  local program = assert(Fake.build(tmp .. "/bin", "internal.build.agent_files_child_fake"))
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.agent_srv_child_fake"))
   Poll.run(function()
     local goes_on: Channel.Queue<boolean> = Channel.new({ capacity = 1 })
     local talks = assert(AgentService.new({ answers = function(turn: AgentService.Turn): (true) | (nil, Failure)
