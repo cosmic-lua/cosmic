@@ -41,6 +41,9 @@ local record ToolsServer
     session: string
     --- What a snippet can load code from ([`Worker.Options`] `modules`).
     modules?: {string}
+    --- Returns what the agent is told when it starts, after what this server says of its tools. Claude Code cuts the two
+    --- together after 4,096 characters, unless its settings say otherwise.
+    instructions?: function(): string
   end
 
   --- The two ways of the messages, each as the text of a JSON object.
@@ -122,8 +125,9 @@ function ToolsServer.serve(link: ToolsServer.Link, options: ToolsServer.Options)
     local id = message["id"]
     if id == nil then return end
     if method == "initialize" then
+      local told = options.instructions
       answer(id, "result", { protocolVersion = Json.string_of(params["protocolVersion"]) or "", capabilities = { tools = NONE },
-        serverInfo = { name = "machine", version = "1" }, instructions = WHERE })
+        serverInfo = { name = "machine", version = "1" }, instructions = WHERE .. (if told ~= nil then "\n\n" .. told() else "" end) })
     elseif method == "ping" then
       answer(id, "result", NONE)
     elseif method == "tools/list" then
