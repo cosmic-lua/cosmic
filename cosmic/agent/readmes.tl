@@ -20,6 +20,8 @@ local FILES <const> = [[
     ID/log       all that happened, a JSON object on each line. It only grows, and ends as any file does
     ID/event     a read waits until `log` has grown to N bytes, and gives {"file":"log","size":N} on a line. It ends if
                  the conversation is deleted
+    event        a read waits for the next change of a conversation, and gives {"id":ID,"op":"new"} on a line. An `op` is
+                 `new`, `del`, `closed` after `archive`, and `open` once a text has brought it back
     confirm      the calls that wait for a yes, of all conversations: a JSON object {talk, id, name, input} on each
                  line, where `talk` is the conversation. A read then waits for the next call. Takes `allow ID CALL` and
                  `deny ID CALL WORDS`. The first answer counts. After a write, a read gives the calls that still wait
@@ -29,13 +31,15 @@ local FILES <const> = [[
 --- What follows the files.
 local REST <const> = [[
 
+`rm -r ID` ends the answer, and deletes the conversation with its log. It cannot be undone. What the agent itself keeps
+elsewhere stays.
+
 A read of `event` or `confirm` waits, so a `grep -r` over them does not end. A conversation goes on when nobody reads. It
 has one answer at a time, and more texts wait for their turn%s.
 
 # The lines of ID/ctl
 
-A read gives `id ID`, then a line `NAME VALUE` for each setting%s. A write takes the same
-lines. A setting counts from the next answer that begins, also for a text that waits.
+A read gives the id, then a line `NAME VALUE` for each setting%s. A write takes such lines too, without the id. A setting counts from the next answer that begins, also for a text that waits.
 
     model NAME      %s
     effort NAME     how much the agent thinks, in its own words for that
@@ -48,14 +52,12 @@ A write takes these commands too, which have no words:
     stop            ends the answer. The texts that wait get none
     clear           ends the answer as `stop` does, and the agent forgets the conversation. The log keeps it
     archive         takes the conversation out of the listing. The next text brings it back
-    delete          ends the answer, and removes the conversation with its log. It cannot be undone. What the
-                    agent itself keeps elsewhere stays
 
 # The lines of ID/log
 
 Each has `line` (from 1), `turn` (the number of the text that it is about, from 1), `at` (the time) and `kind`:
 
-    ask {text, from}                 a text for the agent, once its turn comes. `from` is there if the writer gave a
+    ask {text, by}                   a text for the agent, once its turn comes. `by` is there if the writer gave a
                                      name. A text that `stop` took away is here too, with an `end` right after it
     reply {text}                     a piece of the answer
     call {id, name, input}           the agent uses a tool
@@ -73,7 +75,7 @@ Each has `line` (from 1), `turn` (the number of the text that it is about, from 
 
 Start a conversation, and ask. Open `clone` once, to read the id and to write the settings:
 
-    { read _ id; echo %s >&0; } <> clone
+    { read id; echo %s >&0; } <> clone
     echo 'What is in this folder?' > $id/cons
     cat $id/cons
 
@@ -136,7 +138,7 @@ An agent that answers texts: each conversation with it is a folder.
     ID/ctl       the settings and the commands
     ID/status    a JSON object. `state` is `idle`, `busy`, or `asking` while a call waits for a yes. `turn` is the
                  number of the last text in the log. `waiting` is how many texts wait for their turn
-    ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `from`. A later read gives
+    ID/as/NAME   a `cons` for the one called NAME, which is any name. The log has the name as `by`. A later read gives
                  the answer to the last text of that name, so writers that share a conversation do not get each
                  other's answers. Nothing checks the name
     ID/mcp       for the program that gives the agent the tools of a machine, once the setting `tools` has `machine`.

@@ -19,13 +19,16 @@ local _ = require("internal.build.fs_srv_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
---- Serves the files of this program to itself, and calls `does` with the directory that has them, and the address.
+--- Serves the files of this program to itself, and calls `does` with the directory that has them, and the address: first for a plain
+--- mount, then for one with a cache. Each has a folder of its own.
 local function served(tmp: string, does: function(far: string, address: Net.Address))
   Poll.run(function()
     local server <close> = assert(FsSrv.listen(Net.tcp("127.0.0.1", 0)))
-    local mounted <close> = assert(Directory.mount(tmp .. "/far", server.address, { disk = true }))
-    does(tmp .. "/far" .. tmp, server.address)
-    mounted:close()
+    for _, cache in ipairs({ false, true }) do
+      local mounted <close> = assert(Directory.mount(tmp .. "/far", server.address, { disk = true, cache = cache }))
+      does(tmp .. "/far" .. tmp, server.address)
+      mounted:close()
+    end
     server:close()
   end)
 end
@@ -81,6 +84,7 @@ local function test_links_lead_among_the_names_of_who_reads(given: string)
     assert(tree:look(tmp .. "/real/x"))
     local opened, _, open_errno = tree:open(tmp .. "/link", { reads = true, writes = false, appends = false, empties = false })
     assert(opened == nil and open_errno == sys.ELOOP, tostring(open_errno))
+    assert(sys.unlink(far .. "/link"))
   end)
 end
 
@@ -289,6 +293,7 @@ local function test_a_pipe_holds_nobody_up(tmp: string)
     assert(reader:join())
     assert(got == "through", tostring(got))
     assert(sys.close(file))
+    assert(sys.unlink(far .. "/pipe"))
   end)
 end
 

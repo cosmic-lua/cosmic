@@ -502,13 +502,18 @@ end
 local function test_a_disk_connects_at_once_too(tmp: string)
   Poll.run(function()
     local address = Net.unix(tmp .. "/s.sock")
-    local none, why = Directory.mount(tmp .. "/w", address, { disk = true, connect_ns = LONG })
-    assert(none == nil and why.errno == sys.ECONNREFUSED, tostring(why))
-    local server <close> = assert(FsSrv.listen(address))
-    local mount <close> = assert(Directory.mount(tmp .. "/w", address, { disk = true, connect_ns = LONG }))
-    assert(Fs.write(tmp .. "/w" .. tmp .. "/new", "made there"))
-    assert(Fs.read(tmp .. "/new") == "made there")
-    mount:close()
-    server:close()
+    for _, cache in ipairs({ false, true }) do
+      local options: Directory.MountOptions = { disk = true, cache = cache, connect_ns = LONG }
+      local none, why = Directory.mount(tmp .. "/w", address, options)
+      assert(none == nil and why.errno == sys.ECONNREFUSED, tostring(why))
+      local server <close> = assert(FsSrv.listen(address))
+      local mount <close> = assert(Directory.mount(tmp .. "/w", address, options))
+      assert(Fs.write(tmp .. "/w" .. tmp .. "/new", "made there"))
+      assert(Fs.read(tmp .. "/new") == "made there")
+      assert(Fs.read(tmp .. "/w" .. tmp .. "/new") == "made there")
+      assert(Fs.remove(tmp .. "/new"))
+      mount:close()
+      server:close()
+    end
   end)
 end

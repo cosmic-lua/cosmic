@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Files = require("cosmic.agent.srv")
@@ -102,7 +103,7 @@ local function begin(at: string, model: string): string
   assert(sys.write(ctl, if model ~= "" then "model " .. model .. "\n" else "dir /\n" end))
   local said = assert(sys.read(ctl, 100))
   assert(sys.close(ctl))
-  return at .. "/" .. assert(said:match("^id (%w+)\n"))
+  return at .. "/" .. assert(said:match("^(%w+)\n"))
 end
 
 --- Checks that the file at `path` says `want`.
@@ -161,15 +162,15 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     assert(ask(talk, "And now?") == "Let me look.Two files, says large")
     local _, why = Fs.write(talk .. "/ctl", "model claude/opus\n")
     assert(tostring(why):find("begin a new one for claude/opus", 1, true) ~= nil, tostring(why))
-    local names: mut {string} = { talk:sub(-8), "clone", "confirm", "index", "README" }
+    local names: mut {string} = { talk:sub(-8), "clone", "confirm", "event", "index", "README" }
     names[#names + 1] = "archive"
     table.sort(names)
     -- To read clone leaves nothing in the listing, but the id is good.
-    local id = assert(assert(Fs.read(m.at .. "/clone")):match("^id (%w+)\n$"))
+    local id = assert(assert(Fs.read(m.at .. "/clone")):match("^(%w+)\n$"))
     has(m.at .. "/" .. id .. "/status", IDLE)
     assert(table.concat(assert(Fs.list(m.at)), " ") == table.concat(names, " "))
     local readme = assert(Fs.read(m.at .. "/README"))
-    for _, name in ipairs({ "index", "clone", "archive/", "confirm" }) do
+    for _, name in ipairs({ "index", "clone", "archive/", "confirm", "event" }) do
       assert(readme:find("\n    " .. name .. " ", 1, true) ~= nil, name)
     end
     for _, name in ipairs(assert(Fs.list(talk))) do
@@ -178,14 +179,14 @@ local function test_a_conversation_is_kept_with_its_calls(tmp: string)
     -- What is archived is out of the listing, and its files are still there.
     assert(Fs.write(talk .. "/ctl", "archive\n"))
     for _ = 1, 2 do
-      assert(table.concat(assert(Fs.list(m.at)), " ") == "README archive clone confirm index")
+      assert(table.concat(assert(Fs.list(m.at)), " ") == "README archive clone confirm event index")
       has(m.at .. "/index", "")
       has(m.at .. "/archive/" .. talk:sub(-8) .. "/status", IDLE)
       has(talk .. "/status", IDLE)
       m.again(function() end)
     end
     assert(ask(talk, "Back?") == "Let me look.Two files, says large")
-    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 6)
+    assert(#assert(Fs.list(m.at .. "/archive")) == 0 and #assert(Fs.list(m.at)) == 7)
   end)
 end
 
@@ -638,9 +639,7 @@ local function test_a_conversation_is_deleted(tmp: string)
     comes(talk .. "/status", '{"state":"asking","waiting":1}\n')
     local cons <close> = assert(Fs.open_read(talk .. "/cons"))
     local event <close> = assert(Fs.open_read(talk .. "/event"))
-    local _, worded = Fs.write(talk .. "/ctl", "delete it all\n")
-    assert(tostring(worded):find("delete takes nothing after it", 1, true) ~= nil, tostring(worded))
-    assert(Fs.write(talk .. "/ctl", "delete\n"))
+    assert(Fs.remove_tree(talk))
     local _, why = cons:read(100)
     assert(tostring(why):find("the conversation was deleted", 1, true) ~= nil, tostring(why))
     -- Who waits finds the end.
@@ -664,7 +663,7 @@ local function test_a_conversation_is_deleted(tmp: string)
     local _, refused = Fs.write(none .. "/cons", "hello")
     assert(tostring(refused):find("has no tools", 1, true) ~= nil, tostring(refused))
     there = assert(Fs.list(tmp .. "/n"))
-    assert(#there == 5, table.concat(there, " "))
+    assert(#there == 6, table.concat(there, " "))
     assert(Fs.write(other .. "/ctl", "stop\n"))
   end)
 end
@@ -1063,5 +1062,56 @@ local function test_an_image_is_copied_later(tmp: string)
     served:close()
     agents:close()
     talks.close()
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  machine(tmp, function(_: AgentService.Turn): (true) | (nil, Failure) return true end, function(m: Machine)
+    Entries.check(m.at, { text = "dir /\n", closes = "archive" })
+  end)
+end
+
+local function test_two_deletions_at_once_are_one(tmp: string)
+  machine(tmp, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local _, _ = Clock.sleep(Clock.seconds(60))
+    -- It takes a moment to end, and both deletions wait for that.
+    Poll.shielded(function() assert(Clock.sleep(Clock.ms(200))) end)
+    return turn:reply("late")
+  end, function(m: Machine)
+    local talk = begin(m.at, "echo/tiny")
+    assert(Fs.write(talk .. "/cons", "hello"))
+    local event <close> = assert(Fs.open_read(m.at .. "/event"))
+    local gone = 0
+    local deletions: mut {Poll.Task} = {}
+    for i = 1, 2 do
+      deletions[i] = Poll.spawn(function()
+        local done, _ = sys.rmdir(talk)
+        if done then gone = gone + 1 end
+      end)
+    end
+    for _, one in ipairs(deletions) do
+      assert(one:join())
+    end
+    assert(gone == 1, tostring(gone))
+    local other = begin(m.at, "echo/tiny")
+    local told = ""
+    while told:find(other:sub(-8), 1, true) == nil do
+      told = told .. assert(sys.read(event.fd, 4096))
+    end
+    assert(select(2, told:gsub('"del"', "")) == 1, told)
+  end)
+end
+
+local function test_archive_as_the_first_command(tmp: string)
+  machine(tmp, function(_: AgentService.Turn): (true) | (nil, Failure) return true end, function(m: Machine)
+    local event <close> = assert(Fs.open_read(m.at .. "/event"))
+    local id = assert(Fs.read(m.at .. "/clone")):match("^(%w+)")!
+    assert(Fs.write(m.at .. "/" .. id .. "/ctl", "archive\n"))
+    local told = ""
+    while told:find("\n.*\n") == nil do
+      told = told .. assert(sys.read(event.fd, 4096))
+    end
+    assert(told == ('{"id":"%s","op":"new"}\n{"id":"%s","op":"closed"}\n'):format(id, id), told)
+    assert(table.concat(assert(Fs.list(m.at .. "/archive"))) == id)
   end)
 end

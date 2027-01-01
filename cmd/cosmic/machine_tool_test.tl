@@ -209,7 +209,7 @@ end
 local function test_a_program_draws_on_the_screen_of_the_client(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local client <close> = machine(tmp)
-  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/new]]
+  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/clone]]
   client:ask({ id = "sh", start = { words = { "sh", "-c", line } } })
   local drawn = client:hear()
   assert(Json.encode_any(drawn.draw) == [[{"kind":"ready","text":"a\"b"}]], client.said["sh:2"])
@@ -361,7 +361,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
     local child = assert(Child.start(started.argv, started.options))
     return child, Stream.lines(assert(child.stdout_stream))
   end
-  local draws = [[{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/new; ]]
+  local draws = [[{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/clone; ]]
   local child, lines = start("pwd; " .. draws .. "exit 3")
   local _ <close> = child
   local line = lines:next()
@@ -394,7 +394,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(reads:wait()).stderr == "kept\n")
   -- A client that reads no more holds nothing once its input has ended.
   local pipe = assert(sys.pipe())
-  local flood = Test.cosmic({ "machine", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/new]] },
+  local flood = Test.cosmic({ "machine", "disk.db", "sh", "-c", [[{ read id; while echo '{"k":1}'; do :; done > /dev/draw/$id/data; } < /dev/draw/clone]] },
     { cwd = tmp, stdin = "stream", stdout = pipe.writer, timeout_ns = Clock.seconds(20) })
   local unread <close> = assert(Child.start(flood.argv, flood.options))
   assert(sys.close(pipe.writer))
@@ -404,7 +404,7 @@ local function test_the_first_program_comes_by_words(tmp: string)
   assert(assert(unread:wait()).code == 128 + sys.SIGKILL)
   assert(sys.close(pipe.reader))
   -- One that waits for the person before it draws has the time too.
-  local waits, _ = start("{ read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/new")
+  local waits, _ = start("{ read id; echo on >&2; cat /dev/draw/$id/data; echo stored; exit 3; } < /dev/draw/clone")
   local _ <close> = waits
   assert(Clock.sleep(Clock.seconds(1)))
   assert(assert(waits.stdin_stream):close())

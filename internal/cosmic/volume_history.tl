@@ -297,7 +297,7 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
     return true
   end)
   if not done then return nil, failed end
-  files:tell()
+  files:tell({ "/" }, nil)
   return before!
 end
 

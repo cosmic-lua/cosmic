@@ -3,6 +3,7 @@
 local AgentService = require("cosmic.agent.service")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -58,7 +59,7 @@ end
 
 local function begun(at: string): string
   local ctl = assert(Fs.read(at .. "/clone"))
-  local id = ctl:match("^id (%l[%l%d]*)\n")
+  local id = ctl:match("^(%l[%l%d]*)\n")
   assert(id ~= nil and #id == 8 and id:find("%d") ~= nil, ctl)
   return at .. "/" .. id
 end
@@ -221,7 +222,7 @@ local function test_a_killed_service_leaves_the_texts_that_waited(tmp: string)
       assert(Fs.read(at .. "/" .. id .. "/ctl"))
       local log = told(tmp .. "/after", id)
       assert(log == "ask:wait reply:so far end:the service ended ask:second end:the service ended ask:third end:the service ended", log)
-      assert(assert(Fs.read(at .. "/" .. id .. "/log")):find('"turn":3,[^\n]*"text":"third","from":"ann"}') ~= nil)
+      assert(assert(Fs.read(at .. "/" .. id .. "/log")):find('"turn":3,[^\n]*"text":"third","by":"ann"}') ~= nil)
     end)
   end
 end
@@ -248,13 +249,13 @@ local function test_an_archived_conversation_comes_back_with_a_text(tmp: string)
     local talk = begun(at)
     local id = talk:match("[^/]+$")!
     assert(Fs.append(talk .. "/ctl", "archive\n"))
-    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm")
+    assert(table.concat(assert(Fs.list(at)), " ") == "README archive clone confirm event")
     assert(table.concat(assert(Fs.list(at .. "/archive")), " ") == id)
-    assert(assert(Fs.read(talk .. "/ctl")):find("id " .. id, 1, true) ~= nil)
+    assert(assert(Fs.read(talk .. "/ctl")):find(id, 1, true) == 1)
     assert(Fs.append(talk .. "/cons", "hello"))
     assert(Fs.read(talk .. "/cons") == "You said: hello")
     assert(#assert(Fs.list(at .. "/archive")) == 0)
-    assert(#assert(Fs.list(at)) == 5)
+    assert(#assert(Fs.list(at)) == 6)
   end)
 end
 
@@ -332,7 +333,7 @@ local function test_a_question_whose_reply_was_lost_comes_again(tmp: string)
   Poll.run(function()
     local made = assert(AgentService.new({ answers = answers }, tmp .. "/kept.db"))
     local ctl = assert(assert(made.at("clone", "")).open!({ reads = true, writes = false, appends = false, empties = false }))
-    local id = (assert(assert(ctl.read)(0, 100))):match("^id (%w+)")!
+    local id = (assert(assert(ctl.read)(0, 100))):match("^(%w+)")!
     local confirm = assert(assert(made.at("confirm", "")).open!({ reads = true, writes = true, appends = false, empties = false }))
     local read = assert(confirm.read)
     local cons = assert(assert(made.at(id .. "/cons", "")).open!({ reads = false, writes = true, appends = false, empties = false }))
@@ -380,8 +381,8 @@ local function test_delete_ends_the_answer_and_removes_all(tmp: string)
     assert(Fs.append(talk .. "/cons", "linger"))
     has(tmp, talk, "so far")
     local file <close> = assert(Fs.open_read(talk .. "/cons"))
-    assert(Fs.append(talk .. "/ctl", "delete\n"))
-    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 4)
+    assert(Fs.remove_tree(talk))
+    assert(Fs.stat(talk) == nil and #assert(Fs.list(at)) == 5)
     assert(log_of(tmp, talk) == "")
     local part, why = file:read(100)
     while part is string do
@@ -404,7 +405,7 @@ local function test_each_name_has_its_own_answer(tmp: string)
     local turns: mut {string} = {}
     for text in assert(Fs.read(talk .. "/log")):gmatch("[^\n]+") do
       local line = assert(Json.decode_object(text))
-      turns[#turns + 1] = tostring(line["turn"]) .. (Json.string_of(line["from"]) or "")
+      turns[#turns + 1] = tostring(line["turn"]) .. (Json.string_of(line["by"]) or "")
     end
     assert(table.concat(turns, " ") == "1ann 1 1 1 2bob 2 2 2 3 3 3 3", table.concat(turns, " "))
   end)
@@ -426,7 +427,7 @@ local function test_the_log_ends_and_only_ctl_begins(tmp: string)
       assert(readme:find("\n    ID/" .. name, 1, true) ~= nil, name)
     end
     local none = Fs.append(at .. "/clone/log", "x")
-    assert(none == nil and #assert(Fs.list(at)) == 5)
+    assert(none == nil and #assert(Fs.list(at)) == 6)
   end)
 end
 
@@ -447,7 +448,7 @@ local function test_ctl_refuses_what_it_does_not_know(tmp: string)
       local taken, why = Fs.append(talk .. "/ctl", line .. "\n")
       assert(taken == nil and tostring(why):find(words, 1, true) ~= nil, tostring(why))
     end
-    for _, name in ipairs({ "stop", "clear", "archive", "delete" }) do
+    for _, name in ipairs({ "stop", "clear", "archive" }) do
       local done, why = Fs.append(talk .. "/ctl", name .. " the old notes\n")
       assert(done == nil and tostring(why):find(name .. " takes nothing after it", 1, true) ~= nil, tostring(why))
     end
@@ -487,5 +488,11 @@ local function test_a_conversation_goes_on_in_another_service(tmp: string)
     assert(Fs.append(talk .. "/ctl", "clear\n"))
     assert(Fs.append(talk .. "/cons", "count"))
     assert(Fs.read(talk .. "/cons") == "0")
+  end)
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(at: string)
+    Entries.check(at, { text = "model m\n", closes = "archive" })
   end)
 end

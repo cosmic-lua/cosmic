@@ -83,7 +83,7 @@ local function test_a_conversation(tmp: string)
     do
       local mounted <close> = assert(Directory.mount(base .. "/agent", Net.unix(socket)))
       assert(not mounted.closed)
-      local id = assert(Fs.read(base .. "/agent/clone")):match("^id (%w+)")!
+      local id = assert(Fs.read(base .. "/agent/clone")):match("^(%w+)")!
       local talk = base .. "/agent/" .. id
       assert(Fs.write(talk .. "/ctl", "model opus\ntools machine\ndir " .. work .. "\n"))
       assert(Fs.write(talk .. "/cons", "Write a file"))
@@ -112,19 +112,18 @@ local function test_a_conversation(tmp: string)
         assert(Fs.write(talk .. "/cons", "And now?"))
         said, why = Fs.read(talk .. "/cons")
         assert(said == nil and assert(Fs.read(talk .. "/log")):find("is in use by another run", 1, true) ~= nil, tostring(said))
-        for _, command in ipairs({ "clear", "delete" }) do
-          local done, _ = Fs.write(talk .. "/ctl", command .. "\n")
-          assert(done == nil, command .. " changed a session that another run has")
-        end
+        local cleared, _ = Fs.write(talk .. "/ctl", "clear\n")
+        local deleted, _ = Fs.remove_tree(talk)
+        assert(cleared == nil and deleted == nil, "it changed a session that another run has")
         assert(sys.close(lock))
         assert(Fs.write(talk .. "/cons", "And now?"))
         assert(assert(Fs.read(talk .. "/cons")) == "More.")
         assert(Fs.write(talk .. "/ctl", "clear\n"))
-        assert(Fs.write(talk .. "/ctl", "delete\n"))
+        assert(Fs.remove_tree(talk))
         assert(Fs.stat(talk) == nil)
       end
       -- No agent service `claude` runs here.
-      local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^id (%w+)")!
+      local other = base .. "/agent/" .. assert(Fs.read(base .. "/agent/clone")):match("^(%w+)")!
       assert(Fs.write(other .. "/ctl", "model claude/opus\n"))
       local sent, _ = Fs.write(other .. "/cons", "hi")
       assert(sent == nil)

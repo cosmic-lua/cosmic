@@ -424,7 +424,7 @@ end
 function name_tree.new(): FileTree.Disk
   -- A write to a pipe that nobody reads any more is then refused, and does not end this program.
   local _, _ = process.ignore_sigpipe()
-  local made: Names = { disk = nil, path_of = nil, counted = nil, whole = nil, listen = nil }
+  local made: Names = { disk = nil, path_of = nil, counted = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
   made.disk = made
   return made
 end

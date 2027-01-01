@@ -280,7 +280,8 @@ local class VolumeFiles is MountedFiles.Files
   end
 
   --- Runs `work` in one transaction. It returns nothing where it is done, and why and an errno where it is refused.
-  function change(self, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
+  --- `names` and `id` say what changes, as [`MountedFiles.Files.told`] has it.
+  function change(self, names: {string}, id: integer?, work: function(Files): (string, integer) | (nil)): (true) | (false, string, integer)
     if self.snapshot ~= nil then return false, refused(EROFS) end
     local refusal: Refusal = { why = "", errno = 0 }
     self.unswept = false
@@ -291,7 +292,7 @@ local class VolumeFiles is MountedFiles.Files
       return nil, Failure.new(said)
     end)
     if done then
-      self:tell()
+      self:tell(names, id)
       if self.unswept then self:sweep() end
       return true
     end
@@ -299,10 +300,10 @@ local class VolumeFiles is MountedFiles.Files
     return false, broken(why)
   end
 
-  --- Has those who watch know of a change.
-  function tell(self)
+  --- Has those who watch know of a change, as [`MountedFiles.Files.told`] has it.
+  function tell(self, names: {string}, id: integer?)
     for _, told in ipairs(self.told) do
-      told()
+      told(names, id)
     end
   end
 
@@ -417,7 +418,7 @@ local class VolumeFiles is MountedFiles.Files
     -- As Linux has it. 9P has no place for one of 64 KiB.
     if target ~= nil and #target > LONGEST then return nil, refused(Socket.ENAMETOOLONG) end
     local made: Node? = nil
-    local done, said, code = self:change(function(db: Files): (string, integer) | (nil)
+    local done, said, code = self:change({ path }, nil, function(db: Files): (string, integer) | (nil)
       local there, find_why, find_errno = self:find(path)
       if there ~= nil then return refused(sys.EEXIST) end
       if find_errno ~= sys.ENOENT then return find_why, find_errno end
@@ -447,7 +448,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Makes a file with the bytes `data` at `path`, in the place of the file that is there. Who has that one open keeps it.
   function replace(self, path: string, mode: integer, data: string): (true) | (false, string, integer)
-    return self:change(function(db: Files): (string, integer) | (nil)
+    return self:change({ path }, nil, function(db: Files): (string, integer) | (nil)
       if #data > (PIECE << PIECE_BITS) then return refused(EFBIG) end
       local at = now()
       local there, find_why, find_errno = self:find(path)
@@ -636,7 +637,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Removes the file or the link at `path`.
   function unlink(self, path: string): (true) | (false, string, integer)
-    return self:change(function(_: Files): (string, integer) | (nil)
+    return self:change({ path }, nil, function(_: Files): (string, integer) | (nil)
       local node, why, errno = self:find(path)
       if node == nil then return why, errno end
       if node.kind == "dir" then return refused(sys.EISDIR) end
@@ -657,7 +658,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Removes the empty directory at `path`.
   function rmdir(self, path: string): (true) | (false, string, integer)
-    return self:change(function(_: Files): (string, integer) | (nil)
+    return self:change({ path }, nil, function(_: Files): (string, integer) | (nil)
       if path == "/" then return refused(EBUSY) end
       local node, why, errno = self:find(path)
       if node == nil then return why, errno end
@@ -674,7 +675,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Removes `path` and everything beneath it; one that is not there is removed already.
   function remove_tree(self, path: string): (true) | (false, string, integer)
-    return self:change(function(_: Files): (string, integer) | (nil)
+    return self:change({ path }, nil, function(_: Files): (string, integer) | (nil)
       if path == "/" then return refused(EBUSY) end
       local node, why, errno = self:find(path)
       if node == nil then
@@ -690,7 +691,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Moves `from` to `to`, in place of what is there unless `new`.
   function rename(self, from: string, to: string, new: boolean): (true) | (false, string, integer)
-    return self:change(function(db: Files): (string, integer) | (nil)
+    return self:change({ from, to }, nil, function(db: Files): (string, integer) | (nil)
       if from == "/" or to == "/" then return refused(EBUSY) end
       local node, why, errno = self:find(from)
       if node == nil then return why, errno end
@@ -734,7 +735,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Sets what is given of the file `id`: its permission bits, and its time of change in nanoseconds.
   function set(self, id: integer, mode: integer?, modified: integer?, _?: string): (true) | (false, string, integer)
-    return self:change(function(db: Files): (string, integer) | (nil)
+    return self:change({}, id, function(db: Files): (string, integer) | (nil)
       local values: {Sqlite.Param} = { id, mode or Sqlite.NULL, modified or Sqlite.NULL, now() }
       local done, why = db:run(
         "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = max(?4, changed + 1) WHERE id = ?1 AND changed <> -1", values)
@@ -801,7 +802,7 @@ local class VolumeFiles is MountedFiles.Files
   --- Writes `data` in the file `id`, at `at` or at its end where that is nil, and returns the place after it.
   function write(self, id: integer, at: integer?, data: string): (integer) | (nil, string, integer)
     local ends = 0
-    local done, why, errno = self:change(function(db: Files): (string, integer) | (nil)
+    local done, why, errno = self:change({}, id, function(db: Files): (string, integer) | (nil)
       local node, held_why, held_errno = self:held(id)
       if node == nil then return held_why, held_errno end
       local start = at or node.size
@@ -840,7 +841,7 @@ local class VolumeFiles is MountedFiles.Files
 
   --- Makes the file `id` `size` bytes long, with zeros where it grows.
   function resize(self, id: integer, size: integer): (true) | (false, string, integer)
-    return self:change(function(db: Files): (string, integer) | (nil)
+    return self:change({}, id, function(db: Files): (string, integer) | (nil)
       local node, held_why, held_errno = self:held(id)
       if node == nil then return held_why, held_errno end
       if size > (PIECE << PIECE_BITS) then return refused(EFBIG) end

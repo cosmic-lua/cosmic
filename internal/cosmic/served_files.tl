@@ -388,7 +388,7 @@ end
 function Module.mounting(address: Net.Address | string, part: string, disk: boolean): Module.Mounting
   if disk then
     local tree = ninep_client.disk(address, 0, part)
-    return { files = disk_files.new(tree, Module.of_disk(address, 0, part)), tree = tree }
+    return { files = disk_files.new(tree, Module.of_disk(address, 0, part), false), tree = tree }
   end
   local files = Module.away(address, 0, part)
   return { files = files, tree = files.tree }
@@ -401,7 +401,7 @@ function Module.at(served: string): MountedFiles.Files
   if fields[1] == "disk" then
     local named_disk = Packed.unpack(fields[2]!)
     local address, server = address_of(named_disk)
-    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served)
+    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served, false)
   end
   local address, server = address_of(fields)
   return Module.away(address, server, fields[5])
