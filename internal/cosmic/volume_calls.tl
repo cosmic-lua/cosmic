@@ -20,7 +20,6 @@ local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 local Fs = require("cosmic.fs")
-local Failure = require("cosmic.failure")
 
 local type Node = MountedFiles.Node
 local type Files = MountedFiles.Files
@@ -2461,117 +2460,6 @@ function VolumeCalls.unmount_at(directory: string, into?: Space): (true) | (nil,
     local _ = take(space, function(mount: Mount): boolean return is_in(mount.resolved, at) end)
   end)
   finish()
-  return true
-end
-
---- How many bytes one transaction of [`VolumeCalls.write_files`] writes before it ends, and what a file counts beside its own.
---- In a page the journal of a transaction needs free space on the disk.
-local WRITTEN_AT_ONCE <const>, FILE_COUNTS <const> = 256 << 10, 1 << 10
-
---- Returns the place of `path`. Returns nil, why and EXDEV if it is not in `files`.
-local function place_in(files: Files, path: string): (Place) | (nil, string, integer)
-  local at, why, errno = place(path, "follow")
-  if at == nil then return nil, why, errno end
-  if at.files ~= files then return nil, refused(sys.EXDEV) end
-  return at
-end
-
---- Makes the directory `path` in `files`, and those above it. Returns why and an errno if it cannot.
-local function make_directories(files: Files, path: string): (string, integer) | (nil)
-  local at, why, errno = place_in(files, path)
-  if at == nil then
-    if errno ~= sys.ENOENT then return why, errno end
-    local lost, lost_errno = make_directories(files, parent(path))
-    if lost ~= nil then return lost, lost_errno end
-    at, why, errno = place_in(files, path)
-    if at == nil then return why, errno end
-  end
-  local node = at.node
-  if node ~= nil then
-    if node.kind ~= "dir" then return refused(sys.ENOTDIR) end
-    return nil
-  end
-  local made, made_why, made_errno = files:make(at.path, "dir", masked(0x1ed))
-  if made == nil then return made_why, made_errno end
-  return nil
-end
-
---- Writes `text` as the whole file `path` in `files`. Returns why and an errno if it cannot.
-local function write_whole(files: Files, path: string, text: string): (string, integer) | (nil)
-  local at, why, errno = place_in(files, path)
-  if at == nil then return why, errno end
-  local node = at.node
-  if node == nil then
-    local made, made_why, made_errno = files:make(at.path, "file", masked(0x1a4))
-    if made == nil then return made_why, made_errno end
-    node = made
-  elseif node.kind == "dir" then
-    return refused(sys.EISDIR)
-  else
-    -- A new file, as Fs.write makes one: a program that has the old one open keeps its bytes.
-    local gone, gone_why, gone_errno = files:unlink(at.path)
-    if not gone then return gone_why, gone_errno end
-    local made, made_why, made_errno = files:make(at.path, "file", masked(0x1a4))
-    if made == nil then return made_why, made_errno end
-    node = made
-  end
-  if text == "" then return nil end
-  local ends, write_why, write_errno = files:write(node!.id, 0, text)
-  if ends == nil then return write_why, write_errno end
-  return nil
-end
-
---- Writes `texts` beneath `directory`, many in each transaction ([`Volume.write_files`]).
-function VolumeCalls.write_files(directory: string, texts: {string: string}): (true) | (nil, Failure)
-  local top, why, errno = place(directory, "follow")
-  if top == nil then return nil, Failure.of_errno(errno, why, directory) end
-  local files = top.files
-  if files == nil or files.batch == nil then
-    return nil, Failure.new("no volume is mounted here", directory)
-  end
-  local paths: mut {string} = {}
-  for name in pairs(texts) do
-    paths[#paths + 1] = name
-  end
-  table.sort(paths)
-  local begins = 1
-  while begins <= #paths do
-    local last, path = begins, directory
-    -- Whether a link or a mount leads to files that are not in this transaction.
-    local elsewhere = false
-    local done, said, code = files:batch(function(): (string, integer) | (nil)
-      local bytes = 0
-      local made: mut {string: boolean} = {}
-      while true do
-        local name = paths[last]!
-        local text = texts[name]!
-        path = directory .. "/" .. name
-        local above = parent(path)
-        if made[above] ~= true then
-          local lost, lost_errno = make_directories(files, above)
-          elsewhere = lost_errno == sys.EXDEV
-          if elsewhere then return nil end
-          if lost ~= nil then return lost, lost_errno end
-          made[above] = true
-        end
-        local lost, lost_errno = write_whole(files, path, text)
-        elsewhere = lost_errno == sys.EXDEV
-        if elsewhere then return nil end
-        if lost ~= nil then return lost, lost_errno end
-        bytes = bytes + #text + FILE_COUNTS
-        if last == #paths or bytes >= WRITTEN_AT_ONCE then return nil end
-        last = last + 1
-      end
-    end)
-    if not done then return nil, Failure.of_errno(code, said, path) end
-    if elsewhere then
-      local there, there_why = Fs.mkdirs(parent(path))
-      if not there then return nil, there_why end
-      local wrote, wrote_why = Fs.write(path, texts[paths[last]!]!)
-      if not wrote then return nil, wrote_why end
-    end
-    begins = last + 1
-  end
   return true
 end
 

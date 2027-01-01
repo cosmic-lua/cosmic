@@ -144,7 +144,7 @@ local function read_whole(tree: FileTree.Tree, path: string): string
   return table.concat(parts)
 end
 
-local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
+local function test_a_small_read_is_one_trip(tmp: string)
   served(tmp, function(address: Net.Address, held: Held)
     local count: Count = { types = {}, trips = 0, passes = nil }
     local tree = ninep_client.new(counted(address, count), sys.getpid())
@@ -158,11 +158,11 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
       assert(read_whole(tree, "/body") == "hello\n")
     end
     local first = sent(read)
-    -- A version and an attach together, then a walk, an open and the attributes, and a read.
-    assert(first == "100 104 110 12 24 116 in 3", first)
-    -- The close of the one before, a walk, an open and a read.
+    -- A version and an attach together, then a walk, an open, the attributes and a read.
+    assert(first == "100 104 110 12 24 116 in 2", first)
+    -- The close of the one before goes with them.
     local again = sent(read)
-    assert(again == "120 110 12 116 in 1", again)
+    assert(again == "120 110 12 24 116 in 1", again)
     local look = sent(function() assert(assert(tree:look("/body")).size == 0) end)
     assert(look == "120 110 24 in 1", look)
     local write = sent(function()
@@ -175,12 +175,21 @@ local function test_a_small_read_is_four_messages_in_one_trip(tmp: string)
     local names = sent(function() assert(assert(tree:list("/"))["event"] == "file") end)
     assert(names == "110 12 40 in 1", names)
     count.passes!:cancel()
-    -- What a look said is enough for the open to ask for the bytes.
-    local looks = ninep_client.new(counted(address, count), sys.getpid())
-    assert(looks:look("/body"))
-    local after_look = sent(function() assert(read_whole(looks, "/body") == "new") end)
-    assert(after_look == "120 110 12 116 in 1", after_look)
-    count.passes!:cancel()
+  end)
+end
+
+--- An open that is followed by no read takes no event, and does not wait for one.
+local function test_an_open_takes_no_event(tmp: string)
+  served(tmp, function(address: Net.Address, held: Held)
+    local tree = ninep_client.new(address, sys.getpid())
+    local how: FileTree.How = { reads = true, writes = false, appends = false, empties = false }
+    assert(held.events:send("one"))
+    assert(assert(tree:open("/event", how)):close(true))
+    local open = assert(tree:open("/event", how))
+    assert(open:read(0, 10) == "one")
+    assert(held.events:send("two"))
+    assert(open:read(3, 10) == "two")
+    assert(open:close(true))
   end)
 end
 
@@ -1064,11 +1073,10 @@ local function test_what_a_file_cannot_give_is_refused_alone(tmp: string)
     assert(assert(tree:open("/turns", reads)).is_dir)
     kind = "file"
     assert(read_whole(tree, "/turns") == "text")
-    -- A read that waits holds up the first read, and not the open, and what it gives is not lost.
+    -- And one that gives events.
     kind = "stream"
     local stream = assert(tree:open("/turns", reads))
-    assert(stream:read(0, 5) == "event")
-    assert(stream:read(0, 5) == " 1")
+    assert(stream:read(0, 9) == "event 1")
     assert(stream:read(0, 9) == "event 2")
     assert(stream:close(true))
     assert(big:close(true))

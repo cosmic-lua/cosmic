@@ -33,7 +33,7 @@ local GONE <const>, LOST <const> = "the program that serves these files has ende
 --- The words of a question that must wait for the one before it, from code that cannot wait as a task does.
 local BUSY <const> = "a file that another program serves cannot be used here while a task sends to it"
 
---- The most of a file that is asked for with its open.
+--- The maximum number of bytes that an open asks for with [`ninep.BEGINNING`].
 local AHEAD <const> = 64 * 1024
 
 --- One of cosmic's servers puts as many entries in each Rreaddir as fit. So one with this much room left has the last:
@@ -106,7 +106,12 @@ local function connected(address: Net.Address | string, server: integer): (Wire)
     local failed: Failure? = nil
     -- Loaded here, as below.
     local Pages = require("internal.cosmic.page_stream")
-    if Pages.browser then
+    if address:lower():find("tcp://", 1, true) == 1 then
+      local host, port = require("internal.cosmic.ninep_address").tcp(address)
+      if host == nil then return nil, port, 0 end
+      local conn, why = require("cosmic.net").dial(host, port, { connect_ns = Clock.seconds(30) })
+      if conn ~= nil then wire = plain(conn) else failed = why end
+    elseif Pages.browser then
       local conn, why = Pages.connect(address, Clock.seconds(30))
       if conn ~= nil then wire = plain(conn) else failed = why end
     else
@@ -480,9 +485,6 @@ local class Remote is FileTree.Open
   mut ahead_at: integer
   --- Where the last read of a steady file ended.
   mut upto: integer
-  --- Of a file that is not steady: where the reply comes to a read that went with the open, and what of it is not read.
-  mut first?: Slot
-  mut rest?: string
   --- Whether something was written, whose refusal the close can still tell.
   mut wrote: boolean
   --- Whether writes can wait here: the server gives the file to its program only at a Tfsync or the close.
@@ -519,18 +521,6 @@ local class Remote is FileTree.Open
   function read(self, at: integer, count: integer): (string) | (nil, string, integer)
     local handed, hand_why, hand_errno = self:hand_over()
     if not handed then return nil, hand_why, hand_errno end
-    local first = self.first
-    if first ~= nil then
-      self.first = nil
-      local reply, why, errno = self.session:all({ first })
-      if reply == nil then return nil, why, errno end
-      self.rest = reply:str(1)
-    end
-    local rest = self.rest
-    if rest ~= nil then
-      self.rest = if #rest > count then rest:sub(count + 1) else nil end
-      return rest:sub(1, count)
-    end
     local known, ahead = self.known, self.ahead
     if ahead ~= nil and at >= self.ahead_at and at < self.ahead_at + #ahead then
       local got = ahead:sub(at - self.ahead_at + 1, at - self.ahead_at + count)
@@ -752,16 +742,13 @@ local function ahead_of(session: Session): integer
 end
 
 local class Client is FileTree.Tree
-  --- A `ws://` or `wss://` URL, if it is a string.
+  --- A `tcp://`, `ws://` or `wss://` URL, if it is a string.
   address: Net.Address | string
   --- The process that serves; 0 for one that is not known.
   server: integer
   --- The path there that is the root here; "" for the whole.
   part: string
   mut session?: Session
-  --- The permission bits of the steady files that were read. The next open asks for such a file's bytes at once, and not
-  --- for its attributes: that is one trip there and back in place of two.
-  mut steady: mut {string: integer}
   --- One task makes the connection that others then use too.
   making: Poll.Flight
 
@@ -833,11 +820,11 @@ local class Client is FileTree.Tree
   end
 
   --- Walks a new fid to `path` and sends what `makes` make with it, together. Returns the replies to those, the session
-  --- and the fid, which the caller must close. It is closed here where any of that is refused. With `guesses`, the last
-  --- two are an open and a read of a file that was steady. If it is not any more, which can hold the read up, the last
-  --- value is where the reply to that comes. Where nothing is at `path`, the last value is as [`FileTree.Tree`] has it for
-  --- `look`.
-  function walked(self, path: string, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
+  --- and the fid, which the caller must close. The fid is closed here if any of that is refused. With `ahead`, which needs
+  --- an open among `makes`, one of cosmic's servers is also asked for the beginning of the file. The last reply is then
+  --- that Rread, or the refusal of it for a file that is not steady. Where nothing is at `path`, the last value is
+  --- as [`FileTree.Tree`] has it for `look`.
+  function walked(self, path: string, ahead: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer) |
       (nil, string, integer, boolean?)
     local session, no_session, session_errno = self:connection()
     if session == nil then return nil, no_session, session_errno, nil end
@@ -852,19 +839,24 @@ local class Client is FileTree.Tree
     for _, make in ipairs({ ... }) do
       makes[#makes + 1] = function(tag: integer): string return make(tag, fid) end
     end
+    local needed = #makes
+    if ahead and session.worded then
+      makes[#makes + 1] = function(tag: integer): string
+        return ninep.encode(ninep.Tread, tag, { fid, ninep.BEGINNING, ahead_of(session) })
+      end
+    end
     local settled = false
     -- A kill ends the task as it waits, and the file may be open by then.
     local _ <close> = Defer.new(function()
       if not settled then session:clunk(fid, false) end
     end)
     local slots = session:send(table.unpack(makes))
-    local later: Slot? = nil
-    local last, why, errno = session:all(if guesses then { table.unpack(slots, 1, #slots - 1) } else slots end)
-    if guesses and last ~= nil then
-      if last:int(2) ~= 0 then
-        last, why, errno = session:all(slots)
-      else
-        later = slots[#slots]!
+    local last, why, errno = session:all({ table.unpack(slots, 1, math.min(needed, #slots)) })
+    if last ~= nil and needed < #slots then
+      local extra, extra_why, extra_errno = session:all({ slots[#slots]! })
+      -- Without a reply, the wait was cancelled or the connection ended.
+      if extra == nil and slots[#slots]!.reply == nil then
+        last, why, errno = nil, extra_why, extra_errno
       end
     end
     -- A walk that ends early is answered with the names that are there.
@@ -889,10 +881,10 @@ local class Client is FileTree.Tree
       local replies: mut {Message} = {}
       for i = #walks + 1, #slots do
         local reply = slots[i]!.reply
-        if reply ~= nil and slots[i] ~= later then replies[#replies + 1] = reply end
+        if reply ~= nil then replies[#replies + 1] = reply end
       end
       settled = true
-      return replies, session, fid, later
+      return replies, session, fid
     end
     if errno == sys.EINTR or (first ~= nil and first.type == ninep.Rwalk and #first.qids == #walks[1]!) then
       -- An open that was given up can still empty the file.
@@ -912,16 +904,16 @@ local class Client is FileTree.Tree
   --- ended, as where the server was started again, it connects and asks once more. An open to read counts as one, also of a
   --- file that a service makes something new for, such as `new/ctl`: where the connection ended and not the service, an
   --- unused one can stay.
-  function walked_again(self, path: string, again: boolean, guesses: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer, Slot?) |
+  function walked_again(self, path: string, again: boolean, ahead: boolean, ...: function(tag: integer, fid: integer): string): ({Message}, Session, integer) |
       (nil, string, integer, boolean?)
     local had = self.session
     local lived = had ~= nil and not had.gone
-    local replies, session, fid, later = self:walked(path, guesses, ...)
-    if replies ~= nil then return replies, session, fid, later end
+    local replies, session, fid, in_dir = self:walked(path, ahead, ...)
+    if replies ~= nil then return replies, session, fid end
     if again and lived and had!.gone and fid ~= sys.EINTR then
-      return self:walked(path, guesses, ...)
+      return self:walked(path, ahead, ...)
     end
-    return nil, session, fid, later
+    return nil, session, fid, in_dir
   end
 
   function look(self, path: string): (FileTree.Look) | (nil, string, integer, boolean?)
@@ -930,20 +922,7 @@ local class Client is FileTree.Tree
     end)
     if replies == nil then return nil, session, fid, in_dir end
     session:clunk_later(fid, true)
-    local attr = replies[1]!
-    local look = look_of(attr)
-    -- Another server does not say it.
-    if session.worded then self:learn(path, is_steady(attr), look) end
-    return look
-  end
-
-  --- Keeps whether the file at `path` is a steady one that can be read.
-  function learn(self, path: string, steady: boolean, look: FileTree.Look)
-    if steady and look.kind == "file" and (look.mode & 0x124) ~= 0 then
-      self.steady[path] = look.mode
-    else
-      self.steady[path] = nil
-    end
+    return look_of(replies[1]!)
   end
 
   function list(self, path: string): ({string: FileTree.Kind}) | (nil, string, integer)
@@ -1009,8 +988,6 @@ local class Client is FileTree.Tree
   end
 
   function remove(self, path: string): (true) | (false, string, integer)
-    -- What was open there can come back as another file.
-    self.steady[path] = nil
     return self:change(path, function(tag: integer, fid: integer, name: string): string
       return ninep.encode(ninep.Tunlinkat, tag, { fid, name, 0 })
     end)
@@ -1047,47 +1024,23 @@ local class Client is FileTree.Tree
     local function opens(tag: integer, fid: integer): string
       return ninep.encode(ninep.Tlopen, tag, { fid, flags })
     end
-    local mode = if how.reads and not how.writes then self.steady[path] else nil end
     local function asks(tag: integer, fid: integer): string
-      if mode == nil then return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC }) end
-      return ninep.encode(ninep.Tread, tag, { fid, 0, ahead_of(self.session!) })
+      return ninep.encode(ninep.Tgetattr, tag, { fid, ninep.GETATTR_BASIC })
     end
-    -- A guess that fails is followed by a whole open below. An open to write may have been done.
-    local harmless = mode == nil and not how.writes
-    local replies, session, fid, later = self:walked_again(path, harmless, mode ~= nil, opens, asks)
-    if replies == nil then
-      if mode == nil or fid == sys.EINTR then return nil, session, fid end
-      -- What is there now may be no such file any more.
-      self.steady[path] = nil
-      local again, why, errno = self:open(path, how)
-      if again ~= nil then return again end
-      -- The server that has ended may have done the first of the two.
-      if fid == sys.ECONNRESET and errno == sys.ECONNREFUSED then return nil, session, fid end
-      return nil, why, errno
-    end
-    local opened = replies[1]!
+    local only_reads = how.reads and not how.writes
+    -- The server may have done an open to write before the connection ended, so that one is not sent again.
+    local replies, session, fid = self:walked_again(path, not how.writes, only_reads, opens, asks)
+    if replies == nil then return nil, session, fid end
+    local opened, attr, beginning = replies[1]!, replies[2]!, replies[3]
     local steady = opened:int(2) ~= 0
     local open: Remote = {
       steady = steady,
-      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = nil, ahead = nil, first = later, rest = nil,
+      is_dir = (opened:int(1) & ninep.QTDIR) ~= 0, session = session, fid = fid, known = look_of(attr),
+      ahead = if beginning ~= nil and beginning.type == ninep.Rread then beginning:str(1) else nil end,
       wrote = how.empties, ahead_at = 0, upto = 0,
       lost = nil, changes = 0,
-      gathers = session.worded and steady and not how.appends and mode == nil and replies[2] ~= nil and is_steady(replies[2]!), kept = {}, kept_at = 0, kept_size = 0,
+      gathers = session.worded and steady and not how.appends and is_steady(attr), kept = {}, kept_at = 0, kept_size = 0,
     }
-    local second = replies[2]
-    if second ~= nil and mode == nil then
-      local look = look_of(second)
-      open.known = look
-      self:learn(path, steady, look)
-    elseif second ~= nil and mode ~= nil then
-      local ahead = second:str(1)
-      open.ahead = ahead
-      if session.worded and #ahead < ahead_of(session) then
-        open.known = { kind = "file", mode = mode, size = #ahead, steady = true }
-      end
-    elseif not steady then
-      self.steady[path] = nil
-    end
     return open
   end
 end
@@ -1104,7 +1057,7 @@ ninep_client.wholly = wholly
 --- that is the root here, "" for the whole. Nothing is asked before the first call.
 function ninep_client.new(address: Net.Address | string, server: integer, part?: string): FileTree.Tree
   local made: Client = {
-    address = address, server = server, part = part or "", session = nil, steady = {},
+    address = address, server = server, part = part or "", session = nil,
     making = Poll.flight("a file that another program serves cannot be used here while a task connects to it"),
   }
   return made

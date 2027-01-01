@@ -344,7 +344,6 @@ local function made(tree: FileTree.Tree, served: string?): ServedFiles
     locked = false,
     placeholder = false,
     told = nil,
-    batch = nil,
     database_locks = {},
     drafts = {},
     handles = {},
@@ -354,7 +353,7 @@ local function made(tree: FileTree.Tree, served: string?): ServedFiles
 end
 
 --- The files of `tree`, which the process `server` serves at `address`, 0 for one that is not known. An address that is
---- a string is the URL of a WebSocket. `part` is the path there that is the root here, "" for the whole.
+--- a string is a URL ([`./internal/cosmic/ninep_address.tl`]). `part` is the path there that is the root here, "" for the whole.
 function Module.new(tree: FileTree.Tree, address: Net.Address | string, server: integer, part?: string): ServedFiles
   local kind, place, port = "url", "", 0
   if address is string then

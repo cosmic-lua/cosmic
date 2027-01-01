@@ -98,6 +98,7 @@ local record ninep
   SET_SIZE: integer
   GETATTR_BASIC: integer
   STEADY: integer
+  BEGINNING: integer
 
   --- One value of a message.
   type Value = integer | string
@@ -248,6 +249,10 @@ ninep.GETATTR_BASIC = 0x7ff
 --- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
 --- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
 ninep.STEADY = 1
+--- The offset of a Tread that asks a server of the version [`ninep.WORDED`] for the beginning of a steady file. The server
+--- refuses this read for any other file, so it takes no event and waits for nothing. A client can therefore send it with
+--- the open, before it knows if the file is steady.
+ninep.BEGINNING = -1
 
 --- The fields of each type, as string.pack has them, after the size, the type and the tag. A qid is "BI4I8". Twalk and
 --- Rwalk have lists, which [`ninep.walk`], [`ninep.walked`] and [`ninep.decode`] make apart.

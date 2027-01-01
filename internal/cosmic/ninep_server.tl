@@ -615,8 +615,8 @@ local class Session
     end
   end
 
-  function read_now(self, open: FileTree.Open, message: Message)
-    local got, why, errno = open:read(message:int(2), math.min(message:int(3), self.msize - ninep.HEAD))
+  function read_now(self, open: FileTree.Open, message: Message, at: integer)
+    local got, why, errno = open:read(at, math.min(message:int(3), self.msize - ninep.HEAD))
     if got == nil then
       self:failed(message.tag, why, errno)
     else
@@ -662,6 +662,9 @@ local class Session
       self:wstat(lane, tree, path, message)
     elseif kind == ninep.Tmkdir or kind == ninep.Tunlinkat or kind == ninep.Trenameat then
       self:names(tree, path, message)
+    elseif kind == ninep.Tread and message:int(2) == ninep.BEGINNING and self.worded and open ~= nil and lane.version ~= 0 and
+        lane.reads_it then
+      self:read_now(open, message, 0)
     elseif (kind == ninep.Tread or kind == ninep.Twrite) and message:int(2) < 0 then
       if kind == ninep.Twrite and lane.writes_it then lane.lacks = true end
       self:refuse(tag, EINVAL)
@@ -674,12 +677,12 @@ local class Session
       self:read_stats(lane, tree, path, message)
     elseif open ~= nil and kind == ninep.Tread then
       if lane.version ~= 0 then
-        self:read_now(open, message)
+        self:read_now(open, message, message:int(2))
         return true
       end
       request.reading = Poll.spawn(function()
         local _ <close> = Defer.new(function() self:finish(request) end)
-        self:read_now(open, message)
+        self:read_now(open, message, message:int(2))
       end)
       return false
     elseif open ~= nil and kind == ninep.Twrite then

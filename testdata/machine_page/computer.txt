@@ -10,7 +10,8 @@
 exit 3
 
 # A signal ends a program.
-> {"id":"1","start":{"words":["sh","-c","sleep 30; true"]}}
+> {"id":"1","start":{"words":["sh","-c","echo up; sleep 30; true"]}}
+1 "up\n"
 > {"id":"1","signal":15}
 exit 143
 
