@@ -53,6 +53,7 @@
 ---
 --- [`cosmic.agent.service`] is not one of these modules: a program that answers texts uses it to serve itself.
 
+local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -501,12 +502,16 @@ function Service.run(name: string, make: function(): (Service.At) | (nil, Failur
       trouble = why
       return
     end
+    local served = false
+    local _closes <close> = Defer.new(function()
+      if not served then local _, _ = listener:close() end
+    end)
     local part, unmade = make()
     if part == nil then
       trouble = unmade
-      local _, _ = listener:close()
       return
     end
+    served = true
     do
       local files = Directory.serve_connections(listener, function(_: Net.Conn): Directory.At
         return part

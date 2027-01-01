@@ -1272,13 +1272,13 @@ local class Talk
   function answer(self)
     local one = self.asked[1]!
     self.halted = one.dropped
-    local begun, unbegun = self:begin_answer()
-    local why: string? = if begun == nil then tostring(unbegun) else self.halted end
     local free, taken = self:take_session()
-    if free == nil then why = why or tostring(taken) end
     local _frees <close> = Defer.new(function()
       if free ~= nil then free() end
     end)
+    local begun, unbegun = self:begin_answer()
+    local why: string? = if begun == nil then tostring(unbegun) else self.halted end
+    if free == nil then why = why or tostring(taken) end
     if why == nil then
       local held, unready = self:loop()
       if held == nil then
@@ -1302,9 +1302,9 @@ local class Talk
         end
       end
     end
-    if self.clears and free ~= nil then
+    if self.clears then
       self.clears = false
-      local _, _ = ApiAnswers.clear(self.options.db, self.id)
+      if free ~= nil then local _, _ = ApiAnswers.clear(self.options.db, self.id) end
     end
     -- The next start of this program ends the answer in the log.
     if self.closed then return end

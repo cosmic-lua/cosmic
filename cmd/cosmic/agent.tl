@@ -3086,7 +3086,9 @@ local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversatio
   if db == nil then return nil, { why = tostring(why), code = bare.undone } end
   return {
     db = db, cwd = here,
-    api = function(_: string, name: string, dir: string): (Agent.Options) | (nil, Failure)
+    api = function(_: string, name: string, named: string): (Agent.Options) | (nil, Failure)
+      local dir, unknown = Fs.absolute(named)
+      if dir == nil then return nil, unknown end
       local on, unsigned = Choice.backend(r.io.env, { provider = Choice.provider(name), model = name })
       if on == nil then return nil, unsigned end
       -- The grants are those of the command line, wherever the conversation works.
