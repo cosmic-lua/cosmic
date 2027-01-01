@@ -25,12 +25,12 @@
 --- programs run here. The sandbox options of `agent` hold its tools, but not those of `claude/opus`. `cmd` has no `--port`.
 ---
 --- `--hostname agent` offers the service as a machine of its own, named `agent`, in the tailnet, whichever computer runs it. That
---- computer needs no Tailscale. Each machine of the tailnet then has the service by one line, such as
---- `mount tcp://agent:564 /mnt/agent`. A computer without Tailscale can mount only the socket. The first time, the command prints an address where you sign the node in. With an auth key
---- (`cosmic keys add controlplane.tailscale.com`), you need not. The node keeps its keys in
---- `~/.local/share/cosmic/tailnet/agent`. Without `--port`, it has port 564. To run the
---- service on another computer, move that folder there. Otherwise, or if the tailnet has another machine with that name, the new node
---- gets a name such as `agent-1`: the command prints the name that it has.
+--- computer needs no Tailscale: without it, it mounts the socket, and not the address. Each machine of the tailnet has the service by
+--- one line, such as `mount tcp://agent:564 /mnt/agent`. The first time, the command prints an address where you sign the node in. With
+--- an auth key (`cosmic keys add controlplane.tailscale.com`), you need not. The node keeps its keys in
+--- `~/.local/share/cosmic/tailnet/agent`. Without `--port`, it has port 564. To run the service on another computer, move that folder
+--- there. Otherwise, or if the tailnet has another machine with that name, the new node gets a name such as `agent-1`: the command
+--- prints the name that it has.
 ---
 --- A service of your own is a program that calls [`Service.run`]: start it with `cosmic notes.tl`.
 --- `cosmic docs file-service` shows how to write one.
