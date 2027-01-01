@@ -1,4 +1,4 @@
---- Answers a conversation of [`cosmic.agent.files`] with the API of a model, for [`cosmic.agent.loop`]. The loop is
+--- Answers a conversation of [`cosmic.agent.srv`] with the API of a model, for [`cosmic.agent.loop`]. The loop is
 --- that of [`cosmic.agent`], and what it does becomes lines of the log, as those of an agent service
 --- ([`cosmic.agent.service`]).
 

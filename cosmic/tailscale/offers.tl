@@ -1,5 +1,5 @@
 --- Services of this computer, offered on its tailnet: each connection to a port goes to the socket of one service
---- ([`Service.run`]), and the service gets the login name of its caller from the tailnet. [`cosmic.tailscale.files`] controls them with a
+--- ([`Service.run`]), and the service gets the login name of its caller from the tailnet. [`cosmic.tailscale.srv`] controls them with a
 --- line in `ctl`:
 ---
 ---     echo 'serve notes 5640' > /net/tailnet/ctl
