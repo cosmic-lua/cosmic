@@ -73,11 +73,11 @@ local ninep_address = require("internal.cosmic.ninep_address")
 local ninep_client = require("internal.cosmic.ninep_client")
 local ninep_server = require("internal.cosmic.ninep_server")
 local Poll = require("cosmic.poll")
+local private_socket = require("internal.cosmic.private_socket")
 local type Server = require("cosmic.http.server")
 local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
-local Wasm = require("internal.cosmic.wasm")
 local type WebSocket = require("cosmic.http.websocket")
 
 --- A directory that is served or mounted. Hold it in a `<close>` variable, or close it with `close`.
@@ -86,8 +86,8 @@ local class Served
   files?: served_files.ServedFiles
   --- What answers the programs that have the files; nil for a mount. Leave it to `close`.
   server?: ninep_server.Served
-  --- The directory of the socket, where [`Directory.serve`] made one.
-  folder: string?
+  --- The socket, where [`Directory.serve`] made one.
+  socket?: private_socket.Private
   --- Whether it is closed.
   mut closed: boolean
 
@@ -103,8 +103,8 @@ local class Served
       local _ = volume_calls.unmount(files)
     end
     if server ~= nil then server:close() end
-    local folder = self.folder
-    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
+    local socket = self.socket
+    if socket ~= nil then socket:close() end
   end
 
   function __close(self)
@@ -547,7 +547,7 @@ local class Functions is FileTree.Tree
         return open(asked)
       end)
       if its == nil then return nil, open_why, open_errno end
-      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false }
+      local opened: OpenByProgram = { is_dir = false, file = file, its = its, reads = {}, closed = false, lacks = false, set = nil, where = nil, locks = nil }
       if (how.reads and its.read == nil) or (how.writes and its.write == nil) then
         local _, _ = opened:close(false)
         return nil, refused(sys.EACCES)
@@ -570,7 +570,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil, set = nil, where = nil, locks = nil,
     }
     return whole
   end
@@ -579,7 +579,7 @@ end
 --- Returns what gives the files of `at` to each user.
 local function by_user(at: Directory.At): ninep_server.TreeOf
   return function(user: string): FileTree.Tree
-    local tree: Functions = { at = at, user = user }
+    local tree: Functions = { at = at, user = user, disk = nil }
     return tree
   end
 end
@@ -596,31 +596,17 @@ end
 --- path within it. This program sees the files too, by its own functions.
 function Directory.serve(directory: string, at: Directory.At): (Directory.Served) | (nil, Failure)
   if not Poll.in_task() then error("directory: Directory.serve outside a task of Poll.run", 2) end
-  local folder: string? = nil
-  local address = Net.tcp("127.0.0.1", 0)
-  if not Wasm.here then
-    -- The socket has the system's name, and the folder is found by it however the names here change.
-    local template = Fs.temp_dir() .. "/cosmic-directory-XXXXXX"
-    local made, why, errno = sys.mkdtemp(Mounts.first(template))
-    if made == nil then return nil, Failure.of_errno(errno, why, template) end
-    local named = Mounts.first_name(made)
-    folder = named
-    address = Net.unix(named .. "/socket")
-  end
-  local listener, why = Net.listen(address)
-  if listener == nil then
-    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
-    return nil, why
-  end
-  local tree: Functions = { at = at, user = tostring(sys.getpid()) }
+  local socket, why = private_socket.listen()
+  if socket == nil then return nil, why end
+  local listener = socket.listener
+  local tree: Functions = { at = at, user = tostring(sys.getpid()), disk = nil }
   local files = served_files.new(tree, listener.address, sys.getpid())
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then
-    local _, _ = listener:close()
-    if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
+    socket:close()
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  return { files = files, server = serve_all(at, listener), folder = folder, closed = false }
+  return { files = files, server = serve_all(at, listener), socket = socket, closed = false }
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
@@ -631,7 +617,7 @@ function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  return { files = nil, server = serve_all(at, listener), folder = nil, closed = false }
+  return { files = nil, server = serve_all(at, listener), socket = nil, closed = false }
 end
 
 --- Serves files to each connection of `listener`, as [`Directory.listen`] has it, in tasks of [`Poll.run`]. `at_of` is called
@@ -661,7 +647,7 @@ function Directory.serve_connections(listener: Net.Acceptor, at_of: function(con
       local _, _ = Fs.stderr:write("directory: " .. trouble .. "\n")
     end,
   })
-  return { files = nil, server = server, folder = nil, closed = false }
+  return { files = nil, server = server, socket = nil, closed = false }
 end
 
 --- Serves the files of `at` to the other end of `conn` until it ends, in a task of [`Poll.run`], for a program that accepts
@@ -695,7 +681,7 @@ end
 local function mounted(files: served_files.ServedFiles, directory: string): (Directory.Served) | (nil, Failure)
   local done, why, errno = volume_calls.mount(files, directory, true)
   if not done then return nil, Failure.of_errno(errno, why, directory) end
-  return { files = files, server = nil, folder = nil, closed = false }
+  return { files = files, server = nil, socket = nil, closed = false }
 end
 
 --- Puts the files that a program serves at `address` ([`Directory.listen`]) at `directory`, an absolute path, for this

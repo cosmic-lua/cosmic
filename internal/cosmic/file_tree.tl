@@ -22,11 +22,23 @@ local record Look
   grows?: boolean
   --- When it changed last, in nanoseconds since 1970; nil for now.
   modified?: integer
+  --- When its name, mode or bytes changed last, in the same unit; nil where that is `modified`.
+  changed?: integer
+  --- A number that no other file of the tree has; nil for one that its path stands for.
+  id?: integer
+  --- What a link leads to.
+  target?: string
+  --- Whether an open file has lost its name. false if nil.
+  nameless?: boolean
+  --- Whether a read never waits and gives all that is there, as on a disk, though others can change the file at any time.
+  --- false if nil.
+  on_disk?: boolean
 end
 
 local enum Kind
   "dir"
   "file"
+  "link"
 end
 
 --- How a file is opened.
@@ -35,6 +47,24 @@ local record How
   writes: boolean
   appends: boolean
   empties: boolean
+end
+
+--- What a file was at one moment, for a watch to compare.
+local record Mark
+  --- Its path; "" once it has none.
+  name: string
+  --- What stands for its bytes and its mode, or for the names in a directory and the files there. Each change makes
+  --- another of it.
+  state: string
+end
+
+--- What another program tells of a disk's changes.
+local interface News
+  --- The descriptor to wait on.
+  fd: integer
+  --- Whether the disk changed since the last call. Waits for nothing.
+  take: function(News): (boolean) | (nil, string, integer)
+  close: function(News)
 end
 
 --- An open file or directory.
@@ -50,6 +80,26 @@ local interface Open
   sync: function(Open): (true) | (false, string, integer)
   --- Closes the file. What was written and not taken yet is lost unless `keeps`.
   close: function(Open, keeps: boolean): (true) | (false, string, integer)
+  --- Sets what is given: the permission bits, and when it changed last. nil where neither can be set.
+  set?: function(Open, mode: integer?, modified: integer?): (true) | (false, string, integer)
+  --- The path that the file has now, which another program can change; ENOENT once it has none. nil where a path stands
+  --- for a file.
+  where?: function(Open): (string) | (nil, string, integer)
+  --- The same file with its locks; nil for one that cannot be locked.
+  mut locks?: Lockable
+end
+
+--- An open file of a disk. Its locks go with its close. A call for one returns false if another open file has a lock that is in the
+--- way.
+local interface Lockable is Open
+  --- The number of the file, as [`Look`] has it.
+  number: integer
+  --- Takes the lock that a flock is: "shared" or "exclusive", or "unlock" to let go of it.
+  lock: function(Lockable, how: string): (boolean) | (nil, string, integer)
+  --- Goes to SQLite's lock level `level`, up or down.
+  lock_database: function(Lockable, level: integer): (boolean) | (nil, string, integer)
+  --- Whether the database is locked at SQLite's level RESERVED or above.
+  reserved: function(Lockable): (boolean) | (nil, string, integer)
 end
 
 local interface Tree
@@ -64,6 +114,40 @@ local interface Tree
   remove: function(Tree, path: string): (true) | (false, string, integer)
   --- Gives what is at `from` the path `to`. EXDEV where no file moves to that directory.
   rename: function(Tree, from: string, to: string): (true) | (false, string, integer)
+  --- The same tree with all that a disk does; nil for one that is no disk.
+  mut disk?: Disk
+end
+
+--- What a remove takes away: a file or a link, an empty directory, or whatever is there with all in it.
+local enum Removal
+  "file"
+  "dir"
+  "tree"
+end
+
+--- The files of a disk. A link is given as it is: no call here follows one, and nothing is at a path through one.
+local interface Disk is Tree
+  --- Opens the file at `path` as `how` says. If nothing is there, makes it with the permission bits `mode`. If `new`,
+  --- refuses a file that is there.
+  create: function(Disk, path: string, how: How, mode: integer, new: boolean): (Open) | (nil, string, integer)
+  make_directory: function(Disk, path: string, mode: integer): (true) | (false, string, integer)
+  link: function(Disk, path: string, target: string): (true) | (false, string, integer)
+  take_away: function(Disk, path: string, what: Removal): (true) | (false, string, integer)
+  --- As `rename`, but EEXIST if something is at `to`.
+  rename_new: function(Disk, from: string, to: string): (true) | (false, string, integer)
+  --- As [`Open.set`], for what is at `path`.
+  set: function(Disk, path: string, mode: integer?, modified: integer?): (true) | (false, string, integer)
+  --- The path that the file with the number `id` of [`Look`] has now; ENOENT where it has none. nil in a program that asks
+  --- another one.
+  path_of?: function(Disk, id: integer): (string) | (nil, string, integer)
+  --- The mark of each file in `ids`, by its number in [`Look`], all of one moment, and of what a directory holds where it is
+  --- true there.
+  marks: function(Disk, ids: {integer: boolean}): ({integer: Mark}) | (nil, string, integer)
+  --- Waits until the disk has had another count of changes than `seen`, and returns that; nil if the calling task is
+  --- cancelled. nil in a program that asks another one.
+  counted?: function(Disk, seen: integer): integer?
+  --- As [`FileTree.News`] says; nil in the program that serves the disk.
+  listen?: function(Disk): (News) | (nil, string, integer)
 end
 
 --- Its number on each system.
@@ -93,7 +177,7 @@ local class Bytes
   function read(self, at: integer, count: integer): string
     local text = self:whole()
     -- `sub` would copy all of it.
-    return if at == 0 and count >= #text then text else text:sub(at + 1, at + count) end
+    return if at == 0 and count >= #text then text elseif at >= #text then "" else text:sub(at + 1, at + math.min(count, #text - at)) end
   end
 
   --- Whether `count` bytes at `at` end within `most`.
@@ -162,14 +246,19 @@ local record FileTree
   type Bytes = Bytes
   type Kind = Kind
   type Look = Look
+  type Mark = Mark
+  type News = News
   type How = How
   type Open = Open
+  type Lockable = Lockable
   type Tree = Tree
+  type Disk = Disk
+  type Removal = Removal
 end
 
 --- An open directory, of which `look` is known.
 function FileTree.directory(look: Look): Open
-  local open: OpenDirectory = { is_dir = true, its_look = look }
+  local open: OpenDirectory = { is_dir = true, its_look = look, set = nil, where = nil, locks = nil }
   return open
 end
 
@@ -193,6 +282,14 @@ end
 --- The name of `path` in its directory, "" for the root.
 function FileTree.name_of(path: string): string
   return path:match("([^/]*)$") or ""
+end
+
+--- The time `seconds` and `ns` since 1970 in nanoseconds. One before 1677 or after 2262 is the nearest that they count, as
+--- on a disk of macOS.
+function FileTree.time(seconds: integer, ns: integer): integer
+  if seconds >= math.maxinteger // 1000000000 then return math.maxinteger end
+  if seconds <= math.mininteger // 1000000000 + 1 then return math.mininteger end
+  return seconds * 1000000000 + math.min(math.max(ns, 0), 999999999)
 end
 
 --- A number for the file at `path`, the same in every program.

@@ -205,6 +205,14 @@ local class Offered
     for name, value in pairs(env) do
       assert(sys.setenv(name, value))
     end
+    local tokens, unread = keys:tokens()
+    if tokens == nil then return nil, unread end
+    -- A credential that the person set comes first.
+    if (Env.get("GITHUB_TOKEN") or "") .. (Env.get("GH_TOKEN") or "") .. (Env.get("GITHUB_APP_CLIENT_ID") or "") == "" then
+      for name, value in pairs(tokens) do
+        assert(sys.setenv(name, value))
+      end
+    end
     self:shares(keys)
     return served
   end
@@ -245,7 +253,11 @@ local class Offered
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
       local offers = if sockets ~= nil then Offers.new(Offers.daemon(Tailscale.connect), sockets) else nil end
       self.offers = offers
-      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect), offers))
+      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect, function(server: string): (string | false) | (nil, Failure)
+        local keys = self.keys
+        if keys == nil then return false end
+        return keys:auth_key(server)
+      end), offers))
     end)
   end
 

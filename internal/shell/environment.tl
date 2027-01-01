@@ -118,7 +118,7 @@ local class Environments is FileTree.Tree
     if shell == nil then return nil, name, errno end
     if name == "" then
       if how.writes then return nil, refused(sys.EISDIR) end
-      local directory: Value = { is_dir = true, shell = shell, name = "", appends = false, bytes = FileTree.bytes(""), unsent = false }
+      local directory: Value = { is_dir = true, shell = shell, name = "", appends = false, bytes = FileTree.bytes(""), unsent = false, set = nil, where = nil, locks = nil }
       return directory
     end
     if name:find("/", 1, true) ~= nil then return nil, refused(sys.ENOTDIR) end
@@ -126,7 +126,7 @@ local class Environments is FileTree.Tree
     if value == nil and not how.writes then return nil, refused(sys.ENOENT) end
     local opened: Value = {
       is_dir = false, shell = shell, name = name, appends = how.appends,
-      bytes = FileTree.bytes(if how.empties then "" else value or "" end), unsent = how.writes and (how.empties or value == nil),
+      bytes = FileTree.bytes(if how.empties then "" else value or "" end), unsent = how.writes and (how.empties or value == nil), set = nil, where = nil, locks = nil,
     }
     return opened
   end
@@ -215,7 +215,7 @@ function Environment.passed(shell: Variables, path: string): string
   local number = numbers[shell]
   if number == nil then
     if files == nil then
-      local tree: Environments = {}
+      local tree: Environments = { disk = nil }
       local made = served_files.own(tree)
       local mounted, _, _ = volume_calls.mount(made, HIDDEN, true)
       -- Without the mount, the path is the system's, which has no such file.

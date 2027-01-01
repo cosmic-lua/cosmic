@@ -10,7 +10,6 @@ local Agent = require("cosmic.agent")
 local Models = require("cosmic.agent.models")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
-local GithubDevice = require("cosmic.github_device")
 local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -25,6 +24,8 @@ local Factotum = require("cosmic.factotum.srv")
 local Keys = require("cosmic.agent.keys")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
+local Poll = require("cosmic.poll")
+local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Worker = require("cosmic.agent.worker")
 --- What the `cosmic agent worker` run's calls start loads, which the store of this module's run must hold.
@@ -563,6 +564,10 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   assert(hosts:find("github: none\napi.example.com: kept in ", 1, true) ~= nil, hosts)
   assert(cli({ "key", "Api.example.com:443" }, {}, {}, {}).err:find("has a key already", 1, true) ~= nil)
   assert(cli({ "key", "api.example.com", "--clear" }, {}, {}).code == 0)
+  -- The key for Tailscale's control server is one that no program can send as `key:HOST`.
+  assert(cli({ "key", "controlplane.tailscale.com" }, {}, {}, { "tskey-auth-1234567890" }).code == 0)
+  assert(cli({ "key" }, {}, {}).out:find("controlplane.tailscale.com", 1, true) ~= nil)
+  assert(cli({ "key", "controlplane.tailscale.com", "--clear" }, {}, {}).code == 0)
   local short = cli({ "key", "api.example.com" }, {}, {}, { "short" })
   assert(short.code == Flags.UNDONE and short.err:find("it is not 16 to", 1, true) ~= nil, short.err)
   assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none")
@@ -749,28 +754,38 @@ end
 --- What `key github` keeps is the token of a run whose environment names no credential of GitHub.
 local function test_a_kept_sign_in_to_github_is_a_runs_token()
   home = scratch()
-  local app <const> = "Iv23liExample"
-  local sign_in = assert(Json.encode({ client = app,
-    token = GithubDevice.encode({ token = "ghu_0123456789", refresh = "ghr_0123456789" }) }))
   local path = assert(Factotum.path(function(name: string): string?
     return if name == "HOME" then home else nil end
   end))
-  assert(Keys.change_sign_in(path, function(_: string): string return sign_in end))
+  local function keep(secret: string)
+    Poll.within(function()
+      assert(assert(Factotum.open(path)):close())
+    end)
+    local db <close> = assert(Sqlite.open(path, { writable = true }))
+    assert(db:run("INSERT OR REPLACE INTO keys (host, proto, secret) VALUES ('github.com', 'oauth', ?1)", { secret }))
+  end
+  keep('{"client":"Iv23liExample","token":"ghu_0123456789","refresh":"ghr_0123456789"}')
   local listed = cli({ "key" }, {}, {})
   assert(listed.out:find("github: signed in, kept in ", 1, true) ~= nil and listed.out:find("ghu_", 1, true) == nil, listed.out)
   local by_env = cli({ "key" }, { GITHUB_TOKEN = "t" }, {})
   assert(by_env.out:find("github: set by GITHUB_TOKEN", 1, true) ~= nil, by_env.out)
+  -- `cosmic machine` gives its programs the name of the token.
+  local named = cli({ "key" }, { GITHUB_TOKEN = "key:api.github.com" }, {})
+  assert(named.out:find("github: signed in", 1, true) ~= nil, named.out)
   local told = cli({ "prompt" }, {}, {})
   assert(told.code == 0 and told.out:find("Host.git_push", 1, true) ~= nil and told.err == "", told.out .. told.err)
   -- The environment's App comes first, and is not mixed with it.
   local own = cli({ "prompt" }, { GITHUB_APP_CLIENT_ID = "c" }, {})
   assert(own.code == Flags.UNDONE and own.err:find("GITHUB_APP_KEY_FILE", 1, true) ~= nil, own.err)
   -- One that ended is told, and the run goes on without.
-  local over = assert(Json.encode({ client = app, token = GithubDevice.encode({ token = "ghu_0123456789", expires_at = 1000 }) }))
-  assert(Keys.change_sign_in(path, function(_: string): string return over end))
+  keep('{"client":"Iv23liExample","token":"ghu_0123456789","ends":1000}')
   local ended = cli({ "prompt" }, {}, {})
   assert(ended.code == 0 and ended.out:find("Host.git_push", 1, true) == nil and
       ended.err:find("cosmic agent key github", 1, true) ~= nil, ended.err)
+  assert(cli({ "key" }, {}, {}).out:find("github: none", 1, true) ~= nil, "what has ended stays")
+  keep('{"client":"Iv23liExample","token":"ghu_0123456789"}')
+  local again = cli({ "key", "github" }, {}, {})
+  assert(again.code == Flags.UNDONE and again.err:find("github has a key already", 1, true) ~= nil, again.err)
   assert(cli({ "key", "github", "--clear" }, {}, {}).code == 0)
   assert(cli({ "key" }, {}, {}).out:find("github: none", 1, true) ~= nil)
 end

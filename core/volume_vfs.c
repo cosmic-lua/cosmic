@@ -22,8 +22,8 @@ struct volume_file {
   lua_Integer fd;
   /* A database's locks and its shared memory are those of a file of the
    * system beside the volume's own database, opened through SQLite's own
-   * VFS: NULL where nobody but this process has the volume, or nothing can
-   * change it. */
+   * VFS: NULL where no other process opens the volume's database, or nothing
+   * can change it. */
   sqlite3_file *beside;
   sqlite3_filename beside_name;
   /* The lock level held, where `beside` is NULL. */
@@ -158,7 +158,8 @@ static int volume_size (sqlite3_file *file, sqlite3_int64 *out) {
   return SQLITE_OK;
 }
 
-/* Goes to `level`, up or down, among the connections of this process. */
+/* Goes to `level`, up or down, among those that the calls in Teal know of:
+ * the connections of this process, and of each that it serves. */
 static int go_to (struct volume_file *f, int level) {
   struct ask ask = { .name = "lock", .fd = f->fd, .amount = level };
   if (!answered(&ask)) return SQLITE_IOERR_LOCK;
