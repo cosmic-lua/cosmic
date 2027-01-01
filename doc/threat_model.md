@@ -197,9 +197,9 @@ out of the files.
 - **A service with a name**: [`Service.run`] listens at a Unix socket in
   `~/.local/state/cosmic/srv`, if the program names no other address.
   cosmic creates that directory with mode 0700, so no other user but root
-  can connect. The mode of the directory is the only guard: cosmic does
-  not change a directory that is there, and the socket has no mode of its
-  own.
+  can connect. It refuses a parent directory that others own or can
+  write. It does not check an `srv` that is there, and the socket has only
+  the mode that the umask gives.
 - **The page**: `cosmic machine --page` gives a page only the services
   that `--service` names, and only after a sign-in with a key. The page
   makes the key from a passkey, and an app has its own. A new key needs
