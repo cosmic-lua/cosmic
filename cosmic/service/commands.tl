@@ -19,9 +19,9 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local Rand = require("cosmic.rand")
 local Service = require("cosmic.service")
-local Stream = require("cosmic.stream")
+local clones = require("internal.cosmic.clones")
+local shared_stream = require("internal.cosmic.shared_stream")
 local sys = require("cosmic.sys")
 
 --- The file `README`.
@@ -91,22 +91,6 @@ local record Ended
   signal?: integer
 end
 
---- One output of a command, which its readers share: each byte goes to one of them.
-local class Output
-  stream: Stream.Reader
-  --- Held during a read.
-  turn: Poll.Lock
-
-  function read(self, count: integer): (string) | (nil, Failure)
-    local held, unheld = self.turn:acquire()
-    if held == nil then return nil, unheld end
-    local _ <close> = Defer.new(function() self.turn:release() end)
-    local got, why = self.stream:read(count)
-    if got == nil then return nil, why end
-    return if got == false then "" else got end
-  end
-end
-
 --- Returns the words of `exec`.
 local function words_of(value: string): ({string}) | (nil, Failure)
   local words: mut {string} = {}
@@ -137,8 +121,8 @@ local class Command
   env: mut {string: string}
   mut words?: {string}
   mut child?: Child.Handle
-  mut data?: Output
-  mut stderr?: Output
+  mut data?: shared_stream.SharedStream
+  mut stderr?: shared_stream.SharedStream
   --- Held during a write to the standard input.
   feeding: Poll.Lock
   mut ended?: Ended
@@ -146,8 +130,7 @@ local class Command
   mut trouble?: Failure
   --- Wakes those that wait for the end.
   over: Poll.Notifier
-  --- The number of opens of the files that keep the command, and those of `data` that write and of `stderr`.
-  mut users: integer
+  --- The number of opens of `data` that write, and of `stderr`.
   mut writers: integer
   mut listeners: integer
 
@@ -179,9 +162,9 @@ local class Command
     if child == nil then return nil, why end
     local started = Clock.monotonic_ns()
     self.child, self.words = child, words
-    self.data = { stream = assert(child.stdout_stream), turn = Poll.lock(OUTSIDE) }
+    self.data = shared_stream.new(assert(child.stdout_stream))
     if heard then
-      self.stderr = { stream = assert(child.stderr_stream), turn = Poll.lock(OUTSIDE) }
+      self.stderr = shared_stream.new(assert(child.stderr_stream))
     end
     local _ = Poll.spawn(function()
       local result, unwaited = child:wait()
@@ -235,26 +218,6 @@ local class Command
     return nil, Failure.new("ctl takes dir, env, exec, signal and kill, not " .. name)
   end
 
-  --- Returns what the file of an output has open. A program whose read was cut off as its reply came asks again at the
-  --- same offset, and has the same bytes again. `none` is why there is no output.
-  function reads(self, output: function(): Output?, none: string): function(integer, integer): (string) | (nil, Failure)
-    -- What came and was not given yet is in `rest`.
-    local last, last_at, rest = "", -1, ""
-    return function(at: integer, count: integer): (string) | (nil, Failure)
-      if at == last_at then rest = last .. rest end
-      if rest == "" then
-        local from = output()
-        if from == nil then return nil, Failure.new(none) end
-        local got, why = from:read(count)
-        if got == nil then return nil, why end
-        rest = got
-      end
-      last, last_at = rest:sub(1, count), at
-      rest = rest:sub(count + 1)
-      return last
-    end
-  end
-
   function feed(self, bytes: string): (true) | (nil, Failure)
     local child = self.child
     local input = if child ~= nil then child.stdin_stream else nil end
@@ -299,96 +262,65 @@ end
 ---
 ---     local files <close> = assert(Directory.serve("/cmd", Commands.open()))
 function Commands.open(): Service.At
-  local ids: mut {string: Command} = {}
-
-  --- Returns `file` for one that keeps `command` while it is open. `counts` has the changes of the counts beside `users`.
-  local function keeps(command: Command, mode: integer, counts: function(Directory.How, integer),
-                       opens: function(): Directory.Open): Directory.File
-    return { mode = mode, open = function(how: Directory.How): Directory.Open
-      command.users = command.users + 1
-      counts(how, 1)
-      local its = opens()
-      return { read = its.read, write = its.write, close = function(_: boolean): true
-        counts(how, -1)
-        command.users = command.users - 1
-        if command.users == 0 then
-          ids[command.id] = nil
-          command:close()
-        end
-        return true
-      end }
-    end }
-  end
-
-  local function plain(_: Directory.How, _: integer) end
-
-  local function ctl(command: Command): Directory.File
-    local control = assert(Service.control(function(): string return command.id .. "\n" end,
-      function(name: string, value: string): (true) | (nil, Failure)
-        return command:take(name, value)
-      end)("", ""))
-    return keeps(command, 0x180, plain, function(): Directory.Open
-      return assert(assert(control.open)({ reads = true, writes = true, appends = false, empties = false }))
-    end)
-  end
-
-  local function files(command: Command): Service.At
-    return Service.folder({
-      ctl = Service.file(ctl(command)),
-      data = Service.file(keeps(command, 0x180, function(how: Directory.How, by: integer)
-        if not how.writes then return end
-        command.writers = command.writers + by
-        local child = command.child
-        local input = if child ~= nil then child.stdin_stream else nil end
-        if command.writers == 0 and input ~= nil then local _, _ = input:close() end
-      end, function(): Directory.Open
-        return {
-          read = command:reads(function(): Output? return command.data end, "exec starts the command first"),
-          write = function(bytes: string): (true) | (nil, Failure) return command:feed(bytes) end,
-        }
-      end)),
-      stderr = Service.file(keeps(command, 0x100, function(_: Directory.How, by: integer)
-        command.listeners = command.listeners + by
-      end, function(): Directory.Open
-        return { read = command:reads(function(): Output? return command.stderr end,
-          "open stderr before exec, which starts the command") }
-      end)),
-      wait = Service.file(keeps(command, 0x100, plain, function(): Directory.Open
-        return { read = function(at: integer, count: integer): (string) | (nil, Failure)
-          local text, why = command:result()
-          if text == nil then return nil, why end
-          return text:sub(at + 1, at + count)
-        end }
-      end)),
-      status = Service.file({ read = function(): string return command:status() end }),
-    })
-  end
-
-  local clone: Directory.File = { mode = 0x180, open = function(how: Directory.How): (Directory.Open) | (nil, Failure)
-    local id, why = Rand.id()
-    if id == nil then return nil, why end
+  return clones.folder(README, function(id: string, keeps: clones.Keeps): clones.One
     local command: Command = {
       id = id, dir = nil, env = {}, words = nil, child = nil, data = nil, stderr = nil, feeding = Poll.lock(OUTSIDE), ended = nil,
-      trouble = nil, over = Poll.notifier(), users = 0, writers = 0, listeners = 0,
+      trouble = nil, over = Poll.notifier(), writers = 0, listeners = 0,
     }
-    ids[id] = command
-    return assert(ctl(command).open)(how)
-  end }
-
-  return Service.folder({ README = Service.readme(README), clone = Service.file(clone) }, {
-    names = function(): {string}
-      local names: mut {string} = {}
-      for id in pairs(ids) do
-        names[#names + 1] = id
-      end
-      table.sort(names)
-      return names
-    end,
-    find = function(id: string): Service.At?
-      local command = ids[id]
-      return if command ~= nil then files(command) else nil end
-    end,
-  })
+    local control = Service.control(function(): string return id .. "\n" end,
+      function(name: string, value: string): (true) | (nil, Failure)
+        return command:take(name, value)
+      end)
+    return {
+      files = {
+        ctl = keeps(assert(control("", ""))),
+        data = keeps({ mode = 0x180, open = function(how: Directory.How): Directory.Open
+          if how.writes then command.writers = command.writers + 1 end
+          return {
+            read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+              local data = command.data
+              if data == nil then return nil, Failure.new("exec starts the command first") end
+              return data
+            end),
+            write = function(bytes: string): (true) | (nil, Failure) return command:feed(bytes) end,
+            close = function(_: boolean): true
+              if not how.writes then return true end
+              command.writers = command.writers - 1
+              local child = command.child
+              local input = if child ~= nil then child.stdin_stream else nil end
+              if command.writers == 0 and input ~= nil then local _, _ = input:close() end
+              return true
+            end,
+          }
+        end }),
+        stderr = keeps({ mode = 0x100, open = function(_: Directory.How): Directory.Open
+          command.listeners = command.listeners + 1
+          return {
+            read = shared_stream.reads(function(): (shared_stream.SharedStream) | (nil, Failure)
+              local stderr = command.stderr
+              if stderr == nil then
+                return nil, Failure.new("open stderr before exec, which starts the command")
+              end
+              return stderr
+            end),
+            close = function(_: boolean): true
+              command.listeners = command.listeners - 1
+              return true
+            end,
+          }
+        end }),
+        wait = keeps({ mode = 0x100, open = function(_: Directory.How): Directory.Open
+          return { read = function(at: integer, count: integer): (string) | (nil, Failure)
+            local text, why = command:result()
+            if text == nil then return nil, why end
+            return text:sub(at + 1, at + count)
+          end }
+        end }),
+        status = Service.file({ read = function(): string return command:status() end }),
+      },
+      close = function() command:close() end,
+    }
+  end)
 end
 
 --- Serves the commands of this computer as the service `name` until a signal comes ([`Service.run`]). They end with it.
