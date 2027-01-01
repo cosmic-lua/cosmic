@@ -118,6 +118,8 @@ local record Place
   --- The mount that it is in; nil where the system has it by the same path.
   mount: Mount?
   space: Space
+  --- Whether a mount was on the way there.
+  passed?: boolean
 end
 
 --- What this program finds now.
@@ -313,6 +315,7 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
   local at = 1
   local links = 0
   local whole = "/"
+  local passed = false
   while at <= #parts do
     local part = parts[at]!
     if part == ".." then
@@ -325,6 +328,7 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
     local files = if mount ~= nil then mount.files else nil end
     local kind: sys.Kind = "dir"
     local target = ""
+    passed = passed or mount ~= nil
     if mount ~= nil and files ~= nil then
       local found, why, errno = files:find(within(mount, whole))
       if found ~= nil then
@@ -332,13 +336,19 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
       elseif errno ~= sys.ENOENT or not last then
         return nil, why, errno
       end
-    elseif not is_above_mount(space, whole) then
+    elseif space.bound or not is_above_mount(space, whole) then
       local named = if mount ~= nil then within(mount, whole) else whole end
       local st, why, errno = real.lstat(named)
-      if st ~= nil then
+      -- A directory leads to a mount beneath it, whatever the system has there, but for a link: the mount has that name too.
+      local leads = space.bound and is_above_mount(space, whole) and (st == nil or st.kind ~= "link")
+      if st ~= nil and not leads then
         kind = st.kind
-      elseif not last then
-        return nil, why, errno
+      elseif not last and not leads then
+        return nil, why or "", errno or 0
+      end
+      -- What such a link says is not a path to follow: the system knows the file itself.
+      if kind == "link" and not straight and named:find("^/proc/[^/]+/.") ~= nil then
+        kind = if last then "file" else "dir" end
       end
       if kind == "link" and (not last or follow) then
         local read, read_why, read_errno = real.readlink(named)
@@ -368,11 +378,11 @@ local function walk(space: Space, path: string, follow: boolean, slashed: boolea
   if files == nil then
     -- A name that must be a directory's is left to the system to judge.
     local ended = if slashed and inner ~= "/" then inner .. "/" else inner end
-    return { files = nil, path = ended, node = nil, slashed = slashed, whole = whole, mount = mount, space = space }
+    return { files = nil, path = ended, node = nil, slashed = slashed, whole = whole, mount = mount, space = space, passed = passed }
   end
   local node, why, errno = files:find(inner)
   if node == nil and errno ~= sys.ENOENT then return nil, why, errno end
-  return { files = files, path = inner, node = node, slashed = slashed, whole = whole, mount = mount, space = space }
+  return { files = files, path = inner, node = node, slashed = slashed, whole = whole, mount = mount, space = space, passed = passed }
 end
 
 --- The path of the current directory.
@@ -438,6 +448,17 @@ local function shown(space: Space, path: string): string
   return if space.before == "" then path else joined(space.before, path) end
 end
 
+--- Returns `at`, where [`walk`] ended for the path `whole`, if the end of that path allows it.
+local function arrived(at: Place, whole: string, links: Links): (Place) | (nil, string, integer)
+  local node = at.node
+  if whole:sub(-1) == "/" and links ~= "name" and node ~= nil and node.kind ~= "dir" then
+    return nil, refused(sys.ENOTDIR)
+  end
+  local dots = whole:match("/(%.%.?)/*$")
+  if dots ~= nil then at.dotted = if dots == "." then sys.EINVAL else sys.ENOTEMPTY end end
+  return at
+end
+
 --- Where `path` leads.
 local function place(path: string, links: Links): (Place) | (nil, string, integer)
   local whole = path
@@ -458,14 +479,10 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
   local direct = if clean then whole else tidy(whole) end
   local mount = mount_of(space, direct)
   if mount == nil and (clean or mount_of(space, whole) == nil) then
-    if space.bound then
-      -- What the system follows by itself, as a link in `/dev/fd`, is left to it.
-      local led, _, _ = walk(space, whole, links == "follow" or (links == "keep" and whole:sub(-1) == "/"), whole:sub(-1) == "/", false)
-      if led ~= nil and led.mount ~= nil and links ~= "straight" then
-        local dots = whole:match("/(%.%.?)/*$")
-        if dots ~= nil then led.dotted = if dots == "." then sys.EINVAL else sys.ENOTEMPTY end end
-        return led
-      end
+    if space.bound and links ~= "straight" then
+      local follows = links == "follow" or (links == "keep" and whole:sub(-1) == "/")
+      local led, _, _ = walk(space, whole, follows, whole:sub(-1) == "/", false)
+      if led ~= nil and led.passed == true then return arrived(led, whole, links) end
     end
     -- The system reads its own path, but for one that starts in a volume.
     return { files = nil, path = if moves then whole else path end, node = nil, slashed = false, whole = direct, mount = nil, space = space }
@@ -493,13 +510,7 @@ local function place(path: string, links: Links): (Place) | (nil, string, intege
   end
   local at, why, errno = walk(space, whole, links == "follow" or (links == "keep" and slashed), slashed, links == "straight")
   if at == nil then return nil, why, errno end
-  local node = at.node
-  if slashed and links ~= "name" and node ~= nil and node.kind ~= "dir" then
-    return nil, refused(sys.ENOTDIR)
-  end
-  local dots = whole:match("/(%.%.?)/*$")
-  if dots ~= nil then at.dotted = if dots == "." then sys.EINVAL else sys.ENOTEMPTY end end
-  return at
+  return arrived(at, whole, links)
 end
 
 --- A number for a new descriptor, which the system gives to nothing else.
@@ -2121,6 +2132,7 @@ function VolumeCalls.begin_anew()
   begin()
   part()
   present.mounts = {}
+  present.bound = true
 end
 
 --- Makes the clean path `directory` the current directory as this program starts; "" for the root, if it is a mount.

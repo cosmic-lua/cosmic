@@ -140,6 +140,17 @@ end
 local function test_a_link_leads_to_the_new_names(tmp: string)
   local at = prepared(tmp)
   both(at, { "bind", "@/a/in", "@/b" }, { "cat", "@/a/far/g", "real", "@/a/far/g", "ls", "@/a/far", "cat", "@/a/near" }, { "in a", "@/b/g", "g", "in a" })
+  -- Also on the way out of one, and beside a mount beneath a link.
+  assert(Fs.mkdirs(at .. "/x/d"))
+  assert(Fs.mkdirs(at .. "/x/b"))
+  assert(Fs.write(at .. "/x/b/f", "of x"))
+  assert(Fs.symlink("x/d", at .. "/l"))
+  assert(Fs.symlink("../b", at .. "/x/d/ln"))
+  assert(Fs.symlink("new", at .. "/m"))
+  both(at, { "bind", "@/a/in", "@/l/sub", "bind", "@/a", "@/b", "bind", "@/a", "@/new" },
+    { "cat", "@/l/ln/f", "cat", "@/l/sub/g", "cat", "@/x/d/sub/g", "cat", "@/m/../b/f", "cat", "@/m/f", "cat", "@/m/f/" },
+    { "of x", "in a", "in a", "of a", "of a", "@/m/f/: Not a directory" })
+  both(at, { "volume", "@/v.db", "@/v", "put", "@/v/f", "of v", "bind", "@/v", "@/new" }, { "cat", "@/m/f", "cat", "@/m/f/" }, { "of v", "@/m/f/: Not a directory" })
 end
 
 --- The name that a bind gave is not removed or moved, as its directory has another one.
