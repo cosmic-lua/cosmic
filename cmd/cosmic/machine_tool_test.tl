@@ -174,15 +174,40 @@ local function test_a_signal_ends_the_line_and_not_the_shell(tmp: string)
   assert(client:status("sh") == 4)
 end
 
+--- A program draws on the screen of the client, which hears each message as it is, and the program reads what the person did.
+local function test_a_program_draws_on_the_screen_of_the_client(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local client <close> = machine(tmp)
+  local line = [[{ read id; echo '{"kind":"ready","text":"a\"b"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; } < /dev/draw/new]]
+  client:ask({ id = "sh", start = { words = { "sh", "-c", line } } })
+  local drawn = client:hear()
+  assert(Json.encode_any(drawn.draw) == [[{"kind":"ready","text":"a\"b"}]], client.said["sh:2"])
+  assert(assert(client.child.stdin_stream):write(('{"id":"%s","act":{"n":1,"data":null,"list":[1,null],"path":"page/ctl"}}\n'):format(drawn.id)))
+  client:ask({ id = drawn.id, eof = true })
+  local gone, status = false, -1
+  while not gone or status < 0 do
+    local event = client:hear()
+    assert(event.error == nil, event.error)
+    if event.id == drawn.id and event.eof == true then gone = true end
+    if event.exit ~= nil then status = event.exit end
+  end
+  assert(status == 0, client.said["sh:2"])
+  local act = assert(Json.decode_object(client.said["sh:1"] or "", { null_value = Json.null }))
+  assert(act["n"] == 1 and act["data"] == Json.null and act["path"] == "page/ctl")
+  -- One that is gone hears nothing.
+  assert(assert(client.child.stdin_stream):write(('{"id":"%s","act":{}}\n'):format(drawn.id)))
+  client:ask({ id = drawn.id, eof = true })
+end
+
 --- What cannot be done is told, and the machine goes on.
 local function test_a_bad_request_is_told(tmp: string)
   local client <close> = machine(tmp)
   assert(assert(client.child.stdin_stream):write("what\n"))
   assert(client:hear().id == "")
   client:ask({ id = "a" })
-  assert(client:hear().error == "a request has one of start, input, signal, eof, key, service and sign")
+  assert(client:hear().error == "a request has one of start, input, signal, eof, act, key, service and sign")
   client:ask({ id = "a", eof = true, input = "" })
-  assert(client:hear().error == "a request has one of start, input, signal, eof, key, service and sign")
+  assert(client:hear().error == "a request has one of start, input, signal, eof, act, key, service and sign")
   local starts: {Machine.Start} = {
     { words = {} }, { words = { "sh" }, cwd = "" }, { words = { "a\0b" } }, { words = { "sh" }, env = { ["a=b"] = "" } },
   }

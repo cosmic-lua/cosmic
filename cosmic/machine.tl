@@ -19,6 +19,15 @@
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
 ---
+--- A client that shows a person what programs draw is their screen ([`cosmic.draw.srv`]). Each message of a program is an
+--- event with the `id` of its folder in `/dev/draw`, not one that the client chose, and `act` answers it:
+---
+---     {"id": "k3f9a2xq", "draw": {"kind": "tag", "text": "home.md Get"}}
+---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
+---
+--- These are JSON as they are, without base64. The client decides which `id` it shows. When a program that drew has closed its
+--- files, the client gets `eof`, and when the client sends `eof`, the program reads the end.
+---
 --- A client can also name the services that the person signs in to, so that no program gets their tokens ([`Machine.Service`]).
 ---
 --- A client can also give the machine a key of a person, which the programs use and are not told ([`Machine.Key`]):
@@ -37,6 +46,7 @@ local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
+local type Draw = require("cosmic.draw.srv")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -156,8 +166,10 @@ local record Machine
     start?: Machine.Start
     --- Bytes for its standard input, in base64.
     input?: string
-    --- Ends its standard input.
+    --- Ends its standard input, or what a program that draws reads.
     eof?: boolean
+    --- What the person did, for the program that draws as `id`: a JSON object.
+    act?: any
     --- The number of a signal to send to the program and its foreground process, such as 2 for Ctrl-C.
     signal?: integer
     --- A key for the machine to keep. It is of no program, and `id` only names the request in an `error`.
@@ -168,7 +180,7 @@ local record Machine
     sign?: Machine.Asked
   end
 
-  --- What happened to the program `id`: one of `output`, `exit`, `error`, `sign_in` and `signed` is there.
+  --- What happened to the program `id`: one of `output`, `eof`, `draw`, `exit`, `error`, `sign_in` and `signed` is there.
   record Event
     --- The client's name for the program; "" for a request that could not be read, or a caller that is refused.
     id: string
@@ -176,6 +188,10 @@ local record Machine
     output?: string
     --- Where it wrote them: 1 for the standard output, 2 for the standard error.
     fd?: integer
+    --- The program that drew as `id` is gone.
+    eof?: boolean
+    --- A message that a program draws: a JSON object.
+    draw?: any
     --- The exit status when the program ends, or 128 plus the number of the signal that ended it.
     exit?: integer
     --- Why a request was refused. When a start request is refused, the program's `exit` follows, except when a
@@ -234,15 +250,19 @@ local class Kernel
   mut keys?: MachineKeys.Keys
   --- The keys that this process has a proxy for, if any.
   own?: Factotum.Keys
+  --- The screen that the client is, if the programs have one.
+  screen?: Draw.Screen
   --- The task that reports the last refused request, after earlier ones.
   mut refusing?: Poll.Task
 
-  function tell(self, event: Machine.Event)
-    local text = assert(Json.encode_any(event))
+  function tell(self, event: Machine.Event) self:send(assert(Json.encode_any(event)) .. "\n") end
+
+  --- Writes whole lines.
+  function send(self, text: string)
     if self.turn:acquire() == nil then return end
     local _ <close> = Defer.new(function() self.turn:release() end)
     -- A disconnected client ends the request stream too.
-    local _, _ = self.output:write(text .. "\n")
+    local _, _ = self.output:write(text)
   end
 
   --- Reports everything program `id` writes to `fd` until the stream ends.
@@ -338,14 +358,15 @@ local class Kernel
 
   function take(self, request: Machine.Request): (true) | (nil, Failure)
     local start, input, signal, eof = request.start, request.input, request.signal, request.eof
+    local act, screen = request.act, self.screen
     local key, service, sign = request.key, request.service, request.sign
     local one = self.running[request.id]
     local asked = 0
-    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, key ~= nil, service ~= nil, sign ~= nil }) do
+    for _, there in ipairs({ start ~= nil, input ~= nil, signal ~= nil, eof == true, act ~= nil, key ~= nil, service ~= nil, sign ~= nil }) do
       if there then asked = asked + 1 end
     end
     if asked ~= 1 then
-      return nil, Failure.new("a request has one of start, input, signal, eof, key, service and sign")
+      return nil, Failure.new("a request has one of start, input, signal, eof, act, key, service and sign")
     end
     if start ~= nil then
       if one ~= nil then return nil, Failure.new("a program with this id is already running") end
@@ -365,6 +386,11 @@ local class Kernel
           return true
         end)
       end
+    elseif act ~= nil then
+      local text, unsaid = Json.encode_any(act)
+      if text == nil then return nil, unsaid end
+      if text:sub(1, 1) ~= "{" then return nil, Failure.new("an act is a JSON object") end
+      if screen ~= nil then screen:act(request.id, text) end
     elseif key ~= nil or service ~= nil then
       return tried(function(): (true) | (nil, Failure)
         local keys, why = self:opened()
@@ -390,6 +416,8 @@ local class Kernel
       end)
     elseif one ~= nil then
       one.input:close()
+    elseif screen ~= nil then
+      screen:leave(request.id)
     end
     return true
   end
@@ -412,21 +440,35 @@ end
 --- `own` are keys of the person whose proxy this process has in its environment ([`Factotum.Keys.proxy`]). The programs
 --- of a client that names a key can then use those keys too, and the key of the client comes first.
 ---
+--- `screen` is what the programs have at `/dev/draw`, if the client shows a person what they draw. It belongs to this client alone.
+---
 --- On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
-function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factotum.Keys): (true) | (nil, Failure)
+function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factotum.Keys, screen?: Draw.Screen): (true) | (nil, Failure)
   -- Before any program starts: on Linux one of the same user could otherwise open this process's memory or its input by
   -- /proc, and take a key that the client sends.
   local _, _ = sys.dumpable(0)
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
-    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, own = own, refusing = nil }
+    local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, own = own, screen = screen, refusing = nil }
+    if screen ~= nil then
+      screen.draws = function(id: string, drawn: {string})
+        local events: mut {string} = {}
+        for i, line in ipairs(drawn) do
+          -- The line is JSON already, and can be long.
+          events[i] = '{"id":"' .. id .. '","draw":' .. line .. "}\n"
+        end
+        kernel:send(table.concat(events))
+      end
+      screen.gone = function(id: string) kernel:tell({ id = id, eof = true }) end
+    end
     -- If this task is killed, only this ends the keys, whose tasks would go on.
     local _ <close> = Defer.new(function()
       local keys = kernel.keys
       if keys ~= nil then keys:drop() end
     end)
     for line in lines:each() do
-      local request, unread = Shape.decode_into(line, REQUEST.spec)
+      -- An `act` can hold a null, which its program must get.
+      local request, unread = Shape.decode_into(line, REQUEST.spec, { null_value = Json.null })
       if request == nil then
         kernel:refuse("", unread)
       else
