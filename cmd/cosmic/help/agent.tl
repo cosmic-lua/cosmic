@@ -1,4 +1,4 @@
---- `cosmic agent ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...`: a small coding
+--- `cosmic agent ask [prompt...] | <chat|key|model|policy|prompt|resume|rpc|serve|sessions|show> ...`: a small coding
 --- agent, after pi. It pairs Claude or another model with one tool, run. The run tool checks and runs snippets in the
 --- cosmic environment in a worker kept for the session. Those snippets read, edit and write files, run programs
 --- allowed by `--commands`, and query what the agent has kept. Every snippet runs in a sandbox.
@@ -249,7 +249,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "run Claude, a coding agent, in a sandbox",
-  usage = "ask [prompt...] | <chat|model|policy|prompt|resume|rpc|serve|sessions|show> ...",
+  usage = "ask [prompt...] | <chat|key|model|policy|prompt|resume|rpc|serve|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "start a conversation, one prompt per line" },
