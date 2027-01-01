@@ -450,7 +450,12 @@ local class Session
       end
     elseif kind == ninep.Tfsync then
       local done, why, errno: boolean, string?, integer? = true, nil, nil
-      if open ~= nil then done, why, errno = open:sync() end
+      local lost = lane.lost
+      if lost ~= nil then
+        done, why, errno = false, lost.why, lost.errno
+      elseif open ~= nil then
+        done, why, errno = open:sync()
+      end
       if done then
         self:reply(ninep.Rfsync, tag, {})
       else

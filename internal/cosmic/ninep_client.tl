@@ -388,7 +388,7 @@ local class Session
       self.overdue = true
       self:clunk_later(fid, keeps)
     else
-      slot.after = function() self:free_fid(fid) end
+      self:free_after(slot, fid)
     end
   end
 
@@ -398,12 +398,22 @@ local class Session
     self.late[#self.late + 1] = { fid = fid, keeps = keeps, data = data or "", at = at or 0 }
   end
 
-  --- Waits for the replies to all of `slots`. Returns the last one, or the first refusal.
-  function all(self, slots: {Slot}): (Message) | (nil, string, integer)
+  --- Has `fid` free once the reply to its clunk, in `slot`, is there.
+  function free_after(self, slot: Slot, fid: integer)
+    if slot.reply ~= nil then
+      self:free_fid(fid)
+    else
+      slot.after = function() self:free_fid(fid) end
+    end
+  end
+
+  --- Waits for the replies to all of `slots`. Returns the last one, or the first refusal. If the wait ends early, the server
+  --- is told to give the requests up, but for `changes`: one that was sent is to be done.
+  function all(self, slots: {Slot}, changes?: boolean): (Message) | (nil, string, integer)
     local over = false
     -- A cancel ends the wait, and a kill ends the task.
     local _ <close> = Defer.new(function()
-      if not over then self:abandon(slots) end
+      if not over and changes ~= true then self:abandon(slots) end
     end)
     for _, slot in ipairs(slots) do
       if not self:wait(slot) then return nil, refused(sys.EINTR) end
@@ -484,9 +494,9 @@ local class Remote is FileTree.Open
   --- How many changes were made here. What was asked for before one of them may be old.
   mut changes: integer
 
-  function ask(self, make: function(tag: integer): string): (Message) | (nil, string, integer)
+  function ask(self, make: function(tag: integer): string, changes?: boolean): (Message) | (nil, string, integer)
     if self.session.gone then return nil, GONE, sys.ECONNREFUSED end
-    return self.session:all(self.session:send(make))
+    return self.session:all(self.session:send(make), changes)
   end
 
   function look(self): (FileTree.Look) | (nil, string, integer)
@@ -598,7 +608,7 @@ local class Remote is FileTree.Open
   function change(self, make: function(tag: integer): string): (true) | (false, string, integer)
     self:changed()
     local reply, why, errno: Message?, string?, integer? = nil, nil, nil
-    wholly(function() reply, why, errno = self:ask(make) end)
+    wholly(function() reply, why, errno = self:ask(make, true) end)
     if reply == nil then return false, why!, errno! end
     return true
   end
@@ -640,12 +650,13 @@ local class Remote is FileTree.Open
   --- Sends what is kept.
   function hand_over(self): (true) | (false, string, integer)
     if #self.kept == 0 then return true end
-    local sent = false
+    local before, sent = self.wrote, false
     local done, why, errno = self:change(function(tag: integer): string
       sent = true
       return self:kept_write(tag)
     end)
     if done then return true end
+    if before and self.session.gone then why, errno = LOST, sys.ECONNRESET end
     if sent then self.lost = self.lost or { why = why, errno = errno } end
     return false, why, errno
   end
@@ -682,6 +693,8 @@ local class Remote is FileTree.Open
   function sync(self): (true) | (false, string, integer)
     local handed, hand_why, hand_errno = self:hand_over()
     if not handed then return false, hand_why, hand_errno end
+    local lost = self.lost
+    if lost ~= nil then return false, lost.why, lost.errno end
     return self:change(function(tag: integer): string
       return ninep.encode(ninep.Tfsync, tag, { self.fid })
     end)
@@ -714,15 +727,13 @@ local class Remote is FileTree.Open
         else nil end
       local slots = if first ~= nil then self.session:send(first, clunk) else self.session:send(clunk) end
       local slot = slots[#slots]!
+      if slot.unsent == nil then self.session:free_after(slot, self.fid) end
       -- If the server refuses the write, it does not save the file without it.
-      reply, why, errno = self.session:all(if whole then slots else { slot } end)
-      local _, _ = self.session:all({ slot })
+      reply, why, errno = self.session:all(if whole then slots else { slot } end, true)
       if slot.unsent ~= nil then
         self.session.overdue = true
         local data, at = self:take_kept()
         self.session:clunk_later(self.fid, whole, data, at)
-      else
-        self.session:free_fid(self.fid)
       end
     end)
     if lost ~= nil then return false, lost.why, lost.errno end
