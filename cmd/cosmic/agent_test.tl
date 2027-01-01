@@ -541,44 +541,10 @@ local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()
   assert(unknown.code == Flags.REFUSED, unknown.err)
 end
 
---- `key` keeps a key it reads and never shows, says which are set, and refuses what is another provider's.
-local function test_key_keeps_a_key_and_says_which_are_set()
-  home = scratch()
-  local secret <const> = "sk-proj-0123456789abcdef"
-  local kept = cli({ "key", "openai" }, {}, {}, { " " .. secret .. " " })
-  assert(kept.code == 0 and kept.out:find("keys.db", 1, true) ~= nil and not (kept.out .. kept.err):find(secret, 1, true),
-    kept.out .. kept.err)
-  -- A host has one key, which nothing replaces.
-  local again = cli({ "key", "openai" }, {}, {}, { secret .. "9" })
-  assert(again.code == Flags.UNDONE and again.err:find("cosmic agent key openai --clear", 1, true) ~= nil, again.err)
-  assert(assert(Keys.unset(home .. "/.config/cosmic/keys.db", function(_: string): string?
-    return nil
-  end))["OPENAI_API_KEY"] == secret)
-  local listed = cli({ "key" }, KEYED, {})
-  assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. home ..
-      "/.config/cosmic/keys.db\ngemini: none\nopenrouter: none\ngithub: none", listed.out)
-  assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
-  -- A key of another host is for the programs of a machine.
-  assert(cli({ "key", "Api.example.com:443" }, {}, {}, { "a-key-of-any-form" }).code == 0)
-  local hosts = cli({ "key" }, {}, {}).out
-  assert(hosts:find("github: none\napi.example.com: kept in ", 1, true) ~= nil, hosts)
-  assert(cli({ "key", "Api.example.com:443" }, {}, {}, {}).err:find("has a key already", 1, true) ~= nil)
-  assert(cli({ "key", "api.example.com", "--clear" }, {}, {}).code == 0)
-  -- The key for Tailscale's control server is one that no program can send as `key:HOST`.
-  assert(cli({ "key", "controlplane.tailscale.com" }, {}, {}, { "tskey-auth-1234567890" }).code == 0)
-  assert(cli({ "key" }, {}, {}).out:find("controlplane.tailscale.com", 1, true) ~= nil)
-  assert(cli({ "key", "controlplane.tailscale.com", "--clear" }, {}, {}).code == 0)
-  local short = cli({ "key", "api.example.com" }, {}, {}, { "short" })
-  assert(short.code == Flags.UNDONE and short.err:find("it is not 16 to", 1, true) ~= nil, short.err)
-  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\ngemini: none\nopenrouter: none\ngithub: none")
-  for _, bad in ipairs({ { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
-      { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
-    local refused = cli(bad, {}, {}, { secret })
-    assert(refused.code == Flags.REFUSED and not refused.err:find(secret, 1, true), refused.err)
-  end
-  local other = cli({ "key", "anthropic" }, {}, {}, { secret })
-  assert(other.code == Flags.UNDONE and not other.err:find(secret, 1, true) and not other.err:find("usage:", 1, true), other.err)
-  assert(cli({ "key", "openai" }, {}, {}).code == Flags.UNDONE, "the input ended")
+--- The keys have a command of their own, which a line of before names.
+local function test_key_is_a_command_of_its_own()
+  local moved = cli({ "key", "openai" }, {}, {})
+  assert(moved.code == Flags.REFUSED and moved.err:find("no such command: key; `cosmic keys` lists your keys", 1, true) ~= nil, moved.err)
 end
 
 --- `model` lists the models there are a key for, and what it keeps answers fresh sessions alone.
@@ -751,7 +717,7 @@ local function test_a_chat_begins_anew()
   assert(r.out:find("> first\n\none\n\n---\n\n*The agent begins anew here.*\n\n> second\n", 1, true) ~= nil, r.out)
 end
 
---- What `key github` keeps is the token of a run whose environment names no credential of GitHub.
+--- What `cosmic keys add github` keeps is the token of a run whose environment names no credential of GitHub.
 local function test_a_kept_sign_in_to_github_is_a_runs_token()
   home = scratch()
   local path = assert(Factotum.path(function(name: string): string?
@@ -765,13 +731,6 @@ local function test_a_kept_sign_in_to_github_is_a_runs_token()
     assert(db:run("INSERT OR REPLACE INTO keys (host, proto, secret) VALUES ('github.com', 'oauth', ?1)", { secret }))
   end
   keep('{"client":"Iv23liExample","token":"ghu_0123456789","refresh":"ghr_0123456789"}')
-  local listed = cli({ "key" }, {}, {})
-  assert(listed.out:find("github: signed in, kept in ", 1, true) ~= nil and listed.out:find("ghu_", 1, true) == nil, listed.out)
-  local by_env = cli({ "key" }, { GITHUB_TOKEN = "t" }, {})
-  assert(by_env.out:find("github: set by GITHUB_TOKEN", 1, true) ~= nil, by_env.out)
-  -- `cosmic machine` gives its programs the name of the token.
-  local named = cli({ "key" }, { GITHUB_TOKEN = "key:api.github.com" }, {})
-  assert(named.out:find("github: signed in", 1, true) ~= nil, named.out)
   local told = cli({ "prompt" }, {}, {})
   assert(told.code == 0 and told.out:find("Host.git_push", 1, true) ~= nil and told.err == "", told.out .. told.err)
   -- The environment's App comes first, and is not mixed with it.
@@ -781,13 +740,8 @@ local function test_a_kept_sign_in_to_github_is_a_runs_token()
   keep('{"client":"Iv23liExample","token":"ghu_0123456789","ends":1000}')
   local ended = cli({ "prompt" }, {}, {})
   assert(ended.code == 0 and ended.out:find("Host.git_push", 1, true) == nil and
-      ended.err:find("cosmic agent key github", 1, true) ~= nil, ended.err)
-  assert(cli({ "key" }, {}, {}).out:find("github: none", 1, true) ~= nil, "what has ended stays")
-  keep('{"client":"Iv23liExample","token":"ghu_0123456789"}')
-  local again = cli({ "key", "github" }, {}, {})
-  assert(again.code == Flags.UNDONE and again.err:find("github has a key already", 1, true) ~= nil, again.err)
-  assert(cli({ "key", "github", "--clear" }, {}, {}).code == 0)
-  assert(cli({ "key" }, {}, {}).out:find("github: none", 1, true) ~= nil)
+      ended.err:find("cosmic keys delete github", 1, true) ~= nil, ended.err)
+  assert(assert(Keys.listed(path))["github.com"] == nil, "what has ended stays")
 end
 
 --- The model's name says the provider; with no name, the first whose key is set answers, and where more than one is, a
