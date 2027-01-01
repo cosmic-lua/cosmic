@@ -155,7 +155,20 @@ notes.
 `cmd &` runs a command in the background with no input. `$!` is a number
 assigned by the shell, from 10000001 up, and never a process ID. `kill`
 and `wait` accept `$!` and `%1`, but a program such as `/bin/kill` does
-not. At its end, a script waits for its jobs. A prompt ends its jobs on
+not.
+
+`ps` and `kill` use the programs of `/prog` ([`cosmic.proc.srv`]) if the
+shell has that directory, and those of the system if not. So with the
+`/prog` of another computer, they list and end the programs there:
+
+```text
+bind /n/mack/prog /prog   # where mack serves its own
+ps
+kill 4711
+```
+
+`kill $$`, `kill 0` and `kill -- -1` always mean programs of this
+computer. At its end, a script waits for its jobs. A prompt ends its jobs on
 exit. Ctrl-Z stops nothing.
 
 A signal that ends a script ends its jobs too.
@@ -258,11 +271,12 @@ supports. Some commands differ from GNU:
 
 A cosmic program built as WebAssembly has the same shell. When the
 page's environment lacks a feature, the command reports it: files have
-no links or owners, there is no `umask`, and `ps` and `free` have
-nothing to read.
+no links or owners, there is no `umask`, and `free` has nothing to
+read.
 
 [`cosmic.child.srv`]: ../../cosmic/child/srv.tl
 [`cosmic.directory`]: ../../cosmic/directory.tl
+[`cosmic.proc.srv`]: ../../cosmic/proc/srv.tl
 [`Directory.bind`]: ../../cosmic/directory.tl
 [`Directory.mount`]: ../../cosmic/directory.tl
 [`Terminal.secret`]: ../../cosmic/terminal.tl

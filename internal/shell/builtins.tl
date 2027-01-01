@@ -19,6 +19,7 @@ local Jobs = require("internal.shell.job")
 local type Shells = require("internal.shell.shell")
 local served_files = require("internal.cosmic.served_files")
 local String = require("cosmic.string")
+local Processes = require("internal.shell.processes")
 local Syntax = require("internal.shell.syntax")
 local Test = require("internal.shell.test")
 local Unseen = require("internal.cosmic.unseen")
@@ -510,7 +511,7 @@ local function kill(shell: Shell, command: Command): integer
     end
     return 0
   end
-  if first ~= nil and first:sub(1, 1) == "-" and #first > 1 then
+  if first ~= nil and first ~= "--" and first:sub(1, 1) == "-" and #first > 1 then
     table.remove(args, 1)
     local name = first:sub(2)
     if name == "s" or name == "n" then name = table.remove(args, 1) or "" end
@@ -518,11 +519,12 @@ local function kill(shell: Shell, command: Command): integer
     if one == nil then command:stop("no signal " .. name) end
     signal, called = one.number, one.name or name
   end
+  if args[1] == "--" then table.remove(args, 1) end
   if #args == 0 then command:misused("kill [-SIGNAL] JOB|PID...") end
   for _, word in ipairs(args) do
     local id = math.tointeger(tonumber((word:gsub("^%%", ""))))
-    -- `%2` is a job, and so is the number that `$!` gave. In a page every number is.
-    local place = if id == nil then nil elseif id > Jobs.above then id - Jobs.above elseif word:sub(1, 1) == "%" or Machine.in_wasm() then id else nil end
+    -- `%2` is a job, and so is the number that `$!` gave.
+    local place = if id == nil then nil elseif id > Jobs.above then id - Jobs.above elseif word:sub(1, 1) == "%" then id else nil end
     local job = if place ~= nil then shell.session.jobs[place] else nil end
     if id == nil then
       command:fail("`" .. word .. "` is not a job or process")
@@ -545,12 +547,15 @@ local function kill(shell: Shell, command: Command): integer
         Flow.leave(128 + signal)
       end
       target.caught[#target.caught + 1] = called
-    elseif id > Jobs.above or Machine.in_wasm() then
+    elseif id > Jobs.above then
       if id ~= shell.pid then command:fail(word .. ": No such process") end
     else
-      local ok, _, errno = sys.kill(id, signal)
-      if not ok then command:fail(word .. ": " .. sys.errno_message(errno)) end
-      if ok and id == shell.pid and signal ~= 0 then
+      local ok, why = Processes.signal(command, id, signal)
+      if ok == nil then
+        if why.errno == sys.EINTR then Flow.give_up(why) end
+        command:fail(word .. ": " .. (if why.errno ~= 0 then sys.errno_message(why.errno) else why.message end))
+      end
+      if ok ~= nil and id == shell.pid and signal ~= 0 then
         -- What a signal does to a process is done by when `kill` returns. One that ends it ends this wait.
         local ends = ENDS[called] == true and (shell.origin or shell).traps[called] == nil and not (called == "TERM" and (shell.origin or shell).interactive)
         local slept, late = Clock.sleep(if ends then 1000000000 else 10000000 end)
