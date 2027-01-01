@@ -15,12 +15,16 @@
 --- The service never has the person's token. It sends the name `key:api.github.com`, and [`cosmic.factotum.srv`] puts the
 --- token in its place where the connection leaves the machine.
 ---
+--- `OWNER/REPO/pull` is a folder of conversations as [`cosmic.service.conversations`] has them, so a program that knows
+--- comments works with pull requests too.
+---
 --- What GitHub said last is in an SQLite database. A file that is opened within 15 seconds of that is read from there, and so
 --- is one while GitHub cannot be reached. The database can be deleted at any time.
 --- @public
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
+local type Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Github = require("cosmic.github")
@@ -41,10 +45,12 @@ The pull requests of GitHub: read, open, change, answer and merge them.
 
     status                     a JSON object: `login` is the person, and `left` is how many points GitHub gives this
                                person until the hour ends. Most requests cost 1 of 5000
+    event                      a read waits for the next change in any repository that `ls` shows
     OWNER/REPO/pull/index      a JSON object on a line for each open pull request, oldest first
     OWNER/REPO/pull/new        takes a pull request as JSON and opens it. If the file stays open, a read then gives its
                                number. `head` is a branch that is pushed, and `title` is needed too. `body`, `base` and
                                `draft` can be there. `base` is the default branch if it is missing
+    OWNER/REPO/pull/event      a read waits for the next change in the repository
     OWNER/REPO/pull/NUMBER/    a pull request. The listing has only the open ones, but each number works
 
 In the folder of a pull request:
@@ -60,6 +66,7 @@ In the folder of a pull request:
     checks/index    a JSON object on a line for each check on the last commit, with `id`, `name`, `state` and `result`
     checks/ID/log   the output of a job of GitHub Actions, once it has ended
     ctl             takes one command on each line. A read gives the lines for what is so now
+    event           a read waits for the next change of the pull request
 
 # The lines of ctl
 
@@ -82,6 +89,28 @@ and `passed`. A field is missing if GitHub does not say, such as `mergeable` whi
 What is read is at most 15 seconds old. If GitHub cannot be reached, it is what GitHub said last, and `seen` in `status` has
 the time.
 
+# The lines of event
+
+Each line is a JSON object with `repo`, `id`, which is the number, and `op`:
+
+    new       the pull request was opened
+    said      someone wrote a comment or a review. `by` and `text` are as in `said`
+    pushed    it has another last commit, `commit`
+    edited    it has another title, description or base
+    ready     it is ready for review
+    draft     it is a draft again
+    checks    a check has failed, or all checks are done. `checks` has the numbers
+    closed    it was closed. `merged` says if it was merged
+    open      it was opened again
+
+To miss nothing, open `event` first and then read the files. What changes here, `event` gives at once. For the rest, the
+service asks GitHub once a minute while a program has an `event` open, and every 5 minutes after 10 minutes without a
+change. What changes and changes back between two questions is left out.
+
+If GitHub cannot be reached, a read waits on. If GitHub refuses, as after the end of a sign-in, the read fails, and the next
+one waits again. The `event` at the top is for the repositories that `ls` shows when it is opened, and it does not open if
+one of them cannot be read.
+
 Each request needs a sign-in to GitHub. Without one, each read and write fails with a text that says how to sign in.
 
 The code is not here: get it with `cosmic git`.
@@ -96,6 +125,8 @@ The code is not here: get it with `cosmic git`.
     exec 3<> OWNER/REPO/pull/new
     echo '{"head":"my-branch","title":"sh: a shorter prompt","body":"...","draft":true}' >&3
     read number <&3
+    exec 3< OWNER/REPO/pull/7285/event
+    grep -q '"merged":true' OWNER/REPO/pull/7285/status || grep -m1 '"merged":true' <&3
 ]]
 
 --- What stands for the person's token. [`cosmic.factotum.srv`] has the secret.
@@ -108,6 +139,11 @@ local ANSWER <const> = Clock.seconds(30)
 local MOST <const> = 64 * 1024 * 1024
 --- How long a closed pull request that nobody reads stays in the database.
 local KEPT <const> = Clock.hours(24 * 30)
+
+--- The time between two questions for changes: while there are some, and when there was none for [`QUIET`].
+local OFTEN <const>, SELDOM <const>, QUIET <const> = Clock.seconds(60), Clock.minutes(5), Clock.minutes(10)
+--- How far the clock of this machine can be from GitHub's.
+local SKEW <const> = Clock.minutes(5)
 
 --- The schema, one step for each version ([`Sqlite.Handle.migrate`]). `object` is a [`GithubPulls.Pull`] and `detail` a
 --- [`GithubPulls.Detail`]. `seen` is when `detail` came, and `fresh` is that time too, or 0 if it changed since then.
@@ -154,7 +190,7 @@ local record GithubFiles
   record Open
     --- The folder, for [`Service.run`] or [`Service.folder`].
     at: Service.At
-    --- Closes the database. The files cannot be read after that.
+    --- Ends what asks GitHub, and closes the database. The files cannot be read after that.
     close: function(): (true) | (nil, Failure)
   end
 end
@@ -164,6 +200,27 @@ local record Flight
   mut done: boolean
   mut why?: Failure
   ended: Poll.Notifier
+  mut task?: Poll.Task
+end
+
+--- A program that has an `event` open.
+local record Watch
+  --- The repositories that it waits for, by name.
+  names: {string: Github.Repository}
+  --- The pull request that it waits for, or nil for all.
+  number?: integer
+  --- The lines that it has not read.
+  lines: mut {string}
+  --- Why GitHub refused the last question for a repository, by its name. The next read fails with it.
+  whys: mut {string: Failure}
+  more: Poll.Notifier
+end
+
+--- What asks GitHub for the changes in a repository while a program waits for them.
+local record Asker
+  task: Poll.Task
+  --- Told when something has changed, because the next question comes sooner then.
+  stir: Poll.Notifier
 end
 
 --- Returns whether what came at `ns` must be asked for again. A time to come is from a clock that was set back.
@@ -206,14 +263,29 @@ local function about(pull: Pull): mut {string: Json.Value}
   return out
 end
 
+--- Returns what a line of `said` has.
+local function said_object(said: GithubPulls.Said): {string: Json.Value}
+  local object: mut {string: Json.Value} = { at = said.at, text = said.text }
+  local by, review = said.by, said.review
+  if by ~= nil then object["by"] = by end
+  if review ~= nil then object["review"] = review end
+  return object
+end
+
+--- Returns the line of `event` that says that `op` was done to `pull`, with the fields of `more`.
+local function event_line(pull: Pull, op: string, more?: {string: Json.Value}): string
+  local object: mut {string: Json.Value} = { id = tostring(pull.number), op = op, at = pull.changed,
+    repo = pull.url:match("^https://[^/]+/([^/]+/[^/]+)/") or "" }
+  for name, value in pairs(more or {}) do
+    object[name] = value
+  end
+  return line_of(object)
+end
+
 local function said_lines(said: {GithubPulls.Said}): string
   local out: mut {string} = {}
   for i, each in ipairs(said) do
-    local object: mut {string: Json.Value} = { at = each.at, text = each.text }
-    local by, review = each.by, each.review
-    if by ~= nil then object["by"] = by end
-    if review ~= nil then object["review"] = review end
-    out[i] = line_of(object)
+    out[i] = line_of(said_object(each))
   end
   return table.concat(out)
 end
@@ -246,6 +318,53 @@ local function text_file(reads: function(): (string) | (nil, Failure)): Service.
   end })
 end
 
+--- Returns the texts of `now` that `before` does not have.
+local function new_texts(before: Pull, now: Pull): {GithubPulls.Said}
+  local there: mut {string: boolean} = {}
+  local last = ""
+  for _, text in ipairs(before.recent) do
+    there[text.key] = true
+    if text.at > last then last = text.at end
+  end
+  local out: mut {GithubPulls.Said} = {}
+  for _, text in ipairs(now.recent) do
+    -- An older text can come back into the newest ones when one after it is deleted.
+    if there[text.key] == nil and text.at >= last then out[#out + 1] = text end
+  end
+  return out
+end
+
+--- Returns whether the checks of `now` are worth a line: one more has failed, or the last one has ended.
+local function checks_news(before: Pull, now: Pull): boolean
+  local checks, old = now.checks, before.checks
+  if checks == nil then return false end
+  if old == nil or before.commit ~= now.commit then
+    return checks.failed > 0 or (checks.pending == 0 and checks.passed > 0)
+  end
+  return checks.failed > old.failed or (checks.pending == 0 and old.pending > 0)
+end
+
+--- Returns the lines of `event` for the change from `before` to `now`.
+local function news_of(before: Pull, now: Pull): {string}
+  local out: mut {string} = {}
+  local function add(op: string, more?: {string: Json.Value})
+    local line = event_line(now, op, more)
+    out[#out + 1] = line
+  end
+  if now.open and not before.open then add("open") end
+  for _, text in ipairs(new_texts(before, now)) do
+    add("said", said_object(text))
+  end
+  if now.commit ~= before.commit then add("pushed", { commit = now.commit }) end
+  if now.title ~= before.title or now.edited ~= before.edited or now.base ~= before.base then
+    add("edited")
+  end
+  if now.draft ~= before.draft then add(if now.draft then "draft" else "ready" end) end
+  if checks_news(before, now) then add("checks", { checks = about(now)["checks"]! }) end
+  if before.open and not now.open then add("closed", { merged = now.merged }) end
+  return out
+end
+
 --- Returns the name of a pull request here.
 local function key_of(name: string, number: integer): string
   return ("%s#%d"):format(name, number)
@@ -262,6 +381,11 @@ local class Copy
   written: mut {string: integer}
   --- Held while GitHub makes a change, so that the answers come in the order of the changes.
   changing: Poll.Lock
+  --- The programs that have an `event` open, and what asks GitHub for changes meanwhile, for each repository.
+  watches: mut {Watch}
+  askers: mut {string: Asker}
+  --- When a repository was changed last, as far as it is known here.
+  stirred: mut {string: integer}
   --- When GitHub said which repositories the person gave the app.
   mut given_at: integer
   --- The text of the file `status` at the top, and when GitHub said so.
@@ -275,7 +399,7 @@ local class Copy
     if flight == nil then
       local started: Flight = { done = false, why = nil, ended = Poll.notifier() }
       self.flights[name], flight = started, started
-      local _ = Poll.spawn(function()
+      started.task = Poll.spawn(function()
         local ran, raised = pcall(function()
           local done, why = work()
           if done == nil then started.why = why end
@@ -297,28 +421,52 @@ local class Copy
 
   --- Puts `pull` in the copy, and `detail` if it is known. GitHub was asked at `asked`, a time of [`Clock.monotonic_ns`].
   --- Does nothing if the copy has a later state: a change can overtake the answer to a question, and one server of GitHub
-  --- can be behind another.
-  function keep(self, name: string, asked: integer, pull: Pull, detail?: Detail): (true) | (nil, Failure)
+  --- can be behind another. Returns the lines of `event` for what is new, which are for [`Copy.tell`] once it is all stored.
+  function keep(self, name: string, asked: integer, pull: Pull, detail?: Detail): ({string}) | (nil, Failure)
     local row, unread = self.db:one("SELECT object FROM pulls WHERE repository = ?1 AND number = ?2", { name, { integer = pull.number } })
     if row == nil and unread ~= nil then return nil, unread end
     local before = if row ~= nil then row:text(1) else nil end
+    local old = if before ~= nil then assert(Shape.decode_into(before, PULL.spec)) else nil end
     local overtaken = asked < (self.written[key_of(name, pull.number)] or asked)
-    if before ~= nil and (overtaken or assert(Shape.decode_into(before, PULL.spec)).changed > pull.changed) then
-      if detail == nil then return true end
+    if old ~= nil and (overtaken or old.changed > pull.changed) then
+      if detail == nil then return {} end
       -- What is older is better than nothing. The next read asks again.
-      return self.db:run("UPDATE pulls SET detail = ?3, seen = ?4, fresh = 0 WHERE repository = ?1 AND number = ?2 AND detail IS NULL",
+      local put, unput = self.db:run("UPDATE pulls SET detail = ?3, seen = ?4, fresh = 0 WHERE repository = ?1 AND number = ?2 AND detail IS NULL",
         { name, { integer = pull.number }, assert(Json.encode_any(detail)), { integer = Clock.now_ns() } })
+      if put == nil then return nil, unput end
+      return {}
+    end
+    local news: {string} = {}
+    if old ~= nil then
+      news = news_of(old, pull)
+    elseif pull.open then
+      local listed, unlisted = self:listed(name)
+      if listed == nil then return nil, unlisted end
+      -- Each one that was open at the last list is in the copy. So this one is new, or it was closed then.
+      if listed > 0 then
+        local new = assert(Time.parse_rfc3339(pull.at)) > listed - SKEW
+        -- Its checks can have ended before the first question.
+        local lines: mut {string} = { event_line(pull, if new then "new" else "open" end) }
+        for _, line in ipairs(news_of({ ...pull, checks = nil }, pull)) do
+          lines[#lines + 1] = line
+        end
+        news = lines
+      end
     end
     local object = assert(Json.encode_any(pull))
     local open = if pull.open then 1 else 0 end
     if detail ~= nil then
-      return self.db:run([[INSERT INTO pulls (repository, number, open, object, detail, seen, fresh) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+      local put, unput = self.db:run([[INSERT INTO pulls (repository, number, open, object, detail, seen, fresh) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
         ON CONFLICT DO UPDATE SET open = ?3, object = ?4, detail = ?5, seen = ?6, fresh = ?6]],
         { name, { integer = pull.number }, { integer = open }, object, assert(Json.encode_any(detail)), { integer = Clock.now_ns() } })
+      if put == nil then return nil, unput end
+      return news
     end
-    if before == object then return true end
-    return self.db:run([[INSERT INTO pulls (repository, number, open, object) VALUES (?1, ?2, ?3, ?4)
+    if before == object then return news end
+    local put, unput = self.db:run([[INSERT INTO pulls (repository, number, open, object) VALUES (?1, ?2, ?3, ?4)
       ON CONFLICT DO UPDATE SET open = ?3, object = ?4, fresh = 0]], { name, { integer = pull.number }, { integer = open }, object })
+    if put == nil then return nil, unput end
+    return news
   end
 
   --- Brings the open pull requests of `repo` into the copy, and the state of those that are no longer open.
@@ -335,15 +483,27 @@ local class Copy
     if open == nil then return nil, unread end
     local gone: mut {integer} = {}
     for _, number in ipairs(open) do
-      if there[number] == nil then gone[#gone + 1] = number end
+      if there[number] == nil then
+        gone[#gone + 1], there[number] = number, true
+      end
+    end
+    -- A program can also wait for one that is closed.
+    for _, each in ipairs(self.watches) do
+      local number = each.number
+      if number ~= nil and each.names[name] ~= nil and there[number] == nil then
+        gone[#gone + 1], there[number] = number, true
+      end
     end
     local closed, unasked = self.client:some(repo, gone)
     if closed == nil then return nil, unasked end
-    return self.db:transact(function(): (true) | (nil, Failure)
+    local news: mut {{string}} = {}
+    local numbers: mut {integer} = {}
+    local stored, unstored = self.db:transact(function(): (true) | (nil, Failure)
       for _, pulls in ipairs({ listed.pulls, closed }) do
         for _, pull in ipairs(pulls) do
           local kept, unkept = self:keep(name, asked, pull)
           if kept == nil then return nil, unkept end
+          news[#news + 1], numbers[#numbers + 1] = kept, pull.number
         end
       end
       local now = Clock.now_ns()
@@ -351,6 +511,11 @@ local class Copy
       return self.db:run("INSERT OR REPLACE INTO repositories (name, object, listed, fresh) VALUES (?1, ?2, ?3, ?4)",
         { name, assert(Json.encode_any(listed.repository)), { integer = now }, { integer = fresh } })
     end)
+    if stored == nil then return nil, unstored end
+    for i, lines in ipairs(news) do
+      self:tell(name, numbers[i]!, lines)
+    end
+    return true
   end
 
   --- Returns when the open pull requests of the repository `name` were listed last, and when that list was sure last. Each
@@ -397,7 +562,10 @@ local class Copy
       local asked = Clock.monotonic_ns()
       local detail, unasked = self.client:one(repo, number)
       if detail == nil then return nil, unasked end
-      return self:keep(name, asked, detail.pull, detail)
+      local news, unkept = self:keep(name, asked, detail.pull, detail)
+      if news == nil then return nil, unkept end
+      self:tell(name, number, news)
+      return true
     end)
     if done == nil then
       if old ~= false and unreachable(why) then return old, old_seen end
@@ -447,13 +615,20 @@ local class Copy
       end
       local now = Clock.monotonic_ns()
       self.written[key_of(name, detail.pull.number)] = now
-      local kept, unkept = self:keep(name, now, detail.pull, if whole then detail else nil end)
-      if kept ~= nil and not whole then kept, unkept = self:doubt(name, detail.pull.number) end
-      if kept == nil then
+      local news, unkept = self:keep(name, now, detail.pull, if whole then detail else nil end)
+      if news == nil then
         why = unkept
-      else
-        number = detail.pull.number
+        return
       end
+      self:tell(name, detail.pull.number, news)
+      if not whole then
+        local doubted, undoubted = self:doubt(name, detail.pull.number)
+        if doubted == nil then
+          why = undoubted
+          return
+        end
+      end
+      number = detail.pull.number
     end)
     local made, failed = number, why
     if made == nil then return nil, failed or Failure.new("the change was cut off") end
@@ -559,6 +734,133 @@ local class Copy
     return diff
   end
 
+  --- Gives `lines` to each program that waits for the pull request `number`.
+  function tell(self, name: string, number: integer, lines: {string})
+    if #lines == 0 then return end
+    self.stirred[name] = Clock.monotonic_ns()
+    local asker = self.askers[name]
+    if asker ~= nil then asker.stir:notify_all() end
+    for _, each in ipairs(self.watches) do
+      if each.names[name] ~= nil and (each.number == nil or each.number == number) then
+        table.move(lines, 1, #lines, #each.lines + 1, each.lines)
+        each.more:notify_all()
+      end
+    end
+  end
+
+  --- Returns whether a program waits for the repository `name`.
+  function watched(self, name: string): boolean
+    for _, each in ipairs(self.watches) do
+      if each.names[name] ~= nil then return true end
+    end
+    return false
+  end
+
+  --- Asks GitHub for the changes in `repo` until the task is cancelled. `stir` is that of its [`Asker`].
+  function asks(self, name: string, repo: Github.Repository, stir: Poll.Notifier)
+    local asked = Clock.monotonic_ns()
+    self.stirred[name] = asked
+    while true do
+      local now = Clock.monotonic_ns()
+      local quiet = now - (self.stirred[name] or 0) >= QUIET
+      local due = asked + (if quiet then SELDOM else OFTEN end)
+      if due > now then
+        local _, ended = stir:wait(due - now)
+        if ended ~= nil and ended.kind == "cancelled" then return end
+      else
+        local done, why = self:once(name, function(): (true) | (nil, Failure)
+          return self:list(name, repo)
+        end)
+        if done == nil and why.kind == "cancelled" then return end
+        asked = Clock.monotonic_ns()
+        local refused = if done == nil and not unreachable(why) then for_person(why) else nil end
+        for _, each in ipairs(self.watches) do
+          if each.names[name] ~= nil then
+            if refused == nil then
+              each.whys[name] = nil
+            else
+              each.whys[name] = refused
+              each.more:notify_all()
+            end
+          end
+        end
+      end
+    end
+  end
+
+  --- Opens an `event` for the repositories `names`, or for the pull request `number` of one. It begins with what GitHub
+  --- says now.
+  function watch(self, names: {string: Github.Repository}, number?: integer): (Directory.Open) | (nil, Failure)
+    for name, repo in pairs(names) do
+      local pulls, why = self:open_pulls(name, repo)
+      if pulls == nil then return nil, for_person(why) end
+      if number ~= nil then
+        local detail, unread = self:detail(name, repo, number)
+        if detail == nil then return nil, for_person(unread) end
+      end
+    end
+    local watch: Watch = { names = names, number = number, lines = {}, whys = {}, more = Poll.notifier() }
+    self.watches[#self.watches + 1] = watch
+    for name, repo in pairs(names) do
+      if self.askers[name] == nil then
+        local stir = Poll.notifier()
+        self.askers[name] = { task = Poll.spawn(function() self:asks(name, repo, stir) end), stir = stir }
+      end
+    end
+    local rest, last, last_at = "", "", -1
+    return {
+      read = function(at: integer, count: integer): (string) | (nil, Failure)
+        -- A read at the same offset as the last did not get what that gave.
+        if at == last_at then rest = last .. rest end
+        last, last_at = "", -1
+        while rest == "" do
+          local line = table.remove(watch.lines, 1)
+          local of, trouble = next(watch.whys)
+          if line ~= nil then
+            rest = line
+          elseif of ~= nil and trouble ~= nil then
+            watch.whys[of] = nil
+            return nil, trouble
+          else
+            local woken, why = watch.more:wait()
+            if woken == nil then return nil, why end
+          end
+        end
+        last, last_at = rest:sub(1, count), at
+        rest = rest:sub(count + 1)
+        return last
+      end,
+      close = function(_: boolean): true
+        for i, each in ipairs(self.watches) do
+          if each == watch then
+            table.remove(self.watches, i)
+            break
+          end
+        end
+        for name in pairs(names) do
+          local asker = self.askers[name]
+          if asker ~= nil and not self:watched(name) then
+            asker.task:cancel()
+            self.askers[name] = nil
+          end
+        end
+        return true
+      end,
+    }
+  end
+
+  --- Ends all tasks, and closes the database.
+  function close(self): (true) | (nil, Failure)
+    for _, asker in pairs(self.askers) do
+      asker.task:cancel()
+    end
+    for _, flight in pairs(self.flights) do
+      local task = flight.task
+      if task ~= nil then task:cancel() end
+    end
+    return self.db:close()
+  end
+
   --- Returns the repositories that the person gave the app, as `owner/name`.
   function repositories(self): ({string}) | (nil, Failure)
     local asked, why: true?, Failure? = true, nil
@@ -603,6 +905,13 @@ local class Copy
     end
     return self.person
   end
+end
+
+--- Returns a file `event`, which `opens` opens.
+local function event_file(opens: function(): (Directory.Open) | (nil, Failure)): Service.At
+  return Service.file({ mode = 0x124, open = function(_: Directory.How): (Directory.Open) | (nil, Failure)
+    return opens()
+  end })
 end
 
 --- Returns the files of the checks of a pull request, which `detail_of` returns.
@@ -715,6 +1024,9 @@ local function pull_folder(copy: Copy, name: string, repo: Github.Repository, nu
       if done == nil then return nil, for_person(why!) end
       return true
     end),
+    event = event_file(function(): (Directory.Open) | (nil, Failure)
+      return copy:watch({ [name] = repo }, number)
+    end),
     checks = checks_folder(copy, repo, function(): (Detail) | (nil, Failure)
       local detail, why = copy:detail(name, repo, number)
       if detail == nil then return nil, why end
@@ -743,6 +1055,9 @@ local function pulls_folder(copy: Copy, name: string, repo: Github.Repository): 
       answer:finish()
       return answer
     end, function(): Service.Log? return nil end),
+    event = event_file(function(): (Directory.Open) | (nil, Failure)
+      return copy:watch({ [name] = repo })
+    end),
   }, {
     names = function(): ({string}) | (nil, Failure)
       local pulls, why = copy:open_pulls(name, repo)
@@ -809,12 +1124,22 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
   local copy: Copy = {
     client = GithubPulls.client(given.token or TOKEN, { timeout_ns = ANSWER, max_bytes = MOST, request = given.request }),
     db = db, flights = {}, written = {}, changing = Poll.lock("the files of pull requests need a task of Poll.run"),
-    given_at = 0, person = "", person_at = 0,
+    watches = {}, askers = {}, stirred = {}, given_at = 0, person = "", person_at = 0,
   }
   return {
     at = Service.folder({
       README = Service.readme(README),
       status = text_file(function(): (string) | (nil, Failure) return copy:status() end),
+      event = event_file(function(): (Directory.Open) | (nil, Failure)
+        local all, why = copy:repositories()
+        if all == nil then return nil, why end
+        local names: mut {string: Github.Repository} = {}
+        for _, full in ipairs(all) do
+          local repo, _ = Github.repository("https://github.com/" .. full)
+          if repo ~= nil then names[full:lower()] = repo end
+        end
+        return copy:watch(names)
+      end),
     }, {
       names = function(): ({string}) | (nil, Failure)
         local all, why = copy:repositories()
@@ -832,7 +1157,7 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
         return if owner:find("^%w[%w_-]*$") ~= nil then owner_folder(copy, owner) else nil end
       end,
     }),
-    close = function(): (true) | (nil, Failure) return db:close() end,
+    close = function(): (true) | (nil, Failure) return copy:close() end,
   }
 end
 
