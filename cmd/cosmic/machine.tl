@@ -102,10 +102,8 @@ local KEY <const> = 32
 --- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
 --- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program
 --- opens its file, and serves it to the others ([`Offered.open`]).
---- TODO: do so in a page or an app too, once their hosts keep the log of a database that is open `exclusive`. Until then
---- each program there opens the file by itself.
 local function live_in(file: string, key?: string): (Volume.Open) | (nil, Failure)
-  local volume, unopened = Volume.open(file, { key = key, exclusive = not Wasm.here })
+  local volume, unopened = Volume.open(file, { key = key, exclusive = true })
   if volume == nil then return nil, unopened end
   local mounted, why = volume:mount(HOME)
   if not mounted then return nil, why end
@@ -208,7 +206,7 @@ local class Offered
   --- Puts the snapshots of the disk at [`DUMP`], also if this computer has a service with the name `dump`, whose files are then
   --- hidden: no program of the machine can have those of its disk otherwise. Returns nil and a Failure if it cannot.
   function shows_past(self): (true) | (nil, Failure)
-    local dump, why = require("cosmic.volume.srv").open(HOME)
+    local dump, why = require("cosmic.volume.srv").open(HOME, { without = { "/.cache" } })
     if dump == nil then return nil, why end
     self.dump = dump
     local served, unserved = Directory.serve(DUMP, dump.at)
@@ -263,7 +261,7 @@ local class Offered
   function open(self): (true) | (nil, Failure)
     local disk = self.disk
     if disk ~= nil then
-      -- The machine in a page has no such disk, and does not load the module.
+      -- A machine with no disk does not load the module, which a page loads over the network.
       local served, why = require("internal.cosmic.volume_server").serve(disk.files)
       if served == nil then return nil, why end
       self.disk_served = served
@@ -426,7 +424,7 @@ local function run(read: verb_spec.Read): integer
   if file ~= nil then
     local home, homeless = live_in(file, disk_key)
     if home == nil then return undone(homeless) end
-    if not Wasm.here then shares.disk = home end
+    shares.disk = home
   end
   if port ~= nil and page ~= nil then
     if keys == nil then

@@ -512,7 +512,7 @@ runs nothing.
   would land while trains waited for one. A failure that appears only on
   macOS is caught by main's next full run and holds up the prerelease.
   Beside the daily run, a green push to main starts a full run if none
-  started in the last six hours (`prerelease-next`).
+  started in the last two hours (`prerelease-next`).
 
   The checked suite and the checked narrowing suite repeat the native
   suite's tests on slower builds. A train runs one of four shares of
@@ -601,7 +601,9 @@ runs nothing.
   (`COSMIC_CI_PORTABLE_SUITE=skip`) and runs as two parallel jobs. Only
   the job with the native suite saves its verdicts and compiles. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
-  prerelease.yml publishes. A prerelease is tested on all four legs and
+  prerelease.yml publishes. A job of its own (`native-library`) builds the
+  library of the native host for macOS and iOS, which prerelease.yml
+  publishes beside them. A prerelease is tested on all four legs and
   is some hours behind main (`prerelease-next`).
 
   The daily run and manual runs stand on the verdicts left by main's

@@ -149,15 +149,15 @@ local function release(commit: string, day: string, draft?: boolean): string
     (if draft == true then "null" else '"2026-11-24T00:00:00Z"' end) .. "}"
 end
 
---- A full run is started on the branch where none started in six hours,
+--- A full run is started on the branch where none started in two hours,
 --- main moved and its newest push run that ended passed.
 local function test_a_full_run_is_started_where_none_is_recent(tmp: string)
-  local old: RunOf = { id = 7, created = "24T05:59" }
+  local old: RunOf = { id = 7, created = "24T09:59" }
   local due: {string:{RunOf}} = {
     ["none is recent"] = { green_push, old },
     ["there is none"] = { green_push },
-    ["one started six hours ago"] = { green_push, { id = 7, created = "24T06:00" } },
-    ["a failed one is old"] = { green_push, { id = 7, created = "24T05:59", conclusion = "failure", attempt = 2 } },
+    ["one started two hours ago"] = { green_push, { id = 7, created = "24T10:00" } },
+    ["a failed one is old"] = { green_push, { id = 7, created = "24T09:59", conclusion = "failure", attempt = 2 } },
     ["the recent one was cancelled"] = { green_push, { id = 8, created = "24T11:00", conclusion = "cancelled" }, old },
     ["the recent one timed out"] = { green_push, { id = 8, created = "24T11:00", conclusion = "timed_out" }, old },
     ["a push still runs"] = { { id = 91, event = "push", created = "24T11:58", status = "in_progress" }, green_push, old },
@@ -173,7 +173,7 @@ end
 
 local function test_no_full_run_is_started_where_none_is_due(tmp: string)
   local cases: {string:{RunOf}} = {
-    ["run 7 of " .. sha_of(7) .. " started 359 minutes ago"] = { green_push, { id = 7, created = "24T06:01" } },
+    ["run 7 of " .. sha_of(7) .. " started 119 minutes ago"] = { green_push, { id = 7, created = "24T10:01" } },
     ["run 8 of " .. sha_of(8) .. " started 60 minutes ago"] = { green_push,
       { id = 8, event = "schedule", created = "24T11:00", conclusion = "failure", attempt = 2 } },
     ["run 6 of " .. sha_of(6) .. " is queued"] = { green_push, { id = 6, created = "24T02:00", status = "queued" } },
@@ -257,7 +257,7 @@ local function test_a_repeated_failure_is_not_run_again(tmp: string)
   for i, case in ipairs(cases) do
     local answers: {string:string} = { [jobs_path(7)] = case.jobs, [notes_path(70)] = case.notes,
       [jobs_path(5)] = jobs_of(50), [notes_path(50)] = case.before }
-    local done = did(tmp, { answers = answers, runs = { { id = 7, created = "24T06:30", conclusion = "failure" },
+    local done = did(tmp, { answers = answers, runs = { { id = 7, created = "24T10:30", conclusion = "failure" },
       { id = 6, created = "24T04:00" }, { id = 5, created = "22T02:00", conclusion = "failure", attempt = 2 }, green_push } })
     assert(done.posts == (if case.again then rerun(7) else "" end), tostring(i) .. ": " .. done.posts)
     if not case.again then

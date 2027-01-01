@@ -1,15 +1,17 @@
---- Child process for cosmic/sqlite_key_test.tl, built with [`Fake.build`]. Opens the encrypted database at PATH using
---- a key of 32 `k` characters.
+--- Child process for cosmic/sqlite_key_test.tl, built with [`Fake.build`]. Opens the database at PATH using
+--- a key of 32 `k` characters, or with its checksums if it has them.
 ---
 --- - `stop PATH MODE` changes every line in a transaction whose pages are in the file, and is killed there.
 --- - `add PATH TIMES` counts up TIMES times, one transaction each.
 
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
 local function main(words: {string}): integer
-  local db <close> = assert(Sqlite.open(words[2]!, { writable = true, key = ("k"):rep(32) }))
+  local head = assert(Fs.read(words[2]!)):sub(1, 8)
+  local db <close> = assert(Sqlite.open(words[2]!, { writable = true, key = if head == "cosmic-2" then nil else ("k"):rep(32) end }))
   if words[1] == "add" then
     for _ = 1, assert(math.tointeger(tonumber(words[3]!))) do
       assert(db:run("UPDATE counted SET n = n + 1"))

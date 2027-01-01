@@ -458,11 +458,12 @@ static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group,
 
 /* Leaves a watcher that ends this process, the program it executes next,
  * once `parent` ends, as Linux's PR_SET_PDEATHSIG does: Darwin has none.
- * `group`: this process leads its own group (the trampoline's session),
- * which the watcher ends with it. It is forked twice, so launchd reaps it
- * and the program never sees a child it did not start, and holds every
- * descriptor below `below` closed. 0 once it watches both, else the
- * errno: ESRCH where `parent` is not this process's parent, or has ended.
+ * `group`: this process leads its own group (the start's, or the
+ * trampoline's session), which the watcher ends with it. It is forked
+ * twice, so launchd reaps it and the program never sees a child it did not
+ * start, and holds every descriptor below `below` closed. 0 once it watches
+ * both, else the errno: ESRCH where `parent` is not this process's parent,
+ * or has ended.
  * TODO: a descendant that leaves the program's group, or outlives the
  * program, is not ended, where a Linux sandbox's pid namespace ends with
  * its init; ending them needs a watch past the program's own end. */
@@ -549,7 +550,7 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
    * pipe's (POSIX_SPAWN_CLOEXEC_DEFAULT), all below `status` + 2. */
   if (!failure && watching) {
     step = "watch parent";
-    failure = watch_parent((pid_t)parent, session != 0, status + 2);
+    failure = watch_parent((pid_t)parent, session != 0 || getpgrp() == getpid(), status + 2);
   }
   /* A confined program leads a session with no terminal, so it can neither
    * open the caller's through /dev/tty nor push input into it; the session is
