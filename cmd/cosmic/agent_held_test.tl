@@ -9,7 +9,10 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Directory = require("cosmic.directory")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Programs = require("cosmic.proc.srv")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
@@ -118,6 +121,47 @@ local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
     assert(body:find(key, 1, true) == nil, body)
   end
   assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
+end
+
+--- A chat with a label writes how it goes on with its session, held or not, and no tool has the label.
+local function test_a_chat_writes_how_it_begins_again(tmp: string)
+  assert(Env.set("XDG_STATE_HOME", tmp .. "/state"))
+  local bodies: mut {string} = {}
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code =
+        "print('LABEL=' .. tostring(require(\"cosmic.env\").all()['COSMIC_RESUME']))\n" } } }, stop_reason = "tool_use" },
+    agent_fixture.text_reply("done") }
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(replies[(#bodies - 1) % 2 + 1]!))) }
+  end }, function(address: Net.Address)
+    local files <close> = assert(Directory.listen(Net.tcp("127.0.0.1", 0), Programs.open()))
+    local _mounted <close> = assert(Directory.mount("/prog", files.server!.listener.address))
+    for i, more in ipairs({ { "--sandbox=write" }, { "--sandbox=write", "--auto" }, { "--sandbox=off" } }) do
+      local label = "w" .. tostring(i)
+      local ran = agent(tmp, { "chat", "--model", "haiku", "--provider", "anthropic", "--effort", "low", table.unpack(more) },
+        { COSMIC_RESUME = label, ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) }, "hi\n")
+      if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
+        Test.skip(ran.err, ChildPolicy.need(ran.err))
+      end
+      assert(ran.code == 0 and ran.out:find("done", 1, true) ~= nil, ran.err)
+      local record_ = assert(Json.decode_object(assert(Fs.read("/prog/resume/" .. label))))
+      local words: mut {string} = {}
+      for at, word in ipairs(assert(Json.array_of(record_["argv"]))) do
+        words[at] = assert(Json.string_of(word))
+      end
+      local line = table.concat(words, " ")
+      local before, id = line:match("^(.*) %-%-session=(%w+)$")
+      assert(before == "cosmic agent chat --effort=low " .. table.concat(more, " "), line)
+      assert(Sessions.is_id(assert(id)) and record_["dir"] == ran.work, line)
+      local again = agent(tmp, { table.unpack(words, 3) }, { ANTHROPIC_API_KEY = "k" }, "")
+      assert(again.code == 0 and again.err:find("continuing session " .. id, 1, true) ~= nil, again.err)
+      assert(bodies[2 * i]!:find("LABEL=nil", 1, true) ~= nil, bodies[2 * i])
+    end
+  end))
+  assert(#troubles == 0)
 end
 
 --- A held session's prompt holds the instructions of a directory above it that are a link to an .md file there, and
