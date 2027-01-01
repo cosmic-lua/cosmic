@@ -1282,6 +1282,7 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
   s.on = on
   s.steering = if arrives ~= nil then arrives.steering else nil end
   s.stopping = function(): boolean
+    -- Nothing else reads while a tool runs, and the tool may wait for an answer.
     if arrives ~= nil then arrives.poll() end
     return held_signals.caught() ~= 0
   end

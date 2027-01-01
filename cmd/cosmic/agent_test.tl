@@ -285,6 +285,9 @@ local function test_json_and_resume_on_the_command_line()
     text_reply("one"), text_reply("two") }, { "first" }, { "steer it", "/later after", "/exit" })
   assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
   assert(said(a, 2):find('"steer it"', 1, true) ~= nil and said(a, 3):find('"after"', 1, true) ~= nil, said(a, 3))
+  -- What is typed is read during a request too, though this one fails and nothing asks for a steer.
+  r = cli({ "chat" }, KEYED, { "down" }, { "first" }, { "/auto" })
+  assert(r.code == 0 and r.err:find("this chat has none to judge", 1, true) ~= nil, r.err)
 end
 
 local function test_sessions_are_kept_and_go_on()

@@ -646,7 +646,8 @@ These flags change it:
   16 paths. After a no, the same request is not asked again until you
   write, and after three refusals no request is asked until you write.
   The path closes when the run ends. The session must run in its own
-  sandbox, so this does not work on macOS yet.
+  sandbox, so this does not work on macOS yet. It also does not work in
+  a `chat` whose input is not a terminal.
 - `--sandbox off`: disables the sandbox. The tools get your user's
   rights and environment, including any keys set in it, and can read the
   stored keys file.

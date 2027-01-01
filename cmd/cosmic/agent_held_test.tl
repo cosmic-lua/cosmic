@@ -827,6 +827,77 @@ local function test_a_session_goes_on_without_a_path_it_does_not_start_with(tmp:
       ran.err:find("continuing without [^\n]*home/data:r, which is gone") ~= nil, ran.err)
 end
 
+--- Returns a function that reads the terminal `master` until it shows a text past what was awaited before, and returns
+--- all that was shown.
+local function reader(master: integer): function(text: string): string
+  local shown, from = "", 1
+  return function(text: string): string
+    while true do
+      local _, last = shown:find(text, from, true)
+      if last ~= nil then
+        from = last + 1
+        return shown
+      end
+      assert(Poll.readable(master, Clock.seconds(60)), text .. " is not shown: " .. shown)
+      local chunk, why = sys.read(master, 65536)
+      assert(chunk ~= nil and chunk ~= "", text .. " is not shown, " .. tostring(why) .. ": " .. shown)
+      shown = shown .. chunk
+    end
+  end
+end
+
+--- Lines typed at a chat's terminal while a tool runs are read before the tool ends: one steers the turn, and one after
+--- `/later` waits for its end.
+local function test_a_chat_reads_its_terminal_while_a_tool_runs(tmp: string)
+  local probe, _ = sys.openpty()
+  if probe == nil then
+    Test.skip("this worker has no pty devices to open")
+    return
+  end
+  assert(sys.close(probe.slave))
+  assert(sys.close(probe.master))
+  local base = assert(Fs.absolute(tmp))
+  assert(Fs.mkdirs(base .. "/work"))
+  assert(Fs.mkdirs(base .. "/home"))
+  local code = 'for _ = 1, 600 do\n  if require("cosmic.fs").read("go") ~= nil then return print("RELEASED") end\n' ..
+    '  assert(require("cosmic.clock").sleep(50000000))\nend'
+  local bodies: mut {string} = {}
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    local said: Json.Value = if #bodies > 1 then agent_fixture.text_reply("ANSWER") else { content = { { type = "tool_use",
+      id = "t1", name = "run", input = { code = code, timeout = 30 } } }, stop_reason = "tool_use" } end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(assert(Json.encode(said))) }
+  end }, function(address: Net.Address)
+    local env: mut {string: string} = { HOME = base .. "/home", TERM = "dumb", ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) }
+    for name, value in pairs(Test.environment()) do
+      if name ~= "HOME" and name ~= "XDG_CACHE_HOME" then env[name] = value end
+    end
+    local program = Test.cosmic({ "agent", "chat", "--sandbox", "off" }, { env = env, cwd = base .. "/work", timeout_ns = Child.FOREVER })
+    local started = assert(Child.start_on_pty(program.argv, program.options, { streams = { 0, 1, 2 }, rows = 30, columns = 200 }))
+    assert(sys.set_nonblocking(started.master, true))
+    local see = reader(started.master)
+    see("> ")
+    assert(sys.write(started.master, "go\r"))
+    see("RELEASED")
+    assert(sys.write(started.master, "STEER-WORDS\r/later AFTER-WORDS\r/auto\r"))
+    see("this chat has none to judge")
+    assert(Fs.write(base .. "/work/go", ""))
+    see("ANSWER")
+    see("ANSWER")
+    see("> ")
+    assert(sys.write(started.master, "/exit\r"))
+    assert(started.child:wait())
+    assert(sys.close(started.master))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  assert(#bodies == 3, tostring(#bodies))
+  -- The tool's code has the word once, and its output again.
+  assert(select(2, bodies[2]:gsub("RELEASED", "")) == 2 and bodies[2]:find("STEER-WORDS", 1, true) ~= nil, bodies[2])
+  assert(bodies[2]:find("AFTER-WORDS", 1, true) == nil and bodies[3]:find("AFTER-WORDS", 1, true) ~= nil, bodies[3])
+end
+
 --- What a chat on a terminal asks about paths: a yes opens one, however long it took, and once it is open nobody is asked
 --- again; a no holds for the same request; and Ctrl-C takes the question back with the turn.
 local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
@@ -869,21 +940,7 @@ local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
     local program = Test.cosmic({ "agent", "chat" }, { env = env, cwd = base .. "/work", timeout_ns = Child.FOREVER })
     local started = assert(Child.start_on_pty(program.argv, program.options, { streams = { 0, 1, 2 }, rows = 30, columns = 200 }))
     assert(sys.set_nonblocking(started.master, true))
-    local from = 1
-    --- Reads the terminal until `text` is shown past what was awaited before.
-    local function see(text: string)
-      while true do
-        local _, last = shown:find(text, from, true)
-        if last ~= nil then
-          from = last + 1
-          return
-        end
-        assert(Poll.readable(started.master, Clock.seconds(60)), text .. " is not shown: " .. shown)
-        local chunk, why = sys.read(started.master, 65536)
-        assert(chunk ~= nil and chunk ~= "", text .. " is not shown, " .. tostring(why) .. ": " .. shown)
-        shown = shown .. chunk
-      end
-    end
+    local see = reader(started.master)
     see("> ")
     assert(sys.write(started.master, "PERSON-WORDS\r"))
     see("/home/d\u{E4}ta\"")
@@ -904,7 +961,7 @@ local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
     see("[y/n]")
     assert(sys.write(started.master, "\3"))
     see("stopped")
-    see("> ")
+    shown = see("> ")
     assert(sys.write(started.master, "/exit\r"))
     assert(started.child:wait())
     assert(sys.close(started.master))
