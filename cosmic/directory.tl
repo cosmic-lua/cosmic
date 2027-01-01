@@ -176,6 +176,14 @@ local record Directory
     part?: string
   end
 
+  --- What [`Directory.bind`] takes.
+  record BindOptions
+    --- Where the names of `old` are among those that are at `new`: "before" them or "after" them. If nil, `old` takes the place of what is there.
+    order?: volume_calls.Order
+    --- Whether a new name at `new` is made in `old` rather than in a directory after it. Without an `order`, `old` is the only one.
+    creates?: boolean
+  end
+
   --- What [`Directory.serve_connections`] takes.
   record ConnectionOptions
     --- The most connections that are served at once, nil for no limit. The next one is closed as it comes.
@@ -738,6 +746,21 @@ end
 --- program that serves it. The directories above `new` need not be there. What was at `new` is hidden, and what was mounted
 --- there, or in it, is taken away.
 ---
+--- With [`Directory.BindOptions.order`], what was at `new` stays, and `new` is a union: it has the names of both directories. So
+--- a program finds its user's own apps beside those that came with it, and one of its user's hides the one of the same name:
+---
+---     assert(Directory.bind("/home/apps", "/use/apps", { order = "before", creates = true }))
+---
+--- - A name is that of the first directory that has it, with all that is in it. Two directories of one name do not become one.
+--- - A directory that gets a name later has it in the union at once. So a path in the union can lead elsewhere from then on, also
+---   one from the current directory. What was mounted in the directories at the bind comes before such a name.
+--- - A new name is made in the first directory that takes them: `old` if `creates` is true, and what was at `new` always. What is
+---   there is written and removed where it is. A name that was removed can then be that of a later directory.
+--- - A name that is renamed in the union stays in its directory, and hides the new name of a later one. If an earlier one has
+---   the new name, it is replaced there.
+--- - A directory that cannot be asked, as its service is not there, has no names.
+--- - [`Fs.dir`] refuses a union, as it holds one directory.
+---
 --- If `new` is `/`, `old` is the new root: a path then finds only what is in `old`. So a program keeps some names and lets
 --- go of the others, for itself and for those that it starts:
 ---
@@ -756,9 +779,10 @@ end
 --- `new` can be neither removed nor renamed: [`Directory.unmount`] takes it.
 ---
 --- What differs from Inferno: what is mounted in `old` later is not in `new`, a file cannot be bound, and
---- [`Directory.unmount`] does not bring back what a bind took away.
-function Directory.bind(old: string, new: string): (true) | (nil, Failure)
-  local done, why, errno = volume_calls.bind(old, new)
+--- [`Directory.unmount`] takes all that is at a path, and does not bring back what a bind took away.
+function Directory.bind(old: string, new: string, options?: Directory.BindOptions): (true) | (nil, Failure)
+  local order = if options ~= nil then options.order else nil end
+  local done, why, errno = volume_calls.bind(old, new, nil, order, options ~= nil and options.creates == true)
   if not done then return nil, Failure.of_errno(errno, why, "bind " .. old .. " " .. new) end
   return true
 end

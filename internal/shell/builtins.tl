@@ -611,11 +611,15 @@ local function rename(shell: Shell, names: Environment.Names, new?: string)
 end
 
 local function bind(shell: Shell, command: Command): integer
-  local options = command:options("")
+  local options = command:options("abc")
   local old, new = options.words[1], options.words[2]
-  if old == nil or new == nil or #options.words > 2 then command:misused("bind OLD NEW") end
+  local before, after = options:has("b"), options:has("a")
+  if old == nil or new == nil or #options.words > 2 or (before and after) then
+    command:misused("bind [-b | -a] [-c] OLD NEW")
+  end
+  local order: volume_calls.Order? = if before then "before" elseif after then "after" else nil end
   local names = volume_calls.copy_names(shell.names)
-  local done, why, errno = volume_calls.bind(shell:place(old), normal(shell:whole(new)), names)
+  local done, why, errno = volume_calls.bind(shell:place(old), normal(shell:whole(new)), names, order, options:has("c"))
   if not done then
     heed(errno, why)
     command:stop(old .. " at " .. new .. ": " .. why)

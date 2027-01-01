@@ -248,9 +248,11 @@ A mount is a name for the files of a volume, those that a program
 serves, or a directory of the system. [`Directory.bind`] and
 [`Directory.unmount`] ([`cosmic.directory`]) change the names of a program
 and of those that it starts, and a bind on `/` leaves only what is in
-one directory. The databases that are open keep the names from before
-the first such change: SQLite and the volumes look theirs up in that
-older list.
+one directory. Several mounts at one directory are a union: each lookup
+asks them in turn for the first part of the path beneath it, so a name
+that one of them gets later is there at once. The databases that are
+open keep the names from before the first such change: SQLite and the
+volumes look theirs up in that older list.
 
 A program can also serve the files of a directory itself
 ([`cosmic.directory`]). They are mounted as a volume's are

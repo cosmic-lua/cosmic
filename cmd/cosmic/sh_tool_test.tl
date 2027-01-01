@@ -3,6 +3,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -59,6 +60,20 @@ local function ended(on: Child.PtyStart, before?: function()): Child.Result
   if before ~= nil then before() end
   assert(sys.close(on.master))
   return result
+end
+
+--- The folder in which a shell starts has the name that `PWD` says if that is a link to it, and not the one that was bound.
+local function test_the_name_of_the_first_directory(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(real .. "/a"))
+  assert(Fs.symlink("a", real .. "/link"))
+  assert(Directory.bind(real .. "/a", real .. "/new"))
+  local function says(cwd: string, pwd: string): string
+    local program = Test.cosmic({ "sh", "-c", "pwd; echo $PWD" }, { timeout_ns = Clock.seconds(60), cwd = cwd, env = { PWD = pwd }, stdout = "capture" })
+    return assert(assert(Child.run(program.argv, program.options)).stdout)
+  end
+  assert(says(real .. "/a", real .. "/link") == real .. "/link\n" .. real .. "/link\n")
+  assert(says(real .. "/new", real .. "/a") == real .. "/new\n" .. real .. "/new\n")
 end
 
 --- A terminal's line is changed by keys and finished by Tab, one before comes back, and Ctrl-C drops one.
