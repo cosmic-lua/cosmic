@@ -4,7 +4,7 @@
 ---
 ---     echo 'serve notes 5640' > /net/tailnet/ctl
 ---
---- [`Offers.daemon`] is the tailnet of the tailscaled of this computer. A [`cosmic.tailnet`] node is one by two of its methods:
+--- [`Offers.daemon`] is the tailnet of the tailscaled of this computer. A [`cosmic.tailnet`] node is one by two of its methods, once it is up:
 ---
 ---     local offers <close> = Offers.new({
 ---       listen = function(port: integer): ({Net.Acceptor}) | (nil, Failure)
@@ -21,9 +21,10 @@
 --- from an address that the tailnet does not know is closed, because it has no name to give.
 ---
 --- The policy of the tailnet says who can connect. At the tailscaled of this computer, each user of this computer can connect
---- too, and has the login name of the computer's owner.
+--- too, and has the name of the computer's owner, or `tagged-devices` if the computer has a tag.
 --- @public
 
+local Clock = require("cosmic.clock")
 local connections = require("internal.cosmic.connections")
 local Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
@@ -35,10 +36,14 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local type Tailscale = require("cosmic.tailscale")
 
---- What offers need of a tailnet.
+--- How long a client may take to close its connection after the service has ended it.
+local LAST <const> = Clock.seconds(5)
+
+--- The calls of a tailnet that offers need.
 local record Network
   --- Listens at `port` of the addresses of this machine in the tailnet. Returns what accepts the connections, or nil and a
-  --- Failure if it cannot listen there.
+  --- Failure if it cannot listen there. Call it only while the machine is in the tailnet, because a node that is not yet in
+  --- one cannot tell that a port is taken.
   listen: function(port: integer): ({Net.Acceptor}) | (nil, Failure)
   --- Returns who is at a numeric address, as [`Tailscale.Client.whois`] has it: false if it is nobody of the tailnet.
   whois: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
@@ -50,6 +55,13 @@ local record Offer
   port: integer
   --- What serves the connections at each address.
   served: mut {connections.Served}
+end
+
+--- Closes what serves `offer`, and its connections.
+local function shut(offer: Offer)
+  for _, served in ipairs(offer.served) do
+    served:close()
+  end
 end
 
 local function complain(name: string, trouble: string)
@@ -65,33 +77,29 @@ local function reach(folder: string, name: string): (Net.Conn) | (nil, Failure)
   return nil, why
 end
 
---- Carries 9P between `near`, a client whose user is `user`, and `there`, until one of them ends. In 9P no direction ends alone.
+--- Carries 9P between `near`, a client whose user is `user`, and `there`, until the service ends its answers. It does so soon
+--- after the client has ended, because in 9P no direction ends alone.
 local function carry(near: Net.Conn, there: Net.Conn, user: string)
   local named = ninep_user.named(user)
-  local done = Poll.notifier()
-  local over = false
-  local function ends()
-    over = true
-    done:notify_all()
-  end
   local asks = Poll.spawn(function()
+    local takes = true
     while true do
       local got, _ = near:read()
       if got == nil or got == false then break end
-      local bytes = named:take(got)
-      if bytes == nil or there:write(bytes) == nil then break end
+      -- What the service does not take is still read: a connection that closes with unread bytes loses the answers on
+      -- their way to the client.
+      if takes then
+        local bytes = named:take(got)
+        takes = bytes ~= nil and there:write(bytes) ~= nil
+        if not takes then local _, _ = there:shutdown("write") end
+      end
     end
-    ends()
+    if takes then local _, _ = there:shutdown("write") end
   end)
-  local answers = Poll.spawn(function()
-    local _, _ = Stream.copy(there, near)
-    ends()
-  end)
-  while not over do
-    if done:wait() == nil then break end
-  end
+  local _, _ = Stream.copy(there, near)
+  local _, _ = near:shutdown("write")
+  local _, _ = asks:join(LAST)
   asks:cancel()
-  answers:cancel()
 end
 
 --- The services that are offered. Hold it in a `<close>` variable, or close it with `close`.
@@ -105,6 +113,8 @@ local class Offers
   folder: string
   --- What is offered, by the name of the service. Leave it to the calls of this class.
   mut open: mut {string: Offer}
+  --- The last offer of each name that is asked for and does not listen yet.
+  mut coming: mut {string: Offer}
 
   --- Serves one connection to the service `name`.
   function answer(self, name: string, near: Net.Conn)
@@ -112,7 +122,10 @@ local class Offers
     local address = if peer ~= nil then peer.host or "" else "" end
     local who, unknown = self.network.whois(address)
     if who == nil then
-      complain(name, "who is at " .. address .. " is not known: " .. unknown.message)
+      -- The end of the offer cancels this.
+      if unknown.kind ~= "cancelled" then
+        complain(name, "who is at " .. address .. " is not known: " .. unknown.message)
+      end
       return
     elseif who == false then
       complain(name, address .. " is no machine of the tailnet")
@@ -120,16 +133,16 @@ local class Offers
     end
     local there, why = reach(self.folder, name)
     if there == nil then
-      complain(name, why.message)
+      if why.kind ~= "cancelled" then complain(name, why.message) end
       return
     end
     local _held <close> = there
     carry(near, there, who.user.login_name)
   end
 
-  --- Offers the service `name` at `port` of this machine, in a task of [`Poll.run`], in place of an offer of it at another port. The service need not run yet:
-  --- while it does not, each connection is closed, and standard error says why. Returns nil and a Failure if this cannot
-  --- listen there.
+  --- Offers the service `name` at `port` of this machine, in a task of [`Poll.run`]. This takes the place of an offer of it at
+  --- another port. The service need not run yet: while it does not, each connection is closed, and standard error says why.
+  --- Returns nil and a Failure if this cannot listen there, or if another call changes the offer meanwhile.
   function serve(self, name: string, port: integer): (true) | (nil, Failure)
     if not FileTree.is_name(name) then return nil, Failure.new("no service can have that name") end
     if port < 1 or port > 65535 then
@@ -137,19 +150,28 @@ local class Offers
     end
     local before = self.open[name]
     if before ~= nil and before.port == port then return true end
-    local listeners, why = self.network.listen(port)
-    if listeners == nil then return nil, why end
-    self:stop(name)
     local offer: Offer = { port = port, served = {} }
+    self.coming[name] = offer
+    local listeners, why = self.network.listen(port)
+    local last = self.coming[name] == offer
+    if last then self.coming[name] = nil end
+    if listeners == nil then return nil, why end
+    if not last then
+      for _, listener in ipairs(listeners) do
+        local _, _ = listener:close()
+      end
+      return nil, Failure.new("another command changed the offer of " .. name)
+    end
+    local _ = self:stop(name)
     self.open[name] = offer
     for _, listener in ipairs(listeners) do
       local served = connections.serve(listener, function(near: Net.Conn)
         self:answer(name, near)
       end, {
         on_error = function(trouble: string) complain(name, trouble) end,
-        -- As the node that listened has left the tailnet.
+        -- This happens when the node that listens leaves the tailnet.
         on_end = function()
-          if self.open[name] == offer then self:stop(name) end
+          if self.open[name] == offer then local _ = self:stop(name) end
         end,
       })
       offer.served[#offer.served + 1] = served
@@ -157,14 +179,12 @@ local class Offers
     return true
   end
 
-  --- Offers the service `name` no more, and ends its connections. Does nothing if it is not offered.
-  function stop(self, name: string)
-    local offer = self.open[name]
-    if offer == nil then return end
-    self.open[name] = nil
-    for _, served in ipairs(offer.served) do
-      served:close()
-    end
+  --- Offers the service `name` no more, and ends its connections. Returns false if it was not offered.
+  function stop(self, name: string): boolean
+    local offer, coming = self.open[name], self.coming[name]
+    self.open[name], self.coming[name] = nil, nil
+    if offer ~= nil then shut(offer) end
+    return offer ~= nil or coming ~= nil
   end
 
   --- Returns the port of each service that is offered, by its name.
@@ -179,11 +199,9 @@ local class Offers
   --- Stops all offers. More can follow.
   function close(self)
     local open = self.open
-    self.open = {}
+    self.open, self.coming = {}, {}
     for _, offer in pairs(open) do
-      for _, served in ipairs(offer.served) do
-        served:close()
-      end
+      shut(offer)
     end
   end
 
@@ -194,7 +212,7 @@ end
 
 --- Returns what offers the services whose sockets are in `folder`, such as [`Service.sockets`], on `network`. It offers none at first.
 function Offers.new(network: Network, folder: string): Offers
-  return { network = network, folder = folder, open = {} }
+  return { network = network, folder = folder, open = {}, coming = {} }
 end
 
 --- Listens at `port` of each address of this computer in its tailnet.

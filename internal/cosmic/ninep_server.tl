@@ -648,12 +648,22 @@ end
 ninep_server.answer = converse
 
 --- Serves to each connection of `listener` the files that `trees_of` gives for it, in tasks of [`Poll.run`], until it is
---- closed. If `trees_of` returns nil, the connection is closed.
+--- closed. If `trees_of` returns nil or raises, the connection is closed, and `on_error` of `options` gets the error.
 function ninep_server.serve(trees_of: function(conn: Net.Conn): TreeOf?, listener: Net.Acceptor, options: ninep_server.Options): connections.Served
-  return connections.serve(listener, function(conn: Net.Conn)
-    local tree_of = trees_of(conn)
-    if tree_of ~= nil then converse(tree_of, conn) end
+  local served: connections.Served? = nil
+  local made = connections.serve(listener, function(conn: Net.Conn)
+    local tree_of: TreeOf? = nil
+    local ran, raised = pcall(function() tree_of = trees_of(conn) end)
+    local its_files = tree_of
+    if not ran then
+      -- A close cancels the waits of `trees_of`, which is no trouble.
+      if not served!.closed then options.on_error(tostring(raised)) end
+    elseif its_files ~= nil then
+      converse(its_files, conn)
+    end
   end, options)
+  served = made
+  return made
 end
 
 return ninep_server

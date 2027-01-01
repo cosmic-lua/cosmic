@@ -33,8 +33,9 @@
 --- - `exit NAME` sends what goes to the internet through that machine, and `exit` alone no longer does.
 --- - `serve NAME PORT` offers the service NAME of this computer ([`Service.run`]) on the tailnet at that port, and `serve NAME`
 ---   alone no longer does. The service gets the login name of each caller as its user ([`cosmic.tailscale.offers`]). Another
----   machine has the files with [`Directory.mount`]. An offer ends with `down`, with `logout`, and with the program that
----   serves these files. tailscaled needs a port from 1024, unless this program is root's.
+---   machine has the files with [`Directory.mount`]. An offer ends with `down` and `logout` here, and with the program that
+---   serves these files. If another program moves the computer to another tailnet, end the offer and make it again. With
+---   tailscaled, Linux gives this program only ports from 1024, unless it is root's.
 ---
 --- A read of **ctl** gives a line `serve NAME PORT` for each service that is offered.
 ---
@@ -272,10 +273,16 @@ local function serve(offers: Offers?, rest: string): (true) | (nil, Failure)
   local name, port = rest:match("^(%S+)%s*(%d*)$")
   if name == nil then return nil, Failure.new("use: serve NAME PORT, or serve NAME to end it") end
   if port == "" then
-    offers:stop(name)
+    if not offers:stop(name) then
+      return nil, Failure.new(name .. " is not offered: use serve NAME PORT to offer it")
+    end
     return true
   end
-  return offers:serve(name, math.tointeger(tonumber(port)) or 0)
+  local number = math.tointeger(tonumber(port))
+  if number == nil then
+    return nil, Failure.new("a port is a number from 1 to 65535, not " .. port!)
+  end
+  return offers:serve(name, number)
 end
 
 --- Returns the text of `ctl`.

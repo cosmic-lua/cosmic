@@ -182,7 +182,7 @@ local class Offered
   mut served: mut {Directory.Served}
   --- The folder with the sockets of the services of this computer.
   sockets?: string
-  --- Those that the tailnet of this computer has.
+  --- The services that this computer offers on its tailnet.
   mut offers?: Offers
 
   --- Puts what `make` returns at `path`, or says why it cannot.

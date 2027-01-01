@@ -109,6 +109,8 @@ local function test_a_service_has_the_login_of_its_caller(tmp: string)
     assert(assert(asked(tmp, other)) == "ann@example.com\n")
     assert(asked(tmp, port) == nil)
 
+    refuses("serve plain", "plain is not offered")
+    refuses("serve notes 99999999999999999999", "from 1 to 65535, not 99999999999999999999")
     refuses("serve", "use: serve NAME PORT")
     refuses("serve notes http", "use: serve NAME PORT")
     refuses("serve notes 0", "from 1 to 65535")
@@ -126,7 +128,82 @@ local function test_a_service_has_the_login_of_its_caller(tmp: string)
   end)
 end
 
---- An open connection ends with its offer, and an offer ends with its listener.
+--- Returns a tailnet where each caller is `ann@example.com`, or is not known if `known` is false. `listens` waits before each listen.
+local function network(listens: function(), known: boolean): Offers.Network
+  return {
+    listen = function(port: integer): ({Net.Acceptor}) | (nil, Failure)
+      listens()
+      local one, why = Net.listen(Net.tcp("127.0.0.1", port))
+      if one == nil then return nil, why end
+      return { one }
+    end,
+    whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+      if not known then return false end
+      return { node = { id = 1, stable_id = "nMACK", name = "mack", host_name = "mack", os = "linux", user_id = 1, addresses = { address }, tags = {} },
+        user = { id = 1, login_name = "ann@example.com", display_name = "Ann" }, tagged = false, caps = {}, own = false }
+    end,
+  }
+end
+
+--- A client gets all that the service said before it ended, also if it still writes. An open connection ends with its offer.
+local function test_the_last_bytes_and_the_end_of_a_connection(tmp: string)
+  Poll.run(function()
+    local service <close> = assert(Net.listen(Net.unix(tmp .. "/big.sock")))
+    local offers <close> = Offers.new(network(function() end, true), tmp)
+    local port = free_port()
+    assert(offers:serve("big", port))
+    local size = 6000000
+    local _ = Poll.spawn(function()
+      local there = assert(service:accept())
+      assert(there:write(("x"):rep(size)))
+      assert(there:close())
+    end)
+    local near <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+    local message = string.pack("<I4Bs2", 9, 100, "")
+    local got = 0
+    while true do
+      local _, _ = near:write(message)
+      local more = near:read()
+      if more == nil or more == false then break end
+      got = got + #more
+    end
+    assert(got == size, got)
+
+    local open <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+    local there <close> = assert(service:accept())
+    assert(offers:stop("big"))
+    open:set_timeout(Clock.seconds(10))
+    assert(open:read() == false, "the connection outlived its offer")
+    assert(there:read() == false, "the service was not told")
+  end)
+end
+
+--- An offer that waits to listen does not come back after it was ended.
+local function test_an_offer_that_ends_before_it_listens(tmp: string)
+  Poll.run(function()
+    local goes = Poll.notifier()
+    local offers <close> = Offers.new(network(function() assert(goes:wait()) end, true), tmp)
+    local port = free_port()
+    for _, ends in ipairs({ function() offers:close() end, function()
+      assert(offers:stop("notes"))
+    end }) do
+      local why: Failure? = nil
+      local asks = Poll.spawn(function()
+        local _, refused = offers:serve("notes", port)
+        why = refused
+      end)
+      assert(Clock.sleep(Clock.ms(5)))
+      goes:notify_all()
+      ends()
+      assert(asks:join())
+      assert(tostring(why):find("another command changed the offer", 1, true) ~= nil, tostring(why))
+      assert(offers:ports()["notes"] == nil)
+      assert(Net.connect(Net.tcp("127.0.0.1", port)) == nil, "the port is still open")
+    end
+  end)
+end
+
+--- An offer ends with its listener.
 local function test_the_end_of_an_offer(tmp: string)
   Poll.run(function()
     local made: mut {Net.Listener} = {}

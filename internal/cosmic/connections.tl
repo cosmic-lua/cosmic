@@ -42,10 +42,10 @@ end
 
 local record connections
   record Options
-    --- The most connections that are served at once, in all and for one address of a peer, nil for no limit.
+    --- The maximum number of connections that are served at once, in all and for one address of a peer, nil for no limit.
     connections?: integer
     connections_each?: integer
-    --- Called for each connection that a limit closes, and with the error that `serve` raised.
+    --- Called for each connection that a limit closes.
     on_error: function(trouble: string)
     --- Called once if the listener ends before [`Served.close`].
     on_end?: function()
@@ -55,7 +55,7 @@ local record connections
 end
 
 --- Calls `serve` with each connection of `listener`, in tasks of [`Poll.run`], until what it returns is closed. A connection is
---- closed once `serve` returns or raises.
+--- closed once `serve` returns. An error that `serve` raises ends the run.
 function connections.serve(listener: Net.Acceptor, serve: function(conn: Net.Conn), options: connections.Options): Served
   local served: Served = { listener = listener, tasks = {}, closed = false }
   local most, most_each = options.connections or math.maxinteger, options.connections_each or math.maxinteger
@@ -82,9 +82,7 @@ function connections.serve(listener: Net.Acceptor, serve: function(conn: Net.Con
             if left > 0 then of_each[host] = left else of_each[host] = nil end
             local _, _ = conn:close()
           end)
-          local ran, raised = pcall(serve, conn)
-          -- A close cancels the waits of `serve`, which is no trouble.
-          if not ran and not served.closed then options.on_error(tostring(raised)) end
+          serve(conn)
         end)
       elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
         -- Any other trouble, such as no descriptor left, may pass.
