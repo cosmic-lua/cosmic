@@ -12,6 +12,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local TestSupport = require("internal.build.test_support_fixture")
 local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local type WebSocket = require("cosmic.http.websocket")
@@ -81,15 +82,6 @@ end
 
 local function url_of(address: Net.Address, path?: string): string
   return "ws://127.0.0.1:" .. tostring(address.port) .. (path or "/files")
-end
-
---- Waits until `is` returns true.
-local function wait_for(is: function(): boolean)
-  local ends = Clock.monotonic_ns() + LONG
-  while not is() do
-    assert(Clock.monotonic_ns() < ends, "it took too long")
-    assert(Clock.sleep(Clock.ms(1)))
-  end
 end
 
 local function test_files_are_mounted_over_a_websocket(tmp: string)
@@ -170,10 +162,10 @@ local function test_a_killed_task_closes_its_files(tmp: string)
         if waits then local _, _ = event:read(100) end
         local _, _ = Clock.sleep(LONG)
       end)
-      wait_for(function(): boolean return held.open == 1 end)
+      TestSupport.wait_for(function(): boolean return held.open == 1 end)
       assert(Clock.sleep(Clock.ms(5)))
       task:kill()
-      wait_for(function(): boolean return held.open == 0 end)
+      TestSupport.wait_for(function(): boolean return held.open == 0 end)
     end
     assert(Fs.read(tmp .. "/w/body") == "hello\n")
     assert(not mount.closed)

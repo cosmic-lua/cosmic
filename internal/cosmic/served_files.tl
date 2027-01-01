@@ -311,6 +311,12 @@ end
 
 local record Module
   type ServedFiles = ServedFiles
+
+  --- What [`Module.mounting`] returns.
+  record Mounting
+    files: MountedFiles.Files
+    tree: FileTree.Tree
+  end
 end
 
 --- The files of `tree`, which the text `served` names for another process. `here` says that this process serves them.
@@ -383,6 +389,16 @@ end
 --- `part` of them, "" for the whole. An address that is a string is a URL ([`./internal/cosmic/ninep_address.tl`]).
 function Module.away(address: Net.Address | string, server: integer, part?: string): ServedFiles
   return made(ninep_client.new(address, server, part), named(address, server, part), false)
+end
+
+--- As [`Module.away`], or the files of a disk there if `disk`, with the tree that asks for them.
+function Module.mounting(address: Net.Address | string, part: string, disk: boolean): Module.Mounting
+  if disk then
+    local tree = ninep_client.disk(address, 0, part)
+    return { files = disk_files.new(tree, Module.of_disk(address, 0, "", part), false, ""), tree = tree }
+  end
+  local files = Module.away(address, 0, part)
+  return { files = files, tree = files.tree }
 end
 
 --- The files that `served` of another process's names.
