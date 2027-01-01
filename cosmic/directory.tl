@@ -57,7 +57,8 @@
 ---
 --- [`Directory.serve`] is for the programs that this one starts. For any other, [`Directory.listen`] serves the same files at
 --- a socket that has a name, and a program there puts them at a path with [`Directory.mount`]. For a program on another
---- computer, [`Directory.accept`] serves them over a WebSocket of a web server.
+--- computer, [`Directory.accept`] serves them over a WebSocket of a web server, and [`Directory.serve_connections`] on the
+--- connections of any listener, such as one of a tailnet, with files that can depend on who connects.
 
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
@@ -166,6 +167,18 @@ local record Directory
     --- The path of a directory there, such as "2" or "2/notes", which is then all that the mount has. This limits what is
     --- seen, not what is allowed: a program that can connect to the address can have the rest. The whole if nil. An empty one is an error.
     part?: string
+  end
+
+  --- What [`Directory.serve_connections`] takes.
+  record ConnectionOptions
+    --- The most connections that are served at once, nil for no limit. The next one is closed as it comes.
+    connections?: integer
+    --- The most that are served at once for one address of a peer, nil for no limit. The next one from there is closed as it
+    --- comes. All connections whose peer has no address, as at a Unix socket, count as from one address.
+    connections_each?: integer
+    --- Called for each connection that a limit closes, and with the error that `at_of` raised. If nil, each is written to
+    --- stderr. An error that `on_error` raises ends the run.
+    on_error?: function(trouble: string)
   end
 
   --- What a program opens a file for.
@@ -545,6 +558,13 @@ local function by_user(at: Directory.At): ninep_server.TreeOf
   end
 end
 
+--- Serves the files of `at` to every connection of `listener`.
+local function serve_all(at: Directory.At, listener: Net.Listener): ninep_server.Served
+  local tree_of = by_user(at)
+  return ninep_server.serve(function(_: Net.Conn): ninep_server.TreeOf? return tree_of end, listener, { on_error = function(_: string)
+  end })
+end
+
 --- Serves a directory at `directory`, an absolute path, in a task of [`Poll.run`]. What is there already is hidden
 --- meanwhile. The directories above it need not be there: programs that this one starts find them. `at` says what is at a
 --- path within it. This program sees the files too, by its own functions.
@@ -574,7 +594,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
     if folder ~= nil then local _, _ = Fs.remove_tree(Mounts.first(folder)) end
     return nil, Failure.of_errno(errno, mount_why, directory)
   end
-  return { files = files, server = ninep_server.serve(by_user(at), listener), folder = folder, closed = false }
+  return { files = files, server = serve_all(at, listener), folder = folder, closed = false }
 end
 
 --- Serves the files of `at`, as [`Directory.serve`] has it, at `address`, in a task of [`Poll.run`]. Any program that can
@@ -585,7 +605,37 @@ function Directory.listen(address: Net.Address, at: Directory.At, options?: Net.
   if not Poll.in_task() then error("directory: Directory.listen outside a task of Poll.run", 2) end
   local listener, why = Net.listen(address, options)
   if listener == nil then return nil, why end
-  return { files = nil, server = ninep_server.serve(by_user(at), listener), folder = nil, closed = false }
+  return { files = nil, server = serve_all(at, listener), folder = nil, closed = false }
+end
+
+--- Serves files to each connection of `listener`, as [`Directory.listen`] has it, in tasks of [`Poll.run`]. `at_of` is called
+--- once for each connection, in a task of its own, and returns what gives the files for that connection alone. So they can
+--- depend on who connects, as [`Net.Conn`]'s `peer` says. If it returns nil or raises, the connection is closed. To close what this
+--- returns ends each connection and closes `listener`.
+---
+--- `listener` is one of [`Net.listen`], or of [`cosmic.tailnet`]:
+---
+---     local listener = assert(node:listen_service("svc:notes", 564))
+---     local files <close> = Directory.serve_connections(listener, function(conn: Net.Conn): Directory.At?
+---       local peer = conn:peer()
+---       return if peer ~= nil then notes_of(peer.host!) else nil end
+---     end, { connections = 128, connections_each = 32 })
+function Directory.serve_connections(listener: Net.Acceptor, at_of: function(conn: Net.Conn): Directory.At?, options?: Directory.ConnectionOptions): Directory.Served
+  if not Poll.in_task() then
+    error("directory: Directory.serve_connections outside a task of Poll.run", 2)
+  end
+  local on_error = if options ~= nil then options.on_error else nil end
+  local server = ninep_server.serve(function(conn: Net.Conn): ninep_server.TreeOf?
+    local at = at_of(conn)
+    return if at ~= nil then by_user(at) else nil end
+  end, listener, {
+    connections = if options ~= nil then options.connections else nil end,
+    connections_each = if options ~= nil then options.connections_each else nil end,
+    on_error = on_error or function(trouble: string)
+      local _, _ = Fs.stderr:write("directory: " .. trouble .. "\n")
+    end,
+  })
+  return { files = nil, server = server, folder = nil, closed = false }
 end
 
 --- Accepts the WebSocket that `request` asks for, and serves the files of `at` there, as [`Directory.serve`] has it. Return
