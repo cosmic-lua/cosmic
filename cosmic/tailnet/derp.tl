@@ -642,6 +642,8 @@ end
 -- a node's `cert_name`, as Go's SetConfigExpectedCert does, once
 -- cosmic.tls verifies a name other than the one it asks for; the
 -- cert name is asked for in its place.
+-- TODO: go through the environment's proxy, as Go's derphttp does, by the
+-- server's name; not through one that this node serves itself.
 --- Returns a connection to `t`, secured if it is https, or nil and a failure.
 local function dialed(t: Target, given?: Tls.Client, resolve?: Net.ResolveOptions): (Net.Conn) | (nil, Failure)
   local deadline = Clock.monotonic_ns() + CONNECT_NS
@@ -661,7 +663,7 @@ local function dialed(t: Target, given?: Tls.Client, resolve?: Net.ResolveOption
   local function dial(addresses: {string}): (Net.Conn) | (nil, Failure)
     return Net.dial(t.host, t.port,
       { addresses = addresses, tls = tls, server_name = name, timeout_ns = CONNECT_NS,
-        connect_ns = math.max(deadline - Clock.monotonic_ns(), 0) })
+        connect_ns = math.max(deadline - Clock.monotonic_ns(), 0), proxy = false })
   end
   local function look_up(): ({string}) | (nil, Failure)
     return looked_up(t, resolve, deadline)

@@ -1,17 +1,19 @@
---- Internal: chooses the proxy named by the environment for a request and tunnels through it. Selection follows
---- curl's rules: `http_proxy` (lower case only, because a CGI server sets HTTP_PROXY from a request header) or
---- `https_proxy`, then `all_proxy`. `no_proxy` lists hosts that connect directly. An http or https proxy tunnels with
---- CONNECT, and a SOCKS5 proxy uses its own request.
+--- Internal: chooses the proxy named by the environment for a request, or for a dial of [`Net.dial`], and tunnels through
+--- it. Selection follows curl's rules: `http_proxy` (lower case only, because a CGI server sets HTTP_PROXY from a request
+--- header) or `https_proxy`, then `all_proxy`. `no_proxy` lists hosts that connect directly. An http or https proxy tunnels
+--- with CONNECT, and a SOCKS5 proxy uses its own request.
 --- @tree
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Connection = require("internal.cosmic.connection")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
+local Resolver = require("internal.cosmic.resolver")
+local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
 local wire = require("cosmic.http.wire")
-local Net = require("cosmic.net")
 
 --- Default proxy ports when none is given, matching curl.
 local PORT <const>, TLS_PORT <const> = 1080, 443
@@ -56,6 +58,10 @@ local record Proxy
     --- Unique string identifying this proxy.
     key: string
   end
+
+  --- Connects to `port` of `host` by `deadline`, over TLS as `client` if that is given, and through no proxy.
+  --- [`cosmic.net`] requires this module, so its callers pass [`Net.dial`] as this.
+  type Dial = function(host: string, port: integer, client?: Tls.Client, deadline?: integer): (Connection.Conn) | (nil, Failure)
 end
 
 local OF_HTTPS <const>: {string} = { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
@@ -73,12 +79,6 @@ local function first_set(names: {string}, env: function(string): string?): (stri
     if value ~= nil and value ~= "" then return name, value end
   end
   return nil
-end
-
---- Returns the environment variable that names a proxy for `scheme`, ignoring `no_proxy`, or nil if none is set.
-function Proxy.variable(scheme: string): string?
-  local name = first_set(names_for(scheme), Env.get)
-  return name
 end
 
 --- Returns whether `no_proxy` sends `host` direct. `no_proxy` is `*` for every host, or a comma- or space-separated
@@ -123,7 +123,7 @@ function Proxy.of(scheme: string, host: string, env?: function(string): string?)
   if parts == nil or (parts.path ~= "" and parts.path ~= "/") or parts.query ~= nil or parts.fragment ~= nil then
     -- Where the proxy cannot be read, nothing says it is on this machine.
     if here(host) then return nil, "" end
-    return nil, ("http: %s does not hold a proxy URL such as http://proxy.example:3128"):format(variable)
+    return nil, ("%s does not hold a proxy URL such as http://proxy.example:3128"):format(variable)
   end
   if here(host) and not here(parts.host) then return nil, "" end
   local kind: Proxy.Scheme
@@ -136,7 +136,7 @@ function Proxy.of(scheme: string, host: string, env?: function(string): string?)
   elseif parts.scheme == "socks5h" then
     kind = "socks5h"
   else
-    return nil, ("http: %s uses unsupported proxy scheme %q; use http, https, socks5 or socks5h"):format(variable, parts.scheme)
+    return nil, ("%s uses unsupported proxy scheme %q; use http, https, socks5 or socks5h"):format(variable, parts.scheme)
   end
   local user: string? = nil
   local password = ""
@@ -146,12 +146,12 @@ function Proxy.of(scheme: string, host: string, env?: function(string): string?)
     local named, _ = Url.unescape(name or "")
     local secret, _ = Url.unescape(rest or "")
     if named == nil or secret == nil then
-      return nil, ("http: the user or password in %s has a %% not followed by two hex digits; use %%25 instead"):format(variable)
+      return nil, ("the user or password in %s has a %% not followed by two hex digits; use %%25 instead"):format(variable)
     end
     user, password = named, secret
   end
   local port = parts.port or (if kind == "https" then TLS_PORT else PORT end)
-  if port == 0 then return nil, ("http: %s names port 0, which no proxy has"):format(variable) end
+  if port == 0 then return nil, ("%s names port 0, which no proxy has"):format(variable) end
   local key = ("%s://%s%s:%d"):format(kind, if info ~= nil then info .. "@" else "" end, parts.host, port)
   return { scheme = kind, host = parts.host, port = port, variable = variable, user = user, password = password, key = key }, ""
 end
@@ -164,13 +164,13 @@ function Proxy.authorization(proxy: Proxy.Chosen): string?
 end
 
 --- Sets `conn`'s timeout so each wait ends by `deadline`.
-local function hold(conn: Net.Conn, deadline: integer?)
+local function hold(conn: Connection.Conn, deadline: integer?)
   local left = Clock.left(deadline)
   conn:set_timeout(if left ~= nil then math.max(1, left) else nil end)
 end
 
 --- Tunnels `conn` through the http or https `proxy` to `host` and `port`.
-local function connected(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
+local function connected(conn: Connection.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   local target = Ip.authority(host, port)
   local lines: mut {wire.Line} = { { name = "Host", value = target }, { name = "User-Agent", value = "cosmic" } }
   local authorization = Proxy.authorization(proxy)
@@ -190,18 +190,14 @@ local function connected(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port
     from = step.next
     if step.step == "more" then
       hold(conn, deadline)
-      local more, why = conn:read()
+      -- A byte at a time: the bytes after the answer are the host's, which may speak first, and the caller reads them.
+      local more, why = conn:read(1)
       if more == nil then return nil, why end
       if more == false then return nil, Failure.new("it closed the connection with no answer") end
       chunk, from = more, 1
     elseif step.step == "head" then
       local status = parser:message()!.second
-      if status:sub(1, 1) == "2" then
-        -- The server speaks after the client in what goes through here,
-        -- so these are bytes of the proxy's own.
-        if from <= #chunk then return nil, Failure.new("it sent bytes after its answer") end
-        return true
-      end
+      if status:sub(1, 1) == "2" then return true end
       if status:sub(1, 1) ~= "1" then
         return nil, Failure.new(("it answered %s"):format(status) ..
             (if status == "407" then ", which asks for a user and password in " .. proxy.variable else "" end))
@@ -217,7 +213,7 @@ local function connected(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port
 end
 
 --- Reads the next `n` bytes from `conn`, and no more.
-local function exactly(conn: Net.Conn, n: integer, deadline: integer?): (string) | (nil, Failure)
+local function exactly(conn: Connection.Conn, n: integer, deadline: integer?): (string) | (nil, Failure)
   local got = ""
   while #got < n do
     hold(conn, deadline)
@@ -233,7 +229,7 @@ end
 local function looked_up(host: string, deadline: integer?): (string) | (nil, Failure)
   if Url.loopback(host, { browser = true }) then return "127.0.0.1" end
   local left = Clock.left(deadline)
-  local found, why = Net.resolve(host, { timeout_ns = if left ~= nil then math.max(1, left) else nil end })
+  local found, why = Resolver.addresses(host, { timeout_ns = if left ~= nil then math.max(1, left) else nil end })
   if found == nil then return nil, why end
   local first = found[1]
   if first == nil then return nil, Failure.new(host .. " has no address") end
@@ -241,7 +237,7 @@ local function looked_up(host: string, deadline: integer?): (string) | (nil, Fai
 end
 
 --- Connects `conn` to `host` and `port` through the SOCKS5 `proxy` (RFC 1928, with RFC 1929 user and password).
-local function socks(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
+local function socks(conn: Connection.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   local user, password = proxy.user, proxy.password
   if user ~= nil and (#user == 0 or #user > 255 or #password > 255) then
     return nil, Failure.new("SOCKS5 takes a user and a password of up to 255 bytes")
@@ -302,9 +298,51 @@ function Proxy.forwards(proxy: Proxy.Chosen): boolean
 end
 
 --- Tunnels `conn`, a connection to `proxy`, to `host` and `port` by `deadline`.
-function Proxy.tunnel(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
+function Proxy.tunnel(conn: Connection.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   if Proxy.forwards(proxy) then return connected(conn, proxy, host, port, deadline) end
   return socks(conn, proxy, host, port, deadline)
+end
+
+--- A connection to a proxy that is closed at the end of its block, unless the caller has it by then.
+local class Opening
+  mut conn?: Connection.Conn
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:abort() end
+  end
+end
+
+--- Returns the prefix of a failure message for `proxy`.
+local function where(proxy: Proxy.Chosen): string
+  return ("the proxy at %s port %d, which %s names"):format(proxy.host, proxy.port, proxy.variable)
+end
+
+--- Connects to `proxy` itself by `deadline`, with no tunnel. TLS to an https proxy uses the trust settings of `trust`,
+--- or the defaults if nil. Returns nil and a [`Failure`] that names the proxy and its variable if it cannot be reached.
+function Proxy.near(proxy: Proxy.Chosen, dial: Proxy.Dial, deadline?: integer, trust?: Tls.ClientOptions): (Connection.Conn) | (nil, Failure)
+  local client: Tls.Client? = nil
+  if proxy.scheme == "https" then
+    local made, unmade = Tls.client({ ...(trust or {}), alpn = { "http/1.1" } })
+    if made == nil then return nil, Failure.within(unmade, where(proxy)) end
+    client = made
+  end
+  local conn, why = dial(proxy.host, proxy.port, client, deadline)
+  if conn == nil then return nil, Failure.within(why, where(proxy)) end
+  return conn
+end
+
+--- Connects to `host` and `port` through `proxy` by `deadline`. Parameters and failures are as in [`Proxy.near`]. The
+--- timeout of the connection is what was left until `deadline`, so the caller sets its own.
+function Proxy.reach(proxy: Proxy.Chosen, host: string, port: integer, dial: Proxy.Dial, deadline?: integer, trust?: Tls.ClientOptions): (Connection.Conn) | (nil, Failure)
+  local conn, why = Proxy.near(proxy, dial, deadline, trust)
+  if conn == nil then return nil, why end
+  local opening <close>: Opening = { conn = conn }
+  local open, shut = Proxy.tunnel(conn, proxy, host, port, deadline)
+  if not open then return nil, Failure.within(shut, where(proxy)) end
+  opening.conn = nil
+  -- The host's TLS goes inside the proxy's.
+  return if conn:tls() ~= nil then Connection.over(conn) else conn end
 end
 
 return Proxy
