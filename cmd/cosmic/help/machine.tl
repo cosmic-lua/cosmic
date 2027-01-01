@@ -7,6 +7,19 @@
 --- directory where the machine was started. On a computer, only the machine opens the file, and gives its files to the programs: no
 --- other program, and no second machine, can open it meanwhile.
 ---
+--- The disk can also be that of a machine on another computer: `cosmic machine tcp://mack:5640 sh`. The programs run here, and have that
+--- disk at `/machine`. `/dev/machine`, `/prog`, `/cmd` and the keys are those of the machine here. On the other computer, a program of the
+--- machine there offers its disk on the tailnet: `echo 'serve disk 5640' > /net/tailnet/ctl`. The address is a `tcp://`, `ws://` or `wss://` URL, or
+--- `unix:PATH` for a socket, such as one that ssh forwards. A file with such a name is `./unix:PATH`. An address that gives all files of a machine, as `--serve` does, works too.
+---
+--- - Both machines can run at the same time. Each sees what the other changes, and they keep each other out of a database as two programs do, but
+---   the machine here cannot open a database that is in WAL mode.
+--- - What was read once is kept here, in memory. A write goes to the other computer at once, and waits for it.
+--- - If the connection ends, each call for a file fails until the other machine is there again. If the network only falls silent, calls wait. A file that was open to write then
+---   has to be opened again.
+--- - The machine here has no `dump`, and does not start if nobody answers at the address in 30 seconds.
+--- - Who can connect to the disk can read and write all of it, also the programs that run there.
+---
 --- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
 --- with its status. Then standard output has only what programs draw, and standard input what the person does there
 --- ([`Machine.host`]). What the first program writes goes to standard error. Once standard input ends, a
@@ -28,6 +41,7 @@
 --- - `NAME`: each one that a program of the machine serves with [`Service.run`]. In a page or its app, they are in `/srv`.
 --- - `keys`: the keys of the machine ([`cosmic.factotum.srv`]), without the secrets. `mount /dev/machine/keys /mnt/factotum; cat /mnt/factotum/README`
 ---   tells how to use them. `cosmic agent` mounts them there itself.
+--- - `disk`: the files of the disk alone, as a disk for other programs ([`cosmic.fs.srv`]), if its file is on this computer. Not in a page.
 --- - `dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), if there is a disk. A program makes a snapshot:
 ---   `mount /dev/machine/dump /n/dump; { echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 ---
@@ -134,6 +148,7 @@ local command: Flags.Command = {
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
+    { line = "tcp://mack:5640 windows.tl", about = "run windows.tl here, with the disk of the machine that serves it at that address" },
     { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--no-client home.db serve.tl", about = "run serve.tl there as a service, until it ends or a signal arrives" },
     { line = "--keys keys.db home.db windows.tl", about = "the same, with your keys in the encrypted keys.db" },

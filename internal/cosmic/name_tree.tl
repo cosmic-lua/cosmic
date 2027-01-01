@@ -162,11 +162,8 @@ local class Opened is FileTree.Lockable
     if not keeps then volume_calls.cut(self.fd) end
     if not self.seeks then Poll.closing(self.fd) end
     -- While SQLite has the file locked here, the system's close comes later, and would keep these locks until then.
-    if self.level > 0 then
-      local locks = if self:away() ~= nil then self:away()!.locks else nil end
-      if locks ~= nil then local _, _, _ = locks:lock_database(0) end
-      local _ = self:go_to(self.lock_fd, 0)
-    end
+    if self.level > 0 or volume_calls.is_own(self.fd) then local _, _, _ = self:ask_server(0) end
+    if self.level > 0 then local _ = self:go_to(self.lock_fd, 0) end
     if self.flocked then local _, _ = sys.flock(self.fd, "unlock") end
     if self.lock_fd >= 0 and self.lock_fd ~= self.fd then local _, _ = sys.close(self.lock_fd) end
     return sys.close(self.fd)
@@ -195,6 +192,24 @@ local class Opened is FileTree.Lockable
   --- Returns the open file of another program that has the locks, or nil if the locks are those of a file here.
   function away(self): FileTree.Open?
     return volume_calls.given(self.fd)
+  end
+
+  --- Whether the database is in a volume that a program serves, this one or another, which then has locks for it too.
+  function has_server(self): boolean
+    return self:away() ~= nil or volume_calls.is_own(self.fd)
+  end
+
+  --- Goes to SQLite's lock level `level` among the locks that the program has which serves the volume of the database. For any other
+  --- database it does nothing.
+  function ask_server(self, level: integer): (boolean) | (nil, string, integer)
+    local away = self:away()
+    if away == nil then
+      if volume_calls.is_own(self.fd) then return volume_calls.lock_own(self.fd, level) end
+      return true
+    end
+    local locks = away.locks
+    if locks == nil then return nil, refused(sys.EOPNOTSUPP) end
+    return locks:lock_database(level)
   end
 
   --- Returns the descriptor of the file that has SQLite's locks. It is the database itself, but for one in a volume.
@@ -250,20 +265,17 @@ local class Opened is FileTree.Lockable
   end
 
   --- Takes the same locks as SQLite itself does, so a program here that has the database open is kept out too. For a database
-  --- of a volume that another program serves, those are the ones of a file here and then the server's.
+  --- of a volume that a program serves, those are the ones of a file here and then the server's.
   function lock_database(self, level: integer): (boolean) | (nil, string, integer)
-    local away = self:away()
-    local locks = if away ~= nil then away.locks else nil end
-    if away ~= nil and locks == nil then return nil, refused(sys.EOPNOTSUPP) end
-    if locks ~= nil and volume_calls.database_lock(self.fd) == nil then
-      return locks:lock_database(level)
+    if self:has_server() and volume_calls.database_lock(self.fd) == nil then
+      return self:ask_server(level)
     end
     local fd, no_fd, fd_errno = self:locked_by()
     if fd == nil then return nil, no_fd, fd_errno end
     local before = self.level
     if level < before then
       -- The lock here goes too if the server is gone, which ends the one there.
-      if locks ~= nil then local _, _, _ = locks:lock_database(level) end
+      local _, _, _ = self:ask_server(level)
       local errno = self:go_to(fd, level)
       if errno ~= 0 then return nil, refused(errno) end
       return true
@@ -271,12 +283,10 @@ local class Opened is FileTree.Lockable
     local errno = self:go_to(fd, level)
     local got, why, got_errno: boolean?, string?, integer? = errno == 0, nil, nil
     if errno ~= 0 and errno ~= sys.EAGAIN then got, why, got_errno = nil, refused(errno) end
-    if got == true and locks ~= nil then
-      got, why, got_errno = locks:lock_database(level)
-    end
+    if got == true then got, why, got_errno = self:ask_server(level) end
     if got ~= true and before < RESERVED then
       -- SQLite takes itself to be where it was, and lets go of nothing more. Who had RESERVED asks again, or lets go of all.
-      if locks ~= nil and errno == 0 then local _, _, _ = locks:lock_database(before) end
+      if errno == 0 then local _, _, _ = self:ask_server(before) end
       local _ = self:go_to(fd, before)
     end
     if got == nil then return nil, why!, got_errno! end
@@ -295,6 +305,7 @@ local class Opened is FileTree.Lockable
       if locks == nil then return nil, refused(sys.EOPNOTSUPP) end
       return locks:reserved()
     end
+    if volume_calls.is_own(self.fd) then return volume_calls.reserved_own(self.fd) end
     if self.level >= RESERVED then return true end
     local fd, no_fd, fd_errno = self:locked_by()
     if fd == nil then return nil, no_fd, fd_errno end
