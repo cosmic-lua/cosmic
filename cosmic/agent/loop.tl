@@ -66,6 +66,10 @@ local record Loop
     --- What the snippets of an agent that answers elsewhere can load code from ([`Worker.Options`] `modules`). `api` returns
     --- its own.
     modules?: {string}
+    --- Returns what an agent that answers elsewhere is told when it starts, as the `instructions` of MCP
+    --- ([`ToolsServer.Options`]). Give it the same text as the `system` that `api` returns. Keep it below 3,500
+    --- characters, because Claude Code cuts a longer one.
+    instructions?: function(): string
   end
 
   --- The two ways of the messages, each as the text of a JSON object.
@@ -206,7 +210,7 @@ function Loop.serve(link: Loop.Link, files: Loop.FilesOf, options: Loop.Options)
             end,
             send = function(said: string, number: Json.Value) send({ mcp = said, id = number }) end,
           }, { tools = options.tools or Tools.all(), worker = makes(), cwd = options.cwd, db = options.db, session = options.id,
-            modules = options.modules })
+            modules = options.modules, instructions = options.instructions })
         end)
       end
       local _, _ = mcp!:send(line)

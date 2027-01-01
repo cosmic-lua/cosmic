@@ -49,6 +49,7 @@ local function machine(tmp: string, replies: {Json.Value}, answers: Answers, bod
     local function run(id: string, name: string, leaves: boolean, ready?: function()): (true) | (nil, Failure)
       local db <close> = assert(Sessions.open(tmp .. "/agents.db"))
       return Loop.hold(at, { id = id, db = db, cwd = "/", tools = { who(name) }, leaves = leaves,
+        instructions = function(): string return "You are in the " .. name .. "." end,
         api = function(_: string, model: string): (Agent.Options) | (nil, Failure)
           return { model = model, sign = agent_fixture.keyed("k"), base_url = "https://api.test", system = "", where = "", cwd = "/",
             send = function(url: string, options: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
@@ -164,6 +165,19 @@ local function test_an_agent_elsewhere_has_the_tools_of_the_window(tmp: string)
     ends()
     local said = assert(Fs.read(talk .. "/cons"))
     assert(said:find('"text":"service"', 1, true) ~= nil and lost > 0, said)
+  end)
+end
+
+--- The text of the window comes after what the server itself says of the tools.
+local function test_an_agent_elsewhere_is_told_the_instructions(tmp: string)
+  machine(tmp, {}, function(turn: AgentService.Turn): (true) | (nil, Failure)
+    local got = assert(turn:mcp({ jsonrpc = "2.0", id = 1, method = "initialize", params = NOTHING }))
+    return turn:reply(assert(Json.string_of(assert(Json.object_of(got["result"]))["instructions"])))
+  end, function(m: Machine)
+    local id = begin(m.at, "model echo\ntools machine\n")
+    local ends = m.window(id, "window")
+    says(m.at .. "/" .. id, "go", "Host.reply does not end your turn.\n\nYou are in the window.")
+    ends()
   end)
 end
 
