@@ -355,29 +355,95 @@ static bool meets_late (lua_State *L, int index, bool lists) {
   return (length == 1 && path[0] == 'n') || (length == 4 && memcmp(path, "prog", 4) == 0);
 }
 
+/* Whether the system's own walk of `path`, by its links and each `..`, comes
+ * to /n or /prog, or for a listing ends at the directory that they are in. */
+static bool leads_late (const char *path, bool lists) {
+  char at[PATH_MAX], rest[PATH_MAX], target[PATH_MAX];
+  size_t length = 0;
+  if (path[0] != '/') {
+    if (getcwd(at, sizeof at) == NULL) return false;
+    length = strcmp(at, "/") == 0 ? 0 : strlen(at);
+  }
+  at[length] = '\0';
+  if ((size_t)snprintf(rest, sizeof rest, "%s", path) >= sizeof rest) return false;
+  const char *next = rest;
+  for (int links = 0; links < 40;) {
+    next += strspn(next, "/");
+    size_t part = strcspn(next, "/");
+    if (part == 0) return lists && length == 0;
+    const char *name = next;
+    next += part;
+    if (part == 1 && name[0] == '.') continue;
+    size_t above = length;
+    if (part == 2 && name[0] == '.' && name[1] == '.') {
+      while (length > 0 && at[--length] != '/') continue;
+      at[length] = '\0';
+      continue;
+    }
+    if (length + part + 2 > sizeof at) return false;
+    at[length++] = '/';
+    memcpy(at + length, name, part);
+    length += part;
+    at[length] = '\0';
+    if (strcmp(at, "/n") == 0 || strcmp(at, "/prog") == 0) return true;
+    ssize_t size = readlink(at, target, sizeof target - 1);
+    if (size < 0 && errno == EINVAL) continue;
+    if (size < 0) return false;
+    target[size] = '\0';
+    links++;
+    length = target[0] == '/' ? 0 : above;
+    at[length] = '\0';
+    char joined[PATH_MAX];
+    if ((size_t)snprintf(joined, sizeof joined, "%s%s", target, next) >= sizeof joined) return false;
+    memcpy(rest, joined, strlen(joined) + 1);
+    next = rest;
+  }
+  return false;
+}
+
+static bool argument_leads (lua_State *L, int index, bool lists) {
+  return lua_type(L, index) == LUA_TSTRING && leads_late(lua_tostring(L, index), lists);
+}
+
 static int late_ended (lua_State *L, int status, lua_KContext context) {
   (void)status;
   (void)context;
   return lua_gettop(L);
 }
 
-/* A call of cosmic.sys, with its table, its name and the system's function as
- * upvalues. The first one that meets a late mount has them mounted, which
- * takes COSMIC_VOLUMES away and puts other functions in the table. One that a
- * program took from the table before stays the system's, as for a mount that
- * the program makes itself. */
-static int late_call (lua_State *L) {
-  bool lists = strcmp(lua_tostring(L, lua_upvalueindex(2)), "readdir") == 0;
-  if ((meets_late(L, 1, lists) || meets_late(L, 2, false)) && getenv("COSMIC_VOLUMES") != NULL) {
-    enter_mounts(L);
-    lua_pushvalue(L, lua_upvalueindex(2));
-    lua_gettable(L, lua_upvalueindex(1));
-  } else {
-    lua_pushvalue(L, lua_upvalueindex(3));
-  }
+/* Calls what the table has now with the arguments, which are the whole stack,
+ * once the late mounts are there. */
+static int call_mounted (lua_State *L) {
+  enter_mounts(L);
+  lua_pushvalue(L, lua_upvalueindex(2));
+  lua_gettable(L, lua_upvalueindex(1));
   lua_insert(L, 1);
   lua_callk(L, lua_gettop(L) - 1, LUA_MULTRET, 0, late_ended);
   return late_ended(L, LUA_OK, 0);
+}
+
+/* A call of cosmic.sys, with its table, its name and the system's function as
+ * upvalues. The first one that meets a late mount has them mounted, which
+ * takes COSMIC_VOLUMES away and puts other functions in the table. A path that
+ * leads to one by a link or a `..` is not there for the system: that call did
+ * nothing, and is made again. A function that a program took from the table
+ * before stays the system's, as for a mount that the program makes itself. */
+static int late_call (lua_State *L) {
+  bool lists = strcmp(lua_tostring(L, lua_upvalueindex(2)), "readdir") == 0;
+  bool waits = getenv("COSMIC_VOLUMES") != NULL;
+  if (waits && (meets_late(L, 1, lists) || meets_late(L, 2, false) || (lists && argument_leads(L, 1, true))))
+    return call_mounted(L);
+  int count = lua_gettop(L);
+  luaL_checkstack(L, count + 1, NULL);
+  lua_pushvalue(L, lua_upvalueindex(3));
+  for (int i = 1; i <= count; i++) lua_pushvalue(L, i);
+  lua_call(L, count, LUA_MULTRET);
+  if (waits && lua_gettop(L) == count + 3 && !lua_toboolean(L, count + 1) && lua_tointeger(L, -1) == ENOENT &&
+      (argument_leads(L, 1, false) || argument_leads(L, 2, false))) {
+    lua_settop(L, count);
+    return call_mounted(L);
+  }
+  return lua_gettop(L) - count;
 }
 
 /* Has the calls that take a path mount what the program was given when one

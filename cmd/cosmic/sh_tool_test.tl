@@ -7,6 +7,7 @@ local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
@@ -322,6 +323,28 @@ local sys = require("cosmic.sys")
 print(Fs.read("//prog/self/ctl")! == tostring(sys.getpid()) .. "\n", sys.getenv("COSMIC_VOLUMES"))
 ]])
     prints({ "sh", "-c", "cosmic self.tl; env cosmic self.tl" }, "true\tnil\ntrue\tnil\n")
+    -- A link and a `..` lead there too, and so does a name from the root.
+    program("ways.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local way = ...
+if way == "root" then assert(sys.chdir("/")) end
+if way == "root" then way = "n/notes/today" end
+print(Fs.read(way)!, sys.getenv("COSMIC_VOLUMES"))
+]])
+    assert(sys.symlink("/n/notes", dir .. "/link"))
+    assert(sys.symlink("link", dir .. "/again"))
+    for _, way in ipairs({ "link/today", "again/today", dir .. "/again/today", "/.." .. dir .. "/../../../../../../../../../../n/notes/today", "root" }) do
+      prints({ "sh", "-c", "cosmic ways.tl " .. way }, "milk\n\tnil\n")
+    end
+    program("none.tl", [[
+local sys = require("cosmic.sys")
+local there, _, errno = sys.stat("none/../n")
+print(there, errno == sys.ENOENT, sys.getenv("COSMIC_VOLUMES") ~= nil)
+assert(sys.chdir("/"))
+print(sys.readdir(".")!["prog"])
+]])
+    prints({ "sh", "-c", "cosmic none.tl" }, "nil\ttrue\ttrue\ndir\n")
     -- What waits reaches the programs of a program that never looked, also with variables that it chose, and a start in them.
     program("starts.tl", [[
 local Child = require("cosmic.child")

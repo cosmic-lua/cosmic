@@ -83,10 +83,6 @@ The shell serves nothing. Each program finds these files itself, so one
 that goes on after its shell keeps them. `/bin/cat` does not see them. A
 directory that the computer has at one of these paths stays.
 
-A program loads what it needs for them when it first names a path that
-begins with `/prog` or `/n`. So a link, or a path with `..`, does not
-lead there before that.
-
 A shell has no `/cmd`, which runs commands, and no `/mnt/factotum`, which
 has your keys. `cosmic machine` serves those to its programs.
 
