@@ -22,6 +22,8 @@
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.service.programs`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.service.commands`]).
+--- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]), but not with `--listen`. It is always that of this
+---   machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.service.unix`]), but not in a page.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, but not in a page: `cat /mnt/factotum/README` tells how to use them.
