@@ -91,7 +91,7 @@ local function test_the_programs_of_the_system(tmp: string)
     assert(listed:find("\n *" .. tostring(sys.getpid()) .. " ") ~= nil and listed:find("\n *" .. pid .. " ") ~= nil, listed)
     -- Another directory at `/prog` has no programs.
     assert(Fs.mkdirs(tmp .. "/own"))
-    same(sh(tmp, "bind own /prog; ps | grep -c ' " .. pid .. " '; kill -0 " .. pid), "1\n0")
+    same(sh(tmp, "bind own /prog; ps | grep -c '^ *" .. pid .. " '; kill -0 " .. pid), "1\n0")
     local closed = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local port = tostring(closed.address.port)
     assert(closed:close())
