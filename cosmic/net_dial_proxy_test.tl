@@ -17,7 +17,10 @@ local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local WebSocket = require("cosmic.http.websocket")
 
-Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
+-- The files alone: with a whole directory granted, an older Linux refuses the sockets of a mounted connection.
+Test.policy{ loopback = { "127.0.0.1" }, grants = {
+  { path = "testdata/tls/a.pem", letters = "r" }, { path = "testdata/tls/a.key", letters = "r" }, { path = "testdata/tls/ca.pem", letters = "r" },
+} }
 
 local WITHIN <const> = Clock.seconds(20)
 
