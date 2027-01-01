@@ -2926,7 +2926,7 @@ local function outgoing(r: Run, _: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(answer .. "\n" .. (found.pack or "")))
 end
 
---- Returns what `cosmic agent serve agent` serves, with the sandbox that `got` names for the tools of each conversation.
+--- Returns what `cosmic serve agent` serves, with the sandbox that `got` names for the tools of each conversation.
 local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversations) | (nil, Stop)
   local here = cwd(r)
   local config, unfit = config_of(r, got, here)
@@ -2959,35 +2959,19 @@ local function conversations(r: Run, got: Flags.Parsed): (AgentServe.Conversatio
   }
 end
 
---- Serves the Claude Code of this computer or the conversations of `cosmic agent` as files ([`cmd.cosmic.agent_serve`]).
+--- Serves the conversations of `cosmic agent` as files ([`cmd.cosmic.agent_serve`]), for `cosmic serve agent`.
 local function serve(r: Run, got: Flags.Parsed): integer
-  local name = got.words[1] or "claude"
-  if #got.words > 1 or (name ~= "claude" and name ~= "agent") then
-    r.complain("serve: takes one word, claude or agent; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
-    return bare.refused
+  local given, stop = conversations(r, got)
+  if given == nil then
+    r.complain(stop.why)
+    return stop.code
   end
-  local given: AgentServe.Conversations? = nil
-  if name == "agent" then
-    local made, stop = conversations(r, got)
-    if made == nil then
-      r.complain("serve: " .. stop.why)
-      return stop.code
-    end
-    given = made
-  else
-    for _, option in ipairs({ "--sandbox", "--network", "--connect", "--grant", "--commands" }) do
-      if got.set[option] == true or got.all[option] ~= nil then
-        r.complain("serve: " .. option .. " is for `serve agent`: Claude Code has its own settings")
-        return bare.refused
-      end
-    end
-  end
-  local served, why = require("cmd.cosmic.agent_serve").run(got.integers["--port"], given, function(line: string)
-    r.complain("serve: " .. line)
-  end)
-  if given ~= nil then local _, _ = given.db:close() end
+  local served, why = require("cmd.cosmic.serve_offer").run("agent", got.integers["--port"], function(): (true) | (nil, Failure)
+    return require("cmd.cosmic.agent_serve").conversations(given)
+  end, r.complain)
+  local _, _ = given.db:close()
   if served == nil then
-    r.complain("serve: " .. why.message)
+    r.complain(why.message)
     return bare.undone
   end
   return bare.ok
@@ -3079,7 +3063,9 @@ end
 --- Runs the subcommand parsed by Flags.dispatch (`read`), as described by [`verb.run`].
 local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?: mut {Again}): integer
   local given = io or standard
-  local complain = bare.complainer("agent", given.err)
+  -- `cosmic serve agent` comes here too ([`verb.serve`]).
+  local serves = read.path[1] == "serve"
+  local complain = bare.complainer(if serves then "serve: agent" else "agent" end, given.err)
   -- Before anything starts, the process takes any secrets passed by another agent and clears its own secrets from the
   -- environment memory readable by other processes (D077: on macOS, any unsandboxed process of the same user can read
   -- it via KERN_PROCARGS2).
@@ -3092,7 +3078,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   end
   local sub = assert(read.path[1], "Flags.dispatch refuses a line that names no subcommand")
   if io == nil then Auth.hide_secrets() end
-  local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" or sub == "model" or sub == "serve" then with_kept(given, complain) else given end
+  local to = if SESSIONS[sub] == true or sub == "prompt" or sub == "policy" or sub == "model" or serves then with_kept(given, complain) else given end
   if SESSIONS[sub] == true or (sub == "model" and read.line.set["--clear"] ~= true) then
     to = with_chosen(to, complain)
   end
@@ -3101,7 +3087,8 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
   for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text" }) do
     for _, value in ipairs(parsed.all[option] or {}) do
       if value == "" then
-        complain(sub .. ": " .. option .. ": an empty value; " .. Flags.usage(Verb, "cosmic agent", { sub }))
+        complain((if serves then "" else sub .. ": " end) .. option .. ": an empty value; " ..
+            (if serves then Flags.usage(require("cmd.cosmic.help.serve"), "cosmic serve", { "agent" }) else Flags.usage(Verb, "cosmic agent", { sub }) end))
         return bare.refused
       end
     end
@@ -3131,7 +3118,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?
     return bare.refused
   end
   -- A session that is already held was told at startup, and `policy` lists them.
-  local runs_tools = SESSIONS[sub] == true or (sub == "serve" and parsed.words[1] == "agent")
+  local runs_tools = SESSIONS[sub] == true or serves
   if runs_tools and to.env("COSMIC_AGENT_HELD") ~= "1" and from == nil then
     for _, line in ipairs(left_out(r, parsed)) do
       complain(line)
@@ -3214,6 +3201,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return verb_spec.run("agent", Verb, argv, function(read: verb_spec.Read): integer
     return run_all(read, io)
   end, function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
+--- Runs `cosmic serve agent`, which `read` has read, and returns the exit code.
+function verb.serve(read: verb_spec.Read): integer
+  return run_read({ ...read, path = { "serve" } })
 end
 
 --- The `agent` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no

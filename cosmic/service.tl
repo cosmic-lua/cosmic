@@ -57,6 +57,9 @@
 --- - [`cosmic.agent.claude_code.srv`] has the Claude Code of this computer as files.
 --- - [`cosmic.tailscale.srv`] has a tailnet as files.
 ---
+--- `cosmic serve` runs those of `claude`, `agent`, `cmd` and `unix` from a terminal. Any other program that serves calls
+--- [`Service.run`].
+---
 --- [`cosmic.agent.service`] is not one of these modules: a program that answers texts uses it to serve itself.
 
 local Defer = require("cosmic.defer")
