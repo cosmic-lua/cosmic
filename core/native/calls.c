@@ -740,6 +740,7 @@ CALL(path_open) (program *p, uint32_t fd, uint32_t follows, uint32_t name, uint3
 /* Answers poll(2), which asks what is ready now, and a sleep in C. */
 CALL(poll_oneoff) (program *p, uint32_t list, uint32_t to, uint32_t count, uint32_t at) {
   ENTER(p);
+  long long stamp = atomic_load(&p->stamp);
   const uint8_t *asks = guest(p, list, 48 * (uint64_t)count);
   uint8_t *events = guest(p, to, 32 * (uint64_t)count);
   if (asks == NULL || events == NULL || count == 0) return count == 0 ? W_INVAL : W_FAULT;
@@ -773,7 +774,7 @@ CALL(poll_oneoff) (program *p, uint32_t list, uint32_t to, uint32_t count, uint3
       clock_name = name;
     }
   }
-  host_waits(p, wants, found, until, 0, 0);
+  if (host_waits(p, wants, found, until, found > 0 ? BREAKS_SIGNAL : 0, stamp) == WAITED_SIGNAL) return W_INTR;
   uint32_t told = 0;
   memset(events, 0, 32 * (size_t)count);
   for (size_t i = 0; i < found; i++) {

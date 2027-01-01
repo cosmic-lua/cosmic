@@ -220,6 +220,15 @@
     "closed false",
     "sqlite: the journal mode stayed delete, not wal (in a web page or an app, only a database opened with `exclusive` can have it)"
   ],
+  "waits held": [
+    "nothing 0 0 true",
+    "0 true echoes a line 1",
+    "0 true echoes a line 2",
+    "0 true echoes a line 3",
+    "waits",
+    "woken 0",
+    "by 15"
+  ],
   "turns": [
     "the child's turn true 0",
     "stopped 130"

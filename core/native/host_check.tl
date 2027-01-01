@@ -235,7 +235,7 @@ local function main(words: {string}): integer
     local secure = "https://localhost:" .. tostring(address.port) .. "/over"
     local cases: {Case} = {
       { name = "works", input = "late" }, { name = "keeps", after = { name = "keeps again", words = { "keeps" } } }, { name = "family", input = "late" },
-      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" },
+      { name = "files" }, { name = "programs" }, { name = "pipes" }, { name = "directories" }, { name = "rooted" }, { name = "rooted twice" }, { name = "names of sockets" }, { name = "readers" }, { name = "halves" }, { name = "log" }, { name = "turns" }, { name = "waits held" },
       { name = "held", options = { "--url", "tcp:echo.example:7" .. echoes, "--url", "tcp:ECHO.example:7" .. echoes } },
       { name = "linked", prints = "a link leads there, none ENOENT, in no folder ENOENT\n", options = { "--url", "unix:/run/far/my build.sock" .. echoes } },
       { name = "watches", beside = function(run: Running)
