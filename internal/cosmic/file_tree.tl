@@ -91,9 +91,15 @@ local class Bytes
     return self:whole():sub(at + 1, at + count)
   end
 
+  --- Whether `count` bytes at `at` end within `most`.
+  function takes(self, at: integer, count: integer): boolean
+    return at <= self.most - count
+  end
+
   --- Puts `data` at `at`, with zeros up to there. Refuses what would end after `most`.
   function write(self, at: integer, data: string): (true) | (false, string, integer)
-    if at > self.most - #data then return false, sys.errno_message(EFBIG), EFBIG end
+    if data == "" then return true end
+    if not self:takes(at, #data) then return false, sys.errno_message(EFBIG), EFBIG end
     if at == self.size then
       self.more[#self.more + 1] = data
       self.size = at + #data
@@ -105,8 +111,11 @@ local class Bytes
     return true
   end
 
+  --- Cuts the bytes to `size`, or adds zeros up to there. Refuses to grow past `most`.
   function resize(self, size: integer): (true) | (false, string, integer)
-    if size > self.most then return false, sys.errno_message(EFBIG), EFBIG end
+    if size > self.size and not self:takes(0, size) then
+      return false, sys.errno_message(EFBIG), EFBIG
+    end
     local text = self:whole()
     self.text = text:sub(1, size) .. ("\0"):rep(size - #text)
     self.size = size
@@ -159,7 +168,8 @@ function FileTree.directory(look: Look): Open
   return open
 end
 
---- The bytes `text`, for a file that starts with them. It grows to `most` bytes, and never over 1 GiB, which it has if nil.
+--- The bytes `text`, for a file that starts with them. It grows to `most` bytes at most: 1 GiB if `most` is nil or
+--- more.
 function FileTree.bytes(text: string, most?: integer): Bytes
   return { text = text, more = {}, size = #text, most = math.min(most or MOST, MOST) }
 end

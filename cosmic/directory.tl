@@ -103,6 +103,9 @@ local class Served
   end
 end
 
+--- Its number on each system.
+local EFBIG <const> = 27
+
 local record Directory
   --- A directory that is served or mounted, as each function here gives it.
   type Served = Served
@@ -133,10 +136,12 @@ local record Directory
     write?: function(data: string): (true) | (nil, Failure)
     --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
     append?: function(data: string): (true) | (nil, Failure)
-    --- The most bytes that a program can make the file hold, 1 GiB if nil or more. A write or a resize past it is refused
-    --- with EFBIG as it is made, and after such a write `write` is not called. What a program writes is in the memory of
-    --- this one until the file is closed, so a small limit keeps that small. It does not count what goes to `append` at
-    --- each write, nor what a file with `open` takes: those functions see each write, and can refuse it.
+    --- The most bytes that a program can make the file hold, 1 GiB if nil or more. The server keeps what a program writes
+    --- in memory until the program closes the file, so each open of the file costs up to `most` bytes. A write or a resize
+    --- past `most` is refused with EFBIG at once. After a refused write, `write` is not called.
+    ---
+    --- `most` has no effect where the server keeps nothing: on a file with `open`, and on a program that only appends to a
+    --- file with `append`. `open` and `append` see each write, and can refuse it.
     most?: integer
     --- Opens the file for one program. A `how` that the file cannot do is refused by a Failure, or by an [`Open`] without
     --- the function for it.
@@ -357,6 +362,9 @@ local class OpenWhole is FileTree.Open
   function write(self, at: integer, data: string): (true) | (false, string, integer)
     local append = self.file.append
     if self.live and append ~= nil then
+      if self.reads and not self.bytes:takes(self.bytes.size, #data) then
+        return false, refused(EFBIG)
+      end
       local done, why, errno = to_its_end(function(): (true) | (nil, Failure)
         return append(data)
       end)
@@ -517,7 +525,7 @@ local class Functions is FileTree.Tree
     end
     local whole: OpenWhole = {
       is_dir = false, file = file, mode = look.mode, reads = how.reads, appends = how.appends, live = live,
-      bytes = FileTree.bytes(text, if live then nil else file.most end), unsent = how.empties and how.writes, lost = nil,
+      bytes = FileTree.bytes(text, file.most), unsent = how.empties and how.writes, lost = nil,
     }
     return whole
   end

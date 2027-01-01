@@ -60,7 +60,7 @@ local function files(held: Held): Directory.At
       return { names = function(): {string} return { "1", "gone" } end }
     elseif path == "1" then
       return { names = function(): {string}
-        return { "body", "ctl", "event", "ask", "mail", "raises", "small" }
+        return { "body", "ctl", "event", "ask", "mail", "raises", "small", "log" }
       end }
     elseif path == "1/body" then
       return {
@@ -147,6 +147,15 @@ local function files(held: Held): Directory.At
         write = function(data: string): true
           held.done[#held.done + 1] = "small"
           held.body = data
+          return true
+        end,
+      }
+    elseif path == "1/log" then
+      return {
+        most = 8,
+        read = function(): string return held.body end,
+        append = function(data: string): true
+          held.body = held.body .. data
           return true
         end,
       }
@@ -266,7 +275,7 @@ end
 local function test_the_program_itself_sees_the_files(tmp: string)
   served(tmp, function(at: string, held: Held)
     assert(table.concat(assert(Fs.list(at)), " ") == "1")
-    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event mail raises small")
+    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "ask body ctl event log mail raises small")
     assert(assert(Fs.stat(at .. "/1")).kind == "dir")
     assert(assert(Fs.stat(at .. "/1/event")).kind == "file")
     local stat = assert(Fs.stat(at .. "/1/body"))
@@ -341,6 +350,29 @@ local function test_a_file_grows_to_its_most(tmp: string)
     local closed, _, close_errno = sys.close(far)
     assert(not closed and close_errno == EFBIG)
     assert(held.body == "abc45678" and table.concat(held.done, " ") == "small small", held.body)
+
+    -- What is over the limit already can be made shorter.
+    held.body = "0123456789abcdef"
+    local long = assert(sys.open(small, sys.O_RDWR))
+    assert(sys.ftruncate(long, 12))
+    assert(sys.close(long))
+    assert(held.body == "0123456789ab", held.body)
+  end)
+end
+
+--- What is appended is counted only where the server keeps it, for a program that reads the file too.
+local function test_an_append_is_held_to_the_most_where_it_is_kept(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    held.body = "1234"
+    local log = at .. "/1/log"
+    local fd = assert(sys.open(log, sys.O_RDWR | sys.O_APPEND))
+    assert(sys.write(fd, "5678") == 4)
+    local wrote, _, errno = sys.write(fd, "9")
+    assert(wrote == nil and errno == EFBIG)
+    local _, _, _ = sys.close(fd)
+    assert(held.body == "12345678", held.body)
+    assert(Fs.append(log, "9 and more"))
+    assert(held.body == "123456789 and more", held.body)
   end)
 end
 
@@ -390,7 +422,7 @@ local function test_what_is_refused_says_why(tmp: string)
     assert(not locked and lock_errno == sys.EOPNOTSUPP)
     assert(sys.close(fd))
     -- No draft is left of what was refused.
-    assert(#assert(Fs.list(at .. "/1")) == 7)
+    assert(#assert(Fs.list(at .. "/1")) == 8)
   end)
 end
 
