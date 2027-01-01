@@ -11,6 +11,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Machine = require("cosmic.machine")
 local Net = require("cosmic.net")
+local Offers = require("cosmic.tailscale.offers")
 local Poll = require("cosmic.poll")
 local Programs = require("cosmic.service.programs")
 local Service = require("cosmic.service")
@@ -181,6 +182,8 @@ local class Offered
   mut served: mut {Directory.Served}
   --- The folder with the sockets of the services of this computer.
   sockets?: string
+  --- The services that this computer offers on its tailnet.
+  mut offers?: Offers
 
   --- Puts what `make` returns at `path`, or says why it cannot.
   function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
@@ -214,7 +217,9 @@ local class Offered
       return Directory.serve(UNIX, Unix.open())
     end)
     self:put("/net/tailnet", function(): (Directory.Served) | (nil, Failure)
-      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect)))
+      local offers = if sockets ~= nil then Offers.new(Offers.daemon(Tailscale.connect), sockets) else nil end
+      self.offers = offers
+      return Directory.serve("/net/tailnet", Files.tree(Files.daemon(Tailscale.connect), offers))
     end)
   end
 
@@ -222,6 +227,8 @@ local class Offered
     for _, served in ipairs(self.served) do
       served:close()
     end
+    local offers = self.offers
+    if offers ~= nil then offers:close() end
   end
 end
 
@@ -303,7 +310,7 @@ local function run(read: verb_spec.Read): integer
     end
     sockets = folder
   end
-  local shares: Offered = { served = {}, sockets = sockets }
+  local shares: Offered = { served = {}, sockets = sockets, offers = nil }
   if file ~= nil then
     -- Not by a variable or an argument, which the programs of the machine can read.
     local key: string? = nil
