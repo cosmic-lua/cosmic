@@ -565,8 +565,8 @@ end
 --- - in a `cosmic machine`, the folder of that machine, which `$COSMIC_SERVICES` names;
 --- - `/srv` in a web page or its app.
 ---
---- With `machine`, returns the folder of `cosmic machine --name MACHINE`, which is beside that one and ends in `-MACHINE`. So a
---- program outside of the machine has its services too:
+--- With `machine`, returns the folder of `cosmic machine --name MACHINE`, which is `srv-MACHINE` beside that one, also for a
+--- program in another machine. So a program outside of the machine has its services too:
 ---
 ---     assert(Directory.mount_services("/n", assert(Service.sockets("lab"))))
 ---
@@ -587,7 +587,7 @@ function Service.sockets(machine?: string): (string) | (nil, Failure)
     if machine == "" or machine:find("[/\0]") ~= nil then
       return nil, Failure.new("service: " .. string.format("%q", machine) .. " is not the name of a machine")
     end
-    folder = folder .. "-" .. machine
+    folder = Fs.dirname(folder) .. "/srv-" .. machine
   end
   local made, unmade = Fs.mkdirs(folder, 0x1c0)
   if made == nil then return nil, unmade end

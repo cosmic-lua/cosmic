@@ -29,7 +29,8 @@ cosmic machine --page 8100 --service notes --service /cmd
 
 - A name, such as `notes`, is that of a service that
   [`Service.run`] serves. The programs of the page have its files at
-  `/n/notes`. The service can start later than this command.
+  `/n/notes`. The service can start later than this command. With
+  `--name lab`, it is one of the machines with that name.
 - A path with a `/`, such as `./notes.sock`, is the socket of any program that
   speaks 9P2000.L there. The page has it by the name of the file without
   `.sock`.

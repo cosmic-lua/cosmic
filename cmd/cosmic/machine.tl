@@ -192,13 +192,18 @@ local class Offered
   keyless: boolean
   --- The person's keys, once they are open.
   mut keys?: Factotum.Keys
-  --- The services that this computer offers on its tailnet.
+  --- The services that this machine offers on the tailnet of this computer.
   mut offers?: Offers
 
-  --- Puts what `make` returns at `path`, or says why it cannot.
-  function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure))
-    -- A machine in a machine has the files of that one.
-    if Fs.stat(path) ~= nil then return end
+  --- Puts what `make` returns at `path`, or says why it cannot. `of_name` says that the files depend on the folder of the sockets.
+  function put(self, path: string, make: function(): (Directory.Served) | (nil, Failure), of_name?: boolean)
+    if of_name == true and self.named then
+      -- In a machine, its files have other services. This fails if there are none.
+      local _, _ = Directory.unmount(path)
+    elseif Fs.stat(path) ~= nil then
+      -- A machine in a machine has the files of that one.
+      return
+    end
     local served, why = make()
     if served == nil then
       lacks(path, why)
@@ -278,24 +283,15 @@ local class Offered
     end
     self:put(COMMANDS, function(): (Directory.Served) | (nil, Failure)
       return Directory.serve(COMMANDS, Commands.open())
-    end)
+    end, true)
     self:put("/prog", function(): (Directory.Served) | (nil, Failure)
       return Directory.serve("/prog", Programs.open())
     end)
     local sockets = self.sockets
     if sockets ~= nil then
-      local function services(): (Directory.Served) | (nil, Failure)
+      self:put("/n", function(): (Directory.Served) | (nil, Failure)
         return Directory.mount_services("/n", sockets)
-      end
-      if self.named then
-        -- Also in a machine, whose folder has other services. It fails if there is none.
-        local _, _ = Directory.unmount("/n")
-        local served, why = services()
-        if served == nil then return nil, Failure.within(why, "/n") end
-        self.served[#self.served + 1] = served
-      else
-        self:put("/n", services)
-      end
+      end, true)
     end
     if disk ~= nil then
       local shown, why = self:shows_past()
@@ -319,7 +315,7 @@ local class Offered
         if keys == nil then return false end
         return keys:auth_key(server)
       end), offers))
-    end)
+    end, true)
     return true
   end
 
@@ -372,6 +368,13 @@ local function run(read: verb_spec.Read): integer
   if keyless and keys_file ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--no-keys and --keys do not go together: give one")
   end
+  local name = read.line.values["--name"]
+  if name ~= nil and (name == "" or name:find("/", 1, true) ~= nil) then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--name needs a name with no /, not " .. bare.shown(name))
+  end
+  if name ~= nil and keys_file ~= nil and file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys without a disk runs no programs: give it no --name")
+  end
   if #program > 0 and read.line.integers["--page"] ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
   end
@@ -393,7 +396,7 @@ local function run(read: verb_spec.Read): integer
   end
   if keyless and Fs.stat(FACTOTUM) ~= nil then
     -- The proxy of that one is in the environment, with what the person has set there.
-    return undone(Failure.new("--no-keys: this program is in a machine that has the keys at " .. FACTOTUM .. ". Start that one with --no-keys"))
+    return undone(Failure.new("--no-keys: this program has keys at " .. FACTOTUM .. " already, as in a machine with keys. Start that one with --no-keys"))
   end
   if keys_file ~= nil and file == nil then
     local key: string? = nil
@@ -410,7 +413,6 @@ local function run(read: verb_spec.Read): integer
   if port == nil and #wanted_services > 0 then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--service is for a page: give --page too")
   end
-  local name = read.line.values["--name"]
   local sockets: string? = nil
   do
     -- Before the home changes to that of the disk, and before a service for a page is looked for.

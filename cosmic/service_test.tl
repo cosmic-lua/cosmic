@@ -2,6 +2,7 @@
 
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -365,4 +366,22 @@ local function test_a_service_runs_until_a_signal(tmp: string)
     assert(held:close())
   end)
   assert(not assert(Fs.status(tmp .. "/x.sock")).exists, "the socket goes with the service")
+end
+
+--- The folder of the sockets is that of the machine, if its variable is a whole path. That of a machine with a name is beside it.
+local function test_where_the_sockets_are(tmp: string)
+  local own = tmp .. "/state/cosmic/srv"
+  assert(Env.with("XDG_STATE_HOME", tmp .. "/state", function()
+    for _, case in ipairs({ { "", own }, { "srv", own }, { tmp .. "/m/srv-a", tmp .. "/m/srv-a" } }) do
+      assert(Env.with("COSMIC_SERVICES", case[1]!, function()
+        assert(Service.sockets() == case[2]!)
+        assert(Service.socket("x") == case[2]! .. "/x.sock")
+        assert(Service.sockets("b") == Fs.dirname(case[2]!) .. "/srv-b")
+        for _, name in ipairs({ "", "a/b", "a\0" }) do
+          local none, _ = Service.sockets(name)
+          assert(none == nil)
+        end
+      end))
+    end
+  end))
 end

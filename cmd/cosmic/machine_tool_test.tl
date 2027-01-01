@@ -394,14 +394,17 @@ return main
     end
     local c <close> = start({ "--no-keys", "c.db" })
     assert(serves(c, "notes", "c") == "dump\nhost\nnotes\nc\n", c.said["sh:1"])
-    -- A machine in a machine has a folder of its own too.
+    -- A machine in a machine has names of its own too, also for the commands that it starts.
     local d <close> = start({ "--no-keys", "--name", "d" })
-    d:ask({ id = "in", start = { words = { "sh", "-c", "sleep 30 | cosmic machine --no-keys --name e e.db sh -c 'ls /n; echo $COSMIC_SERVICES' 2>&1" } } })
-    d:until_said("in", 1, "dump\n" .. srv .. "-d-e\n")
+    d:ask({ id = "in", start = { words = { "sh", "-c", "sleep 20 | cosmic machine --no-keys --name e e.db sh -c 'ls /n; echo $COSMIC_SERVICES; " ..
+        "{ read id; echo exec env >&0; grep COSMIC_SERVICES /cmd/$id/data; } <> /cmd/clone' 2>&1" } } })
+    d:until_said("in", 1, "dump\n" .. srv .. "-e\nCOSMIC_SERVICES=" .. srv .. "-e\n")
   end)
-  local wrong = Test.cosmic({ "machine", "--name", "a/b" }, { cwd = tmp, env = env, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
-  local refused = assert(Child.run(wrong.argv, wrong.options))
-  assert(refused.code == 5 and refused.stderr!:find("not the name of a machine", 1, true) ~= nil, refused.stderr)
+  for _, words in ipairs({ { "--name", "a/b" }, { "--name=" }, { "--keys", "keys.db", "--name", "a" } }) do
+    local wrong = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
+    local refused = assert(Child.run(wrong.argv, wrong.options))
+    assert(refused.code == 2 and refused.stderr!:find("--name", 1, true) ~= nil, refused.stderr)
+  end
 end
 
 --- The first program is given by words. Its machine has only what is drawn on its output, and ends with its status.

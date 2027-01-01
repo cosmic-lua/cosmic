@@ -150,7 +150,7 @@ files there in these ways:
 
 - The programs of a `cosmic machine` on this computer have them at
   `/n/notes`. A machine with a name of its own, such as `cosmic machine
-  --name lab`, has only the services that its own programs run.
+  --name lab`, has only the services of machines with that name.
 - In `cosmic sh`, `mount ~/.local/state/cosmic/srv/notes.sock /n/notes`
   has them. [The shell's guide](shell.md#names-for-every-shell) says how
   to keep a mount.

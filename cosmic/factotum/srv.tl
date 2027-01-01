@@ -40,7 +40,7 @@
 --- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
 --- programs have the files at `/mnt/factotum`, and other programs of the person at the socket `factotum` of
 --- [`Service.sockets`]. An app gives `cosmic machine` a database of its own with `--keys`, and its programs have the same files and
---- proxy.
+--- proxy. With `--no-keys` they have neither.
 ---
 --- In a web page, [`cosmic.factotum.page`] runs it for the page, which puts the keys into the requests itself ([`Keys.signed`]).
 ---

@@ -49,25 +49,29 @@
 ---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself. No snapshot has the files in `~/.cache`.
 --- - `/n/NAME`: the files of the service `NAME` ([`Service.run`]), also of one that starts later.
 --- - `/mnt/factotum`: your keys, without the secrets, also in the page of use.cosmic.as: `cat /mnt/factotum/README` tells how to use them.
----   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs.
+---   Other programs of this computer have them as the service `factotum`, while the first machine that was started runs. If that has a name, only its own programs do.
 --- - `/net/tailnet`: the tailnet of this computer ([`cosmic.tailscale.srv`]): `cat /net/tailnet/status` tells its state, and
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---
---- With `--name <name>`, `/n` has only the services of the machines with this name: two machines with different names can each run a service
---- `notes`. Without it, all machines and the services of this computer share `/n`. The sockets are then in `~/.local/state/cosmic/srv-NAME`
---- and not in `~/.local/state/cosmic/srv`, and a program outside of the machine finds them with [`Service.sockets`]. The machine tells
---- its programs the folder in `COSMIC_SERVICES`, so [`Service.run`] listens there, also if the machine has a disk.
+--- With `--name <name>`, the machine has service names of its own: two machines with different names can each run a service `notes`.
+--- Their sockets are in `~/.local/state/cosmic/srv-NAME`, and `/n`, `/net/tailnet` and `--service` use only those. Machines with the same
+--- name share them. A program outside of the machine finds them with [`Service.sockets`]. Without `--name`, a machine shares the
+--- services of this computer, in `~/.local/state/cosmic/srv`, or those of the machine that it is in.
+---
+--- `COSMIC_SERVICES` tells the programs which folder it is. So [`Service.run`] listens there, also if the machine has a disk.
 ---
 --- With `--no-keys`, the machine opens none of your keys. There is no `/mnt/factotum`, and no proxy puts a key into a request:
---- `cosmic machine --name lab --no-keys home.db services.tl`. A key that the client gives by a message still works. Programs have the
---- variables that you start the machine with, and your rights. So do not set a token there. A program that opens `~/.config/cosmic/keys.db`
---- itself has your keys, such as `cosmic agent` in a machine with no disk. Give `--name` too, as another machine can have your keys at `/n/factotum`.
+--- `cosmic machine --name lab --no-keys home.db services.tl`. A key that the client gives by a message still works.
+---
+--- The programs still have your rights, and the variables that you start the machine with, such as a token. A program that opens
+--- `~/.config/cosmic/keys.db` itself has your keys, such as `cosmic agent` in a machine with no disk. `/n/factotum` can be that of another
+--- machine with keys, unless you also give a `--name` that no such machine has.
 ---
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
---- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]) at `/n/NAME`, and may be repeated.
+--- `--service <name>` gives the page the service `NAME` of this computer, or of the machines with the name of `--name` ([`Service.run`]), at `/n/NAME`, and may be repeated.
 --- The page has no other service. It can also be the path, with a `/`, of a socket that speaks 9P2000.L, such as `./notes.sock`. That
 --- has the name of its file without `.sock`. `--service /cmd` gives the page the commands of this command, at `/n/cmd`: the page can then run any program
 --- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, at `/n/unix`: it can then connect to each one that you
@@ -110,7 +114,7 @@ local command: Flags.Command = {
   spec = {
     ["--encrypted"] = { about = "the disk is encrypted, or the file of --keys if there is no disk: its key is the first 32 bytes of standard input" },
     ["--keys"] = { value = "file", about = "the encrypted database of your keys; without a disk, serve it to a web page and run no programs" },
-    ["--name"] = { value = "name", about = "give /n only the services of machines with this name, not those of this computer" },
+    ["--name"] = { value = "name", about = "have the services of machines with this name, and not those of this computer" },
     ["--no-keys"] = { about = "give the programs none of your keys: no /mnt/factotum, and no proxy that puts them in" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },

@@ -338,7 +338,7 @@ grant.
 
 On a computer, the person's own keys are a service,
 [`cosmic.factotum.srv`], with the database
-`~/.config/cosmic/keys.db`. `cosmic machine` runs it, and gives it a
+`~/.config/cosmic/keys.db`. `cosmic machine` runs it without `--no-keys`, and gives it a
 proxy of the same kind, which asks the database at each connection. All
 programs of the machine have the variables of that proxy. A machine that
 gets keys from its client starts another proxy, which has both kinds of
