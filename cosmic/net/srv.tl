@@ -233,7 +233,8 @@ local function routes(router: Router): string
 end
 
 --- Returns the files of the network that `router` has, for [`Directory.serve`]. What no network of it takes goes to the
---- system's own network, so `Router.new({})` gives that alone.
+--- system's own network, so `Router.new({})` gives that alone. This program reaches that network as [`Net.dial`] does: through
+--- the proxy that its environment names, which would wait for itself if it dialed by these files.
 function NetSrv.tree(router: Router): Service.At
   Mounts.makes_net = true
   local dial = NetProxy.or_direct(router:dialer(), function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)

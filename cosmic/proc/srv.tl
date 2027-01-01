@@ -28,7 +28,8 @@ The programs that run here: see what each one is, end it, and keep how it begins
 
 # Files
 
-    PID/status    a JSON object: `pid`, `parent`, `group` (its process group), `state`, `dir` (its directory) and
+    PID/status    a JSON object: `pid`, `parent`, `group` (its process group), `state`, `user` (its name, or its
+                  number), `name` (what the system calls the program, cut to 15 or 16 bytes), `dir` (its directory) and
                   `words` (what it was started with). `state` is "running", or "ended" while the program that started
                   it has not asked how it ended
     PID/ns        the directories that programs of cosmic gave it at its start, in the order in which they were put
@@ -44,9 +45,10 @@ The programs that run here: see what each one is, end it, and keep how it begins
 PID is the number of the program (its process id), or `self` for the one that reads or writes. A listing leaves `self` out.
 There is no `self` for a program whose number the system does not tell, as one on another computer.
 
-`dir` is missing and `words` is empty if the system does not tell them, as for another user's program. `words` and `ns`
-can also be empty just after the start of a program. For a program that began in a volume or in served files, or that runs
-in a page or app, `dir` is the directory where it began: the system knows no later one. A byte that is no UTF-8 is U+FFFD in `status` and `ns`.
+`dir` is missing and `words` is empty if the system does not tell them, as for another user's program. `words`
+and `ns` can also be empty just after the start of a program. A program of a page or an app has no `user` and no `name`. For
+a program that began in a volume or in served files, or that runs in a page or app, `dir` is the directory where it began:
+the system knows no later one. A byte that is no UTF-8 is U+FFFD in `status` and `ns`.
 
 # How a program begins again
 
@@ -61,6 +63,8 @@ begin it again, so a write fails.
     kill             ends the program at once
     killgrp          ends all programs of its process group at once
     signal NUMBER    sends a signal to the program
+    signalgrp NUMBER
+                     sends a signal to all programs of its process group
 
 # Examples
 
@@ -70,28 +74,9 @@ begin it again, so a write fails.
     echo '{"dir":"/home","argv":["edit","notes"]}' > self/resume
 ]]
 
---- What `PID/status` gives.
-local record Status
-  pid: integer
-  parent: integer
-  group: integer
-  state: string
-  dir?: string
-  words: {string}
-end
-
 local function status(pid: integer): (string) | (nil, Failure)
-  local about, why = programs.about(pid)
-  if about == nil then return nil, why end
-  local words: mut {string} = {}
-  for i, word in ipairs(about.words) do
-    words[i] = String.as_utf8(word)
-  end
-  local dir = programs.began(about.env) or about.dir
-  local value: Status = {
-    pid = pid, parent = about.parent, group = about.group, state = if about.ended then "ended" else "running" end,
-    dir = if dir ~= nil then String.as_utf8(dir) else nil end, words = Json.array(words),
-  }
+  local value, why = programs.status(pid)
+  if value == nil then return nil, why end
   return assert(Json.encode_any(value)) .. "\n"
 end
 
@@ -116,24 +101,34 @@ local function send(to: integer, signal: integer): (true) | (nil, Failure)
   return true
 end
 
+--- Sends `signal` to the process group of the program `pid`.
+local function send_group(pid: integer, signal: integer): (true) | (nil, Failure)
+  local about, why = programs.about(pid)
+  if about == nil then return nil, why end
+  -- To the system, 0 and -1 are other programs than those of a group.
+  if about.group <= 1 and not Wasm.here then return nil, Failure.system(sys.EPERM) end
+  return send(-about.group, signal)
+end
+
 --- Returns what `ctl` of the program `pid` takes.
 local function commands(pid: integer): {string: Service.Take}
+  --- Returns the command `name`, which gives the number of a signal to `sends`.
+  local function numbered(name: string, sends: function(integer, integer): (true) | (nil, Failure)): Service.Take
+    return function(value: string): (true) | (nil, Failure)
+      local number = math.tointeger(tonumber(value))
+      if number == nil then return nil, Failure.new("use: " .. name .. " NUMBER") end
+      return sends(pid, number)
+    end
+  end
   return {
     kill = Service.bare(function(_: string): (true) | (nil, Failure)
       return send(pid, sys.SIGKILL)
     end),
     killgrp = Service.bare(function(_: string): (true) | (nil, Failure)
-      local about, why = programs.about(pid)
-      if about == nil then return nil, why end
-      -- To the system, 0 and -1 are other programs than those of a group.
-      if about.group <= 1 and not Wasm.here then return nil, Failure.system(sys.EPERM) end
-      return send(-about.group, sys.SIGKILL)
+      return send_group(pid, sys.SIGKILL)
     end),
-    signal = function(value: string): (true) | (nil, Failure)
-      local number = math.tointeger(tonumber(value))
-      if number == nil then return nil, Failure.new("use: signal NUMBER") end
-      return send(pid, number)
-    end,
+    signal = numbered("signal", send),
+    signalgrp = numbered("signalgrp", send_group),
   }
 end
 

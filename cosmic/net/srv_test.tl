@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Connection = require("internal.cosmic.connection")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
+local Entries = require("cosmic.service.entries")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
@@ -13,6 +14,7 @@ local Mounts = require("internal.cosmic.mounts")
 local Net = require("cosmic.net")
 local NetSrv = require("cosmic.net.srv")
 local Poll = require("cosmic.poll")
+local ProxyEnv = require("internal.build.proxy_env_fixture")
 local raw = require("internal.cosmic.socket")
 local Router = require("cosmic.net.router")
 local Stream = require("cosmic.stream")
@@ -369,6 +371,31 @@ local function test_the_program_that_serves_the_files_dials_directly()
   end)
 end
 
+local function test_a_mount_over_a_connection_without_the_socket_fails(tmp: string)
+  mounted(tmp, true, function(_: One)
+    local _far <close> = assert(Directory.mount(tmp .. "/far", "tcp://db.test:564"))
+    local text, why = Fs.read(tmp .. "/far/note")
+    assert(text == nil and tostring(why):find("cannot be mounted over", 1, true) ~= nil, tostring(why))
+    has_no_connection()
+  end)
+end
+
+local function test_the_program_that_serves_the_files_dials_through_its_proxy(tmp: string)
+  local asked = ""
+  Net.with_loopback(function(conn: Net.Conn)
+    asked = tostring((conn:read()))
+    assert(conn:write("HTTP/1.1 403 Forbidden\r\n\r\n"))
+  end, function(port: integer)
+    ProxyEnv.with({ https_proxy = "http://127.0.0.1:" .. tostring(port) }, function()
+      local _files <close> = assert(Directory.serve(tmp .. "/net", NetSrv.tree(Router.new({}))))
+      local ctl = cloned(tmp .. "/net")
+      assert(sys.write(ctl, "connect far.test!564") == nil)
+      local _, _ = sys.close(ctl)
+    end)
+  end)
+  assert(asked:find("CONNECT far.test:564 ", 1, true) == 1, asked)
+end
+
 local function test_a_peer_that_does_not_read_holds_no_close(tmp: string)
   mounted(tmp, true, function(network: One)
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
@@ -532,4 +559,10 @@ local function test_what_this_computer_owns()
   for _, host in ipairs({ "localhost.example.com", "db", "10.0.0.1", "100.64.0.1", "2001:db8::1" }) do
     assert(not MountedNet.is_own(host), host)
   end
+end
+
+local function test_its_entries_are_as_in_each_service(tmp: string)
+  served(tmp, function(at: string, _: One, _: Net.Listener)
+    Entries.check(at .. "/tcp", {})
+  end)
 end

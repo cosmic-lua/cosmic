@@ -828,7 +828,7 @@ local record DialOptions
   --- [`Net.DialOptions.public_only`]). Redirects are never followed, so only this one connection is checked.
   public_only?: boolean
   --- Whether [`WebSocket.connect`] uses the system's own network, even if another program serves `/net` (see
-  --- [`Net.DialOptions.direct`]).
+  --- [`Net.DialOptions.direct`]). The environment's proxy is still used.
   direct?: boolean
 end
 
@@ -1176,7 +1176,7 @@ end
 --- and reads the 101 reply. Returns a [`Socket`], or nil and a [`Failure`] explaining why the server did not agree
 --- (the status it returned or the header it got wrong). On failure, `conn` is closed. Raises if `opts.headers`
 --- contains a header that the handshake writes itself.
---- @entry a program that has a connection of its own, as through a proxy
+--- @entry a program that has a connection of its own, as over a tailnet
 function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
@@ -1195,8 +1195,8 @@ end
 --- In the path and query, bytes past ASCII, `"<>\^{|}`, the backtick, and any `%` that does not start an escape are
 --- sent escaped. A space, a control byte, a URL fragment, or another scheme fails.
 ---
---- It uses no proxy. If `http_proxy` (for `ws://`) or `https_proxy` (for `wss://`) is set, connecting to a host off
---- this machine fails. `no_proxy` is not read.
+--- It goes through the proxy that the environment names for https, for `ws://` too, as [`Net.dial`] does and RFC 6455
+--- (section 4.1) advises: a proxy for plain HTTP may not take a CONNECT.
 ---
 ---     local ws = assert(WebSocket.connect("ws://127.0.0.1:8080/echo", { protocols = { "chat" } }))
 function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Failure)
@@ -1215,15 +1215,6 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   if parts.userinfo ~= nil then
     return nil, Failure.new("websocket: a WebSocket URL has no user info")
-  end
-  -- Like HTTP/2: if a proxy is set, only this machine is reached directly, regardless of `no_proxy`.
-  local local_only = Url.loopback(parts.host, { browser = true })
-  if not local_only then
-    local variable = require("cosmic.http.proxy").variable(if parts.scheme == "wss" then "https" else "http" end)
-    if variable ~= nil then
-      return nil, Failure.new(("websocket: WebSocket.connect goes through no proxy, and %s is set; " ..
-        "unset it, or hand WebSocket.client a connection"):format(variable))
-    end
   end
   local default_port = DEFAULT_PORTS[parts.scheme]
   local port: integer = parts.port or default_port or 0
@@ -1246,7 +1237,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   local timeout_ns = opts.timeout_ns or Clock.seconds(30)
   -- A DNS answer for *.localhost must not lead off the machine.
-  local addresses = if local_only and Ip.address(parts.host) == nil then { "127.0.0.1", "::1" } else nil end
+  local addresses = if Url.loopback(parts.host, { browser = true }) and Ip.address(parts.host) == nil then { "127.0.0.1", "::1" } else nil end
   local conn, connect_why = Net.dial(parts.host, port, { timeout_ns = timeout_ns, tls = client, addresses = addresses,
     public_only = opts.public_only, direct = opts.direct })
   if conn == nil then return nil, Failure.within(connect_why, "websocket: cannot connect") end

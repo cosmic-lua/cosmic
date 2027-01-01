@@ -385,7 +385,7 @@ function Module.at(served: string): MountedFiles.Files
   if fields[1] == "disk" then
     local named_disk = Packed.unpack(fields[2]!)
     local address, server = address_of(named_disk)
-    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served)
+    return disk_files.new(ninep_client.disk(address, server, named_disk[5]), served, false)
   end
   local address, server = address_of(fields)
   return Module.away(address, server, fields[5])

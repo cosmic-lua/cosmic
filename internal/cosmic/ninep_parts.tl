@@ -205,10 +205,19 @@ local class Limited is FileTree.Disk
     return marks
   end
 
-  --- Counts the changes of the whole disk: a watch then looks at the marks, and finds if one of its files changed.
-  function counted(self, seen: integer): integer?
+  --- Counts the changes of the whole disk: a watch then looks at the marks, and finds if one of its files changed. What is in no
+  --- part is not named.
+  function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil)
     local disk = self.whole_disk!
-    return if disk.counted ~= nil then disk:counted(seen) else nil end
+    if disk.counted == nil then return nil end
+    local count, changes = disk:counted(seen)
+    if count == nil then return nil end
+    if changes == nil then return count, nil end
+    local named: mut {FileTree.Change} = {}
+    for _, change in ipairs(changes) do
+      if self:has(change.path, false) or self:leads(change.path) then named[#named + 1] = change end
+    end
+    return count, named
   end
 end
 
@@ -241,7 +250,7 @@ function ninep_parts.limited(tree: FileTree.Tree, bytes: string): FileTree.Tree
   end
   -- A disk that is itself asked for over a connection is not served on as one.
   local disk = if tree.disk ~= nil and tree.disk!.path_of ~= nil and tree.disk!.counted ~= nil then tree.disk else nil end
-  local limited: Limited = { tree = tree, parts = parts, whole_disk = disk, disk = nil, whole = nil, listen = nil }
+  local limited: Limited = { tree = tree, parts = parts, whole_disk = disk, disk = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
   if disk ~= nil then limited.disk = limited end
   return limited
 end
