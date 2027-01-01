@@ -300,7 +300,7 @@ local function test_a_shell_has_the_files_of_the_computer()
   assert(Fs.mkdirs(dir .. "/config/cosmic"))
   assert(Fs.mkdirs(dir .. "/cosmic/srv"))
   local function prints(words: {string}, text: string, mounts?: string)
-    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir, COSMIC_VOLUMES = mounts }
+    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir, COSMIC_VOLUMES = if mounts ~= nil then ";" .. mounts else nil end }
     local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, env = env, stdout = "capture", stderr = "stdout" })
     local result = assert(Child.run(program.argv, program.options))
     assert(result.stdout == text, result.stdout)
@@ -317,10 +317,18 @@ local function test_a_shell_has_the_files_of_the_computer()
     -- A signal that the shell takes and goes on after ends no later command.
     prints({ "sh", "-c", "trap 'echo got' TERM; os echo one; kill -TERM $$; cosmic sh -c 'os echo two'; os cosmic sh -c 'sleep 0.1; echo three'; echo $?" }, "one\ngot\ntwo\nthree\n0\n")
     -- A program can go on after its shell, whose `/cmd` nobody serves then. A shell there has one of its own.
-    local left = assert(Directory.serve("/cmd", function(_: string): Directory.File? return nil end))
+    local left = assert(Directory.serve("/cmd", function(path: string): Directory.File?
+      return if path == "" then { names = function(): {string} return {} end } else nil end
+    end))
     local held = assert(Mounts.now).handed().text
+    assert(Fs.mkdirs(dir .. "/mine/own"))
+    assert(Directory.bind(dir .. "/mine", "/cmd", { order = "before" }))
+    local union = assert(Mounts.now).handed().text
+    assert(Directory.unmount("/cmd"))
     left:close()
     prints({ "sh", "-c", "os echo late" }, "late\n", held)
+    -- It takes nothing of the person's with it.
+    prints({ "sh", "-c", "ls -d /cmd/own" }, "/cmd/own\n", union)
     -- What a person mounted is not replaced: it can be another computer's.
     local far <close> = assert(Directory.mount("/cmd", Net.unix(dir .. "/gone")))
     prints({ "sh", "-c", "os echo here" }, "os: /cmd/clone: Connection refused\n")

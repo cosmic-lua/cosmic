@@ -71,14 +71,20 @@ end
 
 --- Returns whether what this program was given at `path` is from a program that served it to those that it started
 --- ([`Directory.serve`]) and has ended, which takes its socket away. This asks no server. What a person mounted there is theirs,
---- also while nobody answers: it can be another computer's.
+--- also while nobody answers: it can be another computer's. So this is false too if there is another mount at `path` or in it, which
+--- would go with the one that is left.
 local function is_left(path: string): boolean
   local about, _ = programs.about(sys.getpid())
   if about == nil then return false end
   local left = false
   for _, one in ipairs(programs.mounts(about.env)) do
-    if one.path == path then
+    if one.path:sub(1, #path + 1) == path .. "/" then
+      return false
+    elseif one.path == path then
+      -- A union has something of the person's.
+      if left then return false end
       left = private_socket.is_one(one.from) and Fs.stat(Mounts.first(one.from)) == nil
+      if not left then return false end
     end
   end
   return left
