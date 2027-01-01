@@ -30,6 +30,10 @@ local record Proc
     --- The program's whole environment, by name: it replaces this
     --- process's rather than adding to it. Nil inherits this process's.
     env: {string:string}
+    --- Descriptors the program gets, by the number it sees them as (0 to 255): each a descriptor of this process. Every
+    --- other descriptor above 2 is closed in the program. Without `fds`, it has all that this process has open and not
+    --- closed on exec. WebAssembly has no such exec: it fails with ENOSYS.
+    fds?: {integer:integer}
   end
 
   --- How to start this same program again: the executable and the
@@ -350,12 +354,13 @@ function Proc.color(fd: integer): boolean
 end
 
 --- Copies `fd` to a descriptor that stays open after another program replaces this one. The copy gets number 10 or the
---- next that is free, because a script names only descriptors of one digit. Returns nil and a Failure if the copy fails.
-local function passed_on(fd: integer): (integer) | (nil, Failure)
+--- next that is free and not in `asked`, because a script names only descriptors of one digit. Returns nil and a Failure if
+--- the copy fails.
+local function passed_on(fd: integer, asked: {integer:integer}?): (integer) | (nil, Failure)
   local number = 10
   while true do
     local taken, _ = sys.fstat(number)
-    if taken == nil then break end
+    if taken == nil and (asked == nil or asked[number] == nil) then break end
     number = number + 1
   end
   -- A descriptor closes when another program starts, unless dup2 made it.
@@ -366,12 +371,12 @@ end
 
 --- Returns a pipe that holds `keys`, the keys of the mounted volumes, and stays open for the next program
 --- ([`passed_on`]). Returns nil and a Failure if it cannot be made.
-local function keys_passed_on(keys: string): (integer) | (nil, Failure)
+local function keys_passed_on(keys: string, asked: {integer:integer}?): (integer) | (nil, Failure)
   local reader, trouble = Mounts.pipe_of(keys)
   if reader == nil then
     return nil, Failure.new("the keys of the mounted volumes: " .. trouble)
   end
-  local kept, why = passed_on(reader)
+  local kept, why = passed_on(reader, asked)
   local _, _ = sys.close(reader)
   if kept == nil then return nil, why end
   return kept
@@ -393,7 +398,7 @@ end
 --- Replaces this process with the program named by `argv[1]`, keeping the same process id. `argv` and `opts.env` work
 --- as in [`Child.start`]: `argv[1]` is both the path and the program's own name, and `opts.env` is the whole
 --- environment (defaulting to this process's own). No shell is involved, and no `PATH` is searched. Returns only when
---- it fails, with a [`Failure`] about the path.
+--- it fails, with a [`Failure`] about the path. `opts.fds` gives the program descriptors by number.
 ---
 --- The program has the mounted volumes ([`cosmic.volume`]) and the current directory, as one started by
 --- [`Child.start`] has, but no file of a volume that is open here. A program stored in a volume runs from a copy. The
@@ -403,6 +408,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   if named == nil then error("proc: argv is empty", 2) end
   local path = named
   local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
+  local asked = if opts ~= nil then opts.fds else nil end
   local mounted = Mounts.now
   -- What is open to be passed on: the pipe with the keys of the volumes, and the lock of the copy.
   local passed: mut {integer} = {}
@@ -423,7 +429,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     reach = handed.reach
     local told = ""
     if handed.keys ~= nil then
-      local kept, why = keys_passed_on(handed.keys)
+      local kept, why = keys_passed_on(handed.keys, asked)
       if kept == nil then return why end
       passed[1] = kept
       told = Mounts.told(kept) or ""
@@ -439,7 +445,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
       copy, path = copied, copied.path
       if copied.lock ~= nil then
         -- Without it the copy still runs, but the next start may remove it.
-        local lock, _ = passed_on(copied.lock)
+        local lock, _ = passed_on(copied.lock, asked)
         if lock ~= nil then passed[#passed + 1] = lock end
       end
     elseif why ~= "" then
@@ -465,7 +471,18 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     end
     reach_text = text
   end
-  local _, _, errno = sys.execve(path, argv, environment)
+  local fds: mut {integer:integer}? = nil
+  if asked ~= nil then
+    local given: mut {integer:integer} = {}
+    for number, fd in pairs(asked) do
+      given[number] = fd
+    end
+    for _, fd in ipairs(passed) do
+      given[fd] = fd
+    end
+    fds = given
+  end
+  local _, _, errno = sys.execve(path, argv, environment, fds)
   if reach_text ~= "" then local _ = confined("") end
   undo()
   return Failure.system(errno, named)
