@@ -331,9 +331,9 @@ local class Talk
   --- How it is, and why the last answer has no normal end, as `status` and `index` have it.
   function status(self): string, string?
     local kept, last = self.kept, self.last
-    if #self.questions > 0 then return "asking", nil end
+    if #self.questions > 0 then return "waits", nil end
     if #self.asked > 0 or self.current ~= nil or (self.last == nil and kept ~= nil and (kept.open or #kept.asked > 0)) then
-      return "busy", nil
+      return "works", nil
     end
     -- A failure before the first text was sent is in no database.
     local why = if kept ~= nil then self.ending elseif last ~= nil and last.why ~= nil then last.why!.message else nil end

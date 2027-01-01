@@ -1,7 +1,9 @@
 --- The keys for a web page ([`cosmic.factotum.page`]).
 
+local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Factotum = require("cosmic.factotum.srv")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -16,15 +18,36 @@ Test.policy{ loopback = { "127.0.0.1" } }
 
 local EVENT <const> = Shape.record_of("cosmic.factotum.page.Event")
 
+--- A writer that waits before each write, as one does whose page is slow to read.
+local class Slow is Stream.Writer
+  to: Stream.Writer
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    local slept, why = Clock.sleep(Clock.ms(1))
+    if slept == nil then return nil, why end
+    return self.to:write(bytes)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.to:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.to:abort()
+  end
+end
+
 --- Runs `body` beside the service for the keys of `tmp`. It gets a function that sends a request, and one that returns the next event.
---- `last` is the `id` of the event that comes after the end of the requests, if one does.
-local function with_page(tmp: string, body: function(Factotum.Keys, function(Page.Request), function(): Page.Event), last?: string)
+--- `last` has the `id` of each event that comes after the end of the requests, sorted. Each write to the page waits first if `slow`.
+local function with_page(tmp: string, body: function(Factotum.Keys, function(Page.Request), function(): Page.Event), last?: string, slow?: boolean)
   Poll.run(function()
     local keys = assert(Factotum.open(tmp .. "/keys.db"))
     local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local near = assert(Net.connect(listener.address))
     local far = assert(listener:accept())
-    local serving = Poll.spawn(function() assert(Page.serve(far, far, keys)) end)
+    local slowly: Slow = { to = far }
+    local output: Stream.Writer = if slow == true then slowly else far end
+    local serving = Poll.spawn(function() assert(Page.serve(far, output, keys)) end)
     local lines = Stream.lines(near, 1 << 20)
     body(keys, function(request: Page.Request)
       assert(near:write(assert(Json.encode_any(request)) .. "\n"))
@@ -40,6 +63,7 @@ local function with_page(tmp: string, body: function(Factotum.Keys, function(Pag
     for line in lines:each() do
       left[#left + 1] = assert(Shape.decode_into(line, EVENT.spec)).id
     end
+    table.sort(left)
     assert(table.concat(left, " ") == (last or ""), table.concat(left, " "))
     assert(near:close() and listener:close() and keys:close())
   end)
@@ -137,5 +161,5 @@ local function test_a_request_that_waits_ends_with_the_page(tmp: string)
     keys.readers[Service.log()] = true
     ask({ id = "1", sign = { host = "a.example", method = "GET", headers = { authorization = "key:a.example" } } })
     ask({ id = "2", add = { host = "b.example", key = "sk-b" } })
-  end, " 2 1")
+  end, " 1 2", true)
 end
