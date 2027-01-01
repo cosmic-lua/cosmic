@@ -156,7 +156,7 @@ local class Command
     end
     local heard = self.listeners > 0
     local child, why = Child.start(argv, {
-      env = env, fds = fds, cwd = self.dir, timeout_ns = Child.FOREVER, ends_with_parent = true, past_guard = true, capture_limit = 1 << 16,
+      env = env, fds = fds, cwd = self.dir, timeout_ns = Child.FOREVER, ends_with_parent = true, capture_limit = 1 << 16,
       stdin = "stream", stdout = "stream", stderr = if heard then "stream" else "null" end,
     })
     if child == nil then return nil, why end

@@ -74,6 +74,7 @@ local Measured = require("internal.cosmic.measured")
 local type MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
 local Packed = require("internal.cosmic.packed")
+local program_tree = require("internal.cosmic.program_tree")
 local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
@@ -359,7 +360,8 @@ local function keys_in(pipe: string): string
 end
 
 --- Mounts the volumes listed in the variable from [`./internal/cosmic/mounts.tl`] and changes to the directory it
---- names. When that variable is set, a program loads this module before its main module (core/main.c).
+--- names. When that variable is set, a program loads this module before its main module, or at its first look at /n or /prog if it has no
+--- other mounts (core/main.c).
 local function inherit(text: string)
   local pipe, rest = text:match("^([^;]*);(.*)$")
   local fields = Packed.unpack(rest or "")
@@ -375,7 +377,8 @@ local function inherit(text: string)
       volume_calls.begin_anew()
       continue
     elseif kind == "served" then
-      volume_calls.adopt(served_files.at(path), directory, resolved, base, creates)
+      local files = if path == served_files.PROGRAMS then served_files.programs(program_tree.new()) else served_files.at(path) end
+      volume_calls.adopt(files, directory, resolved, base, creates)
       continue
     elseif kind == "system" then
       volume_calls.adopt(nil, directory, resolved, path, creates)

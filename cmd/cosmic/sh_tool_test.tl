@@ -5,7 +5,6 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Fs = require("cosmic.fs")
-local Mounts = require("internal.cosmic.mounts")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
@@ -293,17 +292,20 @@ local function test_a_program_has_the_names_of_its_shell()
     "f\nin\ntext\n")
 end
 
---- Each shell, and what it starts, has the commands, the programs and the services of the computer as files.
+--- Each shell, and what it starts, has the programs and the services of the computer as files, and serves none of them.
 local function test_a_shell_has_the_files_of_the_computer()
   local dir = Fs.temp_dir()
   unix_socket.skip_if_refused(dir)
   assert(Fs.mkdirs(dir .. "/config/cosmic"))
   assert(Fs.mkdirs(dir .. "/cosmic/srv"))
-  local function prints(words: {string}, text: string, mounts?: string)
-    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir, COSMIC_VOLUMES = if mounts ~= nil then ";" .. mounts else nil end }
+  local function prints(words: {string}, text: string)
+    local env = { XDG_CONFIG_HOME = dir .. "/config", XDG_STATE_HOME = dir, TMPDIR = dir }
     local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, env = env, stdout = "capture", stderr = "stdout" })
     local result = assert(Child.run(program.argv, program.options))
     assert(result.stdout == text, result.stdout)
+  end
+  local function program(name: string, text: string)
+    assert(Fs.write(dir .. "/" .. name, text))
   end
   Poll.run(function()
     local notes <close> = assert(Directory.listen(Net.unix(dir .. "/cosmic/srv/notes.sock"), function(path: string): Directory.File?
@@ -311,36 +313,55 @@ local function test_a_shell_has_the_files_of_the_computer()
       if path ~= "today" then return nil end
       return { read = function(): string return "milk\n" end }
     end))
-    prints({ "sh", "-c", "cat /n/*/today; os echo hi; cat /prog/self/ctl | grep -c ." }, "milk\nhi\n1\n")
-    prints({ "sh", "-c", "cosmic sh -c 'cat /n/notes/today; os echo hi; ls /prog | grep -c README'" }, "milk\nhi\n1\n")
-    prints({ "sh", "--inferno", "-c", "cat /n/notes/today; os echo hi" }, "milk\nhi\n")
-    -- A signal that the shell takes and goes on after ends no later command.
-    prints({ "sh", "-c", "trap 'echo got' TERM; os echo one; kill -TERM $$; cosmic sh -c 'os echo two'; os cosmic sh -c 'sleep 0.1; echo three'; echo $?" }, "one\ngot\ntwo\nthree\n0\n")
-    -- A program can go on after its shell, whose `/cmd` nobody serves then. A shell there has one of its own.
-    local left = assert(Directory.serve("/cmd", function(path: string): Directory.File?
-      return if path == "" then { names = function(): {string} return {} end } else nil end
-    end))
-    local held = assert(Mounts.now).handed().text
-    assert(Fs.mkdirs(dir .. "/mine/own"))
-    assert(Directory.bind(dir .. "/mine", "/cmd", { order = "before" }))
-    local union = assert(Mounts.now).handed().text
-    assert(Directory.unmount("/cmd"))
-    left:close()
-    prints({ "sh", "-c", "os echo late" }, "late\n", held)
-    -- It takes nothing of the person's with it.
-    prints({ "sh", "-c", "ls -d /cmd/own" }, "/cmd/own\n", union)
-    -- What a person mounted is not replaced: it can be another computer's.
-    local far <close> = assert(Directory.mount("/cmd", Net.unix(dir .. "/gone")))
-    prints({ "sh", "-c", "os echo here" }, "os: /cmd/clone: Connection refused\n")
-    far:close()
+    prints({ "sh", "-c", "cat /n/*/today; cat /prog/self/ctl | grep -c .; ls / | grep -cx -e n -e prog" }, "milk\n1\n2\n")
+    prints({ "sh", "--inferno", "-c", "cat /n/notes/today; ls /prog | grep -c README" }, "milk\n1\n")
+    -- `self` is the program that asks, and a program of the system passes the files on.
+    program("self.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+print(Fs.read("//prog/self/ctl")! == tostring(sys.getpid()) .. "\n", sys.getenv("COSMIC_VOLUMES"))
+]])
+    prints({ "sh", "-c", "cosmic self.tl; env cosmic self.tl" }, "true\tnil\ntrue\tnil\n")
+    -- What waits reaches the programs of a program that never looked, also with variables that it chose, and a start in them.
+    program("starts.tl", [[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local tool = sys.getenv("TOOL")!
+local function run(words: {string}, cwd?: string)
+  local given = { HOME = "/", PATH = "/bin", TMPDIR = sys.getenv("TMPDIR")! }
+  local done = assert(Child.run({ tool, table.unpack(words) }, { timeout_ns = 20000000000, env = given, cwd = cwd, stdout = "capture", stderr = "stdout" }))
+  local _, _ = Fs.stdout:write(done.stdout or "")
+end
+run({ "sh", "-c", "cat /n/notes/today" })
+assert(sys.getenv("COSMIC_VOLUMES") ~= nil)
+run({ "sh", "-c", "cat today" }, "/n/notes")
+assert(sys.getenv("COSMIC_VOLUMES") == nil)
+]])
+    prints({ "sh", "-c", "TOOL=$(command -v cosmic) cosmic starts.tl" }, "milk\nmilk\n")
+    -- The service itself says what it does not do.
+    program("touch.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+local done, why = Fs.set_mtime("/n/notes/today", 1)
+print(done, why ~= nil and why.errno == sys.EPERM)
+]])
+    prints({ "sh", "-c", "cosmic touch.tl" }, "nil\ttrue\n")
+    -- A mount goes beside them.
+    program("mounts.tl", [[
+local Directory = require("cosmic.directory")
+local Fs = require("cosmic.fs")
+assert(Directory.bind("/n/notes", "/more"))
+print(Fs.read("/more/today")! .. Fs.read("/n/notes/today")!)
+]])
+    prints({ "sh", "-c", "cosmic mounts.tl" }, "milk\nmilk\n\n")
     -- One that is started with fewer names keeps to those.
-    prints({ "sh", "-c", "(unmount /cmd; cosmic sh -c 'ls /cmd; ls /n')" }, "ls: /cmd: No such file or directory\nnotes\n")
+    prints({ "sh", "-c", "(unmount /n; cosmic sh -c 'ls /n; ls -d /prog')" }, "ls: /n: No such file or directory\n/prog\n")
     -- The lines of the person's file come after them.
-    assert(Fs.write(dir .. "/config/cosmic/namespace", "unmount /cmd\nbind /n/notes /n/more\n"))
-    prints({ "sh", "-c", "ls /cmd; cat /n/more/today" }, "ls: /cmd: No such file or directory\nmilk\n")
+    assert(Fs.write(dir .. "/config/cosmic/namespace", "unmount /prog\nbind /n/notes /n/more\n"))
+    prints({ "sh", "-c", "ls /prog; cosmic sh -c 'cat /n/more/today'" }, "ls: /prog: No such file or directory\nmilk\n")
     notes:close()
   end)
-  -- The sockets of the shells are gone with them.
   for _, name in ipairs(assert(Fs.list(dir))) do
     assert(name:find("^cosmic%-directory") == nil, name)
   end

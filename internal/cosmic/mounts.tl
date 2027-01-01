@@ -17,6 +17,8 @@ end
 local record Handed
   --- The value of the variable [`Mounts.VARIABLE`].
   text: string
+  --- Whether all of them are in [`Mounts.LATE`].
+  late?: boolean
   --- The directory that the system starts it in, where that is not the one asked for; nil for that one.
   cwd?: string
   --- Why it cannot start in the directory asked for, which is in a volume that this program finds locked, for one.
@@ -91,6 +93,9 @@ local record Mounts
   type Start = Start
   --- The variable of the environment that names the volumes a program is to mount as it starts.
   VARIABLE: string
+  --- Where the mounts are that a program can begin without. If it is given no others, [`Mounts.VARIABLE`] begins with `late;`, and its first
+  --- call of [`cosmic.sys`] with a path that leads there mounts them (core/main.c has these names too).
+  LATE: {string: boolean}
   --- Nil while nothing is mounted.
   mut now?: Mounted
   --- Whether this program makes the files of a `/net` itself ([`cosmic.net.srv`]). Its own connections, which can carry the
@@ -101,6 +106,26 @@ end
 Mounts.makes_net = false
 
 Mounts.VARIABLE = "COSMIC_VOLUMES"
+
+Mounts.LATE = { ["/n"] = true, ["/prog"] = true }
+
+--- Mounts what waits in [`Mounts.LATE`] if `path` leads there: for a caller that gives the path to C, and to no function of
+--- [`cosmic.sys`].
+function Mounts.meet(path: string)
+  if sys.getenv(Mounts.VARIABLE) ~= nil then local _, _ = sys.stat(path) end
+end
+
+--- Returns `env` for a program that this one starts, with the mounts that still wait here.
+function Mounts.pass_on(env: {string: string}): {string: string}
+  local waits = sys.getenv(Mounts.VARIABLE)
+  if waits == nil then return env end
+  local given: mut {string: string} = {}
+  for name, value in pairs(env) do
+    given[name] = value
+  end
+  given[Mounts.VARIABLE] = waits
+  return given
+end
 
 --- Returns the path by which a function of [`cosmic.sys`] finds the system's own `path`, or another one of [`Mounts.first_name`].
 function Mounts.first(path: string): string

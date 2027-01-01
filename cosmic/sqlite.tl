@@ -50,6 +50,7 @@ local type raw_sqlite = require("internal.cosmic.sqlite")
 local sqlite = require("internal.cosmic.sqlite")
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 local Measured = require("internal.cosmic.measured")
 local Waits = require("internal.cosmic.waits")
@@ -438,6 +439,7 @@ end
 --- Returns `path` from the root. A current directory that another program serves is asked for here, where the task can wait.
 --- SQLite's call cannot, and fails while another task sends to that program.
 local function from_root(path: string): string
+  if path:sub(1, 1) == "/" then Mounts.meet(path) end
   if path == "" or path:sub(1, 1) == "/" then return path end
   local here, _, _ = sys.getcwd()
   if here == nil then return path end

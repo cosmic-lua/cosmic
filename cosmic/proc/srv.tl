@@ -34,7 +34,8 @@ The programs that run here: see what each one is, end it, and keep how it begins
     PID/ns        the directories that programs of cosmic gave it at its start, in the order in which they were put
                   there: a JSON object on each line, with `path` and `from`. `from` is a database, or the socket, the address or the URL of a
                   service, and one with a slash at its end is a folder of sockets. A database can have `snapshot`, and
-                  a service `part`. What the program has mounted since is not there
+                  a service `part`. It is "programs" for the files that this README is of, if each program finds them
+                  itself. What the program has mounted since is not there
     PID/ctl       a read gives the number. A write takes the lines below
     PID/resume    how the program begins again after all programs ended, as when a page loads anew: a JSON object with
                   `dir` (the directory to start in) and `argv` (the words). A write replaces it, and an empty one

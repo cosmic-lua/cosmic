@@ -281,11 +281,6 @@ local record Options
   --- the child's group too. On macOS, the child still outlives this process if it gained privilege this process's
   --- user cannot signal, or if a Seatbelt profile holds this process. A macOS start with a relay always sets this.
   ends_with_parent?: boolean
-  --- Whether the handle's `wait`, [`Handle.drain`] and its streams go on when a [`Signal.guard`] catches a signal. Defaults to false:
-  --- the signal ends the wait and the child. Use this in a part of a program that does not know what the guard of the
-  --- program is for, such as a service within a shell, whose guard takes each Ctrl-C and goes on. The child then ends
-  --- when its handle is closed.
-  past_guard?: boolean
   --- How long the child may run from its start before it is ended in the same way as an expired [`Handle.wait`]:
   --- SIGTERM, a grace period, then SIGKILL, including its process group. Its Result is marked `timed_out`. Every
   --- start must set this, so that no child runs forever unseen. Use [`Child.FOREVER`] for a child meant to run until
@@ -1422,7 +1417,7 @@ local EXITED <const> = "the child has exited"
 --- Returns why a stream's wait must stop, beyond its own data: the open guard caught a signal, or checking the child
 --- failed. Returns nil for neither.
 local function interrupted(self: Handle): Failure?
-  local active = Innermost.active(self._past_guard)
+  local active = Innermost.active()
   if active ~= nil then
     local cancelled = active:cancelled()
     if cancelled ~= 0 then return cancelled_by(cancelled) end
@@ -1714,7 +1709,7 @@ local function drain(self: Handle, opts: DrainOptions): DrainResult
   end
   local owner <close> = consume(pipes)
   local bytes = 0
-  local guard = Innermost.active(self._past_guard)
+  local guard = Innermost.active()
   local stamp: mut {integer} = {}
   local deadline = now() + timeout_ns
   local function result(kind: DrainKind, reason?: string): DrainResult
@@ -1815,7 +1810,7 @@ local class Handle
   --- or until the child has exited and nothing more is waiting. A descendant that escaped the group and still holds
   --- the pipe cannot block a read. A wait leaves them open to read on. Calling `close` ends them once what is queued
   --- is read. While the innermost open guard has caught a signal, a read or write fails with "child: cancelled by
-  --- signal N", as a wait does, but not with [`Options.past_guard`]. A read or write that waits past the child's [`Options.timeout_ns`] ends the child as
+  --- signal N", as a wait does. A read or write that waits past the child's [`Options.timeout_ns`] ends the child as
   --- an expired `wait` does. A read then returns what is left, and a write fails. A read or raw poll failure is
   --- returned after any bytes already queued, and remains the reader's failure on later reads.
   mut stdout_stream: Stream.Reader?
@@ -1876,13 +1871,10 @@ local class Handle
   --- The Seatbelt profile and parameters the child started under on macOS, or nil if no profile applies.
   mut _seatbelt?: raw_process.Seatbelt
 
-  --- Whether a signal that a guard caught ends no wait for it ([`Options.past_guard`]).
-  mut _past_guard: boolean
-
   --- Waits for the child to exit and returns its Result. If `timeout_ns` or the child's [`Options.timeout_ns`]
   --- expires first, a running child and its group are ended with SIGTERM, a grace period, then SIGKILL, and the
   --- Result sets `timed_out`. By contrast, [`Child.wait_any`]'s timeout leaves every child running. While a
-  --- [`Signal.guard`] is open, and without [`Options.past_guard`], a caught SIGHUP, SIGINT or SIGTERM ends the wait, timed or not. A running child is
+  --- [`Signal.guard`] is open, a caught SIGHUP, SIGINT or SIGTERM ends the wait, timed or not. A running child is
   --- ended, and `wait` returns nil and a [`Failure`] of kind "cancelled" ("child: cancelled by signal N"). The guard
   --- keeps the signal, and a later wait returns the ended child's Result. In a cancelled [`Poll.run`] task, `wait`
   --- returns nil and a Failure of kind "cancelled", and leaves the child running. A `timeout_ns` below 0 or past
@@ -1891,7 +1883,7 @@ local class Handle
     Poll.checked_ns(timeout_ns, "child", "timeout_ns", 2)
     local _result = self._result
     if _result then return _result end
-    if timeout_ns == nil and self._deadline == nil and Innermost.active(self._past_guard) == nil and not self._streams and
+    if timeout_ns == nil and self._deadline == nil and Innermost.active() == nil and not self._streams and
         not self._input_fd and self._relay == nil and not through_run() then
       local status, trouble = exited(self, true)
       if status == nil then
@@ -1909,7 +1901,7 @@ local class Handle
       if status ~= nil then return end_child(self) end
       why = trouble
       if why ~= nil then break end
-      local active = Innermost.active(self._past_guard)
+      local active = Innermost.active()
       if active ~= nil and active:cancelled() ~= 0 then
         why = cancelled_by(active:cancelled())
         break
@@ -1922,7 +1914,7 @@ local class Handle
         break
       end
     end
-    local active = Innermost.active(self._past_guard)
+    local active = Innermost.active()
     local cancelled = if active ~= nil then active:cancelled() else 0 end
     if cancelled ~= 0 then
       -- A wait the guard's signal ended leaves no child running. The
@@ -2016,7 +2008,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
                            deadline: integer?, grace: integer, resolved?: {string:string}): Handle
   local h: Handle = {
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
-    _explicit_close = false, _past_guard = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
+    _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
     _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _uncopy = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
@@ -4229,6 +4221,8 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       end
     end
   end
+  Mounts.meet(opts.cwd or "")
+  Mounts.meet(argv[1] or "")
   local mounted = Mounts.now
   if policy ~= nil and mounted ~= nil and mounted.within(opts.cwd) then
     return refuse("start: " .. (if opts.cwd ~= nil then "cwd" else "the current directory" end) ..
@@ -4339,7 +4333,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       return refuse("start: cwd: " .. handed.refused)
     end
     local keys = handed.keys
-    local told = ""
+    local told = if handed.late == true then "late" else "" end
     if keys ~= nil then
       local reader, trouble = Mounts.pipe_of(keys)
       if reader == nil then
@@ -4416,6 +4410,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
+  if mounted == nil and held == nil and env ~= nil then env = Mounts.pass_on(env) end
   local start: raw_process.SpawnOptions = { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) }
   local called, pid, trouble, errno = pcall(raw.spawn, start)
@@ -4461,7 +4456,6 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   end
   if held ~= nil and held.seatbelt == true then h._seatbelt = held.sandbox.seatbelt end
   if #wiring.streams > 0 then h._streams = wiring.streams end
-  h._past_guard = opts.past_guard == true
   local input_fd = wiring.input_fd
   if input_fd ~= nil then
     local input = assert(wiring.input)

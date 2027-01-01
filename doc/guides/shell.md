@@ -70,7 +70,6 @@ Each shell, and each cosmic program that it starts without a policy, has
 these directories:
 
 - `/prog` has the programs that run on this computer.
-- `/cmd` runs commands. [`os`](#commands-served-as-files) uses it.
 - `/n/NAME` has the files of the service `NAME`, if its socket is in
   `~/.local/state/cosmic/srv` ([file-service.md](file-service.md)).
 
@@ -80,15 +79,16 @@ grep make /prog/*/status
 ls /n                     # the services, once there was one
 ```
 
-`cosmic machine` has them too. Only its programs can use your keys as
-`key:HOST`: a shell has no `/mnt/factotum`.
+The shell serves nothing. Each program finds these files itself, so one
+that goes on after its shell keeps them. `/bin/cat` does not see them. A
+directory that the computer has at one of these paths stays.
 
-`/prog` and `/cmd` end with the shell. A program that goes on after it
-finds nobody there, but a new shell in that program has its own. Like
-`/env`, `ls /` does not list these directories, and `/bin/cat` does not
-see them. A directory that the computer has at one of these paths stays.
-`/prog` and `/cmd` are missing if the shell can have no socket in
-`$TMPDIR`, for example under a policy.
+A program loads what it needs for them when it first names a path that
+begins with `/prog` or `/n`. So a link, or a path with `..`, does not
+lead there before that.
+
+A shell has no `/cmd`, which runs commands, and no `/mnt/factotum`, which
+has your keys. `cosmic machine` serves those to its programs.
 
 ## other names for directories
 
@@ -229,8 +229,9 @@ continuation lines go to the shell. `set -o nowords` or
 ## commands served as files
 
 `os` runs a command through the files of [`cosmic.child.srv`],
-as in Inferno. They are those at `/cmd`, or at the directory that `-m`
-names, which can be those of another computer ([`Directory.mount`]).
+as in Inferno. A program must serve them at `/cmd`, or at the directory
+that `-m` names. They can be those of another computer
+([`Directory.mount`]).
 
 ```text
 os uname -a

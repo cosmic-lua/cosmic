@@ -336,6 +336,7 @@ local class ServedFiles is MountedFiles.Files
 end
 
 local record Module
+  PROGRAMS: string
   type ServedFiles = ServedFiles
 end
 
@@ -401,6 +402,14 @@ end
 --- The files of all services whose sockets are in `folder`, each in a directory with the name of its service.
 function Module.services(folder: string): ServedFiles
   return made(service_tree.new(folder), Packed.pack({ "services", folder }), false)
+end
+
+--- What names the programs of this computer, which each process finds itself ([`./internal/cosmic/program_tree.tl`]).
+Module.PROGRAMS = Packed.pack({ "programs", "programs" })
+
+--- The programs of this computer, which are in `tree`.
+function Module.programs(tree: FileTree.Tree): ServedFiles
+  return made(tree, Module.PROGRAMS, false)
 end
 
 --- The files that another process serves at `address`: the process `server`, 0 for one that is not known, or the

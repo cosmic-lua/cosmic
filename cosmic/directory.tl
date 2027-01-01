@@ -81,6 +81,9 @@ local volume_calls = require("internal.cosmic.volume_calls")
 local Wasm = require("internal.cosmic.wasm")
 local type WebSocket = require("cosmic.http.websocket")
 
+-- A mount here goes over those that the program was given.
+Mounts.meet("/n")
+
 --- A directory that is served or mounted. Hold it in a `<close>` variable, or close it with `close`.
 local class Served
   --- The files at a path of this program; nil for those of [`Directory.listen`]. Leave them to the calls of this class.
@@ -577,12 +580,15 @@ local class Functions is FileTree.Tree
   end
 end
 
+--- Returns the files of `at` for the caller `user`, for the modules of cosmic itself that put them somewhere.
+function Directory.tree(at: Directory.At, user: string): FileTree.Tree
+  local tree: Functions = { at = at, user = user, disk = nil }
+  return tree
+end
+
 --- Returns what gives the files of `at` to each user.
 local function by_user(at: Directory.At): ninep_server.TreeOf
-  return function(user: string): FileTree.Tree
-    local tree: Functions = { at = at, user = user, disk = nil }
-    return tree
-  end
+  return function(user: string): FileTree.Tree return Directory.tree(at, user) end
 end
 
 --- Serves the files of `at` to every connection of `listener`.
@@ -600,7 +606,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
   local socket, why = private_socket.listen()
   if socket == nil then return nil, why end
   local listener = socket.listener
-  local tree: Functions = { at = at, user = tostring(sys.getpid()), disk = nil }
+  local tree = Directory.tree(at, tostring(sys.getpid()))
   local files = served_files.new(tree, listener.address, sys.getpid())
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then

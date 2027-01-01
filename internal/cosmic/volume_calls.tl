@@ -2203,10 +2203,13 @@ local function handed(cwd?: string): Mounts.Handed
     system = if empty ~= nil then "/dev/fd" else "/" end
   end
   local fields: mut {string} = { if lasting then directory or "" else "" end }
+  -- A page or an app checks what it is given as the program starts.
+  local late = not Wasm.here and directory == nil and first == space
   local keys: mut {string} = {}
   local function tell(mount: Mount)
     local words, key = told_of(mount)
     if words == nil then return end
+    late = late and Mounts.LATE[mount.directory] == true and mount.files ~= nil and mount.files!.served ~= nil
     for _, word in ipairs(words) do
       fields[#fields + 1] = word
     end
@@ -2236,7 +2239,7 @@ local function handed(cwd?: string): Mounts.Handed
   for _, mount in ipairs(ordered) do
     tell(mount)
   end
-  return { text = Packed.pack(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end,
+  return { text = Packed.pack(fields), late = late, cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end,
     reach = if mount_of(beneath, "/") ~= nil then function(programs: {string}): Mounts.Reach
       -- With the volumes in which the databases of others lie.
       local all: mut {Mount} = { table.unpack(reached) }

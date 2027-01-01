@@ -335,6 +335,73 @@ static struct {
   int status;
 } entry;
 
+/* Loads cosmic.volume, which mounts what COSMIC_VOLUMES says as it loads. */
+static void enter_mounts (lua_State *L) {
+  lua_pushcfunction(L, cosmic_store_run);
+  lua_pushliteral(L, "cosmic.volume");
+  lua_newtable(L);
+  lua_call(L, 2, 0);
+}
+
+/* Whether the argument `index` is a path to /n or /prog, or in one; or, for
+ * a listing, the directory that they are in. */
+static bool meets_late (lua_State *L, int index, bool lists) {
+  if (lua_type(L, index) != LUA_TSTRING) return false;
+  const char *path = lua_tostring(L, index);
+  if (path[0] != '/') return false;
+  while (path[0] == '/' || (path[0] == '.' && (path[1] == '/' || path[1] == '\0'))) path++;
+  if (path[0] == '\0') return lists;
+  size_t length = strcspn(path, "/");
+  return (length == 1 && path[0] == 'n') || (length == 4 && memcmp(path, "prog", 4) == 0);
+}
+
+static int late_ended (lua_State *L, int status, lua_KContext context) {
+  (void)status;
+  (void)context;
+  return lua_gettop(L);
+}
+
+/* A call of cosmic.sys, with its table, its name and the system's function as
+ * upvalues. The first one that meets a late mount has them mounted, which
+ * takes COSMIC_VOLUMES away and puts other functions in the table. One that a
+ * program took from the table before stays the system's, as for a mount that
+ * the program makes itself. */
+static int late_call (lua_State *L) {
+  bool lists = strcmp(lua_tostring(L, lua_upvalueindex(2)), "readdir") == 0;
+  if ((meets_late(L, 1, lists) || meets_late(L, 2, false)) && getenv("COSMIC_VOLUMES") != NULL) {
+    enter_mounts(L);
+    lua_pushvalue(L, lua_upvalueindex(2));
+    lua_gettable(L, lua_upvalueindex(1));
+  } else {
+    lua_pushvalue(L, lua_upvalueindex(3));
+  }
+  lua_insert(L, 1);
+  lua_callk(L, lua_gettop(L) - 1, LUA_MULTRET, 0, late_ended);
+  return lua_gettop(L);
+}
+
+/* Has the calls that take a path mount what the program was given when one
+ * first leads there. To load cosmic.volume takes longer than the rest of a
+ * small program's start, and most never look at /n or /prog. */
+static void await_mounts (lua_State *L) {
+  static const char *const names[] = {
+    "access", "chdir", "chmod", "chown", "lchown", "link", "linked_names", "lstat", "mkdir", "mkdtemp", "mkfifo",
+    "open", "open_dir", "open_temporary", "readdir", "readlink", "realpath", "remove_tree", "rename", "rename_new",
+    "rmdir", "stat", "symlink", "unlink", "utimensat", "watch_add",
+  };
+  lua_getglobal(L, "require");
+  lua_pushliteral(L, "cosmic.sys");
+  lua_call(L, 1, 1);
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+    lua_pushvalue(L, -1);
+    lua_pushstring(L, names[i]);
+    lua_getfield(L, -3, names[i]);
+    lua_pushcclosure(L, late_call, 3);
+    lua_setfield(L, -2, names[i]);
+  }
+  lua_pop(L, 1);
+}
+
 /* Loads the main module, whose top level gets the words after the
  * program's name as its `...`, and returns what it returns, a function, with
  * the command line as a table whose slot 0 is the program's own name. It
@@ -343,14 +410,16 @@ static struct {
  * runs under lua_pcall, and a raise is an uncaught error like any other.
  *
  * Where the program that started this one had volumes mounted, cosmic.volume
- * mounts them as it loads: before the main module, which may be on one. A
- * program that does not hold that module has none. */
+ * mounts them as it loads: before the main module, which may be on one. Where
+ * the variable begins with "late;", all are at /n and /prog, and the first
+ * path that leads there has them mounted. A program that does not hold that
+ * module has none. */
 static int enter_main (lua_State *L) {
-  if (getenv("COSMIC_VOLUMES") != NULL) {
-    lua_pushcfunction(L, cosmic_store_run);
-    lua_pushliteral(L, "cosmic.volume");
-    lua_newtable(L);
-    lua_call(L, 2, 0);
+  const char *given = getenv("COSMIC_VOLUMES");
+  if (given != NULL && strncmp(given, "late;", 5) == 0) {
+    await_mounts(L);
+  } else if (given != NULL) {
+    enter_mounts(L);
   }
   lua_createtable(L, entry.argc, 1);
   for (int i = 0; i < entry.argc; i++) {

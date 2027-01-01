@@ -403,7 +403,9 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   if named == nil then error("proc: argv is empty", 2) end
   local path = named
   local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
+  Mounts.meet(path)
   local mounted = Mounts.now
+  if mounted == nil then environment = Mounts.pass_on(environment) end
   -- What is open to be passed on: the pipe with the keys of the volumes, and the lock of the copy.
   local passed: mut {integer} = {}
   local copy: Mounts.Copied? = nil
@@ -421,7 +423,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   if mounted ~= nil then
     local handed = mounted.handed()
     reach = handed.reach
-    local told = ""
+    local told = if handed.late == true then "late" else "" end
     if handed.keys ~= nil then
       local kept, why = keys_passed_on(handed.keys)
       if kept == nil then return why end
