@@ -4,6 +4,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Directory = require("cosmic.directory")
 local Flow = require("internal.shell.flow")
+local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -43,7 +44,7 @@ local function far(told: mut {string}): Service.At
     ["7"] = '{"pid":7,"parent":1,"group":7,"state":"running","user":"ann","name":"edit","words":["edit","a\\nb"]}',
     ["8"] = '{"pid":8,"parent":7,"group":7,"state":"running","name":"kworker","words":[]}',
   }
-  return Service.folder({ resume = Service.folder({}) }, {
+  return Service.folder({ README = Service.readme("The programs.\n"), resume = Service.folder({}) }, {
     names = function(): {string} return { "8", "7", "9" } end,
     find = function(name: string): Service.At?
       local status = STATUS[name]
@@ -71,10 +72,10 @@ local function test_the_programs_of_prog(tmp: string)
     same(sh(tmp, mount .. "ps"), "  PID USER     COMMAND\n    7 ann      edit a b\n    8 -        [kworker]\n0")
     same(sh(tmp, mount .. "kill 7; kill -9 8; kill -s HUP -- -7; kill 9; kill -- -9"),
       "kill: 9: No such process\nkill: -9: No such process\n1")
-    same(table.concat(told), "7 signal 15\n8 signal 9\n8 signalgrp 1\n")
+    same(table.concat(told), "7 signal 15\n8 signal 9\n7 signalgrp 1\n")
     -- This process is not the far one of its number.
-    same(sh(tmp, mount .. "kill -0 $$"), "0")
-    same(table.concat(told), "7 signal 15\n8 signal 9\n8 signalgrp 1\n")
+    same(sh(tmp, mount .. "kill -0 $$; kill -0 0; kill -0 -- -" .. tostring(assert(sys.getpgid(0)))), "0")
+    same(table.concat(told), "7 signal 15\n8 signal 9\n7 signalgrp 1\n")
   end)
 end
 
@@ -88,6 +89,9 @@ local function test_the_programs_of_the_system(tmp: string)
     local pid = tostring(child.pid)
     local listed = sh(tmp, "ps")
     assert(listed:find("\n *" .. tostring(sys.getpid()) .. " ") ~= nil and listed:find("\n *" .. pid .. " ") ~= nil, listed)
+    -- Another directory at `/prog` has no programs.
+    assert(Fs.mkdirs(tmp .. "/own"))
+    same(sh(tmp, "bind own /prog; ps | grep -c ' " .. pid .. " '; kill -0 " .. pid), "1\n0")
     local closed = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local port = tostring(closed.address.port)
     assert(closed:close())

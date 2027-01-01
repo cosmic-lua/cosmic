@@ -167,8 +167,12 @@ ps
 kill 4711
 ```
 
-`kill $$`, `kill 0` and `kill -- -1` always mean programs of this
-computer. At its end, a script waits for its jobs. A prompt ends its jobs on
+If that computer does not answer, both fail, because the same number can
+be another program here. `unmount /prog` has them use this computer
+again. `kill $$`, `kill -- -$$`, `kill 0` and `kill -- -1` always mean
+programs of this computer.
+
+At its end, a script waits for its jobs. A prompt ends its jobs on
 exit. Ctrl-Z stops nothing.
 
 A signal that ends a script ends its jobs too.
@@ -272,7 +276,7 @@ supports. Some commands differ from GNU:
 A cosmic program built as WebAssembly has the same shell. When the
 page's environment lacks a feature, the command reports it: files have
 no links or owners, there is no `umask`, and `free` has nothing to
-read.
+read. As elsewhere, `kill 2` ends the program 2, and `kill %2` the job.
 
 [`cosmic.child.srv`]: ../../cosmic/child/srv.tl
 [`cosmic.directory`]: ../../cosmic/directory.tl

@@ -44,10 +44,10 @@ The programs that run here: see what each one is, end it, and keep how it begins
 
 PID is the number of the program (its process id), or `self` for the one that reads or writes. A listing leaves `self` out.
 
-`dir` is missing and `words` is empty if the system does not tell them, as for another user's program. A page or an app has no `user` and
-no `name`. `words` and `ns`
-can also be empty just after the start of a program. For a program that began in a volume or in served files, or that runs
-in a page or app, `dir` is the directory where it began: the system knows no later one. A byte that is no UTF-8 is U+FFFD in `status` and `ns`.
+`dir` is missing and `words` is empty if the system does not tell them, as for another user's program. `words`
+and `ns` can also be empty just after the start of a program. A program of a page or an app has no `user` and no `name`. For
+a program that began in a volume or in served files, or that runs in a page or app, `dir` is the directory where it began:
+the system knows no later one. A byte that is no UTF-8 is U+FFFD in `status` and `ns`.
 
 # How a program begins again
 

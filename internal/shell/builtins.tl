@@ -555,7 +555,7 @@ local function kill(shell: Shell, command: Command): integer
         if why.errno == sys.EINTR then Flow.give_up(why) end
         command:fail(word .. ": " .. (if why.errno ~= 0 then sys.errno_message(why.errno) else why.message end))
       end
-      if ok ~= nil and id == shell.pid and signal ~= 0 then
+      if ok ~= nil and (id == shell.pid or id == 0) and signal ~= 0 then
         -- What a signal does to a process is done by when `kill` returns. One that ends it ends this wait.
         local ends = ENDS[called] == true and (shell.origin or shell).traps[called] == nil and not (called == "TERM" and (shell.origin or shell).interactive)
         local slept, late = Clock.sleep(if ends then 1000000000 else 10000000 end)

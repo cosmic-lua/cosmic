@@ -306,7 +306,7 @@ local function main(words: {string}): integer
           "mkdir work && cd work && export ANTHROPIC_API_KEY=key:api.a.test ANTHROPIC_BASE_URL=https://api.a.test && cosmic agent ask --sandbox off hi 2>/dev/null && cat made.txt" } } } }),
         after = { name = "machine again", tool = true, words = { "machine", "--encrypted", "/tmp/machine.db" }, closes = '"exit"', reads = told,
           prints = "by the agent\nexit 0\n", input = asked({ { id = "cat", start = { words = { "sh", "-c", "cat work/made.txt" } } } }) } },
-      -- The output of this program is in the host's errors, so its status says whether it found and ended the other one.
+      -- The machine sends what its first program prints to standard error, so the status of that shell is what this checks.
       { name = "ends a program", tool = true, prints = "",
         words = { "machine", "/tmp/ps.db", "sh", "-c", "cosmic sh -c 'echo $$ > pid; sleep 60; :' & while [ ! -s pid ]; do sleep 0.05; done; " ..
           "ps | grep -q \"^ *$(cat pid) .*sleep 60\" && kill $(cat pid); wait $!; [ $? = 143 ]" } },
