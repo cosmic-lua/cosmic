@@ -4,12 +4,14 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local unix_socket = require("internal.build.unix_socket")
 local termios = require("internal.build.termios_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 --- `cosmic sh` in `dir` on a terminal; a worker with no terminal to give skips the test.
 local function start(dir: string): Child.PtyStart
@@ -18,7 +20,7 @@ local function start(dir: string): Child.PtyStart
   assert(probe)
   assert(sys.close(probe.slave))
   assert(sys.close(probe.master))
-  local env: {string: string} = { TERM = "xterm", PS1 = "% ", PWD = dir }
+  local env: {string: string} = { TERM = "xterm", PS1 = "% ", PWD = dir, XDG_CONFIG_HOME = dir }
   local program = Test.cosmic({ "sh" }, { timeout_ns = Child.FOREVER, cwd = dir, env = env })
   return assert(Child.start_on_pty(program.argv, program.options, { streams = { 0, 1, 2 }, rows = 24, columns = 80 }))
 end
@@ -193,6 +195,63 @@ local function test_inferno_is_a_shell_of_sh()
     { after = "--inferno stands first", keys = "" },
     { after = "% ", keys = "exit 7\r" },
   })
+  assert(ended(on).code == 7)
+end
+
+--- Each shell begins with the lines of a file, but one that is given names keeps to those.
+local function test_a_file_has_the_names_of_each_shell()
+  local dir = Fs.temp_dir()
+  assert(Fs.mkdirs(dir .. "/a b"))
+  assert(Fs.mkdirs(dir .. "/config/cosmic"))
+  assert(Fs.write(dir .. "/a b/f", "text\n"))
+  local function prints(words: {string}, text: string)
+    local program = Test.cosmic(words, { timeout_ns = 20000000000, cwd = dir, env = { XDG_CONFIG_HOME = dir .. "/config" }, stdout = "capture", stderr = "stdout" })
+    local result = assert(Child.run(program.argv, program.options))
+    assert(result.stdout == text, result.stdout)
+  end
+  local file = dir .. "/config/cosmic/namespace"
+  prints({ "sh", "-c", "ls n" }, "ls: n: No such file or directory\n")
+  assert(Fs.write(file, "# names\n\nbind '" .. dir .. "/a b' '" .. dir .. "/n/it''s' # one\n"))
+  prints({ "sh", "-c", "cat n/*/f; ls n" }, "text\nit's\n")
+  prints({ "sh", "--inferno", "-c", "cat n/*/f" }, "text\n")
+  prints({ "sh", "-c", "(unmount n/it\\'s; cosmic sh -c 'ls n'); cosmic sh -c 'ls n'" }, "ls: n: No such file or directory\nit's\n")
+  assert(Fs.write(file, "ls /\nbind a /b\nbind 'a /b\nbind /nope-1 /b\nmount a://b /c\nbind '" .. dir .. "/a b' " .. dir .. "/n"))
+  local at = "sh: " .. file .. ":"
+  prints({ "sh", "-c", "echo $?; cat n/f" }, at .. "1: a line begins with bind, mount or unmount, not `ls`\n" ..
+      at .. "2: `a` is not an absolute path: begin it with /\n" .. at .. "3: a quote has no end\n" ..
+      "bind: /nope-1 at /b: No such file or directory\n" .. at .. "4: this line failed\n" ..
+      "mount: a://b: an address is a URL with ws:// or wss://, or the path of a service's socket\n" .. at .. "5: this line failed\n0\ntext\n")
+end
+
+--- Listens in `dir` at a socket that gives no answer, which a line of the file waits for.
+local function silent(dir: string, line: string): Net.Listener
+  unix_socket.skip_if_refused(dir)
+  assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.write(dir .. "/cosmic/namespace", "mount " .. dir .. "/s /n\n" .. line .. "\n"))
+  return assert(Net.listen(Net.unix(dir .. "/s")))
+end
+
+local function test_a_signal_ends_a_wait_for_the_names()
+  local dir = Fs.temp_dir()
+  for _, case in ipairs({ { signal = sys.SIGINT, line = "bind /n/x /y" }, { signal = sys.SIGTERM, line = "bind /n/x /y" }, { signal = sys.SIGINT, line = "mount /s /n/x/y" } }) do
+    local signal = case.signal
+    local _, _ = Fs.remove(dir .. "/s")
+    local listener <close> = silent(dir, case.line)
+    local program = Test.cosmic({ "sh", "-c", "echo ran" }, { timeout_ns = 20000000000, cwd = dir, env = { XDG_CONFIG_HOME = dir }, stdout = "capture" })
+    local child <close> = assert(Child.start(program.argv, program.options))
+    local _ <close> = assert(listener:accept(Clock.seconds(20)))
+    assert(sys.kill(child.pid, signal))
+    local result = assert(child:wait())
+    assert(result.stdout == "" and (if signal == sys.SIGINT then result.code == 130 else result.signal == signal end), tostring(result.code))
+  end
+end
+
+local function test_ctrl_c_ends_a_wait_for_the_names()
+  local dir = Fs.temp_dir()
+  local listener <close> = silent(dir, "bind /n/x /y")
+  local on = start(dir)
+  local _ <close> = assert(listener:accept(Clock.seconds(20)))
+  typed(on.master, { { after = "", keys = "\3" }, { after = "% ", keys = "exit 7\r" } })
   assert(ended(on).code == 7)
 end
 

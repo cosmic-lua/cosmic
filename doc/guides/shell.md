@@ -108,6 +108,31 @@ keep nobody out: a program can still connect to a service by its socket.
 What is mounted in `OLD` later does not come to `NEW`, and a file cannot
 be bound.
 
+### names for every shell
+
+The names of a shell end with it, so a `mount` in one `cosmic sh -c` is
+gone in the next. The file `~/.config/cosmic/namespace`
+(`$XDG_CONFIG_HOME/cosmic/namespace`) has those that each `cosmic sh` and
+`cosmic sh --inferno` begins with. Its lines are `bind`, `mount` and
+`unmount`, as in Inferno's namespace(6):
+
+```text
+# notes, for each shell
+mount wss://notes.example.com/files /n/notes
+mount wss://notes.example.com/files '/n/this year' 2027
+bind /home/me/text /n/text
+```
+
+Each path begins with `/`. A word with a blank stands in `'…'`, and `#`
+begins a comment. If a line fails, the shell says so and goes on.
+A `mount` line does not connect, unless its `PATH` is in another mount or
+the shell starts below `PATH`. A `bind` of a directory in a mount
+connects at the start of each shell.
+
+A shell that gets names from the program that started it does not read
+the file. So `(unmount /n/notes; cosmic sh -c 'ls /n')` does not have the
+notes.
+
 ## marks and comments of a file
 
 The marks and comments on `plan.md` are in the file `plan.md.marks.svg`
