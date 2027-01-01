@@ -163,12 +163,13 @@ local function test_a_folder_on_the_way_is_not_asked_for(tmp: string)
     rest(link)
     link.sent = {}
     for i = 1, 5 do
+      local folder = "/d/x" .. tostring(i)
+      assert(Fs.mkdirs(tmp .. "/v" .. folder))
+      assert(Fs.write(tmp .. "/v" .. folder .. "/g", "in it"))
+      rest(link)
       assert(cache:look("/d"))
-      assert(cache:look("/d/deep"))
-      assert(text(cache, "/d/deep/three") == "third")
-      assert(next(assert(cache:list("/d/deep"))) == "three")
-      assert(Fs.write(tmp .. "/v/d/f1", tostring(i)))
-      assert(Fs.write(tmp .. "/v/d/new" .. tostring(i), ""))
+      assert(cache:look(folder))
+      assert(text(cache, folder .. "/g") == "in it")
       rest(link)
     end
     assert(#link.sent < 150, tostring(#link.sent))

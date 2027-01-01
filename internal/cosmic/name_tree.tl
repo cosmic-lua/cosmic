@@ -283,6 +283,7 @@ local class Names is FileTree.Disk
   mut disk?: FileTree.Disk
   --- What tells of changes, once another program asked for them.
   mut watch?: name_watch.Watched
+  mut closed: boolean
 
   --- Has the changes of what is at `path` told from now on, if another program asks for them: call it before a look. Returns false if
   --- they are not told.
@@ -453,6 +454,8 @@ local class Names is FileTree.Disk
   end
 
   function counted(self, seen: integer): (integer, {FileTree.Change}?) | (nil, integer)
+    -- A question that came just before the close can begin after it. What it would open then, nobody closes.
+    if self.closed then return nil, sys.EINTR end
     if self.watch == nil then
       local made, _ = name_watch.open()
       if made == nil then return nil, sys.EOPNOTSUPP end
@@ -465,6 +468,7 @@ local class Names is FileTree.Disk
 
   --- Watches no more.
   function close(self)
+    self.closed = true
     if self.watch ~= nil then self.watch!:close() end
     self.watch = nil
   end
@@ -478,7 +482,7 @@ end
 function name_tree.new(): Names
   -- A write to a pipe that nobody reads any more is then refused, and does not end this program.
   local _, _ = process.ignore_sigpipe()
-  local made: Names = { disk = nil, watch = nil, path_of = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
+  local made: Names = { disk = nil, watch = nil, closed = false, path_of = nil, whole = nil, hear = nil, fetch = nil, listen = nil }
   made.disk = made
   return made
 end

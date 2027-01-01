@@ -781,8 +781,9 @@ local class Cache is FileTree.Disk
       return
     end
     local top = above_both(path, last)
-    -- Who looks at a folder and then in it is on the way to a file, and walks through nothing. Only who lists both does.
-    if top == last and not (listed and last_listed) then return end
+    -- Who looks at a folder and then in it, or back in the one above, is on the way to a file, and walks through nothing. Only who
+    -- lists both does.
+    if (top == last or top == path) and not (listed and last_listed) then return end
     local budget: Budget = { left = self.folders }
     self.folders = math.min(self.folders * 2, MOST_FOLDERS)
     local _ = self:begin(function()
