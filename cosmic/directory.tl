@@ -122,8 +122,9 @@ local record Directory
   --- Says what is at a path within the directory, such as "today" or "2/body", and "" for the directory itself; nil where
   --- there is nothing. It is asked at each call.
   ---
-  --- `user` is the name that the program gave as it connected: "" from [`Directory.mount`]. Nothing checks the name, so it
-  --- tells one caller from another only where they all come through a program that sets it.
+  --- `user` is the name that the program gave as it connected. [`Directory.mount`] gives the number of its process, and a
+  --- program that serves files sees them with its own. Nothing checks the name, so it tells for sure who calls only where
+  --- all callers come through a program that sets it.
   type At = function(path: string, user: string): Directory.File?
 
   --- What is at a path: a directory with `names`, a file with `open`, or else a file with those of the others that it can
@@ -598,7 +599,7 @@ function Directory.serve(directory: string, at: Directory.At): (Directory.Served
   local socket, why = private_socket.listen()
   if socket == nil then return nil, why end
   local listener = socket.listener
-  local tree: Functions = { at = at, user = "", disk = nil }
+  local tree: Functions = { at = at, user = tostring(sys.getpid()), disk = nil }
   local files = served_files.new(tree, listener.address, sys.getpid())
   local mounted, mount_why, errno = volume_calls.mount(files, directory, true)
   if not mounted then

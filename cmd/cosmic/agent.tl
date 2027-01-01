@@ -117,7 +117,7 @@ local Image = require("cosmic.image")
 local Ip = require("cosmic.net.ip")
 local Judge = require("cosmic.agent.judge")
 local KeyWords = require("cmd.cosmic.agent_key_words")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local Keys = require("cosmic.agent.keys")
 local Oauth = require("cosmic.oauth")
 local GithubSignIn = require("cosmic.agent.github_sign_in")
@@ -144,6 +144,7 @@ local Poll = require("cosmic.poll")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
+local Resume = require("cmd.cosmic.agent_resume")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
@@ -1629,6 +1630,13 @@ local function chat(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.text(liner(r.io), r.io.err, laid_out)
   return with_session(r, "chat", got, function(s: Agent.Session): integer
+    if r.io.env(Resume.TELLS) ~= nil then
+      Resume.tell(assert(s.id))
+    elseif Resume.wanted(r.io.env, r.chats and r.from == nil) then
+      Resume.keep(got, r.io.env, cwd(r), assert(s.id), r.complain)
+      -- What the tools start is no part of how this chat begins again.
+      local _, _ = sys.unsetenv(Resume.LABEL)
+    end
     local inbox: Inbox.Queue<string> = Inbox.new()
     -- Reads what the user types while the model works.
     local function poll()
@@ -2278,7 +2286,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     reads[#reads + 1] = context.path
   end
   -- The secrets go by a descriptor (Auth.hand), not by the environment.
-  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true }
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true, [Resume.LABEL] = true, [Resume.TELLS] = true }
   for _, name in ipairs(Auth.SECRETS) do
     kept[name] = true
   end
@@ -2289,6 +2297,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   table.sort(env)
   local set_env: mut {string: string} = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
     [CHOSEN] = r.io.env(CHOSEN) or "", [GOES_ON] = goes_on(r) }
+  if Resume.wanted(r.io.env, r.chats and r.from == nil) then set_env[Resume.TELLS] = "1" end
   -- The session makes the tools' policy again, and the person's git config is not there.
   if config.person ~= nil then
     for name, value in pairs(Policy.commits_as(config.person)) do
@@ -2501,7 +2510,28 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local start: Child.Options = { policy = held_to, cwd = here, fds = handed.fds, timeout_ns = Child.FOREVER }
+  local fds: mut {integer: integer} = {}
+  for number, fd in pairs(handed.fds) do
+    fds[number] = fd
+  end
+  local telling: Resume.Pipe? = nil
+  if Resume.wanted(r.io.env, r.chats and r.from == nil) then
+    local made, made_why = Resume.pipe()
+    if made == nil then
+      handed.release()
+      r.complain("the session's sandbox: " .. tostring(made_why))
+      return bare.undone
+    end
+    telling = made
+    for number, fd in pairs(made.fds) do
+      fds[number] = fd
+    end
+  end
+  --- Waits for the id of a session that is about to start, in a task.
+  local function watched(): Poll.Task?
+    return if telling ~= nil then telling.watch(function(id: string) Resume.keep(got, r.io.env, here, id, r.complain) end) else nil end
+  end
+  local start: Child.Options = { policy = held_to, cwd = here, fds = fds, timeout_ns = Child.FOREVER }
   local ended: Child.Result? = nil
   local trouble: Failure? = nil
   local command = { program, table.unpack(words) }
@@ -2513,6 +2543,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local pipes, pipes_why = Auto.pipes(if from ~= nil then from.auto else judges(got) end)
     if pipes == nil then
       handed.release()
+      if telling ~= nil then telling.release() end
       r.complain("the session's sandbox: " .. tostring(pipes_why))
       return bare.undone
     end
@@ -2526,10 +2557,6 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local judged = openings.judged or Auto.new(talk_now, pipes.note, asker)
     judged:moves(talk_now, pipes.note)
     openings.judged = judged
-    local fds: mut {integer: integer} = {}
-    for number, fd in pairs(handed.fds) do
-      fds[number] = fd
-    end
     for number, fd in pairs(pipes.fds) do
       fds[number] = fd
     end
@@ -2566,13 +2593,18 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
           end
         end
       end) else nil end
-      ended, trouble = HeldRun.run(command, { ...start, fds = fds,
+      local watch = watched()
+      ended, trouble = HeldRun.run(command, { ...start,
         ask_connect = function(host: string, port: integer): Child.Approval?
           if pipes.said().auto then return judged:decide(host, port) end
           return if asker ~= nil then asker:decide(host, port) else nil end
         end },
         if asker == nil then nil else { open = function(): string? return asker:open() end,
           answer = function(line: string): boolean return asker:answer(line) end } end)
+      if watch ~= nil then
+        watch:cancel()
+        local _, _ = watch:join()
+      end
       if requests ~= nil then
         requests:cancel()
         local _, _ = requests:join()
@@ -2588,16 +2620,27 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local done = ended
     if done ~= nil and done.code == AGAIN and #granted > 0 and id ~= nil then
       handed.release()
+      if telling ~= nil then telling.release() end
       for _, grant in ipairs(granted) do
         openings.opened[#openings.opened + 1] = grant
       end
       r.again = { argv = opened_line(openings, r.io.err), granted = granted, id = id, auto = said.auto, openings = openings, started = false }
       return bare.ok
     end
+  elseif telling ~= nil then
+    Poll.run(function()
+      local watch = watched()
+      ended, trouble = HeldRun.run(command, start)
+      if watch ~= nil then
+        watch:cancel()
+        local _, _ = watch:join()
+      end
+    end)
   else
     ended, trouble = HeldRun.run(command, start)
   end
   handed.release()
+  if telling ~= nil then telling.release() end
   local result = ended
   if result == nil then
     local said = tostring(trouble)

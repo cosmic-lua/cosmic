@@ -1,5 +1,5 @@
 --- @public
---- The person's keys ([`cosmic.service.factotum`]), as `cosmic agent` uses them if its environment sets none. `cosmic agent
+--- The person's keys ([`cosmic.factotum.srv`]), as `cosmic agent` uses them if its environment sets none. `cosmic agent
 --- key` adds and deletes them. They are in `keys.db` beside the agent's MCP config, in a directory that is not granted to the
 --- agent's tools ([`cosmic.agent.policy`]), and only the person can read the file.
 ---
@@ -16,7 +16,7 @@
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
-local Factotum = require("cosmic.service.factotum")
+local Factotum = require("cosmic.factotum.srv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")

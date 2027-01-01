@@ -59,7 +59,7 @@ echo stop > $id/ctl
 Each conversation has a Claude Code of its own, so as many work at the
 same time as you start. `README` in that folder says what each file is.
 
-[`cosmic.agent.files`] can hold these conversations too, beside those
+[`cosmic.agent.srv`] can hold these conversations too, beside those
 with other agents: its model `devbox/opus` is the model `opus` of the
 service `devbox`. There, `tools machine` gives Claude Code the tools of
 your laptop's machine in place of its own, which work on `devbox`.
@@ -69,7 +69,7 @@ name: [page.md](page.md).
 
 ## with cosmic on that computer
 
-[`cosmic.agent.claude_service`] is the same service in cosmic. Both have
+[`cosmic.agent.claude_code.srv`] is the same service in cosmic. Both have
 the same files, the same socket and the same database, so one can go on
 with the conversations of the other. The same tests run against both.
 Only one of them can run at a time.
@@ -81,5 +81,5 @@ The one in Python is simpler in two ways:
   answer with an error, and the API refuses one with a side of more than
   8,000 pixels.
 
-[`cosmic.agent.claude_service`]: ../../cosmic/agent/claude_service.tl
-[`cosmic.agent.files`]: ../../cosmic/agent/files.tl
+[`cosmic.agent.claude_code.srv`]: ../../cosmic/agent/claude_code/srv.tl
+[`cosmic.agent.srv`]: ../../cosmic/agent/srv.tl

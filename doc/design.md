@@ -303,7 +303,7 @@ request again with the key, as a sandbox's relay does for a `credential`
 grant.
 
 On a computer, the person's own keys are a service,
-[`cosmic.service.factotum`], with the database
+[`cosmic.factotum.srv`], with the database
 `~/.config/cosmic/keys.db`. `cosmic machine` runs it, and gives it a
 proxy of the same kind, which asks the database at each connection. All
 programs of the machine have the variables of that proxy. A machine that
@@ -2678,6 +2678,7 @@ with the status `proposed`.
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
+[`cosmic.factotum.srv`]: ../cosmic/factotum/srv.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.html.markdown`]: ../cosmic/html/markdown.tl
@@ -2697,7 +2698,6 @@ with the status `proposed`.
 [`cosmic.regex`]: ../cosmic/regex.tl
 [`cosmic.sandbox.policy`]: ../cosmic/sandbox/policy.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
-[`cosmic.service.factotum`]: ../cosmic/service/factotum.tl
 [`cosmic.service`]: ../cosmic/service.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl
