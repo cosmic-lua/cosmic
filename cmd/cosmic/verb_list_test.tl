@@ -9,6 +9,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local verb_help = require("cmd.cosmic.verb_help")
 local verb_list = require("cmd.cosmic.verb_list")
+local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.flags.testing")
 
@@ -68,21 +69,23 @@ local function test_a_name_is_listed_once()
   end
 end
 
---- Requires that the `<a|b> ...` in the usage of `command`, where it is written by hand, names exactly the commands that it has.
+--- Requires that a list of commands in the usage of `command`, `<a|b> ...` or `[a | b]`, names the commands that it has. Help makes the list where
+--- there is no `usage`.
 local function usage_names_its_commands(name: string, command: Flags.Command)
   local subcommands = command.subcommands
   if subcommands == nil then return end
-  local by_hand = (command.usage or ""):match("<([%l|]+)> %.%.%.$")
-  if by_hand ~= nil and by_hand ~= "command" then
-    local words: mut {string} = {}
-    for word, sub in pairs(subcommands) do
-      if sub.hidden ~= true and sub.moved == nil and (command.usage or ""):match("^" .. word .. " ") == nil then
-        words[#words + 1] = word
-      end
+  local usage = command.usage or ""
+  local by_hand = usage:match("<(%l+|[%l|]+)> %.%.%.$") or usage:match("^%[(%l+ | [%l| ]+)%]")
+  if by_hand ~= nil then
+    local named: mut {string: boolean} = {}
+    for word in by_hand:gmatch("%l+") do
+      assert(subcommands[word] ~= nil, name .. ": its usage names " .. word .. ", which is no command")
+      named[word] = true
     end
-    table.sort(words)
-    assert(by_hand == table.concat(words, "|"), name .. ": its usage names " .. by_hand .. ", and it has " .. table.concat(words, "|") ..
-        ": leave `usage` out, and help lists the commands")
+    for word, sub in pairs(subcommands) do
+      local shown = sub.hidden ~= true and sub.moved == nil and sub.typed ~= ""
+      assert(not shown or named[word] == true or String.starts_with(usage, word .. " "), name .. ": its usage leaves out " .. word)
+    end
   end
   for word, sub in pairs(subcommands) do
     usage_names_its_commands(name .. " " .. word, sub)
