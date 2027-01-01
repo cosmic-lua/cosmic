@@ -24,8 +24,8 @@ local record AgentServe
   end
 end
 
---- Where this program mounts the services of this computer, or of its machine.
-local SERVICES <const> = "/n"
+--- Where this program mounts the services of this computer, or of its machine. A person can have mounted something else at `/n`.
+local SERVICES <const> = "/cosmic/services"
 
 --- The name of the service with the conversations.
 local CONVERSATIONS <const> = "agent"
@@ -44,6 +44,8 @@ end
 function AgentServe.conversations(given: AgentServe.Conversations): (true) | (nil, Failure)
   local sockets, why = Service.sockets()
   if sockets == nil then return nil, why end
+  -- An agent that runs this has those of the service that runs the agent. This fails if there are none.
+  local _, _ = Directory.unmount(SERVICES)
   local mounted, unmounted = Directory.mount_services(SERVICES, sockets)
   if mounted == nil then return nil, unmounted end
   local _unmounts <close> = Defer.new(function() mounted:close() end)
