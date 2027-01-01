@@ -352,14 +352,22 @@ local class Keys
   --- Whether the database is closed, which comes after all that [`close`] waits for. Leave it to the functions here.
   mut ended: boolean
 
-  --- Runs `work` in a transaction. No other task or process changes a key meanwhile, also if `work` waits for the network.
-  --- `late` is for what [`close`] waits for. Leave it to the functions here.
-  function changes(self, work: function(): (true) | (nil, Failure), late?: boolean): (true) | (nil, Failure)
+  --- Runs `work` in a transaction, also if [`close`] waits for it. No other task or process changes a key meanwhile, also if
+  --- `work` waits for the network. Leave it to the functions here.
+  function stores(self, work: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
     local ours, cancelled = self.turn:acquire()
     if ours == nil then return nil, cancelled end
     local _ <close> = Defer.new(function() self.turn:release() end)
-    if self.ended or (self.closed and late ~= true) then return nil, Failure.new(CLOSED) end
+    if self.ended then return nil, Failure.new(CLOSED) end
     return self.db:transact(work)
+  end
+
+  --- Runs `work` as [`stores`] does, or fails if [`close`] was called. Leave it to the functions here.
+  function changes(self, work: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+    return self:stores(function(): (true) | (nil, Failure)
+      if self.closed then return nil, Failure.new(CLOSED) end
+      return work()
+    end)
   end
 
   --- Returns how to ask a service as the App `client`. Leave it to the functions here.
@@ -535,7 +543,7 @@ local class Keys
       return true
     end
     Poll.shielded(function()
-      local done, failed = self:changes(kept, true)
+      local done, failed = self:stores(kept)
       if done == nil then undone[1] = failed end
     end)
     self.changed:notify_all()

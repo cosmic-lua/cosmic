@@ -322,6 +322,23 @@ local function test_a_close_waits_for_the_token_of_a_sign_in(tmp: string)
   end)
 end
 
+local function test_a_token_that_comes_after_the_close_fails_the_sign_in(tmp: string)
+  signing(tmp, { CODE, '{"access_token":"ghu_1","expires_in":28800}' }, function(keys: Factotum.Keys, _: string, sent: {string})
+    local code = assert(keys:start_sign_in("github.com"))
+    local why: mut {string} = {}
+    local finishing = Poll.spawn(function()
+      local _, unfinished = keys:finish_sign_in("github.com", code)
+      why[1] = tostring(unfinished)
+    end)
+    while #sent < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(keys:close())
+    assert(finishing:join())
+    assert(why[1]!:find("is closed", 1, true) ~= nil, why[1])
+  end)
+end
+
 local function test_a_sign_in_goes_on_in_the_next_run(tmp: string)
   local TOKENS <const> = '{"access_token":"ghu_1","token_type":"bearer"}'
   signing(tmp, { CODE }, function(_: Factotum.Keys, at: string, sent: {string})
