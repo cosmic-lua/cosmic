@@ -27,8 +27,7 @@
 ---
 --- - `/prog/PID`: each program that runs ([`cosmic.proc.srv`]): `cat /prog/1/status`.
 --- - `/cmd`: starts commands ([`cosmic.child.srv`]).
---- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]), but not with `--listen`. It is always that of this
----   machine.
+--- - `/dev/draw`: draws on the screen of the client ([`cosmic.draw.srv`]). It is always that of this machine.
 --- - `/net/unix`: connects to the Unix sockets of this computer ([`cosmic.net.unix.srv`]), but not in a page.
 --- - `/n/dump`: the disk as it was at earlier times ([`cosmic.volume.srv`]), but not in a page. A program makes a snapshot:
 ---   `{ echo >&0; cat; } <> /n/dump/new`. The machine makes none by itself.
@@ -39,10 +38,6 @@
 ---   `echo 'serve NAME PORT' > /net/tailnet/ctl` offers a service to its other machines. In a page it is the
 ---   tailnet of the page, where no service can be offered.
 ---
---- `--listen <path>` creates a Unix socket and serves a machine to each client that connects, in place of standard input
---- and output, until a signal arrives. A client can start any program with the rights of this user. To limit a client, run
---- this command in `cosmic sandbox` or in a container. The socket file has mode 0600.
----
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
@@ -52,25 +47,21 @@
 --- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, at `/n/unix`: it can then connect to each one that you
 --- can connect to. A service gets a name of the page's session as the name of its caller ([`Directory.At`]), and the page
 --- cannot choose another.
----
----     cosmic machine --listen computer.sock
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--listen <path>] [--page <port> [--site <url>] [--service <name>]...] [<file>]",
+  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [<file>]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
-    { line = "--listen computer.sock", about = "serve each client that connects to a socket" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
-    ["--listen"] = { value = "path", about = "serve each client of a new Unix socket, not standard input" },
     ["--page"] = { value = "port", integer = { min = 1, max = 65535 }, about = "give the page of use.cosmic.as at this port" },
     ["--site"] = { value = "url", default = "https://use.cosmic.as", about = "where the files of the page are, for --page" },
     ["--service"] = { value = "name", about = "a service for the page, by its name or the path of its socket; /cmd for commands, /net/unix for Unix sockets (repeatable)" },

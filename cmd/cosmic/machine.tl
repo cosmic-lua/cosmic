@@ -1,6 +1,5 @@
 --- The `machine` verb: [`cosmic.machine`] on the standard streams.
 
-local Clock = require("cosmic.clock")
 local Commands = require("cosmic.child.srv")
 local Defer = require("cosmic.defer")
 local Directory = require("cosmic.directory")
@@ -313,35 +312,6 @@ local class Offered
   end
 end
 
---- Serves a machine to each client that connects to the socket file `path`, until a signal arrives. All of them have the
---- files of this process. Only this user can connect. Returns nil and a Failure if it cannot listen there.
-local function listen(path: string, offered: Offered): (true) | (nil, Failure)
-  local open: mut {Net.Conn: true} = {}
-  return Net.serve{
-    listeners = { Net.unix(path) },
-    listen = { mode = 0x180, stale = "replace" },
-    serve = function(conn: Net.Conn)
-      open[conn] = true
-      local _ <close> = Defer.new(function() open[conn] = nil end)
-      -- If the connection fails, its programs have ended, and there is no client to tell.
-      local _, _ = Machine.serve(conn, conn, offered.keys)
-    end,
-    on_start = function(): (true) | (nil, Failure) return offered:open() end,
-    on_end = function() offered:close() end,
-    on_ready = function(_: {Net.Address}, _: Net.Server)
-      bare.err("cosmic: machine: listening at " .. bare.escape(path, { strict_utf8 = true }))
-    end,
-    -- A client that asks nothing more is through: its programs end, and what the machine keeps for it.
-    on_stop = function(_: Net.Server)
-      for conn in pairs(open) do
-        local _, _ = conn:shutdown("read")
-      end
-    end,
-    -- For a client that does not read what its programs write.
-    grace_ns = Clock.seconds(5),
-  }
-end
-
 local function run(read: verb_spec.Read): integer
   local file, given = read.line.words[1], read.line.words[2]
   if given ~= nil then
@@ -355,18 +325,7 @@ local function run(read: verb_spec.Read): integer
     bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
     return bare.undone
   end
-  -- Before the start directory changes to that of the disk.
-  local at: string? = nil
-  local wanted = read.line.values["--listen"]
-  if wanted ~= nil then
-    local path, why = from_root(wanted)
-    if path == nil then return undone(why) end
-    at = path
-  end
   local port = read.line.integers["--page"]
-  if port ~= nil and at ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page and --listen each serve until a signal: start one machine for each")
-  end
   local wanted_services = read.line.all["--service"] or {}
   if port == nil and #wanted_services > 0 then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--service is for a page: give --page too")
@@ -402,10 +361,6 @@ local function run(read: verb_spec.Read): integer
     local home, homeless = live_in(file, key)
     if home == nil then return undone(homeless) end
     if not Wasm.here then shares.disk = home end
-  end
-  if at ~= nil then
-    local served, unserved = listen(at, shares)
-    return if served ~= nil then bare.ok else undone(unserved) end
   end
   if port ~= nil and page ~= nil then
     if keys == nil then
@@ -458,7 +413,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--listen` or `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },
