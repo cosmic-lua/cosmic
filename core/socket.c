@@ -1196,6 +1196,26 @@ COSMIC_SYSCALL(peer_user, 2) {
   return 1;
 }
 
+/* The process that made the other end of the connected unix socket `fd`.
+ * A process that this one's pid namespace does not have is ESRCH. */
+COSMIC_SYSCALL(peer_process, 1) {
+  int fd = cosmic_checkfd(L, 1);
+  pid_t pid = 0;
+#if defined(__linux__)
+  struct ucred credentials;
+  socklen_t size = sizeof credentials;
+  memset(&credentials, 0, sizeof credentials);
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0) return cosmic_fail(L, errno);
+  pid = credentials.pid;
+#else
+  socklen_t size = sizeof pid;
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) != 0) return cosmic_fail(L, errno);
+#endif
+  if (pid <= 0) return cosmic_fail(L, ESRCH);
+  lua_pushinteger(L, (lua_Integer)pid);
+  return 1;
+}
+
 /* Linux says a peer's end (FIN) as POLLRDHUP, and POLLHUP once both
  * directions are shut or the connection is reset; Darwin says the end
  * as POLLHUP, and has no POLLRDHUP. Either sees it behind bytes still
