@@ -388,7 +388,7 @@ end
 local function test_two_machines_with_names(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local env = Env.all()
-  env["HOME"], env["XDG_STATE_HOME"], env["XDG_CONFIG_HOME"] = tmp .. "/home", nil, nil
+  env["HOME"], env["XDG_STATE_HOME"], env["XDG_CONFIG_HOME"] = tmp .. "/home", tmp .. "/home/.local/state", tmp .. "/home/.config"
   local state = tmp .. "/home/.local/state/cosmic"
   assert(Fs.mkdirs(state .. "/srv"))
   assert(Fs.write(tmp .. "/serve.tl", [[
@@ -439,7 +439,7 @@ return main
     local ran = assert(child:wait())
     assert(ran.code == 0 and ran.stderr == "a\n", ran.stderr)
   end
-  for _, words in ipairs({ { "--name", "a/b" }, { "--name=" }, { "--name", ".." }, { "--name", "a", "--keys", "k.db" }, { "--encrypted", "--name", "a" } }) do
+  for _, words in ipairs({ { "--name", "a/b" }, { "--name=" }, { "--name", ".." }, { "--name", "a", "--keys", "k.db" }, { "--encrypted", "--name", "a" }, { "home.db", "--name", "a" } }) do
     local started = Test.cosmic({ "machine", table.unpack(words) }, { cwd = tmp, env = env, stdin = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
     local refused = assert(Child.run(started.argv, started.options))
     assert(refused.code == 2, refused.stderr)

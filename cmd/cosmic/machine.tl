@@ -105,8 +105,8 @@ local KEY <const> = 32
 
 --- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
 --- from here on. Returns the volume, which stays open as long as this program runs, or nil and a Failure. Only this program
---- opens its file, and serves it to the others ([`Offered.open`]).
-local function live_in(file: string, key?: string): (Volume.Open) | (nil, Failure)
+--- opens its file, and serves it to the others ([`Offered.open`]). With `own`, the settings of the person are not those of the programs.
+local function live_in(file: string, key: string?, own: boolean): (Volume.Open) | (nil, Failure)
   local volume, unopened = Volume.open(file, { key = key, exclusive = true })
   if volume == nil then return nil, unopened end
   local mounted, why = volume:mount(HOME)
@@ -118,6 +118,11 @@ local function live_in(file: string, key?: string): (Volume.Open) | (nil, Failur
   local path = Env.read("PATH")
   assert(sys.setenv("PATH", HOME .. "/bin" .. (if path ~= nil and path ~= "" then ":" .. path else "" end)))
   assert(sys.setenv("HOME", HOME))
+  if own then
+    -- They lead to the keys and the services of the person. Without them, both are below the home.
+    assert(sys.unsetenv("XDG_CONFIG_HOME"))
+    assert(sys.unsetenv("XDG_STATE_HOME"))
+  end
   assert(sys.setenv("PWD", HOME))
   local there, chdir_why, errno = sys.chdir(HOME)
   if not there then return nil, Failure.of_errno(errno, chdir_why, HOME) end
@@ -431,6 +436,9 @@ local function run(read: verb_spec.Read): integer
   local encrypted = read.line.set["--encrypted"] == true
   local keys_file = read.line.values["--keys"]
   if name ~= nil then
+    if file ~= nil then
+      return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("a machine with a name has a disk of its own: --name comes before the program, and " .. bare.shown(file) .. " is before it")
+    end
     if name == "" or name == "." or name == ".." or name:find("/", 1, true) ~= nil then
       return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--name needs the name of a machine, with no /, not " .. bare.shown(name))
     end
@@ -442,7 +450,7 @@ local function run(read: verb_spec.Read): integer
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("the page of --page has keys of its own: give it no --keys")
   end
   if #program > 0 and read.line.integers["--page"] ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it none")
   end
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
@@ -526,7 +534,7 @@ local function run(read: verb_spec.Read): integer
   end
   local shares: Offered = { served = {}, sockets = sockets, named = name ~= nil, offers = nil, keys_at = keys_at, keys_key = keys_key, keys = nil, disk = nil, disk_served = nil, dump = nil, all_at = all_at, all = nil }
   if file ~= nil then
-    local home, homeless = live_in(file, disk_key)
+    local home, homeless = live_in(file, disk_key, name ~= nil)
     if home == nil then return undone(homeless) end
     shares.disk = home
   end

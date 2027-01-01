@@ -32,10 +32,15 @@
 --- have the services of the machine by the same path: `mount ~/.local/state/cosmic/machines/lab/srv/notes /n/notes`. Delete the directory to
 --- delete the machine.
 ---
+--- The name is no boundary: the programs have your rights. They also have your variables, but for `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. A
+--- machine with a name that starts in a machine without a disk sends its requests through that one's proxy, which puts its keys in
+--- too. In a machine with a disk, no other one with a disk can start, so none with a name. A program that is left in the background goes on
+--- after the machine ends, and keeps the name of its service.
+---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
---- On a computer, the programs can also use your own keys in the same way, and add one for a host that has none
+--- On a computer, the programs of a machine with no `--name` can also use your own keys in the same way, and add one for a host that has none
 --- ([`cosmic.factotum.srv`]). They are in `~/.config/cosmic/keys.db`, which you alone can read. The https requests of all
 --- programs go through the proxy that puts the keys in. If this computer has a proxy for plain HTTP too, a host in `no_proxy`
 --- gets no key.
@@ -83,7 +88,7 @@
 --- `--page <port>` gives the page of use.cosmic.as at `http://localhost:PORT`, until a signal arrives. It prints the address
 --- where you sign in with a passkey. `cosmic docs page` describes it.
 ---
---- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]) at `/n/NAME`, and may be repeated.
+--- `--service <name>` gives the page the service `NAME` of this computer ([`Service.run`]), also with `--name`, at `/n/NAME`, and may be repeated.
 --- The page has no other service. It can also be the path, with a `/`, of a socket that speaks 9P2000.L, such as `./notes.sock`. That
 --- has the name of its file without `.sock`. `--service /cmd` gives the page the commands of this command, at `/n/cmd`: the page can then run any program
 --- with your rights. `--service /net/unix` gives it the Unix sockets of this computer, at `/n/unix`: it can then connect to each one that you

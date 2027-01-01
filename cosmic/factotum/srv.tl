@@ -37,7 +37,8 @@
 --- auth key, with which a node joins a tailnet without a person. Its host is the control server, and only a node asks for
 --- it ([`Keys.auth_key`]).
 ---
---- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. Its
+--- On a computer, `cosmic machine` runs this service for the person's own keys ([`Factotum.path`]), with the proxy. With `--name`, the
+--- machine has keys of its own instead, as the service `keys` at [`Service.MACHINE`]. Without it, its
 --- programs have the files at `/mnt/factotum`, and other programs of the person at the socket `factotum` of
 --- [`Service.sockets`]. An app gives `cosmic machine` a database of its own with `--keys`, and its programs have the same files and
 --- proxy.
