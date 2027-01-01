@@ -1,4 +1,4 @@
---- [`cosmic.agent.program`] with a program of this computer. cmd/cosmic/machine_tool_test.tl has one at a socket.
+--- [`cosmic.agent.program`] with a program of this computer.
 
 local Program = require("cosmic.agent.program")
 local Test = require("cosmic.test")
