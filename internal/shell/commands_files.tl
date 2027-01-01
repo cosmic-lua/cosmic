@@ -1109,7 +1109,7 @@ local function resolved(command: Command, name: string, last: boolean, links?: i
   end
   local dir, _ = sys.realpath(command:path(parent(name)))
   if dir == nil then return nil end
-  return command:join(dir, command:base(name))
+  return command:join(Environment.shown(dir), command:base(name))
 end
 
 local function realpath(command: Command): integer
@@ -1117,7 +1117,7 @@ local function realpath(command: Command): integer
   if #options.words == 0 then command:misused("name a path") end
   for _, name in ipairs(options.words) do
     local path = resolved(command, name, options:has("e"))
-    if path == nil and options:has("m") then path = command:path(name) end
+    if path == nil and options:has("m") then path = Environment.shown(command:path(name)) end
     if path ~= nil then
       command.out:write(path .. "\n")
     elseif options:has("q") then

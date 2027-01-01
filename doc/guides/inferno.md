@@ -66,6 +66,23 @@ twice echo hi
 `~` holds where its first word matches one of the patterns after it.
 `ftest -f FILE`, `ftest -d FILE` and `ftest -e FILE` ask about a file.
 
+## names of directories
+
+`bind OLD NEW` has a directory at a second name, and `unmount PATH` takes
+what is mounted at a path. A bind on `/` makes a new root. They are
+those of [`cosmic sh`](shell.md). After `pctl forkns`, an `@{}` changes
+names and its directory for itself alone:
+
+```text
+@{pctl forkns; unmount /n/laptop; cosmic program.tl}
+@{
+    pctl forkns
+    bind /mnt/acme /tmp/ns/mnt/acme
+    bind /tmp/ns /
+    cosmic program.tl
+}
+```
+
 ## faults
 
 `$status` is empty after success, and otherwise says what went wrong. A
@@ -112,5 +129,9 @@ shell. Plain words for an agent work only at the prompt of `cosmic sh`.
 - An empty command beside `&&`, `||` or `|`, and `$(`, are errors.
 - `*` leaves out names that begin with `.`.
 - `>{cmd}` waits for the end of its block.
-- `pctl`, `${pipe}`, `unload`, `mount` and `bind` are not there.
+- `bind` and `unmount` take no options, and a bind takes the place of
+  what was there.
+- A part of a pipeline and a command with `&` have names of their own
+  from the start, without `pctl forkns`. `pctl` has no other word.
+- `${pipe}`, `unload` and `mount` are not there.
 - An exception that nothing rescues prints a message.
