@@ -29,7 +29,7 @@
 ---
 --- A key is for one host, and a host has at most one. A sign-in is for all hosts of its service. `ctl` and `signin` refuse a
 --- host that has a key or a sign-in, and they delete none: otherwise a program could put its own key in the place of the
---- person's. [`Keys.delete`] is for the page, the app or the command that the person uses.
+--- person's. [`Keys.delete`] is for what the person uses: the command `cosmic keys`, or the app named Keys of use.cosmic.as.
 ---
 --- The code that connects to a host asks for the key with [`Keys.need`], and puts it into the request. The `proto` says how
 --- the secret is used: `header` is for one that goes into a header of an HTTP request, such as an API key or a password.
@@ -974,10 +974,8 @@ function Factotum.open(path: string, options?: Factotum.Options): (Factotum.Keys
     return table.concat(lines)
   end
 
-  local function takes(verb: string, rest: string): (true) | (nil, Failure)
-    -- A word that is no command can be a secret, so the Failure does not have it.
-    if verb ~= "key" then return nil, Failure.new("ctl only adds keys: write " .. FORM) end
-    local host, secret, proto = read_key(rest)
+  local function add(text: string): (true) | (nil, Failure)
+    local host, secret, proto = read_key(text)
     if host == nil then return nil, secret end
     return made_keys[1]!:add(host, secret, proto)
   end
@@ -1016,7 +1014,7 @@ function Factotum.open(path: string, options?: Factotum.Options): (Factotum.Keys
   local keys: Keys = {
     at = Service.folder({
       README = Service.file({ read = function(): string return README end }),
-      ctl = Service.control(listed, takes),
+      ctl = Service.control(listed, { key = add }),
       env = Service.file({ mode = 0x100, read = variables }),
       needkey = Service.file({ mode = 0x100, open = follow }),
       signin = Service.exchange(signs_in, function(): Service.Log? return last end),

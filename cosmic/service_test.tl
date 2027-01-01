@@ -147,12 +147,14 @@ end
 
 local function test_a_control_file_takes_lines_and_says_what_is_now()
   local took: mut {string} = {}
-  local at = Service.control(function(): string return "took " .. tostring(#took) .. "\n" end,
-    function(name: string, value: string): (true) | (nil, Failure)
-      if name == "bad" then return nil, Failure.new("no such command: bad") end
-      took[#took + 1] = name .. "=" .. value
-      return true
-    end)
+  local function take(value: string, name: string): (true) | (nil, Failure)
+    if value == "bad" then return nil, Failure.new("use: model NAME") end
+    took[#took + 1] = name .. "=" .. value
+    return true
+  end
+  local at = Service.control(function(): string return "took " .. tostring(#took) .. "\n" end, { model = take, one = take, stop = Service.bare(function(name: string): (true) | (nil, Failure)
+    return take("", name)
+  end) })
   local open = opened(at, "")
   assert(all_of(open) == "took 0\n")
   local write = assert(open.write)
@@ -160,9 +162,14 @@ local function test_a_control_file_takes_lines_and_says_what_is_now()
   assert(table.concat(took, ",") == "model=opus 5,stop=", table.concat(took, ","))
   -- The next read has what is there now.
   assert(all_of(open) == "took 2\n")
-  local refused, why = write("one\nbad\ntwo\n")
-  assert(refused == nil and tostring(why) == "no such command: bad")
+  local refused, why = write("one\nbad\nstop\n")
+  assert(refused == nil and tostring(why) == "no such command. Use model, one or stop", tostring(why))
   assert(#took == 3, "the lines after a refused one are not taken")
+  refused, why = write("model bad\n")
+  assert(refused == nil and tostring(why) == "use: model NAME", tostring(why))
+  refused, why = write("stop now\n")
+  assert(refused == nil and tostring(why) == "stop takes nothing after it, and nothing was done", tostring(why))
+  assert(#took == 3)
 end
 
 local function test_an_exchange_takes_a_text_whole_and_gives_its_answer()
@@ -235,9 +242,7 @@ local function test_a_read_whose_reply_was_lost_has_it_again()
     assert(read(7, 4) == "")
     assert(assert(open.write)("ask"))
     assert(read(10, 3) == "one" and read(10, 3) == "one" and read(13, 9) == " two")
-    local ctl = assert(opened(Service.control(function(): string return "a b\n" end, function(_: string, _: string): (true) | (nil, Failure)
-      return true
-    end), "").read)
+    local ctl = assert(opened(Service.control(function(): string return "a b\n" end, {}), "").read)
     assert(ctl(0, 2) == "a " and ctl(0, 2) == "a " and ctl(2, 9) == "b\n" and ctl(4, 9) == "")
   end)
 end
@@ -345,5 +350,19 @@ local function test_a_service_runs_until_a_signal(tmp: string)
     assert(client:join())
   end)
   assert(ended)
+  local _ = Test.raises(function()
+    local _, _ = Service.run("x", function(): Service.At error("boom") end, nil, socket)
+  end, "boom")
+  assert(not assert(Fs.status(tmp .. "/x.sock")).exists, "a service that was not made leaves its socket")
+  Poll.run(function()
+    local held = assert(Net.listen(socket))
+    local made = false
+    local ran, _ = Service.run("x", function(): (Service.At) | (nil, Failure)
+      made = true
+      return nil, Failure.new("made")
+    end, nil, socket)
+    assert(ran == nil and not made, "a second service was made while the first one listens")
+    assert(held:close())
+  end)
   assert(not assert(Fs.status(tmp .. "/x.sock")).exists, "the socket goes with the service")
 end

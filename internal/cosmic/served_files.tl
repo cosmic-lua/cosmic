@@ -314,7 +314,7 @@ local function made(tree: FileTree.Tree, served: string?, here: boolean): Served
     here = here,
     takes_locks = false,
     device = (3 << 60) | FileTree.number_of(served or ""),
-    whole = nil, locks = nil,
+    whole = nil, store = nil, locks = nil,
     log = nil,
     source = nil,
     snapshot = nil,

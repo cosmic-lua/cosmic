@@ -40,6 +40,7 @@ local record ninep
   MSIZE: integer
   LEAST: integer
   HEAD: integer
+  STORE_HEAD: integer
   Rlerror: integer
   Tlopen: integer
   Rlopen: integer
@@ -68,6 +69,8 @@ local record ninep
   Tunlinkat: integer
   Runlinkat: integer
   Trenamenew: integer
+  Tstore: integer
+  Rstore: integer
   Rrenamenew: integer
   Tnews: integer
   Rnews: integer
@@ -127,6 +130,7 @@ local record ninep
   SET_MTIME_GIVEN: integer
   REMOVE_DIR: integer
   REMOVE_TREE: integer
+  STORE_KEPT: integer
   GETATTR_BASIC: integer
   STEADY: integer
   ON_DISK: integer
@@ -224,6 +228,8 @@ ninep.MSIZE = (1 << 20) + 4096
 ninep.LEAST = 4096
 --- The bytes of a message that are not the data of a read or a write.
 ninep.HEAD = 24
+--- The bytes of a Tstore that are neither the name nor the data.
+ninep.STORE_HEAD = 25
 
 ninep.Rlerror = 7
 ninep.Tlopen = 12
@@ -253,17 +259,21 @@ ninep.Trenameat = 74
 ninep.Rrenameat = 75
 ninep.Tunlinkat = 76
 ninep.Runlinkat = 77
---- These three are cosmic's own, for a tree that is a disk: a Trenameat that takes the place of
+--- These four are cosmic's own, for a tree that is a disk: a Trenameat that takes the place of
 --- nothing, a wait for a change of the disk since the last Rnews on the same fid, which the first one does not wait for, and the
 --- [`FileTree.Mark`] of each file that is asked for, by a fid of the whole disk. ENAMETOOLONG says to ask for fewer at once. A Tmarks has "<i8B" for each file, its number and 1 for all that a directory
 --- holds, and an Rmarks "<s4s4", its name and its state. An Rnews has 1 and what changed ([`ninep.changes`]), or 0 if all can have
---- changed.
+--- changed. A Tstore makes a file with
+--- the bits and the bytes given, in the place of the file that has its name; ELOOP if that is a link. STORE_KEPT in its flags
+--- has the disk keep it first.
 ninep.Trenamenew = 78
 ninep.Rrenamenew = 79
 ninep.Tnews = 80
 ninep.Rnews = 81
 ninep.Tmarks = 82
 ninep.Rmarks = 83
+ninep.Tstore = 84
+ninep.Rstore = 85
 ninep.Tversion = 100
 ninep.Rversion = 101
 ninep.Tattach = 104
@@ -332,6 +342,7 @@ ninep.GETATTR_BASIC = 0x7ff
 --- The second is a word of cosmic's own.
 ninep.REMOVE_DIR = 0x200
 ninep.REMOVE_TREE = 0x40000000
+ninep.STORE_KEPT = 0x1
 --- What a server of the version [`ninep.WORDED`] has as the field `gen` of an Rgetattr for a file that, once it is open,
 --- changes only by who has it open. GETATTR_BASIC does not hold `gen`, so that another client passes it over.
 ninep.STEADY = 1
@@ -375,6 +386,7 @@ local FORMATS <const>: {integer: string} = {
   [78] = "<I4s2I4s2", [79] = "<",
   [80] = "<I4", [81] = "<Bs4",
   [82] = "<I4s4", [83] = "<s4",
+  [84] = "<I4s2I4I4s4", [85] = "<",
   [72] = "<I4s2I4I4", [73] = "<BI4I8",
   [74] = "<I4s2I4s2", [75] = "<",
   [76] = "<I4s2I4", [77] = "<",

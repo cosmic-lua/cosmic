@@ -723,7 +723,7 @@ local class Session
       return
     end
     local disk = tree.disk
-    if (kind == ninep.Tsymlink or kind == ninep.Trenamenew) and disk == nil then
+    if (kind == ninep.Tsymlink or kind == ninep.Trenamenew or kind == ninep.Tstore) and disk == nil then
       self:refuse(tag, EOPNOTSUPP)
       return
     end
@@ -731,6 +731,8 @@ local class Session
     local done, why, errno: boolean, string?, integer? = false, nil, nil
     if kind == ninep.Tsymlink then
       done, why, errno = disk!:link(at, message:str(3))
+    elseif kind == ninep.Tstore then
+      done, why, errno = disk!:store(at, message:int(3) & 0xfff, message:str(5), (message:int(4) & ninep.STORE_KEPT) ~= 0)
     elseif kind == ninep.Tmkdir and disk ~= nil then
       done, why, errno = disk:make_directory(at, message:int(3) & 0xfff)
     elseif kind == ninep.Tmkdir then
@@ -988,7 +990,7 @@ local class Session
     elseif kind == ninep.Tsetattr then
       self:setattr(lane, tree, path, message)
     elseif kind == ninep.Tmkdir or kind == ninep.Tsymlink or kind == ninep.Tunlinkat or kind == ninep.Trenameat or
-        kind == ninep.Trenamenew then
+        kind == ninep.Trenamenew or kind == ninep.Tstore then
       self:names(tree, path, message)
     elseif kind == ninep.Tmarks and tree.disk ~= nil and lane.root == "/" then
       self:marks(tree.disk!, message)

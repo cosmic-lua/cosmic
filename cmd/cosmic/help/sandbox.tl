@@ -111,7 +111,7 @@
 --- - `DIR` keeps the node's keys and is created if missing. Use one directory per program. Only one run at a time may
 ---   use `DIR`, and the start fails if any grant reaches `DIR`, including a grant from `--system`.
 --- - The first run signs the node in with the key in `TS_AUTHKEY`, with the one that
----   `cosmic agent key controlplane.tailscale.com` keeps, or at a URL that it prints and waits for. Later
+---   `cosmic keys add controlplane.tailscale.com` keeps, or at a URL that it prints and waits for. Later
 ---   runs need neither until the node's key expires. Anything the node prints while the program has the terminal
 ---   appears after the run, including why it could not reach a node.
 --- - The program starts once the node is up. `--timeout` counts from there.

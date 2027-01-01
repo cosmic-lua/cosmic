@@ -25,13 +25,13 @@ local function served(tmp: string, body: function(string, {string: boolean}))
         event = Service.file(entry:event("log")),
         files = entry:files(),
         ctl = Service.control(function(): string return entry.id .. " " .. entry.state end,
-          function(name: string, value: string): (true) | (nil, Failure)
-            if name == "add" then return entry:append(value) end
-            if name == "state" then return entry:save(value) end
-            if name == "use" then return entry:use() end
-            if name == "delete" then return entry:delete() end
-            return entry:archive()
-          end),
+          {
+            add = function(value: string): (true) | (nil, Failure) return entry:append(value) end,
+            state = function(value: string): (true) | (nil, Failure) return entry:save(value) end,
+            use = function(_: string): (true) | (nil, Failure) return entry:use() end,
+            delete = function(_: string): (true) | (nil, Failure) return entry:delete() end,
+            archive = function(_: string): (true) | (nil, Failure) return entry:archive() end,
+          }),
       }
     end))
     local files <close> = assert(Directory.serve(tmp .. "/c", kept.at))

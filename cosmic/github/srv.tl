@@ -975,8 +975,7 @@ end
 
 --- The lines of `ctl` that are one mutation.
 local CHANGES <const>: {string: string} = {
-  ["state closed"] = "closePullRequest", ["state open"] = "reopenPullRequest",
-  draft = "convertPullRequestToDraft", ready = "markPullRequestReadyForReview",
+  closed = "closePullRequest", open = "reopenPullRequest", draft = "convertPullRequestToDraft", ready = "markPullRequestReadyForReview",
 }
 
 --- Returns the folder of the pull request `number`.
@@ -1025,20 +1024,33 @@ local function pull_folder(copy: Copy, name: string, repo: Github.Repository, nu
     end),
     ctl = Service.control(told(function(detail: Detail): string
       return (if detail.pull.open then "state open\n" else "state closed\n" end) .. (if detail.pull.draft then "draft\n" else "ready\n" end)
-    end), function(verb: string, rest: string): (true) | (nil, Failure)
-      local mutation = CHANGES[if rest == "" then verb else verb .. " " .. rest end]
-      if mutation ~= nil then return change(mutation) end
-      local done, why: true?, Failure? = nil, nil
-      if verb == "merge" and rest:find("^%x*$") ~= nil then
-        done, why = copy:merge(name, repo, number, rest)
-      elseif verb == "rerun" and rest == "" then
-        done, why = copy:rerun(name, repo, number)
-      else
-        return nil, Failure.new("use one of: state closed, state open, draft, ready, merge, merge COMMIT, rerun")
-      end
-      if done == nil then return nil, for_person(why!) end
-      return true
-    end),
+    end), {
+      state = function(value: string): (true) | (nil, Failure)
+        if value ~= "closed" and value ~= "open" then
+          return nil, Failure.new("use: state closed, or state open")
+        end
+        return change(CHANGES[value]!)
+      end,
+      draft = Service.bare(function(verb: string): (true) | (nil, Failure)
+        return change(CHANGES[verb]!)
+      end),
+      ready = Service.bare(function(verb: string): (true) | (nil, Failure)
+        return change(CHANGES[verb]!)
+      end),
+      merge = function(commit: string): (true) | (nil, Failure)
+        if commit:find("^%x*$") == nil then
+          return nil, Failure.new("use: merge, or merge COMMIT")
+        end
+        local done, why = copy:merge(name, repo, number, commit)
+        if done == nil then return nil, for_person(why) end
+        return true
+      end,
+      rerun = Service.bare(function(_: string): (true) | (nil, Failure)
+        local done, why = copy:rerun(name, repo, number)
+        if done == nil then return nil, for_person(why) end
+        return true
+      end),
+    }),
     event = event_file(function(): (Directory.Open) | (nil, Failure)
       return copy:watch({ [name] = repo }, number)
     end),
@@ -1124,7 +1136,8 @@ function GithubFiles.open(how?: GithubFiles.Options): (GithubFiles.Open) | (nil,
     if folder == nil then return nil, why end
     path = folder .. "/github.db"
   end
-  local db, unopened = Sqlite.open(path, { writable = true, mode = 0x180, wal = true, synchronous = "normal" })
+  -- A web page has no memory that two programs share, so only a database for one program can have a write-ahead log there.
+  local db, unopened = Sqlite.open(path, { writable = true, exclusive = true, busy_timeout_ns = Clock.seconds(5), mode = 0x180, wal = true, synchronous = "normal" })
   if db == nil then return nil, unopened end
   local version, old = db:migrate(STEPS)
   if version == nil then
