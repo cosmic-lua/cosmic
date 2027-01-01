@@ -11,7 +11,7 @@
 ---
 --- Plain 9P2000 ([`ninep.PLAIN`]), which Inferno calls Styx, is what the clients of Plan 9, of Inferno and of most Go
 --- programs speak. It has other types for an open and for what a file is, and its failures have only words. The server
---- answers it too. Our client does not ask for it.
+--- answers it too. cosmic's client does not ask for it.
 
 local type Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -133,7 +133,8 @@ local record ninep
     name: string
   end
 
-  --- What plain 9P2000 says of a file. In a Twstat, a field with all its bits set, or an empty string, is one that stays.
+  --- The attributes of a file in plain 9P2000. A Twstat leaves a field as it is if the field has all its bits set or is an
+  --- empty string.
   record Stat
     --- The kind and the number of the device: of use to a Plan 9 kernel alone.
     type: integer

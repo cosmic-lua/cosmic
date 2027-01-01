@@ -136,6 +136,8 @@ local function served(tmp: string, does: function(Peer, Held))
             return true
           end,
         }
+      elseif below == "broken" then
+        error("no answer")
       elseif below ~= nil and held.dirs[below] == true then
         return { names = function(): {string} return {} end }
       end
@@ -144,6 +146,9 @@ local function served(tmp: string, does: function(Peer, Held))
     local conn <close> = assert(Net.connect(directory.server!.listener.address))
     local peer: Peer = { conn = conn, frames = ninep.frames() }
     local version = peer:does(ninep.Tversion, { 65536, "9P2000" })
+    -- A name longer than a stat can hold three times ends nobody's connection.
+    assert(peer:does(ninep.Tattach, { 9, ninep.NOFID, ("g"):rep(30000), "" }):int(1) == ninep.QTDIR)
+    assert(#peer:stat(9).uid == 255)
     assert(version:int(1) == 65536 and version:str(2) == "9P2000")
     assert(peer:does(ninep.Tattach, { 0, ninep.NOFID, "glenda", "" }):int(1) == ninep.QTDIR)
     does(peer, held)
@@ -165,6 +170,10 @@ local function test_a_plain_client_reads_and_writes(tmp: string)
     local _ = peer:refused(ninep.Twrite, { 3, 0, "x" })
     assert(peer:walk(4, "user").type == ninep.Rwalk)
     assert(peer:refused(ninep.Topen, { 4, 1 }) == "Permission denied")
+    -- To empty a file is to write it.
+    for _, access in ipairs({ 0, 3 }) do
+      assert(peer:refused(ninep.Topen, { 4, access | ninep.OTRUNC }):find("writes", 1, true) ~= nil)
+    end
     assert(peer:refused(ninep.Topen, { 4, ninep.ORCLOSE }):find("removed", 1, true) ~= nil)
   end)
 end
@@ -172,7 +181,8 @@ end
 local function test_a_file_that_only_grows_takes_each_write_at_its_end(tmp: string)
   served(tmp, function(peer: Peer, held: Held)
     held.log = "0"
-    peer:open(1, 1 | ninep.OTRUNC, "log")
+    assert(peer:walk(1, "log").qids[1]!.type == ninep.QTAPPEND)
+    assert(peer:does(ninep.Topen, { 1, 1 | ninep.OTRUNC }):int(1) == ninep.QTAPPEND)
     local _ = peer:does(ninep.Twrite, { 1, 0, "a" })
     local _ = peer:does(ninep.Twrite, { 1, 0, "b" })
     assert(held.log == "0[a][b]", held.log)
@@ -248,6 +258,9 @@ local function test_a_plain_client_makes_renames_and_removes(tmp: string)
     assert(held.dirs["b"] == true and held.dirs["a"] == nil and peer:stat(1).name == "b")
     held.dirs["c"] = true
     assert(peer:refused(ninep.Twstat, { 1, changing("c", -1) }) == "File exists")
+    -- A name whose look fails can be in use.
+    assert(peer:refused(ninep.Twstat, { 1, changing("broken", -1) }):find("no answer", 1, true) ~= nil)
+    assert(held.dirs["b"] == true)
     local _ = peer:does(ninep.Tremove, { 1 })
     assert(held.dirs["b"] == nil)
     -- The fid goes, also if the file stays.

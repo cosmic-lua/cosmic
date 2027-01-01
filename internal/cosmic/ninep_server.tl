@@ -26,7 +26,7 @@ local type Tree = FileTree.Tree
 --- Linux's errnos that a reply needs.
 local ENOENT <const>, EIO <const>, EBADF <const>, ENOTDIR <const>, EINVAL <const>, EPROTO <const>, EOPNOTSUPP <const> = 2, 5, 9, 20, 22, 71, 95
 
---- What a plain client hears for ENOENT. The programs of Plan 9 and Inferno look for these words: Inferno's shell goes on to
+--- The words of ENOENT for a plain client. The programs of Plan 9 and Inferno look for these words: Inferno's shell goes on to
 --- its next directory of programs at them alone.
 local NOT_THERE <const> = "file does not exist"
 
@@ -96,16 +96,19 @@ local function changed_at(look: FileTree.Look): integer
   return look.modified or (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
 end
 
---- Returns what a plain client gets for `look`, of the file at `path` with the qid `qid`. `name` is its name for a client
---- of the user `user`.
+--- The most bytes of a user's name in a stat. A stat holds the name three times, and has to fit in a message.
+local USER_BYTES <const> = 255
+
+--- Returns the stat of a file with the qid `qid` that is as `look` says, by the name `name`, for a client of the user
+--- `user`.
 local function stat_of(name: string, qid: ninep.Qid, look: FileTree.Look, user: string): string
   local seconds = math.min(math.max(changed_at(look) // 1000000000, 0), 0xfffffffe)
   local kind = if look.kind == "dir" then ninep.DMDIR elseif look.grows == true then ninep.DMAPPEND else 0 end
-  local bits = if look.grows == true then ninep.QTAPPEND else 0 end
+  local owner = user:sub(1, USER_BYTES)
   return ninep.stat({
-    type = 0, dev = 0, qid = { type = qid.type | bits, version = qid.version, path = qid.path }, mode = kind | look.mode,
+    type = 0, dev = 0, qid = qid, mode = kind | look.mode,
     atime = seconds, mtime = seconds, length = if look.kind == "dir" then 0 else look.size end,
-    name = name, uid = user, gid = user, muid = user,
+    name = name, uid = owner, gid = owner, muid = owner,
   })
 end
 
@@ -144,6 +147,13 @@ local class Session
   ready: mut {Lane}
   idle: Poll.Notifier
   mut ended: boolean
+
+  --- Returns the qid of the file at `path`. A plain client sees in it that a file only grows.
+  function qid_of(self, path: string, look: FileTree.Look, version?: integer): ninep.Qid
+    local qid = qid_of(path, look, version)
+    if not self.plain or look.grows ~= true then return qid end
+    return { type = qid.type | ninep.QTAPPEND, version = qid.version, path = qid.path }
+  end
 
   function say(self, frame: string)
     self.out[#self.out + 1] = frame
@@ -243,7 +253,7 @@ local class Session
         end
         return
       end
-      local qid = qid_of(step!, look)
+      local qid = self:qid_of(step!, look)
       qids[#qids + 1], path = qid, step!
     end
     lane.path, lane.root, lane.tree, lane.user = path, from.root, tree, from.user
@@ -274,7 +284,7 @@ local class Session
       return
     end
     lane.path, lane.root, lane.tree, lane.user = path, path, tree, user
-    local qid = qid_of(path, look)
+    local qid = self:qid_of(path, look)
     self:reply(ninep.Rattach, message.tag, { qid.type, qid.version, qid.path })
   end
 
@@ -321,7 +331,7 @@ local class Session
     if look.steady then last_version = last_version % 0xffffffff + 1 end
     lane.reads_it, lane.writes_it = how.reads, how.writes
     lane.open, lane.version = open, if look.steady then last_version else 0 end
-    local qid = qid_of(path, look, lane.version)
+    local qid = self:qid_of(path, look, lane.version)
     self:reply(message.type + 1, message.tag, { qid.type, qid.version, qid.path, self.msize - ninep.HEAD })
   end
 
@@ -337,7 +347,7 @@ local class Session
       self:failed(message.tag, why!, errno!)
       return
     end
-    local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    local qid = self:qid_of(path, look, if open ~= nil then lane.version else 0 end)
     local now = changed_at(look)
     local seconds, ns = now // 1000000000, now % 1000000000
     self:reply(ninep.Rgetattr, message.tag, {
@@ -360,6 +370,10 @@ local class Session
       return
     end
     local writes, empties = access == 1 or access == 2, (mode & ninep.OTRUNC) ~= 0
+    if empties and not writes then
+      self:refuse(message.tag, EINVAL, "only an open that writes can empty a file")
+      return
+    end
     local only_grows = false
     if writes then
       local look, why, errno = tree:look(path)
@@ -424,7 +438,7 @@ local class Session
       return
     end
     local name = if path == lane.root then "/" else FileTree.name_of(path) end
-    local qid = qid_of(path, look, if open ~= nil then lane.version else 0 end)
+    local qid = self:qid_of(path, look, if open ~= nil then lane.version else 0 end)
     self:reply(ninep.Rstat, message.tag, { stat_of(name, qid, look, lane.user) })
   end
 
@@ -454,9 +468,13 @@ local class Session
         return
       end
       local to = stepped(FileTree.parent_of(path), name)!
-      local there, _, _ = tree:look(to)
+      local there, there_why, there_errno = tree:look(to)
       if there ~= nil then
         self:failed(tag, sys.errno_message(sys.EEXIST), sys.EEXIST)
+        return
+      elseif there_errno ~= sys.ENOENT then
+        -- Something can be there, and the rename would take its place.
+        self:failed(tag, there_why, there_errno)
         return
       end
       done, why, errno = tree:rename(path, to)
@@ -497,9 +515,11 @@ local class Session
       local made: mut {string} = {}
       for _, name in ipairs(sorted) do
         local its = stepped(path, name)!
-        -- One that is gone since the list is left out.
+        -- A name whose look fails is left out, as `list` does.
         local look, _, _ = tree:look(its)
-        if look ~= nil then made[#made + 1] = stat_of(name, qid_of(its, look), look, lane.user) end
+        if look ~= nil then
+          made[#made + 1] = stat_of(name, self:qid_of(its, look), look, lane.user)
+        end
       end
       lane.stats, lane.stats_read, lane.stats_bytes = made, 0, 0
     elseif at ~= lane.stats_bytes then
@@ -777,8 +797,9 @@ local class Session
     elseif lane.request == request then
       local kind = request.message.type
       local task = if worker ~= nil then worker.task else nil end
+      local access = request.message:int(2) & 3
       local only_looks = kind == ninep.Twalk or kind == ninep.Tread or kind == ninep.Tgetattr or kind == ninep.Treaddir or
-        kind == ninep.Tstat or ((kind == ninep.Tlopen or kind == ninep.Topen) and (request.message:int(2) & 3) == 0)
+        kind == ninep.Tstat or (kind == ninep.Tlopen and access == 0) or (kind == ninep.Topen and (access == 0 or access == 3))
       if only_looks and task ~= nil then task:cancel() end
       return
     end
