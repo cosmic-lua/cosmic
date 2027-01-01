@@ -84,13 +84,16 @@ local class Watched
         return false
       end
     end
-    if place ~= nil then self:drop(path) end
-    self.places[path] = { ids = ids, whole = whole }
-    self.count = self.count + 1
     for _, id in ipairs(ids) do
       local paths = self.paths[id] or {}
       paths[path] = true
       self.paths[id] = paths
+    end
+    self.places[path] = { ids = ids, whole = whole }
+    if place ~= nil then
+      self:release(place, path)
+    else
+      self.count = self.count + 1
     end
     return true
   end
@@ -101,9 +104,21 @@ local class Watched
     if place == nil then return end
     self.places[path] = nil
     self.count = self.count - 1
+    self:release(place, path)
+  end
+
+  --- Takes the numbers of `place` that `path` has no more out of the queue, unless another path has them.
+  function release(self, place: Place, path: string)
+    local now = self.places[path]
+    local keeps: mut {integer: boolean} = {}
+    if now ~= nil then
+      for _, id in ipairs(now.ids) do
+        keeps[id] = true
+      end
+    end
     for _, id in ipairs(place.ids) do
       local paths = self.paths[id]
-      if paths == nil then continue end
+      if paths == nil or keeps[id] == true then continue end
       paths[path] = nil
       if next(paths) == nil then
         self.paths[id] = nil

@@ -78,6 +78,22 @@ local function test_changes_of_a_plain_folder_are_told(given: string)
   end)
 end
 
+--- A folder that was only on the way to another one is watched as a whole once it is asked for itself.
+local function test_a_folder_on_the_way_is_asked_for_later(given: string)
+  local tmp = assert(sys.realpath(given))
+  assert(Fs.mkdirs(tmp .. "/a/b/c"))
+  cached(function(cache: cache_tree.Cache)
+    assert(cache:look(tmp .. "/a/b/c") ~= nil)
+    for _, folder in ipairs({ tmp .. "/a/b", tmp .. "/a", tmp }) do
+      assert(next(assert(cache:list(folder))) ~= nil)
+      for _, name in ipairs({ "one", "two" }) do
+        assert(Fs.write(folder .. "/" .. name, "x"))
+        soon(function(): boolean return assert(cache:list(folder))[name] ~= nil end)
+      end
+    end
+  end)
+end
+
 --- What is mounted or bound over a path changes the files there, and a volume tells of its own.
 local function test_changes_of_what_is_mounted_are_told(given: string)
   local tmp = assert(sys.realpath(given))

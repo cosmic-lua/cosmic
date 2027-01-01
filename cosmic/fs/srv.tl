@@ -21,6 +21,8 @@
 --- - A lock keeps out the programs of both computers. SQLite's locks are among them, so a database there can be used from
 ---   both, but not by the other program if the database is in WAL mode and a program here has it open.
 --- - A new file gets the permission bits that the umask of both programs leaves.
+--- - A mount with `cache` hears of each change that [`cosmic.watch`] would hear of here. What another machine changes on a network file
+---   system is not among them.
 --- - The other program cannot wait for a change of a file with [`cosmic.watch`], and a file that is open there keeps the path that it was opened by.
 --- @public
 
