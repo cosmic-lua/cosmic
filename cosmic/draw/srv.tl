@@ -106,6 +106,8 @@ local class Screen
   mut gone: function(id: string)
   --- The programs that draw, by id.
   acts: mut {string: Acts}
+  --- Whether the whole screen is gone.
+  mut over: boolean
 
   --- Gives the program `id` what the person did: a JSON object on one line, without a line break. Does nothing if the
   --- program is gone.
@@ -122,10 +124,18 @@ local class Screen
     if acts ~= nil then acts:close() end
   end
 
+  --- Tells every program that the screen is gone, also each one that wants to draw later.
+  function close(self)
+    self.over = true
+    for _, acts in pairs(self.acts) do
+      acts:close()
+    end
+  end
+
   --- Returns the files, for [`Directory.serve`], in a task of [`Poll.run`].
   function files(self): Service.At
     return clones.folder(README, function(id: string, keeps: clones.Keeps): clones.One
-      local its: Acts = { pieces = {}, over = false, came = Poll.notifier(), skip = nil }
+      local its: Acts = { pieces = {}, over = self.over, came = Poll.notifier(), skip = nil }
       self.acts[id] = its
       local stream = shared_stream.new(its)
       local drew = false
@@ -181,7 +191,7 @@ function Draw.screen(): Draw.Screen
   return {
     draws = function(_: string, _: {string}) error("draw: nothing shows this screen") end,
     gone = function(_: string) end,
-    acts = {},
+    acts = {}, over = false,
   }
 end
 

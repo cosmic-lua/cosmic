@@ -320,3 +320,38 @@ local function test_programs_commands_and_services_as_files(tmp: string)
     end
   end)
 end
+
+--- The first program is given by words. Its machine has only what is drawn on its output, and ends with its status.
+local function test_the_first_program_comes_by_words(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local function start(script: string): (Child.Handle, Stream.Lines)
+    local started = Test.cosmic({ "machine", "disk.db", "sh", "-c", script },
+      { cwd = tmp, stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local child = assert(Child.start(started.argv, started.options))
+    return child, Stream.lines(assert(child.stdout_stream))
+  end
+  local draws = [[{ read id; echo '{"kind":"ready"}' > /dev/draw/$id/data; cat /dev/draw/$id/data; echo stored; } < /dev/draw/new; ]]
+  local child, lines = start("pwd; " .. draws .. "exit 3")
+  local _ <close> = child
+  local line = lines:next()
+  assert(line is string, "it drew nothing")
+  local id = assert(line:match('^{"id":"(%w+)","draw":{"kind":"ready"}}$'), line)
+  assert(assert(child.stdin_stream):write(('{"id":"%s","act":{"n":1,"data":null}}\n'):format(id)))
+  -- The program reads the end, and goes on to its own.
+  assert(assert(child.stdin_stream):close())
+  assert(lines:next() == ('{"id":"%s","eof":true}'):format(id))
+  assert(lines:next() == false)
+  local result = assert(child:wait())
+  assert(result.code == 3, result.stderr)
+  assert(result.stderr!:find("^/machine\n{.*\"n\":1.*}\nstored\n$") ~= nil, result.stderr)
+  -- One that draws nothing ends with the client, and so does one whose client says what is no act.
+  local silent, _ = start("sleep 1000")
+  local _ <close> = silent
+  assert(assert(silent.stdin_stream):close())
+  assert(assert(silent:wait()).code == 128 + sys.SIGKILL)
+  local wrong, _ = start("sleep 1000")
+  local _ <close> = wrong
+  assert(assert(wrong.stdin_stream):write('{"id":"1","start":{"words":["sh"]}}\n'))
+  local refused = assert(wrong:wait())
+  assert(refused.code == 5 and refused.stderr!:find("a line of the client", 1, true) ~= nil, refused.stderr)
+end

@@ -40,10 +40,13 @@
 --- its environment. The machine ends when its request stream ends. All running programs end with the machine, except
 --- processes left in the background by a shell on this computer.
 ---
+--- A client that only shows what programs draw needs none of this but `draw`, `act` and `eof`: [`Machine.host`] starts its first program.
+---
 --- To run commands of this computer from another one, or by files, see [`cosmic.child.srv`].
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local type Draw = require("cosmic.draw.srv")
@@ -59,6 +62,14 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
 local record Machine
+  --- What the person did, for a program that draws: a line that [`Machine.host`] reads.
+  record Act
+    --- The program's id, which each line that it draws has.
+    id: string
+    --- A JSON object.
+    act: any
+  end
+
   --- A program to start.
   record Start
     --- The words after `cosmic`.
@@ -167,11 +178,16 @@ local record Machine
 
 end
 
+local ACT <const> = Shape.record_of("Machine.Act")
+
 local REQUEST <const> = Shape.record_of("Machine.Request")
 
 --- Maximum bytes buffered per output for a client that stops reading, beyond what is already in flight. This holds
 --- back a flooding program so a signal takes effect soon.
 local AHEAD <const> = 1 << 16
+
+--- How long the first program may go on once its client is gone.
+local GRACE_NS <const> = Clock.seconds(5)
 
 --- The exit status of a program that cannot start, as in a shell.
 local CANNOT_START <const> = 126
@@ -201,6 +217,19 @@ local function tried(asks: function(): (true) | (nil, Failure)): (true) | (nil, 
   local trouble = troubles[1]
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Lets `screen` show what programs draw as lines of [`Machine.Event`], which `send` takes.
+local function shows(screen: Draw.Screen, send: function(lines: string))
+  screen.draws = function(id: string, drawn: {string})
+    local events: mut {string} = {}
+    for i, line in ipairs(drawn) do
+      -- The line is JSON already, and can be long.
+      events[i] = '{"id":"' .. id .. '","draw":' .. line .. "}\n"
+    end
+    send(table.concat(events))
+  end
+  screen.gone = function(id: string) send('{"id":"' .. id .. '","eof":true}\n') end
 end
 
 local class Kernel
@@ -397,17 +426,7 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factot
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
     local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, own = own, screen = screen, refusing = nil }
-    if screen ~= nil then
-      screen.draws = function(id: string, drawn: {string})
-        local events: mut {string} = {}
-        for i, line in ipairs(drawn) do
-          -- The line is JSON already, and can be long.
-          events[i] = '{"id":"' .. id .. '","draw":' .. line .. "}\n"
-        end
-        kernel:send(table.concat(events))
-      end
-      screen.gone = function(id: string) kernel:tell({ id = id, eof = true }) end
-    end
+    if screen ~= nil then shows(screen, function(text: string) kernel:send(text) end) end
     -- If this task is killed, only this ends the keys, whose tasks would go on.
     local _ <close> = Defer.new(function()
       local keys = kernel.keys
@@ -436,6 +455,76 @@ function Machine.serve(input: Stream.Reader, output: Stream.Writer, own?: Factot
   local trouble = lines:failure()
   if trouble ~= nil then return nil, trouble end
   return true
+end
+
+--- Gives `screen` each line of `input` ([`Machine.Act`]), until `input` ends.
+local function hears(input: Stream.Reader, screen: Draw.Screen): (true) | (nil, Failure)
+  local lines = Stream.lines(input, math.maxinteger)
+  for line in lines:each() do
+    -- It can hold a null, which its program must get.
+    local act, unread = Shape.decode_into(line, ACT.spec, { null_value = Json.null })
+    if act == nil then return nil, Failure.within(unread, "a line of the client") end
+    local text, unsaid = Json.encode_any(act.act)
+    if text == nil then return nil, unsaid end
+    if text:sub(1, 1) ~= "{" then
+      return nil, Failure.new("a line of the client: act is a JSON object")
+    end
+    screen:act(act.id, text)
+  end
+  local trouble = lines:failure()
+  if trouble ~= nil then return nil, trouble end
+  return true
+end
+
+--- Hosts `cosmic` with `words` for a client that shows a person what is drawn at `screen`, and returns its exit
+--- status, as a shell has it. The program reads nothing from its standard input, and what it writes goes to the standard
+--- error of this process. It starts others by itself, or through `/cmd` ([`cosmic.child.srv`]).
+---
+--- `output` gets a line for each message that a program draws, and one when such a program is gone. Each line of `input` is what the
+--- person did ([`Machine.Act`]):
+---
+---     {"id": "k3f9a2xq", "draw": {"kind": "tag", "text": "home.md Get"}}
+---     {"id": "k3f9a2xq", "act": {"path": "page/ctl", "data": "press Newcol"}}
+---     {"id": "k3f9a2xq", "eof": true}
+---
+--- When `input` ends, the screen is gone: each program that draws reads the end, and can store its state. The first program has 5 seconds to
+--- end then, or none if nothing draws. Returns nil and a [`Failure`] if the program cannot start, or if `input` fails or has
+--- another line. The streams must wait as those of [`Machine.serve`] do. On Linux this process can no longer be dumped or traced by its
+--- user from then on ([`sys.dumpable`]).
+function Machine.host(input: Stream.Reader, output: Stream.Writer, words: {string}, screen: Draw.Screen): (integer) | (nil, Failure)
+  local _, _ = sys.dumpable(0)
+  local argv, env, fds = Proc.relaunch_command(words, Env.all(), nil, false)
+  if argv == nil then return nil, env end
+  local turn = Poll.lock("machine: outside a task")
+  shows(screen, function(text: string)
+    if turn:acquire() == nil then return end
+    local _ <close> = Defer.new(function() turn:release() end)
+    -- A client that is gone ends `input` too.
+    local _, _ = output:write(text)
+  end)
+  local started, unstarted = Child.start(argv, {
+    env = env, fds = fds, timeout_ns = Child.FOREVER, ends_with_parent = true, stdin = "null", stdout = 2, stderr = "inherit",
+  })
+  if started == nil then return nil, unstarted end
+  local child <close> = started
+  local trouble: Failure? = nil
+  local hearing = Poll.spawn(function()
+    local heard, why = hears(input, screen)
+    if heard == nil then trouble = why end
+    local draws = next(screen.acts) ~= nil
+    screen:close()
+    if draws then local _, _ = Clock.sleep(GRACE_NS) end
+    local _, _ = child:stop(sys.SIGKILL)
+  end)
+  local result, why = child:wait()
+  Poll.shielded(function()
+    hearing:cancel()
+    ended(hearing)
+  end)
+  local unheard = trouble
+  if unheard ~= nil then return nil, unheard end
+  if result == nil then return nil, why end
+  return Child.shell_status(result)
 end
 
 return Machine

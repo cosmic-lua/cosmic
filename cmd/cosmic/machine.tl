@@ -291,14 +291,14 @@ local function serve_keys(path: string, key: string?, requests: Requests): (true
 end
 
 local function run(read: verb_spec.Read): integer
-  local file, given = read.line.words[1], read.line.words[2]
-  if given ~= nil then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes one file, given also " .. bare.shown(given))
-  end
+  local file, program = read.line.words[1], read.line.rest or {}
   local encrypted = read.line.set["--encrypted"] == true
   local keys_file = read.line.values["--keys"]
-  if keys_file ~= nil and (file ~= nil or read.line.values["--listen"] ~= nil or read.line.integers["--page"] ~= nil) then
-    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys serves no machine: give it no disk, --listen or --page")
+  if keys_file ~= nil and (file ~= nil or read.line.integers["--page"] ~= nil) then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--keys serves no machine: give it no disk and no --page")
+  end
+  if #program > 0 and read.line.integers["--page"] ~= nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--page runs no program here: give it no words after the file")
   end
   if encrypted and file == nil and keys_file == nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk, or --keys")
@@ -366,6 +366,7 @@ local function run(read: verb_spec.Read): integer
   -- A signal ends the programs first, and then this one.
   local guard <close> = assert(Signal.guard())
   local troubles: mut {Failure} = {}
+  local status: integer = bare.ok
   Poll.run(function()
     shares:open()
     local _ <close> = Defer.new(function() shares:close() end)
@@ -377,6 +378,15 @@ local function run(read: verb_spec.Read): integer
       if drawn ~= nil then drawn:close() end
     end)
     local serving = Poll.spawn(function()
+      if #program > 0 then
+        local code, why = Machine.host(requests, events, program, screen)
+        if code == nil then
+          troubles[#troubles + 1] = why
+        else
+          status = code
+        end
+        return
+      end
       local ok, why = Machine.serve(requests, events, shares.keys, screen)
       if ok == nil then troubles[#troubles + 1] = why end
     end)
@@ -390,7 +400,7 @@ local function run(read: verb_spec.Read): integer
     watching:cancel()
   end)
   local why = troubles[1]
-  if why == nil then return 0 end
+  if why == nil then return status end
   if guard:count() > 0 then return bare.undone end
   return undone(why)
 end
@@ -399,7 +409,7 @@ verb.spec = {
   name = "machine",
   parsed = run,
   bare = true,
-  exits = "`machine` writes its events to standard output and exits 0 when its input ends, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
+  exits = "`machine` writes its events to standard output and exits 0 when its input ends, with the status of its first program if it is given one, or with `--page` when a signal arrives, 5 when that fails, and 2 for a command line it refuses.",
   passthrough = "it serves until its client's stream ends, and its events are those of the programs it runs",
   guide = "none: a user interface starts it, not a person",
   tests = { "cmd.cosmic.machine_tool_test", "cmd.cosmic.machine_keys_tool_test", "cmd.cosmic.machine_page_tool_test" },

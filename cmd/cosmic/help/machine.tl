@@ -6,6 +6,10 @@
 --- have it at `/machine`, their home and the directory they start in. Without a file, they have the files of the
 --- directory where the machine was started.
 ---
+--- If words follow the file, they are the first program: `cosmic machine home.db windows.tl` runs `cosmic windows.tl`, and ends
+--- with its status. Then standard output has only what programs draw, and standard input what the person does there
+--- ([`Machine.host`]). What the first program writes goes to standard error.
+---
 --- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
 --- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
@@ -52,15 +56,29 @@
 
 local Flags = require("cosmic.flags")
 
+--- Returns the index of the first word after the file, for the first program. Returns nil if there is none.
+local function own_words(argv: {string}, from: integer): integer?
+  local slot = from
+  while argv[slot] ~= nil and argv[slot]!:sub(1, 1) == "-" do
+    local word = argv[slot]!
+    slot = slot + (if word == "--encrypted" or word:find("=", 1, true) ~= nil then 1 else 2 end)
+  end
+  local first = argv[slot + 1]
+  if first == nil or (first:sub(1, 1) == "-" and first ~= "--") then return nil end
+  return if first ~= "--" then slot + 1 elseif argv[slot + 2] ~= nil then slot + 2 else nil end
+end
+
 local command: Flags.Command = {
   about = "run programs for a client, by messages",
-  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file>]",
+  usage = "[--encrypted] [--page <port> [--site <url>] [--service <name>]...] [--keys <file>] [<file> [<word>...]]",
   examples = {
     { line = "", about = "serve one client over standard input and output" },
     { line = "home.db", about = "the same, with the files of the machine in home.db" },
+    { line = "home.db windows.tl", about = "run windows.tl there, and show what it draws" },
     { line = "--page 8100", about = "give the page of use.cosmic.as at http://localhost:8100" },
     { line = "--page 8100 --service notes", about = "the same, and the page has the service notes at /n/notes" },
   },
+  rest = own_words,
   spec = {
     ["--encrypted"] = { about = "the file is encrypted: its key is the first 32 bytes of standard input" },
     ["--keys"] = { value = "file", about = "serve the keys in this database to a web page, and run no programs" },
