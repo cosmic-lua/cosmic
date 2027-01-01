@@ -435,6 +435,15 @@ local function check_key(key: string, of: string)
   if type(key) ~= "string" or #key ~= 32 then error("sqlite: " .. of .. ": key is 32 bytes", 3) end
 end
 
+--- Returns `path` from the root. A current directory that another program serves is asked for here, where the task can wait.
+--- SQLite's call cannot, and fails while another task sends to that program.
+local function from_root(path: string): string
+  if path == "" or path:sub(1, 1) == "/" then return path end
+  local here, _, _ = sys.getcwd()
+  if here == nil then return path end
+  return (if here == "/" then "" else here end) .. "/" .. path
+end
+
 --- Number of temporary names [`Handle.snapshot`] has tried in this process, included in the next name.
 local snapshots = 0
 
@@ -1356,7 +1365,7 @@ local class Handle
     end
     -- SQLite treats a name starting with `file:` as a URI on a handle opened with URIs (such as `immutable`).
     -- Prefixing `./` keeps it a file path.
-    local named = if path:sub(1, 5) == "file:" then "./" .. path else path end
+    local named = from_root(if path:sub(1, 5) == "file:" then "./" .. path else path end)
     local temporary = ""
     local fd: integer? = nil
     local errno = 0
@@ -2117,14 +2126,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     end
   end
   local defensive = not (opts ~= nil and opts.defensive == false)
-  -- A current directory that another program serves is asked for here, where the task can wait. SQLite's call cannot, and
-  -- fails while another task sends to that program.
-  local whole = path
-  if path ~= "" and path ~= ":memory:" and path:sub(1, 1) ~= "/" then
-    local here, _, _ = sys.getcwd()
-    if here ~= nil then whole = (if here == "/" then "" else here end) .. "/" .. path end
-  end
-  local opened = sqlite.open_result(whole, writable, immutable, create, defensive, key)
+  local opened = sqlite.open_result(if path == ":memory:" then path else from_root(path) end, writable, immutable, create, defensive, key)
   if opened.code ~= OK then
     return nil, open_refusal(opened, path, writable == true, create ~= false)
   end

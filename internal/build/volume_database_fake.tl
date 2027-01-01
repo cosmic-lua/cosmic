@@ -46,6 +46,7 @@ local function beside(path: string)
       -- By a name that the current directory, which the tasks use too, completes.
       local again <close> = assert(Sqlite.open(path))
       assert(volume_database_play.answer(again, "SELECT min(t) AS t FROM a") == "one")
+      assert(db:snapshot(path .. ".copy", { replace = true }))
     until writing == 0
     assert(met > 3)
   end)
