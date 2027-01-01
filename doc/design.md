@@ -204,7 +204,8 @@ function in a coroutine and yields on a wait. `cosmic_wasm_start` and
 reads what it waits for from `cosmic_wasm_waiting`
 ([`core/wasm/entry.c`]). [`cosmic.poll`] can wait this way in the main
 function and in its own tasks. In another coroutine, or under a C call,
-it raises. A host without this mechanism calls `_start`, where a wait
+the host pauses the program with JSPI or holds its worker, and the wait
+raises where the host can do neither. A host without this mechanism calls `_start`, where a wait
 blocks.
 
 [`core/wasm/host.mjs`] is the host for a web worker and for Node. A

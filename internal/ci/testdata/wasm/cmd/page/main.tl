@@ -225,6 +225,31 @@ local function waits_held(): integer
     end
   end)
   held()
+  -- A signal that a guard holds ends such a wait.
+  local again, its_env, its_fds, its_cwd = Proc.relaunch_command({ "waits for a signal" })
+  assert(again ~= nil, tostring(its_env))
+  local waits <close> = assert(Child.start(again,
+    { stdout = "stream", env = its_env, fds = its_fds, cwd = its_cwd, timeout_ns = Clock.seconds(20) }))
+  for line in Stream.lines(assert(waits.stdout_stream)):each() do
+    print(line)
+    if line == "waits" then
+      assert(Clock.sleep(Clock.ms(20)))
+      assert(waits:stop(sys.SIGTERM))
+    end
+  end
+  assert(waits:wait())
+  return 0
+end
+
+--- Holds a signal, in a wait as those of [`waits_held`] that nothing else would end.
+local function waits_for_a_signal(): integer
+  local guard <close> = assert(Signal.guard())
+  local silent = assert(sys.pipe())
+  print("waits")
+  coroutine.wrap(function()
+    print("woken " .. tostring(assert(sys.poll({ silent.reader }, { sys.POLLIN }, -1))[1]))
+  end)()
+  print("by " .. tostring(guard:release()!))
   return 0
 end
 
@@ -1471,6 +1496,7 @@ local function main(words: {string}): integer
   if word == "halfway" then return stops_halfway() end
   if word == "counts" then return counts() end
   if word == "waits held" then return waits_held() end
+  if word == "waits for a signal" then return waits_for_a_signal() end
   if word == "turns" then return two_writers() end
   if word == "turn" then
     local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))

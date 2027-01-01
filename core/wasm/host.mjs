@@ -489,8 +489,11 @@ function seat() {
       said.setUint32(4, fds.length, true);
       said.setBigInt64(8, until === Infinity ? -1n : BigInt(Math.ceil(Math.max(0, until - now()) * 1e6)), true);
       fds.forEach(([fd, events], i) => { said.setInt32(16 + 8 * i, fd, true); said.setInt16(20 + 8 * i, events, true); });
-      // A machine that is saved ends a program that waits here, but not at once.
-      if (asked('wait', [], 16 + size, 16 + size) === saves) Atomics.wait(idle, 0, 0, 5);
+      const broken = asked('wait', [], 16 + size, 16 + size);
+      // TODO: a program that waits here cannot be saved, as its C stack is in no image: a save ends it after SAVE_MS.
+      if (broken === saves) Atomics.wait(idle, 0, 0, 5);
+      // A signal that a guard holds, as poll(2) says it.
+      else if (broken) return broken;
     }
   };
   /** Most of what a program asks is to read somewhere in a file, so the seek waits for the read, which for the program's own database needs no host. */
@@ -2041,7 +2044,7 @@ export class Host {
     if (shared.spares.length === 0) shared.spares.push(made());
     const flags = new Int32Array(memory, 0, 8), words = new BigInt64Array(memory, 32, 12), theirs = new Uint8Array(memory, 128), ours = new Uint8Array(theirs.length);
     const calls = this.calls(), names = Object.keys(SHAPES), list = all => all.map(word => encoder.encode(word + '\0'));
-    const one = this.measured, idle = async wait => { const began = performance.now(); await wait; one.idle += performance.now() - began; };
+    const one = this.measured, idle = async wait => { const began = performance.now(); const said = await wait; one.idle += performance.now() - began; return said; };
     let asks, again = false;
     this.memory = {buffer: ours.buffer};
     this.leases = new Int32Array(new SharedArrayBuffer(4 * LEASE.most));
@@ -2072,7 +2075,7 @@ export class Host {
           if (sought) sought.at = Number(words[11]);
           for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
           try {
-            const came = name === 'wait' ? idle(this.wait(0)).then(() => shared.saving ? SAVES : E.OK) : name === 'settle' ? E.OK : calls[name](...values);
+            const came = name === 'wait' ? idle(this.wait(0)).then(signalled => shared.saving ? SAVES : signalled ? E.INTR : E.OK) : name === 'settle' ? E.OK : calls[name](...values);
             if (name === 'fd_advise') flags[7] = this.leased;
             if (name === 'path_open') flags[6] = came === E.OK && shared.own && !shared.flags[0] && this.descriptors.get(new DataView(ours.buffer).getUint32(values.at(-1), true)).node?.bytes === shared.own ? 1 : 0;
             if (came.then) { shared.owed = true; came.then(answer).catch(failed); } else answer(came);
@@ -2372,7 +2375,7 @@ export class Host {
     return this.waits(list, timeout < 0n ? Infinity : performance.now() + Number(timeout) / 1e6, fds !== 0, moved);
   }
   /** Waits until one of `list` is ready, each a descriptor and what is asked of it, or until the time `until`. `hears` says that a signal which a guard
-   *  of the program holds ends the wait too, as it does poll(2)'s, and no sleep, which has no descriptors. */
+   *  of the program holds ends the wait too, as it does poll(2)'s, and no sleep, which has no descriptors. Returns whether one did. */
   async waits(list, until, hears, moved = () => false) {
     this.broken = false;
     const came = this.stamp, woken = () => hears && this.stamp !== came;
@@ -2384,8 +2387,9 @@ export class Host {
     for (;;) {
       let left = until - performance.now();
       this.left = woken() ? 0 : left === Infinity ? null : Math.max(0, left);
-      if (this.stopped || this.shared.saving || moved() || woken() || this.ready(list)) return;
-      if (left <= 0) return;
+      if (this.stopped || this.shared.saving || moved() || this.ready(list)) return false;
+      if (woken()) return true;
+      if (left <= 0) return false;
       // Nothing tells of a socket that has sent its bytes, so that is asked for.
       if (list.some(([fd, events]) => (events & POLL_OUT) && this.descriptors.get(fd)?.open)) left = Math.min(left, 10);
       await new Promise(resolve => {
@@ -2895,9 +2899,10 @@ export class Host {
         };
         if (!look() && asks.length > 0 && !this.shared.worker && left() > 0) {
           if (!this.pauses) refuse(E.DEADLK);
-          return this.waits(asks.map(({fd, tag}) => [fd, tag === 1 ? POLL_IN : POLL_OUT]), performance.now() + left(), false).then(() => {
+          return this.waits(asks.map(({fd, tag}) => [fd, tag === 1 ? POLL_IN : POLL_OUT]), performance.now() + left(), true).then(signalled => {
             if (this.stopped) throw this.stopped;
-            if (!look() && first) events.push(late());
+            if (!look() && signalled) refuse(E.INTR);
+            if (events.length === 0 && first) events.push(late());
             answer();
           });
         }
