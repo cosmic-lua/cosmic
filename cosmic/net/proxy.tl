@@ -5,7 +5,8 @@
 --- [`Proxy.through`], or [`Net.dial`] if its environment names the proxy.
 ---
 ---     local function dial(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
----       return Net.dial(host, port, { timeout_ns = timeout_ns })
+---       -- The environment can name this very proxy.
+---       return Net.dial(host, port, { timeout_ns = timeout_ns, proxy = false })
 ---     end
 ---     assert(Net.serve{
 ---       listeners = { Net.tcp("127.0.0.1", 1080) },

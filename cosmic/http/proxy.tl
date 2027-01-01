@@ -1,8 +1,7 @@
 --- Internal: chooses the proxy named by the environment for a request, or for a dial of [`Net.dial`], and tunnels through
---- it. Selection follows
---- curl's rules: `http_proxy` (lower case only, because a CGI server sets HTTP_PROXY from a request header) or
---- `https_proxy`, then `all_proxy`. `no_proxy` lists hosts that connect directly. An http or https proxy tunnels with
---- CONNECT, and a SOCKS5 proxy uses its own request.
+--- it. Selection follows curl's rules: `http_proxy` (lower case only, because a CGI server sets HTTP_PROXY from a request
+--- header) or `https_proxy`, then `all_proxy`. `no_proxy` lists hosts that connect directly. An http or https proxy tunnels
+--- with CONNECT, and a SOCKS5 proxy uses its own request.
 --- @tree
 
 local Clock = require("cosmic.clock")
@@ -314,7 +313,7 @@ local class Opening
   end
 end
 
---- Returns what a failure at `proxy` begins with.
+--- Returns the prefix of a failure message for `proxy`.
 local function where(proxy: Proxy.Chosen): string
   return ("the proxy at %s port %d, which %s names"):format(proxy.host, proxy.port, proxy.variable)
 end

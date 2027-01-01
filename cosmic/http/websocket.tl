@@ -828,7 +828,7 @@ local record DialOptions
   --- [`Net.DialOptions.public_only`]). Redirects are never followed, so only this one connection is checked.
   public_only?: boolean
   --- Whether [`WebSocket.connect`] uses the system's own network, even if another program serves `/net` (see
-  --- [`Net.DialOptions.direct`]).
+  --- [`Net.DialOptions.direct`]). The environment's proxy is still used.
   direct?: boolean
 end
 

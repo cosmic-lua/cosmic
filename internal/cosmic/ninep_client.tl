@@ -11,6 +11,7 @@
 --- mounted that another program than cosmic serves.
 
 local Clock = require("cosmic.clock")
+local Connection = require("internal.cosmic.connection")
 local Defer = require("cosmic.defer")
 local type Failure = require("cosmic.failure")
 local FileTree = require("internal.cosmic.file_tree")
@@ -77,12 +78,14 @@ local function is_busy(server: integer): boolean
   return alive or errno ~= sys.ESRCH
 end
 
---- The bytes of a socket, or of a WebSocket that a browser has.
+--- The bytes of a socket, of a WebSocket that a browser has, or of a connection through a proxy's TLS.
 local class Plain is Wire
   conn: Net.Conn
   fd: integer
 
   function take(self): string | false
+    -- The descriptor has the proxy's TLS records.
+    if self.conn.fd < 0 then return Connection.take(self.conn) end
     local data, _, errno = sys.read(self.fd, CHUNK)
     if data ~= nil then return if data == "" then false else data end end
     return if errno == sys.EAGAIN or errno == sys.EINTR then "" else false end
@@ -98,7 +101,7 @@ local class Plain is Wire
 end
 
 local function plain(conn: Net.Conn): Wire
-  local wire: Plain = { conn = conn, fd = conn.fd }
+  local wire: Plain = { conn = conn, fd = assert(Connection.descriptor(conn)) }
   return wire
 end
 

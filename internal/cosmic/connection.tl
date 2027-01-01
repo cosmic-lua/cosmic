@@ -386,13 +386,20 @@ local class SocketConn is Duplex
 
   --- Internal: reads as [`Connection.take`] does.
   function take(self): string | false
-    if not self.open or self.carrier ~= nil or self.read_failure ~= nil then return false end
+    if not self.open or self.read_failure ~= nil then return false end
+    local carrier = self.carrier
+    if carrier ~= nil and not (carrier is SocketConn) then return false end
     local session = self.session
-    if session ~= nil then
+    while session ~= nil do
       local data, _, stop = session:read(DEFAULT_READ)
       if data ~= nil then return data end
-      return if stop == tls.READ or stop == tls.WRITE then "" else false end
+      if stop ~= tls.READ and stop ~= tls.WRITE then return false end
+      if carrier == nil or stop == tls.WRITE then return "" end
+      local more = carrier:take()
+      if more == false or more == "" then return more end
+      session:feed(more)
     end
+    if carrier ~= nil then return carrier:take() end
     local data, _, errno = sys.read(self.fd, DEFAULT_READ)
     if data ~= nil then return if data == "" then false else data end end
     return if errno == raw.EAGAIN or errno == sys.EINTR then "" else false end
@@ -1008,7 +1015,8 @@ local record Connection
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
 
-  --- Returns the descriptor to wait on for `stream`, or nil if `stream` is no connection of this module, or has none.
+  --- Returns the descriptor to wait on for `stream`, which is that of its carrier if it is over another connection, or nil if
+  --- `stream` is no connection of this module, or has none.
   descriptor: function(stream: Stream.Duplex): integer?
 
   --- Returns what has come on a `stream` that has a descriptor, "" if nothing has, or false at the end. It never waits,
@@ -1067,8 +1075,10 @@ function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?)
 end
 
 function Connection.descriptor(stream: Stream.Duplex): integer?
-  if not (stream is SocketConn) or stream.fd < 0 then return nil end
-  return stream.fd
+  if not (stream is SocketConn) then return nil end
+  if stream.fd >= 0 then return stream.fd end
+  local carrier = stream.carrier
+  return if carrier ~= nil then Connection.descriptor(carrier) else nil end
 end
 
 function Connection.take(stream: Stream.Duplex): string | false

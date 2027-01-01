@@ -11,25 +11,15 @@ local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
+local ProxyEnv = require("internal.build.proxy_env_fixture")
 local Test = require("cosmic.test")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
 
---- Every variable that names a proxy, or the hosts that need none.
-local VARIABLES <const> = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" }
-
 local certs = TlsFixture.certs
 
---- Runs `call` with the variables of `set` alone naming proxies.
-local function with(set: {string:string}, call: function(), from?: integer)
-  local name = VARIABLES[from or 1]
-  if name == nil then
-    call()
-    return
-  end
-  assert(Env.with(name, set[name], function() with(set, call, (from or 1) + 1) end))
-end
+local with = ProxyEnv.with
 
 --- What a proxy of the test's does and saw.
 local record Asked
@@ -462,7 +452,7 @@ local function test_bytes_a_proxy_sends_after_its_answer_are_not_the_origins()
     asked.refusal = "HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil"
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()
       local got, why = get("https://node.a.test/")
-      -- They are no TLS.
+      -- The bytes reach the TLS handshake, which refuses them.
       assert(got == nil and tostring(why):find("node.a.test port 443 failed", 1, true) ~= nil, tostring(why))
     end)
     asked.refusal = ("HTTP/1.1 103 Early Hints\r\n\r\n"):rep(200)

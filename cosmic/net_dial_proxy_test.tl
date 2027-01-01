@@ -8,7 +8,10 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local NetProxy = require("cosmic.net.proxy")
+local NetSrv = require("cosmic.net.srv")
 local Poll = require("cosmic.poll")
+local ProxyEnv = require("internal.build.proxy_env_fixture")
+local Router = require("cosmic.net.router")
 local Server = require("cosmic.http.server")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -16,26 +19,15 @@ local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 local WebSocket = require("cosmic.http.websocket")
 
-Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
-
---- Every variable that names a proxy, or the hosts that need none.
-local VARIABLES <const> = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } }, requires = { "unix_socket" } }
 
 local WITHIN <const> = Clock.seconds(20)
 
---- Runs `call` with the variables of `set` alone naming proxies.
-local function with(set: {string:string}, call: function(), from?: integer)
-  local name = VARIABLES[from or 1]
-  if name == nil then
-    call()
-    return
-  end
-  assert(Env.with(name, set[name], function() with(set, call, (from or 1) + 1) end))
-end
+local with = ProxyEnv.with
 
 --- Runs `call` in a run with the address of a proxy, `HOST:PORT`, that leads to `origin` for each host but
---- "refused.test", and with the targets that it was asked for.
-local function proxied(origin: integer, call: function(at: string, asked: {string}))
+--- "refused.test", and with the targets that it was asked for. The proxy is over TLS with `certs`, if they are given.
+local function proxied(origin: integer, call: function(at: string, asked: {string}), certs?: Tls.Certs)
   local asked: mut {string} = {}
   local function dial(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     asked[#asked + 1] = host .. " " .. tostring(port)
@@ -43,9 +35,10 @@ local function proxied(origin: integer, call: function(at: string, asked: {strin
     return Net.connect(Net.tcp("127.0.0.1", origin), { timeout_ns = timeout_ns })
   end
   Net.with_loopback(function(conn: Net.Conn)
+    if certs ~= nil and not conn:serve_tls(certs) then return end
     NetProxy.serve(conn, { dial = dial, password = "sesame" })
   end, function(port: integer)
-    call("cosmic:sesame@127.0.0.1:" .. tostring(port), asked)
+    call("cosmic:sesame@" .. (if certs ~= nil then "localhost:" else "127.0.0.1:" end) .. tostring(port), asked)
   end)
 end
 
@@ -84,6 +77,34 @@ local function test_a_dial_goes_through_each_kind_of_proxy()
         greets(assert(Net.dial("files.test", 564, { timeout_ns = WITHIN, addresses = { "192.0.2.7" } })))
         assert(asked[3] == "192.0.2.7 564", asked[3])
       end)
+    end)
+  end)
+end
+
+local function test_a_dial_goes_through_a_proxy_over_tls()
+  greeting(function(port: integer)
+    proxied(port, function(at: string, asked: {string})
+      assert(Env.with("SSL_CERT_FILE", "testdata/tls/ca.pem", function()
+        with({ https_proxy = "https://" .. at }, function()
+          greets(assert(Net.dial("files.test", 564, { timeout_ns = WITHIN })))
+        end)
+      end))
+      assert(asked[1] == "files.test 564", asked[1])
+    end, TlsFixture.certs())
+  end)
+end
+
+local function test_the_files_of_net_dial_through_the_proxy(tmp: string)
+  greeting(function(port: integer)
+    local _files <close> = assert(Directory.serve(tmp .. "/net", NetSrv.tree(Router.new({}))))
+    proxied(port, function(at: string, asked: {string})
+      with({ https_proxy = "http://" .. at }, function()
+        local ctl, why = sys.open(tmp .. "/net/tcp/clone", sys.O_RDWR, 0)
+        if ctl == nil then error(why) end
+        assert(sys.write(ctl, "connect files.test!564"))
+        assert(sys.close(ctl))
+      end)
+      assert(asked[1] == "files.test 564", asked[1])
     end)
   end)
 end
@@ -157,7 +178,7 @@ end
 
 local function test_files_are_mounted_through_a_proxy(tmp: string)
   assert(Server.serve({
-    listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = 0,
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = TlsFixture.certs(), grace_ns = 0,
     handle = function(request: Server.Request): Server.Reply
       return Directory.accept(request, note)
     end,
@@ -168,14 +189,20 @@ local function test_files_are_mounted_through_a_proxy(tmp: string)
           local _files <close> = Directory.serve_connections(plain, function(_: Net.Conn): Directory.At?
             return note
           end)
-          for url, port in pairs({ ["tcp://files.test:564"] = plain.address.port!, ["ws://files.test/9p"] = addresses[1]!.port! }) do
-            proxied(port, function(at: string, asked: {string})
-              with({ https_proxy = "http://" .. at }, function()
-                local _mounted <close> = assert(Directory.mount(tmp .. "/far", url))
-                assert(assert(Fs.read(tmp .. "/far/note")) == "from afar")
-              end)
-              assert(asked[1] == (if port == plain.address.port then "files.test 564" else "files.test 80" end), asked[1])
-            end)
+          local ports <const>: {string: integer} = { ["tcp://node.a.test:564"] = plain.address.port!,
+            ["ws://node.a.test:80/9p"] = addresses[2]!.port!, ["wss://node.a.test:443/9p"] = addresses[1]!.port! }
+          for url, port in pairs(ports) do
+            for _, scheme in ipairs({ "http", "https" }) do
+              proxied(port, function(at: string, asked: {string})
+                assert(Env.with("SSL_CERT_FILE", "testdata/tls/ca.pem", function()
+                  with({ https_proxy = scheme .. "://" .. at }, function()
+                    local _mounted <close> = assert(Directory.mount(tmp .. "/far", url))
+                    assert(assert(Fs.read(tmp .. "/far/note")) == "from afar")
+                  end)
+                end))
+                assert(asked[1] == "node.a.test " .. tostring(url:match("%d+")), asked[1])
+              end, if scheme == "https" then TlsFixture.certs() else nil end)
+            end
           end
         end)
         server:stop()
